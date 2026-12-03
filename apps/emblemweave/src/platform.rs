@@ -1095,10 +1095,23 @@ mod tests {
     #[test]
     fn the_install_and_build_paths_match_the_platform() {
         assert_eq!(install_supported(), WINDOWS);
-        assert_eq!(build_supported(), WINDOWS);
-        if !WINDOWS {
+        if WINDOWS {
+            assert!(build_supported());
+        } else {
+            assert!(!install_supported());
             assert!(install_unsupported_reason().contains(name()));
-            assert!(build_unsupported_reason().contains("docs/LINUX_PORT_STATUS.md"));
+            #[cfg(target_os = "linux")]
+            {
+                // Linux builds natively when clang, CMake, Ninja and Python are on PATH;
+                // the test runner installs them, another host may not have them.
+                assert_eq!(build_supported(), crate::linux::native_toolchain_available());
+                assert!(build_unsupported_reason().contains("clang"));
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                assert!(!build_supported());
+                assert!(build_unsupported_reason().contains("docs/LINUX_PORT_STATUS.md"));
+            }
         }
     }
 
