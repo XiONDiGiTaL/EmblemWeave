@@ -103,7 +103,11 @@ fn validate_zip_contents(path: &Path) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| format!("reading ZIP entry {i}: {e}"))?;
-        files.push(file.name().to_string());
+        let name = file
+            .name()
+            .map(|n| n.into_owned())
+            .map_err(|e| format!("reading ZIP entry {i} name: {e}"))?;
+        files.push(name);
     }
     Ok(files)
 }

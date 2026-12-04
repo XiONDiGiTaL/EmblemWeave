@@ -559,19 +559,43 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<(), String> {
     let mut written = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("reading an archive entry: {e}"))?;
+        // 9.x makes the name fallible; a name that is not UTF-8 is refused rather
+        // than shown lossily, so the message always names the entry that failed.
+        let name = entry
+            .name()
+            .map(|n| n.into_owned())
+            .map_err(|e| format!("reading an archive entry name: {e}"))?;
+        // 9.x's enclosed_name() resolves an absolute name into a relative one, which
+        // keeps the write inside the destination but silently changes where the entry
+        // lands. An archive that names an absolute path is not the payload we expect.
+        if name.starts_with('/') || name.starts_with('\\') || name.as_bytes().get(1) == Some(&b':') {
+            return Err(format!("the archive contains an absolute path: {name}"));
+        }
         let Some(rel) = entry.enclosed_name() else {
-            return Err(format!("the archive contains an unsafe path: {}", entry.name()));
+            return Err(format!("the archive contains an unsafe path: {name}"));
         };
         if !safe_zip_path(&rel) {
-            return Err(format!("the archive contains an unsafe path: {}", entry.name()));
+            return Err(format!("the archive contains an unsafe path: {name}"));
         }
         let dest = to.join(&rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
             continue;
         }
-        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-            return Err(format!("the archive contains a symbolic link: {}", entry.name()));
+        // is_symlink() is the crate's own predicate; the mode check stays as a
+        // fallback for an entry whose type bit the crate did not map.
+        if entry.is_symlink() || entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(format!("the archive contains a symbolic link: {name}"));
+        }
+        // Refuse from the declared size before writing: a header that claims more
+        // than the archive may expand to would otherwise fill the disk up to the
+        // limit and only then fail. The count after copying stays as the check for
+        // a header that understates its entry.
+        let declared = entry.size();
+        if declared > MAX_UNPACKED_BYTES
+            || written.saturating_add(declared) > MAX_UNPACKED_BYTES
+        {
+            return Err("the archive expands to more than expected".into());
         }
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -983,6 +1007,178 @@ mod tests {
         assert!(!safe_zip_path(Path::new("folder/../../escape.txt")));
         assert!(!safe_zip_path(Path::new("/absolute.txt")));
         assert!(!safe_zip_path(Path::new("CON")));
+    }
+
+    /// Small synthetic archives for the extraction tests: a name and a few bytes,
+    /// never a real payload.
+    fn write_archive(path: &Path, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(bytes).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    #[test]
+    fn a_normal_archive_extracts_into_nested_folders() {
+        let root = temp("normal");
+        let archive = root.join("payload.zip");
+        write_archive(
+            &archive,
+            &[("ReWeaver.exe", b"MZ"), ("docs/README.txt", b"read me")],
+        );
+        let dest = root.join("out");
+        extract_zip(&archive, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("ReWeaver.exe")).unwrap(), b"MZ");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("docs").join("README.txt")).unwrap(),
+            "read me"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_empty_archive_extracts_nothing() {
+        let root = temp("empty");
+        let archive = root.join("empty.zip");
+        write_archive(&archive, &[]);
+        let dest = root.join("out");
+        extract_zip(&archive, &dest).unwrap();
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_truncated_archive_is_refused() {
+        let root = temp("truncated");
+        let archive = root.join("payload.zip");
+        write_archive(&archive, &[("ReWeaver.exe", &[b'M'; 4096])]);
+        let bytes = std::fs::read(&archive).unwrap();
+        std::fs::write(&archive, &bytes[..bytes.len() - 64]).unwrap();
+        assert!(extract_zip(&archive, &root.join("out")).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn write_link_archive(path: &Path, target: &str) {
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let link = zip::write::SimpleFileOptions::default();
+        zw.add_symlink("ReWeaver.exe", target, link).unwrap();
+        zw.finish().unwrap();
+    }
+
+    #[test]
+    fn a_symbolic_link_entry_is_refused() {
+        let root = temp("symlink");
+        let archive = root.join("link.zip");
+        write_link_archive(&archive, "../../Windows/System32/evil.dll");
+        let dest = root.join("out");
+        let err = extract_zip(&archive, &dest).unwrap_err();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert!(!dest.join("ReWeaver.exe").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_symbolic_link_with_a_large_target_is_refused() {
+        let root = temp("symlink-large");
+        let archive = root.join("link.zip");
+        write_link_archive(&archive, &"A".repeat(1024 * 1024));
+        let err = extract_zip(&archive, &root.join("out")).unwrap_err();
+        assert!(err.contains("symbolic link"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn too_many_entries_are_refused() {
+        let root = temp("entries");
+        let archive = root.join("many.zip");
+        let names: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("f{i}.txt")).collect();
+        let entries: Vec<(&str, &[u8])> = names
+            .iter()
+            .map(|n| (n.as_str(), b"x" as &[u8]))
+            .collect();
+        write_archive(&archive, &entries);
+        let err = extract_zip(&archive, &root.join("out")).unwrap_err();
+        assert!(err.contains("more than expected"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn absolute_and_windows_paths_are_refused() {
+        for name in ["/etc/evil.txt", "C:/Windows/evil.txt", "\\\\server\\share\\evil.txt"] {
+            let root = temp("abs");
+            let archive = root.join("abs.zip");
+            write_archive(&archive, &[(name, b"no")]);
+            assert!(extract_zip(&archive, &root.join("out")).is_err(), "{name}");
+            assert!(!root.join("evil.txt").exists(), "{name} wrote outside");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn a_duplicate_entry_name_is_refused_by_the_writer() {
+        use std::io::Write;
+        let root = temp("duplicate");
+        let path = root.join("dup.zip");
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("ReWeaver.exe", opts).unwrap();
+        zw.write_all(b"first").unwrap();
+        assert!(
+            zw.start_file("ReWeaver.exe", opts).is_err(),
+            "zip 9 refuses a name it already wrote, so a report archive cannot hold two entries with one path"
+        );
+        let _ = zw.finish();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 9.0.5 fixed an archive whose local header names one file and whose central
+    /// directory names another. Patch the local header of a normal archive and
+    /// check nothing lands outside the destination, whichever way the crate reads it.
+    #[test]
+    fn a_local_header_name_cannot_redirect_an_entry() {
+        let root = temp("dualheader");
+        let archive = root.join("dual.zip");
+        write_archive(&archive, &[("aaaa.txt", b"hi")]);
+        let mut bytes = std::fs::read(&archive).unwrap();
+        assert_eq!(&bytes[30..38], b"aaaa.txt", "the local header starts at 0");
+        bytes[30..38].copy_from_slice(b"../a.txt");
+        std::fs::write(&archive, bytes).unwrap();
+        let dest = root.join("out");
+        let outcome = extract_zip(&archive, &dest);
+        assert!(!root.join("a.txt").exists(), "the local-header name escaped");
+        assert!(
+            !root.parent().unwrap().join("a.txt").exists(),
+            "the local-header name escaped above the test folder"
+        );
+        if outcome.is_ok() {
+            assert_eq!(std::fs::read(dest.join("aaaa.txt")).unwrap(), b"hi");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_entry_that_declares_too_much_is_refused_before_it_is_written() {
+        let root = temp("declared");
+        let archive = root.join("declared.zip");
+        write_archive(&archive, &[("ReWeaver.exe", b"MZ")]);
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let cd = bytes
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("central directory");
+        // Uncompressed size in the central directory record.
+        bytes[cd + 24..cd + 28].copy_from_slice(&700_000_000u32.to_le_bytes());
+        std::fs::write(&archive, bytes).unwrap();
+        let dest = root.join("out");
+        let err = extract_zip(&archive, &dest).unwrap_err();
+        assert!(err.contains("expands to more than expected"), "{err}");
+        assert!(!dest.join("ReWeaver.exe").exists(), "the oversized entry was written");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

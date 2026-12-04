@@ -340,13 +340,22 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
         let mut entry = zip
             .by_index(index)
             .map_err(|e| format!("reading archive entry {index}: {e}"))?;
-        let raw = entry.name().to_string();
+        let raw = entry
+            .name()
+            .map(|n| n.into_owned())
+            .map_err(|e| format!("reading archive entry {index} name: {e}"))?;
         if raw.contains('\\') || raw.chars().any(|c| c.is_control()) {
             return Err(format!("the archive contains an unsafe path: {raw}"));
         }
-        if entry
-            .unix_mode()
-            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        // enclosed_name() below would resolve an absolute name into a relative one;
+        // the payload names paths relative to TrinityCore, so an absolute one is wrong.
+        if raw.starts_with('/') || raw.as_bytes().get(1) == Some(&b':') {
+            return Err(format!("the archive contains an absolute path: {raw}"));
+        }
+        if entry.is_symlink()
+            || entry
+                .unix_mode()
+                .is_some_and(|mode| mode & 0o170000 == 0o120000)
         {
             return Err(format!("the archive contains a symbolic link: {raw}"));
         }
@@ -1293,5 +1302,109 @@ mod tests {
         let dest = root.path().join("out");
         assert!(extract_zip(&archive, &dest).is_err());
         assert!(!root.path().join("outside.txt").exists());
+    }
+
+    /// Small synthetic payloads for the extraction tests.
+    fn zip_with(path: &Path, entries: &[(&str, &[u8])], link: Option<&str>) {
+        let file = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        if let Some(name) = link {
+            let link_opts = zip::write::SimpleFileOptions::default();
+            zip.add_symlink(name, "../../outside", link_opts).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_normal_payload_extracts_into_nested_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("ok.zip");
+        zip_with(
+            &archive,
+            &[
+                ("TrinityCore/plugin.json", b"{}"),
+                ("TrinityCore/docs/RELEASE.md", b"notes"),
+            ],
+            None,
+        );
+        let dest = root.path().join("out");
+        extract_zip(&archive, &dest).unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("docs/RELEASE.md")).unwrap(),
+            "notes"
+        );
+        assert!(dest.join("plugin.json").is_file(), "the payload root is flattened in");
+    }
+
+    #[test]
+    fn an_empty_archive_is_accepted() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("empty.zip");
+        zip_with(&archive, &[], None);
+        let dest = root.path().join("out");
+        extract_zip(&archive, &dest).unwrap();
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_truncated_archive_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("truncated.zip");
+        zip_with(
+            &archive,
+            &[("TrinityCore/exefs/Trinity.dll", &[b'M'; 2048])],
+            None,
+        );
+        let bytes = fs::read(&archive).unwrap();
+        fs::write(&archive, &bytes[..bytes.len() - 32]).unwrap();
+        assert!(extract_zip(&archive, &root.path().join("out")).is_err());
+    }
+
+    #[test]
+    fn a_duplicate_entry_name_is_refused_by_the_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("dup.zip");
+        let file = File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("TrinityCore/docs/RELEASE.md", options).unwrap();
+        zip.write_all(b"one").unwrap();
+        assert!(
+            zip.start_file("TrinityCore/docs/RELEASE.md", options).is_err(),
+            "zip 9 refuses a duplicate name, so a generated payload cannot carry one"
+        );
+        let _ = zip.finish();
+    }
+
+    #[test]
+    fn a_symlink_entry_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("link.zip");
+        zip_with(
+            &archive,
+            &[("TrinityCore/plugin.json", b"{}")],
+            Some("TrinityCore/docs/link.md"),
+        );
+        let dest = root.path().join("out");
+        let err = extract_zip(&archive, &dest).unwrap_err();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert!(!dest.join("docs/link.md").exists());
+    }
+
+    #[test]
+    fn an_entry_over_the_file_limit_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("big.zip");
+        let big = vec![0u8; MAX_ENTRY_BYTES as usize + 1];
+        zip_with(&archive, &[("TrinityCore/docs/big.md", &big)], None);
+        let dest = root.path().join("out");
+        let err = extract_zip(&archive, &dest).unwrap_err();
+        assert!(err.contains("larger than"), "{err}");
+        assert!(!dest.join("docs/big.md").exists(), "the oversized entry was written");
     }
 }
