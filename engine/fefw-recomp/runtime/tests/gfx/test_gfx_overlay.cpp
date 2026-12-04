@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include "gfx_test_util.h"
+#include "nxrt/mod_nxp.h"
 #include "nxrt/overlay.h"
 NXTEST_GROUP(gfx_overlay)
 
@@ -200,6 +201,32 @@ NXTEST(extra_panels_run_only_while_the_overlay_is_visible) {
     CHECK_EQ(runs, 2);
     CHECK_EQ(rig.dev->validation_stats().errors, 0ull);
     CHECK_EQ(rig.dev->validation_stats().warnings, 0ull);
+}
+
+NXTEST(a_plugin_hold_blocks_the_gate_the_play_layer_asks) {
+    // play.cpp asks Overlay::blocks_game() before every path that would hand input to
+    // the game. A plugin holding input (nxp.input) has to flip that same gate, and
+    // releasing it has to give play back.
+    using nxrt::nxmod::nxp::input_captured;
+    nxrt::nxmod::nxp::input_release_all();
+    Rig rig;
+    REQUIRE(rig.make(false));
+    Overlay& o = *rig.overlay;
+    CHECK(!input_captured());
+    CHECK(!o.blocks_game());
+
+    REQUIRE(nxrt::nxmod::nxp::input_hold("org.xion.trinity.core"));
+    CHECK(input_captured());
+    CHECK(o.blocks_game());
+
+    o.set_visible(true);
+    CHECK(o.blocks_game());          // the menu and a hold share the gate
+    o.set_visible(false);
+    CHECK(o.blocks_game());          // still held after the menu closes
+
+    nxrt::nxmod::nxp::input_release("org.xion.trinity.core");
+    CHECK(!o.blocks_game());
+    CHECK_EQ(rig.dev->validation_stats().errors, 0ull);
 }
 
 NXTEST(configured_toggle_key) {
