@@ -147,3 +147,57 @@ NXTEST(capture_requests_are_serialized_and_reported) {
 
     nxp::capture_reset_for_tests();
 }
+
+NXTEST(capture_completion_is_reported_once) {
+    // The done callback is the writer's; a second report for the same id (a
+    // resumed or duplicated callback) must not rewrite the result or move the
+    // queue on twice.
+    nxp::capture_reset_for_tests();
+    FakeSink sink;
+    nxp::capture_bind([&sink](const std::string& path, nxp::CaptureDone done) { return sink(path, std::move(done)); });
+    const nxp::CaptureTable* t = nxp::capture_table();
+    REQUIRE(t != nullptr);
+
+    const uint32_t id = t->request_png("shots/once.png");
+    REQUIRE(id != 0);
+    REQUIRE(sink.dones.size() == 1u);
+    sink.dones[0](true);
+    CHECK_EQ(t->status(id), nxp::kCaptureWritten);
+    CHECK(nxp::capture_error(id).empty());
+
+    sink.dones[0](false);                                 // a late failure report
+    CHECK_EQ(t->status(id), nxp::kCaptureWritten);        // a written request never turns into a failure
+    CHECK(nxp::capture_error(id).empty());
+
+    const uint32_t next = t->request_png("shots/next.png");
+    REQUIRE(next != 0);
+    CHECK_EQ(sink.paths.size(), 2u);                      // the queue advanced once, not twice
+
+    nxp::capture_unbind();
+    nxp::capture_reset_for_tests();
+}
+
+NXTEST(capture_unbind_fails_the_requests_that_are_only_waiting) {
+    // Play mode stopping (or the renderer going away) has to resolve the request
+    // in the renderer and the ones still queued behind it, and stop answering.
+    nxp::capture_reset_for_tests();
+    FakeSink sink;
+    nxp::capture_bind([&sink](const std::string& path, nxp::CaptureDone done) { return sink(path, std::move(done)); });
+    const nxp::CaptureTable* t = nxp::capture_table();
+    REQUIRE(t != nullptr);
+
+    const uint32_t running = t->request_png("shots/running.png");
+    const uint32_t waiting = t->request_png("shots/waiting.png");
+    REQUIRE(running != 0 && waiting != 0);
+    REQUIRE(sink.paths.size() == 1u);                     // one in the renderer, one queued
+    CHECK_EQ(t->status(waiting), nxp::kCapturePending);
+
+    nxp::capture_unbind();
+    CHECK_EQ(t->status(running), nxp::kCaptureFailed);
+    CHECK_EQ(t->status(waiting), nxp::kCaptureFailed);
+    CHECK(!nxp::capture_error(waiting).empty());
+    CHECK(nxp::capture_table() == nullptr);
+    CHECK_EQ(t->request_png("shots/after.png"), 0u);      // nothing can serve it any more
+
+    nxp::capture_reset_for_tests();
+}
