@@ -30,16 +30,16 @@ behaviour was observed, and no claim is made about runtime stability, memory, in
 |---|---|---|---|---|---|---|---|
 | 1 | [Carry Weight — Better Build & Build+](https://gamebanana.com/mods/745342) (745342) | ebo900 | 1.0.0 | Code mod: `nxmod_early` + `edit_file("GameData/Skill.bin")`; no hook sites | Automated | n/a | Real package installed through `prepare`/`finish` (`exefs` only, no build). Source read: NxModApi v3 (`edit_file`/`alloc`/`free_mem`), SHA-256 of the stock table plus four 16-byte code guards, declines cleanly when they do not match |
 | 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | — | Code mod, declares "DLL mod API v2 or later"; the package carries source and README | Automated | n/a | Real package installed (`exefs` only, no build); its sources and README went in with it as extras. Behaviour not read |
-| 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). No source published, so its API expectations are still page-level |
+| 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: only `nxmod_init`; requires mod API ≥ 2 and `size ≥ 0x70`, matches `game_id` against `fefw`, checks five addresses with `is_function`, then patches a vtable slot with `make_function`/`make_writable` |
 | 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS, 12 variants | Automated | n/a | Real package: 12 choices recognised as platform builds, so the launcher picked the recommended one (`1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]`) and installed it; RomFS only, no build |
 | 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
-| 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Automated | n/a | Real package installed (`exefs` only, no build); F8 and compatibility notes below |
+| 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: exports **`nxmod_early` and `nxmod_init`**; early needs mod API ≥ 3 and `size ≥ 0xb8` plus six members; uses `hook_inline`/`hook_mid`/`hook_entry` but ships **no `.sites`**, so those three cannot be satisfied on our host; F8 and compatibility notes below |
 | 7 | [No More Clicking!](https://gamebanana.com/mods/743629) (743629) | ebo900 | 2.0.0 | Code mod: vtable hooks, no hook sites | Automated | n/a | Real package installed (`exefs` only, no build). Source read (2137 lines): NxModApi v2+ checked against `sizeof(NxModApi)`, `game_id == "fefw"`, instruction signatures plus vtable/RTTI validation, every failure path declines cleanly before patching |
 | 8 | [Turn Control](https://gamebanana.com/mods/742827) (742827) | dg^ | 0.3.0 | Code mod (input, menu); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (909 lines): mod API ≥ 1 gate, schedule-RTTI build check, panel needs ≥ 4 and a big enough table, ignores keys while Shift is held, no shutdown export |
-| 9 | [Just Take Me There!](https://gamebanana.com/mods/744008) (744008) | ebo900 | 2.1.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). No source published |
+| 9 | [Just Take Me There!](https://gamebanana.com/mods/744008) (744008) | ebo900 | 2.1.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: only `nxmod_init`; requires mod API ≥ 2 but checks **no `size`**, null-checks five members one by one, then `is_function` × 24 and `make_function` × 14 to hook three gmap descriptor tables |
 | 10 | [FE3H Characters (+ Character Loader)](https://gamebanana.com/mods/749630) (749630) | dg^ | 1.2.0 | Loader DLL + `.sites`; character packs are RomFS + `charloader/` data | Automated | n/a (see below) | Loader and the real Edelgard 1.2.0 pack installed through `mods::prepare_dir` + `finish`: `.sites` parse, 465-file install, `charloader/` kept |
 | 11 | [Bust Slider](https://gamebanana.com/mods/743476) (743476) | saere | 1 | Code mod + one `entryhook 0x71010a2280` for build `DB93…FE77`; DLL only, no source | Automated | n/a | Real archive; site merged into the build list, prompt clears when the built marker carries it, stays clear on rescan; DLL read: only `nxmod_init`, `hook_entry` at the same address, panel only at mod API ≥ 4 |
-| 12 | [Level-Up Reroll](https://gamebanana.com/mods/744205) (744205) | javado | 1.1 | Runtime patcher, needs a rebuild | Automated | n/a | Real package installed and reported `needs_build = true` (2 files: DLL + `.sites`); no source published, so what it patches is unknown |
+| 12 | [Level-Up Reroll](https://gamebanana.com/mods/744205) (744205) | javado | 1.1 | Runtime patcher, needs a rebuild | Automated | n/a | Real package installed and reported `needs_build = true` (2 files: DLL + `.sites`). DLL read: only `nxmod_init`; rejects version 0 and `size < 0x60`, then verifies the 4-byte signature at both of its `.sites` addresses before registering two `hook_inline` callbacks |
 | 13 | [Increased skill limit](https://gamebanana.com/mods/748445) (748445) | dg^ | 1.0 | Targets fefw-recomp / Obelisk only | Blocked | n/a | No EmblemWeave package exists to test; the author states a pull request for EmblemWeave is planned |
 | 14 | [Appearance Studio](https://gamebanana.com/mods/745461) (745461) | Faendra | 1.2.1 | Targets Obelisk Chamber 0.3.2+ | Blocked | n/a | No EmblemWeave package exists to test; its own instructions require disabling the F8 wardrobe (#6) |
 
@@ -200,6 +200,30 @@ run for this section.
   produces a loadable save, or that Bust Slider's lift is applied on 131072. All of that needs a game run, which is
   Blocked.
 
+## Static inspection: the DLL-only packages
+
+The four packages below publish no source, so their DLLs were read the same way as Bust Slider: exports, imports,
+strings, and the `nxmod_early`/`nxmod_init` prologues decoded by hand. Nothing was executed. All four are PE32+ x64
+DLLs whose only export is `nxmod_init`, except the wardrobe, which exports `nxmod_early` too.
+
+| DLL | Version gate | API members it reaches | Other static findings |
+|---|---|---|---|
+| `Inventory9999.dll` (18.9 KB) | `api->version >= 2` **and** `api->size >= 0x70` (112) before anything else; declines with 1 | `call_guest` 0x40, `on_frame` 0x50, `is_function` 0x58 ×5, `make_function` 0x60, `make_writable` 0x68 | Compares `api->game_id` with the literal `fefw`; verifies five game addresses with `is_function`; patches a vtable slot (`make_function` + `make_writable`); strings show a fallback path (`Failed to allocate expanded Convoy slot buffer; keeping vanilla 999 slots`) and a clean abort (`make_function failed; aborting cleanly`) |
+| `NativeAppearance.dll` (5.9 MB) | `nxmod_early`: `api->version >= 3` **and** `api->size >= 0xb8` (184), with `edit_file`, `read_file`, `write_file`, `on_frame`, `is_mapped` and `log` all non-null; `nxmod_init` then checks `call_guest`/`is_function` and 16-byte instruction signatures | `log`, `hook_inline` 0x20, `hook_mid` 0x28, `hook_entry` 0x30, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58, `make_function` 0x60, `make_writable` 0x68, `edit_file` 0x70, `read_file` 0x88, `add_panel` 0xb8 | The strongest gate here: it refuses to start on a runtime below version 3 or with a table shorter than `add_panel`. It imports `CreateThread` and `bcrypt`, creates windows, and writes `/native_appearance.settings` beside the mod. **It calls `hook_inline`, `hook_mid` and `hook_entry` but ships no `.sites`**, and our host refuses a hook whose site the build did not declare; its own string `Reclass Studio guard failed. F8 remains available.` suggests it expects that path to fail, but which features degrade cannot be settled without a run |
+| `AutoTravel.dll` (78 KB) | `api->version >= 2`; **no `size` check**; instead null-checks `call_guest`, `is_mapped`, `on_frame`, `is_function`, `make_function` one by one | `is_mapped` 0x48 ×11, `on_frame` 0x50, `is_function` 0x58 ×24, `make_function` 0x60 ×14 | Compares `game_id` with `fefw`; hooks three gmap descriptor tables (`ProcGmapPhaseSeq`, `ProcGmapSelectMove`, `ProcGmapMove`) through `make_function`, so no build is needed; declines with `required NxModApi callbacks missing` when a member is absent |
+| `level_up_reroll.dll` (146 KB) | Rejects only `version == 0` and `api->size < 0x60` (96) | `hook_inline` 0x20, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58 | The tightest build coupling: before hooking it reads four bytes at `main+0x177acf8` and `main+0x177c1bc` through `is_mapped` and compares them with `62 9e bd 97` and `68 b2 43 b9`, i.e. exactly the two addresses its `.sites` declares. Its floor is the weakest version gate of the four — anything above 0 is accepted — but the signature check compensates |
+
+What this establishes and what it does not:
+
+- **Establishes:** every DLL checks the runtime before touching it, all four compare `api->game_id` against `fefw`, and none
+  requires a member we do not serve. The two that reach `add_panel`/hook slots either check `size` far enough (wardrobe)
+  or null-check the member first (the others), so none of them would call past the table end on 0.3.0.
+- **Does not establish:** that any of them installs its hooks successfully, that the wardrobe's missing sites are
+  tolerable, or what the patched code does. In particular the wardrobe's three hook calls cannot succeed here today, and
+  the audit should not describe it as fully working until a run shows which features survive.
+- **None of the four exports `nxmod_shutdown`**, and none unregisters what it registers (the wardrobe also starts a
+  thread). That is harmless under the current host, which never unloads a module that started.
+
 ## What was actually run
 
 | Check | Result |
@@ -210,7 +234,8 @@ run for this section.
 | Real Bust Slider archive: `.sites` merge and prompt lifecycle | Passed; `entryhook 0x71010a2280` merged, prompt clears after the marker matches, clear on rescan |
 | Archive listing checks (traversal, drive letter, links, 60k entries, 8 GiB) | Passed |
 | Trinity `ctest -R registry_state_machine` | **1/1 passed**, including the new ABI pins |
-| Static read of #5, #8, #11 (source, headers, PE tables) | Done; nothing executed. Findings in the section above. |
+| Static read of #5, #8, #11 (source, headers, PE tables) | Done; nothing executed. Findings in the sections above. |
+| Static read of #3, #6, #9, #12 (DLL exports, imports, strings, entry prologues) | Done; nothing executed |
 | Game run, any mod | **Blocked** — no decoded data or engine build on the audit machine |
 
 Package hashes used: Character Loader 1.2.0 `5aea091fcb3587306fec962e3b726746`; Claude pack (1918728)
@@ -232,8 +257,11 @@ Limits, stated plainly:
   stability are all unobserved. A mod marked Automated is installable and API-compatible by test; it is not known to
   work in play.
 - **No combination testing.** Conflicts above are author claims.
-- **No deep binary analysis** beyond exports, imports, strings and one init prologue. The seven DLLs whose source is
-  not published are otherwise taken at their page text; Bust Slider's input handling stays unresolved for that reason.
+- **Binary reading stops at exports, imports, strings and entry prologues.** That covers Bust Slider, Inventory 9,999,
+  the wardrobe, Just Take Me There and Level-Up Reroll. What runs past those prologues — hook callbacks, patched code,
+  input handling such as Bust Slider's unresolved `GetAsyncKeyState` — is not analysed. The remaining code mods
+  (Carry Weight, No More Clicking, Turn Control, Quick Save, One Tend, Character Loader) publish sources and were read
+  there instead.
 - Trinity's NXP paths (input ownership, capture) were not exercised by any mod in this inventory, so nothing here
   supports or refutes their compatibility.
 
