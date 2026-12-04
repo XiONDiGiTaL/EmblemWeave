@@ -185,7 +185,7 @@ pub fn read_probe_payload(path: &Path, limit: usize) -> Result<(Vec<u8>, bool)> 
         f.rewind()?;
         let bytes = std::fs::read(path)?;
         let mut out = Vec::with_capacity(limit);
-        let mut dec = ruzstd::StreamingDecoder::new(std::io::Cursor::new(&bytes[..]))
+        let mut dec = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&bytes[..]))
             .with_context(|| format!("opening zstd stream in {}", path.display()))?;
         let mut buf = vec![0u8; limit];
         while out.len() < limit {

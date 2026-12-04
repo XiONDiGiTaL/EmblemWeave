@@ -193,7 +193,7 @@ impl Slot {
         }
         let zstd_at = raw.windows(4).position(|w| w == ZSTD_MAGIC).ok_or("the slot holds no zstd frame")?;
         let mut payload = Vec::new();
-        ruzstd::StreamingDecoder::new(std::io::Cursor::new(&raw[zstd_at..]))
+        ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&raw[zstd_at..]))
             .map_err(|e| e.to_string())?
             .read_to_end(&mut payload)
             .map_err(|e| format!("decompressing: {e}"))?;
@@ -1700,7 +1700,7 @@ mod tests {
             let data: Vec<u8> = (0..n).map(|i| (i * 7 % 251) as u8).collect();
             let frame = raw_zstd_frame(&data);
             let mut out = Vec::new();
-            ruzstd::StreamingDecoder::new(std::io::Cursor::new(&frame[..])).unwrap().read_to_end(&mut out).unwrap();
+            ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&frame[..])).unwrap().read_to_end(&mut out).unwrap();
             assert_eq!(out, data, "{n} bytes");
         }
     }

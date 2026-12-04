@@ -228,7 +228,7 @@ fn hash_nup_entry(nup: &Nup, source: &Path, rel: &str, index: u32) -> Result<Fil
         .map_err(|e| format!("seeking to {rel} in {}: {e}", nup.path.display()))?;
     let stored = file.take(entry.stored);
     let (size, sha256) = if entry.compressed {
-        let decoder = ruzstd::StreamingDecoder::new(BufReader::new(stored))
+        let decoder = ruzstd::decoding::StreamingDecoder::new(BufReader::new(stored))
             .map_err(|e| format!("decompressing {rel} from {}: {e}", nup.path.display()))?;
         digest_reader(decoder, rel)?
     } else {

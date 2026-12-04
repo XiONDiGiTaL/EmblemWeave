@@ -14,7 +14,7 @@ fn main() {
         std::process::exit(1)
     });
     let mut out = Vec::new();
-    let result = ruzstd::StreamingDecoder::new(std::io::Cursor::new(input)).map_err(|e| e.to_string()).and_then(|mut d| d.read_to_end(&mut out).map_err(|e| e.to_string()));
+    let result = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(input)).map_err(|e| e.to_string()).and_then(|mut d| d.read_to_end(&mut out).map_err(|e| e.to_string()));
     if let Err(e) = result {
         eprintln!("decompressing {}: {e}", args[1]);
         std::process::exit(1);

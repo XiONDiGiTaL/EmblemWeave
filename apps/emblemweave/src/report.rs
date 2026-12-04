@@ -14,6 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_LOG_COPY: u64 = 8 * 1024 * 1024;
 
+/// A report bundle is a handful of files. The same 400-entry ceiling the mod
+/// archive extractor uses keeps a file that is not a report from making the
+/// validator walk an unbounded central directory.
+const MAX_REPORT_ENTRIES: usize = 400;
+
 /// The expected diagnostic files that should be present in a valid report.
 const EXPECTED_REPORT_FILES: &[&str] = &[
     "report.txt",
@@ -100,6 +105,12 @@ fn calculate_sha256(path: &Path) -> Result<String, String> {
 fn validate_zip_contents(path: &Path) -> Result<Vec<String>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("opening ZIP: {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("reading ZIP: {e}"))?;
+    if archive.len() > MAX_REPORT_ENTRIES {
+        return Err(format!(
+            "the archive holds {} entries, more than the {MAX_REPORT_ENTRIES} a report bundle may have",
+            archive.len()
+        ));
+    }
     let mut files = Vec::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| format!("reading ZIP entry {i}: {e}"))?;
@@ -505,6 +516,30 @@ mod tests {
         assert!(archive.by_name("emblemweave-report-test/report.txt").is_ok());
         assert!(archive.by_name("emblemweave-report-test/logs/job.log").is_ok());
         drop(archive);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A file the player picked is not necessarily a report: listing its names
+    /// must stop at the same entry ceiling the extractors apply.
+    #[test]
+    fn a_zip_with_too_many_entries_is_refused() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("ew-report-many-{}-{}", std::process::id(), stamp()));
+        std::fs::create_dir_all(&root).unwrap();
+        let zip = root.join("many.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            for i in 0..=MAX_REPORT_ENTRIES {
+                zw.start_file(format!("emblemweave-report-test/f{i}.txt"), opts)
+                    .unwrap();
+                zw.write_all(b"x").unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let err = validate_zip_contents(&zip).unwrap_err();
+        assert!(err.contains("more than"), "{err}");
+        assert!(err.contains(&MAX_REPORT_ENTRIES.to_string()), "{err}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

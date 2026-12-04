@@ -440,7 +440,7 @@ impl Nx {
             }
             1 => {
                 let mut out = Vec::with_capacity(b.logical as usize);
-                ruzstd::StreamingDecoder::new(Cursor::new(&stored[..]))
+                ruzstd::decoding::StreamingDecoder::new(Cursor::new(&stored[..]))
                     .map_err(|e| anyhow!("a block is not a Zstandard frame: {e}"))?
                     .read_to_end(&mut out)
                     .map_err(|e| anyhow!("decompressing a block: {e}"))?;

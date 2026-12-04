@@ -21,7 +21,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lz4_flex = "0.11"
-ruzstd = "0.7"
+ruzstd = "0.9"
 sha2 = "0.10"
 md-5 = "0.10"
 ew-format = { path = "crates/ew-format" }

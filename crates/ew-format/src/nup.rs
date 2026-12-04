@@ -319,7 +319,7 @@ impl Nup {
         f.read_exact(&mut stored)?;
         let data = if e.compressed {
             let mut out = Vec::with_capacity(e.size as usize);
-            ruzstd::StreamingDecoder::new(std::io::Cursor::new(&stored[..]))
+            ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&stored[..]))
                 .map_err(|err| anyhow::anyhow!("{}: {err}", e.name))?
                 .read_to_end(&mut out)
                 .with_context(|| format!("decompressing {}", e.name))?;

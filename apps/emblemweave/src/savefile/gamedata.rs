@@ -357,7 +357,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let raw = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     if path.extension().and_then(|x| x.to_str()) == Some("zst") || raw.starts_with(&ZSTD_MAGIC) {
         let mut out = Vec::new();
-        ruzstd::StreamingDecoder::new(std::io::Cursor::new(&raw))
+        ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&raw))
             .map_err(|e| e.to_string())?
             .read_to_end(&mut out)
             .map_err(|e| format!("decompressing {}: {e}", path.display()))?;
@@ -386,7 +386,7 @@ fn read_msbt(path: &Path) -> Result<HashMap<String, String>, String> {
 pub fn message_text(raw: &[u8]) -> HashMap<String, String> {
     let owned = if raw.starts_with(&ZSTD_MAGIC) {
         let mut out = Vec::new();
-        let Ok(mut decoder) = ruzstd::StreamingDecoder::new(std::io::Cursor::new(raw)) else {
+        let Ok(mut decoder) = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(raw)) else {
             return HashMap::new();
         };
         if decoder.read_to_end(&mut out).is_err() {
