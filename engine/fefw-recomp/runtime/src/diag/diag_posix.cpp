@@ -179,8 +179,6 @@ void on_signal(int sig, siginfo_t* info, void* context) {
 
 std::thread g_watchdog;
 std::atomic<bool> g_watchdog_run{false};
-std::mutex g_watchdog_mu;
-WatchdogOptions g_watchdog_opt{};
 void (*g_on_fire)(const char*, void*) = nullptr;
 void* g_on_fire_user = nullptr;
 
