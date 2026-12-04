@@ -61,6 +61,11 @@ pub struct Info {
     /// recorded; an empty map for a download that shipped no settings files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shipped: Option<std::collections::BTreeMap<String, String>>,
+    /// The top-level folders and files installed besides `romfs` and `exefs` (`Choice::extras`).
+    /// They are the mod's own data, not content: the Mods page, the site scan and the patch scan
+    /// never look inside them (`find_named`). Launcher-owned: a manifest in a download cannot set it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<String>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -83,7 +88,7 @@ pub fn write_info(folder: &Path, info: &Info) -> Result<(), String> {
     let ours = serde_json::to_value(info).map_err(|e| e.to_string())?;
     let obj = v.as_object_mut().expect("an object");
     // Fields that are now empty are dropped, so a cleared skip really clears.
-    for k in ["file_id", "file_name", "file_date", "installed", "variant", "skip_update", "no_updates", "shipped"] {
+    for k in ["file_id", "file_name", "file_date", "installed", "variant", "skip_update", "no_updates", "shipped", "extras"] {
         obj.remove(k);
     }
     if let Some(o) = ours.as_object() {
@@ -297,8 +302,48 @@ fn read_dlls(exefs: &[PathBuf]) -> (bool, bool) {
 /// The `exefs` folders of a mod (up to three folders deep).
 pub fn exefs_dirs(path: &Path) -> Vec<PathBuf> {
     let mut x = Vec::new();
-    find_named(path, "exefs", 3, &mut x);
+    find_named(path, "exefs", 3, &extras_of(path), &mut x);
     x
+}
+
+/// The extras the launcher installed in a mod folder (`Info::extras`), read from its manifest.
+/// Content is never looked for in them. A copy installed before extras were recorded has no
+/// `extras` list: its other top-level entries beside `romfs` and `exefs` are its data, so an
+/// update can still keep them. A bare RomFS folder has neither at its top and keeps none.
+fn extras_of(folder: &Path) -> Vec<String> {
+    let manifest = std::fs::read_to_string(folder.join("emblemweave.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let Some(manifest) = manifest else { return Vec::new() };
+    if let Some(extras) = manifest.get("extras").and_then(|e| e.as_array()) {
+        return extras.iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
+    }
+    // An installed copy always has the launcher's manifest; an unzipped folder without one is
+    // looked through as before, even when it has a `romfs` folder.
+    if !folder.join("romfs").is_dir() && !folder.join("exefs").is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let Some(t) = kind(&e) else { continue };
+        let n = e.file_name().to_string_lossy().into_owned();
+        let low = n.to_lowercase();
+        if n.starts_with('.')
+            || low == "__macosx"
+            || low == "romfs"
+            || low == "exefs"
+            || low == "plugin.json"
+            || low == "emblemweave.json"
+        {
+            continue;
+        }
+        if t.is_dir() || t.is_file() {
+            out.push(n);
+        }
+    }
+    out.sort();
+    out
 }
 
 fn exefs_has(dir: &Path, exts: &[&str]) -> bool {
@@ -342,15 +387,16 @@ fn kind(e: &std::fs::DirEntry) -> Option<std::fs::FileType> {
     e.file_type().ok().filter(|t| !t.is_symlink())
 }
 
-fn find_named(root: &Path, name: &str, depth: usize, out: &mut Vec<PathBuf>) {
+/// `skip`: top-level folders of `root` not to look in (an installed mod's extras).
+fn find_named(root: &Path, name: &str, depth: usize, skip: &[String], out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for e in entries.flatten() {
         let p = e.path();
         if kind(&e).is_some_and(|t| t.is_dir()) {
             if p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name)) {
                 out.push(p);
-            } else if depth > 0 {
-                find_named(&p, name, depth - 1, out);
+            } else if depth > 0 && !skip.iter().any(|s| e.file_name().to_string_lossy().eq_ignore_ascii_case(s)) {
+                find_named(&p, name, depth - 1, &[], out);
             }
         }
     }
@@ -376,8 +422,9 @@ pub fn list(mods: &Path) -> Vec<Mod> {
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_else(|| Info { title: name.clone(), ..Info::default() });
         let (mut r, mut x) = (Vec::new(), Vec::new());
-        find_named(&path, "romfs", 3, &mut r);
-        find_named(&path, "exefs", 3, &mut x);
+        let extras = extras_of(&path);
+        find_named(&path, "romfs", 3, &extras, &mut r);
+        find_named(&path, "exefs", 3, &extras, &mut x);
         let has_code = x.iter().any(|d| is_code_exefs(d));
         let has_patches = x.iter().any(|d| exefs_has_patches(d));
         let has_plugin_manifest = path.join("plugin.json").is_file();
@@ -486,7 +533,7 @@ pub struct Conflict {
 
 fn romfs_of(m: &Mod) -> Option<PathBuf> {
     let mut found = Vec::new();
-    find_named(&m.path, "romfs", 3, &mut found);
+    find_named(&m.path, "romfs", 3, &extras_of(&m.path), &mut found);
     found.into_iter().min()
 }
 
@@ -560,10 +607,7 @@ pub fn clean_name(s: &str) -> String {
     }
     // `CON`, `NUL`, `COM1`… are devices on Windows, with or without an extension.
     let (stem, rest) = t.split_at(t.find('.').unwrap_or(t.len()));
-    let up = stem.trim_end().to_ascii_uppercase();
-    let device = matches!(up.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((up.starts_with("COM") || up.starts_with("LPT")) && up.len() == 4 && up.as_bytes()[3].is_ascii_digit() && up.as_bytes()[3] != b'0');
-    if device { format!("{stem}_{rest}") } else { t }
+    if is_device(stem) { format!("{stem}_{rest}") } else { t }
 }
 
 fn hidden(cmd: &mut Command) -> &mut Command {
@@ -615,7 +659,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         let Some(t) = kind(&e) else { continue };
         if t.is_dir() {
             copy_tree(&s, &d)?;
-        } else {
+        } else if t.is_file() {
             std::fs::copy(&s, &d).map_err(|e| format!("copying {}: {e}", s.display()))?;
         }
     }
@@ -678,6 +722,13 @@ pub struct Choice {
     /// Its files, relative and in lower case (`romfs/msg/a`, `exefs/x.dll`):
     /// variants that share one replace each other (`Prepared::exclusive`).
     pub paths: Vec<String>,
+    /// What else the mod's folder holds besides `romfs` and `exefs` (its own data
+    /// folders, README, LICENSE, source, manifest): copied with it by `build_folder`.
+    /// See `extra_entries`.
+    pub extras: Vec<PathBuf>,
+    /// Why its extras cannot be installed (a name, a case collision, a limit). Kept with the
+    /// choice, so that the other choices of the download still install; `build_folder` fails with it.
+    pub extras_error: Option<String>,
 }
 
 /// A download or folder unpacked and looked at, before anything is written
@@ -895,7 +946,7 @@ pub fn fit(text: &str) -> i32 {
 /// Look at an unpacked download (or a folder) and list what it can install.
 pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String> {
     let mut romfs = Vec::new();
-    find_named(staged, "romfs", 4, &mut romfs);
+    find_named(staged, "romfs", 4, &[], &mut romfs);
     romfs.sort();
     if romfs.is_empty() {
         // A folder whose top level looks like the game's RomFS.
@@ -916,7 +967,7 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         }
     }
     let mut exefs = Vec::new();
-    find_named(staged, "exefs", 4, &mut exefs);
+    find_named(staged, "exefs", 4, &[], &mut exefs);
     exefs.sort();
     let code: Vec<PathBuf> = exefs.iter().filter(|e| is_code_exefs(e)).cloned().collect();
     let patches: Vec<PathBuf> = exefs.iter().filter(|e| exefs_has_patches(e)).cloned().collect();
@@ -958,11 +1009,31 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         })
         .collect();
     let labels = labels(&parts);
+    // The folder each choice's `romfs` and `exefs` sit in: what else it holds belongs to the mod.
+    // A bare RomFS folder (Graphics/, Msg/…) is game data, not a mod folder: it has no other content.
+    let homes: Vec<Option<PathBuf>> = units
+        .iter()
+        .map(|(r, x)| match (r, x) {
+            (Some(r), _) if !r.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("romfs")) => None,
+            (Some(p), _) | (None, Some(p)) => p.parent().map(Path::to_path_buf),
+            (None, None) => None,
+        })
+        .collect();
+    // Another choice inside a choice's folder (a pack, a nested sample) makes it unclear whose the
+    // other files are: such a choice installs only what its manifest declares (`declared_extras`).
+    let ambiguous: Vec<bool> = homes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            h.as_ref().is_some_and(|h| units.iter().enumerate().any(|(j, (r, x))| j != i && r.iter().chain(x).any(|p| p.starts_with(h))))
+        })
+        .collect();
     let choices = units
         .into_iter()
         .zip(labels)
         .zip(parts)
-        .map(|(((r, x), label), parts)| {
+        .zip(homes.into_iter().zip(ambiguous))
+        .map(|((((r, x), label), parts), (home, ambiguous))| {
             let mut names = Vec::new();
             let mut paths = Vec::new();
             for (d, top) in [(r.as_deref(), "romfs"), (x.as_deref(), "exefs")] {
@@ -975,9 +1046,14 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
             paths.dedup();
             // An NRO plugin only runs on an emulator's plugin loader.
             let nro = if names.iter().any(|n| n.ends_with(".nro")) && !names.iter().any(|n| n.ends_with(".dll")) { -3 } else { 0 };
-            Choice { fit: fit(&parts.join("/")) + nro, label, romfs: r, exefs: x, files: names.len(), paths }
+            let (extras, extras_error) = match home.map(|h| extra_entries(&h, ambiguous)) {
+                Some(Ok(e)) => (e, None),
+                Some(Err(e)) => (Vec::new(), Some(e)),
+                None => (Vec::new(), None),
+            };
+            Choice { fit: fit(&parts.join("/")) + nro, label, romfs: r, exefs: x, files: names.len(), paths, extras, extras_error }
         })
-        .collect();
+        .collect::<Vec<_>>();
     Ok((choices, false, patch_only, exefs_only))
 }
 
@@ -1100,7 +1176,159 @@ pub fn code_clashes(list: &[Mod]) -> Vec<Conflict> {
         .collect()
 }
 
+/// Most files and bytes of extras one mod may bring. Archives are unpacked without a limit here, so
+/// these keep what is copied into `mods/` (and read again for settings hashes) in proportion to a
+/// code mod's data folder and its source; a mod that needs more is unzipped into `mods/` by hand.
+const MAX_EXTRA_FILES: usize = 10_000;
+const MAX_EXTRA_BYTES: u64 = 256 * 1024 * 1024;
+/// Longest path inside an extra folder: `mods/<name>/` takes up to 80 more, and Windows tools
+/// (and many mods' own DLLs) still stop at 260.
+const MAX_EXTRA_PATH: usize = 150;
+
+/// A name that is a device on Windows with or without an extension (`CON`, `NUL`, `COM1`...).
+fn is_device(stem: &str) -> bool {
+    let up = stem.trim_end().to_ascii_uppercase();
+    matches!(up.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((up.starts_with("COM") || up.starts_with("LPT")) && up.len() == 4 && up.as_bytes()[3].is_ascii_digit() && up.as_bytes()[3] != b'0')
+}
+
+/// Whether a file or folder name can exist on Windows as written, as `clean_name` makes sure of for
+/// the folders the launcher names itself: none of `<>:"/\|?*` (a `:` would be a stream), no control
+/// characters, no trailing dot or space, no device name.
+fn portable_name(n: &str) -> bool {
+    !n.is_empty()
+        && !n.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+        && !n.ends_with(['.', ' '])
+        && !is_device(n.split_at(n.find('.').unwrap_or(n.len())).0)
+}
+
+/// What extras bring so far, against `MAX_EXTRA_FILES` / `MAX_EXTRA_BYTES`.
+#[derive(Default)]
+struct Tally {
+    files: usize,
+    bytes: u64,
+}
+
+impl Tally {
+    fn add(&mut self, rel: &str, len: u64) -> Result<(), String> {
+        self.files += 1;
+        self.bytes += len;
+        if self.files > MAX_EXTRA_FILES || self.bytes > MAX_EXTRA_BYTES {
+            return Err(format!(
+                "{rel}: the files beside romfs and exefs are more than the installer takes ({MAX_EXTRA_FILES} files, {} MiB); unzip this mod into the mods folder by hand",
+                MAX_EXTRA_BYTES >> 20
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Checks one folder of an extra (links and special files are left out, as every walk here does):
+/// portable names, no two names that differ only in case (they would be one file on Windows), a
+/// path that is not too long, and the totals. Walks the whole tree.
+fn check_extra_dir(dir: &Path, rel: &str, tally: &mut Tally) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for e in std::fs::read_dir(dir).map_err(|e| format!("{rel}: {e}"))?.flatten() {
+        let Some(t) = kind(&e) else { continue };
+        let name = e.file_name().to_string_lossy().into_owned();
+        let at = format!("{rel}/{name}");
+        if !t.is_dir() && !t.is_file() {
+            continue;
+        }
+        if !portable_name(&name) || at.chars().count() > MAX_EXTRA_PATH {
+            return Err(format!("{at}: this name or path cannot be installed (not a valid Windows file name, or too long)"));
+        }
+        if !seen.insert(name.to_lowercase()) {
+            return Err(format!("{at}: another file or folder beside it has the same name in a different case"));
+        }
+        if t.is_dir() {
+            check_extra_dir(&e.path(), &at, tally)?;
+        } else {
+            tally.add(&at, e.metadata().map(|m| m.len()).unwrap_or(0))?;
+        }
+    }
+    Ok(())
+}
+
+/// The folders and files a mod's manifest names in `"data"` (top-level names beside its `romfs`),
+/// when it has that list: an author's own statement of what belongs to the mod.
+fn declared_extras(home: &Path) -> Option<Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(home.join("emblemweave.json")).ok()?).ok()?;
+    Some(v.get("data")?.as_array()?.iter().filter_map(|n| n.as_str().map(str::to_string)).collect())
+}
+
+/// What of a mod's folder is installed besides its `romfs` and `exefs`: the other top-level files and
+/// folders of the folder that directly holds them (never of a folder above it), such as a code mod's
+/// own data folder, README, LICENSE, source. The game and the Mods page read only `romfs`, `exefs` and
+/// the manifest, but a code mod that reads its own folder at run time (a DLL loading `<mod>/data/...`)
+/// works only if the folder is still there.
+///
+/// Left out: hidden entries (`.git`...), `__MACOSX`, links and special files, a folder named like the
+/// manifest, and `plugin.json` (the Mods page reads it at a mod's root to tell a runtime component
+/// from a mod; a download cannot bring one). When the manifest has a `"data"` list only those entries
+/// (and the manifest) are taken; with `ambiguous` (another choice of the download lies inside this
+/// folder) and no list only the manifest. A problem in what is taken (a name Windows cannot have,
+/// names that differ only in case, too long a path, more than the limits) fails the install with a
+/// message naming the entry.
+fn extra_entries(home: &Path, ambiguous: bool) -> Result<Vec<PathBuf>, String> {
+    let declared = declared_extras(home);
+    let listing = std::fs::read_dir(home).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut tally = Tally::default();
+    let mut out = Vec::new();
+    for e in &listing {
+        let Some(t) = kind(e) else { continue };
+        let n = e.file_name().to_string_lossy().into_owned();
+        let low = n.to_lowercase();
+        let manifest = low == "emblemweave.json" && t.is_file();
+        let skip = n.starts_with('.')
+            || n == "__MACOSX"
+            || low == "romfs"
+            || low == "exefs"
+            || low == "plugin.json"
+            || (low == "emblemweave.json" && !manifest)
+            || !(t.is_dir() || t.is_file());
+        if skip {
+            continue;
+        }
+        let wanted = manifest
+            || match &declared {
+                Some(list) => list.iter().any(|d| d.eq_ignore_ascii_case(&n)),
+                None => !ambiguous,
+            };
+        if !wanted {
+            continue;
+        }
+        if !portable_name(&n) || n.chars().count() > MAX_EXTRA_PATH {
+            return Err(format!("{n}: this name cannot be installed (not a valid Windows file name)"));
+        }
+        if !seen.insert(low) {
+            return Err(format!("{n}: another file or folder beside it has the same name in a different case"));
+        }
+        if t.is_dir() {
+            check_extra_dir(&e.path(), &n, &mut tally)?;
+        } else {
+            tally.add(&n, e.metadata().map(|m| m.len()).unwrap_or(0))?;
+        }
+        out.push(e.path());
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The names the extras are installed under, for `Info::extras`: the manifest is the launcher's own.
+fn extra_names(c: &Choice) -> Vec<String> {
+    c.extras
+        .iter()
+        .filter_map(|e| e.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|n| !n.eq_ignore_ascii_case("emblemweave.json"))
+        .collect()
+}
+
 fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
+    if let Some(e) = &c.extras_error {
+        return Err(e.clone());
+    }
     let mut needs_build = false;
     if let Some(r) = &c.romfs {
         copy_tree(r, &folder.join("romfs"))?;
@@ -1112,6 +1340,19 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
     if let Some(x) = &c.exefs {
         copy_tree(x, &folder.join("exefs"))?;
         needs_build |= exefs_has(x, &["sites"]) || exefs_has_patches(x);
+    }
+    for e in &c.extras {
+        let Some(name) = e.file_name() else { continue };
+        let to = folder.join(name);
+        // Looked at again here, without following links: the walk that chose it was earlier.
+        match std::fs::symlink_metadata(e) {
+            Ok(m) if m.is_dir() => copy_tree(e, &to)?,
+            Ok(m) if m.is_file() => {
+                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+                std::fs::copy(e, &to).map_err(|x| format!("copying {}: {x}", e.display()))?;
+            }
+            _ => {}
+        }
     }
     Ok(needs_build)
 }
@@ -1184,8 +1425,10 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
         info.variant = c.label.clone();
         info.installed = now();
         info.shipped = Some(shipped_settings(&partial));
-        let json = partial.join("emblemweave.json");
-        std::fs::write(&json, serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?).map_err(|e| format!("writing {}: {e}", json.display()))?;
+        info.extras = extra_names(c);
+        // The mod's own emblemweave.json came over with its other files: keys this launcher does not
+        // know stay (as in an update), the ones it records are written.
+        write_info(&partial, &info)?;
         rename_retry(&partial, &folder).map_err(|e| format!("moving {} into place: {e}", folder.display()))?;
         partials.retain(|x| x != &partial);
         placed.push(folder);
@@ -1337,6 +1580,114 @@ fn carry_settings(old: &Path, new: &Path, shipped: Option<&std::collections::BTr
         }
     }
     Ok(c)
+}
+
+/// The old copy's files in the folders and files it was installed with (`Info::extras`) that the new
+/// version does not ship, put into the new copy: what a code mod wrote there at run time (state, caches).
+/// A file the new version ships replaces the old one; one only the old copy has stays, also when an
+/// older version shipped it, as the installer does not record file by file what a version shipped.
+/// Returns the names of the old extras, which the new copy records.
+fn carry_extras(old: &Path, new: &Path, shipped: Option<&std::collections::BTreeMap<String, String>>) -> Result<Vec<String>, String> {
+    type Shipped<'a> = Option<&'a std::collections::BTreeMap<String, String>>;
+    // A settings default the old download shipped and the user left alone, which the new one no
+    // longer ships, is known to be stale (`carry_settings` drops it too).
+    fn stale(file: &Path, old: &Path, shipped: Shipped) -> bool {
+        let rel = file.strip_prefix(old).map(|r| r.to_string_lossy().replace('\\', "/").to_lowercase()).unwrap_or_default();
+        shipped.and_then(|s| s.get(&rel)).is_some_and(|h| sha256_file(file).as_ref() == Some(h))
+    }
+    // A file that cannot be kept fails the update: the old copy is still in place then.
+    fn keep(from: &Path, to: &Path) -> Result<(), String> {
+        let failed = |e: std::io::Error| format!("keeping {}: {e}", from.display());
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        std::fs::copy(from, to).map(|_| ()).map_err(failed)
+    }
+    // A name or path the launcher itself wrote into a manifest is a top-level file or folder of
+    // the mod, never `..` or a path: an edited manifest must not read or write outside it.
+    fn safe(n: &str) -> bool {
+        portable_name(n)
+    }
+    // The entries of `dir`, by lower-case name, so a name that differs only in case uses the
+    // spelling already there. Without that, Linux would get both `data` and `Data` where Windows
+    // has one folder. Built once per directory: a mod may bring thousands of files.
+    fn target_names(dir: &Path) -> Result<std::collections::HashMap<String, PathBuf>, String> {
+        let mut out = std::collections::HashMap::new();
+        let entries = std::fs::read_dir(dir).map_err(|e| format!("keeping {}: {e}", dir.display()))?;
+        for e in entries {
+            let e = e.map_err(|e| format!("keeping {}: {e}", dir.display()))?;
+            out.insert(e.file_name().to_string_lossy().to_lowercase(), e.path());
+        }
+        Ok(out)
+    }
+    fn target(dir: &Path, name: &str) -> Result<PathBuf, String> {
+        let exact = dir.join(name);
+        if std::fs::symlink_metadata(&exact).is_ok() {
+            return Ok(exact);
+        }
+        Ok(target_names(dir)?.get(&name.to_lowercase()).cloned().unwrap_or(exact))
+    }
+    fn walk(from: &Path, to: &Path, old: &Path, shipped: Shipped) -> Result<(), String> {
+        let failed = |e: std::io::Error| format!("keeping {}: {e}", from.display());
+        // An empty folder is part of the mod too: make it even when it holds no file.
+        std::fs::create_dir_all(to).map_err(failed)?;
+        let mut known = target_names(to)?;
+        let entries = std::fs::read_dir(from).map_err(failed)?;
+        for e in entries {
+            let e = e.map_err(failed)?;
+            let Some(t) = kind(&e) else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            let d = known.get(&name.to_lowercase()).cloned().unwrap_or_else(|| to.join(&name));
+            if t.is_dir() {
+                walk(&e.path(), &d, old, shipped)?;
+            } else if t.is_file() {
+                if d.is_dir() {
+                    return Err(format!("keeping {}: the new copy has a folder where the old copy has a file", e.path().display()));
+                }
+                if std::fs::symlink_metadata(&d).is_err() && !stale(&e.path(), old, shipped) {
+                    keep(&e.path(), &d)?;
+                }
+            }
+            known.insert(name.to_lowercase(), d);
+        }
+        Ok(())
+    }
+    let names = extras_of(old);
+    for n in &names {
+        if !safe(n) {
+            return Err(format!("emblemweave.json lists {n:?}, which is not a file or folder name in the mod folder"));
+        }
+        let from = old.join(n);
+        let to = target(new, n)?;
+        match std::fs::symlink_metadata(&from) {
+            Ok(m) if m.file_type().is_symlink() => {}
+            Ok(m) if m.is_dir() => walk(&from, &to, old, shipped)?,
+            Ok(m) if m.is_file() && std::fs::symlink_metadata(&to).is_ok() && to.is_dir() => {
+                return Err(format!("keeping {}: the new copy has a folder where the old copy has a file", from.display()));
+            }
+            Ok(m) if m.is_file() && std::fs::symlink_metadata(&to).is_err() && !stale(&from, old, shipped) => keep(&from, &to)?,
+            Ok(_) => {}
+            // The user removed it, or the mod never installed it: nothing to keep.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("keeping {}: {e}", from.display())),
+        }
+    }
+    Ok(names)
+}
+
+/// The new copy's emblemweave.json (the download's own) over the old copy's: keys an author or the
+/// user put in the old one stay, those the download has come from the download (`needs`, `license`...).
+/// The launcher's own fields are written over both by `write_info`.
+fn merge_manifest(old: &Path, new: &Path) {
+    let read = |d: &Path| {
+        std::fs::read_to_string(d.join("emblemweave.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.as_object().cloned())
+    };
+    let Some(mut merged) = read(old) else { return };
+    merged.extend(read(new).unwrap_or_default());
+    let _ = std::fs::write(new.join("emblemweave.json"), serde_json::to_string_pretty(&merged).unwrap_or_default());
 }
 
 /// What `carry_settings` carried over.
@@ -1664,9 +2015,16 @@ fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, k
     let shipped = shipped_settings(fresh);
     let path = current_path(old)?;
     let carried = carry_settings(&path, fresh, old.info.shipped.as_ref())?;
-    // Keys an author or the user put in emblemweave.json survive.
-    let _ = std::fs::copy(path.join("emblemweave.json"), fresh.join("emblemweave.json"));
+    // What the mod made at run time inside the folders it was installed with stays.
+    let kept_extras = carry_extras(&path, fresh, old.info.shipped.as_ref())?;
+    merge_manifest(&path, fresh);
     let mut info = p.info.clone();
+    info.extras = extra_names(c);
+    for n in kept_extras {
+        if fresh.join(&n).exists() && !info.extras.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+            info.extras.push(n);
+        }
+    }
     // The installed name stays: profiles and the load order refer to it.
     info.title = old.info.title.clone();
     info.variant = c.label.clone();
@@ -2383,6 +2741,381 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    /// A mod's other folders and files (a code mod's data folder, README, LICENSE, source) come with
+    /// it; hidden entries and `__MACOSX` do not; the mod's own emblemweave.json keeps the keys the
+    /// launcher does not record, and the ones it records are written as before.
+    #[test]
+    fn a_mods_other_folders_and_files_are_installed_with_it() {
+        let root = temp("extras");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        let m = a.join("Chars (Mikel)");
+        for f in [
+            "romfs/Character/x.bin",
+            "exefs/loader.dll",
+            "exefs/loader.sites",
+            "charloader/delta.jsonl",
+            "charloader/data/t.bin",
+            "README.md",
+            "LICENSE",
+            "source/gen.py",
+            ".git/config",
+        ] {
+            write(&m.join(f));
+        }
+        write(&m.join("__MACOSX/._x"));
+        std::fs::write(m.join("emblemweave.json"), r#"{"title":"Chars (Mikel)","version":"1.1.0","needs":"Loader"}"#).unwrap();
+        let r = install_from(&a, &mods, &Info { title: "Chars".into(), ..Info::default() }).unwrap();
+        assert_eq!(r.mods, vec!["Chars".to_string()]);
+        assert!(r.needs_build, "the hook sites still ask for a build");
+        let f = mods.join("Chars");
+        for k in ["romfs/Character/x.bin", "exefs/loader.dll", "exefs/loader.sites", "charloader/delta.jsonl", "charloader/data/t.bin", "README.md", "LICENSE", "source/gen.py", "emblemweave.json"] {
+            assert!(f.join(k).is_file(), "{k} installed");
+        }
+        assert_eq!(entries(&f), vec!["LICENSE", "README.md", "charloader", "emblemweave.json", "exefs", "romfs", "source"]);
+        assert_eq!(entries(&mods), vec!["Chars"], "no __MACOSX or .git copied");
+        assert!(!f.join("__MACOSX").exists() && !f.join(".git").exists());
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.join("emblemweave.json")).unwrap()).unwrap();
+        assert_eq!(v["needs"], "Loader", "a key the launcher does not know stays");
+        assert_eq!(v["title"], "Chars", "the installed name is recorded as before");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A mod with only `romfs` and `exefs` (or a bare RomFS folder) installs exactly as before: no extra entries.
+    #[test]
+    fn a_mod_with_only_romfs_and_exefs_gets_nothing_extra() {
+        let root = temp("plain");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        write(&a.join("Plain/romfs/Msg/a"));
+        write(&a.join("Plain/exefs/p.pchtxt"));
+        install_from(&a, &mods, &Info { title: "Plain".into(), ..Info::default() }).unwrap();
+        assert_eq!(entries(&mods.join("Plain")), vec!["emblemweave.json", "exefs", "romfs"]);
+        let b = root.join("b");
+        write(&b.join("Mod/GameData/Person.bin"));
+        write(&b.join("Mod/readme.txt"));
+        install_from(&b, &mods, &Info { title: "Bare".into(), ..Info::default() }).unwrap();
+        assert_eq!(entries(&mods.join("Bare")), vec!["emblemweave.json", "romfs"], "a bare RomFS folder is game data: nothing beside it is a mod folder");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// In a download with several mods each gets what is in its own folder. A mod with another mod
+    /// inside its folder cannot tell which files are whose: it gets none, unless its manifest lists them.
+    #[test]
+    fn each_mod_of_a_pack_gets_its_own_other_files_only() {
+        let root = temp("packextras");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        write(&a.join("Pack/romfs/Msg/a"));
+        write(&a.join("Pack/notes.txt"));
+        write(&a.join("Pack/Extra/romfs/Msg/b"));
+        write(&a.join("Pack/Extra/data/e.bin"));
+        let r = install_from(&a, &mods, &Info { title: "Pack".into(), ..Info::default() }).unwrap();
+        assert_eq!(r.mods.len(), 2, "{r:?}");
+        let mut with_data = 0;
+        for n in entries(&mods) {
+            let f = mods.join(&n);
+            assert!(!f.join("Extra").exists(), "{n}: the other mod's folder is not nested");
+            assert!(!f.join("notes.txt").exists(), "{n}: the outer mod does not know which files are its own");
+            if f.join("data/e.bin").is_file() {
+                with_data += 1;
+            }
+        }
+        assert_eq!(with_data, 1, "the inner mod keeps its own data folder");
+        // The outer mod's manifest says which are its own.
+        std::fs::write(a.join("Pack/emblemweave.json"), r#"{"data":["notes.txt"]}"#).unwrap();
+        let mods = root.join("mods2");
+        install_from(&a, &mods, &Info { title: "Pack".into(), ..Info::default() }).unwrap();
+        let with_notes = entries(&mods).into_iter().filter(|n| mods.join(n).join("notes.txt").is_file()).count();
+        assert_eq!(with_notes, 1, "a declared file comes along");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Only the folder that holds `romfs` lends its other files, never a wrapper above it; a manifest's
+    /// `data` list narrows it to what it names.
+    #[test]
+    fn other_files_come_from_the_mods_own_folder_only() {
+        let root = temp("samefolder");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        for f in ["Wrapper/Mod/romfs/Msg/a", "Wrapper/Mod/data/d.bin", "Wrapper/Mod/notes.txt", "Wrapper/support/lib.txt", "Wrapper/README.md"] {
+            write(&a.join(f));
+        }
+        install_from(&a, &mods, &Info { title: "Wrapped".into(), ..Info::default() }).unwrap();
+        let f = mods.join("Wrapped");
+        assert_eq!(entries(&f), vec!["data", "emblemweave.json", "notes.txt", "romfs"], "nothing from the wrapper level");
+        let b = root.join("b");
+        for f in ["Mod/romfs/Msg/a", "Mod/data/d.bin", "Mod/notes.txt", "Mod/other/o.bin"] {
+            write(&b.join(f));
+        }
+        std::fs::write(b.join("Mod/emblemweave.json"), r#"{"data":["Data"],"title":"Declared"}"#).unwrap();
+        install_from(&b, &mods, &Info { title: "Declared".into(), ..Info::default() }).unwrap();
+        assert_eq!(entries(&mods.join("Declared")), vec!["data", "emblemweave.json", "romfs"], "only what the manifest lists");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Extras are the mod's data, not content: a `.sites` file or `exefs` inside a copied folder is not
+    /// looked at by the Mods page, the site scan or the patch scan, and a `plugin.json` at the root is
+    /// not installed, so it cannot make the mod a runtime component.
+    #[test]
+    fn extras_are_not_content() {
+        let root = temp("inert");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        for f in ["Wrapper/Mod/romfs/Msg/a", "Wrapper/Mod/source/examples/demo/exefs/old.sites", "Wrapper/Mod/source/examples/demo/exefs/p.pchtxt", "Wrapper/Mod/source/examples/demo/exefs/x.dll"] {
+            write(&a.join(f));
+        }
+        std::fs::write(a.join("Wrapper/Mod/plugin.json"), r#"{"id":"org.xion.trinity.core","name":"Trinity Core"}"#).unwrap();
+        std::fs::write(a.join("Wrapper/Mod/emblemweave.json"), r#"{"extras":["romfs"]}"#).unwrap();
+        install_from(&a, &mods, &Info { title: "Inert".into(), ..Info::default() }).unwrap();
+        let f = mods.join("Inert");
+        assert!(f.join("source/examples/demo/exefs/old.sites").is_file(), "the folder is installed");
+        assert!(!f.join("plugin.json").exists(), "plugin.json is not installed");
+        assert!(exefs_dirs(&f).is_empty());
+        assert!(crate::sites::collect(&mods, "AA").unwrap().is_empty(), "an invalid sample .sites file cannot fail a build");
+        let m = list(&mods).remove(0);
+        assert_eq!(m.kind, Kind::RomFs);
+        assert_eq!(m.info.extras, vec!["source".to_string()], "the launcher's own record, not the manifest's");
+        assert_eq!(romfs_of(&m), Some(f.join("romfs")));
+        // The same folder unzipped by hand has no record: it is looked through as before.
+        std::fs::remove_file(f.join("emblemweave.json")).unwrap();
+        assert_eq!(exefs_dirs(&f).len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn link_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(target, link).is_ok()
+                || Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().map(|o| o.status.success()).unwrap_or(false)
+        }
+        #[cfg(not(windows))]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+    }
+
+    /// Links are left out at the top and inside extra folders; a folder named like the manifest is
+    /// left out, the manifest itself comes; Unicode names install.
+    #[test]
+    fn extras_skip_links_and_reserved_names_and_keep_unicode() {
+        let root = temp("extralinks");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        let outside = root.join("outside");
+        write(&outside.join("secret.txt"));
+        for f in ["Mod/romfs/Msg/a", "Mod/data/real.bin", "Mod/Données/日本語.txt", "Mod/emblemweave.json/inner.txt"] {
+            write(&a.join(f));
+        }
+        let linked = link_dir(&outside, &a.join("Mod/data/inside")) & link_dir(&outside, &a.join("Mod/toplink"));
+        install_from(&a, &mods, &Info { title: "Links".into(), ..Info::default() }).unwrap();
+        let f = mods.join("Links");
+        assert!(f.join("data/real.bin").is_file() && f.join("Données/日本語.txt").is_file());
+        assert!(f.join("emblemweave.json").is_file(), "the manifest is the launcher's file, not the download's folder");
+        assert!(!f.join("data/inside").exists() && !f.join("toplink").exists(), "no link is followed (made: {linked})");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Names, case collisions, long paths and the size limits fail the install with a message.
+    #[test]
+    fn extras_are_checked() {
+        for ok in ["README.md", "Données", "日本語.txt", "a b.ini"] {
+            assert!(portable_name(ok), "{ok}");
+        }
+        for bad in ["a:b", "x.", "x ", "con", "NUL.txt", "a|b", "q?", "tab\there", ""] {
+            assert!(!portable_name(bad), "{bad:?}");
+        }
+        let mut t = Tally::default();
+        assert!(t.add("a", MAX_EXTRA_BYTES).is_ok());
+        assert!(t.add("b", 1).unwrap_err().starts_with("b: "));
+        let mut t = Tally { files: MAX_EXTRA_FILES, bytes: 0 };
+        assert!(t.add("c", 0).is_err());
+        let root = temp("checks");
+        let home = root.join("Mod");
+        write(&home.join("romfs/a"));
+        let long = format!("{0}/{0}/{0}/f.txt", "d".repeat(60));
+        write(&home.join("data").join(&long));
+        let e = extra_entries(&home, false).unwrap_err();
+        assert!(e.contains("too long"), "{e}");
+        std::fs::remove_dir_all(home.join("data")).unwrap();
+        // Two spellings of one name: only a case-sensitive file system can hold them.
+        write(&home.join("Data/a.bin"));
+        write(&home.join("data/b.bin"));
+        if std::fs::read_dir(&home).unwrap().count() == 3 {
+            let e = extra_entries(&home, false).unwrap_err();
+            assert!(e.contains("different case"), "{e}");
+            std::fs::remove_dir_all(home.join("data")).unwrap();
+        }
+        write(&home.join("Cases/x.bin"));
+        write(&home.join("Cases/X.bin"));
+        if std::fs::read_dir(home.join("Cases")).unwrap().count() == 2 {
+            assert!(extra_entries(&home, false).unwrap_err().contains("different case"));
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A variant whose extras cannot be installed does not stop the other variants of the download:
+    /// the problem stays with its choice and fails only an install that picks it, leaving nothing.
+    #[test]
+    fn bad_extras_fail_only_their_own_choice() {
+        let root = temp("badvariant");
+        let mods = root.join("mods");
+        let gift = root.join("gift");
+        write(&gift.join("PC/romfs/Msg/a"));
+        write(&gift.join("PC/data/ok.bin"));
+        write(&gift.join("Switch/romfs/Msg/a"));
+        write(&gift.join("Switch/data").join(format!("{0}/{0}/{0}/f.txt", "d".repeat(60))));
+        let p = prepare_dir(&gift, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let at = |l: &str| p.choices.iter().position(|c| c.label == l).unwrap();
+        assert!(p.choices[at("PC")].extras_error.is_none());
+        let e = finish(&p, &[at("Switch")], &mods).unwrap_err();
+        assert!(e.contains("too long"), "{e}");
+        assert!(list(&mods).is_empty(), "nothing is left of the failed install");
+        finish(&p, &[at("PC")], &mods).unwrap();
+        assert!(list(&mods)[0].path.join("data/ok.bin").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An update replaces the files the new version ships, keeps what only the old copy has in the
+    /// folders it was installed with (state a code mod wrote there), and merges the manifest: the
+    /// download's own keys (`needs`, `license`) from the new one, the launcher's from the launcher.
+    #[test]
+    fn an_update_keeps_what_the_mod_made_in_its_folders() {
+        let root = temp("updextras");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        for f in ["Chars/romfs/Msg/a", "Chars/charloader/delta.jsonl", "Chars/charloader/gone.txt", "Chars/README.md", "Chars/settings.ini"] {
+            write(&a.join(f));
+        }
+        std::fs::write(a.join("Chars/emblemweave.json"), r#"{"needs":"Loader 1","license":"GPL-3"}"#).unwrap();
+        install_from(&a, &mods, &Info { title: "Chars".into(), version: "1.0.0".into(), ..Info::default() }).unwrap();
+        let f = mods.join("Chars");
+        write(&f.join("charloader/state.dat"));
+        write(&f.join("charloader/cache/c.bin"));
+        let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.join("emblemweave.json")).unwrap()).unwrap();
+        m["note"] = "mine".into();
+        std::fs::write(f.join("emblemweave.json"), m.to_string()).unwrap();
+        let old = list(&mods).remove(0);
+        let n = root.join("n");
+        std::fs::create_dir_all(n.join("Chars/charloader")).unwrap();
+        std::fs::create_dir_all(n.join("Chars/romfs/Msg")).unwrap();
+        std::fs::write(n.join("Chars/romfs/Msg/a"), "new").unwrap();
+        std::fs::write(n.join("Chars/charloader/delta.jsonl"), "new").unwrap();
+        std::fs::write(n.join("Chars/README.md"), "new").unwrap();
+        std::fs::write(n.join("Chars/emblemweave.json"), r#"{"needs":"Loader 2","license":"MIT","extras":["romfs"],"no_updates":true}"#).unwrap();
+        let p = prepare_dir(&n, None, Info { title: "Chars".into(), version: "1.1.0".into(), ..Info::default() }).unwrap();
+        finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
+        let read = |k: &str| std::fs::read_to_string(f.join(k)).unwrap();
+        assert_eq!(read("charloader/delta.jsonl"), "new", "a shipped file is replaced");
+        assert_eq!(read("README.md"), "new");
+        assert!(f.join("charloader/state.dat").is_file() && f.join("charloader/cache/c.bin").is_file(), "run-time files stay");
+        assert!(f.join("charloader/gone.txt").is_file(), "a file only the old copy has stays, shipped or not");
+        assert!(!f.join("settings.ini").exists(), "an untouched settings default the new version dropped does not come back");
+        let v: serde_json::Value = serde_json::from_str(&read("emblemweave.json")).unwrap();
+        assert_eq!((v["needs"].as_str(), v["license"].as_str(), v["note"].as_str()), (Some("Loader 2"), Some("MIT"), Some("mine")));
+        assert_eq!(v["version"], "1.1.0");
+        assert_eq!(v["extras"], serde_json::json!(["README.md", "charloader"]), "the launcher's record wins over the download's");
+        assert!(v.get("no_updates").is_none(), "so do its other fields");
+        assert!(list(&mods)[0].info.extras.contains(&"charloader".to_string()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A manifest's `extras` names are file or folder names, not paths: an edited one cannot
+    /// reach a file outside the mod folder when an update carries its extras.
+    #[test]
+    fn a_manifest_extra_cannot_escape_the_mod_folder() {
+        let root = temp("extraescape");
+        let old = root.join("old");
+        let new = root.join("new");
+        write(&old.join("romfs/Msg/a"));
+        write(&root.join("outside/secret.txt"));
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("emblemweave.json"), r#"{"extras":["../outside"]}"#).unwrap();
+        let e = carry_extras(&old, &new, None).unwrap_err();
+        assert!(e.contains("not a file or folder name"), "{e}");
+        assert!(!new.join("outside").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A copy installed before `Info::extras` was recorded has no list. Its other top-level
+    /// entries beside `romfs` and `exefs` are the mod's data, so an update keeps them.
+    #[test]
+    fn an_update_keeps_extras_of_a_copy_installed_before_they_were_recorded() {
+        let root = temp("legacyextras");
+        let mods = root.join("mods");
+        let installed = mods.join("Chars");
+        write(&installed.join("romfs/Msg/a"));
+        write(&installed.join("charloader/state.dat"));
+        std::fs::write(installed.join("emblemweave.json"), r#"{"title":"Chars","version":"1.0.0"}"#).unwrap();
+        let old = list(&mods).remove(0);
+        assert!(old.info.extras.is_empty(), "the old manifest records no extras");
+        let n = root.join("n");
+        write(&n.join("Chars/romfs/Msg/a"));
+        std::fs::write(n.join("Chars/emblemweave.json"), r#"{"title":"Chars","version":"2.0.0"}"#).unwrap();
+        let p = prepare_dir(&n, None, Info { title: "Chars".into(), version: "2.0.0".into(), ..Info::default() }).unwrap();
+        finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
+        assert!(installed.join("charloader/state.dat").is_file(), "the run-time file is kept");
+        assert!(list(&mods)[0].info.extras.contains(&"charloader".to_string()), "the new manifest records it");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An update keeps empty extra folders, and merges an old extra whose spelling differs only in
+    /// case into the new version's folder instead of creating two folders on Linux.
+    #[test]
+    fn an_update_keeps_empty_extra_folders_and_folds_a_case_variant() {
+        let root = temp("extracase");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        write(&a.join("Gift/romfs/Msg/a"));
+        std::fs::create_dir_all(a.join("Gift/charloader/cache")).unwrap();
+        std::fs::write(a.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
+        install_from(&a, &mods, &Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let old = list(&mods).remove(0);
+        let n = root.join("n");
+        write(&n.join("Gift/romfs/Msg/a"));
+        write(&n.join("Gift/CharLoader/new.bin"));
+        std::fs::write(n.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
+        let p = prepare_dir(&n, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
+        let f = mods.join("Gift");
+        let names = entries(&f);
+        let extra = names.iter().find(|n| n.eq_ignore_ascii_case("charloader")).expect("the extra folder");
+        assert_eq!(names.iter().filter(|n| n.eq_ignore_ascii_case("charloader")).count(), 1, "{names:?}");
+        assert!(f.join(extra).join("cache").is_dir(), "the empty old folder is kept");
+        assert!(f.join(extra).join("new.bin").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An extra that is a file in the old copy and a folder in the new one cannot be merged
+    /// silently: the update fails before the old copy is moved aside.
+    #[test]
+    fn an_update_stops_when_an_extra_changes_between_file_and_folder() {
+        let root = temp("extraconflict");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        write(&a.join("Gift/romfs/Msg/a"));
+        write(&a.join("Gift/data"));
+        std::fs::write(a.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
+        install_from(&a, &mods, &Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let old = list(&mods).remove(0);
+        let n = root.join("n");
+        write(&n.join("Gift/romfs/Msg/a"));
+        write(&n.join("Gift/data/new.bin"));
+        std::fs::write(n.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
+        let p = prepare_dir(&n, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let e = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap_err();
+        assert!(e.contains("folder where the old copy has a file"), "{e}");
+        let f = mods.join("Gift");
+        assert!(f.join("data").is_file() && !f.join("data/new.bin").exists(), "the old copy is still in place");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// Builds of a mod for different platforms exclude each other: of several
     /// picked only the recommended one is switched on, or the first picked
     /// when the recommended one is not among them. Optional parts of one mod
@@ -2969,7 +3702,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg.new")).unwrap(), "t=2", "the new default is beside it");
         assert!(!mods.join("_Quick Save/exefs/turn.cfg.old").exists());
         assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/quick.ini")).unwrap(), "a=5\nb=2\n", "a legacy .ini is merged");
-        assert_eq!(l[0].info.shipped.as_ref().unwrap().keys().cloned().collect::<Vec<_>>(), vec!["exefs/quick.ini".to_string(), "exefs/turn.cfg".to_string()], "the update records what it shipped");
+        assert_eq!(l[0].info.shipped.as_ref().unwrap().keys().cloned().collect::<Vec<_>>(), vec!["exefs/quick.ini".to_string(), "exefs/turn.cfg".to_string(), "settings.ini".to_string()], "the update records what it shipped (settings.ini beside the exefs too)");
         assert!(!mods.join("_Quick Save/exefs/old_only.dll").exists(), "files the new version dropped go");
         let _ = std::fs::remove_dir_all(root);
     }

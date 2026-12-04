@@ -127,8 +127,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld cmake ninja-build python3 \
             libvulkan-dev mesa-vulkan-drivers libx11-dev libxext-dev libxrandr-dev \
-            libxi-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev \
+            libxi-dev libxtst-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev \
             wayland-protocols libegl1-mesa-dev libgles2-mesa-dev libasound2-dev
+      - name: Fetch the pinned ASTC encoder sources
+        run: |
+          set -euo pipefail
+          dst=engine/fefw-recomp/tools/textures/third_party/astc-encoder
+          if [ -f "$dst/Source/astcenc.h" ]; then
+            exit 0
+          fi
+          archive="$RUNNER_TEMP/astc-encoder-5.7.1.tar.gz"
+          stage="$RUNNER_TEMP/astc-encoder-unpack"
+          curl -fsSL --retry 5 --retry-all-errors -o "$archive" \
+            https://github.com/ARM-software/astc-encoder/archive/refs/tags/5.7.1.tar.gz
+          echo "37ff3928c4c156fb3ac0d1adb5df144ff9c5cdbc8a8e1ffeb20229cc7f35c767  $archive" | sha256sum -c -
+          rm -rf "$stage" && mkdir -p "$stage" "$(dirname "$dst")"
+          tar -xzf "$archive" -C "$stage"
+          mv "$stage/astc-encoder-5.7.1" "$dst"
       # The lifted modules come from the player's own dump and are not in this
       # repository. Empty archives let this job compile, link and start the real
       # native executable; they do not stand in for a playable game. A local run

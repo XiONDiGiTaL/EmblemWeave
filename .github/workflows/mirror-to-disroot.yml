@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mirror:
+    if: github.repository == 'XiONDiGiTaL/EmblemWeave'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
