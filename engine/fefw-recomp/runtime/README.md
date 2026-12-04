@@ -39,6 +39,17 @@ Requirements: Windows x64, the Visual Studio Build Tools (`env.cmd` calls `vcvar
 
 Output goes to `build\<config in lower case>`, so Release builds to `build\release`.
 
+The graphics tests use the Khronos validation layer cached under
+`engine\fefw-recomp\.cache\vulkan-validation`. The runner keeps that cache out of
+`work` and `build`, so a cleanup of either does not remove it:
+
+    pwsh scripts\run_gfx_tests.ps1                 run every gfx group
+    pwsh scripts\run_gfx_tests.ps1 gfx_device      run one group
+
+It sets `VK_LAYER_PATH`, enables `NXRT_GFX_VALIDATION`, and runs
+`build\release\nxrt_gfx_tests.exe`. If the cache is empty, it can seed it from
+the Vulkan SDK or the legacy `work\vulkan-validation` folder.
+
 The ABI header `nxrecomp/ctx.h` comes from the recompiler (S1). CMake looks for it in `..\recomp\include` relative to the checkout (`NXRT_RECOMP_INCLUDE`, see `CMakeLists.txt`). `include/nxrt/abi.h` asserts `NXRECOMP_ABI_VERSION == 3`. A git worktree does not contain `..\recomp`, so it has to be configured once by hand with `-DNXRT_RECOMP_INCLUDE=<path of the recomp checkout>/include`. The CMake cache keeps the value for later `build.ps1` runs.
 
 Test groups: 84 in the current build (`nxrt_tests.exe --list` prints the exact set; it includes `crash`, `diag_memory`, `eh`, `hipc`, `hooks`, `ipc`, `kernel_sync`, `kernel_threads`, `loader`, `log_config`, `memguard`, `memory`, `mod_api`, `runtime_e2e`, `runtime_lifecycle`, `smoke`, `soak`, the `svc_*` service groups and `watchdog`). Beside them, 25 CTest entries `lift_*` run lifted programs (see Lifted-code tests). CMake reads the `NXTEST_GROUP` line of each test source and creates one CTest entry per group, with a 120 s timeout. To run one group directly, use `build\release\nxrt_tests.exe <group>`. `nxrt_tests.exe --list` prints the groups, `--all` runs everything and `--child <name>` runs a child-process mode (for example `crash_av`, `crash_trap`, `crash_stackoverflow`). The graphics shell has its own 78 groups in `nxrt_gfx_tests` (see docs/S4b.md).

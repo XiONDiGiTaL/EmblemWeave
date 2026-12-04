@@ -289,6 +289,73 @@ NXTEST(corpus_all_blocks_through_shader_cache) {
     CHECK_EQ(mismatches, size_t(0));
 }
 
+// Every supported module in the configured cache, loaded through the runtime's own cache path. The corpus manifest this
+// group usually uses is the small stand-in; the large Linux cache is checked with NXRT_NVN_SHADER_CACHE pointing at it.
+// The module count is the distinct hash count, not the 45k manifest rows that name the same blocks.
+NXTEST(cache_all_supported_modules_load) {
+    if (!shader_cache().is_open()) {
+        nxtest::skip("shader cache not open (no results.tsv in the configured or default folder)");
+        return;
+    }
+    std::string tsv;
+    if (!read_file(fs::path(shader_cache().dir()) / "results.tsv", tsv)) {
+        nxtest::skip("results.tsv unreadable");
+        return;
+    }
+    const std::vector<std::string> lines = split(tsv, '\n');
+    if (lines.empty()) {
+        nxtest::skip("results.tsv empty");
+        return;
+    }
+    const std::vector<std::string> head = split(lines[0], '\t');
+    int hash_col = -1, status_col = -1;
+    for (size_t i = 0; i < head.size(); i++) {
+        if (head[i] == "hash") hash_col = int(i);
+        if (head[i] == "status") status_col = int(i);
+    }
+    if (hash_col < 0 || status_col < 0) {
+        nxtest::skip("results.tsv has no hash/status columns");
+        return;
+    }
+
+    std::map<std::string, bool> seen;
+    std::map<std::string, size_t> stages;
+    std::vector<std::string> missing_hashes;
+    size_t rows = 0, supported = 0, loaded = 0, missing = 0, unsupported = 0;
+    for (size_t i = 1; i < lines.size(); i++) {
+        std::string line = lines[i];
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::vector<std::string> cells = split(line, '\t');
+        if (cells.size() <= size_t(std::max(hash_col, status_col))) continue;
+        const std::string& hash = cells[size_t(hash_col)];
+        const std::string& status = cells[size_t(status_col)];
+        if (hash.empty() || !seen.emplace(hash, true).second) continue;
+        rows++;
+        const bool is_supported = status == "ok" || status == "ok-retry";
+        if (!is_supported) {
+            unsupported++;
+            continue;
+        }
+        supported++;
+        const ShaderInfo* info = shader_cache().load_stub(hash);
+        if (!info || info->spirv.empty()) {
+            missing++;
+            if (missing_hashes.size() < 10) missing_hashes.push_back(hash);
+            continue;
+        }
+        loaded++;
+        stages[stage_name(info->stage)]++;
+    }
+
+    std::printf("    cache modules: %zu checked, %zu supported, %zu loaded, %zu missing, %zu unsupported\n", rows, supported, loaded,
+                missing, unsupported);
+    for (const auto& [stage, count] : stages) std::printf("    stage %-24s %zu\n", stage.c_str(), count);
+    for (const std::string& hash : missing_hashes) std::printf("    missing %s\n", hash.c_str());
+    CHECK(rows > 0);
+    CHECK_EQ(loaded, supported);
+    CHECK_EQ(missing, size_t(0));
+}
+
 // The preload pack (nvn_shaders.cpp "the preload pack") round trip: a cache whose order file lists 40 real shaders writes
 // <dir>.preload.pack.new after its boot preload; the next cache renames it to preload.pack and serves those shaders from it with the
 // .spv files gone. Real .spv files because load_stub reflects them; skipped without a shader cache.

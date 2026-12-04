@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The SDL3 host sink (src/services/audio_sdl.cpp) and the service's fallback when no audio server is available. The CTest entry
-// sets SDL_AUDIODRIVER=dummy so the no-server cases are deterministic; device cases skip when open() has no endpoint.
+// The SDL3 host sink (src/services/audio_sdl.cpp) and the service's fallback when no audio server is available. The
+// svc_audio_sdl CTest entry sets SDL_AUDIODRIVER=dummy so the no-server cases are deterministic; device cases skip when
+// open() has no endpoint. The svc_audio_sdl_alsa_null entry forces SDL_AUDIODRIVER=alsa with tests/alsa-null.conf, whose
+// default PCM is ALSA's null plugin, so the device queue, overfill and 6-channel cases run without a sound server.
 #ifndef _WIN32
 
 #include <cmath>

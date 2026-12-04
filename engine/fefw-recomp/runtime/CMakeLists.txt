@@ -350,6 +350,12 @@ if(NXRT_BUILD_TESTS)
     if(TEST svc_audio_sdl)
         # Force SDL's no-device driver: the test asserts that the sink refuses dummy playback and the service falls back to null.
         set_tests_properties(svc_audio_sdl PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+        # A second entry opens ALSA's built-in null PCM through the checked-in configuration, so the device queue,
+        # overfill and 6-channel cases run in CI without a sound server. The dummy entry above keeps covering the
+        # no-server fallback.
+        add_test(NAME svc_audio_sdl_alsa_null COMMAND nxrt_tests svc_audio_sdl WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(svc_audio_sdl_alsa_null PROPERTIES TIMEOUT 120
+            ENVIRONMENT "SDL_AUDIODRIVER=alsa;ALSA_CONFIG_PATH=${CMAKE_CURRENT_SOURCE_DIR}/tests/alsa-null.conf")
     endif()
     if(TEST write_watch)
         set_tests_properties(write_watch PROPERTIES TIMEOUT 300)   # 3000 region rebuilds under four faulting writers: 90-110 s on 4 cores

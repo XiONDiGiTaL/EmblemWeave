@@ -32,6 +32,8 @@ save/
 node_modules/
 target/
 bin/
+# local caches (the validation layer runner keeps its layer here)
+.cache/
 # the portable toolchain (apps/emblemweave/src/portable.rs): archives, unpacked folders and the executables linked from them
 tools/download/
 tools/unpack/

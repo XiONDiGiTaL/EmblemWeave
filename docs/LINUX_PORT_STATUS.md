@@ -31,7 +31,7 @@ compilation and unit tests; it is not a runtime verification.
 | Native game executable | Build, link and headless start verified | `fefw` is a 186 MB unstripped ELF PIE; `ldd` has no unresolved library. A headless boot reaches ABI 3, registers 57 SVC handlers and stops at the missing RomFS (no dump on this host). Not a gameplay test |
 | Native Linux audio | Build and fallback verified; playback not verified | SDL3 `AudioSink` and device enumeration; 61/61 portable CTest groups pass with `SDL_AUDIODRIVER=dummy`; no-server logs `audio: no audio output device: using the null sink (no sound)`. No PipeWire/PulseAudio/ALSA server or device exists on this host, so real playback, hotplug and 5.1 output were not run |
 | Launcher native build mode | Implemented, type-checked | `platform::build_supported()` detects Linux tools; `linux::build_native` runs `build_game.sh`, builds/finds the Linux shader translator, writes `programs.bin` and the SPIR-V cache, writes POSIX `fefw.ini`, and `game_exe`/`exe_defect` accept ELF. `cargo check` and the focused Linux tests pass; the GUI path was not run |
-| Native Linux shader cache | Implemented, translation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; a 400-module sample of the large cache also passed. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
+| Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Not verified | No Steam installation with Proton and a game dump was used; WSLg has no GPU and no Proton |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
 
@@ -61,9 +61,10 @@ compilation and unit tests; it is not a runtime verification.
 * **Also re-translated the existing large corpus.** `work/shaders/corpus` (12,088 distinct code blocks extracted
   earlier from the game, not generated in this session) was translated by the same Linux ELF into a separate
   output folder with `--no-val`: **12,009 `ok`, 79 unsupported compute blocks, 12,009 `.spv`**, the same counts as
-  the older cache. A 400-module sample of that output passed `spirv-val`; the older cache differs on 4,538 modules
-  because it predates the current translator, while a block translated by the current Windows and Linux ELFs was
-  byte-identical. Extraction from a live RomFS and the runtime load of the large cache were not repeated.
+  the older cache. All 12,009 modules in that output passed the full `spirv-val` validation step; the older cache
+  differs on 4,538 modules because it predates the current translator, while a block translated by the current
+  Windows and Linux ELFs was byte-identical. Extraction from a live RomFS and the runtime load of the large cache
+  were not repeated.
 * **No live dump was available:** the native GUI build was not run, extraction from a RomFS was not exercised,
   and the ASTC upload remains unverified. The core Rust report logic is covered by
   `engine::tests::the_shader_report_counts_work_not_just_files`; the Linux launcher compiles with `cargo check`
@@ -94,16 +95,18 @@ compilation and unit tests; it is not a runtime verification.
   installed before configuring so SDL has a real driver to build; without them it builds dummy/disk only and the
   no-server fallback is what remains.
 * **Tests:** `test_svc_sdl.cpp` covers the no-server fallback (auto and explicit `sdl`), open/close and device listing.
-  CTest sets `SDL_AUDIODRIVER=dummy` for `svc_audio_sdl`. `test_audio_sink_opts.cpp` now runs on Linux too. Result:
-  **61/61 portable CTest groups pass** in `/home/xiondigital/.cache/ew-audio-build` (clang 21.1.8, CMake 4.2.3,
-  Ninja 1.13.2, WSL2 Ubuntu 26.04); `svc_audio_sdl` reports 4 passed and 3 skipped (the three device tests skip
-  under dummy).
+  CTest keeps `svc_audio_sdl` under `SDL_AUDIODRIVER=dummy` for the fallback, and adds
+  `svc_audio_sdl_alsa_null`, which forces `SDL_AUDIODRIVER=alsa` with
+  `ALSA_CONFIG_PATH=runtime/tests/alsa-null.conf` (the checked-in configuration whose default PCM is `type null`).
+  `test_audio_sink_opts.cpp` now runs on Linux too. Result: **61/61 portable CTest groups pass** in
+  `/home/xiondigital/.cache/ew-audio-build` (clang 21.1.8, CMake 4.2.3, Ninja 1.13.2, WSL2 Ubuntu 26.04); the dummy
+  entry reports 4 passed and 3 skipped (the three device tests skip under dummy), and the ALSA-null entry reports
+  5 passed and 2 skipped (the dummy-specific fallback checks skip).
 * **Device path without a server:** ALSA's built-in `null` PCM gives SDL a real playback device with no sound server
-  or hardware. With `SDL_AUDIODRIVER=alsa` and an `ALSA_CONFIG_PATH` whose default PCM is `type null`, the same
-  `svc_audio_sdl` group reports **no failures** (typically 4–5 passed, 2–3 skipped): stereo accepted-frame accounting
-  and the 6-channel reopen pass, and overfill/drop accounting runs when the null backend does not drain the queue
-  instantly. The dummy-specific fallback checks skip. This exercises the SDL device open/resume and queue path, not
-  physical output. The native `fefw` target also relinked with SDL3.
+  or hardware. `svc_audio_sdl_alsa_null` runs this in CI: stereo accepted-frame accounting, overfill/drop accounting
+  when the null backend does not drain the queue instantly, and the 6-channel reopen all pass. Only the dummy-specific
+  fallback checks skip. This exercises the SDL device open/resume and queue path, not physical output. The native `fefw`
+  target also relinked with SDL3.
 * **Still not verified:** actual sound (this WSL host has no PipeWire/PulseAudio/ALSA server and no device), device
   hotplug/recovery, 5.1 output, and gameplay audio through RomFS. Those need a desktop or Deck run with a real server.
   The old entries below that say "no native sink" describe the state before this change.
