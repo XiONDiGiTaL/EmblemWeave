@@ -4467,4 +4467,70 @@ mod tests {
         assert_eq!(dll_api(b"nxmod_init nxp.ui"), (true, true));
         assert_eq!(dll_api(b"MZ nothing here"), (false, false));
     }
+
+    /// Runs real GameBanana downloads through `prepare` + `finish`, the way
+    /// the Mods page does. Off unless `EW_MOD_PACKAGES` names a folder of
+    /// archives, so a normal test run never depends on downloaded files.
+    #[test]
+    fn real_packages_install() {
+        let Ok(dir) = std::env::var("EW_MOD_PACKAGES") else { return };
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")))
+            .collect();
+        files.sort();
+        let root = temp("real-packages");
+        let mut ok = 0;
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for zip in &files {
+            let name = zip.file_name().unwrap().to_string_lossy().into_owned();
+            let lower = name.to_lowercase();
+            if lower.contains("source") || lower.contains("-src") {
+                println!("SKIP {name}: source only, the launcher never offers it for install");
+                continue;
+            }
+            let mods = root.join(&name).join("mods");
+            let p = match prepare(zip, Info::default()) {
+                Ok(p) => p,
+                Err(e) => {
+                    println!("RESULT {name} FAIL prepare: {e}");
+                    failed.push((name, e));
+                    continue;
+                }
+            };
+            let all: Vec<usize> = (0..p.choices.len()).collect();
+            let picks: Vec<usize> = if all.len() < 2 { all } else if p.exclusive(&all) { vec![p.recommended()] } else { all };
+            let labels: Vec<String> = picks.iter().map(|&i| format!("{}#{}", p.choices[i].label, p.choices[i].files)).collect();
+            println!(
+                "PREPARE {name}: choices={} picks={labels:?} platform_builds={} patch_only={} exefs_only={} unusable_exefs={}",
+                p.choices.len(),
+                p.platform_builds(),
+                p.patch_only,
+                p.exefs_only,
+                p.unusable_exefs
+            );
+            let r = finish(&p, &picks, &mods);
+            p.discard();
+            match r {
+                Ok(inst) => {
+                    let names: Vec<String> = inst.mods.clone();
+                    let listed: Vec<String> = list(&mods).into_iter().map(|m| format!("{}:{}", m.name, if m.enabled { "on" } else { "off" })).collect();
+                    println!(
+                        "RESULT {name} OK installed={names:?} listed={listed:?} needs_build={} parts={} off_for={:?}",
+                        inst.needs_build, inst.parts, inst.off_for
+                    );
+                    ok += 1;
+                }
+                Err(e) => {
+                    println!("RESULT {name} FAIL finish: {e}");
+                    failed.push((name, e));
+                }
+            }
+        }
+        println!("SUMMARY ok={ok} failed={} of {}", failed.len(), files.len());
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(failed.is_empty(), "failed to install: {failed:?}");
+    }
 }
