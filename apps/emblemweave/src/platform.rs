@@ -123,10 +123,11 @@ pub fn forget_compat_runner() {
 /// Why `build_supported` said no.
 pub fn build_unsupported_reason() -> String {
     if cfg!(target_os = "linux") {
-        "A native Linux build needs clang, CMake, Ninja and Python 3 on PATH. Install them with your distribution's \
-         package manager (docs/LINUX_BUILD.md), then press Build the game again. The Proton path still runs a \
-         prebuilt fefw.exe when one is installed."
-            .into()
+        format!(
+            "A native Linux build needs clang, clang++, CMake, Ninja, Python 3 and bash on PATH.\n\n{}\n\n\
+             The Proton path still runs a prebuilt fefw.exe when one is installed.",
+            crate::deps::LINUX_TOOLS_HINT
+        )
     } else {
         format!(
             "EmblemWeave builds the game with the Windows toolchain (Visual Studio's clang-cl through vcvars64.bat). \

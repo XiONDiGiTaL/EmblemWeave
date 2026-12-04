@@ -116,9 +116,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     });
                     ui.add_space(4.0);
                     let missing = if host_builds { crate::engine::missing_tools() } else { Vec::new() };
-                    let damage = crate::portable::damage();
+                    let damage = if cfg!(windows) { crate::portable::damage() } else { Vec::new() };
+                    let fetch = crate::portable::fetch_status();
                     let (text, colour) = if building {
                         ("Building the game from your dump; progress is in the status bar and on Diagnostics.".to_string(), p.body)
+                    } else if fetch.running {
+                        (format!("Preparing build tools automatically: {}", fetch.line), p.warn)
+                    } else if !missing.is_empty() && fetch.error.is_some() {
+                        (format!("The automatic build-tool download did not finish: {}. Open Requirements to retry.", fetch.error.as_deref().unwrap_or("")), p.warn)
                     } else if !damage.is_empty() {
                         ("Some files of the carried build toolchain are missing; Repair restores them.".to_string(), p.warn)
                     } else if ready {

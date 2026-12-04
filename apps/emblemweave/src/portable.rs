@@ -485,6 +485,14 @@ pub fn damage_deep() -> Vec<Damage> {
 /// A line per carried piece for `--verify-tools`: what is intact, what is not, and whether an older install has no
 /// manifest to check against.
 pub fn verify_report() -> (String, bool) {
+    if !cfg!(windows) {
+        return (
+            "the carried toolchain is the Windows clang-cl/CMake/Ninja/Python set; on Linux install the native \
+             tools with the distribution package manager instead"
+                .into(),
+            false,
+        );
+    }
     let Some(tools) = dir() else {
         return ("the engine folder engine/fefw-recomp was not found".into(), false);
     };
@@ -649,6 +657,13 @@ fn install_selected(pieces: &[&'static Piece], progress: &dyn Fn(f32, String), f
 /// fresh, hash-verified toolchain and a manifest for an install from before manifests existed. Trims an existing full LLVM
 /// install, then removes the archives a successful install leaves behind.
 pub fn install_all(progress: &dyn Fn(f32, String)) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err(
+            "the carried toolchain is Windows-only. On Linux, install clang, clang++, CMake, Ninja, Python 3 and \
+             bash with your distribution's package manager; the native build then uses them directly."
+                .into(),
+        );
+    }
     let pieces: Vec<&'static Piece> = PIECES.iter().collect();
     trim_after_fetch(install_selected(&pieces, progress, true))
 }
@@ -667,6 +682,9 @@ fn trim_after_fetch(r: Result<(), String>) -> Result<(), String> {
 /// without touching the network. `progress` covers the selected pieces, 0..1. This is what Overview's Repair runs, so a
 /// player no longer needs `EmblemWeave.exe --fetch-tools` after an antivirus quarantine.
 pub fn repair_damaged(progress: &dyn Fn(f32, String)) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("there is no carried Windows toolchain to repair on this platform".into());
+    }
     let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
     let damaged = damaged_in(&tools);
     if damaged.is_empty() {
@@ -676,15 +694,69 @@ pub fn repair_damaged(progress: &dyn Fn(f32, String)) -> Result<(), String> {
     trim_after_fetch(install_selected(&damaged, progress, false))
 }
 
+/// The state the first-run fetch reports to the setup guide and the Requirements page. Before this, progress
+/// existed only in `tools/fetch.log`, so a player saw "missing" rows while a download was already running and
+/// pressed Install for the same tools again.
+#[derive(Clone, Debug, Default)]
+pub struct FetchStatus {
+    pub running: bool,
+    pub fraction: f32,
+    pub line: String,
+    pub error: Option<String>,
+}
+
+static FETCH_STATUS: std::sync::OnceLock<std::sync::Mutex<FetchStatus>> = std::sync::OnceLock::new();
+
+fn fetch_cell() -> &'static std::sync::Mutex<FetchStatus> {
+    FETCH_STATUS.get_or_init(|| std::sync::Mutex::new(FetchStatus::default()))
+}
+
+fn update_fetch(change: impl FnOnce(&mut FetchStatus)) {
+    if let Ok(mut status) = fetch_cell().lock() {
+        change(&mut status);
+    }
+}
+
+/// A snapshot for the interface. A poisoned lock only means a previous update panicked; showing the
+/// last known state is better than making the guide wait forever.
+pub fn fetch_status() -> FetchStatus {
+    fetch_cell().lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+pub fn fetch_in_progress() -> bool {
+    fetch_status().running
+}
+
+fn finish_fetch(error: Option<String>, line: String) {
+    update_fetch(|status| {
+        status.running = false;
+        status.fraction = 1.0;
+        status.line = line;
+        status.error = error;
+    });
+}
+
 /// Starts the first-run fetch in the background, once. Only the pieces the PC does not already have are downloaded.
-/// Progress goes to `tools/fetch.log` so it can be watched, and the Requirements page picks the pieces up as Carried on
-/// its next check.
+/// Progress is kept in [`FETCH_STATUS`] for the guide and Requirements page and mirrored to `tools/fetch.log`.
 pub fn auto_start() {
+    // These are Windows executables. A Linux launcher builds with the system clang/CMake/Ninja instead; downloading
+    // 300 MB of PE binaries into tools/bin would be wasted and would put the wrong tools first on the build PATH.
+    if !cfg!(windows) {
+        return;
+    }
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    update_fetch(|status| {
+        *status = FetchStatus {
+            running: true,
+            fraction: 0.0,
+            line: "Checking which build tools can be carried…".into(),
+            error: None,
+        };
+    });
     std::thread::spawn(|| {
         let wanted: Vec<&'static Piece> = PIECES
             .iter()
@@ -692,11 +764,20 @@ pub fn auto_start() {
             .collect();
         if wanted.is_empty() {
             let _ = trim_after_fetch(Ok(()));
+            // Compute the new report before clearing `running`: the UI repaints while the fetch is in
+            // progress, so this guarantees the frame that sees it stop already has the fresh rows.
+            crate::deps::warm();
+            finish_fetch(None, "Every build tool is already available".into());
             return;
         }
         use std::io::Write;
         let log = std::cell::RefCell::new(dir().and_then(|d| fs::File::create(d.join("fetch.log")).ok()));
         let r = install_selected(&wanted, &|frac, line| {
+            update_fetch(|status| {
+                status.running = true;
+                status.fraction = frac.clamp(0.0, 1.0);
+                status.line = line.clone();
+            });
             if let Some(f) = log.borrow_mut().as_mut() {
                 let _ = writeln!(f, "{:>3.0}% {line}", frac * 100.0);
                 let _ = f.flush();
@@ -707,7 +788,17 @@ pub fn auto_start() {
                 let _ = writeln!(f, "failed: {e}");
             }
         }
-        let _ = trim_after_fetch(r);
+        let r = trim_after_fetch(r);
+        // The report is computed from what is now in tools/bin. Refresh it before clearing `running` so the
+        // guide and Requirements page stop showing the old "missing" rows without the player pressing Check again.
+        // A failed fetch is left for the next manual check; it must not leave the UI stuck on "running".
+        if r.is_ok() {
+            crate::deps::warm();
+        }
+        match &r {
+            Ok(()) => finish_fetch(None, "Build tools are ready".into()),
+            Err(e) => finish_fetch(Some(e.clone()), "The automatic build-tool download did not finish".into()),
+        }
     });
 }
 

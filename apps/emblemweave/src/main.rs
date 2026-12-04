@@ -1575,6 +1575,10 @@ impl eframe::App for App {
         if crate::deps::cached().is_none() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        // The first-run fetch reports progress from its own thread; keep the guide and Overview live while it runs.
+        if crate::portable::fetch_in_progress() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         // A launch that drew nothing says so here, while the window is still
         // on screen and the player can act on it.
         while let Some((said, good)) = crate::engine::take_play_alert() {
@@ -2033,8 +2037,11 @@ fn check_toolchain_cli() -> i32 {
     }
     // #147: a "not found" row without the lookup is not actionable. Print the
     // exact names and directories NASM detection tried, including the common
-    // installer paths that are not on PATH.
-    println!("\n{}", crate::deps::nasm_search_report());
+    // installer paths that are not on PATH. The native Linux build does not use
+    // NASM or the Windows toolchain, so neither report belongs there.
+    if cfg!(windows) {
+        println!("\n{}", crate::deps::nasm_search_report());
+    }
     let blocking = crate::deps::blocking(&rows);
     for row in &blocking {
         let install = match row.dep.install {
@@ -2058,7 +2065,20 @@ missing: {} (needs {})
     if !blocking.is_empty() {
         return 1;
     }
-    if !tc.problems.is_empty() {
+    if !cfg!(windows) {
+        // The Windows probe below looks for vswhere, the Windows SDK and clang-cl. On Linux the native build uses
+        // the system clang/CMake/Ninja, so a ready native toolchain is a success, not a list of missing Windows parts.
+        return if crate::platform::build_supported() {
+            println!("\nnative Linux toolchain: clang, CMake, Ninja, Python and bash are present; Build the game uses them");
+            0
+        } else {
+            println!(
+                "\nproblem: the native Linux build tools are not all present. {} Then run this check again.",
+                crate::deps::LINUX_TOOLS_HINT
+            );
+            1
+        };
+    } else if !tc.problems.is_empty() {
         for p in &tc.problems {
             println!(
                 "
@@ -2383,7 +2403,7 @@ fn main() -> eframe::Result<()> {
     // The dependency table the docs carry, from the registry the build checks:
     // the same text goes into README.md and docs/TROUBLESHOOTING.md.
     if args.iter().any(|a| a == "--print-requirements") {
-        print!("{}", crate::deps::markdown());
+        print!("{}", crate::deps::active_markdown());
         std::process::exit(0);
     }
     // Unpack a package whose RomFS is packed with zstd, the step the build does on its own, so it can be run by hand on a package.

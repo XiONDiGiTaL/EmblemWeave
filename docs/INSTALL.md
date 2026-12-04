@@ -126,7 +126,7 @@ found before anything installed on the PC, and the Requirements page reports it 
 On first run it fetches **only the pieces the PC does not already have**: LLVM 23, CMake 3.25+, Ninja and Python 3.9+
 are checked first, so a machine that already has them downloads nothing. `EmblemWeave.exe --fetch-tools` forces the
 four pinned pieces into the foreground, which is what a build machine should run. Progress from the automatic fetch goes
-to `tools\fetch.log`.
+to `tools\fetch.log` and is shown in the setup guide and on Requirements while it runs.
 
 | Piece | Archive | Pinned SHA-256 |
 | --- | --- | --- |

@@ -1235,7 +1235,7 @@ pub fn have_winget() -> bool {
 pub fn install_lines_for(tools: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tool in tools {
-        let Some(install) = crate::deps::DEPS
+        let Some(install) = crate::deps::active()
             .iter()
             .find(|d| d.name == *tool)
             .and_then(|d| d.install)

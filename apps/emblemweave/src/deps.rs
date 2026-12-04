@@ -41,6 +41,8 @@ pub enum Detect {
     VsCpp,
     WindowsSdk,
     Clang,
+    /// A Linux clang/clang++ pair, with no clang-cl or lld-link.
+    ClangUnix,
     Cmake,
     Ninja,
     Nasm,
@@ -51,8 +53,12 @@ pub enum Detect {
     DotnetRuntime,
     Translator,
     Python,
+    /// The lifter's Python packages in the interpreter the Linux build will actually use.
+    PythonReqs,
     Zbic,
     CCompiler,
+    /// The shell that runs `recomp/scripts/build_game.sh` on Linux.
+    Bash,
 }
 
 /// How to install a dependency, when the launcher can do more than describe it.
@@ -109,6 +115,13 @@ pub struct Dep {
 
 /// Where a person installs the Windows SDK when the Visual Studio installer did not bring it.
 pub const WINDOWS_SDK_URL: &str = "https://learn.microsoft.com/en-us/windows/apps/windows-sdk/";
+
+/// The one manual step for the native Linux toolchain. Every Linux row uses it, so `manual_fixes` can
+/// print it once instead of repeating the same paragraph for clang, CMake, Ninja, Python and bash.
+pub const LINUX_TOOLS_HINT: &str = "Install the native build tools with your distribution's package manager. \
+Fedora/Bazzite: sudo dnf install clang clang-tools-extra lld cmake ninja-build python3 bash (on an immutable \
+Bazzite image use sudo rpm-ostree install ... and reboot). Debian/Ubuntu: sudo apt install clang lld cmake \
+ninja-build python3 bash. Arch: sudo pacman -S clang lld cmake ninja python bash. Then press Check again.";
 
 /// The registry. Order is the order the Requirements page and the docs show:
 /// the toolchain first, then the build's own helpers, then what decoding and
@@ -283,6 +296,102 @@ pub static DEPS: &[Dep] = &[
         note: "Compiles the C the launcher's own recompiler emits. zig through the ziglang wheel, zig on PATH, or LLVM's clang.",
     },
 ];
+
+/// The native Linux build's registry. It deliberately does not contain Visual Studio, the Windows SDK,
+/// NASM, zbic or the launcher's own Windows C compiler: none of them is used by `build_game.sh` on Linux.
+/// The Windows registry above stays the source of the published Windows requirements table.
+pub static LINUX_DEPS: &[Dep] = &[
+    Dep {
+        key: "clang",
+        name: "Clang and Clang++",
+        min: Some("18"),
+        min_parts: &[18],
+        detect: Detect::ClangUnix,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "Compiles the native runtime, the lifted game modules and the Linux shader tools. clang++ from the same install is required.",
+    },
+    Dep {
+        key: "cmake",
+        name: "CMake",
+        min: Some("3.25"),
+        min_parts: &[3, 25],
+        detect: Detect::Cmake,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "Generates the native build files.",
+    },
+    Dep {
+        key: "ninja",
+        name: "Ninja",
+        min: None,
+        min_parts: &[],
+        detect: Detect::Ninja,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "Runs one compiler per core over the generated build files.",
+    },
+    Dep {
+        key: "bash",
+        name: "Bash",
+        min: None,
+        min_parts: &[],
+        detect: Detect::Bash,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "Runs the native build script. It is present on normal desktop distributions.",
+    },
+    Dep {
+        key: "python",
+        name: "Python 3",
+        min: Some("3.9"),
+        min_parts: &[3, 9],
+        detect: Detect::Python,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build, Stage::Decode],
+        note: "Prepares the ExeFS and runs the lifter that produces the native game modules.",
+    },
+    Dep {
+        key: "python-reqs",
+        name: "Python lifter packages",
+        min: None,
+        min_parts: &[],
+        detect: Detect::PythonReqs,
+        install: Some(Install::Manual(
+            "From the engine folder: python3 -m venv tools/.venv && tools/.venv/bin/python -m pip install -r \
+             recomp/requirements.txt (install python3-venv first on Debian/Ubuntu). Then press Check again.",
+        )),
+        need: Need::Always,
+        stages: &[Stage::Build, Stage::Decode],
+        note: "capstone, lz4, pyelftools, zbic, zstandard and unicorn are imported by the lifter and the dump preparation scripts. The build uses tools/.venv when it exists.",
+    },
+    Dep {
+        key: "translator",
+        name: "Shader translator",
+        min: None,
+        min_parts: &[],
+        detect: Detect::Translator,
+        install: None,
+        need: Need::Always,
+        stages: &[Stage::Translate],
+        note: "Turns the game's shaders into SPIR-V. Releases carry a Linux build; building it from source needs the .NET SDK.",
+    },
+];
+
+/// The registry this host actually uses. The Requirements page, the setup guide and the pre-build checks
+/// all read this, so a Linux launcher cannot report Visual Studio or the Windows SDK as missing.
+pub fn active() -> &'static [Dep] {
+    if cfg!(target_os = "linux") {
+        LINUX_DEPS
+    } else {
+        DEPS
+    }
+}
 
 /// What was found for one dependency.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -621,19 +730,35 @@ pub fn pythons() -> Vec<Py> {
     let mut out: Vec<Py> = Vec::new();
     let mut candidates: Vec<(PathBuf, Vec<&'static str>)> = Vec::new();
     if let Some(root) = crate::engine::root() {
-        // The interpreter the release carries, before any the PC has: it is the one the translator runs.
-        let carried = root.join("tools").join("bin").join("python.exe");
-        if carried.is_file() {
-            candidates.push((carried, Vec::new()));
-        }
-        let venv = root.join("tools").join(".venv").join("Scripts").join("python.exe");
-        if venv.is_file() {
-            candidates.push((venv, Vec::new()));
+        if cfg!(windows) {
+            // The interpreter the Windows release carries, before any the PC has: it is the one the translator runs.
+            let carried = root.join("tools").join("bin").join("python.exe");
+            if carried.is_file() {
+                candidates.push((carried, Vec::new()));
+            }
+            let venv = root.join("tools").join(".venv").join("Scripts").join("python.exe");
+            if venv.is_file() {
+                candidates.push((venv, Vec::new()));
+            }
+        } else {
+            // A Windows `python.exe` cannot run on a native Linux host, even when a shared/cross-used engine
+            // folder still has one in tools/bin. Use the lifter venvs the Linux setup creates, then the system.
+            for venv in ["tools/.venv/bin/python", "recomp/.venv/bin/python"] {
+                let path = root.join(venv);
+                if path.is_file() {
+                    candidates.push((path, Vec::new()));
+                }
+            }
         }
     }
-    candidates.push((PathBuf::from("python"), Vec::new()));
-    candidates.push((PathBuf::from("py"), vec!["-3"]));
-    candidates.push((PathBuf::from("python3"), Vec::new()));
+    if cfg!(windows) {
+        candidates.push((PathBuf::from("python"), Vec::new()));
+        candidates.push((PathBuf::from("py"), vec!["-3"]));
+        candidates.push((PathBuf::from("python3"), Vec::new()));
+    } else {
+        candidates.push((PathBuf::from("python3"), Vec::new()));
+        candidates.push((PathBuf::from("python"), Vec::new()));
+    }
     for (program, leading) in candidates {
         let mut args = leading.clone();
         args.extend(["-c", "import sys;print('%d.%d.%d' % sys.version_info[:3])"]);
@@ -690,6 +815,18 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             match from_vars.or_else(crate::toolchain::sdk_selected) {
                 Some(sdk) => Status::Ready { version: sdk.version, path: Some(sdk.include) },
                 None => Status::Missing,
+            }
+        }
+        Detect::ClangUnix => {
+            let cc = versioned("clang", &["--version"]);
+            let cxx = versioned("clang++", &["--version"]);
+            match (cc, cxx) {
+                (Some((version, path)), Some(_)) => status_for(Some((version, path)), dep.min_parts),
+                (Some((version, path)), None) => Status::TooOld {
+                    found: format!("{version} (clang++ is not on PATH)"),
+                    path,
+                },
+                _ => Status::Missing,
             }
         }
         Detect::Clang => {
@@ -788,6 +925,21 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             Some(cmd) => Status::Ready { version: cmd.join(" "), path: None },
             None => Status::Missing,
         },
+        Detect::Bash => status_for(versioned("bash", &["--version"]), dep.min_parts),
+        Detect::PythonReqs => {
+            // `build_game.sh` uses tools/.venv when it is executable and otherwise falls back to python3, so check
+            // only the interpreter it would select. A system Python with the packages must not hide a broken venv.
+            let Some(py) = pythons().into_iter().next() else { return Status::Missing };
+            let mut args = py.leading.clone();
+            args.extend([
+                "-c",
+                "import capstone, lz4, elftools, zbic, zstandard, unicorn; print('lifter packages import')",
+            ]);
+            match run(&py.program, &args) {
+                Some(_) => Status::Ready { version: "lifter packages import".into(), path: Some(py.program) },
+                None => Status::Missing,
+            }
+        }
     }
 }
 
@@ -810,7 +962,8 @@ pub fn needed(dep: &Dep, bundled: bool) -> bool {
 pub fn check() -> Vec<Row> {
     crate::toolchain::refresh_installed_path();
     let bundled = crate::engine::bundled_harness();
-    DEPS.iter()
+    active()
+        .iter()
         .map(|dep| {
             let required = needed(dep, bundled.is_some());
             let status = if dep.detect == Detect::DotnetRuntime && !required {
@@ -874,14 +1027,17 @@ pub fn install_lines(rows: &[Row]) -> Vec<String> {
 /// The changes a person has to make by hand, for the rows that block and have no
 /// runnable install line.
 pub fn manual_fixes(rows: &[Row]) -> Vec<String> {
-    blocking(rows)
-        .into_iter()
-        .filter_map(|r| match r.dep.install {
-            Some(Install::Manual(text)) => Some(text.to_string()),
-            None => Some(format!("{}: {}", r.dep.name, r.dep.note)),
-            _ => None,
-        })
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for text in blocking(rows).into_iter().filter_map(|r| match r.dep.install {
+        Some(Install::Manual(text)) => Some(text.to_string()),
+        None => Some(format!("{}: {}", r.dep.name, r.dep.note)),
+        _ => None,
+    }) {
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -892,8 +1048,19 @@ pub fn manual_fixes(rows: &[Row]) -> Vec<String> {
 /// compares those files with this text, so the docs cannot describe a different
 /// set of requirements than the launcher checks.
 pub fn markdown() -> String {
+    markdown_for(DEPS)
+}
+
+/// The table for the host actually running the command. `--print-requirements` on Linux lists the native
+/// toolchain rather than the Windows one. The checked-in docs keep using [`markdown`] because they describe
+/// the Windows release.
+pub fn active_markdown() -> String {
+    markdown_for(active())
+}
+
+fn markdown_for(deps: &[Dep]) -> String {
     let mut s = String::from("| Dependency | Needed for | Version | Missing it |\n| --- | --- | --- | --- |\n");
-    for dep in DEPS {
+    for dep in deps {
         let needed_for = if dep.need == Need::Optional {
             format!("{} (optional)", dep.stages.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "))
         } else if dep.need == Need::OnlyWhenUnbundled {
@@ -1149,6 +1316,46 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         }
         assert!(table.contains("only without the bundled translator"), "the .NET SDK's condition is in the table");
         assert!(table.contains("`winget install --id LLVM.LLVM"));
+    }
+
+    /// The native Linux build must never be blocked by a Windows-only component. This is the regression
+    /// that made a fresh Linux install show Visual Studio, the Windows SDK and NASM as missing.
+    #[test]
+    fn the_linux_registry_uses_native_tools_only() {
+        let names: Vec<&str> = LINUX_DEPS.iter().map(|d| d.name).collect();
+        for windows_only in ["Visual Studio", "Windows", "NASM", "PowerShell", ".NET"] {
+            assert!(
+                !names.iter().any(|name| name.contains(windows_only)),
+                "the Linux registry still asks for {windows_only}: {names:?}"
+            );
+        }
+        for key in ["clang", "cmake", "ninja", "bash", "python", "python-reqs", "translator"] {
+            assert!(LINUX_DEPS.iter().any(|d| d.key == key), "the Linux registry is missing {key}");
+        }
+    }
+
+    #[test]
+    fn the_active_registry_is_the_one_for_this_host() {
+        if cfg!(target_os = "linux") {
+            assert_eq!(active().len(), LINUX_DEPS.len());
+            assert_eq!(active()[0].key, "clang");
+        } else {
+            assert_eq!(active().len(), DEPS.len());
+            assert_eq!(active()[0].key, "vs");
+        }
+    }
+
+    /// Every Linux row sharing one package-manager instruction must not print that paragraph five times.
+    #[test]
+    fn the_linux_install_hint_is_shown_once() {
+        let rows: Vec<Row> = LINUX_DEPS
+            .iter()
+            .filter(|d| d.key != "python-reqs" && d.key != "translator")
+            .map(|dep| Row { dep, status: Status::Missing, required: true })
+            .collect();
+        let fixes = manual_fixes(&rows);
+        assert_eq!(fixes.len(), 1, "one package-manager instruction, not one per tool: {fixes:?}");
+        assert!(fixes[0].contains("clang"), "{}", fixes[0]);
     }
 
     #[test]

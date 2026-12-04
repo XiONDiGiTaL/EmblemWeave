@@ -37,9 +37,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::progress_bar(ui, &p, None);
             ui.add_space(7.0);
             ui.label(
-                crate::i18n::text(
-                    "This runs in the background: Visual Studio, Windows SDK, LLVM, CMake, Ninja, Python and the packaged shader tools are checked independently. It usually takes a few seconds on the first launch.",
-                )
+                crate::i18n::text(if cfg!(windows) {
+                    "This runs in the background: Visual Studio, Windows SDK, LLVM, CMake, Ninja, Python and the packaged shader tools are checked independently. It usually takes a few seconds on the first launch."
+                } else {
+                    "This runs in the background: clang, clang++, CMake, Ninja, Python 3, bash and the packaged shader tools are checked independently. It usually takes a few seconds on the first launch."
+                })
                 .size(12.0)
                 .color(p.body),
             );
@@ -64,6 +66,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let missing_lines = deps::install_lines(&rows);
     let manual = deps::manual_fixes(&rows);
     let all_ready = blocking.is_empty();
+    let fetch = crate::portable::fetch_status();
+
+    if fetch.running {
+        widgets::section(ui, &p, "Preparing build tools", |ui| {
+            widgets::status_line(ui, &p, Tone::Neutral, "Downloading automatically", &fetch.line);
+            ui.add_space(4.0);
+            widgets::progress_bar(ui, &p, Some(fetch.fraction));
+            ui.label(
+                crate::i18n::text("The launcher is fetching the toolchain it can carry. This is a one-time download; the page updates when it finishes.")
+                    .size(11.0)
+                    .color(p.muted),
+            );
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        });
+    } else if !all_ready {
+        if let Some(error) = &fetch.error {
+            widgets::section(ui, &p, "Preparing build tools", |ui| {
+                widgets::error_note(ui, &p, &format!("The automatic tool download did not finish: {error}"));
+                ui.label(
+                    crate::i18n::text("Press Check again to retry, or install the remaining tools below. The log is in tools/fetch.log.")
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            });
+        }
+    }
 
     // Readiness, in one sentence and with the next action beside it.
     widgets::section(ui, &p, "Readiness", |ui| {
@@ -81,8 +109,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // pushing the missing-tool rows and manual instructions below the fold.
             let width = ui.available_width();
             ui.allocate_ui_with_layout(egui::vec2(width, 40.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can_install = !missing_lines.is_empty() && crate::engine::have_winget();
-                if !all_ready
+                let can_install = cfg!(windows) && !fetch.running && !missing_lines.is_empty() && crate::engine::have_winget();
+                if cfg!(windows) && !all_ready
                     && widgets::primary_button(ui, &p, "Install what is missing", can_install)
                         .on_hover_text(if crate::engine::have_winget() {
                             if missing_lines.is_empty() {
@@ -125,7 +153,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(3.0);
             ui.label(crate::i18n::text(format!("• {line}")).size(11.5).color(p.body));
         }
-        if deps::row(&rows, "sdk").is_some_and(|r| r.blocking()) {
+        if cfg!(windows) && deps::row(&rows, "sdk").is_some_and(|r| r.blocking()) {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 let installer_available = crate::toolchain::visual_studio_installer().is_file();

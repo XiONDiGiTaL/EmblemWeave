@@ -42,15 +42,23 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // where no install is possible. That screen exists only on a build host; elsewhere the engine
     // step explains where the engine comes from.
     let host_builds = crate::platform::build_supported();
+    // Windows and Linux are both native build hosts. `build_supported` is false on Linux until the tools are
+    // present, so using it here would hide the tools screen from exactly the user who needs to install them and
+    // send them to the Proton path instead. The capability is the platform; the toolchain is checked on step 2.
+    let native_platform = cfg!(windows) || cfg!(target_os = "linux");
+    let fetch = crate::portable::fetch_status();
     let step = guide_step(
         app.config.onboarding.step,
-        host_builds,
+        native_platform,
         data_ready || detecting || app.game.checks.is_empty(),
-        rows.is_some() && blocking > 0,
+        // On a native host whose toolchain is not present yet, stay on the tools screen even before the first
+        // background dependency report arrives. Otherwise a stored step 3 briefly shows the Proton path on a
+        // Linux machine that is about to be told to install clang.
+        (native_platform && !host_builds) || (rows.is_some() && blocking > 0),
         ready,
     );
 
-    let titles = if host_builds {
+    let titles = if native_platform {
         ["Welcome to EmblemWeave", "Choose your game files", "Install the build tools", "Build the native game", "You are ready to play"]
     } else {
         ["Welcome to EmblemWeave", "Choose your game files", "Install the build tools", "Get the Windows engine", "You are ready to play"]
@@ -59,7 +67,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let subtitle = if step == 0 {
         "A one-time setup, with the real state of your PC shown at every step.".to_string()
     } else {
-        format!("Step {} of {}  ·  saved automatically", screen_number(host_builds, step), screen_count(host_builds))
+        format!("Step {} of {}  ·  saved automatically", screen_number(native_platform, step), screen_count(native_platform))
     };
 
     #[derive(Clone, Copy)]
@@ -85,13 +93,31 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         ui.set_min_height(300.0);
         match step {
             0 => {
-                ui.label(crate::i18n::text(if host_builds { "A native PC copy, built from your own copy of the game." } else { "A Windows PC build of the game, run through Proton from your own copy." }).font(theme::display(18.0)).color(p.ink));
+                ui.label(crate::i18n::text(if native_platform { "A native PC copy, built from your own copy of the game." } else { "A Windows PC build of the game, run through Proton from your own copy." }).font(theme::display(18.0)).color(p.ink));
                 ui.add_space(5.0);
-                ui.label(crate::i18n::text("Nothing is downloaded or run without asking. Your game dump is read where it is; saves, mods and settings stay in the launcher's own folder.").size(12.0).color(p.body));
+                ui.label(crate::i18n::text(if cfg!(windows) {
+                    "The launcher checks this PC and downloads the build tools it can carry into its own folder; it does not install system-wide tools without asking. Your game dump is read where it is, and saves, mods and settings stay in the launcher's own folder."
+                } else {
+                    "Nothing is downloaded or run without asking. Your game dump is read where it is, and saves, mods and settings stay in the launcher's own folder."
+                }).size(12.0).color(p.body));
                 ui.add_space(14.0);
                 intro_row(ui, &p, 1, "Point at your game files", "Choose the folder that holds exefs and romfs. The guide checks what it can read before it lets you continue.");
-                intro_row(ui, &p, 2, if host_builds { "Install the tools once" } else { "Get the Windows engine" }, if host_builds { "The guide asks Windows to install only what this PC is missing. A release with the bundled shader translator needs no .NET SDK." } else { "Point the launcher at an engine folder built on a Windows PC. Nothing is compiled on this Linux host." });
-                intro_row(ui, &p, 3, if host_builds { "Build once, then play" } else { "Play through Proton" }, if host_builds { "The first build is the slow one. Later builds only redo what changed, and this guide remembers where you stopped." } else { "The engine runs through Proton, umu-run or Wine. Saves, mods and settings stay in this launcher's folder." });
+                let tools_title = if cfg!(windows) {
+                    "Install the tools once"
+                } else if native_platform {
+                    "Install the native tools"
+                } else {
+                    "Get the Windows engine"
+                };
+                let tools_body = if cfg!(windows) {
+                    "The guide asks Windows to install only what this PC is missing. A release with the bundled shader translator needs no .NET SDK."
+                } else if native_platform {
+                    "The guide checks clang, clang++, CMake, Ninja, Python 3 and bash. Requirements names the packages for your distribution; nothing from Windows is needed."
+                } else {
+                    "Point the launcher at an engine folder built on a Windows PC. Nothing is compiled on this Linux host."
+                };
+                intro_row(ui, &p, 2, tools_title, tools_body);
+                intro_row(ui, &p, 3, if native_platform { "Build once, then play" } else { "Play through Proton" }, if native_platform { "The first build is the slow one. Later builds only redo what changed, and this guide remembers where you stopped." } else { "The engine runs through Proton, umu-run or Wine. Saves, mods and settings stay in this launcher's folder." });
             }
             1 => {
                 ui.label(crate::i18n::text("EmblemWeave reads these files once; it never changes or moves them.").size(12.0).color(p.body));
@@ -129,13 +155,35 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui.label(crate::i18n::text("Advanced setup can point at each file separately and decode a packed package.").size(10.5).color(p.muted));
             }
             2 => {
-                ui.label(crate::i18n::text("Only the tools that block this build are shown. The release's bundled translator removes the .NET SDK requirement on a normal install.").size(12.0).color(p.body));
+                ui.label(crate::i18n::text(if cfg!(windows) {
+                    "Only the tools that block this build are shown. The release's bundled translator removes the .NET SDK requirement on a normal install."
+                } else {
+                    "Only the native tools that block this build are shown. The launcher cannot install system packages for you, but Requirements gives the command for your distribution."
+                }).size(12.0).color(p.body));
+                if fetch.running {
+                    ui.add_space(8.0);
+                    widgets::status_line(ui, &p, Tone::Neutral, "Preparing build tools", &fetch.line);
+                    ui.add_space(4.0);
+                    widgets::progress_bar(ui, &p, Some(fetch.fraction));
+                    ui.label(crate::i18n::text("The launcher is downloading the tools it can carry. Wait for this to finish before installing anything else.").size(10.5).color(p.muted));
+                } else if let Some(error) = &fetch.error {
+                    // A failure from an earlier launch is not news once the tools are actually present.
+                    if !rows.as_deref().is_some_and(|r| crate::deps::blocking(r).is_empty()) {
+                        ui.add_space(8.0);
+                        widgets::error_note(ui, &p, &format!("The automatic tool download did not finish: {error}"));
+                        ui.label(crate::i18n::text("You can retry with Check again, or install the remaining tools from Requirements.").size(10.5).color(p.muted));
+                    }
+                }
                 ui.add_space(9.0);
                 match rows.as_deref() {
                     None => {
                         ui.horizontal(|ui| {
                             ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                            ui.label(crate::i18n::text("Checking Visual Studio, LLVM, CMake and the other build tools…").size(12.0).color(p.body));
+                            ui.label(crate::i18n::text(if cfg!(windows) {
+                                "Checking Visual Studio, LLVM, CMake and the other build tools…"
+                            } else {
+                                "Checking clang, CMake, Ninja, Python and bash…"
+                            }).size(12.0).color(p.body));
                         });
                     }
                     Some(rows) => {
@@ -169,22 +217,26 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                         ui.add_space(9.0);
-                        let can_install = !install_lines.is_empty() && crate::engine::have_winget();
+                        let can_install = cfg!(windows) && !fetch.running && !install_lines.is_empty() && crate::engine::have_winget();
                         ui.horizontal_wrapped(|ui| {
-                            if widgets::primary_button(ui, &p, "Install missing tools", can_install)
-                                .on_hover_text(if install_lines.is_empty() {
-                                    "The remaining tool needs the manual step above.".to_string()
-                                } else {
-                                    format!("Runs these in a new window, one after another:\n{}", install_lines.join("\n"))
-                                })
-                                .clicked()
-                            {
-                                action.set(Some(Action::Install));
+                            if cfg!(windows) {
+                                if widgets::primary_button(ui, &p, "Install missing tools", can_install)
+                                    .on_hover_text(if fetch.running {
+                                        "The launcher is already downloading the tools it can carry. Wait for that to finish.".to_string()
+                                    } else if install_lines.is_empty() {
+                                        "The remaining tool needs the manual step above.".to_string()
+                                    } else {
+                                        format!("Runs these in a new window, one after another:\n{}", install_lines.join("\n"))
+                                    })
+                                    .clicked()
+                                {
+                                    action.set(Some(Action::Install));
+                                }
                             }
                             if widgets::button(ui, &p, "Check again", true).clicked() {
                                 action.set(Some(Action::Recheck));
                             }
-                            if !blocking_rows.is_empty() && !crate::engine::have_winget() {
+                            if cfg!(windows) && !blocking_rows.is_empty() && !crate::engine::have_winget() {
                                 ui.label(crate::i18n::text("winget is not available; Requirements lists the manual links.").size(10.5).color(p.warn));
                             }
                         });
