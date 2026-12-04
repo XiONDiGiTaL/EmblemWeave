@@ -23,19 +23,19 @@ starts, and the Requirements page names each missing one with the command that i
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
 | --- | --- | --- | --- |
-| Visual Studio C++ tools | Build the game | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
+| Visual Studio C++ tools | Build the game | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
 | Windows 10/11 SDK | Build the game | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
-| LLVM (clang-cl and lld-link) | Build the game | 23 | `winget install --id LLVM.LLVM --exact --accept-package-agreements --accept-source-agreements` |
-| CMake | Build the game | 3.25 | `winget install --id Kitware.CMake --exact --accept-package-agreements --accept-source-agreements` |
-| Ninja | Build the game | any | `winget install --id Ninja-build.Ninja --exact --accept-package-agreements --accept-source-agreements` |
-| NASM | Build the game | 2.14 | `winget install --id NASM.NASM --exact --accept-package-agreements --accept-source-agreements` |
-| Git | Build the game (optional) | any | `winget install --id Git.Git --exact --accept-package-agreements --accept-source-agreements` |
-| PowerShell 7 | Build the game (optional) | 7 | `winget install --id Microsoft.PowerShell --exact --accept-package-agreements --accept-source-agreements` |
-| uv | Build the game (optional) | any | `winget install --id astral-sh.uv --exact --accept-package-agreements --accept-source-agreements` |
-| .NET 10 SDK | Build the game (only without the bundled translator) | 10 | `winget install --id Microsoft.DotNet.SDK.10 --exact --accept-package-agreements --accept-source-agreements` |
+| LLVM (clang-cl and lld-link) | Build the game | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| CMake | Build the game | 3.25 | `winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Ninja | Build the game | any | `winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| NASM | Build the game | 2.14 | `winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Git | Build the game (optional) | any | `winget install --id Git.Git --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| PowerShell 7 | Build the game (optional) | 7 | `winget install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| uv | Build the game (optional) | any | `winget install --id astral-sh.uv --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| .NET 10 SDK | Build the game (only without the bundled translator) | 10 | `winget install --id Microsoft.DotNet.SDK.10 --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | .NET runtime | Shaders (optional) | 10 | Only runs a translator that was built here without being published as one executable. The bundled one carries its own runtime. |
 | Shader translator | Shaders | any | Turns the game's shaders into SPIR-V. The release zip carries it, published with its own .NET runtime. |
-| Python | Decode | 3.9 | `winget install --id Python.Python.3.12 --exact --accept-package-agreements --accept-source-agreements` |
+| Python | Decode | 3.9 | `winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | zbic (Python package) | Decode | any | `py -m pip install zbic` |
 | C compiler | Recompilation | any | `py -m pip install ziglang` |
 <!-- requirements:end -->

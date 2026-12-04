@@ -22,25 +22,48 @@ that compiles the translator from source.
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
 | --- | --- | --- | --- |
-| Visual Studio C++ tools | Build the game | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
+| Visual Studio C++ tools | Build the game | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
 | Windows 10/11 SDK | Build the game | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
-| LLVM (clang-cl and lld-link) | Build the game | 23 | `winget install --id LLVM.LLVM --exact --accept-package-agreements --accept-source-agreements` |
-| CMake | Build the game | 3.25 | `winget install --id Kitware.CMake --exact --accept-package-agreements --accept-source-agreements` |
-| Ninja | Build the game | any | `winget install --id Ninja-build.Ninja --exact --accept-package-agreements --accept-source-agreements` |
-| NASM | Build the game | 2.14 | `winget install --id NASM.NASM --exact --accept-package-agreements --accept-source-agreements` |
-| Git | Build the game (optional) | any | `winget install --id Git.Git --exact --accept-package-agreements --accept-source-agreements` |
-| PowerShell 7 | Build the game (optional) | 7 | `winget install --id Microsoft.PowerShell --exact --accept-package-agreements --accept-source-agreements` |
-| uv | Build the game (optional) | any | `winget install --id astral-sh.uv --exact --accept-package-agreements --accept-source-agreements` |
-| .NET 10 SDK | Build the game (only without the bundled translator) | 10 | `winget install --id Microsoft.DotNet.SDK.10 --exact --accept-package-agreements --accept-source-agreements` |
+| LLVM (clang-cl and lld-link) | Build the game | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| CMake | Build the game | 3.25 | `winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Ninja | Build the game | any | `winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| NASM | Build the game | 2.14 | `winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Git | Build the game (optional) | any | `winget install --id Git.Git --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| PowerShell 7 | Build the game (optional) | 7 | `winget install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| uv | Build the game (optional) | any | `winget install --id astral-sh.uv --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| .NET 10 SDK | Build the game (only without the bundled translator) | 10 | `winget install --id Microsoft.DotNet.SDK.10 --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | .NET runtime | Shaders (optional) | 10 | Only runs a translator that was built here without being published as one executable. The bundled one carries its own runtime. |
 | Shader translator | Shaders | any | Turns the game's shaders into SPIR-V. The release zip carries it, published with its own .NET runtime. |
-| Python | Decode | 3.9 | `winget install --id Python.Python.3.12 --exact --accept-package-agreements --accept-source-agreements` |
+| Python | Decode | 3.9 | `winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | zbic (Python package) | Decode | any | `py -m pip install zbic` |
 | C compiler | Recompilation | any | `py -m pip install ziglang` |
 <!-- requirements:end -->
 
 `EmblemWeave.exe --check-toolchain` runs the same checks in a console (exit 0 ready, 1 missing something, 2 the check
 itself could not run), and `EmblemWeave.exe --print-requirements` prints the table above.
+
+### `winget` stops with a certificate error on a debloated Windows image
+
+Windows images that had components removed to slim them down ("debloated" builds) usually leave `winget`'s
+`msstore` source unable to reach the Store. Its pinned certificate check then fails with `0x8a15005e`
+(`APPINSTALLER_CLI_ERROR_PINNED_CERTIFICATE_MISMATCH`) before anything downloads, whichever `--id` asks for it:
+
+    Failed when searching source: msstore
+    An unexpected error occurred while executing the command:
+    0x8a15005e : The server certificate did not match any of the expected values.
+
+An install carries on with the packages the working `winget` source found, then asks for `--source` to choose one.
+Winget versions word the first line differently (`Failed when opening source(s); try the 'source reset' command if
+the problem persists.` appears as well); `0x8a15005e` with that sentence is the part to match. The community
+`winget` source does not go through the Store, so name it and the same line works:
+
+    winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements
+
+Every install line the launcher shows and runs names `--source winget` for that reason, so **Overview > Install the
+missing build tools** works on such an image too. If a launcher's line does not show the flag, add it and run that
+line by hand, then press **Check again** on Requirements (or restart the launcher): an installer's `PATH` change is
+only read by a new process. If the Store source is never used on this PC, `winget source remove msstore` drops it
+for good; `winget source reset --force` puts the default sources back.
 
 ### NASM is installed but the launcher says it is missing
 

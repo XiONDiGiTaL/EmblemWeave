@@ -1224,7 +1224,7 @@ pub fn missing_tools() -> Vec<&'static str> {
 /// The winget line that installs Visual Studio's C++ tools. It is the one tool
 /// the build cannot do without, the largest download, and the hardest for a
 /// player to find, so the launcher can run it instead of describing it.
-pub const VS_INSTALL: &str = r#"winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements"#;
+pub const VS_INSTALL: &str = r#"winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements"#;
 
 /// Whether winget is there to run that line at all.
 pub fn have_winget() -> bool {
@@ -9592,6 +9592,11 @@ add_dependencies(lift probe)
         // Without these winget stops at a prompt the console cannot answer.
         assert!(s.contains("--accept-package-agreements"));
         assert!(s.contains("--accept-source-agreements"));
+        // A debloated image's msstore source cannot reach the Store and fails certificate
+        // validation, so every line has to name the community source instead.
+        for line in lines.iter().filter(|l| l.starts_with("winget install")) {
+            assert!(line.contains("--source winget"), "{line}");
+        }
         // Every tool in the list is run, not just the first.
         assert!(s.contains("--id LLVM.LLVM"), "{s}");
         assert!(s.contains("--id Kitware.CMake"), "{s}");
