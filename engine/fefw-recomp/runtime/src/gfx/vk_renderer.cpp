@@ -31,6 +31,7 @@
 #include "extras/framegen_ffx.h"
 #include "extras/hdr_capture.h"
 #include "extras/hdr_math.h"
+#include "extras/output_pass.h"
 #include "extras/win_display.h"
 #include "vk_gauges.h"
 
@@ -183,6 +184,8 @@ const ImageState kUndefined = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_TO
 const ImageState kColorAtt = {VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT};
 const ImageState kTransferSrc = {VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
+const ImageState kTransferDst = {VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
+const ImageState kShaderRead = {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
 const ImageState kPresent = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_NONE, 0};
 // FSR 3 frame generation's swapchain (framegen_ffx.h): its images are plain images that FFX itself reads as SHADER_READ_ONLY_OPTIMAL (its
 // composition, interpolation and queue transfers all assume that layout, and it never moves them out of PRESENT_SRC_KHR)
@@ -365,6 +368,107 @@ struct Renderer::Impl {
     FrameInfo info;
 
     std::function<void(const FrameInfo&)> overlay;
+
+    // ---- frame-end colour grade (prototype, host-side, no ABI) -------------------------------------------------------
+    // NXRT_GFX_GRADE="contrast,saturation,black,gamma" grades the frame after everything else drew it and before the capture copy and
+    // the present. It reuses the output pass's encode shader (mode 0 copy with the picture controls) on a scratch copy, so the
+    // frame image is the only presentation target: no second swapchain, nothing a host would have to know about.
+    bool grade_enabled = false, grade_parsed = false;
+    float grade_pic[4] = {1, 1, 0, 1};
+    std::unique_ptr<extras::OutputPass> grade_pass;
+    Image grade_tmp;
+
+    void grade_parse() {
+        grade_parsed = true;
+        const char* e = std::getenv("NXRT_GFX_GRADE");
+        if (!e || !*e) return;
+        float v[4] = {1, 1, 0, 1};
+        int n = 0;
+        for (const char* p = e; n < 4;) {
+            char* end = nullptr;
+            const float f = std::strtof(p, &end);
+            if (end == p) break;
+            v[n++] = f;
+            p = end;
+            while (*p == ',' || *p == ' ' || *p == '\t') ++p;
+            if (!*p) break;
+        }
+        if (n != 4) {
+            NXLOG_W(kTag, "NXRT_GFX_GRADE needs contrast,saturation,black,gamma (got \"%s\"): the grade stays off", e);
+            return;
+        }
+        v[0] = std::clamp(v[0], 0.0f, 4.0f);
+        v[1] = std::clamp(v[1], 0.0f, 4.0f);
+        v[2] = std::clamp(v[2], -0.5f, 0.5f);
+        v[3] = std::clamp(v[3], 0.2f, 5.0f);
+        for (int i = 0; i < 4; ++i) grade_pic[i] = v[i];
+        grade_enabled = true;
+        NXLOG_I(kTag, "frame-end colour grade: contrast %.2f, saturation %.2f, black %.2f, gamma %.2f", grade_pic[0], grade_pic[1], grade_pic[2], grade_pic[3]);
+    }
+
+    void grade_destroy() {
+        if (grade_tmp) dev->destroy_image(grade_tmp);
+        grade_pass.reset();
+    }
+
+    bool grade_ensure() {
+        if (grade_pass && grade_tmp && grade_tmp.extent.width == extent.width && grade_tmp.extent.height == extent.height &&
+            grade_tmp.format == format)
+            return true;
+        dev->wait_idle();
+        grade_destroy();
+        grade_pass = std::make_unique<extras::OutputPass>();
+        if (!grade_pass->init(*dev)) {
+            NXLOG_W(kTag, "the colour grade's output pass did not initialise: the grade is off");
+            grade_pass.reset();
+            grade_enabled = false;
+            return false;
+        }
+        ImageDesc id;
+        id.format = format;
+        id.width = extent.width;
+        id.height = extent.height;
+        id.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        id.name = "colour grade scratch";
+        std::string why;
+        if (dev->create_image(id, &grade_tmp, &why) != VK_SUCCESS) {
+            NXLOG_W(kTag, "colour grade scratch image: %s: the grade is off", why.c_str());
+            grade_pass.reset();
+            grade_enabled = false;
+            return false;
+        }
+        return true;
+    }
+
+    void grade_apply(VkCommandBuffer cmd, Target& t) {
+        if (!grade_ensure()) return;
+        // The frame image is the destination, so it has to be copied out first: one transfer and one full-screen triangle.
+        barrier(cmd, t.image, kColorAtt, kTransferSrc);
+        barrier(cmd, grade_tmp.image, kUndefined, kTransferDst);
+        VkImageCopy2 copy = {VK_STRUCTURE_TYPE_IMAGE_COPY_2};
+        copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.dstSubresource = copy.srcSubresource;
+        copy.extent = {extent.width, extent.height, 1};
+        VkCopyImageInfo2 ci = {VK_STRUCTURE_TYPE_COPY_IMAGE_INFO_2};
+        ci.srcImage = t.image;
+        ci.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        ci.dstImage = grade_tmp.image;
+        ci.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        ci.regionCount = 1;
+        ci.pRegions = &copy;
+        vkCmdCopyImage2(cmd, &ci);
+        barrier(cmd, grade_tmp.image, kTransferDst, kShaderRead);
+        barrier(cmd, t.image, kTransferSrc, kColorAtt);
+
+        extras::OutputParams p;
+        p.src = grade_tmp.view;
+        p.src_extent = extent;
+        p.out = extras::OutputKind::Sdr8;     // mode 0: the display-encoded picture, with the controls applied to it
+        p.picture = true;
+        p.keep_aspect = false;                // same rectangle, so no letterbox and no clear
+        for (int i = 0; i < 4; ++i) p.pic[i] = grade_pic[i];
+        grade_pass->record(cmd, t.view, format, extent, p);
+    }
 
     // pending capture
     // set by the thread that asks for a screenshot, read by end_frame and by capture_pending() (overlay, presenting thread)
@@ -828,6 +932,7 @@ struct Renderer::Impl {
         }
         slots.clear();
         destroy_targets();
+        grade_destroy();
         extras::framegen_swapchain_reset();
         if (swapchain) {
             std::lock_guard<std::mutex> ql(dev->queue_mutex());
@@ -983,6 +1088,8 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     Impl::Slot& slot = s.slots[s.cur_slot];
     Impl::Target& t = s.targets[s.cur_image];
     if (s.overlay) s.overlay(s.info);
+    if (!s.grade_parsed) s.grade_parse();
+    if (s.grade_enabled && s.kind == extras::OutputKind::Sdr8) s.grade_apply(slot.cmd, t);
 
     const bool capturing = s.cap_pending.load(std::memory_order_acquire) && (s.headless || s.capture_supported);
     Buffer cap;
