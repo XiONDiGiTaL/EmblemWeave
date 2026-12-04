@@ -1091,19 +1091,33 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     if (!s.grade_parsed) s.grade_parse();
     if (s.grade_enabled && s.kind == extras::OutputKind::Sdr8) s.grade_apply(slot.cmd, t);
 
-    const bool capturing = s.cap_pending.load(std::memory_order_acquire) && (s.headless || s.capture_supported);
-    Buffer cap;
     const uint32_t w = s.extent.width, h = s.extent.height;
     const uint32_t bpp = s.format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8u : 4u;
-    if (capturing) {
-        if (s.dev->create_buffer(static_cast<VkDeviceSize>(w) * h * bpp, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse::Readback, &cap, "screenshot") != VK_SUCCESS) {
-            NXLOG_E(kTag, "screenshot buffer allocation failed");
-            if (!s.cap_path.empty()) {
-                g_png_writes.fetch_sub(1);
-                if (s.cap_done) s.cap_done(false, s.cap_path);   // nxp.capture: report the failure, never leave it pending
-            }
-        }
-    }
+    // A requested capture this frame cannot serve has to be resolved here. Left
+    // pending it would keep capture_pending() set, so every later request is
+    // refused as "already capturing", nxp.capture's id would stay pending for
+    // good, and wait_screenshot_writes() would wait at exit for a write that will
+    // never happen. Report it as failed and give the slot back, then let the hook
+    // run last so the caller can queue the next capture.
+    auto abandon_capture = [&s](const char* why) {
+        const std::string path = s.cap_path;
+        const bool requested = !path.empty();
+        std::function<void(bool, const std::string&)> hook = s.cap_done;
+        s.cap_pending.store(false, std::memory_order_relaxed);
+        s.cap_path.clear();
+        s.cap_out = nullptr;
+        s.cap_w = s.cap_h = nullptr;
+        NXLOG_E(kTag, "%s", why);
+        if (!requested) return;
+        g_png_writes.fetch_sub(1);
+        if (hook) hook(false, path);
+    };
+    const bool requested = s.cap_pending.load(std::memory_order_acquire);
+    const bool capturing = requested && (s.headless || s.capture_supported);
+    if (requested && !capturing) abandon_capture("screenshot skipped: the presented image cannot be read back");
+    Buffer cap;
+    if (capturing && s.dev->create_buffer(static_cast<VkDeviceSize>(w) * h * bpp, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse::Readback, &cap, "screenshot") != VK_SUCCESS)
+        abandon_capture("screenshot buffer allocation failed");
     if (cap) {
         barrier(slot.cmd, t.image, kColorAtt, kTransferSrc);
         VkBufferImageCopy2 region = {VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
