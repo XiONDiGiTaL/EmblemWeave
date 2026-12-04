@@ -7,7 +7,35 @@
   funcs  -> python -m nxrecomp.funcs
 """
 import argparse
+import hashlib
+import pathlib
+import platform
 import sys
+
+
+def package_digest(package):
+    """sha256 over every .py file in a package, with its package-relative path."""
+    digest = hashlib.sha256()
+    for path in sorted(package.rglob('*.py')):
+        digest.update(path.relative_to(package).as_posix().encode('utf-8'))
+        digest.update(b'\0')
+        digest.update(path.read_bytes())
+        digest.update(b'\0')
+    return digest.hexdigest()
+
+
+def lift_banner():
+    """One line naming the nxrecomp code and interpreter a lift is about to use (#150).
+
+    The digest covers every .py file in the imported package, so a different nxrecomp import or a stale opt.py is
+    visible in the build log without asking the reporter to hash files by hand. The package's __init__.py is empty,
+    so hashing that file alone would identify nothing.
+    """
+    import nxrecomp
+
+    package = pathlib.Path(nxrecomp.__file__).resolve().parent
+    return 'nxrecomp: imported %s sha256 %s python %s (%s)' % (
+        package, package_digest(package), platform.python_version(), sys.executable)
 
 
 def spec_from(a):
@@ -36,6 +64,8 @@ def main(argv=None):
         p.add_argument('--index', type=int, help='module index (NxModule.index, import ids); default: position in the game config')
         p.add_argument('--sites', help='site list: patches, inline callouts, hooks (see program.load_sites)')
     a = ap.parse_args(argv)
+    if a.cmd == 'lift':
+        print(lift_banner(), flush=True)
     spec = spec_from(a)
     from . import program
     if a.cmd == 'lift':
