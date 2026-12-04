@@ -55,7 +55,17 @@ program length and constant data, +0x708 start, +0x714 stage, +0x748 work group,
 ```powershell
 dotnet tools\shaders\build\bin\Release\net10.0\spirv_harness.dll --batch <corpus> --out <out> --jobs 8 [--host desktop|moltenvk] [--target-env vulkan1.3] [--no-retry]
 dotnet tools\shaders\build\bin\Release\net10.0\spirv_harness.dll <code.bin> <ctrl.bin> -o x.spv [--glsl]
+
+# After a batch build, validate every emitted module (never a sample).
+python -I tools/shaders/scripts/validate_cache.py --cache <out> \
+  [--spirv-val C:\VulkanSDK\1.4.363.0\Bin\spirv-val.exe] [--jobs 8]
 ```
+
+`validate_cache.py` requires every supported `results.tsv` row to have its
+`<hash>.spv`, rejects extra `.spv` files and invalid result rows, and runs
+`spirv-val --target-env vulkan1.3` on every emitted module. It exits non-zero
+on any failure and writes `validation-summary.txt` and
+`validation-failures.tsv` beside the cache.
 
 Output: `<hash>.spv`, `results.tsv` (hash, group, stage, status, spirv-val result, bound resources in Maxwell and Vulkan
 terms, translator messages, draw-time queries) and `summary.txt`. The binding scheme is Ryujinx's Vulkan one (set 0

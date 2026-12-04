@@ -42,8 +42,8 @@ can be repeated.
    `work/shaders/programs.bin`, translates every missing block into `work/shaders/spirv`, and writes those paths
    into `fefw.ini`. On the stand-in Maxwell corpus it translated 289 programs / 222 distinct blocks; all 222
    modules passed `spirv-val`, and the runtime cache/program tests loaded all 222. It also translated the
-   existing 12,088-block corpus into 12,009 SPIR-V modules (79 unsupported compute blocks), with a 400-module
-   sample validated.
+   existing 12,088-block corpus into 12,009 SPIR-V modules (79 unsupported compute blocks); all 12,009 modules
+   passed the full `spirv-val` validation step (`tools/shaders/scripts/validate_cache.py`).
 3. **The corpus extractor is pure Python** (`tools/shaders/ampere/extract_corpus.py`) and needs only `lz4` and
    `zstandard`, both of which build on Linux. It walks a RomFS folder, which is the same on both systems.
 4. **The release archive is Linux-safe.** The zip has 1287 files in 131 folders, no backslashes and no absolute

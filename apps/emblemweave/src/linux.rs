@@ -423,6 +423,31 @@ fn translate_shaders(
             spirv.join("results.tsv").display()
         ));
     }
+    // A .spv beside a supported results.tsv row is not enough: a stale or
+    // malformed module can still be present. Validate the complete cache, not
+    // a sample, so the native build cannot install a partially valid cache.
+    let validator = root.join("tools/shaders/scripts/validate_cache.py");
+    if !validator.is_file() {
+        return Err(format!(
+            "The shader cache validator is missing: {}",
+            validator.display()
+        ));
+    }
+    let python = python_for(root)?;
+    let mut cmd = Command::new(python);
+    cmd.current_dir(root)
+        .arg("-I")
+        .arg(&validator)
+        .arg("--cache")
+        .arg(&spirv)
+        .arg("--jobs")
+        .arg("4");
+    run_logged(ctx, "validate shaders", &mut cmd).map_err(|e| {
+        format!(
+            "{e}; the complete cache validation failed (see {}).",
+            spirv.join("validation-summary.txt").display()
+        )
+    })?;
     Ok(report)
 }
 

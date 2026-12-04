@@ -29,6 +29,10 @@ has only been compiled.
 | `dotnet-sdk-10.0` (optional) | shader translator from source; releases ship a prebuilt ELF | MIT |
 | `patch` | applies the translator's patches when it is published on Linux | GPL-3.0-or-later |
 
+The native shader-cache build also needs `spirv-val` from the Vulkan SDK or the `spirv-tools` package. It is
+discovered through `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, or `PATH`; the cache validation step fails rather than
+skipping validation when it is unavailable.
+
 `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libxcursor-dev`, `libxi-dev`, `libxrandr-dev`,
 `libegl1-mesa-dev`, `wayland-protocols` are needed to **link** the launcher on a desktop; they are not needed for
 `cargo check`.
@@ -38,7 +42,7 @@ Install:
 ```bash
 sudo apt update
 sudo apt install -y clang lld cmake ninja-build pkg-config \
-                    libvulkan-dev libzstd-dev zlib1g-dev \
+                    libvulkan-dev libzstd-dev zlib1g-dev spirv-tools \
                     libsdl3-dev libpipewire-0.3-dev libasound2-dev
 # desktop link only:
 sudo apt install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
@@ -169,17 +173,26 @@ tools/.venv/bin/python -I tools/shaders/ampere/extract_corpus.py \
   --out work/shaders/corpus --jobs 4 --programs-bin work/shaders/programs.bin
 tools/shaders/prebuilt/linux-x64/spirv_harness --batch work/shaders/corpus \
   --out work/shaders/spirv --jobs 4 --no-val
+tools/.venv/bin/python -I tools/shaders/scripts/validate_cache.py \
+  --cache work/shaders/spirv --jobs 4
 ```
 
 `work/shaders/programs.bin` is the runtime's program list for
 `--prepare-shaders`; `work/shaders/spirv/results.tsv` is the translator's
 per-block report. The launcher writes the cache path into the run configuration,
 and the runtime finds `programs.bin` beside that cache folder.
+The validation step runs `spirv-val --target-env vulkan1.3` over every emitted
+module and fails on missing, extra, invalid, or duplicate modules. It finds
+`spirv-val` through `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, or `PATH`;
+pass `--spirv-val` when it is elsewhere. The native launcher runs the same
+validator after translating, so a cache build cannot silently fall back to a
+sample.
 The stand-in corpus check (`tools/shaders/corpus/sascha_dksh`) translated 289
 programs / 222 distinct blocks; all 222 modules passed `spirv-val`, and the
 runtime's `gfx_nvn_program` group loaded the generated cache 10/10. The same
 ELF also translated the existing 12,088-block corpus into 12,009 modules (79
-unsupported compute blocks); a 400-module sample passed validation.
+unsupported compute blocks); all 12,009 modules passed the full `spirv-val`
+run.
 
 Run the diagnostic:
 

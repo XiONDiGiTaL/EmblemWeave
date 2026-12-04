@@ -8,6 +8,7 @@ on:
   push:
     paths:
       - 'tools/**'
+      - 'engine/fefw-recomp/tools/shaders/scripts/**'
       - '.github/workflows/release*.yml'
       - 'docs/release.json'
       - 'Cargo.toml'
@@ -32,6 +33,9 @@ jobs:
       # They use temporary folders and log samples only: no game, save, or engine binary is needed.
       - name: Harness tests under tools/
         run: python -m unittest tools.test_cutscene_matrix tools.test_issue79_fixture -v
+      # The shader-cache validator test lives beside it and mocks spirv-val, so this remains artifact-free.
+      - name: Shader cache validator tests
+        run: python -m unittest discover -s engine/fefw-recomp/tools/shaders/scripts -p 'test_validate_cache.py' -v
       - name: Check the checked-in release pointers
         run: python tools/check_release.py
 

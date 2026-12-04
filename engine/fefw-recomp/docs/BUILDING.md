@@ -37,7 +37,12 @@ dotnet build tools\shaders\harness\SpirvHarness.csproj -c Release
 tools\.venv\Scripts\python -I tools\shaders\ampere\extract_corpus.py --romfs D:\dumps\fefw\updates\131072\romfs ^
     --main game\dump\exefs\main --exefs game\dump\exefs --out work\shaders\corpus --jobs 8
 dotnet tools\shaders\build\bin\Release\net10.0\spirv_harness.dll --batch work\shaders\corpus --out work\shaders\spirv --jobs 8
+tools\.venv\Scripts\python -I tools\shaders\scripts\validate_cache.py ^
+    --cache work\shaders\spirv --spirv-val "%VULKAN_SDK%\Bin\spirv-val.exe" --jobs 8
 ```
+
+The validation command checks every emitted `.spv` and fails on a missing,
+extra, invalid, or duplicate module; it is not a sampling step.
 
 Then make a run folder with a `fefw.ini` and start `fefw.exe` there:
 
