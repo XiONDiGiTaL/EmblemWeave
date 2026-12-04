@@ -240,6 +240,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 ui.label(crate::i18n::text("winget is not available; Requirements lists the manual links.").size(10.5).color(p.warn));
                             }
                         });
+                        // Native is the default on Linux, but a prebuilt Windows engine through Proton is still a
+                        // supported path. Offer it here so the native tools screen never becomes a dead end for
+                        // someone who does not want a compiler on their machine.
+                        if cfg!(target_os = "linux") && !blocking_rows.is_empty() {
+                            ui.add_space(4.0);
+                            if widgets::button(ui, &p, "Use a prebuilt Windows engine instead", true)
+                                .on_hover_text("Opens Engine setup. The engine runs through Proton, umu-run or Wine; no native build tools are needed on this PC.")
+                                .clicked()
+                            {
+                                action.set(Some(Action::SetupPage));
+                            }
+                        }
                         if !blocking_rows.is_empty() {
                             ui.add_space(3.0);
                             ui.label(crate::i18n::text("A tool that was installed while the game is open may only appear after reopening the launcher. The check itself is live.").size(10.5).color(p.muted));
