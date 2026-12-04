@@ -2786,6 +2786,9 @@ fn fefw_stage_attempt(
         // verify_game_exe and the icon step all read the normal path.
         let to = builds.join("release").join("fefw.exe");
         copy_built_exe(&from, &to)?;
+        // The site list beside the exe is what the Mods and Overview pages read to say the built game lacks a code mod's
+        // hook sites. It has to describe the exe that is now played, not the normal folder's previous one.
+        copy_built_sites(&from, &to)?;
         if external_dir.is_some() {
             log(&format!(
                 "the short external build succeeded; fefw.exe is in the normal build folder ({})",
@@ -3048,6 +3051,33 @@ fn copy_built_exe(from: &Path, to: &Path) -> Result<(), String> {
     })
 }
 
+/// Carry the site list a copied executable was lifted with (`fefw.sites` beside it, written by the game build's CMake) to
+/// the folder of the copy. A fallback build has its own marker, so the normal folder's would otherwise keep describing the
+/// previous exe: a code mod installed since then is reported as needing a build however often the game is built. A fallback
+/// that wrote none means the copy's sites cannot be known, so the normal folder's marker is dropped (pages then say nothing
+/// rather than ask for a build they cannot justify).
+fn copy_built_sites(from_exe: &Path, to_exe: &Path) -> Result<(), String> {
+    let site = |p: &Path| p.with_file_name("fefw.sites");
+    let (from, to) = (site(from_exe), site(to_exe));
+    match std::fs::read(&from) {
+        Ok(bytes) => {
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("creating {}: {e}", parent.display()))?;
+            }
+            std::fs::write(&to, bytes)
+                .map_err(|e| format!("copying {} to {}: {e}", from.display(), to.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if to.exists() {
+                std::fs::remove_file(&to).map_err(|e| format!("removing {}: {e}", to.display()))?;
+            }
+            Ok(())
+        }
+        Err(e) => Err(format!("reading {}: {e}", from.display())),
+    }
+}
+
 const RECOMPILE_MODULES: [&str; 6] = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "rtld"];
 
 /// Copy the six lifted libraries from an external recompile build folder back
@@ -3066,6 +3096,22 @@ fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
                 dst.display()
             )
         })?;
+    }
+    // The list the six libraries were lifted with. The fefw stage copies it beside the exe as fefw.sites, which the Mods
+    // and Overview pages compare installed mods' hook sites against: the destination's own copy describes the libraries it
+    // just replaced, so it must travel with them (or go when the external build kept none).
+    match std::fs::read(from.join("main.sites")) {
+        Ok(bytes) => std::fs::write(to.join("main.sites"), bytes).map_err(|e| {
+            format!(
+                "the short external recompile wrote {}, but copying it to {} failed: {e}",
+                from.join("main.sites").display(),
+                to.join("main.sites").display()
+            )
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_file(to.join("main.sites"));
+        }
+        Err(e) => return Err(format!("reading {}: {e}", from.join("main.sites").display())),
     }
     Ok(())
 }
@@ -10196,7 +10242,15 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             std::fs::write(from.join(format!("fefw_{module}.lib")), module.as_bytes()).unwrap();
         }
 
+        std::fs::write(from.join("main.sites"), "inline 0x7100000200\n\nentryhook 0x71010a2280\n").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("main.sites"), "inline 0x7100000200\n").unwrap();
         super::copy_recompile_libs(&from, &to).expect("the six libraries are copied back");
+        assert_eq!(
+            std::fs::read_to_string(to.join("main.sites")).unwrap(),
+            "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
+            "the list the libraries were lifted with travels with them"
+        );
         for module in super::RECOMPILE_MODULES {
             assert_eq!(
                 std::fs::read(to.join(format!("fefw_{module}.lib"))).unwrap(),
@@ -10932,6 +10986,51 @@ exit /b 0
         super::copy_built_exe(&from, &to).expect("the executable is copied back");
         assert_eq!(std::fs::read(&to).unwrap(), b"built");
         assert!(from.exists(), "the fallback build is left in place");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fallback build's marker (`fefw.sites`) travels with its exe: the prompt compares the played exe's list against the
+    /// installed mods' sites, so a left-behind marker would ask for a rebuild after every successful build.
+    #[test]
+    fn a_fallback_executable_carries_its_site_list() {
+        let root = std::env::temp_dir().join(format!("ew-ext-sites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("external").join("release-nopch").join("fefw.exe");
+        let to = root.join("normal").join("release").join("fefw.exe");
+        std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(&from, b"built").unwrap();
+        std::fs::write(from.with_file_name("fefw.sites"), "inline 0x7100000200\n\nentryhook 0x71010a2280\n").unwrap();
+        std::fs::write(to.with_file_name("fefw.sites"), "inline 0x7100000200\n").unwrap();
+
+        super::copy_built_exe(&from, &to).expect("the executable is copied back");
+        super::copy_built_sites(&from, &to).expect("its site list is copied with it");
+        assert_eq!(
+            std::fs::read_to_string(to.with_file_name("fefw.sites")).unwrap(),
+            "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
+            "the marker now describes the exe that is played"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fallback that wrote no marker leaves none behind: an old one would name a build the played exe may already have.
+    #[test]
+    fn a_fallback_without_a_site_list_drops_the_stale_one() {
+        let root = std::env::temp_dir().join(format!("ew-ext-nosites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("external").join("release").join("fefw.exe");
+        let to = root.join("normal").join("release").join("fefw.exe");
+        std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(&from, b"built").unwrap();
+        std::fs::write(to.with_file_name("fefw.sites"), "inline 0x7100000200\n").unwrap();
+
+        super::copy_built_exe(&from, &to).expect("the executable is copied back");
+        super::copy_built_sites(&from, &to).expect("no marker to copy is not an error");
+        assert!(
+            !to.with_file_name("fefw.sites").exists(),
+            "the marker of the replaced exe is gone, so no build is asked for on its word"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

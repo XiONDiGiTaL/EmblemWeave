@@ -322,6 +322,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The prompt after a build: the mod's site in the built game's list clears it, and only then. The mod is Bust Slider
+    /// (GameBanana 743476), whose EmblemWeave download is one DLL and one `entryhook` site.
+    #[test]
+    fn a_built_game_with_the_mods_site_asks_for_no_rebuild() {
+        let root = std::env::temp_dir().join(format!("ew-sites-built-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exefs = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let mut nso = vec![0u8; 0x100];
+        nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes()); // .text file offset
+        nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes()); // .text size
+        nso[0x40..0x54].copy_from_slice(&[
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
+            0xFE, 0x77,
+        ]);
+        std::fs::write(exefs.join("main"), &nso).unwrap();
+        let base = base_list(&root);
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::write(&base, "inline 0x7100000200\n").unwrap();
+
+        let mods = root.join("mods");
+        let ex = mods.join("BustScaler").join("exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join("BustScaler.dll"), b"MZ").unwrap();
+        std::fs::write(
+            ex.join("BustScaler.sites"),
+            "@nsobid DB93B0125F4850601D61C3EDDE012F8EB2ECFE77\nentryhook 0x71010a2280",
+        )
+        .unwrap();
+
+        let installed = crate::mods::list(&mods);
+        assert!(installed[0].has_code, "the DLL makes it a code mod");
+        assert_eq!(problem_for(&root, &installed), None, "the mod's .sites parses and lies in main's code");
+        let (list, sites) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
+        assert_eq!(sites.len(), 1, "one site, for this build ID");
+        let text = std::fs::read_to_string(&list).unwrap();
+        assert!(text.contains("entryhook 0x71010a2280"), "the build is handed the mod's site: {text}");
+
+        // The build puts the list it lifted with next to the exe; that file is what the pages compare against.
+        let built = built_list(&root);
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::write(&built, "inline 0x7100000200\n").unwrap();
+        assert_eq!(stale_for(&root, &installed), Some(true), "a build without the site asks for one");
+        assert!(mod_missing(&root, &installed[0].path));
+
+        // Rebuilding with the merged list clears the ask, and it stays clear while the inputs do not change.
+        std::fs::write(&built, &text).unwrap();
+        assert_eq!(stale_for(&root, &installed), Some(false));
+        assert!(!mod_missing(&root, &installed[0].path));
+        assert_eq!(stale_for(&root, &installed), Some(false), "a later scan (a launcher restart) still asks nothing");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn build_ids_match_like_atmosphere() {
         assert!(bid_matches(BID, BID));
