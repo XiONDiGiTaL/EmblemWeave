@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -186,6 +187,51 @@ bool render_once(const char* gpl, uint64_t parts_wait, std::vector<uint8_t>* px,
 }
 
 }  // namespace
+
+namespace {
+
+// What init_once() gets for gpl_lto on `vendor`: the ini value when there is one, the vendor default otherwise (the test clears the
+// environment variable first, because it wins over the ini).
+bool lto_setting(uint32_t vendor, const char* ini_value) {
+    nxrt::config_set("nvn", "gpl_lto", ini_value);
+    return nxrt::config_get_bool("nvn", "gpl_lto", gpu::gpl_lto_default(vendor));
+}
+
+}  // namespace
+
+// The vendor default of [nvn] gpl_lto, pinned without a GPU so it does not rest on the one card that showed the blank frame: LTO on AMD,
+// the fast link on NVIDIA and Intel, and an explicit gpl_lto still wins on either. AMD's fast link drew nothing (inside 0 0 0, magenta
+// pixels 0); with LTO the same parts drew 255/0/255 and 384 magenta pixels.
+NXTEST(lto_default_follows_vendor_and_override) {
+    const char* const had = std::getenv("NXRT_NVN_GPL_LTO");   // the environment wins over the ini: keep it out of the way
+    const std::string old = had ? had : "";
+#if defined(_WIN32)
+    _putenv_s("NXRT_NVN_GPL_LTO", "");
+#else
+    unsetenv("NXRT_NVN_GPL_LTO");
+#endif
+
+    CHECK(gpu::gpl_lto_default(0x1002));    // AMD
+    CHECK(!gpu::gpl_lto_default(0x10de));   // NVIDIA
+    CHECK(!gpu::gpl_lto_default(0x8086));   // Intel
+    CHECK(!gpu::gpl_lto_default(0));        // no vendor reported: the fast link, as before
+    std::printf("    default: AMD %d, NVIDIA %d, Intel %d\n", gpu::gpl_lto_default(0x1002), gpu::gpl_lto_default(0x10de),
+                gpu::gpl_lto_default(0x8086));
+
+    CHECK(lto_setting(0x1002, ""));          // nothing set on AMD: the AMD default
+    CHECK(!lto_setting(0x1002, "0"));        // an explicit false wins over the AMD default
+    CHECK(lto_setting(0x1002, "1"));
+    CHECK(!lto_setting(0x10de, ""));         // nothing set on NVIDIA: the fast link
+    CHECK(lto_setting(0x10de, "1"));         // and an explicit true still asks for LTO
+    nxrt::config_set("nvn", "gpl_lto", "");   // no unset in the config: an empty value reads as the default
+
+#if defined(_WIN32)
+    _putenv_s("NXRT_NVN_GPL_LTO", old.c_str());
+#else
+    if (old.empty()) unsetenv("NXRT_NVN_GPL_LTO");
+    else setenv("NXRT_NVN_GPL_LTO", old.c_str(), 1);
+#endif
+}
 
 // gpl on, no key file yet: the program's two shader parts are built by the workers when its shaders are set, and the draw links them
 // with the vertex input and fragment output parts it makes itself.

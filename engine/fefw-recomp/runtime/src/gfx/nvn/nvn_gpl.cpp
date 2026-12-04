@@ -618,7 +618,9 @@ void init_once() {
     g_inited = true;
     g_stop = false;
     g_enabled = config_get_bool("nvn", "gpl", true) && device().features().graphics_pipeline_library;
-    g_lto = config_get_bool("nvn", "gpl_lto", false);
+    // The vendor default (gpl_lto_default: LTO on AMD, whose fast link draws nothing); an explicit gpl_lto still wins for an A/B run.
+    const bool amd = gpl_lto_default(device().properties().vendorID);
+    g_lto = config_get_bool("nvn", "gpl_lto", amd);
     // [nvn] gpl_cold: true / false (the default, see g_cold), or auto: off on a CPU with 8 hardware threads or fewer, where compiling the parts
     // of every program the game sets (most are never drawn: 15% bound in a 2026-11-16 log, 12% in EmblemWeave's) takes cores from an area load;
     // on more threads the spare cores build them ahead and a new program's first draw finds its parts ready.
@@ -652,7 +654,7 @@ void init_once() {
         for (int64_t i = 0; i < nup; ++i) g_up_workers.emplace_back(upgrade_main);
     }
     NXLOG_I(kTag, "pipeline libraries on: %lld background threads + %lld for urgent parts%s; linked pipelines are replaced by %s", static_cast<long long>(want),
-            static_cast<long long>(burst), g_lto ? ", link-time optimisation requested" : "",
+            static_cast<long long>(burst), g_lto ? (amd ? ", link-time optimisation (AMD default)" : ", link-time optimisation requested") : "",
             g_up_mode == UpMode::Off ? "nothing (gpl_upgrade is off)" : g_up_mode == UpMode::Lto ? "link-time optimised links" : "whole pipelines");
 }
 
@@ -789,6 +791,13 @@ bool gpl_active() {
         init_once();
     }
     return g_on.load(std::memory_order_acquire);
+}
+
+bool gpl_lto_default(uint32_t vendor_id) {
+    // AMD's Windows driver creates a valid fast-linked pipeline that draws nothing: with the default fast link a GPL triangle rendered black on
+    // a Radeon RX 7900 XT (driver 32.0.32029.2010), while the same parts linked with LTO and the whole pipeline drew correctly. Every other
+    // vendor keeps the fast link, which costs less at the draw.
+    return vendor_id == 0x1002;
 }
 
 // Jobs of one program, shader parts first. `front` = urgent (a draw recorded with the program): ahead of everything queued speculatively.

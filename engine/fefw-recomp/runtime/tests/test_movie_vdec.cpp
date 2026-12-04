@@ -409,16 +409,22 @@ size_t hold_all_frames(vd::Decoder& d, const std::vector<std::vector<uint8_t>>& 
 }
 
 // Feeds packets without blocking: it stops as soon as the queue is at its bound, so the caller can start the one call that has to wait.
-// The worker only ever empties the queue, so a full queue at the check cannot turn the next call into a wait.
-size_t fill_queue(vd::Decoder& d, const std::vector<std::vector<uint8_t>>& packets, size_t from) {
+// The worker may pop a packet between that observation and the caller's next look, so `reached_full` reports that the bound was seen rather
+// than leaving the caller to require the queue is still full later.
+size_t fill_queue(vd::Decoder& d, const std::vector<std::vector<uint8_t>>& packets, size_t from, bool* reached_full = nullptr) {
     size_t i = from;
+    bool full = false;
     for (; i < packets.size(); ++i) {
         {
             std::lock_guard<std::mutex> lk(d.mu);
-            if (d.queue.size() >= kMovieMaxQueuedPackets) break;
+            if (d.queue.size() >= kMovieMaxQueuedPackets) {
+                full = true;
+                break;
+            }
         }
         if (vd::decode_async(d, packets[i].data(), packets[i].size(), static_cast<int64_t>(i) * 1000, false) != 0) break;
     }
+    if (reached_full) *reached_full = full;
     return i;
 }
 }  // namespace
@@ -442,11 +448,12 @@ NXTEST(a_joined_movie_handler_ends_the_stream_at_once) {
     size_t fed = hold_all_frames(d, packets, 4, held);
     REQUIRE(fed < packets.size());
     CHECK_EQ(held.size(), 4u);
-    fed = fill_queue(d, packets, fed);
+    bool queue_was_full = false;
+    fed = fill_queue(d, packets, fed, &queue_was_full);
+    REQUIRE(queue_was_full);
     REQUIRE(fed < packets.size());
     {
         std::lock_guard<std::mutex> lk(d.mu);
-        REQUIRE(d.queue.size() >= kMovieMaxQueuedPackets);
         CHECK(d.free_.empty());
         CHECK(d.ready.empty());
     }

@@ -261,6 +261,10 @@ void pool_sets_shutdown();                       // device idle
 // state (the shaders of a program and three raster flags), so they are compiled by background threads when the game sets a program's
 // shaders, long before the draw whose blend state and formats are only known then. The draw links the parts.
 bool gpl_active();                                                   // enabled and supported (first call reads the settings)
+// The default of [nvn] gpl_lto on a GPU of this PCI vendor: on for AMD (0x1002), whose Windows driver makes a valid fast-linked pipeline
+// that draws nothing (a GPL triangle rendered black on a Radeon RX 7900 XT, driver 32.0.32029.2010); off for every other vendor. An explicit
+// gpl_lto still wins either way. Pure, so tests/gfx/test_nvn_gpl.cpp pins it without a GPU of that vendor.
+bool gpl_lto_default(uint32_t vendor_id);
 // The optimised pipeline that replaces a linked one: made by a background thread, taken by the draw side on a later lookup (state 1 = ready;
 // pipe may be null when the build failed). The linked pipeline stays in use until then.
 struct PipeUpgrade {
