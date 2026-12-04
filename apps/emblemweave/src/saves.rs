@@ -3613,6 +3613,72 @@ pub fn repair_note_before_play(repaired: &[RepairedSlot]) -> String {
     }
 }
 
+/// The stop message when the guard moved one or more damaged slots.
+fn quarantine_stop_note(slots: &[SlotVerdict]) -> Option<String> {
+    let list = slots
+        .iter()
+        .filter_map(|v| {
+            v.kept
+                .as_ref()
+                .map(|kept| format!("{} ({}; kept at {kept})", v.file, v.detail))
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!list.is_empty()).then(|| {
+        format!(
+            "The game was not started because a save slot could not be read: {list}. The file(s) were moved to the backups folder unchanged; nothing was deleted. Press Play again to start without them, and restore a backup on Saves if you want one back."
+        )
+    })
+}
+
+/// What the save folder needs before Play: why the launch must stop, and the
+/// stamped slots it repaired. Always records exactly one verdict snapshot for
+/// the report bundle, whichever branch stops or continues the launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavePreflight {
+    pub stop: Option<String>,
+    pub repaired: Vec<RepairedSlot>,
+}
+
+/// Check and quarantine the save folder, apply the stamped-slot guard and
+/// repair, and store the one snapshot the report bundle uses.
+pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
+    let (slots, repaired, stop) = match check_and_quarantine_slots(save_dir, stamp) {
+        Ok(slots) => {
+            let mut repaired = Vec::new();
+            let stop = if let Some(note) = quarantine_stop_note(&slots) {
+                Some(note)
+            } else if let Some(note) =
+                backup_named_blocker(save_dir, &recoverable_saves(save_dir))
+            {
+                Some(note)
+            } else {
+                match repair_backup_named_slots(save_dir) {
+                    Ok(found) => {
+                        repaired = found;
+                        None
+                    }
+                    Err(e) => Some(format!(
+                        "A save file under a backup name could not be restored: {e}. The game was not started; nothing was deleted."
+                    )),
+                }
+            };
+            (slots, repaired, stop)
+        }
+        // The guard may have moved some files before it failed. The read-only
+        // scan records what is left, so the bundle still describes this Play.
+        Err(e) => (
+            slot_verdicts(save_dir),
+            Vec::new(),
+            Some(format!(
+                "A save slot could not be checked or moved to backups: {e}. The game was not started; nothing was deleted."
+            )),
+        ),
+    };
+    remember_save_check(slots, &repaired);
+    SavePreflight { stop, repaired }
+}
+
 /// A slot in the current save, with the size the page shows beside it.
 pub fn slots_with_sizes(save_dir: &Path) -> Vec<(PathBuf, Option<std::time::SystemTime>, u64)> {
     slots(save_dir)
@@ -3720,6 +3786,18 @@ pub fn nacp_save_owner(nacp: &Path) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::savefile::{fnv1_32, fnv1a32, raw_zstd_frame};
+
+    static SAVE_CHECK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Tests that store or read the session check share one global; hold this
+    /// lock and start from no check so a parallel test cannot change it.
+    fn reset_save_check() -> std::sync::MutexGuard<'static, ()> {
+        let guard = SAVE_CHECK_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *save_checks() = None;
+        guard
+    }
 
     fn moved_slots(slots: &[SlotVerdict]) -> Vec<&SlotVerdict> {
         slots.iter().filter(|v| v.kept.is_some()).collect()
@@ -5535,6 +5613,7 @@ mod tests {
     /// leaves healthy slots, `Global` and unrelated files alone.
     #[test]
     fn a_damaged_chapter_or_route_slot_is_moved_to_backups_unchanged() {
+        let _lock = reset_save_check();
         let root = temp("damaged-chapter-route");
         let save = root.join("save");
         let dir = account_dir(&save).join("000");
@@ -5777,6 +5856,7 @@ mod tests {
     /// the bundle keeps relative paths.
     #[test]
     fn the_pre_play_check_keeps_the_quarantined_autosave_verdict_and_a_relative_path() {
+        let _lock = reset_save_check();
         let root = temp("save-check-quarantine");
         let save = root.join("save");
         let dir = account_dir(&save).join("000");
@@ -5786,18 +5866,10 @@ mod tests {
         write_bytes(&dir.join("Chapter_Led_1_1"), &valid_slot(b"chapter"));
         let before = std::fs::read(dir.join("Auto")).unwrap();
 
-        let slots = check_and_quarantine_slots(&save, "777").unwrap();
-        let kept = slots
-            .iter()
-            .find(|v| v.file == "Auto")
-            .and_then(|v| v.kept.as_deref())
-            .expect("the damaged autosave was moved");
-        assert_eq!(
-            std::fs::read(save.join(kept)).unwrap(),
-            before,
-            "the moved file is byte-for-byte unchanged"
-        );
-        let check = remember_save_check(slots, &[]);
+        let result = preflight_saves(&save, "777");
+        assert!(result.stop.is_some(), "damaged Auto stops Play");
+        assert!(result.repaired.is_empty());
+        let check = last_save_check().expect("the one snapshot is recorded");
         assert_eq!(check.slots.len(), 2, "Auto plus the chapter save: {:?}", check.slots);
         let auto = check.slots.iter().find(|v| v.file == "Auto").expect("Auto has a verdict");
         assert!(!auto.ok);
@@ -5809,6 +5881,11 @@ mod tests {
             !kept.contains(&root.to_string_lossy().to_string()),
             "the bundle keeps the save folder relative: {kept}"
         );
+        assert_eq!(
+            std::fs::read(save.join(kept)).unwrap(),
+            before,
+            "the moved file is byte-for-byte unchanged"
+        );
 
         let text = save_check_text(&check);
         assert!(text.contains("slots: 2 (1 ok, 1 damaged)"), "{text}");
@@ -5818,7 +5895,102 @@ mod tests {
         assert!(text.contains("Global: not a slot"), "{text}");
         assert!(text.contains("no save data deleted"), "{text}");
         assert!(!text.contains(&root.to_string_lossy().to_string()), "{text}");
-        assert_eq!(last_save_check(), Some(check));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A healthy account records one snapshot and does not stop Play.
+    #[test]
+    fn the_pre_play_check_records_a_healthy_scan_without_stopping() {
+        let _lock = reset_save_check();
+        let root = temp("save-check-healthy");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(&dir.join("Auto"), &valid_slot(b"autosave"));
+        write_bytes(&dir.join("Chapter_Led_1_1"), &valid_slot(b"chapter"));
+
+        let result = preflight_saves(&save, "10");
+        assert!(result.stop.is_none());
+        assert!(result.repaired.is_empty());
+        let check = last_save_check().expect("the one snapshot is recorded");
+        assert_eq!(check.slots.len(), 2, "one verdict per slot, not a doubled scan: {:?}", check.slots);
+        assert!(check.slots.iter().all(|v| v.ok && v.kept.is_none()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The #79 blocker is an early stop, but it still leaves exactly one
+    /// snapshot for the bundle.
+    #[test]
+    fn the_pre_play_check_records_one_snapshot_when_a_newer_backup_blocks_play() {
+        let _lock = reset_save_check();
+        let root = temp("save-check-blocker");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(&dir.join("1795325701-Auto"), &valid_slot(b"tutorial"));
+        let newer = save.join("backups").join("2999999999");
+        write_bytes(&newer.join("000").join("Auto"), &valid_slot(b"four hours"));
+        write_bytes(&newer.join("000").join("Global"), b"global data");
+
+        let result = preflight_saves(&save, "11");
+        let stop = result.stop.as_deref().expect("the newer backup stops Play");
+        assert!(stop.contains("2999999999"), "{stop}");
+        assert!(result.repaired.is_empty());
+        let check = last_save_check().expect("the one snapshot is recorded");
+        assert!(
+            check.slots.is_empty(),
+            "only stamped files are present, and they are not slots: {:?}",
+            check.slots
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A guard failure still records the slots that are left, once.
+    #[test]
+    fn the_pre_play_check_records_the_slots_when_the_guard_cannot_move_a_damaged_one() {
+        let _lock = reset_save_check();
+        let root = temp("save-check-move-failed");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let mut damaged = valid_slot(b"payload");
+        damaged.truncate(damaged.len() - 2);
+        write_bytes(&dir.join("Auto"), &damaged);
+        write_bytes(&save.join("backups"), b"a file where the backups folder should be");
+
+        let result = preflight_saves(&save, "12");
+        let stop = result.stop.as_deref().expect("the failed move stops Play");
+        assert!(stop.contains("could not be checked"), "{stop}");
+        assert!(result.repaired.is_empty());
+        let check = last_save_check().expect("the one snapshot is recorded");
+        assert_eq!(check.slots.len(), 1, "{:?}", check.slots);
+        assert_eq!(check.slots[0].file, "Auto");
+        assert!(!check.slots[0].ok);
+        assert!(check.slots[0].kept.is_none(), "the move did not happen");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A failed stamped-slot repair still records one snapshot.
+    #[test]
+    fn the_pre_play_check_records_one_snapshot_when_stamped_repair_fails() {
+        let _lock = reset_save_check();
+        let root = temp("save-check-repair-failed");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(
+            &dir.join("1795325701-Chapter_1_1"),
+            &valid_slot(b"chapter moved back from backups"),
+        );
+        // The copy is staged under this name; a directory there makes it fail.
+        std::fs::create_dir_all(dir.join("Chapter_1_1.emblemweave-recovering")).unwrap();
+
+        let result = preflight_saves(&save, "13");
+        let stop = result.stop.as_deref().expect("the failed repair stops Play");
+        assert!(stop.contains("could not be restored"), "{stop}");
+        assert!(result.repaired.is_empty());
+        let check = last_save_check().expect("the one snapshot is recorded");
+        assert!(
+            check.slots.is_empty(),
+            "no game-named slot exists before repair: {:?}",
+            check.slots
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5826,6 +5998,7 @@ mod tests {
     /// so the normal path does not read every slot a second time.
     #[test]
     fn the_stored_check_includes_a_slot_promoted_after_the_scan() {
+        let _lock = reset_save_check();
         let root = temp("save-check-promoted");
         let save = root.join("save");
         let dir = account_dir(&save).join("000");
@@ -5834,12 +6007,10 @@ mod tests {
             &valid_slot(b"chapter moved back from backups"),
         );
 
-        let slots = check_and_quarantine_slots(&save, "9").unwrap();
-        assert!(slots.is_empty(), "a stamped name is not a slot: {slots:?}");
-        let repaired = repair_backup_named_slots(&save).unwrap();
-        assert_eq!(repaired.len(), 1);
-
-        let check = remember_save_check(slots, &repaired);
+        let result = preflight_saves(&save, "9");
+        assert!(result.stop.is_none());
+        assert_eq!(result.repaired.len(), 1);
+        let check = last_save_check().expect("the one snapshot is recorded");
         assert_eq!(check.slots.len(), 1, "{:?}", check.slots);
         assert!(check.slots[0].ok);
         assert_eq!(check.slots[0].file, "Chapter_1_1");
