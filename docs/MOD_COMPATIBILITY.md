@@ -33,7 +33,7 @@ behaviour was observed, and no claim is made about runtime stability, memory, in
 | 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: only `nxmod_init`; requires mod API ≥ 2 and `size ≥ 0x70`, matches `game_id` against `fefw`, checks five addresses with `is_function`, then patches a vtable slot with `make_function`/`make_writable` |
 | 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS, 12 variants | Automated | n/a | Real package: 12 choices recognised as platform builds, so the launcher picked the recommended one (`1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]`) and installed it; RomFS only, no build |
 | 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
-| 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: exports **`nxmod_early` and `nxmod_init`**; early needs mod API ≥ 3 and `size ≥ 0xb8` plus six members; uses `hook_inline`/`hook_mid`/`hook_entry` but ships **no `.sites`**, so those three cannot be satisfied on our host; F8 and compatibility notes below |
+| 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: exports **`nxmod_early` and `nxmod_init`**; early needs mod API ≥ 3 and `size ≥ 0xb8` plus six members; it registers **no site hooks at all** and hooks by vtable patch instead (`make_function` + `make_writable`); F8 and compatibility notes below |
 | 7 | [No More Clicking!](https://gamebanana.com/mods/743629) (743629) | ebo900 | 2.0.0 | Code mod: vtable hooks, no hook sites | Automated | n/a | Real package installed (`exefs` only, no build). Source read (2137 lines): NxModApi v2+ checked against `sizeof(NxModApi)`, `game_id == "fefw"`, instruction signatures plus vtable/RTTI validation, every failure path declines cleanly before patching |
 | 8 | [Turn Control](https://gamebanana.com/mods/742827) (742827) | dg^ | 0.3.0 | Code mod (input, menu); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (909 lines): mod API ≥ 1 gate, schedule-RTTI build check, panel needs ≥ 4 and a big enough table, ignores keys while Shift is held, no shutdown export |
 | 9 | [Just Take Me There!](https://gamebanana.com/mods/744008) (744008) | ebo900 | 2.1.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: only `nxmod_init`; requires mod API ≥ 2 but checks **no `size`**, null-checks five members one by one, then `is_function` × 24 and `make_function` × 14 to hook three gmap descriptor tables |
@@ -209,18 +209,37 @@ DLLs whose only export is `nxmod_init`, except the wardrobe, which exports `nxmo
 | DLL | Version gate | API members it reaches | Other static findings |
 |---|---|---|---|
 | `Inventory9999.dll` (18.9 KB) | `api->version >= 2` **and** `api->size >= 0x70` (112) before anything else; declines with 1 | `call_guest` 0x40, `on_frame` 0x50, `is_function` 0x58 ×5, `make_function` 0x60, `make_writable` 0x68 | Compares `api->game_id` with the literal `fefw`; verifies five game addresses with `is_function`; patches a vtable slot (`make_function` + `make_writable`); strings show a fallback path (`Failed to allocate expanded Convoy slot buffer; keeping vanilla 999 slots`) and a clean abort (`make_function failed; aborting cleanly`) |
-| `NativeAppearance.dll` (5.9 MB) | `nxmod_early`: `api->version >= 3` **and** `api->size >= 0xb8` (184), with `edit_file`, `read_file`, `write_file`, `on_frame`, `is_mapped` and `log` all non-null; `nxmod_init` then checks `call_guest`/`is_function` and 16-byte instruction signatures | `log`, `hook_inline` 0x20, `hook_mid` 0x28, `hook_entry` 0x30, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58, `make_function` 0x60, `make_writable` 0x68, `edit_file` 0x70, `read_file` 0x88, `add_panel` 0xb8 | The strongest gate here: it refuses to start on a runtime below version 3 or with a table shorter than `add_panel`. It imports `CreateThread` and `bcrypt`, creates windows, and writes `/native_appearance.settings` beside the mod. **It calls `hook_inline`, `hook_mid` and `hook_entry` but ships no `.sites`**, and our host refuses a hook whose site the build did not declare; its own string `Reclass Studio guard failed. F8 remains available.` suggests it expects that path to fail, but which features degrade cannot be settled without a run |
+| `NativeAppearance.dll` (5.9 MB) | `nxmod_early`: `api->version >= 3` **and** `api->size >= 0xb8` (184), with `edit_file`, `read_file`, `write_file`, `on_frame`, `is_mapped` and `log` all non-null; `nxmod_init` then checks `call_guest`/`is_function` and 16-byte instruction signatures | `log`, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58, `make_function` 0x60, `make_writable` 0x68, `edit_file` 0x70, `read_file` 0x88, `write_file` 0x90 | The strongest gate here: it refuses to start on a runtime below version 3 or with a table shorter than `add_panel`. It imports `CreateThread` and `bcrypt`, creates windows, and writes `/native_appearance.settings` beside the mod. **It makes no calls through any hook slot** — `hook_inline`, `hook_mid`, `hook_entry` and `hook_remove` appear zero times in `.text`, directly or via a loaded pointer — so its missing `.sites` costs nothing; it hooks by replacing one vtable slot with `make_function`/`make_writable`. `add_panel` is never called either: the editor is its own window |
 | `AutoTravel.dll` (78 KB) | `api->version >= 2`; **no `size` check**; instead null-checks `call_guest`, `is_mapped`, `on_frame`, `is_function`, `make_function` one by one | `is_mapped` 0x48 ×11, `on_frame` 0x50, `is_function` 0x58 ×24, `make_function` 0x60 ×14 | Compares `game_id` with `fefw`; hooks three gmap descriptor tables (`ProcGmapPhaseSeq`, `ProcGmapSelectMove`, `ProcGmapMove`) through `make_function`, so no build is needed; declines with `required NxModApi callbacks missing` when a member is absent |
 | `level_up_reroll.dll` (146 KB) | Rejects only `version == 0` and `api->size < 0x60` (96) | `hook_inline` 0x20, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58 | The tightest build coupling: before hooking it reads four bytes at `main+0x177acf8` and `main+0x177c1bc` through `is_mapped` and compares them with `62 9e bd 97` and `68 b2 43 b9`, i.e. exactly the two addresses its `.sites` declares. Its floor is the weakest version gate of the four — anything above 0 is accepted — but the signature check compensates |
 
 What this establishes and what it does not:
 
 - **Establishes:** every DLL checks the runtime before touching it, all four compare `api->game_id` against `fefw`, and none
-  requires a member we do not serve. The two that reach `add_panel`/hook slots either check `size` far enough (wardrobe)
-  or null-check the member first (the others), so none of them would call past the table end on 0.3.0.
-- **Does not establish:** that any of them installs its hooks successfully, that the wardrobe's missing sites are
-  tolerable, or what the patched code does. In particular the wardrobe's three hook calls cannot succeed here today, and
-  the audit should not describe it as fully working until a run shows which features survive.
+  requires a member we do not serve. Each either checks `size` far enough to cover what it calls (Inventory 9,999, the
+  wardrobe, Level-Up Reroll) or null-checks the member it uses first (Just Take Me There), so none would call past the
+  table end on 0.3.0.
+- **Does not establish:** that any of them works in play, that the wardrobe's vtable patch lands on a slot the game
+  uses as expected, or what the patched code does.
+
+### What the wardrobe depends on, and what the missing sites do not break
+
+Correction to an earlier revision of this document: it said the wardrobe calls `hook_inline`, `hook_mid` and
+`hook_entry` and that those calls must fail for lack of sites. That was wrong. The claim came from a byte scan of the
+whole file, where data sections happened to contain the call encoding; scanning `.text` alone finds **zero** calls
+through slots `0x20`, `0x28` or `0x30`, and zero loads of those slots followed by an indirect call. There is nothing
+to fail, so no feature is lost to a missing site.
+
+What its features actually rest on, from its own log strings and the call sites behind them:
+
+| Feature | Mechanism on 0.3.0 | Works? |
+|---|---|---|
+| F8 desktop Wardrobe window (`F8 opens desktop Wardrobe`, `Native Appearance 4.0.7 (Wardrobe) initialized`) | Its own Win32 windows (`CreateWindowExW`), `GetAsyncKeyState`, one `on_frame` callback | Yes — no host hook involved |
+| Five Wardrobe scopes replacing the game's context selector (`native context selector replaced tiers with 5 Wardrobe scopes`) | Single vtable slot patch at RVA `0x287af`: `is_function(slot value)` → `make_function` → `make_writable(slot, 8)` → write the replacement | Yes — all three calls are served |
+| Reclass Studio 3D preview, Hub decorations (`Reclass Studio and Hub decorations ready`) | 16-byte instruction signatures compared in `nxmod_init`; on a miss it logs `Reclass Studio guard failed. F8 remains available.` and keeps the F8 path | Build-dependent, not hook-dependent |
+| Applying an appearance to the character | `call_guest` (70 call sites) plus `edit_file` (8) on the appearance tables | Yes |
+| Settings and favorites (`/native_appearance.settings`, `.wardrobe-favorites`) | `read_file`/`write_file` beside the mod | Yes |
+| Mods-window integration | None: `add_panel` and `panel_visible` are never called | Not offered by this build |
 - **None of the four exports `nxmod_shutdown`**, and none unregisters what it registers (the wardrobe also starts a
   thread). That is harmless under the current host, which never unloads a module that started.
 
