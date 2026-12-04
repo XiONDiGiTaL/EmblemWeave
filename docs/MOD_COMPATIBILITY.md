@@ -222,6 +222,9 @@ What this establishes and what it does not:
 - **Does not establish:** that any of them works in play, that the wardrobe's vtable patch lands on a slot the game
   uses as expected, or what the patched code does.
 
+- **None of the four exports `nxmod_shutdown`**, and none unregisters what it registers (the wardrobe also starts a
+  thread). That is harmless under the current host, which never unloads a module that started.
+
 ### What the wardrobe depends on, and what the missing sites do not break
 
 Correction to an earlier revision of this document: it said the wardrobe calls `hook_inline`, `hook_mid` and
@@ -240,9 +243,6 @@ What its features actually rest on, from its own log strings and the call sites 
 | Applying an appearance to the character | `call_guest` (70 call sites) plus `edit_file` (8) on the appearance tables | Yes |
 | Settings and favorites (`/native_appearance.settings`, `.wardrobe-favorites`) | `read_file`/`write_file` beside the mod | Yes |
 | Mods-window integration | None: `add_panel` and `panel_visible` are never called | Not offered by this build |
-- **None of the four exports `nxmod_shutdown`**, and none unregisters what it registers (the wardrobe also starts a
-  thread). That is harmless under the current host, which never unloads a module that started.
-
 ## What was actually run
 
 | Check | Result |
