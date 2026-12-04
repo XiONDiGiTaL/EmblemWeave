@@ -46,6 +46,23 @@ pub fn built_list(root: &Path) -> PathBuf {
     crate::engine::game_exe(root).with_file_name("fefw.sites")
 }
 
+/// Write the built game's marker from the list this build was handed, after the build succeeded. The game build's CMake
+/// copies it at configure time from the lifted libraries' folder, which is not the folder a short-path or external
+/// recompile writes its merged list into: the copy then describes the previous build and the pages keep asking for a
+/// rebuild that already happened (GameBanana 743476). The list handed to `FEFW_SITES` is the one the lift reads, so it is
+/// written once more beside the executable that was just built.
+pub fn stamp(root: &Path, list: &Path) -> Result<(), String> {
+    let text = std::fs::read(list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let to = built_list(root);
+    if std::fs::read(&to).ok().as_deref() == Some(text.as_slice()) {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+    }
+    std::fs::write(&to, &text).map_err(|e| format!("{}: {e}", to.display()))
+}
+
 /// The first 0x100 bytes of the prepared ExeFS's `main` (its NSO header). The
 /// Mods page's hook-site checks run on every rescan and only need the header;
 /// reading the whole ~35 MB file each time made the rescan hitch.
@@ -372,6 +389,53 @@ mod tests {
         assert_eq!(stale_for(&root, &installed), Some(false));
         assert!(!mod_missing(&root, &installed[0].path));
         assert_eq!(stale_for(&root, &installed), Some(false), "a later scan (a launcher restart) still asks nothing");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A successful build stamps the marker from the list it was handed, so a configure-time copy from another folder
+    /// (the 0.1.46 prompt that survived every rebuild) cannot leave the pages asking again.
+    #[test]
+    fn a_successful_build_stamps_the_list_it_was_given() {
+        let root = std::env::temp_dir().join(format!("ew-sites-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exefs = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let mut nso = vec![0u8; 0x100];
+        nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes());
+        nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes());
+        nso[0x40..0x54].copy_from_slice(&[
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
+            0xFE, 0x77,
+        ]);
+        std::fs::write(exefs.join("main"), &nso).unwrap();
+        let base = base_list(&root);
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::write(&base, "inline 0x7100000200\n").unwrap();
+
+        let mods = root.join("mods");
+        let ex = mods.join("BustScaler").join("exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join("BustScaler.dll"), b"MZ").unwrap();
+        std::fs::write(
+            ex.join("BustScaler.sites"),
+            "@nsobid DB93B0125F4850601D61C3EDDE012F8EB2ECFE77\nentryhook 0x71010a2280",
+        )
+        .unwrap();
+
+        let installed = crate::mods::list(&mods);
+        let (list, _sites) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
+        // What the game build's configure-time copy would leave behind: the previous build's list, without the site.
+        let built = built_list(&root);
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::write(&built, "inline 0x7100000200\n").unwrap();
+        assert_eq!(stale_for(&root, &installed), Some(true), "the old marker asks for a build");
+
+        stamp(&root, &list).unwrap();
+        assert_eq!(stale_for(&root, &installed), Some(false), "the build just made carries the site");
+        assert!(!mod_missing(&root, &installed[0].path));
+        let first = std::fs::read_to_string(&built).unwrap();
+        stamp(&root, &list).unwrap();
+        assert_eq!(std::fs::read_to_string(&built).unwrap(), first, "stamping twice changes nothing");
         let _ = std::fs::remove_dir_all(root);
     }
 

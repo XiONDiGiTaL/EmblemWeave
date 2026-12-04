@@ -4995,6 +4995,13 @@ fn build_steps(
         event_emitter.stage_failed("fefw_exe", "fefw.exe is missing or damaged").ok();
         return Err(e);
     }
+    // The Mods and Overview pages compare installed mods' hook sites against this list. The game build copies it at
+    // configure time from the lifted libraries' folder, which a short-path or external recompile does not always write
+    // into, so the list this build was handed is stamped beside the executable that was just built: a successful
+    // rebuild must never leave the pages asking for another one (GameBanana 743476).
+    if let Err(e) = crate::sites::stamp(&root, &site_list) {
+        ctx.log(format!("the built game's site list could not be written: {e}"));
+    }
     let detail = "fefw.exe built";
     event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
     event_emitter.stage_completed("fefw_exe", true, Some(detail.to_string())).ok();
