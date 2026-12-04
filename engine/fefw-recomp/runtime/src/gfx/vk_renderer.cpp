@@ -1165,7 +1165,9 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 // the renderer's own present count is the same as the game's. The first FFX tick only sets the baseline.
                 const uint64_t fg_total = extras::ffx_fg_present_count();
                 const bool fg = fg_total > 0;
-                const uint64_t current = fg ? fg_total : s.st.presents;
+                // A headless frame goes to the offscreen ring, not to a swapchain, so st.presents stays 0 there; its completed frame is
+                // the present this line reports. Otherwise the count is the renderer's own swapchain presents.
+                const uint64_t current = fg ? fg_total : (s.headless ? s.st.frames : s.st.presents);
                 if (last_ns) {
                     if (!fg || last_fg_total) {
                         const uint64_t previous = fg ? last_fg_total : last_presents;
@@ -1179,7 +1181,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                     }
                 }
                 last_ns = now;
-                last_presents = s.st.presents;
+                last_presents = fg ? s.st.presents : current;   // the same counter the next line reports
                 last_fg_total = fg ? fg_total : 0;
             }
         }
