@@ -14,8 +14,9 @@
 //
 // Explicitly absent, each with the reason:
 //   * crash_install: no vectored/SEH chain exists. A POSIX signal handler (SEGV/BUS/ILL/FPE/ABRT) is installed instead; it writes
-//     "HOST EXCEPTION (signal N)" plus the hint and the recent files to the report path and exits with the configured code. It does
-//     not produce guest registers, host stacks or a symbolised frame chain.
+//     "HOST EXCEPTION (signal N)", the hint, the recent files and the host frames to the report path and exits with the configured
+//     code. The report names the faulting host address and fault address, prints the guest registers when a Ctx is registered, and
+//     appends host frames as addresses plus module offsets (execinfo); symbolize them with addr2line. It has no symbol table of its own.
 //   * symbols_load_map / symbols_map_path: the input is link.exe's /MAP format. Nothing produces it on Linux, so no map is loaded
 //     (0 symbols) and the path is "".
 //   * prof_sampler_*: the `[prof] sample_hz` profiler needs a stack walker; it does nothing, and prof_sampler_running stays false.
@@ -29,16 +30,27 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#if defined(__has_include)
+#if __has_include(<execinfo.h>)
+#include <execinfo.h>
+#define NXRT_POSIX_BACKTRACE 1
+#endif
+#endif
 #include <map>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <ucontext.h>
 #include <unistd.h>
 #include <vector>
 
 #include "nxrt/diag.h"
 #include "nxrt/platform.h"
 #include "nxrt/symbols.h"
+
+#ifndef U
+#define U(x) static_cast<unsigned long long>(x)
+#endif
 
 namespace nxrt {
 void posix_note_frame(uint64_t now_ns);   // gauge_posix.cpp
@@ -67,6 +79,7 @@ size_t& next_id() {
 }
 
 thread_local size_t t_index = 0;
+thread_local ::Ctx* t_ctx = nullptr;
 
 std::mutex& files_mu() {
     static std::mutex mu;
@@ -103,7 +116,27 @@ void write_all(int fd, const char* text, size_t n) {
     }
 }
 
-void on_signal(int sig) {
+void write_host_frames(int fd) {
+#ifdef NXRT_POSIX_BACKTRACE
+    void* frames[64];
+    const int count = ::backtrace(frames, 64);
+    static const char head[] = "host frames (module+offset; symbolize with addr2line):\n";
+    write_all(fd, head, sizeof head - 1);
+    if (count > 0) ::backtrace_symbols_fd(frames, count, fd);
+#else
+    static const char absent[] = "  no host stack: execinfo.h is unavailable in this toolchain\n";
+    write_all(fd, absent, sizeof absent - 1);
+#endif
+}
+
+void on_signal(int sig, siginfo_t* info, void* context) {
+    unsigned long long rip = 0;
+    unsigned long long fault = info != nullptr ? reinterpret_cast<unsigned long long>(info->si_addr) : 0;
+#if defined(__x86_64__)
+    if (context != nullptr) rip = static_cast<unsigned long long>(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__aarch64__)
+    if (context != nullptr) rip = static_cast<unsigned long long>(static_cast<ucontext_t*>(context)->uc_mcontext.pc);
+#endif
     char causes[768];
     if (g_mem_hint[0] != '\0' && g_hint[0] != '\0') {
         std::snprintf(causes, sizeof causes, "LIKELY CAUSE: %s\nLIKELY CAUSE: %s", g_mem_hint, g_hint);
@@ -116,17 +149,27 @@ void on_signal(int sig) {
     }
     char buf[2048];
     const int n = std::snprintf(buf, sizeof buf,
-                                "HOST EXCEPTION (POSIX signal %d)\n"
-                                "  no host stack: this build has no unwinder (docs/LINUX.md)\n"
-                                "%s\n",
-                                sig, causes);
+                                "HOST EXCEPTION (POSIX signal %d) at host address 0x%llx (fault 0x%llx)\n%s\n",
+                                sig, rip, fault, causes);
     if (n > 0) {
-        write_all(STDERR_FILENO, buf, static_cast<size_t>(n < static_cast<int>(sizeof buf) ? n : sizeof buf - 1));
+        const size_t len = static_cast<size_t>(n < static_cast<int>(sizeof buf) ? n : sizeof buf - 1);
+        write_all(STDERR_FILENO, buf, len);
+        if (::Ctx* c = diag_thread_ctx()) {
+            char regs[512];
+            const int rn = std::snprintf(regs, sizeof regs,
+                                         "guest pc 0x%llx lr 0x%llx sp 0x%llx x0 0x%llx x1 0x%llx x2 0x%llx x3 0x%llx "
+                                         "x8 0x%llx x19 0x%llx x20 0x%llx x21 0x%llx x29 0x%llx\n",
+                                         U(c->fn), U(c->x[30]), U(c->x[31]), U(c->x[0]), U(c->x[1]), U(c->x[2]), U(c->x[3]),
+                                         U(c->x[8]), U(c->x[19]), U(c->x[20]), U(c->x[21]), U(c->x[29]));
+            if (rn > 0) write_all(STDERR_FILENO, regs, static_cast<size_t>(rn < static_cast<int>(sizeof regs) ? rn : sizeof regs - 1));
+        }
+        write_host_frames(STDERR_FILENO);
     }
     if (g_report_path[0] != '\0' && n > 0) {
         const int fd = ::open(g_report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd >= 0) {
             write_all(fd, buf, static_cast<size_t>(n < static_cast<int>(sizeof buf) ? n : sizeof buf - 1));
+            write_host_frames(fd);
             ::close(fd);
         }
     }
@@ -176,6 +219,7 @@ size_t diag_register_thread(const char* name, ::Ctx* ctx, uint64_t guest_tid) {
     rec.guest_tid = guest_tid;
     registry()[id] = std::move(rec);
     t_index = id;
+    t_ctx = ctx;
     return id;
 }
 
@@ -184,7 +228,12 @@ void diag_unregister_thread() {
     std::lock_guard<std::mutex> lk(reg_mu());
     registry().erase(t_index);
     t_index = 0;
+    t_ctx = nullptr;
 }
+
+void diag_set_thread_ctx(::Ctx* ctx) { t_ctx = ctx; }
+
+::Ctx* diag_thread_ctx() { return t_ctx; }
 
 std::vector<ThreadRecord> diag_threads() {
     std::lock_guard<std::mutex> lk(reg_mu());
@@ -264,8 +313,8 @@ void crash_install(const CrashOptions& opt) {
     if (installed) return;
     installed = true;
     struct sigaction sa {};
-    sa.sa_handler = on_signal;
-    sa.sa_flags = SA_RESETHAND;  // a fault inside the handler dies instead of looping
+    sa.sa_sigaction = on_signal;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;  // a fault inside the handler dies instead of looping
     sigemptyset(&sa.sa_mask);
     for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) ::sigaction(sig, &sa, nullptr);
 }
