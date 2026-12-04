@@ -9573,6 +9573,8 @@ add_dependencies(lift probe)
         );
     }
 
+    // The installer script is a Windows `.cmd` file and every name below is from the Windows registry.
+    #[cfg(windows)]
     #[test]
     fn the_installer_script_installs_every_missing_dependency() {
         let lines = install_lines_for(&[
