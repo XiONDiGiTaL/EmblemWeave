@@ -28,23 +28,52 @@ behaviour was observed, and no claim is made about runtime stability, memory, in
 
 | # | Mod | Author | Version | Structure | EmblemWeave | Trinity / NXP | Evidence |
 |---|---|---|---|---|---|---|---|
-| 1 | [Carry Weight — Better Build & Build+](https://gamebanana.com/mods/745342) (745342) | ebo900 | 1.0.0 | Code mod: `nxmod_early` + `edit_file("GameData/Skill.bin")`; no hook sites | Partially Verified | n/a | Source read: NxModApi v3 (`edit_file`/`alloc`/`free_mem`), SHA-256 of the stock table plus four 16-byte code guards, declines cleanly when they do not match |
-| 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | — | Code mod, declares "DLL mod API v2 or later" | Untested | n/a | Page only |
-| 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Untested | n/a | Page only |
-| 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS | Untested | n/a | Page only; no archive inspected |
-| 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Partially Verified | n/a | Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
-| 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Untested | n/a | Page only; F8 and compatibility notes below |
-| 7 | [No More Clicking!](https://gamebanana.com/mods/743629) (743629) | ebo900 | 2.0.0 | Code mod: vtable hooks, no hook sites | Partially Verified | n/a | Source read (2137 lines): NxModApi v2+ checked against `sizeof(NxModApi)`, `game_id == "fefw"`, instruction signatures plus vtable/RTTI validation, every failure path declines cleanly before patching |
-| 8 | [Turn Control](https://gamebanana.com/mods/742827) (742827) | dg^ | 0.3.0 | Code mod (input, menu); source shipped | Partially Verified | n/a | Source read (909 lines): mod API ≥ 1 gate, schedule-RTTI build check, panel needs ≥ 4 and a big enough table, ignores keys while Shift is held, no shutdown export |
-| 9 | [Just Take Me There!](https://gamebanana.com/mods/744008) (744008) | ebo900 | 2.1.0 | Code mod | Untested | n/a | Page only |
+| 1 | [Carry Weight — Better Build & Build+](https://gamebanana.com/mods/745342) (745342) | ebo900 | 1.0.0 | Code mod: `nxmod_early` + `edit_file("GameData/Skill.bin")`; no hook sites | Automated | n/a | Real package installed through `prepare`/`finish` (`exefs` only, no build). Source read: NxModApi v3 (`edit_file`/`alloc`/`free_mem`), SHA-256 of the stock table plus four 16-byte code guards, declines cleanly when they do not match |
+| 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | — | Code mod, declares "DLL mod API v2 or later"; the package carries source and README | Automated | n/a | Real package installed (`exefs` only, no build); its sources and README went in with it as extras. Behaviour not read |
+| 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). No source published, so its API expectations are still page-level |
+| 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS, 12 variants | Automated | n/a | Real package: 12 choices recognised as platform builds, so the launcher picked the recommended one (`1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]`) and installed it; RomFS only, no build |
+| 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
+| 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Automated | n/a | Real package installed (`exefs` only, no build); F8 and compatibility notes below |
+| 7 | [No More Clicking!](https://gamebanana.com/mods/743629) (743629) | ebo900 | 2.0.0 | Code mod: vtable hooks, no hook sites | Automated | n/a | Real package installed (`exefs` only, no build). Source read (2137 lines): NxModApi v2+ checked against `sizeof(NxModApi)`, `game_id == "fefw"`, instruction signatures plus vtable/RTTI validation, every failure path declines cleanly before patching |
+| 8 | [Turn Control](https://gamebanana.com/mods/742827) (742827) | dg^ | 0.3.0 | Code mod (input, menu); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (909 lines): mod API ≥ 1 gate, schedule-RTTI build check, panel needs ≥ 4 and a big enough table, ignores keys while Shift is held, no shutdown export |
+| 9 | [Just Take Me There!](https://gamebanana.com/mods/744008) (744008) | ebo900 | 2.1.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). No source published |
 | 10 | [FE3H Characters (+ Character Loader)](https://gamebanana.com/mods/749630) (749630) | dg^ | 1.2.0 | Loader DLL + `.sites`; character packs are RomFS + `charloader/` data | Automated | n/a (see below) | Loader and the real Edelgard 1.2.0 pack installed through `mods::prepare_dir` + `finish`: `.sites` parse, 465-file install, `charloader/` kept |
-| 11 | [Bust Slider](https://gamebanana.com/mods/743476) (743476) | saere | 1 | Code mod + one `entryhook 0x71010a2280` for build `DB93…FE77`; DLL only, no source | Automated | n/a | Real archive; site merged into the build list, prompt clears when the built marker carries it, stays clear on rescan; DLL read: only `nxmod_init`, `hook_entry` at the same address, panel only at mod API ≥ 4
-| 12 | [Level-Up Reroll](https://gamebanana.com/mods/744205) (744205) | javado | 1.1 | Runtime patcher, needs a rebuild | Untested | n/a | Page only; no source published |
+| 11 | [Bust Slider](https://gamebanana.com/mods/743476) (743476) | saere | 1 | Code mod + one `entryhook 0x71010a2280` for build `DB93…FE77`; DLL only, no source | Automated | n/a | Real archive; site merged into the build list, prompt clears when the built marker carries it, stays clear on rescan; DLL read: only `nxmod_init`, `hook_entry` at the same address, panel only at mod API ≥ 4 |
+| 12 | [Level-Up Reroll](https://gamebanana.com/mods/744205) (744205) | javado | 1.1 | Runtime patcher, needs a rebuild | Automated | n/a | Real package installed and reported `needs_build = true` (2 files: DLL + `.sites`); no source published, so what it patches is unknown |
 | 13 | [Increased skill limit](https://gamebanana.com/mods/748445) (748445) | dg^ | 1.0 | Targets fefw-recomp / Obelisk only | Blocked | n/a | No EmblemWeave package exists to test; the author states a pull request for EmblemWeave is planned |
 | 14 | [Appearance Studio](https://gamebanana.com/mods/745461) (745461) | Faendra | 1.2.1 | Targets Obelisk Chamber 0.3.2+ | Blocked | n/a | No EmblemWeave package exists to test; its own instructions require disabling the F8 wardrobe (#6) |
 
-Twelve of the fourteen target EmblemWeave. #13 and #14 are included because the search matched them, not because
-they run here.
+Twelve of the fourteen target EmblemWeave, and all twelve now install through the launcher. #13 and #14 are included
+because the search matched them, not because they run here.
+
+### Install results (2026-12-04)
+
+Every playable download went through `prepare` and then `finish`, the way the Mods page does, with the launcher's own
+variant choice. Nothing was written to a game folder: each install went to its own temporary `mods/` directory, read
+back with `list`, and was deleted afterwards.
+
+| Package | Choices | Picked | Result |
+|---|---|---|---|
+| `carryweight-v100.zip` | 1 | — | Installed; `exefs` only, no build |
+| `onetend-v100.zip` | 1 | — | Installed; its source and README kept as extras |
+| `inventory9999-v100.zip` | 1 | — | Installed; no build |
+| `psprompts-v100.zip` | 12 | `1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]` | Installed; the 12 variants are platform builds, so one was selected rather than all |
+| `wardrobe-v407.zip` | 1 | — | Installed; no build |
+| `nomoreclicking-v200.zip` | 1 | — | Installed; no build |
+| `autotravel-v210.zip` | 1 | — | Installed; no build |
+| `levelupreroll-v110.zip` | 1 | — | Installed; `needs_build = true` |
+| `bustscaler-ew-1911859.zip` | 1 | — | Installed; `needs_build = true` |
+| `charloader-1.2.0.zip` | 1 | — | Installed; `needs_build = true` |
+| `cl-file-1918728.zip` (Claude pack) | 1 | — | Installed; RomFS and `charloader/` data |
+| `cl-file-1918729.zip` (Edelgard pack) | 1 | — | Installed; RomFS and `charloader/` data |
+| `turncontrol-030-1904422.zip` | 1 | — | Installed; no build |
+| `quicksave-100-1904415.zip` | 1 | — | Installed; no build |
+
+**Failures: none among the packages the launcher offers.** The only two archives that fail are the source-only
+downloads, and they fail by design: `carryweight-1.0.0-src.zip` and `nomoreclicking-2.0.0-src.zip` are refused by
+`prepare` with `no romfs folder, patches or game files were found in it`. The launcher already filters those out of a
+mod's download list (`GbFile::source_only`), so this shows the same decision holds one layer lower rather than
+a defect. A third archive tried earlier, the Character Loader source set, behaves the same way.
 
 ### Why the Trinity column is empty
 
@@ -175,7 +204,8 @@ run for this section.
 
 | Check | Result |
 |---|---|
-| `cargo test --release -p emblemweave` (launcher) | **830 passed, 0 failed, 27 ignored** |
+| `cargo test --release -p emblemweave` (launcher) | **831 passed, 0 failed, 27 ignored** |
+| Real packages through `prepare`/`finish` (`EW_MOD_PACKAGES=<downloads>`) | **14/14 installed**, 2 source-only archives skipped, exit 0 |
 | Real Character Loader pack + Edelgard 1.2.0 install through `prepare_dir`/`finish` | Passed; 465 files, `charloader/` retained, `Kind::RomFs` |
 | Real Bust Slider archive: `.sites` merge and prompt lifecycle | Passed; `entryhook 0x71010a2280` merged, prompt clears after the marker matches, clear on rescan |
 | Archive listing checks (traversal, drive letter, links, 60k entries, 8 GiB) | Passed |
@@ -207,6 +237,6 @@ Limits, stated plainly:
 - Trinity's NXP paths (input ownership, capture) were not exercised by any mod in this inventory, so nothing here
   supports or refutes their compatibility.
 
-Next steps that would raise any row above Untested: build the game once, install one mod, run it, and record the log
+Next steps that would move a row from Automated to Verified: build the game once, install one mod, run it, and record the log
 line `mods: this build's hook sites: N (fefw.sites)` against the mod's `.sites`; then repeat per mod, then per
 documented pair.
