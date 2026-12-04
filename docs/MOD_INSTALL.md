@@ -1,0 +1,126 @@
+# Installing mods from an archive
+
+The Mods page installs a mod from a downloaded archive in three ways, all of which run the same code:
+
+- **Drop the archive on the Mods page.** Drag it from Explorer onto the page; the drop target turns accent-coloured
+  while a file is dragged. Several archives can be dropped at once and install one after another.
+- **Click the drop target** or press **From archive…** to choose a file.
+- **Press From folder…** for a mod already unzipped by hand.
+
+A drop is read once, by the Mods page that is on screen. Dropping a file on any other page does nothing.
+
+## Supported archive formats
+
+| Format | Notes |
+|---|---|
+| `.zip` | The format every GameBanana download uses. |
+| `.7z`, `.rar` | Read when the system `tar.exe` (bsdtar/libarchive) supports them, which it does on a stock Windows 10/11. |
+| `.tar`, `.tar.gz`, `.tgz` | Read the same way. |
+| A folder | A mod unzipped by hand. |
+
+Anything else is refused with a message naming the file; a file name never decides what a package *is*, only whether it
+is worth opening.
+
+## Supported package structures
+
+The archive is unpacked into a staging folder and read there, so the enclosing folder a download usually has is
+harmless. Recognised, in the same terms the Mods page shows:
+
+- **RomFS mods** — a `romfs/` folder, or the game's own RomFS top folders (`Character`, `Sound`, `GameData`, …) at the
+  top of the mod.
+- **Code mods** — one or more `exefs/*.dll` exports (`nxmod_init`), optionally with `exefs/*.sites` declaring the hook
+  sites the DLL needs.
+- **ExeFS patches** — `exefs/*.sites`, `.ips`, `.ips32`, `.pchtxt` files, which apply when the game is built.
+- **Combined mods** — RomFS and code together, which is what most gameplay mods are.
+- **One archive holding several mods** (`Mod/enable/…`, `Mod/disable/…`, platform folders) — the launcher offers the
+  variants to pick from instead of guessing. Optional parts of one mod install together; variants that exclude each
+  other install one, with the others switched off.
+- **Mods with extra data folders** — a mod's own files beside `romfs/` and `exefs/` (a `settings.ini`, a
+  `charloader/` data folder) are installed with it.
+- **EmblemWeave metadata** — `emblemweave.json` supplies title, author, version, description and GameBanana identity
+  when present. Missing metadata shows as unknown; installation is not blocked by it.
+
+A package that cannot be identified (no RomFS, no code, no patch, no data) is refused with the reason rather than
+installed as an empty folder.
+
+## What happens on install
+
+1. The archive's listing is checked (see *Security*), then it is unpacked into a staging folder under the launcher's
+   data folder.
+2. The staging tree is analysed: what it holds, which variants it offers, how many files each has, which version of
+   the game's ExeFS its hook sites name.
+3. One structure installs straight away; several open the variant dialog, where each variant is listed with its file
+   count and the install is confirmed.
+4. The mod is built in a `.partial-…` folder and renamed into place, so a failed install leaves nothing half copied.
+   On an error, every folder that install had made is removed again.
+
+An installed mod is a folder under the mods folder, switched on unless its name starts with `_`. Nothing in the archive
+is executed: DLLs are only loaded by the game, at its next start.
+
+## Dependencies and compatibility
+
+- **EmblemWeave and game build** — the `.sites` file in a code mod names the build ID of the `main` its hook sites
+  belong to. Sites for another build ID are left out instead of applied to the wrong code, and a `.sites` line that
+  does not name a site inside `main`'s code stops the build with the file and line.
+- **Trinity / NxModApi** — a DLL is loaded only by a game built with the matching runtime; the runtime checks
+  `api->version` and the mod declines cleanly when it is too old. Trinity is bundled, so a Trinity-using code mod needs
+  no separate install.
+- **Declared requirements** — a GameBanana page's requirements are read when installing from GameBanana, not from a
+  local archive, which carries no page metadata.
+- **Unknown compatibility is not a refusal.** A missing description, author or version is reported as unknown and the
+  install proceeds; only a structure the launcher cannot use, or an unsafe archive, is refused.
+
+## Conflicts, updates and rollback
+
+- **Existing files** — the conflict scan on the Mods page lists files two switched-on mods both ship, and install
+  warnings name a DLL two code mods share. Installing a second copy of a mod never overwrites the first: it comes in
+  under its own folder, switched off while the first is on.
+- **Updates** — GameBanana installs of the same page update in place: the previous copy is moved aside (its folder is
+  reported), settings files are carried over, `.ini` files gain the sections and keys the new version added, and the
+  new version's defaults for other settings are written beside the user's as `<name>.new`.
+- **Rollback** — the previous copy is kept in the mods folder's removed folder rather than deleted, so an update can be
+  undone by moving it back and switching it on. Removing a mod moves its folder there too and removes only that
+  folder: no file another mod ships is touched.
+- **Installation record** — `emblemweave.json` in each installed folder records what the launcher knows: title, author,
+  version, GameBanana mod and file, install time, the extra folders it installed and the variant chosen.
+
+## Build state
+
+Installing a mod never rebuilds the game by itself, and only a change that affects the built executable asks for one:
+
+| Installed | What the page says |
+|---|---|
+| RomFS only, or data only | Nothing; the game reads it at the next start. |
+| ExeFS patches, or a `.sites` file with hook sites | *It adds hook sites to the game's code: press Build the game…* |
+| Code mod whose sites the built game lacks | *code mod: needs Build the game* on its row |
+
+That note is computed by comparing `fefw.sites` beside the built executable with the merged list of `main.sites` plus
+every installed mod's sites, so it clears as soon as a build has lifted those sites in, and stays clear across launcher
+restarts while the installed mods do not change. Switching a mod off needs no rebuild: a site with no hook attached
+only passes through. Removing or adding sites does.
+
+## Security
+
+- Everything is unpacked into a fresh staging folder; nothing is written into the mods folder until the staging tree
+  has been analysed.
+- Before extraction the archive's own listing is checked and refused if it holds an absolute path, a drive letter, a
+  `..` component, a link (symlink or hard link) instead of a file, more than 60,000 entries, or more than 8 GiB
+  uncompressed. `tar.exe` refuses the path cases itself as well; the launcher check turns that into a message and adds
+  the two limits.
+- An archive that cannot be read is refused with the reason; a mod whose files cannot be identified as anything the
+  game can load is refused rather than installed empty.
+- Nothing in a mod archive is run, registered or given a path outside the mods folder. Installs happen on a background
+  thread; the page stays responsive.
+
+## Known limitations
+
+- Only the first archive in a session is inspected immediately; the rest queue behind it, so a large drop installs one
+  at a time.
+- A local archive carries no GameBanana page, so its requirements, screenshots and update feed are unknown until it is
+  installed and the page is matched by name.
+- A mod that ships only data for another mod (a character pack's `charloader/` folder, for example) is recognised as
+  part of its parent mod only when it also ships RomFS; data alone is refused.
+- Install order inside one archive is the order the launcher names it in, not a dependency order; mods that must load
+  in a particular order are ordered by mod name, which is what the game uses.
+- No signature or hash is verified for a local archive: it is the file the user chose. GameBanana downloads are checked
+  against the MD5 that page publishes.
