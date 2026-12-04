@@ -1,0 +1,44 @@
+name: Optimizer tests
+
+# `engine/fefw-recomp/recomp/nxrecomp/opt.py` rewrites every lifted function before the game is compiled: guest registers
+# and NZCV move into function locals, around the calls and returns the control-flow graph says they cross. A wrong graph
+# there is a wrong game, and a crash there stops a build that had already translated the module, so the graph it builds
+# from one function and the dataflow that runs on it are covered by their own job (issue #150).
+on:
+  push:
+    paths:
+      - 'engine/fefw-recomp/recomp/nxrecomp/**'
+      - 'engine/fefw-recomp/recomp/tests/test_opt.py'
+      - '.github/workflows/opt-python-tests.yml'
+  pull_request:
+    paths:
+      - 'engine/fefw-recomp/recomp/nxrecomp/**'
+      - 'engine/fefw-recomp/recomp/tests/test_opt.py'
+      - '.github/workflows/opt-python-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opt-python-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unittest:
+    name: python -m unittest discover -s recomp/tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compile the lifter
+        working-directory: engine/fefw-recomp
+        run: python -m py_compile recomp/nxrecomp/*.py
+
+      - name: Optimizer tests
+        working-directory: engine/fefw-recomp
+        run: python -m unittest discover -s recomp/tests -v

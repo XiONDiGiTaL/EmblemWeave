@@ -90,6 +90,22 @@ def _xs(regs):
     return sorted(regs)
 
 
+def _block_end(lines, i, n):
+    """The line that closes the brace block opened on lines[i], or None when it never closes within the function.
+
+    The braces are counted instead of asking whether a line ends with '}'. A block already closed on its opening line is
+    then one node -- the lifter writes a one-statement switch that way, and this pass itself collapses every node onto a
+    single line, so its own output would otherwise be read back as an unterminated switch and the function left
+    unoptimised -- and a case whose body ends in '}' no longer ends the node early, which cut the switch in two.
+    """
+    depth = 0
+    for j in range(i, n):
+        depth += lines[j].count('{') - lines[j].count('}')
+        if depth <= 0:
+            return j
+    return None
+
+
 class Func:
     """One lifted function, split into nodes (one per statement line; the rp and dispatch switches one node each)."""
 
@@ -104,11 +120,9 @@ class Func:
         while i < n:
             ln = lines[i]
             if ln.startswith('  if (rp) switch (rp) {') or ln.startswith('L_dispatch: switch (jt) {'):
-                j = i
-                while not lines[j].rstrip().endswith('}') or j == i:
-                    j += 1
-                    if j >= n:
-                        raise Skip('unterminated switch')
+                j = _block_end(lines, i, n)
+                if j is None:
+                    raise Skip('unterminated switch')
                 label = 'L_dispatch' if ln.startswith('L_dispatch') else None
                 text = ' '.join(x.strip() for x in lines[i:j + 1])
                 if label:
@@ -144,6 +158,13 @@ class Func:
             if not self._terminal(text, block) and k + 1 < len(nodes):
                 s.append(k + 1)
             self.succ.append(sorted(set(s)))
+        # Both ends of every edge are trusted by the flag liveness, the fusion and the register dataflow below (they index
+        # live_in and their worklist by the successor nodes), so the graph is checked once here: one list per node, every
+        # target a node of this function. A graph that breaks it leaves the function as it was lifted (the same guest
+        # behaviour, merely unoptimised) instead of stopping the build in the middle of a module.
+        if len(self.succ) != len(nodes) or any(not isinstance(t, int) or not 0 <= t < len(nodes)
+                                              for succ in self.succ for t in succ):
+            raise Skip('successor outside the function')
 
     def _tokenize(self):
         self.toks = [[m for m in TOK.finditer(t) if (self.vregs or m.lastgroup not in ('va', 'vw', 'vr', 'vsync'))
@@ -433,6 +454,10 @@ def optimize(text, flags_abi=True, vregs=True, keep_cs=True, xregs=True, vstore=
         return text, {'skipped': 'shape'}
     if m.group(1).startswith('NX_OPTNONE'):
         return text, {'skipped': 'optnone'}
+    if '\n  NxFlags gf = ' in text:
+        # the pass's own locals: nothing the lifter writes declares them, so this text was optimised already (a second
+        # run over a lift, optimize_shard). Working on it again would declare them twice and rewrite the locals twice.
+        return text, {'skipped': 'already optimised'}
     try:
         func = Func(lines, vregs, xregs, vstore)
     except Skip as e:
