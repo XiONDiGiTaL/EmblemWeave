@@ -35,6 +35,7 @@
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/menu_i18n.h"
+#include "nxrt/mod_nxp.h"
 #include "nxrt/mod_panels.h"
 #include "nxrt/nvn.h"
 #include "nxrt/nvn_backend.h"
@@ -1027,7 +1028,11 @@ void Overlay::Impl::draw_keyboard(double now_s) {
 }
 
 bool Overlay::keyboard_open() const { return impl_->kb_poll(); }
-bool Overlay::blocks_game() const { return impl_->visible || impl_->kb_poll(); }
+// A plugin holding input (nxp.input) uses the same gate as the menu: every
+// play-layer check already asks this one, so a hold stops input everywhere
+// without a second routing path. The on-screen keyboard and the menu keep
+// priority when both apply.
+bool Overlay::blocks_game() const { return impl_->visible || impl_->kb_poll() || ::nxrt::nxmod::nxp::input_captured(); }
 void Overlay::set_keyboard_abxy(bool by_label) { impl_->kb_by_label.store(by_label, std::memory_order_relaxed); }
 
 uint64_t Overlay::set_keyboard_pad(uint64_t buttons, int lx, int ly) {

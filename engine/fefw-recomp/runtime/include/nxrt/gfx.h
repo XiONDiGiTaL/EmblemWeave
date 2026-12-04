@@ -373,6 +373,9 @@ public:
     void capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, uint32_t* height);
     // True while a screenshot or a frame capture is requested and has not been taken yet (safe from any thread).
     bool capture_pending() const;
+    // Called once, on the PNG writer thread, after a request_screenshot() write finished (ok) or failed. The PNG
+    // exists on disk when this runs, which is the completion signal nxp.capture needs.
+    void set_capture_done_hook(std::function<void(bool ok, const std::string& path)> hook);
 
     RendererStats stats() const;
     void wait_idle();
@@ -382,6 +385,12 @@ private:
     struct Impl;
     Impl* impl_ = nullptr;
 };
+
+// nxp.capture (Trinity issue #2): binds the runtime's NXP capture service to this renderer, so a code mod can
+// request the presented frame as PNG with a request id and a status. One renderer per process; while unbound the
+// service advertises no capture interface.
+void nxp_capture_bind_renderer(Renderer* renderer);
+void nxp_capture_unbind_renderer(Renderer* renderer);
 
 // ---- image helpers (PNG through SDL3, no extra dependency) --------------------------------------------------------------
 bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h);

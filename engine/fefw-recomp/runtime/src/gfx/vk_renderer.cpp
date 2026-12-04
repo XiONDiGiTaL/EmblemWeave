@@ -370,6 +370,7 @@ struct Renderer::Impl {
     // set by the thread that asks for a screenshot, read by end_frame and by capture_pending() (overlay, presenting thread)
     std::atomic<bool> cap_pending{false};
     std::string cap_path;
+    std::function<void(bool, const std::string&)> cap_done;   // nxp.capture completion, called on the writer thread
     std::vector<uint8_t>* cap_out = nullptr;
     uint32_t* cap_w = nullptr;
     uint32_t* cap_h = nullptr;
@@ -990,7 +991,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     if (capturing) {
         if (s.dev->create_buffer(static_cast<VkDeviceSize>(w) * h * bpp, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse::Readback, &cap, "screenshot") != VK_SUCCESS) {
             NXLOG_E(kTag, "screenshot buffer allocation failed");
-            if (!s.cap_path.empty()) g_png_writes.fetch_sub(1);
+            if (!s.cap_path.empty()) {
+                g_png_writes.fetch_sub(1);
+                if (s.cap_done) s.cap_done(false, s.cap_path);   // nxp.capture: report the failure, never leave it pending
+            }
         }
     }
     if (cap) {
@@ -1223,9 +1227,12 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
         if (!s.cap_path.empty()) {
             // the PNG encode takes seconds: write it on a worker so the frame is not held up (wait_screenshot_writes before exit)
-            std::thread([path = s.cap_path, data = s.cap_out ? px : std::move(px), w, h]() {
-                if (save_png_rgba(path, data.data(), w, h)) NXLOG_I(kTag, "screenshot %ux%u written to %s", w, h, path.c_str());
+            auto done_hook = s.cap_done;   // copied: the worker outlives this frame
+            std::thread([path = s.cap_path, data = s.cap_out ? px : std::move(px), w, h, done_hook = std::move(done_hook)]() {
+                const bool ok = save_png_rgba(path, data.data(), w, h);
+                if (ok) NXLOG_I(kTag, "screenshot %ux%u written to %s", w, h, path.c_str());
                 g_png_writes.fetch_sub(1);
+                if (done_hook) done_hook(ok, path);   // last: the caller may queue the next capture here
             }).detach();
         }
         if (s.cap_out) *s.cap_out = std::move(px);
@@ -1298,6 +1305,8 @@ void Renderer::capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, u
 }
 
 bool Renderer::capture_pending() const { return impl_->cap_pending.load(std::memory_order_relaxed); }
+
+void Renderer::set_capture_done_hook(std::function<void(bool, const std::string&)> hook) { impl_->cap_done = std::move(hook); }
 
 RendererStats Renderer::stats() const { return impl_->st; }
 void Renderer::wait_idle() { impl_->dev->wait_idle(); }

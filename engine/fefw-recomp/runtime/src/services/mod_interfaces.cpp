@@ -8,6 +8,8 @@
 
 #include <cstring>
 
+#include "nxrt/mod_nxp.h"
+
 namespace nxrt::nxmod {
 namespace {
 
@@ -93,6 +95,13 @@ InterfaceRegistry& interfaces() {
         auto* r = new InterfaceRegistry;
         r->add_resolver(kNativeApi, kNativeApiVersion,
                         [](const void* context, void*) { return context; });
+        // The optional NXP interfaces this runtime implements (issue #2). The
+        // input gate always exists; capture answers only while a renderer is
+        // bound, so a headless process never advertises it.
+        r->add_resolver(::nxrt::nxmod::nxp::kInputName, ::nxrt::nxmod::nxp::kVersion,
+                        [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::input_table(); });
+        r->add_resolver(::nxrt::nxmod::nxp::kCaptureName, ::nxrt::nxmod::nxp::kVersion,
+                        [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::capture_table(); });
         return r;
     }();
     return *registry;

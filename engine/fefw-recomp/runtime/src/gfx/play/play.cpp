@@ -41,6 +41,7 @@
 #include "play_display.h"
 #include "extras/display_state.h"
 #include "nxrt/kernel.h"
+#include "nxrt/mod_nxp.h"
 #include "nxrt/svc.h"
 #include "nxrt/config.h"
 #include "nxrt/jc2_mouse.h"
@@ -1476,6 +1477,7 @@ bool start(const StartOptions& opt) {
     load();
     if (st.started) return true;
     st.renderer = opt.renderer;
+    if (st.renderer) gfx::nxp_capture_bind_renderer(st.renderer);   // nxp.capture: presented frame, request ids, status
     st.device = opt.device;
     st.window = opt.window && platform::has_window();
     apply_frame_cap(st.settings);                      // the display's refresh rate is known now (vsync cap)
@@ -1584,6 +1586,8 @@ bool start(const StartOptions& opt) {
 void stop() {
     G& st = g();
     if (!st.started) return;
+    if (st.renderer) gfx::nxp_capture_unbind_renderer(st.renderer);   // fails queued captures, stops advertising
+    ::nxrt::nxmod::nxp::input_release_all();                         // a plugin's hold does not outlive play mode
     vpad_shutdown();      // a virtual pad from a test script does not outlive play mode
     if (const GamePlay* gp = game_play(); gp && gp->remove) gp->remove();
     kernel::set_blocked_hook(0, nullptr);
