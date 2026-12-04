@@ -636,6 +636,74 @@ fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A mod download is small; these stop a compressed bomb, or an archive wrongly packed by its author, before it fills
+/// the disk. They apply to every archive that goes through [`prepare`], whether it was picked, dropped or downloaded.
+pub const MAX_ARCHIVE_ENTRIES: u64 = 60_000;
+pub const MAX_ARCHIVE_BYTES: u64 = 8 << 30;
+
+fn tar_listing(archive: &Path, flag: &str) -> Result<String, String> {
+    let out = hidden(Command::new(system_tool("tar.exe")).arg(flag).arg(archive))
+        .output()
+        .map_err(|e| format!("reading the list of files in {}: {e}", archive.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{} is not an archive this build can read: {}",
+            archive.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// What an archive lists, checked before anything is written: names that would land outside the staging folder (an
+/// absolute path, a drive letter, a `..` part), entries that are links rather than files, and the number of entries and
+/// their total size. `tar.exe` refuses the path cases itself; checking them here makes the refusal a message the page
+/// shows, and adds the limits it has no opinion about.
+pub fn check_listing(names: &str, verbose: &str) -> Result<(), String> {
+    let mut entries = 0u64;
+    for name in names.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+        entries += 1;
+        if entries > MAX_ARCHIVE_ENTRIES {
+            return Err(format!("it holds more than {MAX_ARCHIVE_ENTRIES} files, which is not a mod"));
+        }
+        let path = name.replace('\\', "/");
+        if path.starts_with('/') || (path.len() >= 2 && path.as_bytes()[1] == b':') {
+            return Err(format!("\"{name}\" is an absolute path, not a file inside the mod"));
+        }
+        if path.split('/').any(|part| part == "..") {
+            return Err(format!("\"{name}\" points outside the folder it is unpacked into"));
+        }
+    }
+    let mut bytes = 0u64;
+    for line in verbose.lines().filter(|l| !l.trim().is_empty()) {
+        let mut fields = line.split_whitespace();
+        let mode = fields.next().unwrap_or("");
+        if mode.starts_with('l') || mode.starts_with('h') {
+            return Err(format!(
+                "\"{}\" is a link, not a file: mod archives hold plain files and folders",
+                line.split_whitespace().last().unwrap_or(line)
+            ));
+        }
+        if let Some(size) = line.split_whitespace().nth(4).and_then(|s| s.parse::<u64>().ok()) {
+            bytes = bytes.saturating_add(size);
+            if bytes > MAX_ARCHIVE_BYTES {
+                return Err(format!(
+                    "it unpacks to more than {} GiB, which is not a mod",
+                    MAX_ARCHIVE_BYTES >> 30
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The two listings `tar.exe` gives for an archive, checked by [`check_listing`].
+fn check_archive(archive: &Path) -> Result<(), String> {
+    let names = tar_listing(archive, "-tf")?;
+    let verbose = tar_listing(archive, "-tvf")?;
+    check_listing(&names, &verbose).map_err(|e| format!("{}: {e}", archive.file_name().unwrap_or_default().to_string_lossy()))
+}
+
 /// Windows' `tar.exe` (bsdtar) cannot create an entry whose name it cannot read
 /// (the Chinese README and bug-report files in a zip packed on a CJK system) and
 /// exits 1 after extracting everything else. When that is all it complains about,
@@ -2205,7 +2273,9 @@ pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
     }
     let stage = staging()?;
     let unpacked = stage.join("unpacked");
-    let r = unpack(source, &unpacked).and_then(|_| prepare_dir(&unpacked, Some(stage.clone()), info));
+    let r = check_archive(source)
+        .and_then(|_| unpack(source, &unpacked))
+        .and_then(|_| prepare_dir(&unpacked, Some(stage.clone()), info));
     if r.is_err() {
         let _ = std::fs::remove_dir_all(&stage);
     }
@@ -4236,6 +4306,63 @@ mod tests {
         let p = prepare_dir(&exefs, None, Info::default()).unwrap();
         assert!(p.unusable_exefs);
         assert!(p.choices.is_empty(), "nothing to offer, not an empty mod");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An archive's listing is checked before anything is written: a name that would land outside the staging folder, a
+    /// link instead of a file, too many entries, or more bytes than a mod can hold.
+    #[test]
+    fn an_archives_listing_is_checked_before_it_is_unpacked() {
+        let ok = "Mod/romfs/Character/CD.bin\nMod/README.md\n";
+        let ok_verbose = "-rw-r--r--  0 0 0 10 Jan  1 00:00 Mod/romfs/Character/CD.bin\n-rw-r--r--  0 0 0 90 Jan  1 00:00 Mod/README.md\n";
+        assert_eq!(check_listing(ok, ok_verbose), Ok(()));
+        for (listing, why) in [
+            ("../escape.txt\n", "points outside the folder"),
+            ("Mod/../../escape.txt\n", "points outside the folder"),
+            ("/etc/passwd\n", "absolute path"),
+            ("C:\\Windows\\win.ini\n", "absolute path"),
+        ] {
+            let e = check_listing(listing, "").unwrap_err();
+            assert!(e.contains(why), "{listing}: {e}");
+        }
+        let link = "lrwxrwxrwx  0 0 0 9 Jan  1 00:00 Mod/passwd -> /etc/passwd\n";
+        assert!(check_listing("Mod/passwd\n", link).unwrap_err().contains("is a link"), "a symlink entry is refused");
+        let big = format!("-rw-r--r--  0 0 0 {} Jan  1 00:00 big.bin\n", MAX_ARCHIVE_BYTES + 1);
+        assert!(check_listing("big.bin\n", &big).unwrap_err().contains("unpacks to more than"));
+        let many = "a\n".repeat(MAX_ARCHIVE_ENTRIES as usize + 1);
+        assert!(check_listing(&many, "").unwrap_err().contains("more than"));
+    }
+
+    /// A real zip takes the same path a dropped file does: read, listed, unpacked into staging, looked at, installed.
+    #[test]
+    fn an_archive_on_disk_installs() {
+        let root = temp("archive-install");
+        let pack = root.join("Portraits");
+        std::fs::create_dir_all(pack.join("romfs").join("Character")).unwrap();
+        std::fs::write(pack.join("romfs").join("Character").join("CD_962d.bin"), b"portrait").unwrap();
+        std::fs::write(pack.join("emblemweave.json"), br#"{"title":"Portraits","version":"1.0"}"#).unwrap();
+        let zip = root.join("portraits-v1.zip");
+        let made = std::process::Command::new(system_tool("tar.exe"))
+            .arg("-a")
+            .arg("-cf")
+            .arg(&zip)
+            .arg("-C")
+            .arg(&root)
+            .arg("Portraits")
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert_eq!(check_archive(&zip), Ok(()), "a plain archive passes the listing checks");
+
+        let mods = root.join("mods");
+        let p = prepare(&zip, Info::default()).unwrap();
+        let picks: Vec<usize> = (0..p.choices.len()).collect();
+        finish(&p, &picks, &mods).unwrap();
+        p.discard();
+        let folders: Vec<PathBuf> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(folders.len(), 1, "one mod folder: {folders:?}");
+        assert!(folders[0].join("romfs").join("Character").join("CD_962d.bin").is_file(), "its RomFS is installed");
+        assert!(folders[0].join("emblemweave.json").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 

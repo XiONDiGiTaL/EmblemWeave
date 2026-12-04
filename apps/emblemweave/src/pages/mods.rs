@@ -405,6 +405,43 @@ fn spawn<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'stat
     slot
 }
 
+/// The archive kinds the picker offers and the drop target accepts: the ones `tar.exe` unpacks, which is what
+/// `mods::prepare` reads.
+const MOD_ARCHIVES: [&str; 6] = ["zip", "7z", "rar", "tar", "gz", "tgz"];
+
+/// Whether a path dropped on the page is something `mods::prepare` can look at: one of [`MOD_ARCHIVES`] (`.tar.gz`
+/// ends in `.gz`), or a folder, which is a mod unzipped by hand.
+fn installable(path: &std::path::Path) -> bool {
+    if path.is_dir() {
+        return true;
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    MOD_ARCHIVES.iter().any(|e| name.ends_with(&format!(".{e}")))
+}
+
+/// Look at an archive or folder the user picked or dropped, off the UI thread, and install it: one choice installs
+/// straight away, several open the variant dialog (`Step::Choose`). This is the one place an archive from this PC is
+/// installed, so a pick, a folder pick and a drop behave the same, and their build-state handling is `mods::finish`'s.
+fn install_from_path(app: &mut App, path: PathBuf) {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    // Unpacking, reading the folder and listing its structure all walk files: off the UI thread. The package is
+    // always reviewed before it is copied in (`Ask::Variant`), so a dropped archive is never installed sight unseen.
+    let slot = spawn(move || {
+        let p = mods::prepare(&path, mods::Info::default())?;
+        Ok(Step::Choose(p))
+    });
+    app.mods_ui.jobs.push(Job { name, gb: None, update: None, file: None, slot, then: Vec::new() });
+}
+
+/// A file whose being installed asks for a build: hook sites, or ExeFS patches.
+fn is_hook_file(path: &str) -> bool {
+    let l = path.to_lowercase();
+    l.ends_with(".sites") || l.ends_with(".ips") || l.ends_with(".ips32") || l.ends_with(".pchtxt")
+}
+
 fn take<T>(slot: &Option<Slot<T>>) -> Option<Result<T, String>> {
     slot.as_ref().and_then(|s| s.lock().unwrap().take())
 }
@@ -1224,6 +1261,20 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 sub,
                 640.0,
                 |ui| {
+                    // What the package says it is, and where it is going: the review before anything is copied in.
+                    let mut about: Vec<String> = Vec::new();
+                    if !prep.info.version.trim().is_empty() {
+                        about.push(format!("version {}", prep.info.version.trim()));
+                    }
+                    if !prep.info.author.trim().is_empty() {
+                        about.push(format!("by {}", prep.info.author.trim()));
+                    }
+                    if about.is_empty() {
+                        about.push("the package states no version or author".into());
+                    }
+                    ui.label(RichText::new(about.join("  ·  ")).size(12.0).color(p.muted));
+                    ui.label(RichText::new(format!("Installs into {}", dir.display())).font(theme::mono(11.5)).color(p.muted));
+                    ui.add_space(theme::SPACE_S);
                     for (i, c) in prep.choices.iter().enumerate() {
                         ui.horizontal(|ui| {
                             let mut on = picked[i];
@@ -1252,6 +1303,13 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                     bits.push("code (exefs)".into());
                                 }
                                 ui.label(RichText::new(bits.join("  ·  ")).size(12.0).color(p.muted));
+                                if c.paths.iter().any(|f| is_hook_file(f)) {
+                                    ui.label(
+                                        RichText::new("adds hook sites or patches: the game needs building again after the install")
+                                            .size(11.5)
+                                            .color(p.warn),
+                                    );
+                                }
                             });
                         });
                         ui.add_space(4.0);
@@ -1963,38 +2021,76 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 
     widgets::section(ui, &p, "Add a mod", |ui| {
+        // Drag and drop. egui reports the drag for the window, not for a widget, and only the page on screen draws,
+        // so this page is the target: a file dragged from Explorer lands here. The drop is read once, in this closure.
+        let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+        let dropped: Vec<PathBuf> = ui
+            .ctx()
+            .input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let mut browse = false;
+        let target = egui::Frame::new()
+            .fill(if hovering { theme::alpha(p.accent, 20) } else { p.panel_hi })
+            .stroke(egui::Stroke::new(1.0_f32, if hovering { p.accent } else { p.line }))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_S))
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(if hovering { "Drop to install" } else { "Drop mod archives here" })
+                            .font(theme::semibold(13.0))
+                            .color(if hovering { p.accent } else { p.ink }),
+                    );
+                    ui.label(
+                        RichText::new("ZIP, 7z, RAR, TAR, TAR.GZ or a folder. Several at once install one after another.")
+                            .size(11.5)
+                            .color(p.muted),
+                    );
+                });
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Click here to choose one instead; the buttons below do the same, and take the keyboard.")
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            });
+        if target
+            .response
+            .interact(egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            browse = true;
+        }
+        if browse {
+            if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive", &MOD_ARCHIVES).pick_file() {
+                install_from_path(app, f);
+            }
+        }
+        for path in dropped {
+            if installable(&path) {
+                install_from_path(app, path);
+            } else {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                messages.push((
+                    format!("{name} is not a mod archive: drop a ZIP, 7z, RAR, TAR or TAR.GZ, or a folder, or choose one with the button"),
+                    Tone::Warn,
+                ));
+            }
+        }
+        ui.add_space(theme::SPACE_S);
         ui.horizontal(|ui| {
             if widgets::button(ui, &p, "From archive…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive", &["zip", "7z", "rar", "tar", "gz"]).pick_file() {
-                    let d = dir.clone();
-                    let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let slot = spawn(move || {
-                        let p = mods::prepare(&f, mods::Info::default())?;
-                        if p.choices.len() > 1 {
-                            return Ok(Step::Choose(p));
-                        }
-                        let picks: Vec<usize> = (0..p.choices.len()).collect();
-                        let r = mods::finish(&p, &picks, &d);
-                        p.discard();
-                        r.map(Step::Done)
-                    });
-                    app.mods_ui.jobs.push(Job { name, gb: None, update: None, file: None, slot, then: Vec::new() });
+                if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive", &MOD_ARCHIVES).pick_file() {
+                    install_from_path(app, f);
                 }
             }
             if widgets::button(ui, &p, "From folder…", true).clicked() {
                 if let Some(f) = rfd::FileDialog::new().pick_folder() {
-                    let d = dir.clone();
-                    let name = f.display().to_string();
-                    // Looking at the folder and copying it walk its files: off the UI thread, like an archive.
-                    let slot = spawn(move || {
-                        let p = mods::prepare(&f, mods::Info::default())?;
-                        if p.choices.len() > 1 {
-                            return Ok(Step::Choose(p));
-                        }
-                        let picks: Vec<usize> = (0..p.choices.len()).collect();
-                        mods::finish(&p, &picks, &d).map(Step::Done)
-                    });
-                    app.mods_ui.jobs.push(Job { name, gb: None, update: None, file: None, slot, then: Vec::new() });
+                    install_from_path(app, f);
                 }
             }
             if widgets::button(ui, &p, "Open mods folder", true).clicked() {
@@ -2241,6 +2337,23 @@ mod tests {
 
     /// The file picker ticks the recommended file; a file whose family is
     /// installed is marked and left unticked. Each ticked file is its own
+    /// What the drop target accepts: an archive `tar.exe` can unpack, or a folder. The name alone never decides what
+    /// the package is: `mods::prepare` reads the archive itself and `analyse` names the structure.
+    #[test]
+    fn the_drop_target_takes_archives_and_folders() {
+        let dir = std::env::temp_dir().join(format!("ew-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["mod.zip", "Mod.ZIP", "mod.7z", "mod.rar", "mod.tar", "mod.tar.gz", "mod.tgz"] {
+            assert!(super::installable(&dir.join(name)), "{name} is an archive");
+        }
+        for name in ["mod.exe", "mod.txt", "mod", "mod.zip.txt", "mod.001"] {
+            assert!(!super::installable(&dir.join(name)), "{name} is not");
+        }
+        assert!(super::installable(&dir), "a folder is a mod unzipped by hand");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// install, named by its file when there are several.
     #[test]
     fn the_file_picker_defaults_and_its_picks() {
