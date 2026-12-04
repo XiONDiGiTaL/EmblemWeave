@@ -313,6 +313,24 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
         .title_id
         .unwrap_or(crate::saves::FALLBACK_TITLE_ID);
     text.push_str(&crate::saves::describe_save_state(title));
+    // One verdict per slot, both from the last pre-Play guard and from the files
+    // as they are at report time (issue #77). The pre-Play snapshot still names
+    // an autosave the guard moved aside; the current scan covers a bundle made
+    // without pressing Play in this session.
+    text.push_str("\n== save check (issue #77) ==\n");
+    match crate::saves::last_save_check() {
+        Some(check) => {
+            text.push_str("last pre-Play check this session:\n");
+            text.push_str(&crate::saves::save_check_text(&check));
+        }
+        None => text.push_str("last pre-Play check this session: not run (Play was not pressed)\n"),
+    }
+    if let Some(save_dir) = Config::save_dir() {
+        text.push_str("\ncurrent files (at report time):\n");
+        text.push_str(&crate::saves::save_check_text(&crate::saves::current_save_check(&save_dir)));
+    } else {
+        text.push_str("current files: no save folder is configured\n");
+    }
     if let Some(save_dir) = Config::save_dir() {
         text.push_str("\n== save inventory (metadata only) ==\n");
         text.push_str(&crate::saves::save_inventory(&save_dir, title));

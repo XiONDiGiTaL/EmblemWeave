@@ -7850,29 +7850,48 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     } else {
         crate::linux::rewrite_ini_paths(&root, &dir, config)?;
     }
-    // A damaged Auto file is opened at boot and can make the game copy the
-    // zstd error code as a length (#77). Check it before the game starts and
-    // move it to backups unchanged, so the next Play can reach the title
-    // screen and the player still has the file if it can be repaired.
+    // A damaged slot is opened by the game (Auto at boot, a chapter or Route_*
+    // slot when it is opened) and can make it copy the zstd error code as a
+    // length (#77). Check every slot before the game starts and move each damaged
+    // one to backups unchanged, so the next Play cannot crash on it and the
+    // player still has the file if it can be repaired.
     if let Some(save_dir) = Config::save_dir() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs().to_string())
             .unwrap_or_default();
-        match crate::saves::quarantine_damaged_autosave(&save_dir, &stamp) {
-            Ok(Some(damaged)) => {
-                return Err(format!(
-                    "The autosave could not be read: {}. It was moved to {} unchanged and nothing was deleted. Press Play again to start without it; if it was your only save, the launcher will ask before opening an empty game. Restore a backup on Saves if you have one.",
-                    damaged.reason,
-                    damaged.kept.display()
-                ));
-            }
-            Ok(None) => {}
+        // One scan answers both questions: which slots are readable, and which
+        // the guard had to move. The verdicts are kept for the report bundle.
+        let slots = match crate::saves::check_and_quarantine_slots(&save_dir, &stamp) {
+            Ok(slots) => slots,
             Err(e) => {
+                crate::saves::remember_save_check(crate::saves::slot_verdicts(&save_dir), &[]);
                 return Err(format!(
-                    "The autosave could not be checked or moved to backups: {e}. The game was not started; nothing was deleted."
+                    "A save slot could not be checked or moved to backups: {e}. The game was not started; nothing was deleted."
                 ));
             }
+        };
+        let moved = slots
+            .iter()
+            .filter(|v| v.kept.is_some())
+            .collect::<Vec<_>>();
+        if !moved.is_empty() {
+            let list = moved
+                .iter()
+                .map(|v| {
+                    format!(
+                        "{} ({}; kept at {})",
+                        v.file,
+                        v.detail,
+                        v.kept.as_deref().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            crate::saves::remember_save_check(slots, &[]);
+            return Err(format!(
+                "The game was not started because a save slot could not be read: {list}. The file(s) were moved to the backups folder unchanged; nothing was deleted. Press Play again to start without them, and restore a backup on Saves if you want one back."
+            ));
         }
         // A stamped slot is repaired only after checking that it is not
         // hiding a newer save. Promoting the tutorial autosave while the
@@ -7880,30 +7899,35 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         // for the backup instead of starting the older save silently.
         let recoverable = crate::saves::recoverable_saves(&save_dir);
         if let Some(note) = crate::saves::backup_named_blocker(&save_dir, &recoverable) {
+            crate::saves::remember_save_check(slots, &[]);
             return Err(note);
         }
         // A slot moved back from the backups folder by hand keeps the
         // timestamp prefix the launcher gave it (`1795325701-Auto`), and the
         // game opens only `Auto`, so it starts a new game (#79). Put a copy
         // under the game's name and keep the stamped file as it was.
-        match crate::saves::repair_backup_named_slots(&save_dir) {
-            Ok(repaired) if !repaired.is_empty() => {
-                // The copy is already where the game reads it, so this launch
-                // can go ahead: say which save was recovered and carry on
-                // instead of asking for a second Play.
-                let note = crate::saves::repair_note_before_play(&repaired);
-                crate::crash::note(&note);
-                alert(note, true);
-            }
-            Ok(_) => {}
+        let repaired = match crate::saves::repair_backup_named_slots(&save_dir) {
+            Ok(repaired) => repaired,
             Err(e) => {
                 // Nothing was copied, so the game would start a new save:
                 // stop this launch and leave the files alone.
+                crate::saves::remember_save_check(slots, &[]);
                 return Err(format!(
                     "A save file under a backup name could not be restored: {e}. The game was not started; nothing was deleted."
                 ));
             }
+        };
+        if !repaired.is_empty() {
+            // The copy is already where the game reads it, so this launch
+            // can go ahead: say which save was recovered and carry on
+            // instead of asking for a second Play.
+            let note = crate::saves::repair_note_before_play(&repaired);
+            crate::crash::note(&note);
+            alert(note, true);
         }
+        // The promoted slots are under the game's names now; inspect only them
+        // and store the single pre-Play scan with the bundle.
+        crate::saves::remember_save_check(slots, &repaired);
     }
     // The account folder can be absent or empty while profiles/backups still
     // hold the playthrough. Starting then makes the game create a fresh save

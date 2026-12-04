@@ -19,6 +19,7 @@
 
 use crate::savefile::EshmelVariant;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 /// Fire Emblem: Fortune's Weave's program id: the save folder's name in an
@@ -3248,47 +3249,226 @@ fn slot_problems(slot: &crate::savefile::Slot) -> Vec<String> {
     problems
 }
 
-/// An autosave that could not be read, and where it was kept.
+/// One game slot the pre-Play check looked at, and whether the game can open it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DamagedAutosave {
-    pub reason: String,
-    pub kept: PathBuf,
+pub struct SlotVerdict {
+    /// The name the game opens, for example `Auto` or `Chapter_Ism_0_2`.
+    pub file: String,
+    pub ok: bool,
+    /// What passed, or every problem the guard found. Never a guess: the same
+    /// checks the play guard and stamped-slot recovery run.
+    pub detail: String,
+    /// Relative to the save folder when the guard moved this slot to backups;
+    /// `None` while the slot is still in the account folder.
+    pub kept: Option<String>,
 }
 
-/// Check the autosave the game opens at boot before Play starts it. A damaged
-/// zstd frame is moved to the backups folder, byte for byte, so the game can
-/// reach its title screen instead of crashing when it copies the decoder's
-/// error code as a memory-copy length (#77). Nothing is deleted, and a valid
-/// autosave is never touched. `Global` is deliberately not checked: it has a
-/// different header and is not a slot, so validating it here would reject a
-/// healthy one.
-pub fn quarantine_damaged_autosave(
+impl SlotVerdict {
+    /// The verdict for one slot file as it is now, without moving anything.
+    fn inspect(path: &Path) -> Option<Self> {
+        let file = path.file_name()?.to_string_lossy().into_owned();
+        let (ok, detail) = match crate::savefile::Slot::open(path) {
+            Ok(parsed) => {
+                let problems = slot_problems(&parsed);
+                if problems.is_empty() {
+                    (
+                        true,
+                        format!(
+                            "{} byte payload; header and payload checksums and native zstd pass",
+                            parsed.payload.len()
+                        ),
+                    )
+                } else {
+                    (false, problems.join("; "))
+                }
+            }
+            // `Slot::open` names the file it could not read. The bundle keeps
+            // relative labels, so keep the file name and drop the local path.
+            Err(e) => (false, e.replace(&path.display().to_string(), &file)),
+        };
+        Some(Self {
+            file,
+            ok,
+            detail,
+            kept: None,
+        })
+    }
+}
+
+/// The files in `account/<user>/000` the game opens as save slots: `Auto`, the
+/// manual chapter saves and `Route_*`. A launcher-stamped copy, `Global` (global
+/// data with a different header) and unrelated files are not slots.
+fn game_slot_paths(save_dir: &Path) -> Vec<PathBuf> {
+    let dir = account_dir(save_dir).join("000");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    stamped_slot_name(name).is_none()
+                        && is_slot_candidate(p)
+                        && is_recoverable_slot(name)
+                })
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Check every slot the game opens before Play starts it. A damaged zstd frame
+/// is moved to the backups folder, byte for byte, so the game cannot crash on it
+/// when it copies the decoder's error code as a memory-copy length (#77): `Auto`
+/// at boot, and a chapter or `Route_*` slot when it is opened. Nothing is
+/// deleted, and a valid slot is never touched. `Global` is deliberately not
+/// checked: it has a different header and is not a slot, so validating it here
+/// would reject a healthy one. Returns one verdict per slot, with `kept` set on
+/// every file that was moved.
+pub fn check_and_quarantine_slots(
     save_dir: &Path,
     stamp: &str,
-) -> Result<Option<DamagedAutosave>, String> {
-    let slot = account_dir(save_dir).join("000").join("Auto");
-    if !slot.is_file() {
-        return Ok(None);
-    }
-    let reason = match crate::savefile::Slot::open(&slot) {
-        Ok(parsed) => {
-            let problems = slot_problems(&parsed);
-            if problems.is_empty() {
-                return Ok(None);
-            }
-            problems.join("; ")
+) -> Result<Vec<SlotVerdict>, String> {
+    let mut out = Vec::new();
+    for slot in game_slot_paths(save_dir) {
+        let Some(mut verdict) = SlotVerdict::inspect(&slot) else {
+            continue;
+        };
+        if verdict.ok {
+            out.push(verdict);
+            continue;
         }
-        Err(e) => e,
+        // Keep the historical autosave name (`-damaged-autosave-Auto`) and give
+        // every other slot a prefix that stamped-slot recovery cannot mistake
+        // for a recoverable name; a damaged file must never be promoted back.
+        let prefix = if verdict.file.eq_ignore_ascii_case("Auto") {
+            format!("{stamp}-damaged-autosave")
+        } else {
+            format!("{stamp}-damaged-slot")
+        };
+        let kept = archive_slot(save_dir, &slot, &prefix)?;
+        let note = kept.with_extension("why.txt");
+        let _ = std::fs::write(
+            &note,
+            format!(
+                "The save slot {} could not be read before Play: {}\nThe file was moved here unchanged; no save data was deleted.\n",
+                verdict.file, verdict.detail
+            ),
+        );
+        verdict.kept = Some(shown_path(save_dir, &kept));
+        out.push(verdict);
+    }
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(out)
+}
+
+/// The slots a check saw, kept for the diagnostic bundle. The pre-Play check is
+/// sticky for the launcher session: once a slot has been moved aside, a later
+/// report must still show the damaged verdict instead of an absent file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveCheck {
+    pub at: SystemTime,
+    pub slots: Vec<SlotVerdict>,
+}
+
+static LAST_SAVE_CHECK: Mutex<Option<SaveCheck>> = Mutex::new(None);
+
+fn save_checks() -> std::sync::MutexGuard<'static, Option<SaveCheck>> {
+    LAST_SAVE_CHECK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The pre-Play check this launcher session ran last, if Play was pressed.
+pub fn last_save_check() -> Option<SaveCheck> {
+    save_checks().clone()
+}
+
+/// A verdict for every game-named slot in `account/<user>/000`: `Auto`, the
+/// manual chapter saves and `Route_*`. Read-only: it opens each file and runs
+/// the same checksum and native-zstd checks as the guard and the stamped-slot
+/// recovery, and never moves, renames or rewrites anything. `Global` is global
+/// data with a different header, not a slot, and unrelated files are skipped. A
+/// `<stamp>-<slot>` backup copy is not a name the game opens; recovery promotes
+/// it before the launch continues, and the stored check inspects the promoted slot.
+pub fn slot_verdicts(save_dir: &Path) -> Vec<SlotVerdict> {
+    game_slot_paths(save_dir)
+        .into_iter()
+        .filter_map(|path| SlotVerdict::inspect(&path))
+        .collect()
+}
+
+/// The read-only verdicts of the save folder as it is now, for a bundle created
+/// without pressing Play this session.
+pub fn current_save_check(save_dir: &Path) -> SaveCheck {
+    SaveCheck {
+        at: SystemTime::now(),
+        slots: slot_verdicts(save_dir),
+    }
+}
+
+/// Keep the verdicts from the one pre-Play scan for this session's report
+/// bundle. `promoted` names stamped slots repaired after that scan; each is
+/// inspected once and added, so the normal path never reads every slot again.
+pub fn remember_save_check(
+    mut slots: Vec<SlotVerdict>,
+    promoted: &[RepairedSlot],
+) -> SaveCheck {
+    for r in promoted {
+        if let Some(verdict) = SlotVerdict::inspect(&r.to) {
+            slots.push(verdict);
+        }
+    }
+    slots.sort_by(|a, b| a.file.cmp(&b.file));
+    let check = SaveCheck {
+        at: SystemTime::now(),
+        slots,
     };
-    let kept = archive_slot(save_dir, &slot, &format!("{stamp}-damaged-autosave"))?;
-    let note = kept.with_extension("why.txt");
-    let _ = std::fs::write(
-        &note,
-        format!(
-            "The autosave could not be read before Play: {reason}\nThe file was moved here unchanged; no save data was deleted.\n"
-        ),
-    );
-    Ok(Some(DamagedAutosave { reason, kept }))
+    *save_checks() = Some(check.clone());
+    check
+}
+
+/// The check as it appears in the diagnostic bundle: one line per slot, every
+/// slot the guard moved, and the file that is deliberately not a slot. Paths are
+/// relative to the save folder, like the save manifest.
+pub fn save_check_text(check: &SaveCheck) -> String {
+    let mut s = String::new();
+    s.push_str(&format!("checked: {}\n", when(Some(check.at))));
+    s.push_str(&format!("account: account/{DEFAULT_USER}/000\n"));
+    let damaged = check.slots.iter().filter(|v| !v.ok).count();
+    if check.slots.is_empty() {
+        s.push_str("slots: none (the account save has no slot files)\n");
+    } else {
+        s.push_str(&format!(
+            "slots: {} ({} ok, {damaged} damaged)\n",
+            check.slots.len(),
+            check.slots.len() - damaged
+        ));
+        for v in &check.slots {
+            s.push_str(&format!(
+                "  {}: {}{}\n",
+                v.file,
+                if v.ok { "ok" } else { "DAMAGED" },
+                if v.detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", v.detail)
+                }
+            ));
+        }
+    }
+    s.push_str("Global: not a slot (global data with a different header); not checked\n");
+    for v in check.slots.iter().filter(|v| v.kept.is_some()) {
+        s.push_str(&format!(
+            "moved to backups before Play: {} -> {} (unchanged; no save data deleted)\n  reason: {}\n",
+            v.file,
+            v.kept.as_deref().unwrap_or_default(),
+            v.detail
+        ));
+    }
+    s
 }
 
 /// A slot the game could not open because its file carried the backups
@@ -3540,6 +3720,10 @@ pub fn nacp_save_owner(nacp: &Path) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::savefile::{fnv1_32, fnv1a32, raw_zstd_frame};
+
+    fn moved_slots(slots: &[SlotVerdict]) -> Vec<&SlotVerdict> {
+        slots.iter().filter(|v| v.kept.is_some()).collect()
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ew-saves-{name}-{}", std::process::id()));
@@ -5315,25 +5499,124 @@ mod tests {
         write_bytes(&auto, &damaged);
         let before = std::fs::read(&auto).unwrap();
 
-        let found = quarantine_damaged_autosave(&save, "123")
-            .unwrap()
+        let slots = check_and_quarantine_slots(&save, "123").unwrap();
+        let found = slots
+            .iter()
+            .find(|v| v.file == "Auto")
             .expect("the damaged autosave is reported");
+        let kept = found.kept.as_deref().expect("the autosave was moved");
         assert!(!auto.exists(), "the game must not open it again");
-        assert_eq!(std::fs::read(&found.kept).unwrap(), before, "the bytes are kept unchanged");
         assert_eq!(
-            found.kept.parent(),
+            std::fs::read(save.join(kept)).unwrap(),
+            before,
+            "the bytes are kept unchanged"
+        );
+        assert_eq!(
+            save.join(kept).parent(),
             Some(save.join("backups").as_path()),
             "the file is in the backups folder"
         );
         assert!(
-            found.kept.with_extension("why.txt").is_file(),
+            save.join(kept).with_extension("why.txt").is_file(),
             "the reason is written beside the kept file"
         );
 
         assert!(
-            quarantine_damaged_autosave(&save, "124").unwrap().is_none(),
+            moved_slots(&check_and_quarantine_slots(&save, "124").unwrap()).is_empty(),
             "a second Play does not find the same file"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A damaged chapter or `Route_*` slot is not opened at boot, but the game
+    /// still sets a copy length from the zstd error when it opens that slot, so
+    /// it is the same crash path as a damaged `Auto` (#77). The guard moves every
+    /// damaged slot the verdict scan reports, unchanged and reversibly, and
+    /// leaves healthy slots, `Global` and unrelated files alone.
+    #[test]
+    fn a_damaged_chapter_or_route_slot_is_moved_to_backups_unchanged() {
+        let root = temp("damaged-chapter-route");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(&dir.join("Auto"), &valid_slot(b"autosave"));
+        write_bytes(&dir.join("Chapter_Led_1_1"), &valid_slot(b"healthy chapter"));
+        let mut chapter = valid_slot(b"damaged chapter");
+        chapter.truncate(chapter.len() - 3);
+        write_bytes(&dir.join("Chapter_Ism_0_2"), &chapter);
+        let mut route = valid_slot(b"damaged route");
+        route.truncate(route.len() - 2);
+        write_bytes(&dir.join("Route_Ism"), &route);
+        write_bytes(&dir.join("Global"), b"global data, not a slot");
+        write_bytes(&dir.join("notes"), b"not a game save");
+
+        let slots = check_and_quarantine_slots(&save, "456").unwrap();
+        let found = moved_slots(&slots);
+        let by_file = |name: &str| {
+            found
+                .iter()
+                .find(|v| v.file == name)
+                .unwrap_or_else(|| panic!("no quarantined {name}: {found:?}"))
+        };
+        assert_eq!(found.len(), 2, "both damaged slots are moved: {found:?}");
+        assert!(!dir.join("Chapter_Ism_0_2").exists());
+        assert!(!dir.join("Route_Ism").exists());
+        let chapter_kept = by_file("Chapter_Ism_0_2")
+            .kept
+            .as_deref()
+            .expect("the chapter was moved");
+        assert_eq!(
+            std::fs::read(save.join(chapter_kept)).unwrap(),
+            chapter,
+            "the chapter bytes are kept unchanged"
+        );
+        let route_kept = by_file("Route_Ism")
+            .kept
+            .as_deref()
+            .expect("the route was moved");
+        assert_eq!(
+            std::fs::read(save.join(route_kept)).unwrap(),
+            route,
+            "the route bytes are kept unchanged"
+        );
+        for (name, kept) in [("Chapter_Ism_0_2", chapter_kept), ("Route_Ism", route_kept)] {
+            let kept = save.join(kept);
+            assert_eq!(
+                kept.parent(),
+                Some(save.join("backups").as_path()),
+                "{name} is in the backups folder"
+            );
+            assert!(
+                kept.with_extension("why.txt").is_file(),
+                "the reason for {name} is written beside it"
+            );
+        }
+        assert!(dir.join("Auto").is_file(), "a healthy autosave is left alone");
+        assert!(
+            dir.join("Chapter_Led_1_1").is_file(),
+            "a healthy chapter save is left alone"
+        );
+        assert!(dir.join("Global").is_file(), "Global is not a slot");
+        assert!(dir.join("notes").is_file(), "an unrelated file is not moved");
+        assert!(
+            moved_slots(&check_and_quarantine_slots(&save, "457").unwrap()).is_empty(),
+            "a second Play does not find the moved files"
+        );
+
+        let check = remember_save_check(slots, &[]);
+        let moved = moved_slots(&check.slots);
+        assert_eq!(moved.len(), 2, "both moves are in the bundle");
+        assert!(moved.iter().any(|v| v.file == "Chapter_Ism_0_2"));
+        assert!(moved.iter().any(|v| v.file == "Route_Ism"));
+        assert!(
+            moved
+                .iter()
+                .all(|v| v.kept.as_deref().is_some_and(|k| k.starts_with("backups/"))),
+            "the bundle keeps relative paths: {moved:?}"
+        );
+        let text = save_check_text(&check);
+        assert!(text.contains("Chapter_Ism_0_2: DAMAGED"), "{text}");
+        assert!(text.contains("Route_Ism: DAMAGED"), "{text}");
+        assert!(text.contains("moved to backups before Play: Route_Ism ->"), "{text}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5368,16 +5651,22 @@ mod tests {
         );
 
         write_bytes(&auto, &raw);
-        let found = quarantine_damaged_autosave(&save, "125")
-            .unwrap()
+        let slots = check_and_quarantine_slots(&save, "125").unwrap();
+        let found = slots
+            .iter()
+            .find(|v| v.file == "Auto")
             .expect("the checksum-damaged autosave is reported");
         assert!(!auto.exists(), "the game must not open it again");
         assert!(
-            found.reason.contains("native zstd"),
+            found.detail.contains("native zstd"),
             "the reason names the native rejection: {}",
-            found.reason
+            found.detail
         );
-        assert_eq!(std::fs::read(&found.kept).unwrap(), raw, "the bytes are kept unchanged");
+        assert_eq!(
+            std::fs::read(save.join(found.kept.as_deref().unwrap())).unwrap(),
+            raw,
+            "the bytes are kept unchanged"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5404,16 +5693,22 @@ mod tests {
         );
 
         write_bytes(&auto, &raw);
-        let found = quarantine_damaged_autosave(&save, "126")
-            .unwrap()
+        let slots = check_and_quarantine_slots(&save, "126").unwrap();
+        let found = slots
+            .iter()
+            .find(|v| v.file == "Auto")
             .expect("the autosave with a damaged frame length is reported");
         assert!(!auto.exists(), "the game must not open it again");
         assert!(
-            found.reason.contains("native zstd"),
+            found.detail.contains("native zstd"),
             "the reason names the decoder rejection: {}",
-            found.reason
+            found.detail
         );
-        assert_eq!(std::fs::read(&found.kept).unwrap(), raw, "the bytes are kept unchanged");
+        assert_eq!(
+            std::fs::read(save.join(found.kept.as_deref().unwrap())).unwrap(),
+            raw,
+            "the bytes are kept unchanged"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5424,9 +5719,131 @@ mod tests {
         let auto = account_dir(&save).join("000/Auto");
         write_bytes(&auto, &valid_slot(b"payload"));
 
-        assert!(quarantine_damaged_autosave(&save, "123").unwrap().is_none());
+        let slots = check_and_quarantine_slots(&save, "123").unwrap();
+        assert!(slots.iter().all(|v| v.ok && v.kept.is_none()));
         assert!(auto.is_file(), "a readable autosave is left in place");
         assert!(!save.join("backups").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The pre-Play check must answer for every slot, not only Auto. This
+    /// read-only form reports a damaged chapter without moving it. Global and
+    /// unrelated files are not slots.
+    #[test]
+    fn the_pre_play_check_reports_a_verdict_for_every_slot() {
+        let root = temp("slot-verdicts");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(&dir.join("Auto"), &valid_slot(b"autosave"));
+        write_bytes(&dir.join("Chapter_Led_1_1"), &valid_slot(b"chapter"));
+        write_bytes(&dir.join("Route_Ism"), &valid_slot(b"route progress"));
+        let mut damaged = valid_slot(b"damaged chapter");
+        damaged.truncate(damaged.len() - 3);
+        write_bytes(&dir.join("Chapter_Ism_0_2"), &damaged);
+        write_bytes(&dir.join("Global"), b"global data, not a slot");
+        write_bytes(&dir.join("notes"), b"not a game save");
+        write_bytes(&dir.join("1795325701-Auto"), &valid_slot(b"stamped copy"));
+
+        let verdicts = slot_verdicts(&save);
+        let by_name = |name: &str| {
+            verdicts
+                .iter()
+                .find(|v| v.file == name)
+                .unwrap_or_else(|| panic!("no verdict for {name}: {verdicts:?}"))
+        };
+        assert_eq!(
+            verdicts.len(),
+            4,
+            "one verdict per game slot, not Global or an unrelated file: {verdicts:?}"
+        );
+        assert!(by_name("Auto").ok);
+        assert!(by_name("Chapter_Led_1_1").ok);
+        assert!(by_name("Route_Ism").ok, "Route_* is a slot the game opens");
+        assert!(!by_name("Chapter_Ism_0_2").ok);
+        assert!(!by_name("Chapter_Ism_0_2").detail.is_empty());
+        assert!(verdicts
+            .iter()
+            .all(|v| v.file != "Global" && v.file != "notes" && !v.file.starts_with("1795325701-")));
+        assert_eq!(
+            current_save_check(&save).slots,
+            verdicts,
+            "the report-time scan answers the same way"
+        );
+        assert!(dir.join("Chapter_Ism_0_2").is_file(), "the check only reads");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A damaged Auto keeps its verdict and its move in the one pre-Play scan;
+    /// the bundle keeps relative paths.
+    #[test]
+    fn the_pre_play_check_keeps_the_quarantined_autosave_verdict_and_a_relative_path() {
+        let root = temp("save-check-quarantine");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let mut damaged = valid_slot(b"payload");
+        damaged.truncate(damaged.len() - 2);
+        write_bytes(&dir.join("Auto"), &damaged);
+        write_bytes(&dir.join("Chapter_Led_1_1"), &valid_slot(b"chapter"));
+        let before = std::fs::read(dir.join("Auto")).unwrap();
+
+        let slots = check_and_quarantine_slots(&save, "777").unwrap();
+        let kept = slots
+            .iter()
+            .find(|v| v.file == "Auto")
+            .and_then(|v| v.kept.as_deref())
+            .expect("the damaged autosave was moved");
+        assert_eq!(
+            std::fs::read(save.join(kept)).unwrap(),
+            before,
+            "the moved file is byte-for-byte unchanged"
+        );
+        let check = remember_save_check(slots, &[]);
+        assert_eq!(check.slots.len(), 2, "Auto plus the chapter save: {:?}", check.slots);
+        let auto = check.slots.iter().find(|v| v.file == "Auto").expect("Auto has a verdict");
+        assert!(!auto.ok);
+        assert!(!auto.detail.is_empty(), "the reason is kept");
+        assert!(check.slots.iter().any(|v| v.file == "Chapter_Led_1_1" && v.ok));
+        let kept = auto.kept.as_deref().expect("the move is recorded");
+        assert!(kept.starts_with("backups/"), "{kept}");
+        assert!(
+            !kept.contains(&root.to_string_lossy().to_string()),
+            "the bundle keeps the save folder relative: {kept}"
+        );
+
+        let text = save_check_text(&check);
+        assert!(text.contains("slots: 2 (1 ok, 1 damaged)"), "{text}");
+        assert!(text.contains("Auto: DAMAGED"), "{text}");
+        assert!(text.contains("Chapter_Led_1_1: ok"), "{text}");
+        assert!(text.contains("moved to backups before Play: Auto ->"), "{text}");
+        assert!(text.contains("Global: not a slot"), "{text}");
+        assert!(text.contains("no save data deleted"), "{text}");
+        assert!(!text.contains(&root.to_string_lossy().to_string()), "{text}");
+        assert_eq!(last_save_check(), Some(check));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The stored check adds only the stamped slot repaired after the one scan,
+    /// so the normal path does not read every slot a second time.
+    #[test]
+    fn the_stored_check_includes_a_slot_promoted_after_the_scan() {
+        let root = temp("save-check-promoted");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(
+            &dir.join("1795325701-Chapter_1_1"),
+            &valid_slot(b"chapter moved back from backups"),
+        );
+
+        let slots = check_and_quarantine_slots(&save, "9").unwrap();
+        assert!(slots.is_empty(), "a stamped name is not a slot: {slots:?}");
+        let repaired = repair_backup_named_slots(&save).unwrap();
+        assert_eq!(repaired.len(), 1);
+
+        let check = remember_save_check(slots, &repaired);
+        assert_eq!(check.slots.len(), 1, "{:?}", check.slots);
+        assert!(check.slots[0].ok);
+        assert_eq!(check.slots[0].file, "Chapter_1_1");
+        assert!(check.slots[0].kept.is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
