@@ -32,13 +32,13 @@ behaviour was observed, and no claim is made about runtime stability, memory, in
 | 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | — | Code mod, declares "DLL mod API v2 or later" | Untested | n/a | Page only |
 | 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Untested | n/a | Page only |
 | 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS | Untested | n/a | Page only; no archive inspected |
-| 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input) | Untested | n/a | Page only; F5 overlap with #8 |
+| 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Partially Verified | n/a | Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
 | 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Untested | n/a | Page only; F8 and compatibility notes below |
 | 7 | [No More Clicking!](https://gamebanana.com/mods/743629) (743629) | ebo900 | 2.0.0 | Code mod: vtable hooks, no hook sites | Partially Verified | n/a | Source read (2137 lines): NxModApi v2+ checked against `sizeof(NxModApi)`, `game_id == "fefw"`, instruction signatures plus vtable/RTTI validation, every failure path declines cleanly before patching |
-| 8 | [Turn Control](https://gamebanana.com/mods/742827) (742827) | dg^ | 0.3.0 | Code mod (input; panel uses F8) | Untested | n/a | Page only; archived 0.2.0 states "Requires Mod API v4" |
+| 8 | [Turn Control](https://gamebanana.com/mods/742827) (742827) | dg^ | 0.3.0 | Code mod (input, menu); source shipped | Partially Verified | n/a | Source read (909 lines): mod API ≥ 1 gate, schedule-RTTI build check, panel needs ≥ 4 and a big enough table, ignores keys while Shift is held, no shutdown export |
 | 9 | [Just Take Me There!](https://gamebanana.com/mods/744008) (744008) | ebo900 | 2.1.0 | Code mod | Untested | n/a | Page only |
 | 10 | [FE3H Characters (+ Character Loader)](https://gamebanana.com/mods/749630) (749630) | dg^ | 1.2.0 | Loader DLL + `.sites`; character packs are RomFS + `charloader/` data | Automated | n/a (see below) | Loader and the real Edelgard 1.2.0 pack installed through `mods::prepare_dir` + `finish`: `.sites` parse, 465-file install, `charloader/` kept |
-| 11 | [Bust Slider](https://gamebanana.com/mods/743476) (743476) | saere | 1 | Code mod + one `entryhook 0x71010a2280` for build `DB93…FE77` | Automated | n/a | Real archive; site merged into the build list, prompt clears when the built marker carries it, stays clear on rescan |
+| 11 | [Bust Slider](https://gamebanana.com/mods/743476) (743476) | saere | 1 | Code mod + one `entryhook 0x71010a2280` for build `DB93…FE77`; DLL only, no source | Automated | n/a | Real archive; site merged into the build list, prompt clears when the built marker carries it, stays clear on rescan; DLL read: only `nxmod_init`, `hook_entry` at the same address, panel only at mod API ≥ 4
 | 12 | [Level-Up Reroll](https://gamebanana.com/mods/744205) (744205) | javado | 1.1 | Runtime patcher, needs a rebuild | Untested | n/a | Page only; no source published |
 | 13 | [Increased skill limit](https://gamebanana.com/mods/748445) (748445) | dg^ | 1.0 | Targets fefw-recomp / Obelisk only | Blocked | n/a | No EmblemWeave package exists to test; the author states a pull request for EmblemWeave is planned |
 | 14 | [Appearance Studio](https://gamebanana.com/mods/745461) (745461) | Faendra | 1.2.1 | Targets Obelisk Chamber 0.3.2+ | Blocked | n/a | No EmblemWeave package exists to test; its own instructions require disabling the F8 wardrobe (#6) |
@@ -108,7 +108,7 @@ mod in the inventory is affected today, because the only package that carries th
 
 These are stated by the authors, not observed here (live testing is Blocked):
 
-- **Quicksave (#5) and Turn Control (#8)** both use **F5**. The Quicksave author reports fixing this on their side.
+- **Quicksave (#5) and Turn Control (#8)** both use **F5**. Turn Control 0.3.0's source ignores any key while Shift is held (`turn_control.cpp:246`) and Quick Save requires Shift, so the two as shipped do not collide; the Quick Save README tells users with an older Turn Control to re-download it.
 - **F8** is claimed by the wardrobe (#6), by Turn Control's panel (#8) and by the appearance workflow (#10 needs
   "F8 Appearance Compat" with the 4.0.7 wardrobe, otherwise it reports "Editing is disabled").
 - **Wardrobe (#6) and Appearance Studio (#14)** are mutually exclusive; #14 requires disabling #6.
@@ -117,6 +117,59 @@ These are stated by the authors, not observed here (live testing is Blocked):
 - **RNC Edelgard** conflicts are reported by #10's author for the Edelgard character pack.
 
 None of these combinations was run. Treat them as author statements until someone plays them.
+
+## Static inspection: Turn Control, Quick Save, Bust Slider
+
+Read on 2026-12-04. Turn Control 0.3.0 and Quick Save 1.0.0 both ship `src/` in their archives, so those findings
+come from their own code at the line numbers given. Bust Slider ships only a DLL, so its findings come from the PE
+export/import/string tables and from reading the `nxmod_init` prologue at RVA 0x1000 by hand. Nothing was installed or
+run for this section.
+
+### Turn Control 0.3.0 — `turn_control.cpp`
+
+| Area | Finding |
+|---|---|
+| Version guard | `nxmod_init` declines with `-3` when the API is null, `version < 1`, or `log`/`is_mapped`/`on_frame` are missing (line 876). Settings need `version >= 3` and `write_file` (882); the panel needs `version >= 4` **and** `size >= offsetof(panel_visible) + 8` (898); the Obelisk list screen additionally needs the process to be `ObeliskChamber.exe` **and** `version >= 4` (675). On 0.3.0 (version 6, `size = sizeof(NxModApi)`) every gate passes and the Obelisk union member is never read, because `on_obelisk()` is false for `fefw.exe`. |
+| Build guard | `known_build()` accepts the image only if `main+kScheduleVtable-8` points at `main+kScheduleTypeinfo` and that typeinfo's name is the string `N4game12_GLOBAL__N_14ImplE` (131-139), otherwise `nxmod_init` returns `-2`. This is a real guard, but it checks **one** RTTI name; the other hard-coded offsets (clock `+0x30`, `fnVarFind`, facility records, and the `kVtSystem`/`kVtMouseGuide` vtable slots used by the System sub-menu) are trusted once it passes. |
+| Hard-coded paths | None absolute: `settings.ini` is `"%s/settings.ini"` under `mod_dir` (885), and XInput comes from `xinput1_4/1_3/9_1_0.dll` by bare name (268-275). No `%APPDATA%`, no writes outside the mod folder and the game's own heap. |
+| Hook conflicts | No inline hooks on our runtime. Keys are polled with `GetAsyncKeyState`, only while the window has focus, only while the Mods panel is closed, and **ignored entirely while Shift is held** (246), which is what keeps F5 clear of Quick Save. The controller combo (LT+RT + D-pad) is read through XInput directly. The only patching is the System-menu vtable wrap (691-700), and that path is skipped whenever a panel exists (900), i.e. always on EmblemWeave. |
+| Teardown | No `nxmod_shutdown`; it registers one `on_frame` callback and one panel and never unregisters. Every decline path returns before either registration (876-895), so the host never holds a callback into a half-initialised module. Acceptable because EmblemWeave never unloads a module that started (see below); a future live-disable feature would need a shutdown export. |
+| Residual risk | The runtime is identified by exe filename and version number only, and "version ≥ 4 means the panel table" is assumed to hold across runtimes. A renamed exe or a fork with a different v4 table would be treated as EmblemWeave. On 131072 with `fefw.exe` this does not fire. |
+
+### Quick Save 1.0.0 — `quick_save.cpp`
+
+| Area | Finding |
+|---|---|
+| Version guard | The strongest of the three: `-3` unless `version >= 2` and `call_guest`, `is_function`, `is_mapped`, `on_frame` and `make_writable` are all present and the table is long enough (429); settings need version ≥ 3 plus `read_file`/`write_file` (446); the panel needs version ≥ 4 (≥ 5 on Obelisk) with `add_panel` non-null (453). |
+| Build guard | `-2` unless `*(main+kTypeNameAuto) == main+kAutoStr`, the bytes there read `Auto`, and six specific addresses pass `is_function` (434-441). Then `make_writable` on the save-name table must succeed (445). This ties every offset it uses to an identity check, which is stronger than Turn Control's single RTTI name. |
+| Hard-coded paths | Save folder is discovered by walking up from `mod_dir` (`\..\..`, `\..\..\..`, `\..`) with `FindFirstFileA`; nothing absolute, and if the walk fails it logs `save folder not found` instead of guessing. `settings.ini` sits in the mod folder. |
+| Hook conflicts | Requires Shift for both keys (271), skips input while the panel is open or the window is unfocused, and reads the pad itself. Combined with Turn Control's Shift rule, the F5/F9 pair is conflict-free as shipped. |
+| Teardown | No `nxmod_shutdown`; patches only the `Quick`/`000/Quick` save-name strings via `make_writable`, registers `on_frame` after all guards. Nothing needs restoring at process end. |
+| Save-data note | It calls the game's own save routine and rewrites the small `Global` save counter, in the game's save folder. Back up saves before use; this is the one mod here that writes player data by design. |
+
+### Bust Slider 1 — `BustScaler.dll`
+
+| Area | Finding |
+|---|---|
+| Exports | `nxmod_init` only. No `nxmod_early`, no `nxmod_shutdown`. |
+| Version guard | RVA 0x1000 rejects a null API, `api->version == 0`, a null `game_id`, and each of three `is_function(main+…)` checks; the panel is added only when `version >= 4` and the `add_panel` slot is non-null (`cmp dword [rsi],4` at 0x10c2, null test at 0x10d0). It never checks `api->size`, so a runtime that reports a version but a shorter table would be read past the struct. On 0.3.0 the offsets it uses (`main_base` 0x10, `log` 0x18, `hook_entry` 0x30, `is_function` 0x58, `add_panel` 0xb8) match the header and are in bounds. |
+| Hook | It calls `hook_entry(main+0x10a2280, …)` at runtime, the same address its `.sites` declares as `entryhook`. This is a pair, not a conflict: our host's `check_hook` requires the address in the mod's own site list, so the site is the build-time declaration and the runtime call registers the callback; when the build did not include the site, `hook_entry` fails and the DLL logs `failed to hook 0x71010a2280 (run Build the game)` and returns 1 (declined). |
+| Hard-coded paths | `"%s/config.txt"` under `mod_dir` only. |
+| Teardown | None; the runtime hook is removed by the host only if the mod later declines. No inline patch of its own was found: `VirtualProtect` is imported, but the only visible patch path is `hook_entry`. |
+| Unresolved | `GetAsyncKeyState` is imported and no key names appear in the strings, so which key (if any) it polls cannot be established without disassembling further. Treat any key claim about this mod as unverified. |
+
+### Across all three
+
+- **Vendored headers are correct for us.** Turn Control and Quick Save each ship their own `mod_api.h`. I compared
+  their `NxModApi` member order against `nxrt/mod_api.h`: identical through `panel_visible`, and ours only appends
+  `get_interface`. Their `offsetof` guards therefore describe our table, and their "version ≥ 4" test is the only thing
+  standing between them and a runtime with a shorter table.
+- **No teardown is not a defect here.** None of the three exports `nxmod_shutdown`, but EmblemWeave only calls
+  `FreeLibrary` for a DLL that has no `nxmod_init` export (`mods_dll.cpp:491-493`); a module that started stays loaded
+  until the process ends. Declining is handled: hooks are removed and the module stays resident.
+- **What this does not establish.** That the panel works, that the clock/date writes are correct, that quick save
+  produces a loadable save, or that Bust Slider's lift is applied on 131072. All of that needs a game run, which is
+  Blocked.
 
 ## What was actually run
 
@@ -127,17 +180,20 @@ None of these combinations was run. Treat them as author statements until someon
 | Real Bust Slider archive: `.sites` merge and prompt lifecycle | Passed; `entryhook 0x71010a2280` merged, prompt clears after the marker matches, clear on rescan |
 | Archive listing checks (traversal, drive letter, links, 60k entries, 8 GiB) | Passed |
 | Trinity `ctest -R registry_state_machine` | **1/1 passed**, including the new ABI pins |
+| Static read of #5, #8, #11 (source, headers, PE tables) | Done; nothing executed. Findings in the section above. |
 | Game run, any mod | **Blocked** — no decoded data or engine build on the audit machine |
 
 Package hashes used: Character Loader 1.2.0 `5aea091fcb3587306fec962e3b726746`; Claude pack (1918728)
 `b5053ceec546d8b6a8a9ddf107268cb8`; Edelgard pack (1918729) `0a6ce2e6433816057ac6522ad04e8637`; Bust Slider
 EmblemWeave file (1911859) `2223e8215ca37c9fddcd53c1025dd57c`; No More Clicking source `e83736723778d5e4277f74386091d931`;
-Carry Weight source `ccd682493104d7f45b619e90f93451ef`.
+Carry Weight source `ccd682493104d7f45b619e90f93451ef`; Turn Control 0.3.0 `119a663375f15f1fdda4df7d2398d6fc`; Quick Save 1.0.0
+`85f67bd76f40a2d672d1a0f7d978f4fe`; Bust Slider DLL `167424` bytes inside `bustscaler-ew-1911859.zip`.
 
 ## Method and limits
 
 Method: archives were treated as data. They were downloaded, listed and unpacked only to read them; no third-party
-binary was executed outside the game. Sources were read directly where published. Launcher-level verification used the
+binary was executed outside the game. Sources were read directly where published; for Bust Slider, which ships no source,
+the DLL's export and import tables, strings and `nxmod_init` prologue were read. Launcher-level verification used the
 real packages against `mods::prepare`/`finish` and the site/build-state functions in tests, not against a live game.
 
 Limits, stated plainly:
@@ -146,8 +202,8 @@ Limits, stated plainly:
   stability are all unobserved. A mod marked Automated is installable and API-compatible by test; it is not known to
   work in play.
 - **No combination testing.** Conflicts above are author claims.
-- **No binary analysis** of the 8 DLLs whose source is not published; their API expectations are taken from the page
-  text.
+- **No deep binary analysis** beyond exports, imports, strings and one init prologue. The seven DLLs whose source is
+  not published are otherwise taken at their page text; Bust Slider's input handling stays unresolved for that reason.
 - Trinity's NXP paths (input ownership, capture) were not exercised by any mod in this inventory, so nothing here
   supports or refutes their compatibility.
 
