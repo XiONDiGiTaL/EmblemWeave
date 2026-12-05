@@ -1479,6 +1479,25 @@ bool start(const StartOptions& opt) {
     st.renderer = opt.renderer;
     if (st.renderer) gfx::nxp_capture_bind_renderer(st.renderer);   // nxp.capture: presented frame, request ids, status
     if (st.renderer) gfx::nxp_render_bind_renderer(st.renderer);    // nxp.render: an accepted grade reaches the frame-end grade
+    // NXRT_FRAME_END_PROBE=1: the renderer builds its frame-end snapshot only when something listens, and this game
+    // registers no listener of its own, so the probe reports here instead. The first frames are logged, then one about
+    // a second apart: enough to answer what a frame-end hook can see, without a line per frame in the play log.
+    if (st.renderer) {
+        const char* probe = std::getenv("NXRT_FRAME_END_PROBE");
+        if (probe && *probe && std::strcmp(probe, "0") != 0) {
+            st.renderer->set_frame_end_probe([](const gfx::FrameEndProbe& p) {
+                static uint64_t next_log = 0;
+                if (p.frame_number > 6 && p.frame_number < next_log) return;
+                next_log = p.frame_number + 60;
+                NXLOG_I("frame end probe",
+                        "frame %llu: %ux%u colour format %u, hdr %d; depth present %d, format %u, samples %u, %ux%u, "
+                        "layout %u, attachment layout %d, bound %d",
+                        static_cast<unsigned long long>(p.frame_number), p.width, p.height, p.color_format,
+                        p.hdr_output ? 1 : 0, p.depth_present ? 1 : 0, p.depth_format, p.depth_samples, p.depth_width,
+                        p.depth_height, p.depth_layout, p.depth_attachment_layout ? 1 : 0, p.depth_bound ? 1 : 0);
+            });
+        }
+    }
     st.device = opt.device;
     st.window = opt.window && platform::has_window();
     apply_frame_cap(st.settings);                      // the display's refresh rate is known now (vsync cap)
