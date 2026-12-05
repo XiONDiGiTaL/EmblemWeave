@@ -773,33 +773,36 @@ fn settings_button(ui: &mut egui::Ui, p: &theme::Palette, m: &Mod, files: &[Stri
     }
     let id = ui.make_persistent_id(("mod-settings", &m.path));
     let b = widgets::button(ui, p, "Settings", true).on_hover_text(crate::i18n::tr("This mod's settings files"));
-    if b.clicked() {
-        ui.memory_mut(|mem| mem.toggle_popup(id));
-    }
-    egui::popup_below_widget(ui, id, &b, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-        ui.set_min_width(200.0);
-        // One line per path, however long.
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        for f in files {
-            // `settings_of` puts a new default right under its file.
-            let new_default = f.strip_suffix(".new").is_some_and(|base| files.iter().any(|x| x == base));
-            let (label, tip) = if new_default {
-                (
-                    format!("{f} (new default)"),
-                    crate::i18n::tr("The new version's default, put beside your file by an update: opens it in the app Windows uses for it"),
-                )
-            } else {
-                (f.clone(), crate::i18n::tr("Opens it in the app Windows uses for it"))
-            };
-            if ui.button(RichText::new(label).font(theme::mono(12.0))).on_hover_text(tip).clicked() {
-                let _ = explorer(&mod_file(m, f)).spawn();
+    egui::Popup::from_toggle_button_response(&b)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        // The same layout and width the old helper set, so the menu keeps its size.
+        .layout(egui::Layout::top_down_justified(egui::Align::LEFT))
+        .width(b.rect.width())
+        .show(|ui| {
+            ui.set_min_width(200.0);
+            // One line per path, however long.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            for f in files {
+                // `settings_of` puts a new default right under its file.
+                let new_default = f.strip_suffix(".new").is_some_and(|base| files.iter().any(|x| x == base));
+                let (label, tip) = if new_default {
+                    (
+                        format!("{f} (new default)"),
+                        crate::i18n::tr("The new version's default, put beside your file by an update: opens it in the app Windows uses for it"),
+                    )
+                } else {
+                    (f.clone(), crate::i18n::tr("Opens it in the app Windows uses for it"))
+                };
+                if ui.button(RichText::new(label).font(theme::mono(12.0))).on_hover_text(tip).clicked() {
+                    let _ = explorer(&mod_file(m, f)).spawn();
+                }
             }
-        }
-        ui.separator();
-        if ui.button(crate::i18n::tr("Open mod folder")).clicked() {
-            let _ = explorer(&m.path).spawn();
-        }
-    });
+            ui.separator();
+            if ui.button(crate::i18n::tr("Open mod folder")).clicked() {
+                let _ = explorer(&m.path).spawn();
+            }
+        });
 }
 
 /// A launcher button's hover text. `widgets::button` drawn disabled is still
