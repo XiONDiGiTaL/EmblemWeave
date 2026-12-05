@@ -268,3 +268,49 @@ NXTEST(render_grade_is_host_owned_and_rejects_what_it_cannot_serve) {
     CHECK(std::fabs(nxrt::extras::settings().hdr.grade_exposure) < 1e-9);
     nxp::render_reset_for_tests();
 }
+
+// The renderer binds once and is handed every accepted grade: that is how a grade
+// reaches the frame this host grades on the SDR path, where nothing reads the
+// scene-grade settings.
+NXTEST(render_grade_reaches_a_bound_sink) {
+    nxp::render_reset_for_tests();
+    struct Seen {
+        int calls = 0;
+        bool active = false;
+        float contrast = 0, saturation = 0, gamma = 0, black = 0;
+    } seen;
+    nxp::render_bind([&seen](bool active, const nxp::RenderGrade& g) {
+        ++seen.calls;
+        seen.active = active;
+        seen.contrast = g.contrast;
+        seen.saturation = g.saturation;
+        seen.gamma = g.gamma;
+        seen.black = g.black;
+    });
+    CHECK_EQ(seen.calls, 1);   // binding pushes the current grade, which is neutral
+    CHECK(!seen.active);
+    CHECK(std::fabs(seen.saturation - 1.0f) < 1e-6);
+
+    nxp::RenderGrade g{};
+    g.size = nxp::kRenderGradeSize;
+    g.version = 1;
+    g.contrast = 1.2f;
+    g.saturation = 0.0f;
+    g.shadows = 1.0f;
+    g.highlights = 1.0f;
+    g.gamma = 1.1f;
+    g.black = 0.05f;
+    g.enabled = 1;
+    CHECK_EQ(nxp::render_set_grade(&g), 1);
+    CHECK_EQ(seen.calls, 2);
+    CHECK(seen.active);
+    CHECK(std::fabs(seen.saturation) < 1e-6);
+    CHECK(std::fabs(seen.contrast - 1.2f) < 1e-6);
+    CHECK(std::fabs(seen.gamma - 1.1f) < 1e-6);
+    CHECK(std::fabs(seen.black - 0.05f) < 1e-6);
+
+    nxp::render_clear_grade();
+    CHECK_EQ(seen.calls, 3);
+    CHECK(!seen.active);
+    nxp::render_reset_for_tests();
+}

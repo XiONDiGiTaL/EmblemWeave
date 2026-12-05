@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #ifdef _WIN32
@@ -407,6 +408,10 @@ struct Renderer::Impl {
     // frame image is the only presentation target: no second swapchain, nothing a host would have to know about.
     bool grade_enabled = false, grade_parsed = false;
     float grade_pic[4] = {1, 1, 0, 1};
+    // nxp.render's grade (set from a plugin thread, read here): same pass, and it wins over the env prototype while active.
+    std::mutex mod_grade_mu;
+    bool mod_grade_active = false;
+    float mod_grade_pic[4] = {1, 1, 0, 1};
     std::unique_ptr<extras::OutputPass> grade_pass;
     Image grade_tmp;
 
@@ -472,7 +477,7 @@ struct Renderer::Impl {
         return true;
     }
 
-    void grade_apply(VkCommandBuffer cmd, Target& t) {
+    void grade_apply(VkCommandBuffer cmd, Target& t, const float pic[4]) {
         if (!grade_ensure()) return;
         // The frame image is the destination, so it has to be copied out first: one transfer and one full-screen triangle.
         barrier(cmd, t.image, kColorAtt, kTransferSrc);
@@ -498,7 +503,7 @@ struct Renderer::Impl {
         p.out = extras::OutputKind::Sdr8;     // mode 0: the display-encoded picture, with the controls applied to it
         p.picture = true;
         p.keep_aspect = false;                // same rectangle, so no letterbox and no clear
-        for (int i = 0; i < 4; ++i) p.pic[i] = grade_pic[i];
+        for (int i = 0; i < 4; ++i) p.pic[i] = pic[i];
         grade_pass->record(cmd, t.view, format, extent, p);
     }
 
@@ -1146,7 +1151,22 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         s.probe(p);
     }
     if (!s.grade_parsed) s.grade_parse();
-    if (s.grade_enabled && s.kind == extras::OutputKind::Sdr8) s.grade_apply(slot.cmd, t);
+    {
+        float pic[4] = {1, 1, 0, 1};
+        bool graded = false;
+        {
+            std::lock_guard<std::mutex> lk(s.mod_grade_mu);
+            if (s.mod_grade_active) {
+                graded = true;
+                for (int i = 0; i < 4; ++i) pic[i] = s.mod_grade_pic[i];
+            }
+        }
+        if (!graded && s.grade_enabled) {
+            graded = true;
+            for (int i = 0; i < 4; ++i) pic[i] = s.grade_pic[i];
+        }
+        if (graded && s.kind == extras::OutputKind::Sdr8) s.grade_apply(slot.cmd, t, pic);
+    }
 
     const uint32_t w = s.extent.width, h = s.extent.height;
     const uint32_t bpp = s.format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8u : 4u;
@@ -1468,6 +1488,16 @@ VkFormat Renderer::format() const { return impl_->format; }
 uint32_t Renderer::image_count() const { return static_cast<uint32_t>(impl_->targets.size()); }
 uint32_t Renderer::frames_in_flight() const { return impl_->desc.frames_in_flight; }
 bool Renderer::headless() const { return impl_->headless; }
+
+void Renderer::set_frame_grade(bool active, float contrast, float saturation, float black, float gamma) {
+    Impl& s = *impl_;
+    std::lock_guard<std::mutex> lk(s.mod_grade_mu);
+    s.mod_grade_active = active;
+    s.mod_grade_pic[0] = std::clamp(contrast, 0.0f, 4.0f);
+    s.mod_grade_pic[1] = std::clamp(saturation, 0.0f, 4.0f);
+    s.mod_grade_pic[2] = std::clamp(black, -0.5f, 0.5f);
+    s.mod_grade_pic[3] = std::clamp(gamma, 0.2f, 5.0f);
+}
 
 void Renderer::request_screenshot(const std::string& png_path) {
     g_png_writes.fetch_add(1);   // until the worker has written the file (wait_screenshot_writes)

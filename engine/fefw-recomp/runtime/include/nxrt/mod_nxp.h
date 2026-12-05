@@ -175,9 +175,17 @@ int render_frame_info(RenderFrameInfo* out);
 
 // Copies and applies the grade. 0 rejects the whole call (bad size, version,
 // range or unknown effect) and changes nothing. The parameters are applied to
-// the renderer's existing scene-grade and present-step picture controls.
+// the renderer's existing scene-grade and present-step picture controls; on the
+// SDR output path the frame-end grade carries contrast, saturation, gamma and
+// black, so an accepted grade changes the pixels a capture reads back.
 int render_set_grade(const RenderGrade* grade);
 void render_clear_grade();
+
+// The renderer binds here once: an accepted grade is pushed to the sink as soon
+// as it changes (and once when binding), so it reaches the frame the host grades
+// rather than settings nothing reads. An empty sink unbinds.
+using GradeSink = std::function<void(bool active, const RenderGrade& grade)>;
+void render_bind(GradeSink sink);
 
 const RenderTable* render_table();
 void render_reset_for_tests();

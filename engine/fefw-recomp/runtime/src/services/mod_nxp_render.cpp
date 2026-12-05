@@ -10,7 +10,9 @@
 #include "nxrt/mod_nxp.h"
 
 #include <cmath>
+#include <functional>
 #include <mutex>
+#include <utility>
 
 #include "nxrt/extras.h"
 #include "nxrt/log.h"
@@ -23,6 +25,7 @@ constexpr const char* kTag = "nxmod";
 std::mutex g_mu;
 RenderGrade g_grade{};   // the last accepted parameters
 bool g_active = false;   // a grade is applied; false leaves the frame alone
+GradeSink g_sink;        // set by the renderer's binding; called under g_mu
 
 bool within(float value, float lo, float hi) { return std::isfinite(value) && value >= lo && value <= hi; }
 
@@ -59,6 +62,11 @@ void apply_locked() {
     picture.gamma = g.gamma;
     picture.black = g.black;
     extras::set_picture_live(picture);
+
+    // The settings above are the scene grade and the present picture. A renderer
+    // that grades the SDR frame itself listens here, so the accepted parameters
+    // also reach the pixels a capture reads back.
+    if (g_sink) g_sink(g_active, g);
 }
 
 int table_frame_info(RenderFrameInfo* out) {
@@ -141,10 +149,17 @@ const RenderTable* render_table() {
     return &g_table;
 }
 
+void render_bind(GradeSink sink) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_sink = std::move(sink);
+    if (g_sink) g_sink(g_active, g_active ? g_grade : neutral());
+}
+
 void render_reset_for_tests() {
     std::lock_guard<std::mutex> lk(g_mu);
     g_grade = neutral();
     g_active = false;
+    g_sink = nullptr;
 }
 
 }  // namespace nxrt::nxmod::nxp

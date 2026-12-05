@@ -1478,6 +1478,7 @@ bool start(const StartOptions& opt) {
     if (st.started) return true;
     st.renderer = opt.renderer;
     if (st.renderer) gfx::nxp_capture_bind_renderer(st.renderer);   // nxp.capture: presented frame, request ids, status
+    if (st.renderer) gfx::nxp_render_bind_renderer(st.renderer);    // nxp.render: an accepted grade reaches the frame-end grade
     st.device = opt.device;
     st.window = opt.window && platform::has_window();
     apply_frame_cap(st.settings);                      // the display's refresh rate is known now (vsync cap)

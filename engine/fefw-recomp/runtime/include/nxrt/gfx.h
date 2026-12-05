@@ -394,6 +394,10 @@ public:
     // The frame waits for the copy, so the file exists when end_frame returns. capture_next_frame returns the pixels instead
     // (tightly packed RGBA8 rows) into *out, filled when end_frame of that frame returns.
     void request_screenshot(const std::string& png_path);
+
+    // nxp.render's grade, for the SDR path: from the next end_frame the frame-end grade runs with these controls before the
+    // capture copy, so an accepted plugin grade changes the captured pixels. Safe from any thread; false restores the frame.
+    void set_frame_grade(bool active, float contrast, float saturation, float black, float gamma);
     void capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, uint32_t* height);
     // True while a screenshot or a frame capture is requested and has not been taken yet (safe from any thread).
     bool capture_pending() const;
@@ -419,6 +423,8 @@ private:
 // request the presented frame as PNG with a request id and a status. One renderer per process; while unbound the
 // service advertises no capture interface.
 void nxp_capture_bind_renderer(Renderer* renderer);
+// nxp.render: hands an accepted grade to the renderer's SDR frame-end grade. Called once, where nxp.capture binds.
+void nxp_render_bind_renderer(Renderer* renderer);
 void nxp_capture_unbind_renderer(Renderer* renderer);
 
 // ---- image helpers (PNG through SDL3, no extra dependency) --------------------------------------------------------------
