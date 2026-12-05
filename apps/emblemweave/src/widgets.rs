@@ -70,7 +70,7 @@ pub fn eyebrow(ui: &mut egui::Ui, p: &Palette, text: &str) {
 /// The height a list inside a page takes: a share of the window, floored so it
 /// never collapses on a small screen and capped so it cannot swallow the page.
 pub fn list_height(ui: &egui::Ui, share: f32) -> f32 {
-    (ui.ctx().screen_rect().height() * share).clamp(180.0, 420.0)
+    (ui.ctx().content_rect().height() * share).clamp(180.0, 420.0)
 }
 
 /// A glowing status dot.
@@ -534,7 +534,7 @@ pub fn modal(
     add: impl FnOnce(&mut egui::Ui),
     footer: impl FnOnce(&mut egui::Ui),
 ) -> Modal {
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let width = width.clamp(300.0, (screen.width() - 40.0).max(300.0));
     let mut close = false;
     let mut veil = false;

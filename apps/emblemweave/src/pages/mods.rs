@@ -590,7 +590,7 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
     let Some((m, trinity)) = card_for(app, hover.id) else {
         return;
     };
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let mut pos = egui::pos2(hover.anchor.right() + 10.0, hover.anchor.top());
     if pos.x + 330.0 > screen.right() - 8.0 {
         let left = hover.anchor.left() - 340.0;

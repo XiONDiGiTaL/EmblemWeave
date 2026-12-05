@@ -115,7 +115,7 @@ fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Re
 pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let ctx = ui.ctx().clone();
-    let width = ctx.screen_rect().width();
+    let width = ctx.content_rect().width();
     egui::Panel::top("topbar")
         .exact_size(theme::TOPBAR_HEIGHT)
         .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 8, right: 6, top: 4, bottom: 3 }))
@@ -128,7 +128,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 // downward. Drawing it as columns keeps that falloff smooth
                 // and symmetric; a triangle fan leaves a diagonal edge from
                 // the centre point to each corner.
-                let screen = ctx.screen_rect();
+                let screen = ctx.content_rect();
                 let peak = alpha(p.accent, 12);
                 let [r, g, b, a] = peak.to_array();
                 let mut mesh = egui::Mesh::default();
@@ -300,7 +300,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 // between the chips and the right-hand actions. Reporting the
                 // actual bounds keeps a press on either group in egui instead
                 // of starting a move.
-                let right_inset = (ctx.screen_rect().right() - right_group.response.rect.left() + 8.0).max(0.0);
+                let right_inset = (ctx.content_rect().right() - right_group.response.rect.left() + 8.0).max(0.0);
                 crate::platform::set_brand_caption_bounds(brand_left, brand_right);
                 crate::platform::set_caption_bounds(left_inset, right_inset);
             });
@@ -315,7 +315,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
 pub fn nav(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let mode = app.config.interface_mode;
-    let auto_compact = ui.ctx().screen_rect().width() < 1200.0;
+    let auto_compact = ui.ctx().content_rect().width() < 1200.0;
     let compact = app.config.nav.rail || auto_compact;
     let width = if compact { theme::NAV_RAIL_WIDTH } else { theme::NAV_WIDTH };
     if app.nav_last != Some(app.page) {
@@ -455,7 +455,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                     ui.add(egui::Spinner::new().size(12.0).color(p.accent));
                     ui.label(crate::i18n::text(kind.title().to_uppercase()).font(theme::semibold(9.0)).color(p.accent));
                     let clean = message.split('[').next().unwrap_or(&message).trim();
-                    let limit = if ctx.screen_rect().width() < 1000.0 { 30 } else if ctx.screen_rect().width() < 1300.0 { 46 } else { 72 };
+                    let limit = if ctx.content_rect().width() < 1000.0 { 30 } else if ctx.content_rect().width() < 1300.0 { 46 } else { 72 };
                     let clean = if clean.chars().count() > limit { format!("{}…", clean.chars().take(limit).collect::<String>()) } else { clean.to_string() };
                     ui.label(crate::i18n::text(clean).size(10.5).color(p.body));
                     let frac = fraction.unwrap_or(0.0);
@@ -466,7 +466,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                         ui.label(crate::i18n::text(format!("{:.0}%", frac * 100.0)).font(theme::mono(9.5)).color(p.muted));
                     }
                     ui.label(crate::i18n::text(crate::jobs::clock(elapsed)).font(theme::mono(9.5)).color(p.muted));
-                    if ctx.screen_rect().width() > 1000.0 {
+                    if ctx.content_rect().width() > 1000.0 {
                         let left = eta
                             .map(|d| format!("· {} left", crate::jobs::short_eta(d)))
                             .unwrap_or_else(|| "· estimating".to_string());
@@ -641,7 +641,7 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
                     if app.jobs.iter().all(|j| j.finished()) {
                         ui.label(crate::i18n::text("Nothing is running right now.").size(10.0).color(p.muted));
                     }
-                    let list_h = (ctx.screen_rect().height() - 250.0).clamp(120.0, 350.0);
+                    let list_h = (ctx.content_rect().height() - 250.0).clamp(120.0, 350.0);
                     egui::ScrollArea::vertical().id_salt("activity-jobs").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
                         for job in app.jobs.iter().filter(|j| !j.finished()) {
                             let (stages, stage_fraction, elapsed, eta) = job.snapshot(|pr| {

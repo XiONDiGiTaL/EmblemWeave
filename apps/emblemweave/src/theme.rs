@@ -451,7 +451,7 @@ pub fn configure_fonts(ctx: &egui::Context, language: crate::i18n::Language) {
 /// Apply a scheme to the whole interface.
 pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     let p = scheme.palette();
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     let v = &mut style.visuals;
     v.dark_mode = true;
     v.panel_fill = p.bg;
@@ -513,7 +513,7 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     style.text_styles.insert(TextStyle::Small, FontId::new(12.5, FontFamily::Proportional));
     style.text_styles.insert(TextStyle::Monospace, mono(12.5));
     style.animation_time = 0.18;
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }
 
 #[cfg(test)]

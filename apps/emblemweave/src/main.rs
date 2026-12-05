@@ -1657,12 +1657,12 @@ impl eframe::App for App {
         let p = self.config.theme.palette();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
-                left: if ctx.screen_rect().width() < 1240.0 {
+                left: if ctx.content_rect().width() < 1240.0 {
                     16
                 } else {
                     24
                 },
-                right: if ctx.screen_rect().width() < 1240.0 {
+                right: if ctx.content_rect().width() < 1240.0 {
                     16
                 } else {
                     24
