@@ -233,10 +233,10 @@ pub(crate) fn ago(t: Option<std::time::SystemTime>) -> String {
         return String::new();
     };
     match secs {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86_399 => format!("{} h ago", secs / 3600),
-        _ => format!("{} days ago", secs / 86_400),
+        0..=59 => crate::i18n::tr("just now"),
+        60..=3599 => crate::i18n::tr("{} min ago").replacen("{}", &(secs / 60).to_string(), 1),
+        3600..=86_399 => crate::i18n::tr("{} h ago").replacen("{}", &(secs / 3600).to_string(), 1),
+        _ => crate::i18n::tr("{} days ago").replacen("{}", &(secs / 86_400).to_string(), 1),
     }
 }
 
@@ -493,26 +493,29 @@ fn selected_index(items: &[CachedProfile], selected: Option<&str>, create: bool)
 
 fn slot_summary(meta: &ProfileMeta, empty: bool) -> (String, Tone) {
     if empty {
-        return ("No saves yet".into(), Tone::Accent);
+        return (crate::i18n::tr("No saves yet"), Tone::Accent);
     }
     if meta.slots.is_empty() {
-        return ("No save files".into(), Tone::Warn);
+        return (crate::i18n::tr("No save files"), Tone::Warn);
     }
     if meta.valid_slots == 0 {
-        return (format!("{} unreadable", meta.slots.len()), Tone::Bad);
+        return (
+            crate::i18n::tr("{} unreadable").replacen("{}", &meta.slots.len().to_string(), 1),
+            Tone::Bad,
+        );
     }
     if meta.valid_slots < meta.slots.len() {
         return (
-            format!("{} of {} readable", meta.valid_slots, meta.slots.len()),
+            crate::i18n::tr("{} of {} readable")
+                .replacen("{}", &meta.valid_slots.to_string(), 1)
+                .replacen("{}", &meta.slots.len().to_string(), 1),
             Tone::Warn,
         );
     }
     (
-        format!(
-            "{} slot{}",
-            meta.slots.len(),
-            if meta.slots.len() == 1 { "" } else { "s" }
-        ),
+        crate::i18n::tr("{} slot{}")
+            .replacen("{}", &meta.slots.len().to_string(), 1)
+            .replacen("{}", if meta.slots.len() == 1 { "" } else { "s" }, 1),
         Tone::Ok,
     )
 }
@@ -1379,7 +1382,9 @@ fn carousel(
                 let label = if items.is_empty() {
                     "No profiles yet".to_string()
                 } else {
-                    format!("{} OF {}", idx + 1, n)
+                    crate::i18n::tr("{} of {}")
+                        .replacen("{}", &(idx + 1).to_string(), 1)
+                        .replacen("{}", &n.to_string(), 1)
                 };
                 ui.label(crate::i18n::text(label).font(theme::mono(11.5)).color(p.muted));
             });
@@ -1626,21 +1631,21 @@ fn draw_profile_card(
     if selected {
         let stats = [
             (
-                "Gold",
+                crate::i18n::tr("Gold"),
                 item.meta
                     .gold
                     .map(|v| count(v as usize))
                     .unwrap_or_else(|| "—".into()),
             ),
             (
-                "Renown",
+                crate::i18n::tr("Renown"),
                 item.meta
                     .renown
                     .map(|v| count(v as usize))
                     .unwrap_or_else(|| "—".into()),
             ),
             (
-                "Save slots",
+                crate::i18n::tr("Save slots"),
                 if item.meta.valid_slots == item.meta.slots.len() {
                     item.meta.slots.len().to_string()
                 } else {
@@ -1648,7 +1653,7 @@ fn draw_profile_card(
                 },
             ),
             (
-                "Units",
+                crate::i18n::tr("Units"),
                 if item.meta.units == 0 {
                     "—".into()
                 } else {
@@ -1656,7 +1661,7 @@ fn draw_profile_card(
                 },
             ),
             (
-                "Modified",
+                crate::i18n::tr("Modified"),
                 if item.profile.modified.is_some() {
                     ago(item.profile.modified)
                 } else {
@@ -1670,7 +1675,7 @@ fn draw_profile_card(
             painter.text(
                 Pos2::new(x, y),
                 Align2::LEFT_TOP,
-                *label,
+                label.as_str(),
                 FontId::proportional(11.5),
                 p.muted,
             );
@@ -1684,7 +1689,7 @@ fn draw_profile_card(
         painter.text(
             Pos2::new(x, rect.bottom() - 18.0),
             Align2::LEFT_CENTER,
-            "VIEW ONLY · LOAD FROM ACTIONS",
+            crate::i18n::tr("VIEW ONLY · LOAD FROM ACTIONS").as_str(),
             theme::semibold(8.5),
             theme::alpha(p.muted, 190),
         );
@@ -1701,7 +1706,7 @@ fn draw_profile_card(
         painter.text(
             Pos2::new(rect.right() - 12.0, rect.bottom() - 16.0),
             Align2::RIGHT_CENTER,
-            "VIEW",
+            crate::i18n::tr("VIEW").as_str(),
             theme::semibold(9.0),
             p.muted,
         );
@@ -1867,7 +1872,7 @@ fn draw_create_card(
         Stroke::new(2.0_f32, p.accent_hi),
     );
     let title = painter.layout(
-        "Create New Profile".into(),
+        crate::i18n::tr("Create New Profile"),
         theme::semibold(if selected { 17.0 } else { 12.5 }),
         p.ink,
         (width - 24.0).max(40.0),
@@ -1879,7 +1884,7 @@ fn draw_create_card(
     );
     if selected {
         let body = painter.layout(
-            "Start a separate playthrough with its own save slots.".into(),
+            crate::i18n::tr("Start a separate playthrough with its own save slots."),
             FontId::proportional(12.0),
             p.body,
             (width - 48.0).max(40.0),

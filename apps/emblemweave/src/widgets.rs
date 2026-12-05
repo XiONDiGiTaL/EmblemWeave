@@ -534,6 +534,10 @@ pub fn modal(
     add: impl FnOnce(&mut egui::Ui),
     footer: impl FnOnce(&mut egui::Ui),
 ) -> Modal {
+    // Titles and subtitles arrive as English source strings from the pages; translate
+    // them once here so every dialog follows the launcher language.
+    let title = crate::i18n::tr(title);
+    let subtitle = crate::i18n::tr(subtitle);
     let screen = ctx.content_rect();
     let width = width.clamp(300.0, (screen.width() - 40.0).max(300.0));
     let mut close = false;
@@ -562,7 +566,7 @@ pub fn modal(
     // A Window, rather than a bare Area, gives the content the whole screen as
     // its available height. An anchored Area only offered the half below the
     // anchor, which pushed footers into a scroll viewport.
-    let panel = egui::Window::new(title)
+    let panel = egui::Window::new(title.as_str())
         .id(egui::Id::new(("modal-panel", id)))
         .title_bar(false)
         .collapsible(false)
@@ -576,7 +580,7 @@ pub fn modal(
                 ui.vertical(|ui| {
                     eyebrow(ui, p, "EmblemWeave");
                     ui.add_space(1.0);
-                    theme::headline(ui, title, 21.0, p.ink);
+                    theme::headline(ui, &title, 21.0, p.ink);
                     if !subtitle.is_empty() {
                         ui.label(crate::i18n::text(subtitle).size(11.5).color(p.body));
                     }

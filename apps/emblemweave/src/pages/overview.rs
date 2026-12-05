@@ -121,7 +121,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let (text, colour) = if building {
                         ("Building the game from your dump; progress is in the status bar and on Diagnostics.".to_string(), p.body)
                     } else if fetch.running {
-                        (format!("Preparing build tools automatically: {}", fetch.line), p.warn)
+                        (
+                            crate::i18n::tr_args(
+                                "Preparing build tools automatically: {line}",
+                                &[("line", crate::i18n::tr(&fetch.line))],
+                            ),
+                            p.warn,
+                        )
                     } else if !missing.is_empty() && fetch.error.is_some() {
                         (format!("The automatic build-tool download did not finish: {}. Open Requirements to retry.", fetch.error.as_deref().unwrap_or("")), p.warn)
                     } else if !damage.is_empty() {
@@ -309,11 +315,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     let mark = if *done { RichText::new("✔").color(p.ok) } else { RichText::new(format!("{}", i + 1)).color(p.accent_hi) };
                     ui.label(mark.font(theme::semibold(14.0)));
-                    ui.label(RichText::new(*title).font(theme::semibold(14.0)).color(if *done { p.body } else { p.ink }));
-                    ui.label(RichText::new(*help).size(12.5).color(p.muted));
+                    ui.label(crate::i18n::text(*title).font(theme::semibold(14.0)).color(if *done { p.body } else { p.ink }));
+                    ui.label(crate::i18n::text(*help).size(12.5).color(p.muted));
                     if !*done && *page != Page::Overview {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.link(format!("Open {}", page.label())).clicked() {
+                            if ui.link(crate::i18n::tr("Open {}").replacen("{}", &crate::i18n::tr(page.label()), 1)).clicked() {
                                 app.open(*page);
                             }
                         });
@@ -348,9 +354,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn summary_of_data(app: &App) -> String {
     let g = &app.game;
     match (&g.exefs, &g.title) {
-        (None, _) => "Choose the folder with your extracted game".into(),
-        (Some(_), Some((_, v))) => format!("Version {v}, {} RomFS entries", g.romfs_entries),
-        (Some(_), None) => format!("{} RomFS entries", g.romfs_entries),
+        (None, _) => crate::i18n::tr("Choose the folder with your extracted game"),
+        (Some(_), Some((_, v))) => crate::i18n::tr_args(
+            "Version {v}, {n} RomFS entries",
+            &[("v", v.clone()), ("n", g.romfs_entries.to_string())],
+        ),
+        (Some(_), None) => crate::i18n::tr_args(
+            "{n} RomFS entries",
+            &[("n", g.romfs_entries.to_string())],
+        ),
     }
 }
 
@@ -362,12 +374,12 @@ const CARD_BODY: f32 = 104.0;
 fn card(ui: &mut egui::Ui, p: &theme::Palette, title: &str, value: &str, tone: Tone, detail: &str, note: Option<&str>) {
     widgets::section(ui, p, title, |ui| {
         ui.set_min_height(CARD_BODY);
-        ui.label(RichText::new(value).font(theme::display(20.0)).color(tone.colour(p)));
+        ui.label(crate::i18n::text(value).font(theme::display(20.0)).color(tone.colour(p)));
         ui.add_space(2.0);
-        ui.label(RichText::new(detail).size(12.5).color(p.body));
+        ui.label(crate::i18n::text(detail).size(12.5).color(p.body));
         if let Some(note) = note {
             ui.add_space(2.0);
-            ui.label(RichText::new(note).size(12.5).color(p.muted));
+            ui.label(crate::i18n::text(note).size(12.5).color(p.muted));
         }
     });
 }
@@ -417,8 +429,14 @@ fn quick_state() -> Rc<QuickState> {
                 Instant::now(),
                 Rc::new(QuickState {
                     profiles,
-                    mods_label: format!("Mods ({mods_on} on)"),
-                    cheats_label: format!("Cheats ({cheats_on} on)"),
+                    mods_label: crate::i18n::tr_args(
+                        "Mods ({n} on)",
+                        &[("n", mods_on.to_string())],
+                    ),
+                    cheats_label: crate::i18n::tr_args(
+                        "Cheats ({n} on)",
+                        &[("n", cheats_on.to_string())],
+                    ),
                     running: crate::platform::game_running(),
                 }),
             ));
