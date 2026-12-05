@@ -46,7 +46,7 @@ pub fn tracked(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32, tracki
         },
     );
     job.wrap.max_width = f32::INFINITY;
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let galley = ui.painter().layout_job(job);
     // A tracked label must not paint past the panel it lives in (the rail's
     // wordmark at a narrow width), so the row is clamped to what is available
     // and the glyphs beyond it are clipped rather than spilling.

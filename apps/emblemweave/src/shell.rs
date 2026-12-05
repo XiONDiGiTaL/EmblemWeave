@@ -112,13 +112,14 @@ fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Re
 
 /// The application header: identity, page context, live game/build/tool state,
 /// and the window controls. Forty-four pixels, one hairline, no banner.
-pub fn top_bar(app: &mut App, ctx: &egui::Context) {
+pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
+    let ctx = ui.ctx().clone();
     let width = ctx.screen_rect().width();
-    egui::TopBottomPanel::top("topbar")
-        .exact_height(theme::TOPBAR_HEIGHT)
+    egui::Panel::top("topbar")
+        .exact_size(theme::TOPBAR_HEIGHT)
         .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 8, right: 6, top: 4, bottom: 3 }))
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             let strip = ui.available_rect_before_wrap();
             if ui.is_rect_visible(strip) {
                 ui.painter().hline(strip.x_range(), strip.bottom(), Stroke::new(1.0_f32, p.line));
@@ -311,10 +312,10 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
 
 /// The grouped navigation rail. Groups are persistent drawers; the whole rail
 /// can fold to an icon strip, with every label still available as a tooltip.
-pub fn nav(app: &mut App, ctx: &egui::Context) {
+pub fn nav(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let mode = app.config.interface_mode;
-    let auto_compact = ctx.screen_rect().width() < 1200.0;
+    let auto_compact = ui.ctx().screen_rect().width() < 1200.0;
     let compact = app.config.nav.rail || auto_compact;
     let width = if compact { theme::NAV_RAIL_WIDTH } else { theme::NAV_WIDTH };
     if app.nav_last != Some(app.page) {
@@ -322,11 +323,11 @@ pub fn nav(app: &mut App, ctx: &egui::Context) {
         let key = app.page.group().key().to_string();
         app.config.nav.collapsed.retain(|k| k != &key);
     }
-    egui::SidePanel::left("nav")
-        .exact_width(width)
+    egui::Panel::left("nav")
+        .exact_size(width)
         .resizable(false)
         .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 6, right: 3, top: 4, bottom: 4 }))
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             widgets::glass_panel(ui, full, &p, CornerRadius::same(12));
             if compact {
@@ -426,12 +427,13 @@ pub fn nav(app: &mut App, ctx: &egui::Context) {
 
 /// The status strip is the persistent, compact home for background work. The
 /// Activity button opens the full task list without taking a permanent panel.
-pub fn status_bar(app: &mut App, ctx: &egui::Context) {
+pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
-    egui::TopBottomPanel::bottom("status")
-        .exact_height(theme::STATUSBAR_HEIGHT)
+    let ctx = ui.ctx().clone();
+    egui::Panel::bottom("status")
+        .exact_size(theme::STATUSBAR_HEIGHT)
         .frame(egui::Frame::new().fill(p.bg_deep).inner_margin(egui::Margin { left: 12, right: 10, top: 2, bottom: 2 }))
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 9.0;
                 let active = app.jobs.iter().find(|j| !j.finished() && j.kind != crate::jobs::JobKind::Detect);

@@ -284,13 +284,13 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         Some(icon) => builder.with_icon(std::sync::Arc::new(icon)),
         None => builder,
     };
-    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("emblemweave-log"), builder, |ctx, _| {
-        if ctx.input(|i| i.viewport().close_requested()) {
+    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("emblemweave-log"), builder, |ui, _| {
+        if ui.input(|i| i.viewport().close_requested()) {
             app.log_ui.popped = false;
             return;
         }
         let p = app.config.theme.palette();
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ctx, |ui| view(app, ui, true));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show_inside(ui, |ui| view(app, ui, true));
     });
 }
 

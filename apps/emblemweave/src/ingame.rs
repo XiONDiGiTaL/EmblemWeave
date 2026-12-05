@@ -205,13 +205,14 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
         Some(icon) => builder.with_icon(std::sync::Arc::new(icon)),
         None => builder,
     };
-    ctx.show_viewport_immediate(vp, builder, |ctx, _class| {
-        if ctx.input(|i| i.viewport().close_requested()) {
+    ctx.show_viewport_immediate(vp, builder, |ui, _class| {
+        if ui.input(|i| i.viewport().close_requested()) {
             app.ingame.open = false;
             return;
         }
+        let ctx = ui.ctx().clone();
         let p = app.config.theme.palette();
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 for (t, label) in [(Tab::Quick, "Quick cheats"), (Tab::Codes, "Codes & tables"), (Tab::Display, "Display"), (Tab::Controls, "Controls"), (Tab::States, "Save states")] {
                     if ui.selectable_label(app.ingame.tab == t, crate::i18n::text(label).font(theme::semibold(13.5))).clicked() {
@@ -220,7 +221,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui.separator();
-            session_bar(app, ui, &p, ctx);
+            session_bar(app, ui, &p, &ctx);
             ui.separator();
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.ingame.tab {
                 Tab::Quick => crate::pages::cheats::quick(app, ui),

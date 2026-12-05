@@ -1348,11 +1348,22 @@ fn carousel(
         });
         carousel_hovered = row.response.hovered();
     }
-    if action.is_none() && carousel_hovered && n > 1 {
-        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        if wheel.abs() > 4.0 {
-            action = Some(Action::Move(if wheel > 0.0 { -1 } else { 1 }));
-        }
+    // 0.34 delivers one mouse-wheel notch as a smoothed delta spread over
+    // several frames, each still over the threshold, so stepping on every
+    // frame moved four cards per notch. One gesture moves one card: re-arm
+    // only once the smoothed delta has settled back to zero.
+    let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+    let wheel_id = egui::Id::new("saves-carousel-wheel");
+    if wheel.abs() < 1.0 {
+        ui.ctx().data_mut(|d| d.insert_temp(wheel_id, true));
+    } else if action.is_none()
+        && carousel_hovered
+        && n > 1
+        && wheel.abs() > 4.0
+        && ui.ctx().data(|d| d.get_temp::<bool>(wheel_id).unwrap_or(true))
+    {
+        action = Some(Action::Move(if wheel > 0.0 { -1 } else { 1 }));
+        ui.ctx().data_mut(|d| d.insert_temp(wheel_id, false));
     }
 
     ui.add_space(4.0);

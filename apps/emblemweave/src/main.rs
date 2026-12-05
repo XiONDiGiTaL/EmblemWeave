@@ -1553,9 +1553,10 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // 0.34 hands the app a root Ui instead of a Context. The shell still
-        // draws its own panels against the context, so take it from the Ui.
-        let ctx = ui.ctx();
+        // The window's panels are shown inside this root Ui, so keep the context
+        // by value: the pages and overlays below still draw against it.
+        let context = ui.ctx().clone();
+        let ctx = &context;
         let since = self.last_frame.elapsed();
         if since < FRAME_INTERVAL {
             std::thread::sleep(FRAME_INTERVAL - since);
@@ -1650,9 +1651,9 @@ impl eframe::App for App {
         }
         self.shortcuts(ctx);
         labb::tick(&mut self.lab, &self.config);
-        shell::top_bar(self, ctx);
-        shell::status_bar(self, ctx);
-        shell::nav(self, ctx);
+        shell::top_bar(self, ui);
+        shell::status_bar(self, ui);
+        shell::nav(self, ui);
         let p = self.config.theme.palette();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
@@ -1669,7 +1670,7 @@ impl eframe::App for App {
                 top: 0,
                 bottom: 0,
             }))
-            .show(ctx, |ui| {
+            .show_inside(ui, |ui| {
                 crate::widgets::backdrop(
                     ui.painter(),
                     ui.max_rect().expand2(egui::vec2(28.0, 0.0)),

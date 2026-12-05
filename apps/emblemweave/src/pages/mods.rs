@@ -2485,8 +2485,8 @@ mod tests {
         let mut ids = Vec::new();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
                 for text in ["Turn Control", "Another Mod"] {
                     ids.push(title_label(ui, RichText::new(text)).id);
                 }

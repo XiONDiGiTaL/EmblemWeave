@@ -104,8 +104,8 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
         .with_resizable(false)
         .with_always_on_top()
         .with_active(false);
-    ctx.show_viewport_immediate(vp, builder, |ctx, _class| {
-        if ctx.input(|i| i.viewport().close_requested()) {
+    ctx.show_viewport_immediate(vp, builder, |ui, _class| {
+        if ui.input(|i| i.viewport().close_requested()) {
             app.startup.open = false;
             return;
         }
@@ -115,7 +115,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             .stroke(egui::Stroke::new(1.0_f32, crate::theme::alpha(p.accent, 120)))
             .corner_radius(egui::CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(22, 18));
-        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.add_space(12.0);
