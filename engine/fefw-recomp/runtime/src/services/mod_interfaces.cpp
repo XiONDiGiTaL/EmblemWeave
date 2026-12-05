@@ -102,6 +102,10 @@ InterfaceRegistry& interfaces() {
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::input_table(); });
         r->add_resolver(::nxrt::nxmod::nxp::kCaptureName, ::nxrt::nxmod::nxp::kVersion,
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::capture_table(); });
+        // nxp.render is always present: it is host-owned parameters over the
+        // renderer's existing grade, with no device state to bind.
+        r->add_resolver(::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion,
+                        [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::render_table(); });
         return r;
     }();
     return *registry;

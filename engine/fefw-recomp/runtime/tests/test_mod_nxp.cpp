@@ -6,11 +6,13 @@
 // This is the host-side rule. The end-to-end path (a hold actually stopping input,
 // a capture producing a PNG of the presented frame) lives in the play layer and is
 // not exercised here.
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include "nxrt/extras.h"
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_nxp.h"
@@ -200,4 +202,69 @@ NXTEST(capture_unbind_fails_the_requests_that_are_only_waiting) {
     CHECK_EQ(t->request_png("shots/after.png"), 0u);      // nothing can serve it any more
 
     nxp::capture_reset_for_tests();
+}
+
+// nxp.render: the host owns the pass and the parameters reach the renderer's
+// existing grade. What it cannot serve it refuses, and a refusal changes nothing.
+NXTEST(render_grade_is_host_owned_and_rejects_what_it_cannot_serve) {
+    nxp::render_reset_for_tests();
+    nxp::render_clear_grade();
+    const nxp::RenderTable* t = nxp::render_table();
+    REQUIRE(t != nullptr);
+    CHECK_EQ(t->size, nxp::kRenderSize);
+    CHECK_EQ(t->version, 1u);
+
+    // Depth exists at frame end in this renderer (docs/RENDERING.md 4a), but no
+    // depth-aware pass is served, so the interface must not claim one.
+    CHECK((t->capabilities() & nxp::kRenderCapGrade) != 0);
+    CHECK((t->capabilities() & nxp::kRenderCapPicture) != 0);
+    CHECK((t->capabilities() & nxp::kRenderCapDepthOfField) == 0);
+    CHECK_EQ(t->frame_info(nullptr), 0);   // no renderer bound: no frame to describe
+
+    nxp::RenderGrade g{};
+    g.size = nxp::kRenderGradeSize;
+    g.version = 1;
+    g.contrast = 1.1f;
+    g.saturation = 1.2f;
+    g.shadows = 1.0f;
+    g.highlights = 1.0f;
+    g.gamma = 1.05f;
+    g.black = -0.02f;
+    g.enabled = 1;
+    CHECK_EQ(t->set_grade(&g), 1);
+    CHECK(std::fabs(nxrt::extras::settings().hdr.grade_contrast - 1.1) < 1e-6);
+    CHECK(std::fabs(nxrt::extras::settings().hdr.grade_saturation - 1.2) < 1e-6);
+
+    // One value out of range rejects the whole call; the applied grade stays.
+    g.contrast = 3.0f;
+    CHECK_EQ(t->set_grade(&g), 0);
+    CHECK(std::fabs(nxrt::extras::settings().hdr.grade_contrast - 1.1) < 1e-6);
+
+    // The original, shorter layout is still accepted (append-only rule).
+    nxp::RenderGrade older{};
+    older.size = nxp::kRenderGradeShortSize;
+    older.version = 1;
+    older.contrast = 1.0f;
+    older.saturation = 1.0f;
+    older.shadows = 1.0f;
+    older.highlights = 1.0f;
+    CHECK_EQ(t->set_grade(&older), 1);
+
+    // A null grade, a shorter-than-original struct and a future version are refused.
+    CHECK_EQ(t->set_grade(nullptr), 0);
+    older.size = nxp::kRenderGradeShortSize - 4;
+    CHECK_EQ(t->set_grade(&older), 0);
+    older.size = nxp::kRenderGradeShortSize;
+    older.version = 2;
+    CHECK_EQ(t->set_grade(&older), 0);
+
+    // enabled = 0 keeps the call valid but leaves the frame untouched.
+    older.version = 1;
+    older.enabled = 0;
+    CHECK_EQ(t->set_grade(&older), 1);
+    CHECK(std::fabs(nxrt::extras::settings().hdr.grade_saturation - 1.0) < 1e-6);
+
+    nxp::render_clear_grade();
+    CHECK(std::fabs(nxrt::extras::settings().hdr.grade_exposure) < 1e-9);
+    nxp::render_reset_for_tests();
 }

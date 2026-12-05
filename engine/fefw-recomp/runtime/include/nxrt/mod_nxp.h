@@ -25,6 +25,7 @@ namespace nxrt::nxmod::nxp {
 
 inline constexpr const char* kInputName = "nxp.input";
 inline constexpr const char* kCaptureName = "nxp.capture";
+inline constexpr const char* kRenderName = "nxp.render";
 inline constexpr uint32_t kVersion = 1;
 
 // ---- nxp.input, version 1 ---------------------------------------------------
@@ -56,6 +57,65 @@ struct CaptureTable {
 };
 static_assert(sizeof(CaptureTable) == 24, "nxp.capture v1 is 24 bytes");
 static_assert(offsetof(CaptureTable, request_png) == 8, "nxp.capture request follows size and version");
+
+// ---- nxp.render, version 1 --------------------------------------------------
+// Host-owned frame effects (Trinity issue #2, direction C). A plugin sets
+// parameters; this runtime owns the pass. The layout mirrors include/nxp/nxp.h
+// and the static asserts below pin the documented byte layout.
+
+struct RenderFrameInfo {
+    uint32_t size;
+    uint32_t version;
+    uint32_t width;
+    uint32_t height;
+    uint32_t color_format;
+    uint32_t depth_format;
+    uint32_t samples;
+};
+static_assert(sizeof(RenderFrameInfo) == 28, "the render frame info is 28 bytes");
+
+constexpr uint32_t kRenderColorBgra8Srgb = 1;
+constexpr uint32_t kRenderColorRgba16f = 2;
+constexpr uint32_t kRenderDepthNone = 0;
+constexpr uint32_t kRenderDepthD24s8 = 1;
+constexpr uint32_t kRenderDepthD32s8 = 2;
+
+struct RenderGrade {
+    uint32_t size;
+    uint32_t version;
+    float exposure;
+    float contrast;
+    float saturation;
+    float shadows;
+    float highlights;
+    // Appended without a version bump: only read them when size reaches the
+    // full size, and only write them when the caller set that size.
+    float gamma;
+    float black;
+    int enabled;
+};
+constexpr uint32_t kRenderGradeShortSize = 28;   // through highlights
+constexpr uint32_t kRenderGradeSize = 40;        // the appended controls too
+static_assert(sizeof(RenderGrade) == kRenderGradeSize, "nxp.render grade is 40 bytes");
+static_assert(offsetof(RenderGrade, gamma) == kRenderGradeShortSize, "the appended controls follow the original set");
+static_assert(offsetof(RenderGrade, exposure) == 8, "the grade parameters follow size and version");
+
+struct RenderTable {
+    uint32_t size;
+    uint32_t version;
+    uint32_t (*capabilities)();
+    int (*frame_info)(RenderFrameInfo* out);
+    int (*set_grade)(const RenderGrade* grade);
+    void (*clear_grade)();
+};
+constexpr uint32_t kRenderSize = 40;
+static_assert(sizeof(RenderTable) == kRenderSize, "nxp.render v1 is 40 bytes");
+static_assert(offsetof(RenderTable, set_grade) == 24, "set_grade follows capabilities and frame_info");
+
+constexpr uint32_t kRenderCapGrade = 1u << 0;
+constexpr uint32_t kRenderCapPicture = 1u << 1;
+constexpr uint32_t kRenderCapDepth = 1u << 2;
+constexpr uint32_t kRenderCapDepthOfField = 1u << 3;
 
 // Values of status(). Never change these: they are the public contract.
 constexpr int kCaptureUnknown = 0;
@@ -101,5 +161,25 @@ int capture_status(uint32_t id);
 std::string capture_error(uint32_t id);
 bool capture_valid_path(const char* utf8_path);
 void capture_reset_for_tests();
+
+// ---- render -----------------------------------------------------------------
+
+// The capabilities this host serves. Grade and picture are applied; depth and
+// depth of field are not, and are therefore not advertised: the frame-end probe
+// that shows depth exists is test-only, so a plugin cannot use it through NXP.
+uint32_t render_capabilities();
+
+// 0 while the host has no frame to describe; never fills a smaller struct
+// partially. EmblemWeave answers 0 until a renderer is bound.
+int render_frame_info(RenderFrameInfo* out);
+
+// Copies and applies the grade. 0 rejects the whole call (bad size, version,
+// range or unknown effect) and changes nothing. The parameters are applied to
+// the renderer's existing scene-grade and present-step picture controls.
+int render_set_grade(const RenderGrade* grade);
+void render_clear_grade();
+
+const RenderTable* render_table();
+void render_reset_for_tests();
 
 }  // namespace nxrt::nxmod::nxp
