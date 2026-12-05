@@ -50,7 +50,7 @@ SHA256SUMS               combined checksums for the zip, translator and manifest
             │       ├── LICENSE.Ryujinx.MIT.txt
             │       ├── DOTNET-LICENSE.txt
             │       └── DOTNET-THIRD-PARTY-NOTICES.txt
-            ├── textures/  the texture transcoders (astc-encoder and bc7enc_rdo are fetched, not shipped; ispc only for -Ispc)
+            ├── textures/  the texture transcoders (astc-encoder, bc7enc_rdo, ispc are fetched, not shipped)
             ├── tiling/    the tiling/layout tools
             └── nso/       the NSO/module helpers
 ```

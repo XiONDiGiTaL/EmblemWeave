@@ -292,8 +292,7 @@ try {
         'docs/screenshots/overview.png', 'docs/changelog/README.md',
         'tools/verify_archive.py', 'tools/release_manifest.py', 'tools/verify_install.py',
         'engine/fefw-recomp/runtime/CMakeLists.txt', 'engine/fefw-recomp/game-build/fefw/CMakeLists.txt',
-        'engine/fefw-recomp/recomp/requirements.txt', 'engine/fefw-recomp/recomp/requirements-player.txt',
-        'engine/fefw-recomp/tools/shaders/harness/Program.cs',
+        'engine/fefw-recomp/recomp/requirements.txt', 'engine/fefw-recomp/tools/shaders/harness/Program.cs',
         # The CMake configure reads this before it builds anything; a zip without it failed every build (issues #16, #17).
         'engine/fefw-recomp/runtime/third_party/dav1d/CMakeLists.txt',
         # The configure check below fetches the pinned decoder sources; the script has to be in the zip even though

@@ -296,15 +296,9 @@ outstanding owned resources by subsystem.
   submission completion; assert deferred destruction waits for the fence.
 - Audit NVN object destruction against replay pending submissions, descriptor sets and pipeline caches.
 - Add a bounded cache-growth report; do not change cache formats without a migration.
-- **A lost device stops the process.** `device_lost()` (`vk_renderer.cpp`) writes one report to the crash report
-  path and ends the process with exit code 5; there is no in-process recovery, device recreation or automatic
-  restart. Every detection site (fence wait, acquire, submit and present) takes that one path. The report carries
-  the GPU/driver/swapchain context, video-memory budget and use, the Vulkan/NVN gauges, the process and system
-  memory snapshot and the thread dump. See `engine/fefw-recomp/runtime/docs/ISSUE_37_DEVICE_LOST.md`.
-- The loss is forced in tests with `NXRT_GFX_FORCE_DEVICE_LOST=<presented frames>` through the real fence-wait
-  detection, and `gfx_present` checks that the process exits 5 and writes the report. A bounded 3 s soak
-  (`gfx_present.bounded_soak_records_memory_and_gpu_gauges`) records `ws`, `private`, `vk.memory_bytes` and
-  `vk.images` at 0.5 s intervals. Long-session recovery or restart, if ever wanted, remains a separate design.
+- Audit the existing device-loss detection and report (`vk_renderer.cpp`): it already stops submitting, writes a
+  dedicated report and exits. Extend it with the diagnostic session/events if any path lacks them, and define
+  recovery or restart as a separate design; do not pretend a lost device recovered.
 
 **Depends on:** NVN replay, object registry, crash/diagnostic path.
 

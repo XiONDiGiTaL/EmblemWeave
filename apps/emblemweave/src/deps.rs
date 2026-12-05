@@ -270,8 +270,8 @@ pub static DEPS: &[Dep] = &[
         detect: Detect::Python,
         install: Some(Install::Winget("winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements")),
         need: Need::Always,
-        stages: &[Stage::Decode, Stage::Build],
-        note: "Makes tools\\.venv and runs the ZBIC bridge and the lifter. The release carries a full Python 3.12 with venv, ensurepip and pip; the winget line is only a fallback if the carried copy is removed.",
+        stages: &[Stage::Decode],
+        note: "Runs the ZBIC bridge that decodes the game's compressed main module.",
     },
     Dep {
         key: "zbic",
@@ -279,14 +279,10 @@ pub static DEPS: &[Dep] = &[
         min: None,
         min_parts: &[],
         detect: Detect::Zbic,
-        // The build installs this into the venv from recomp\requirements-player.txt. A `py -m pip install zbic` line
-        // would install into a system Python the build does not use (or fail when there is no system Python at all).
-        install: Some(Install::Manual(
-            "Press Build the game: it installs zbic from recomp\\requirements-player.txt into tools\\.venv. To repair that environment, run tools\\.venv\\Scripts\\python.exe -m pip install -r recomp\\requirements-player.txt.",
-        )),
+        install: Some(Install::Command("py -m pip install zbic")),
         need: Need::Always,
-        stages: &[Stage::Decode, Stage::Build],
-        note: "Decompresses ZBIC segments in the interpreter the build uses: tools\\.venv\\Scripts\\python.exe when it exists, otherwise the Python that would create it.",
+        stages: &[Stage::Decode],
+        note: "Decompresses ZBIC segments. Installed into whichever Python the bridge uses.",
     },
     Dep {
         key: "cc",
@@ -294,12 +290,10 @@ pub static DEPS: &[Dep] = &[
         min: None,
         min_parts: &[],
         detect: Detect::CCompiler,
-        install: Some(Install::Manual(
-            "Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.",
-        )),
-        need: Need::Optional,
+        install: Some(Install::Command("py -m pip install ziglang")),
+        need: Need::Always,
         stages: &[Stage::Recompile],
-        note: "Compiles the C the launcher's experimental recompiler emits. Not used to build the game, so this is optional.",
+        note: "Compiles the C the launcher's own recompiler emits. zig through the ziglang wheel, zig on PATH, or LLVM's clang.",
     },
 ];
 
@@ -370,11 +364,11 @@ pub static LINUX_DEPS: &[Dep] = &[
         detect: Detect::PythonReqs,
         install: Some(Install::Manual(
             "From the engine folder: python3 -m venv tools/.venv && tools/.venv/bin/python -m pip install -r \
-             recomp/requirements-player.txt (install python3-venv first on Debian/Ubuntu). Then press Check again.",
+             recomp/requirements.txt (install python3-venv first on Debian/Ubuntu). Then press Check again.",
         )),
         need: Need::Always,
         stages: &[Stage::Build, Stage::Decode],
-        note: "capstone, lz4, zbic and zstandard are imported by the lifter and the dump preparation scripts. unicorn and pyelftools are test-only and stay in recomp/requirements.txt.",
+        note: "capstone, lz4, pyelftools, zbic, zstandard and unicorn are imported by the lifter and the dump preparation scripts. The build uses tools/.venv when it exists.",
     },
     Dep {
         key: "translator",
@@ -406,10 +400,6 @@ pub enum Status {
     /// Found, but older than the minimum: named with both numbers.
     TooOld { found: String, path: Option<PathBuf> },
     Missing,
-    /// Present at an acceptable version, but unable to do the job the build asks of it (a Python without `venv` or
-    /// `ensurepip`). Kept separate from `TooOld` because the version is fine and the fix is different: replace or
-    /// repair the install, not upgrade it.
-    Incomplete { found: String, path: Option<PathBuf>, why: String },
     /// Not needed in this configuration, with the reason (the bundled translator).
     NotNeeded { why: &'static str },
 }
@@ -417,85 +407,6 @@ pub enum Status {
 /// Whether a detected path is one of the release's own copies, in `engine/fefw-recomp/tools\bin`.
 fn carried(path: &Path) -> bool {
     crate::portable::bin_dir().is_some_and(|bin| path.starts_with(&bin))
-}
-
-/// The Python the build will use: the carried interpreter first, then a system one. The build's own venv is not a
-/// candidate for *making* the venv; it is the thing being made. Used by the Python row and by the build stage, so both
-/// name the same interpreter.
-pub fn build_python() -> Option<Py> {
-    pythons().into_iter().find(|p| !is_engine_venv(&p.program))
-}
-
-/// Whether a candidate is `tools/.venv/Scripts/python.exe`. A venv can run Python, but it must not stand in for the
-/// interpreter that creates or repairs itself, and it is not one of the PC's installs for the first-run fetch.
-fn is_engine_venv(program: &Path) -> bool {
-    crate::engine::root().is_some_and(|root| {
-        same_path(
-            program,
-            &root.join("tools").join(".venv").join("Scripts").join("python.exe"),
-        )
-    })
-}
-
-/// The probe the build needs before it can create `tools/.venv`: the venv module, ensurepip (which supplies the venv's
-/// pip) and ssl for pip's HTTPS. The embeddable 3.12 distribution fails this with `No module named venv`, while its
-/// `--version` looks perfect; that is why a version check is not enough.
-const PYTHON_BUILD_PROBE: &str = "import sys, venv, ensurepip, ssl; print('%d.%d.%d' % sys.version_info[:3])";
-
-/// Ask the interpreter the build would invoke whether it can do the build's Python work. Returns its version, or the
-/// interpreter's own error line (for example `No module named venv`) so the Requirements row can say what is wrong.
-pub fn python_capabilities_for(py: &Py) -> Result<String, String> {
-    python_probe(&py.program, &py.leading)
-}
-
-fn python_probe(program: &Path, leading: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(program);
-    cmd.args(leading)
-        .args(["-I", "-c", PYTHON_BUILD_PROBE])
-        .env("PATH", crate::toolchain::tool_path())
-        .env_remove("PYTHONHOME")
-        .env_remove("PYTHONPATH")
-        .env("PYTHONNOUSERSITE", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("could not start {}: {e}", program.display()))?;
-    if out.status.success() {
-        let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return Ok(if version.is_empty() { "unknown version".into() } else { version });
-    }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let detail = stderr
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("the interpreter printed no reason")
-        .trim()
-        .to_string();
-    Err(detail)
-}
-
-/// Whether a Python the PC owns (not the carried copy) can make the venv. The carried copy is downloaded by
-/// [`crate::portable`], so it must never excuse its own replacement: a stale carried interpreter with no `venv` would
-/// otherwise be kept for ever.
-pub fn system_python_ready() -> bool {
-    // A `tools/bin/python.exe` whose stamp does not match the current piece is an old carried interpreter. It shadows
-    // the PC's Python on PATH, so it must be replaced even when a system Python could do the job; otherwise the build
-    // would keep selecting the stale copy.
-    if crate::portable::bin_dir().is_some_and(|bin| bin.join("python.exe").is_file()) {
-        return false;
-    }
-    pythons()
-        .into_iter()
-        .filter(|p| !carried(&p.program) && !is_engine_venv(&p.program))
-        .any(|p| compare(&p.version, &[3, 9]) && python_capabilities_for(&p).is_ok())
 }
 
 impl Status {
@@ -510,7 +421,6 @@ impl Status {
             Status::Ready { .. } => "Installed",
             Status::TooOld { .. } => "Too old",
             Status::Missing => "Missing",
-            Status::Incomplete { .. } => "Incomplete",
             Status::NotNeeded { .. } => "Not needed",
         }
     }
@@ -527,10 +437,6 @@ impl Status {
                 None => found.clone(),
             },
             Status::Missing => "not found".into(),
-            Status::Incomplete { found, path, why } => match path {
-                Some(p) => format!("{found} at {} cannot build: {why}", p.display()),
-                None => format!("{found} cannot build: {why}"),
-            },
             Status::NotNeeded { why } => (*why).to_string(),
         }
     }
@@ -710,24 +616,12 @@ fn nasm_search() -> ProgramSearch {
     }
 }
 
-/// The NASM executable the build would run and the version it reports, or None when it does not answer.
-fn nasm_version() -> Option<(String, PathBuf)> {
-    let path = nasm_search().find()?;
-    let text = run(&path, &["-v"])?;
-    Some((first_version(&text)?, path))
-}
-
-/// Whether NASM is present at the version the engine needs. The build warning and the Requirements row use this same
-/// lookup, so an explicit `NXRT_NASM` cannot make one say installed while the other says missing. A NASM older than
-/// 2.14 is not usable: dav1d's assembly needs it.
+/// Whether NASM is present and answers its version probe. The build warning and
+/// the Requirements row use this same lookup, so an explicit `NXRT_NASM` cannot
+/// make one say installed while the other says missing.
 pub fn nasm_available() -> bool {
-    nasm_version().is_some_and(|(version, _)| compare(&version, &[2, 14]))
-}
-
-/// Whether a NASM the PC owns can be used, so the carried 1.5 MB copy is not downloaded over it. The carried copy must
-/// not count here: it is what this check decides whether to install.
-pub fn system_nasm_ready() -> bool {
-    nasm_version().is_some_and(|(version, path)| !carried(&path) && compare(&version, &[2, 14]))
+    let Some(path) = nasm_search().find() else { return false };
+    run(&path, &["-v"]).and_then(|text| first_version(&text)).is_some()
 }
 
 /// The full NASM diagnostic printed by `--check-toolchain`: every executable
@@ -821,10 +715,10 @@ pub fn parse_dotnet_runtimes(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Every Python the build could use, most preferred first: the carried interpreter, the
-/// engine's environment, then `python`, `py -3` and `python3`. `python` and `py` commonly
-/// resolve to different installs, so each is asked its version; the build and the Python
-/// row filter out the engine's own environment when choosing what creates it.
+/// A Python that can run the bridge: the engine's own environment first, then
+/// `python`, then `py -3`, then `python3`. `python` and `py` commonly resolve to
+/// different installs, and only one of them may have `zbic`, so every candidate
+/// is asked rather than the first name that answers.
 #[derive(Clone)]
 pub struct Py {
     pub program: PathBuf,
@@ -952,7 +846,12 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
         Detect::Cmake => status_for(versioned("cmake", &["--version"]), dep.min_parts),
         Detect::Ninja => status_for(versioned("ninja", &["--version"]), dep.min_parts),
         Detect::Nasm => {
-            let found = nasm_version().map(|(version, path)| (version, Some(path)));
+            let search = nasm_search();
+            let found = search.find().and_then(|path| {
+                let text = run(&path, &["-v"])?;
+                let version = first_version(&text)?;
+                Some((version, Some(path)))
+            });
             status_for(found, dep.min_parts)
         }
         Detect::Git => status_for(versioned("git", &["--version"]), dep.min_parts),
@@ -991,84 +890,36 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             },
         },
         Detect::Python => {
-            // The interpreter the release carries wins over a newer one installed on the PC: the build's packages were
-            // pinned against it. A carried interpreter that cannot make a venv is reported, not silently skipped: it
-            // shadows anything on PATH, so the build would use it and fail.
-            let all: Vec<Py> = pythons().into_iter().filter(|p| !is_engine_venv(&p.program)).collect();
-            let carried_py = all.iter().find(|p| carried(&p.program)).cloned();
-            if let Some(p) = carried_py {
-                let name = p.program.to_string_lossy().into_owned();
-                let path = which(&name).unwrap_or_else(|| p.program.clone());
-                if !compare(&p.version, dep.min_parts) {
-                    return Status::TooOld { found: p.version, path: Some(path) };
-                }
-                return match python_capabilities_for(&p) {
-                    Ok(version) => Status::Ready { version, path: Some(path) },
-                    Err(why) => Status::Incomplete {
-                        found: p.version,
-                        path: Some(path),
-                        why: format!(
-                            "{why}. Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to replace the carried Python, then press Check again"
-                        ),
-                    },
-                };
-            }
-            // Nothing carried: the newest system interpreter that can do the job wins. A version that is fine but
-            // incomplete is reported instead of `Missing`, so the row names the actual problem.
-            let mut candidates = all;
-            candidates.sort_by(|a, b| {
-                crate::toolchain::version_parts(&b.version).cmp(&crate::toolchain::version_parts(&a.version))
-            });
-            let mut problem: Option<Status> = None;
-            for p in candidates {
-                let name = p.program.to_string_lossy().into_owned();
-                let path = which(&name).unwrap_or_else(|| p.program.clone());
-                if !compare(&p.version, dep.min_parts) {
-                    problem.get_or_insert(Status::TooOld { found: p.version, path: Some(path) });
-                    continue;
-                }
-                match python_capabilities_for(&p) {
-                    Ok(version) => return Status::Ready { version, path: Some(path) },
-                    Err(why) => {
-                        problem.get_or_insert(Status::Incomplete {
-                            found: p.version,
-                            path: Some(path),
-                            why: format!(
-                                "{why}. Install Python 3.12 with the venv and pip options (`winget install Python.Python.3.12`), or run EmblemWeave.exe --fetch-tools to use the carried Python"
-                            ),
-                        });
-                    }
-                }
-            }
-            problem.unwrap_or(Status::Missing)
-        }
-        Detect::Zbic => {
-            // The build invokes `tools/.venv/Scripts/python.exe` whenever it exists, so that is the only interpreter
-            // whose zbic matters. Before the first build the venv is absent; then the interpreter the build would use
-            // to make it is checked, never an unrelated system Python that happens to have the package.
-            let zbic = "import zbic;print(getattr(zbic, '__version__', 'installed'))";
-            let venv = crate::engine::root()
-                .map(|r| r.join("tools").join(".venv").join("Scripts").join("python.exe"))
-                .filter(|p| p.is_file());
-            let result = if let Some(path) = venv {
-                run(&path, &["-c", zbic]).map(|text| (text, path))
-            } else {
-                build_python().and_then(|p| {
-                    let mut args = p.leading;
-                    args.extend(["-c", zbic]);
-                    run(&p.program, &args).map(|text| (text, p.program))
+            let all = pythons();
+            // The interpreter the release carries wins over a newer one installed on the PC: the translator's packages were
+            // pinned against it, and a 3.14 from the Store is not what the build was tested with.
+            let best = all.iter().find(|p| carried(&p.program)).cloned().or_else(|| {
+                all.into_iter().max_by(|a, b| {
+                    crate::toolchain::version_parts(&a.version).cmp(&crate::toolchain::version_parts(&b.version))
                 })
-            };
-            match result {
-                Some((text, path)) => {
-                    let version = text.trim().to_string();
-                    Status::Ready {
-                        version: if version.is_empty() { "installed".into() } else { version },
-                        path: Some(path),
-                    }
+            });
+            match best {
+                Some(p) => {
+                    let name = p.program.to_string_lossy().into_owned();
+                    let path = which(&name).unwrap_or(p.program);
+                    status_for(Some((p.version, Some(path))), dep.min_parts)
                 }
                 None => Status::Missing,
             }
+        }
+        Detect::Zbic => {
+            for py in pythons() {
+                let mut args = py.leading.clone();
+                args.extend(["-c", "import zbic;print(getattr(zbic, '__version__', 'installed'))"]);
+                if let Some(text) = run(&py.program, &args) {
+                    let version = text.trim().to_string();
+                    return Status::Ready {
+                        version: if version.is_empty() { "installed".into() } else { version },
+                        path: Some(py.program),
+                    };
+                }
+            }
+            Status::Missing
         }
         Detect::CCompiler => match crate::jobs::cc_command() {
             Some(cmd) => Status::Ready { version: cmd.join(" "), path: None },
@@ -1082,7 +933,7 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             let mut args = py.leading.clone();
             args.extend([
                 "-c",
-                "import capstone, lz4, zbic, zstandard; print('lifter packages import')",
+                "import capstone, lz4, elftools, zbic, zstandard, unicorn; print('lifter packages import')",
             ]);
             match run(&py.program, &args) {
                 Some(_) => Status::Ready { version: "lifter packages import".into(), path: Some(py.program) },
@@ -1438,15 +1289,6 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         assert_eq!(old.label(), "Too old");
         let missing = Status::Missing;
         assert_eq!(missing.detail(), "not found");
-        let incomplete = Status::Incomplete {
-            found: "3.12.8".into(),
-            path: Some(PathBuf::from("C:\\EmblemWeave\\tools\\bin\\python.exe")),
-            why: "No module named venv".into(),
-        };
-        assert!(!incomplete.ok(), "a version that cannot build must not count as ready");
-        assert_eq!(incomplete.label(), "Incomplete");
-        assert!(incomplete.detail().contains("No module named venv"), "{}", incomplete.detail());
-        assert!(incomplete.detail().contains("python.exe"), "the path is named: {}", incomplete.detail());
         let skipped = Status::NotNeeded { why: "the release carries the shader translator" };
         assert!(skipped.ok(), "not needed must not block anything");
         assert_eq!(skipped.label(), "Not needed");
@@ -1527,13 +1369,7 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         ];
         let lines = install_lines(&rows);
         assert!(lines.iter().any(|l| l.contains("LLVM.LLVM")), "{lines:?}");
-        // zbic is installed by the build into its own venv, never with a system `py` that the build does not use.
-        assert!(!lines.iter().any(|l| l.contains("pip install zbic")), "{lines:?}");
-        assert!(
-            manual_fixes(&rows).iter().any(|m| m.contains("requirements-player")),
-            "the zbic row names the build's own environment: {:?}",
-            manual_fixes(&rows)
-        );
+        assert!(lines.iter().any(|l| l == "py -m pip install zbic"), "a pip command is runnable too: {lines:?}");
         assert!(!lines.iter().any(|l| l.contains("DotNet.SDK")), "an unrequired row is not installed: {lines:?}");
         // The SDK is installed through the Visual Studio Installer, so its fix is
         // wording rather than a command.

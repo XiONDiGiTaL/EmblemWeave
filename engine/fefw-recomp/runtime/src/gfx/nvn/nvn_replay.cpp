@@ -35,7 +35,6 @@
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
 #include "nxrt/gfx_tuning.h"
-#include "nvn_depth_probe.h"
 #include "nxrt/log.h"
 #include "nxrt/movie_vdec.h"
 #include "nxrt/renderer_profiling.h"
@@ -6678,27 +6677,3 @@ void handle_word_probe_reset() {
 }
 
 }  // namespace nxrt::nvn::be::gpu
-
-namespace nxrt::gfx {
-using namespace nxrt::nvn::be::gpu;
-
-// Test-only frame-end depth snapshot (src/gfx/nvn/nvn_depth_probe.h). Reads the state the last NVN pass left behind,
-// so the answer is what this renderer actually holds at frame end rather than an assumption.
-DepthAtFrameEnd nvn_depth_at_frame_end() {
-    DepthAtFrameEnd d;
-    auto* t = S.depth_tex.get();
-    if (!t || !tex_gpu(t)) return d;
-    d.present = true;
-    d.format = static_cast<uint32_t>(tex_vk_format(t));
-    d.samples = t->b.samples > 0 ? static_cast<uint32_t>(t->b.samples) : 1u;
-    const VkExtent3D e = tex_image_extent(t, 0);
-    d.width = e.width;
-    d.height = e.height;
-    const VkImageLayout l = tex_layout(t);
-    d.layout = static_cast<uint32_t>(l);
-    d.attachment_layout = l == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-    d.bound = P.open && P.depth.tex == t;
-    return d;
-}
-
-}  // namespace nxrt::gfx

@@ -1359,20 +1359,15 @@ impl PythonEnv {
 }
 
 /// The probe prints one machine-readable line after checking the interpreter
-/// identity, its virtual-environment root, its version and every import the build needs.
+/// identity, its virtual-environment root, its version and every lifter import.
 /// Python computes `identity` itself so Windows path normalisation (case,
 /// short names, junctions) is the platform's own rather than a string compare
 /// here. `sys.prefix != sys.base_prefix` rejects a global interpreter that was
 /// copied into `tools/.venv`; `sys.executable` names what actually ran. `socket`
 /// is the extension that exposed a Python 3.11 `_socket.pyd` from PYTHONPATH
 /// only when the build ran (issue 43); importing it here checks the venv itself.
-/// `venv`, `ensurepip` and `ssl` are the capabilities the environment needs to install
-/// and run the player requirements; `unicorn` and `pyelftools` are test-only and
-/// deliberately absent (they live in recomp/requirements.txt, not the player list).
-/// `pip` is not probed here: a venv made by `uv venv` has no pip by design, and the
-/// installer provisions it with ensurepip only when it is actually needed.
 const PYTHON_PROBE: &str = r#"import json, os, sys
-modules = ("capstone", "lz4", "zstandard", "zbic", "venv", "ensurepip", "ssl", "socket")
+modules = ("capstone", "lz4", "zstandard", "zbic", "elftools", "unicorn", "socket")
 errors = []
 for name in modules:
     try:
@@ -3544,13 +3539,15 @@ fn run_translator(
 
 /// The texture build's sources, each checked by the file the build opens. A
 /// folder left behind by an interrupted fetch has some of them and not others.
-/// ISPC is not part of the player build: the default `A2B_BC7E=cpp` compiles bc7e's translated C++, and only the
-/// developer `-Ispc` build needs ispc.exe, so requiring it here made every player download 158 MB for nothing.
 fn textures_fetched(root: &Path) -> bool {
     let tp = root.join("tools").join("textures").join("third_party");
     [
         tp.join("astc-encoder").join("CMakeLists.txt"),
         tp.join("bc7enc_rdo").join("CMakeLists.txt"),
+        tp.join("ispc")
+            .join("ispc-v1.32.0-windows")
+            .join("bin")
+            .join("ispc.exe"),
     ]
     .iter()
     .all(|p| p.is_file())
@@ -4405,11 +4402,10 @@ fn build_steps(
     let python = venv.join("Scripts").join("python.exe");
     let py = python.display().to_string();
 
-    // 1. Python environment. The carried full Python makes tools\.venv with its own venv/ensurepip; uv, when installed,
-    // only installs the pinned player list faster, and pip does it otherwise. A system Python is a fallback only when the
-    // carried copy is absent, and either base must pass the venv/ensurepip/ssl capability probe. The existing environment
-    // is reused only after it proves it is the interpreter the launcher starts, is a venv, and imports every player
-    // package. Its own pip is used, never a global Python's.
+    // 1. Python environment. `uv` is quicker when it is installed, but it is one more thing to install for one virtualenv, so
+    // without it the interpreter the build already needs makes the environment and pip installs the same pinned list. The
+    // existing environment is reused only after it proves it is the interpreter the launcher starts, is a venv, and can
+    // import every lifter package. Its own pip is used, never a global Python's.
     event_emitter.stage_started("python_env", "Python environment", 1, 8).ok();
     ctx.start(0);
     match probe_python_env(&python) {
@@ -4441,43 +4437,16 @@ fn build_steps(
             }
             event_emitter.stage_progress("python_env", 0.1, "removing old environment").ok();
             remove_engine_venv(&root)?;
-            // The interpreter the build must use: the carried full Python (it ships venv and pip), never a 3.13 that
-            // uv would download. A carried copy that cannot make a venv is reported instead of falling through to a
-            // system Python, because tools\bin comes first on PATH and the build would pick the broken one anyway.
-            let Some(base) = crate::deps::build_python() else {
-                let why = "no Python is available to create tools\\.venv".to_string();
-                event_emitter.stage_failed("python_env", &why).ok();
-                ctx.end(0, StageStatus::Failed, why.clone());
-                return Err(format!(
-                    "{why}. Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to carry the release's Python, or install Python 3.12 with `winget install Python.Python.3.12`, then press Build the game again."
-                ));
-            };
-            let base_path = base.program.display().to_string();
-            match crate::deps::python_capabilities_for(&base) {
-                Ok(version) => ctx.log(format!(
-                    "Python environment: using {base_path} (Python {version}); it can create a venv and has ensurepip and ssl"
-                )),
-                Err(why) => {
-                    let detail = format!(
-                        "the Python at {base_path} cannot create tools\\.venv: {why}. Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to replace the carried Python, or install Python 3.12 with `winget install Python.Python.3.12`, then press Build the game again."
-                    );
-                    event_emitter.stage_failed("python_env", &detail).ok();
-                    ctx.end(0, StageStatus::Failed, detail.clone());
-                    return Err(detail);
-                }
-            }
-            event_emitter.stage_progress("python_env", 0.3, "creating venv").ok();
-            let mut venv_args = base.leading.clone();
-            venv_args.extend(["-m", "venv", "tools\\.venv"]);
-            run(ctx, &root, &base_path, &venv_args).map_err(|e| {
-                format!(
-                    "creating tools\\.venv with {base_path} failed: {e}. The interpreter must support venv and ensurepip; run EmblemWeave.exe --fetch-tools to replace the carried Python, then press Build the game again."
-                )
-            })?;
-            event_emitter.stage_progress("python_env", 0.6, "installing requirements").ok();
             let used_uv = which_tool("uv");
             if used_uv {
-                ctx.log("uv is available: it installs the player requirements into tools\\.venv, after the carried Python created the venv");
+                event_emitter.stage_progress("python_env", 0.3, "creating venv with uv").ok();
+                run(
+                    ctx,
+                    &root,
+                    "uv",
+                    &["venv", "tools\\.venv", "--python", "3.13"],
+                )?;
+                event_emitter.stage_progress("python_env", 0.6, "installing requirements with uv").ok();
                 run(
                     ctx,
                     &root,
@@ -4488,17 +4457,18 @@ fn build_steps(
                         "--python",
                         "tools\\.venv",
                         "-r",
-                        "recomp\\requirements-player.txt",
+                        "recomp\\requirements.txt",
                     ],
                 )?;
             } else {
-                // A venv made by an older `uv venv` has no pip. Provision it rather than deleting the environment and
-                // reinstalling every package; the base Python's ensurepip is already part of the capability probe.
-                if run(ctx, &root, &py, &["-m", "pip", "--version"]).is_err() {
-                    ctx.log("tools\\.venv has no pip: provisioning it with ensurepip");
-                    run(ctx, &root, &py, &["-m", "ensurepip", "--upgrade"])?;
+                ctx.log("uv is not installed: the Python environment is made with the interpreter on this PC and pip installs its packages");
+                event_emitter.stage_progress("python_env", 0.3, "creating venv with python").ok();
+                if run(ctx, &root, "py", &["-3", "-m", "venv", "tools\\.venv"]).is_err() {
+                    run(ctx, &root, "python", &["-m", "venv", "tools\\.venv"]).map_err(|e| {
+                        format!("creating tools\\.venv needs a Python 3.9 or newer: {e}. Install Python with `winget install Python.Python.3.12`, restart the launcher, then press Build the game again")
+                    })?;
                 }
-                ctx.log("pip installs the player requirements into tools\\.venv");
+                event_emitter.stage_progress("python_env", 0.6, "installing requirements with pip").ok();
                 run(
                     ctx,
                     &root,
@@ -4510,7 +4480,7 @@ fn build_steps(
                         "--disable-pip-version-check",
                         "--no-input",
                         "-r",
-                        "recomp\\requirements-player.txt",
+                        "recomp\\requirements.txt",
                     ],
                 )?;
             }
@@ -4520,7 +4490,7 @@ fn build_steps(
                     version,
                     executable,
                 } => {
-                    ctx.log(format!("Python environment verified: {executable} (Python {version}) imports every player package"));
+                    ctx.log(format!("Python environment verified: {executable} (Python {version}) imports every lifter package"));
                     let detail = if used_uv {
                         "tools\\.venv ready"
                     } else {
@@ -4877,8 +4847,9 @@ fn build_steps(
     // running, which is what issue 2's second report shows.
     event_emitter.stage_started("textures", "Texture transcoders", 4, 8).ok();
     ctx.start(3);
-    // Not "the folder has something in it": each pinned source is checked by name, because a fetch that stopped
-    // halfway leaves a folder that exists and cannot be built. ISPC is only for the developer `-Ispc` build.
+    // Not "the folder has something in it": each pinned source and the ispc
+    // binary are checked by name, because a fetch that stopped halfway leaves a
+    // folder that exists and cannot be built.
     if textures_fetched(&root) {
         event_emitter.stage_progress("textures", 1.0, "already fetched").ok();
         event_emitter.stage_completed("textures", true, Some("already fetched".to_string())).ok();
@@ -4901,9 +4872,9 @@ fn build_steps(
         event_emitter.stage_progress("textures", 0.8, "verifying fetched sources").ok();
         if !textures_fetched(&root) {
             event_emitter.stage_failed("textures", "fetched sources incomplete").ok();
-            return Err("the texture sources were fetched but are still incomplete. tools\\textures\\third_party needs astc-encoder and bc7enc_rdo; delete that folder and press Build the game again".into());
+            return Err("the texture sources were fetched but are still incomplete. tools\\textures\\third_party needs astc-encoder, bc7enc_rdo and ispc; delete that folder and press Build the game again".into());
         }
-        let detail = "astc-encoder and bc7enc_rdo fetched and checked";
+        let detail = "astc-encoder, bc7enc_rdo and ispc fetched and checked";
         event_emitter.stage_progress("textures", 1.0, detail).ok();
         event_emitter.stage_completed("textures", true, Some(detail.to_string())).ok();
         ctx.end(
@@ -4916,16 +4887,6 @@ fn build_steps(
     // 5. fefw.exe.
     event_emitter.stage_started("fefw_exe", "Build fefw.exe", 5, 8).ok();
     ctx.start(4);
-    // 4b. Pinned CMake sources. The runtime configure fetches six archives into NXRT_DEPS_DIR; carry them first, so a
-    // build after this one needs no network and a failed download fails here with the URL instead of inside CMake's
-    // output. `build_fefw.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
-    event_emitter.stage_progress("fefw_exe", 0.02, "checking pinned CMake sources").ok();
-    ctx.log("checking the six pinned CMake sources (SDL3, zstd, ImGui, Vulkan-Headers, volk, VMA)");
-    let fetch_deps = crate::portable::ensure_fetchcontent_archives(&|frac, line| {
-        event_emitter.stage_progress("fefw_exe", 0.02 + frac * 0.03, &line).ok();
-        ctx.log(line);
-    })?;
-    ctx.log(format!("pinned CMake sources: {}", fetch_deps.display()));
     // The build folder the launcher's post-build steps and `game_exe()` use. A
     // recovery may compile through a short spelling of the checkout, but the
     // files are the same ones below this real path. Under RecompLauncher this is
@@ -9649,6 +9610,7 @@ add_dependencies(lift probe)
             "LLVM (clang-cl and lld-link)",
             "CMake",
             "PowerShell 7",
+            "zbic (Python package)",
         ]);
         let s = install_script_lines(&lines);
         // A plain cmd script, or the console closes before anything is read.
@@ -9667,9 +9629,11 @@ add_dependencies(lift probe)
         assert!(s.contains("--id LLVM.LLVM"), "{s}");
         assert!(s.contains("--id Kitware.CMake"), "{s}");
         assert!(s.contains("--id Microsoft.PowerShell"), "{s}");
-        // zbic is not a winget line: the build installs it into its own venv from requirements-player.txt, and a system
-        // `py -m pip install zbic` would target an interpreter the build does not use.
-        assert!(!lines.iter().any(|l| l.contains("zbic")), "{lines:?}");
+        // A dependency installed by a command rather than winget runs too.
+        assert!(
+            lines.iter().any(|l| l == "py -m pip install zbic"),
+            "{lines:?}"
+        );
         assert!(s.trim_end().ends_with("pause"));
     }
 
@@ -11668,16 +11632,13 @@ exit /b 0
         std::fs::create_dir_all(tp.join("bc7enc_rdo")).unwrap();
         std::fs::write(tp.join("bc7enc_rdo").join("CMakeLists.txt"), "").unwrap();
         assert!(
-            textures_fetched(&root),
-            "astc-encoder and bc7enc_rdo are the player build's sources"
+            !textures_fetched(&root),
+            "one missing piece is still missing"
         );
         let ispc = tp.join("ispc").join("ispc-v1.32.0-windows").join("bin");
         std::fs::create_dir_all(&ispc).unwrap();
         std::fs::write(ispc.join("ispc.exe"), "").unwrap();
-        assert!(
-            textures_fetched(&root),
-            "ISPC is for the developer -Ispc build and must not be required"
-        );
+        assert!(textures_fetched(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
 

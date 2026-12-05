@@ -33,8 +33,7 @@ background re-encode; `runtime/docs/CONFIG.md`).
 ## Build and use
 
 ```powershell
-powershell -File tools\textures\scripts\fetch_third_party.ps1     # astc-encoder 5.7.1 and bc7enc_rdo into third_party\
-powershell -File tools\textures\scripts\fetch_third_party.ps1 -Ispc # also ISPC 1.32.0, only for the -Ispc build below
+powershell -File tools\textures\scripts\fetch_third_party.ps1     # astc-encoder 5.7.1, bc7enc_rdo, ISPC 1.32.0 into third_party\
 pwsh -File tools\textures\scripts\build.ps1                       # C++ build: CMake + Ninja + clang-cl (runtime\scripts\env.cmd) -> build\release\astc2bc7.exe
 pwsh -File tools\textures\scripts\build.ps1 -Ispc                 # ISPC build -> build\release\astc2bc7.exe + 3 DLLs (+ bc7e_ispc.lib)
 build\release\astc2bc7.exe in.astc out.dds --srgb [--quality 5] [--threads N] [--dump-rgba f.rgba] [--bench N]

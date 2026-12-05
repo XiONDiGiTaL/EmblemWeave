@@ -14,7 +14,6 @@ fn tone(status: &Status) -> Tone {
         Status::Ready { .. } => Tone::Ok,
         Status::NotNeeded { .. } => Tone::Neutral,
         Status::TooOld { .. } => Tone::Warn,
-        Status::Incomplete { .. } => Tone::Bad,
         Status::Missing => Tone::Bad,
     }
 }

@@ -284,14 +284,6 @@ bool present_guard_applies(PresentGuard guard, uint32_t vendor_id, int device_ty
 PresentMode choose_present_mode(PresentMode want, bool from_ini, bool guard,
                                 const std::vector<VkPresentModeKHR>& supported);
 
-// ---- device loss (issue #37) -------------------------------------------------------------------------------------------
-// The engine does not recover from a lost Vulkan device: every wait, submit and present on it fails or hangs, so the process
-// writes one report and ends with exit code 5 instead of showing a frozen window. `device_lost_report` is the report text alone
-// (no termination), for tests; `device_lost_stop` runs the whole path and is how the forced-loss child test checks the stop.
-// A scene run can force the real detection path with NXRT_GFX_FORCE_DEVICE_LOST=<presented frames>.
-std::string device_lost_report(const char* where, int result, uint64_t frames);
-[[noreturn]] void device_lost_stop(const char* where, int result, uint64_t frames);
-
 struct RendererDesc {
     PresentMode present_mode = PresentMode::Fifo;   // [gfx] present_mode overrides
     uint32_t frames_in_flight = 3;                  // 1..3, [gfx] frames_in_flight overrides (3: the CPU can record two frames while the GPU draws one)
@@ -309,22 +301,6 @@ struct FrameInfo {
     uint32_t image_index = 0;
     uint64_t frame_number = 0;            // counts successful begin_frame calls from 0
     bool hdr_output = false;              // the target is an HDR swapchain image (HDR10 / scRGB): colours are encoded, not sRGB
-};
-
-// What a frame-end callback can see in this renderer. Colour is the presented image; depth is the last NVN depth
-// target of the frame, which the renderer itself never attaches to its present pass.
-struct FrameEndProbe {
-    uint64_t frame_number = 0;
-    uint32_t width = 0, height = 0;
-    uint32_t color_format = 0;              // VkFormat of the presented image
-    bool hdr_output = false;
-    bool depth_present = false;             // the frame had a depth target
-    uint32_t depth_format = 0;              // VkFormat, 0 when absent
-    uint32_t depth_samples = 0;
-    uint32_t depth_width = 0, depth_height = 0;
-    uint32_t depth_layout = 0;              // VkImageLayout at frame end
-    bool depth_attachment_layout = false;   // still in an attachment layout at frame end
-    bool depth_bound = false;               // a pass with that depth target is still open at frame end
 };
 
 struct RendererStats {
@@ -400,11 +376,6 @@ public:
     // Called once, on the PNG writer thread, after a request_screenshot() write finished (ok) or failed. The PNG
     // exists on disk when this runs, which is the completion signal nxp.capture needs.
     void set_capture_done_hook(std::function<void(bool ok, const std::string& path)> hook);
-
-    // Test-only frame-end probe (Trinity issue #2 rendering research, docs/RENDERING.md). Not an NXP interface:
-    // NXRT_FRAME_END_PROBE=1 turns it on and a harness registers a callback, so a frame-end hook is designed from
-    // what this renderer really holds at frame end. Never called unless that switch is set.
-    void set_frame_end_probe(std::function<void(const FrameEndProbe&)> probe);
 
     RendererStats stats() const;
     void wait_idle();
