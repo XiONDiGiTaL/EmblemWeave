@@ -5,6 +5,12 @@
     Builds the C++ runtime using clang-cl, CMake, and Ninja.
     Emits JSON Lines structured build events for monitoring and CI integration.
     Uses adaptive memory-aware concurrency calculation.
+
+    The MSVC + LLVM + CMake + Ninja environment from scripts\env.cmd is imported into this
+    PowerShell process, and cmake, ninja and ctest are then started directly. The earlier version
+    ran everything through `cmd /c "call env.cmd && cmake ..."`, where the nested quotes made cmd
+    fail before cmake ever started; the captured output was thrown away and the script exited with
+    that raw code, so a broken configure looked like an empty run with no build directory.
 .OUTPUTS
     <checkout>\build\<config>
     JSON Lines events on stdout when -StructuredEvents is specified.
@@ -96,10 +102,87 @@ function Get-ToolchainFingerprint {
     return "$vsPath|$msvcVer|$clangVer|$lldPresent|$cmakeVer|$ninjaVer"
 }
 
+<#
+    Runs env.cmd once and copies every variable it sets into this process, so the compiler,
+    linker, CMake and Ninja it prepares are the ones the tools below actually use. cmake and
+    ninja are then started without a cmd wrapper: a command line is not re-quoted, nothing
+    between here and the tool can silently eat an argument, and a failure is a failure of the
+    tool rather than of the shell that was supposed to launch it.
+#>
+function Import-BuildEnvironment {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "Build environment script not found: $Path"
+    }
+
+    $lines = & cmd /c "call `"$Path`" >nul 2>&1 && set"
+    if ($LASTEXITCODE -ne 0) {
+        throw "env.cmd failed with exit code $LASTEXITCODE ($Path), so the compiler environment is not set up"
+    }
+
+    foreach ($line in $lines) {
+        $split = $line.IndexOf('=')
+        if ($split -le 0) { continue }
+        $name = $line.Substring(0, $split)
+        $value = $line.Substring($split + 1)
+        Set-Item -Path "Env:$name" -Value $value -ErrorAction SilentlyContinue
+    }
+
+    foreach ($tool in @('cmake', 'ninja')) {
+        $found = Get-Command $tool -ErrorAction SilentlyContinue
+        if (-not $found) { throw "$tool is still not on PATH after $Path" }
+    }
+    $clang = Get-Command clang-cl -ErrorAction SilentlyContinue
+    if (-not $clang) { throw "clang-cl is not on PATH after $Path (set NX_TOOLCHAIN or NX_LLVM_BIN)" }
+    Write-Verbose "cmake $((Get-Command cmake).Source); ninja $((Get-Command ninja).Source); clang-cl $($clang.Source)"
+}
+
+<#
+    Runs a native tool, streams its output, and returns its exit code. On failure the captured
+    output is printed, because the reason a configure or a link stopped is in there.
+#>
+function Invoke-Tool {
+    param(
+        [string]$Name,
+        [scriptblock]$Invoke
+    )
+
+    # A native tool writes warnings to stderr, and with ErrorActionPreference Stop that would end the
+    # script as if the command had failed. The exit code decides, not the stream.
+    $previousPreference = $ErrorActionPreference
+    $previousNativePreference = $null
+    if (Test-Path Variable:\PSNativeCommandUseErrorActionPreference) {
+        $previousNativePreference = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Invoke 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+        if ($null -ne $previousNativePreference) {
+            $PSNativeCommandUseErrorActionPreference = $previousNativePreference
+        }
+    }
+    if ($code -ne 0) {
+        Write-Host "--- $Name output (exit $code) ---" -ForegroundColor Red
+        $output | ForEach-Object { Write-Host $_ }
+        Write-Host "--- end $Name output ---" -ForegroundColor Red
+    }
+    return [pscustomobject]@{ ExitCode = $code; Output = $output }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $bd = Join-Path $root ("build\" + $Config.ToLower())
 
-# Emit build started event
+# Emit build started event. The fingerprint is taken after the environment is imported, so the
+# versions it records are the ones the build uses.
+$env_cmd = Join-Path $PSScriptRoot "env.cmd"
+Import-BuildEnvironment -Path $env_cmd
+
 if ($StructuredEvents) {
     $fingerprint = Get-ToolchainFingerprint
     $buildConfig = @{
@@ -127,15 +210,17 @@ if ($StructuredEvents) {
     $cores = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
     $memGB = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
     Write-Host "Build concurrency: $Jobs jobs (mode: $ConcurrencyMode, cores: $cores, RAM: $memGB GB)" -ForegroundColor Cyan
-}
-
-# Update build config with actual jobs
-if ($StructuredEvents) {
     $buildConfig.jobs = $Jobs
 }
 
-$env_cmd = Join-Path $PSScriptRoot "env.cmd"
-$cfg = "cmake -S `"$root`" -B `"$bd`" -G Ninja -DCMAKE_BUILD_TYPE=$Config -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"
+$configureArgs = @(
+    '-S', $root,
+    '-B', $bd,
+    '-G', 'Ninja',
+    "-DCMAKE_BUILD_TYPE=$Config",
+    '-DCMAKE_C_COMPILER=clang-cl',
+    '-DCMAKE_CXX_COMPILER=clang-cl'
+)
 
 # Configure sccache
 $sccache = (Get-Command sccache -ErrorAction SilentlyContinue).Source
@@ -148,64 +233,54 @@ if ($sccache) {
     if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = Join-Path $root "..\work\build\sccache" }
     if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '4G' }
     $sccache = $sccache.Replace('\', '/')
-    $cfg += " -DCMAKE_C_COMPILER_LAUNCHER=`"$sccache`" -DCMAKE_CXX_COMPILER_LAUNCHER=`"$sccache`""
+    $configureArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$sccache"
+    $configureArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=$sccache"
 }
-if ($CMakeArgs) { $cfg += " $CMakeArgs" }
-$bld = "cmake --build `"$bd`" -j $Jobs"
-if ($Verbose) { $bld += " --verbose" }
-$cmd = "call `"$env_cmd`" && $cfg && $bld"
-if ($Test) { $cmd += " && ctest --test-dir `"$bd`" --output-on-failure"; if ($Filter) { $cmd += " -R $Filter" } }
+if ($CMakeArgs) { $configureArgs += ($CMakeArgs -split '\s+' | Where-Object { $_ }) }
+
+$buildArgs = @('--build', $bd, '-j', "$Jobs")
+if ($Verbose) { $buildArgs += '--verbose' }
 
 # Stage 1: Configure
 if ($StructuredEvents) {
     Start-StageEvent -StageId "configure" -StageName "Configure (CMake)" -StageIndex 1 -TotalStages 3
+    Progress-StageEvent -StageId "configure" -Progress 0.1 -Message "Running CMake configure"
 }
 
-try {
-    if ($StructuredEvents) { Progress-StageEvent -StageId "configure" -Progress 0.1 -Message "Running CMake configure" }
-    $result = cmd /c "call `"$env_cmd`" && $cfg" 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        if ($StructuredEvents) { Fail-StageEvent -StageId "configure" -Error $result }
-        throw "CMake configure failed with exit code $LASTEXITCODE"
-    }
+$stage = Invoke-Tool -Name 'cmake configure' -Invoke { & cmake @configureArgs }
+if ($stage.ExitCode -ne 0) {
     if ($StructuredEvents) {
-        Progress-StageEvent -StageId "configure" -Progress 1.0 -Message "CMake configure completed"
-        Complete-StageEvent -StageId "configure" -Success $true -Output "CMake configure successful"
-    }
-}
-catch {
-    if ($StructuredEvents) {
-        Fail-StageEvent -StageId "configure" -Error $_.ToString()
+        Fail-StageEvent -StageId "configure" -Error ($stage.Output -join "`n")
         Complete-BuildEvent -Success $false -Summary @{ stages_completed = 0; stages_failed = 1; total_warnings = 0; total_errors = 1; cache_hits = 0; cache_misses = 0; peak_memory_mb = 0 }
         Close-EventWriter
     }
-    exit $LASTEXITCODE
+    Write-Host "CMake configure failed with exit code $($stage.ExitCode). Build directory: $bd" -ForegroundColor Red
+    exit 1
+}
+if ($StructuredEvents) {
+    Progress-StageEvent -StageId "configure" -Progress 1.0 -Message "CMake configure completed"
+    Complete-StageEvent -StageId "configure" -Success $true -Output "CMake configure successful"
 }
 
 # Stage 2: Build
 if ($StructuredEvents) {
     Start-StageEvent -StageId "build" -StageName "Build (Ninja)" -StageIndex 2 -TotalStages 3
+    Progress-StageEvent -StageId "build" -Progress 0.1 -Message "Starting Ninja build with $Jobs jobs"
 }
 
-try {
-    if ($StructuredEvents) { Progress-StageEvent -StageId "build" -Progress 0.1 -Message "Starting Ninja build with $Jobs jobs" }
-    $result = cmd /c $bld 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        if ($StructuredEvents) { Fail-StageEvent -StageId "build" -Error $result }
-        throw "Ninja build failed with exit code $LASTEXITCODE"
-    }
+$stage = Invoke-Tool -Name 'cmake build' -Invoke { & cmake @buildArgs }
+if ($stage.ExitCode -ne 0) {
     if ($StructuredEvents) {
-        Progress-StageEvent -StageId "build" -Progress 1.0 -Message "Ninja build completed"
-        Complete-StageEvent -StageId "build" -Success $true -Output "Build successful"
-    }
-}
-catch {
-    if ($StructuredEvents) {
-        Fail-StageEvent -StageId "build" -Error $_.ToString()
+        Fail-StageEvent -StageId "build" -Error ($stage.Output -join "`n")
         Complete-BuildEvent -Success $false -Summary @{ stages_completed = 1; stages_failed = 1; total_warnings = 0; total_errors = 1; cache_hits = 0; cache_misses = 0; peak_memory_mb = 0 }
         Close-EventWriter
     }
-    exit $LASTEXITCODE
+    Write-Host "Ninja build failed with exit code $($stage.ExitCode). Build directory: $bd" -ForegroundColor Red
+    exit 1
+}
+if ($StructuredEvents) {
+    Progress-StageEvent -StageId "build" -Progress 1.0 -Message "Ninja build completed"
+    Complete-StageEvent -StageId "build" -Success $true -Output "Build successful"
 }
 
 # Stage 3: Test (if requested)
@@ -216,26 +291,19 @@ if ($Test) {
         Start-StageEvent -StageId "test" -StageName "Test (CTest)" -StageIndex 3 -TotalStages 3
         Progress-StageEvent -StageId "test" -Progress 0.1 -Message "Running CTest"
     }
-    try {
-        $testCmd = "call `"$env_cmd`" && ctest --test-dir `"$bd`" --output-on-failure"
-        if ($Filter) { $testCmd += " -R $Filter" }
-        $testResult = cmd /c $testCmd 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            $testSuccess = $false
-            $testOutput = $testResult
-            if ($StructuredEvents) { Fail-StageEvent -StageId "test" -Error $testResult }
-        } else {
-            $testOutput = $testResult
-            if ($StructuredEvents) {
-                Progress-StageEvent -StageId "test" -Progress 1.0 -Message "Tests completed"
-                Complete-StageEvent -StageId "test" -Success $true -Output "Tests passed"
-            }
-        }
-    }
-    catch {
+    $ctestArgs = @('--test-dir', $bd, '--output-on-failure')
+    if ($Filter) { $ctestArgs += @('-R', $Filter) }
+    $stage = Invoke-Tool -Name 'ctest' -Invoke { & ctest @ctestArgs }
+    $testOutput = $stage.Output -join "`n"
+    # A passing run is the result somebody asked for, so it is printed as well: the per-test lines
+    # and the summary are the only record of what ran.
+    $stage.Output | ForEach-Object { Write-Host $_ }
+    if ($stage.ExitCode -ne 0) {
         $testSuccess = $false
-        $testOutput = $_.ToString()
-        if ($StructuredEvents) { Fail-StageEvent -StageId "test" -Error $_.ToString() }
+        if ($StructuredEvents) { Fail-StageEvent -StageId "test" -Error $testOutput }
+    } elseif ($StructuredEvents) {
+        Progress-StageEvent -StageId "test" -Progress 1.0 -Message "Tests completed"
+        Complete-StageEvent -StageId "test" -Success $true -Output "Tests passed"
     }
 }
 
@@ -252,8 +320,13 @@ if ($StructuredEvents) {
         cache_misses = 0
         peak_memory_mb = 0
     }
-    Complete-BuildEvent -Success ($testSuccess -and $LASTEXITCODE -eq 0) -Summary $summary
+    Complete-BuildEvent -Success $testSuccess -Summary $summary
     Close-EventWriter
 }
 
-exit $LASTEXITCODE
+if (-not $testSuccess) {
+    Write-Host "Tests failed (filter: '$Filter'). Build directory: $bd" -ForegroundColor Red
+    exit 1
+}
+
+exit 0
