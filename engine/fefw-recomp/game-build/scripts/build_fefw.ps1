@@ -101,8 +101,10 @@ if (Test-Path $runtimeLinkGuard) {
 cmd /c "call `"$env_cmd`" && $cfg && cmake --build `"$bd`" --target $tgt -j $Jobs"
 $buildExit = $LASTEXITCODE
 if (Test-Path $runtimeLinkGuard) {
-    $guardArgs = @('-Mode', 'Ensure')
-    if ($runtimeLinkTarget) { $guardArgs += @('-Target', $runtimeLinkTarget) }
+    # A hashtable, not an array: splatting an array passes its values positionally and
+    # the guard would read '-Mode' as the mode itself.
+    $guardArgs = @{ Mode = 'Ensure' }
+    if ($runtimeLinkTarget) { $guardArgs['Target'] = $runtimeLinkTarget }
     & $runtimeLinkGuard @guardArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Warning 'runtime\build is not the junction to the runtime test build; the line above says what it is'
