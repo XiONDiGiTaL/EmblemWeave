@@ -310,6 +310,10 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
+/// The brand mark at the top of the compact rail, in pixels. The rail's inner width is
+/// `NAV_RAIL_WIDTH` minus its 6 + 3 px margins, and the mark must stay inside it.
+const RAIL_MARK: f32 = 30.0;
+
 /// The grouped navigation rail. Groups are persistent drawers; the whole rail
 /// can fold to an icon strip, with every label still available as a tooltip.
 pub fn nav(app: &mut App, ui: &mut egui::Ui) {
@@ -331,10 +335,16 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
             let full = ui.available_rect_before_wrap();
             widgets::glass_panel(ui, full, &p, CornerRadius::same(12));
             if compact {
-                ui.add_space(5.0);
+                ui.add_space(6.0);
                 ui.vertical_centered(|ui| {
-                    logo::show_lockup(ui, &p, 34.0);
-                    ui.add_space(1.0);
+                    // The wordmark is 922x439 artwork: at the 58 px rail it only ever
+                    // fitted as a 34 px thumbnail that read as a squashed smudge against
+                    // the panel's rounded corner. The compact rail carries the square
+                    // mark instead, at the same artwork the header uses, so the brand
+                    // stays legible and the lockup keeps its aspect where it has room.
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(RAIL_MARK), Sense::hover());
+                    logo::icon(ui.painter(), rect, Color32::WHITE);
+                    ui.add_space(4.0);
                     if rail_toggle(ui, &p, true).clicked() {
                         app.config.nav.rail = false;
                     }
@@ -711,5 +721,16 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
     if close {
         app.show_activity = false;
         app.activity_hover_until = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_compact_rail_mark_fits_the_rail() {
+        // exit frame margins: 6 px left + 3 px right (see nav()).
+        let inner = crate::theme::NAV_RAIL_WIDTH - 9.0;
+        assert!(super::RAIL_MARK <= inner, "the rail mark {} does not fit {inner} px", super::RAIL_MARK);
+        assert!(super::RAIL_MARK >= 24.0, "the rail mark {} is too small to read", super::RAIL_MARK);
     }
 }
