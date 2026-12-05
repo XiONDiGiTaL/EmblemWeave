@@ -290,7 +290,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             return;
         }
         let p = app.config.theme.palette();
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show_inside(ui, |ui| view(app, ui, true));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ui, |ui| view(app, ui, true));
     });
 }
 

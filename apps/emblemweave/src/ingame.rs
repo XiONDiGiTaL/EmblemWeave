@@ -212,7 +212,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
         }
         let ctx = ui.ctx().clone();
         let p = app.config.theme.palette();
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (t, label) in [(Tab::Quick, "Quick cheats"), (Tab::Codes, "Codes & tables"), (Tab::Display, "Display"), (Tab::Controls, "Controls"), (Tab::States, "Save states")] {
                     if ui.selectable_label(app.ingame.tab == t, crate::i18n::text(label).font(theme::semibold(13.5))).clicked() {

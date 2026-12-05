@@ -3442,7 +3442,7 @@ fn editor(
 /// classes, usable weapons and class skills are not recalculated.
 fn class_picker(
     ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + Copy,
+    salt: impl std::hash::Hash + Copy + std::fmt::Debug,
     id: &mut u32,
     names: &std::collections::HashMap<u32, String>,
 ) {
@@ -3513,7 +3513,7 @@ mod layout_tests {
 /// A searchable choice of item, by the id names in the player's game data.
 fn item_picker(
     ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + Copy,
+    salt: impl std::hash::Hash + Copy + std::fmt::Debug,
     id: &mut u32,
     names: &std::collections::HashMap<u32, String>,
 ) {

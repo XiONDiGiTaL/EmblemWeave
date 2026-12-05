@@ -119,7 +119,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
     egui::Panel::top("topbar")
         .exact_size(theme::TOPBAR_HEIGHT)
         .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 8, right: 6, top: 4, bottom: 3 }))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             let strip = ui.available_rect_before_wrap();
             if ui.is_rect_visible(strip) {
                 ui.painter().hline(strip.x_range(), strip.bottom(), Stroke::new(1.0_f32, p.line));
@@ -327,7 +327,7 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
         .exact_size(width)
         .resizable(false)
         .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 6, right: 3, top: 4, bottom: 4 }))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             widgets::glass_panel(ui, full, &p, CornerRadius::same(12));
             if compact {
@@ -433,7 +433,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     egui::Panel::bottom("status")
         .exact_size(theme::STATUSBAR_HEIGHT)
         .frame(egui::Frame::new().fill(p.bg_deep).inner_margin(egui::Margin { left: 12, right: 10, top: 2, bottom: 2 }))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 9.0;
                 let active = app.jobs.iter().find(|j| !j.finished() && j.kind != crate::jobs::JobKind::Detect);

@@ -696,7 +696,7 @@ fn attachments(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
 
     let dropped: Vec<PathBuf> = ui
         .ctx()
-        .input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        .input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
     add_paths.extend(dropped);
     for path in add_paths {
         match issue_report::add_attachment(&mut state.draft, &path) {
@@ -1225,8 +1225,8 @@ fn selection(ui: &egui::Ui, id: egui::Id, text: &str) -> (usize, usize) {
     let Some(range) = state.cursor.char_range() else {
         return (text.len(), text.len());
     };
-    let a = char_to_byte(text, range.primary.index.min(range.secondary.index));
-    let b = char_to_byte(text, range.primary.index.max(range.secondary.index));
+    let a = char_to_byte(text, range.primary.index.0.min(range.secondary.index.0));
+    let b = char_to_byte(text, range.primary.index.0.max(range.secondary.index.0));
     (a, b)
 }
 

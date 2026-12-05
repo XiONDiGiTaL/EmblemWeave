@@ -115,7 +115,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             .stroke(egui::Stroke::new(1.0_f32, crate::theme::alpha(p.accent, 120)))
             .corner_radius(egui::CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(22, 18));
-        egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.add_space(12.0);

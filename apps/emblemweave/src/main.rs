@@ -1670,7 +1670,7 @@ impl eframe::App for App {
                 top: 0,
                 bottom: 0,
             }))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 crate::widgets::backdrop(
                     ui.painter(),
                     ui.max_rect().expand2(egui::vec2(28.0, 0.0)),

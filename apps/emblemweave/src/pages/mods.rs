@@ -2029,7 +2029,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let dropped: Vec<PathBuf> = ui
             .ctx()
-            .input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+            .input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         let mut browse = false;
         let target = egui::Frame::new()
             .fill(if hovering { theme::alpha(p.accent, 20) } else { p.panel_hi })
@@ -2488,13 +2488,16 @@ mod tests {
         let mut ids = Vec::new();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 for text in ["Turn Control", "Another Mod"] {
                     ids.push(title_label(ui, RichText::new(text)).id);
                 }
             });
         });
+        // egui 0.36 panics on a dropped TexturesDelta that still holds deltas: a
+        // real backend uploads them, a headless test has nothing to upload to.
+        output.textures_delta.clear();
         let (first, second) = (ids[0], ids[1]);
         let now = std::time::Instant::now();
         let card = HoverCard {
