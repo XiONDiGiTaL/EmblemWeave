@@ -3,6 +3,15 @@
 // Reference image: tests/data/gfx/test_scene_640x360_f60.png, made by the screenshot test with NXRT_GFX_UPDATE_REF=1 on the RTX 3080.
 #include <SDL3/SDL.h>
 
+#include <chrono>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+
+#include "nxrt/config.h"
+#include "nxrt/diag.h"
+#include "nxrt/gauge.h"
 #include "gfx_test_util.h"
 NXTEST_GROUP(gfx_present)
 
@@ -173,5 +182,132 @@ NXTEST(fullscreen_toggle_recreates_the_swapchain) {
     }
     CHECK(full_w != windowed_w);
     CHECK(r.renderer.swapchain_creates >= 3);
+}
+
+namespace {
+
+std::string read_text(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+// Starts this exe as `--child <mode> "<report>"` and waits up to 60 s.
+bool run_child(const char* mode, const std::string& report, DWORD* exit_code) {
+    char exe[MAX_PATH * 4] = {};
+    GetModuleFileNameA(nullptr, exe, sizeof exe);
+    const std::string cmd = std::string("\"") + exe + "\" --child " + mode + " \"" + report + "\"";
+    std::vector<char> cmdline(cmd.begin(), cmd.end());
+    cmdline.push_back('\0');
+    STARTUPINFOA si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(exe, cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    const bool finished = WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0;
+    if (!finished) TerminateProcess(pi.hProcess, 1);
+    else GetExitCodeProcess(pi.hProcess, exit_code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return finished;
+}
+
+}  // namespace
+
+// The report alone, without a GPU: it must name the reason, the call site, the presented frame count and the memory evidence.
+NXTEST(device_lost_report_names_the_loss_and_the_memory_evidence) {
+    const std::string text = device_lost_report("vkWaitForFences (frame slot)", VK_ERROR_DEVICE_LOST, 410785);
+    CHECK_MSG(text.find("GPU DEVICE LOST (reason: VK_ERROR_DEVICE_LOST)") != std::string::npos, "the report does not name the loss");
+    CHECK_MSG(text.find("vkWaitForFences (frame slot) returned -4 after 410785 presented frames") != std::string::npos,
+              "the call site or the presented frame count is missing");
+    CHECK_MSG(text.find("Video memory:") != std::string::npos, "the video-memory line is missing");
+    CHECK_MSG(text.find("--- Gauges ---") != std::string::npos, "the gauge section is missing");
+    CHECK_MSG(text.find("--- Vulkan Video Memory (VMA) ---") != std::string::npos, "the VMA section is missing");
+    CHECK_MSG(text.find("--- Thread Registry ---") != std::string::npos, "the thread registry is missing");
+}
+
+// Forced loss through the real detection path: the frame-slot fence wait reports VK_ERROR_DEVICE_LOST after 20 submitted frames.
+// A lost device stops this process (exit code 5); the parent checks that it did and reads the report.
+NXTEST_CHILD(gfx_forced_device_lost) {
+    if (argc < 1) return 90;
+    nxrt::CrashOptions o;
+    o.report_path = argv[0];
+    o.terminate = false;
+    nxrt::crash_install(o);
+    _putenv_s("NXRT_GFX_FORCE_DEVICE_LOST", "20");
+    SceneRunDesc d;
+    d.headless = true;
+    d.frames = 200;
+    d.width = 320;
+    d.height = 180;
+    const SceneRunResult r = run_scene(d);
+    std::fprintf(stderr, "scene finished without the forced loss: ok=%d error=%s\n", r.ok ? 1 : 0, r.error.c_str());
+    return r.ok ? 92 : 91;   // 91: no device on this host; 92: the forced loss did not fire
+}
+
+NXTEST(a_forced_device_lost_stops_the_process_and_reports_the_gauges) {
+    char dir[MAX_PATH] = {};
+    GetTempPathA(sizeof dir, dir);
+    const std::string report = std::string(dir) + "nxrt_gfx_lost_" + std::to_string(GetCurrentProcessId()) + ".txt";
+    DeleteFileA(report.c_str());
+    DWORD code = 0;
+    REQUIRE(run_child("gfx_forced_device_lost", report, &code));
+    const std::string text = read_text(report);
+    DeleteFileA(report.c_str());
+    if (code == 91) {
+        nxtest::skip("no Vulkan device for the forced-loss scene");
+        return;
+    }
+    CHECK_EQ(code, 5u);   // device_lost() is [[noreturn]]: anything else means the process did not take that path
+    CHECK_MSG(text.find("GPU DEVICE LOST") != std::string::npos, "the child did not write the device-lost report");
+    CHECK_MSG(text.find("presented frames") != std::string::npos, "the report does not say how many frames were presented");
+    CHECK_MSG(text.find("vk.memory_bytes:") != std::string::npos, "the Vulkan memory gauge is missing");
+    CHECK_MSG(text.find("vk.images:") != std::string::npos, "the Vulkan image gauge is missing");
+    CHECK_MSG(text.find("--- Vulkan Video Memory (VMA) ---") != std::string::npos, "the VMA section is missing");
+}
+
+// Bounded soak: at 60 fps for 180 frames with a 0.5 s sample period, the sampler writes a handful of lines, and every line carries
+// the process memory fields plus the live GPU gauges. The bounds keep it a test, not an open-ended soak.
+NXTEST(bounded_soak_records_memory_and_gpu_gauges) {
+    char dir[MAX_PATH] = {};
+    GetTempPathA(sizeof dir, dir);
+    const std::string path = std::string(dir) + "nxrt_gfx_soak_" + std::to_string(GetCurrentProcessId()) + ".jsonl";
+    std::remove(path.c_str());
+    nxrt::config_set("diag", "soak_csv", path.c_str());
+    nxrt::config_set("diag", "soak_interval_s", "0.5");
+    nxrt::soak_start();
+    SceneRunDesc d = base_desc();
+    d.headless = true;
+    d.width = 320;
+    d.height = 180;
+    d.frames = 180;
+    d.target_fps = 60;
+    const SceneRunResult r = run_scene(d);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    nxrt::soak_stop();
+    nxrt::config_set("diag", "soak_csv", "");
+    std::ifstream f(path);
+    std::string line;
+    std::vector<std::string> lines;
+    while (std::getline(f, line))
+        if (!line.empty()) lines.push_back(line);
+    f.close();
+    std::remove(path.c_str());
+    if (!r.ok) {
+        nxtest::skip(r.error.c_str());
+        return;
+    }
+    CHECK_EQ(r.frames, 180ull);
+    CHECK_MSG(lines.size() >= 3, "the sampler wrote too few lines for a 3 s run");
+    CHECK_MSG(lines.size() <= 20, "the sampler wrote more lines than the bounded run allows");
+    const std::string& last = lines.back();
+    CHECK_MSG(last.find("\"ws\":") != std::string::npos, "working set missing");
+    CHECK_MSG(last.find("\"private\":") != std::string::npos, "private bytes missing");
+    CHECK_MSG(last.find("\"vk.memory_bytes\":") != std::string::npos, "the Vulkan memory gauge is missing");
+    CHECK_MSG(last.find("\"vk.images\":") != std::string::npos, "the Vulkan image gauge is missing");
+    bool live_gpu = false;
+    for (const auto& l : lines)
+        if (l.find("\"vk.images\":0") == std::string::npos && l.find("\"vk.images\":") != std::string::npos) live_gpu = true;
+    CHECK_MSG(live_gpu, "no sample saw a live Vulkan image count");
 }
 
