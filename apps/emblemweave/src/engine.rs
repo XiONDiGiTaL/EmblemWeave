@@ -7244,6 +7244,13 @@ fn alert(text: String, good: bool) {
         .push((text, good));
 }
 
+/// Post the alert the launch watcher would, so the test that runs the
+/// non-drawing pass without a window can see it drained.
+#[cfg(test)]
+pub(crate) fn queue_play_alert_for_test(text: impl Into<String>, good: bool) {
+    alert(text.into(), good);
+}
+
 static WATCHING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Whether a launch is still being watched, so the window keeps repainting

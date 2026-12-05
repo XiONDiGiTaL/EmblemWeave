@@ -1403,7 +1403,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{audio_boost_master, game_arg, parse_capture_devices};
+    use super::{audio_boost_master, game_arg, parse_capture_devices, App};
 
     #[test]
     fn game_takes_the_path_after_it_and_nothing_else() {
@@ -1435,6 +1435,45 @@ mod tests {
         assert!(devices[0].av1_decode);
         assert!(!devices[1].av1_decode);
         assert!(parse_capture_devices("GPU|Discrete|4096|maybe").is_err());
+    }
+
+    /// eframe 0.36 paints no `ui` for a minimized or occluded window, so the
+    /// signals the watcher threads post have to be drained by the non-drawing
+    /// pass `logic` runs. This calls that pass with no window at all: a queued
+    /// play alert has to become a toast, a queued crash notice has to reach the
+    /// app, and autosave has to run its timer.
+    #[test]
+    fn the_non_drawing_pass_drains_alerts_notices_and_autosaves() {
+        let mut app = App::minimal();
+        // Nothing to write: the saved copy matches the config, so autosave runs
+        // its timer without touching the data folder.
+        app.saved = serde_json::to_string(&app.config).unwrap();
+        app.last_save_check = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let before = app.last_save_check;
+
+        crate::engine::queue_play_alert_for_test("the game drew nothing", false);
+        crate::crash_report::push_notice(crate::crash_report::Notice {
+            id: 1,
+            crashed: false,
+            summary: "a test notice".into(),
+            report: None,
+            error: None,
+            fallback: String::new(),
+            phase: crate::crash_report::Phase::Startup,
+        });
+
+        app.poll_background(&eframe::egui::Context::default());
+
+        assert!(
+            app.toasts.iter().any(|t| t.text == "the game drew nothing"),
+            "the play alert reached the app with no UI pass: {:?}",
+            app.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        assert!(
+            app.crash_notices.iter().any(|n| n.summary == "a test notice"),
+            "the crash notice reached the app with no UI pass"
+        );
+        assert!(app.last_save_check > before, "autosave ran with no UI pass");
     }
 }
 
@@ -1540,6 +1579,75 @@ impl App {
             self.stale_build_cached_at = Some(now);
         }
     }
+
+    /// A minimal app for tests: nothing is read from disk, no network, no game
+    /// data. Its defaults are chosen so the background pass is harmless: `saved`
+    /// matches the config, so a poll never writes it.
+    #[cfg(test)]
+    pub(crate) fn minimal() -> App {
+        let config = Config::default();
+        let applied = config.theme;
+        App {
+            stale_build_cache: None,
+            stale_build_cached_at: None,
+            applied,
+            config,
+            saved: String::new(),
+            last_save_check: Instant::now(),
+            page: Page::Overview,
+            page_epoch: 0,
+            page_seen: None,
+            game: GameData::default(),
+            jobs: Vec::new(),
+            last_boot: None,
+            last_pipeline: None,
+            last_job_log: Vec::new(),
+            last_job_log_path: None,
+            activity: Vec::new(),
+            toasts: Vec::new(),
+            crash_notices: Vec::new(),
+            confirm: None,
+            capture: None,
+            diag_tab: pages::diagnostics::Tab::Runtime,
+            diag_filter: String::new(),
+            lift_limit: 4000,
+            lab: Default::default(),
+            boot_on_start: false,
+            build_on_start: false,
+            play_after_repair: false,
+            allow_empty_play: false,
+            screenshot: None,
+            capture_scroll: 0.0,
+            capture_hover: None,
+            capture_enter: false,
+            capture_pointer: None,
+            capture_entered: false,
+            saves_ui: Default::default(),
+            trouble_ui: Default::default(),
+            mods_ui: Default::default(),
+            trinity_ui: Default::default(),
+            reweaver_ui: Default::default(),
+            cheats_ui: Default::default(),
+            tuning: None,
+            frames: Default::default(),
+            update: Default::default(),
+            discord: Default::default(),
+            ingame: Default::default(),
+            log_ui: Default::default(),
+            reuse: None,
+            reuse_arc: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            tour: None,
+            tour_step: 0,
+            show_activity: false,
+            overview_popup: None,
+            overview_popup_fresh: false,
+            activity_hover_until: None,
+            nav_last: None,
+            minimize_after_play: false,
+            startup: Default::default(),
+            last_frame: Instant::now(),
+        }
+    }
 }
 
 /// The launcher's redraw ceiling. egui asks for the next frame the moment a
@@ -1551,38 +1659,17 @@ impl App {
 /// is never delayed further.
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // The window's panels are shown inside this root Ui, so keep the context
-        // by value: the pages and overlays below still draw against it.
-        let context = ui.ctx().clone();
-        let ctx = &context;
-        let since = self.last_frame.elapsed();
-        if since < FRAME_INTERVAL {
-            std::thread::sleep(FRAME_INTERVAL - since);
-        }
-        self.last_frame = Instant::now();
-        // The native caption is installed by title rather than by a viewport
-        // command: a command runs after egui's frame, which is the one-frame
-        // catch-up slide the title bar used to have.
-        platform::install_native_drag();
-        if self.config.theme != self.applied {
-            self.applied = self.config.theme;
-            theme::apply(ctx, self.config.theme);
-        }
+impl App {
+    /// Everything that runs every frame without drawing: background caches and
+    /// jobs, the signals the watcher threads post (play alerts, crash notices,
+    /// settings changed in the game's F1 menu), update checks and autosave.
+    /// `logic` calls this, which is what keeps it running while eframe 0.36
+    /// paints no `ui` for a minimized or occluded window (#8387).
+    fn poll_background(&mut self, ctx: &egui::Context) {
         // Poll background-loaded caches.
         self.poll_reuse();
         self.poll_stale_build();
         self.poll_jobs();
-        // The dependency report is warmed off the render thread. Keep the
-        // status chips and setup guide live until its result arrives.
-        if crate::deps::cached().is_none() {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
-        // The first-run fetch reports progress from its own thread; keep the guide and Overview live while it runs.
-        if crate::portable::fetch_in_progress() {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
         // A launch that drew nothing says so here, while the window is still
         // on screen and the player can act on it.
         while let Some((said, good)) = crate::engine::take_play_alert() {
@@ -1643,12 +1730,57 @@ impl eframe::App for App {
         if self.running(JobKind::Engine).is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        self.frames.tick();
         self.poll_updates(ctx);
         if self.update.restart {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
         }
+        self.autosave();
+        // A running job is discovered by polling its slot, so the passes have to
+        // keep coming: while the window is hidden this is the only thing that
+        // asks eframe for the next `logic` call.
+        if !self.jobs.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+    }
+
+}
+
+impl eframe::App for App {
+    /// Non-painting per-frame work. 0.36 paints no `ui` for a minimized or
+    /// occluded window (#8387), but it still calls `logic` on every requested
+    /// repaint, so the polls, alerts, notices and autosave keep running.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The window's panels are shown inside this root Ui, so keep the context
+        // by value: the pages and overlays below still draw against it.
+        let context = ui.ctx().clone();
+        let ctx = &context;
+        let since = self.last_frame.elapsed();
+        if since < FRAME_INTERVAL {
+            std::thread::sleep(FRAME_INTERVAL - since);
+        }
+        self.last_frame = Instant::now();
+        // The native caption is installed by title rather than by a viewport
+        // command: a command runs after egui's frame, which is the one-frame
+        // catch-up slide the title bar used to have.
+        platform::install_native_drag();
+        if self.config.theme != self.applied {
+            self.applied = self.config.theme;
+            theme::apply(ctx, self.config.theme);
+        }
+        // The dependency report is warmed off the render thread. Keep the
+        // status chips and setup guide live until its result arrives.
+        if crate::deps::cached().is_none() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        // The first-run fetch reports progress from its own thread; keep the guide and Overview live while it runs.
+        if crate::portable::fetch_in_progress() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        self.frames.tick();
         self.shortcuts(ctx);
         labb::tick(&mut self.lab, &self.config);
         shell::top_bar(self, ui);
@@ -1714,10 +1846,6 @@ impl eframe::App for App {
         self.take_screenshot(ctx);
         if std::mem::take(&mut self.minimize_after_play) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-        }
-        self.autosave();
-        if !self.jobs.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(150));
         }
     }
 
