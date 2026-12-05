@@ -147,6 +147,14 @@ in `runtime/cmake/`.
 `Unlicense OR MIT` and `r-efi` expressions have permissive options; keep using those options. Re-run the inventory when
 `Cargo.lock` changes.
 
+**G7: Closed by the `eframe 0.34` upgrade.** `cargo audit` used to report RUSTSEC-2026-0194 and RUSTSEC-2026-0195
+against `quick-xml 0.30.0`, reachable only through the Linux accessibility chain `egui-winit → accesskit_winit →
+accesskit_unix → atspi → atspi-common → zbus-lockstep → zbus_xml 4.0.0` (a compile-time macro parsing atspi's bundled
+interface files, not runtime D-Bus XML). `eframe 0.34`, pinned to `glow` and `accesskit`, resolves `accesskit_unix
+0.21.1`, `atspi-common 0.13.0`, `zbus-lockstep 0.5.2` and `zbus_xml 5.2.1`, whose macro parses with `winnow 1.0.5`
+instead. The only `quick-xml` left in `Cargo.lock` is `0.41.0` (via `wayland-scanner`, already patched), so neither
+advisory has a path into the build and `cargo audit` reports no vulnerabilities.
+
 ## Reproduction
 
 ```sh

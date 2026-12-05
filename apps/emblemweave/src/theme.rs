@@ -371,7 +371,7 @@ pub fn headline(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32) -> eg
         },
     );
     job.wrap.max_width = ui.available_width().max(1.0);
-    ui.add(egui::Label::new(ui.fonts(|f| f.layout_job(job))))
+    ui.add(egui::Label::new(ui.fonts_mut(|f| f.layout_job(job))))
 }
 
 // ---- the launcher's own typefaces ------------------------------------------

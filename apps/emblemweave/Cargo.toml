@@ -25,7 +25,15 @@ ew-format.workspace = true
 ew-lift.workspace = true
 ew-runtime.workspace = true
 ew-boot.workspace = true
-eframe = "0.31"
+# 0.34 makes wgpu the default renderer; this launcher draws with glow and keeps
+# accesskit so the Linux accessibility stack (and its atspi tree) stays linked.
+eframe = { version = "0.34", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ruzstd.workspace = true

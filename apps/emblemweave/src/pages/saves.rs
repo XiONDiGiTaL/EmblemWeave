@@ -1349,7 +1349,7 @@ fn carousel(
         carousel_hovered = row.response.hovered();
     }
     if action.is_none() && carousel_hovered && n > 1 {
-        let wheel = ui.input(|i| i.raw_scroll_delta.y);
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
         if wheel.abs() > 4.0 {
             action = Some(Action::Move(if wheel > 0.0 { -1 } else { 1 }));
         }

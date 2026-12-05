@@ -26,7 +26,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let by_font = egui::FontId::proportional(15.0);
         let name_font = theme::semibold(15.0);
         let gap = 4.0;
-        let row_width = ui.fonts(|f| {
+        let row_width = ui.fonts_mut(|f| {
             let by = f.layout_no_wrap(by_text.clone(), by_font.clone(), p.muted);
             let name = f.layout_no_wrap(name_text.clone(), name_font.clone(), p.accent_hi);
             by.size().x + gap + name.size().x
@@ -311,7 +311,7 @@ fn credits(ui: &mut egui::Ui, p: &theme::Palette) {
                 },
             );
         }
-        let galley = ui.fonts(|f| f.layout_job(job));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
         let span = galley.size().x.max(1.0) + 48.0;
         let width = ui.available_width().max(240.0);
         let (rect, response) =

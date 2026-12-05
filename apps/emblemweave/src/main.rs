@@ -1552,7 +1552,10 @@ impl App {
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 0.34 hands the app a root Ui instead of a Context. The shell still
+        // draws its own panels against the context, so take it from the Ui.
+        let ctx = ui.ctx();
         let since = self.last_frame.elapsed();
         if since < FRAME_INTERVAL {
             std::thread::sleep(FRAME_INTERVAL - since);
