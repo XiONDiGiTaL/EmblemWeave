@@ -620,9 +620,18 @@ fn hidden(cmd: &mut Command) -> &mut Command {
 }
 
 fn system_tool(name: &str) -> PathBuf {
-    let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let p = sys.join("System32").join(name);
-    if p.is_file() { p } else { PathBuf::from(name) }
+    #[cfg(not(windows))]
+    {
+        // A Unix launcher must use its own tar/curl: under WSL `tar.exe` resolves
+        // to the Windows binary, which cannot write a `/tmp` path.
+        return PathBuf::from(name.trim_end_matches(".exe"));
+    }
+    #[cfg(windows)]
+    {
+        let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let p = sys.join("System32").join(name);
+        if p.is_file() { p } else { PathBuf::from(name) }
+    }
 }
 
 fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
@@ -4341,21 +4350,30 @@ mod tests {
         std::fs::create_dir_all(pack.join("romfs").join("Character")).unwrap();
         std::fs::write(pack.join("romfs").join("Character").join("CD_962d.bin"), b"portrait").unwrap();
         std::fs::write(pack.join("emblemweave.json"), br#"{"title":"Portraits","version":"1.0"}"#).unwrap();
-        let zip = root.join("portraits-v1.zip");
-        let made = std::process::Command::new(system_tool("tar.exe"))
-            .arg("-a")
+        // Windows' bsdtar writes a zip from the suffix with `-a`; GNU tar on Linux
+        // only writes the compressions it knows, so the fixture is a .tar.gz there.
+        #[cfg(windows)]
+        let archive = root.join("portraits-v1.zip");
+        #[cfg(not(windows))]
+        let archive = root.join("portraits-v1.tar.gz");
+        let mut tar = std::process::Command::new(system_tool("tar.exe"));
+        #[cfg(windows)]
+        tar.arg("-a");
+        #[cfg(not(windows))]
+        tar.arg("-z");
+        let made = tar
             .arg("-cf")
-            .arg(&zip)
+            .arg(&archive)
             .arg("-C")
             .arg(&root)
             .arg("Portraits")
             .output()
             .unwrap();
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        assert_eq!(check_archive(&zip), Ok(()), "a plain archive passes the listing checks");
+        assert_eq!(check_archive(&archive), Ok(()), "a plain archive passes the listing checks");
 
         let mods = root.join("mods");
-        let p = prepare(&zip, Info::default()).unwrap();
+        let p = prepare(&archive, Info::default()).unwrap();
         let picks: Vec<usize> = (0..p.choices.len()).collect();
         finish(&p, &picks, &mods).unwrap();
         p.discard();
