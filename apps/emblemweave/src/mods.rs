@@ -4342,7 +4342,17 @@ mod tests {
         assert!(check_listing(&many, "").unwrap_err().contains("more than"));
     }
 
-    /// A real zip takes the same path a dropped file does: read, listed, unpacked into staging, looked at, installed.
+    /// The platform's tar: Windows ships bsdtar as `tar.exe`, which writes a zip
+    /// from the suffix; Unix has plain `tar` (GNU tar), which writes a .tar.gz.
+    fn tar_tool() -> PathBuf {
+        if cfg!(windows) {
+            system_tool("tar.exe")
+        } else {
+            PathBuf::from("tar")
+        }
+    }
+
+    /// A real archive takes the same path a dropped file does: read, listed, unpacked into staging, looked at, installed.
     #[test]
     fn an_archive_on_disk_installs() {
         let root = temp("archive-install");
@@ -4356,7 +4366,7 @@ mod tests {
         let archive = root.join("portraits-v1.zip");
         #[cfg(not(windows))]
         let archive = root.join("portraits-v1.tar.gz");
-        let mut tar = std::process::Command::new(system_tool("tar.exe"));
+        let mut tar = std::process::Command::new(tar_tool());
         #[cfg(windows)]
         tar.arg("-a");
         #[cfg(not(windows))]
