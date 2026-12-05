@@ -183,6 +183,17 @@ $bd = Join-Path $root ("build\" + $Config.ToLower())
 $env_cmd = Join-Path $PSScriptRoot "env.cmd"
 Import-BuildEnvironment -Path $env_cmd
 
+# runtime\build is usually the junction to a build folder on another drive, and that folder holds the test artifacts.
+# When the junction is gone, this build would make its own folder inside the checkout and the artifacts would quietly
+# stop being the ones a test run uses, so say which folder this run writes to before it starts.
+$linkGuard = Join-Path $PSScriptRoot 'runtime_build_link.ps1'
+if (Test-Path $linkGuard) {
+    & $linkGuard -Mode Ensure -Target $env:NXRUNTIME_BUILD_DIR
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "this run builds into $bd, not the shared runtime test build (see the line above)"
+    }
+}
+
 if ($StructuredEvents) {
     $fingerprint = Get-ToolchainFingerprint
     $buildConfig = @{

@@ -88,5 +88,24 @@ if ($Target -ne "fefw_obj") {
         }
     }
 }
+# runtime\build is a junction to the runtime test build on another drive, which holds nxrt_tests.exe (see
+# runtime\scripts\runtime_build_link.ps1). Record it now and check it after the build: a copy that followed the
+# junction, or a build that left its own folder there, makes the runtime tests write somewhere nobody reads, and
+# that has already happened once without a word.
+$runtimeLinkGuard = Join-Path $root '..\runtime\scripts\runtime_build_link.ps1'
+$runtimeLinkTarget = $null
+if (Test-Path $runtimeLinkGuard) {
+    $runtimeLinkItem = Get-Item -LiteralPath (Join-Path $root '..\runtime\build') -Force -ErrorAction SilentlyContinue
+    if ($runtimeLinkItem -and $runtimeLinkItem.LinkType) { $runtimeLinkTarget = @($runtimeLinkItem.Target)[0] }
+}
 cmd /c "call `"$env_cmd`" && $cfg && cmake --build `"$bd`" --target $tgt -j $Jobs"
-exit $LASTEXITCODE
+$buildExit = $LASTEXITCODE
+if (Test-Path $runtimeLinkGuard) {
+    $guardArgs = @('-Mode', 'Ensure')
+    if ($runtimeLinkTarget) { $guardArgs += @('-Target', $runtimeLinkTarget) }
+    & $runtimeLinkGuard @guardArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'runtime\build is not the junction to the runtime test build; the line above says what it is'
+    }
+}
+exit $buildExit
