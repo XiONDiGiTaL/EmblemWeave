@@ -1,4 +1,6 @@
 .venv/
 __pycache__/
 *.pyc
+# Archives the launcher carries for CMake's FetchContent (tools/cache/deps). Rebuilt by --fetch-tools.
+cache/
 

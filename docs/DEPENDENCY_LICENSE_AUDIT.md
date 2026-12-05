@@ -95,7 +95,7 @@ shipped because the engine source tree is in the zip.
 | Pillow | HPND | icon/asset helpers | no |
 | zstandard (Python) | BSD-3-Clause | asset checks | no |
 | Ryujinx `Ryujinx.Common`, `Spv.Generator`, `Ryujinx.Graphics.Shader` | MIT | staged translator sources | only as compiled translator |
-| `astc-encoder`, `bc7enc_rdo`, `ispc` (fetched by texture tools) | Apache-2.0 / MIT / BSD-3-Clause | texture transcoders | source fetched at build; not in the player zip |
+| `astc-encoder`, `bc7enc_rdo` (fetched by texture tools) | Apache-2.0 / MIT | texture transcoders | source fetched at build; not in the player zip. `ispc` is fetched only by the developer `-Ispc` build |
 
 `Unicorn` and `zbic` are GPL-2.0 but are invoked as separate processes for development; they are not linked into a
 shipped binary. Do not copy their code into a shipped component without a licensing decision. The `tools/oracle_lockstep.py`
@@ -147,13 +147,9 @@ in `runtime/cmake/`.
 `Unlicense OR MIT` and `r-efi` expressions have permissive options; keep using those options. Re-run the inventory when
 `Cargo.lock` changes.
 
-**G7: Closed by the `eframe 0.34` upgrade.** `cargo audit` used to report RUSTSEC-2026-0194 and RUSTSEC-2026-0195
-against `quick-xml 0.30.0`, reachable only through the Linux accessibility chain `egui-winit → accesskit_winit →
-accesskit_unix → atspi → atspi-common → zbus-lockstep → zbus_xml 4.0.0` (a compile-time macro parsing atspi's bundled
-interface files, not runtime D-Bus XML). `eframe 0.34`, pinned to `glow` and `accesskit`, resolves `accesskit_unix
-0.21.1`, `atspi-common 0.13.0`, `zbus-lockstep 0.5.2` and `zbus_xml 5.2.1`, whose macro parses with `winnow 1.0.5`
-instead. The only `quick-xml` left in `Cargo.lock` is `0.41.0` (via `wayland-scanner`, already patched), so neither
-advisory has a path into the build and `cargo audit` reports no vulnerabilities.
+**G7: Closed.** The two `quick-xml` advisories (RUSTSEC-2026-0194/-0195) left with the `eframe 0.34` upgrade, which
+resolves the Linux accessibility chain onto `zbus_xml 5`/`winnow`; only the patched `quick-xml 0.41.0` remains, and
+`cargo audit` reports no vulnerabilities.
 
 ## Reproduction
 

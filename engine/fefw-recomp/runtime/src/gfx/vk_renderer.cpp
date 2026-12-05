@@ -33,6 +33,7 @@
 #include "extras/hdr_math.h"
 #include "extras/output_pass.h"
 #include "extras/win_display.h"
+#include "nvn/nvn_depth_probe.h"
 #include "vk_gauges.h"
 
 namespace nxrt::gfx {
@@ -50,6 +51,17 @@ uint64_t frame_wait_ns() {
     }();
     return ns;
 }
+
+// Test hook (#37): NXRT_GFX_FORCE_DEVICE_LOST=<presented frames> makes the frame-slot fence wait report VK_ERROR_DEVICE_LOST
+// once that many frames have been submitted, so the real detection path (report, flush, stop) can be tested on a real device.
+// 0 or unset: off. Read once, like the other environment switches of a run.
+uint64_t forced_device_lost_frame() {
+    static const uint64_t n = [] {
+        const char* e = std::getenv("NXRT_GFX_FORCE_DEVICE_LOST");
+        return e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
+    }();
+    return n;
+}
 constexpr uint32_t kStallRecreate = 3;
 
 // What the device-lost report says about the GPU and the presentation (set with each new swapchain): reports from players of GPUs we
@@ -65,15 +77,9 @@ const char* window_mode_name() {
     }
 }
 
-// VK_ERROR_DEVICE_LOST: nothing on the device works any more (every wait on it would hang or fail). Logged once, a report goes to the
-// crash report file, and the process ends instead of sitting frozen on a black window.
-[[noreturn]] void device_lost(const char* where, VkResult r, uint64_t frames) {
-    static std::atomic<bool> once{false};
-    if (once.exchange(true)) {
-        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));   // another thread is writing the report and ending the process
-    }
-
-    // Gather extended diagnostics before terminating
+// The text of the device-lost report (issue #37): the call site, the presented frame count, video memory, the GPU/Vulkan object
+// gauges, the process and system memory snapshot and every thread. Pure reporting, so a test can read it without losing a device.
+std::string device_lost_text(const char* where, VkResult r, uint64_t frames) {
     std::string text;
     {
         char b[512];
@@ -134,6 +140,18 @@ const char* window_mode_name() {
     text += diag_memory_snapshot_text();   // process/VMA memory, gauges, threads, recent files (Issue #37/#41 evidence)
     text += "\n";
     text += diag_thread_dump();
+    return text;
+}
+
+// VK_ERROR_DEVICE_LOST: nothing on the device works any more (every wait on it would hang or fail). Logged once, a report goes to the
+// crash report file, and the process ends instead of sitting frozen on a black window. There is no recovery or restart: see
+// docs/ISSUE_37_DEVICE_LOST.md. The exit code is 5 on every platform.
+[[noreturn]] void device_lost(const char* where, VkResult r, uint64_t frames) {
+    static std::atomic<bool> once{false};
+    if (once.exchange(true)) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));   // another thread is writing the report and ending the process
+    }
+    const std::string text = device_lost_text(where, r, frames);
 
     for (size_t pos = 0; pos < text.size();) {
         size_t eol = text.find('\n', pos);
@@ -192,6 +210,15 @@ const ImageState kPresent = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_
 const ImageState kFfxPresent = {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0};
 
 }  // namespace
+
+// ---- device loss (issue #37) -------------------------------------------------------------------------------------------
+std::string device_lost_report(const char* where, int result, uint64_t frames) {
+    return device_lost_text(where, static_cast<VkResult>(result), frames);
+}
+
+[[noreturn]] void device_lost_stop(const char* where, int result, uint64_t frames) {
+    device_lost(where, static_cast<VkResult>(result), frames);
+}
 
 // ---- names ------------------------------------------------------------------------------------------------------------
 const char* present_mode_name(PresentMode m) {
@@ -368,6 +395,11 @@ struct Renderer::Impl {
     FrameInfo info;
 
     std::function<void(const FrameInfo&)> overlay;
+
+    // Test-only frame-end probe (NXRT_FRAME_END_PROBE): reports the presented colour image and the NVN depth
+    // state at frame end to the harness, so the render-hook design is based on measurements (docs/RENDERING.md).
+    std::function<void(const FrameEndProbe&)> probe;
+    bool probe_on = false, probe_parsed = false;
 
     // ---- frame-end colour grade (prototype, host-side, no ABI) -------------------------------------------------------
     // NXRT_GFX_GRADE="contrast,saturation,black,gamma" grades the frame after everything else drew it and before the capture copy and
@@ -1026,7 +1058,9 @@ bool Renderer::begin_frame(FrameInfo* out) {
         }
     }
     {
-        const VkResult fr = vkWaitForFences(s.vk(), 1, &slot.fence, VK_TRUE, frame_wait_ns());
+        VkResult fr = vkWaitForFences(s.vk(), 1, &slot.fence, VK_TRUE, frame_wait_ns());
+        if (fr == VK_SUCCESS && forced_device_lost_frame() != 0 && s.st.frames >= forced_device_lost_frame())
+            fr = VK_ERROR_DEVICE_LOST;   // #37 test hook: the same handling a real loss gets, including the stop
         if (fr == VK_TIMEOUT) {
             s.stalled("the previous frame on this slot (GPU)");
             return false;
@@ -1088,6 +1122,29 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     Impl::Slot& slot = s.slots[s.cur_slot];
     Impl::Target& t = s.targets[s.cur_image];
     if (s.overlay) s.overlay(s.info);
+    if (!s.probe_parsed) {
+        s.probe_parsed = true;
+        const char* e = std::getenv("NXRT_FRAME_END_PROBE");
+        s.probe_on = e && *e && std::strcmp(e, "0") != 0;
+    }
+    if (s.probe_on && s.probe) {
+        const DepthAtFrameEnd d = nvn_depth_at_frame_end();
+        FrameEndProbe p;
+        p.frame_number = s.info.frame_number;
+        p.width = s.info.extent.width;
+        p.height = s.info.extent.height;
+        p.color_format = static_cast<uint32_t>(s.info.format);
+        p.hdr_output = s.info.hdr_output;
+        p.depth_present = d.present;
+        p.depth_format = d.format;
+        p.depth_samples = d.samples;
+        p.depth_width = d.width;
+        p.depth_height = d.height;
+        p.depth_layout = d.layout;
+        p.depth_attachment_layout = d.attachment_layout;
+        p.depth_bound = d.bound;
+        s.probe(p);
+    }
     if (!s.grade_parsed) s.grade_parse();
     if (s.grade_enabled && s.kind == extras::OutputKind::Sdr8) s.grade_apply(slot.cmd, t);
 
@@ -1428,6 +1485,8 @@ void Renderer::capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, u
 bool Renderer::capture_pending() const { return impl_->cap_pending.load(std::memory_order_relaxed); }
 
 void Renderer::set_capture_done_hook(std::function<void(bool, const std::string&)> hook) { impl_->cap_done = std::move(hook); }
+
+void Renderer::set_frame_end_probe(std::function<void(const FrameEndProbe&)> probe) { impl_->probe = std::move(probe); }
 
 RendererStats Renderer::stats() const { return impl_->st; }
 void Renderer::wait_idle() { impl_->dev->wait_idle(); }

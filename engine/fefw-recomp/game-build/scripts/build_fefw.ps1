@@ -58,6 +58,23 @@ if ($sccache) {
     $cfg += " -DCMAKE_C_COMPILER_LAUNCHER=`"$sccache`" -DCMAKE_CXX_COMPILER_LAUNCHER=`"$sccache`""
 }
 if ($LibDir) { $cfg += " -DFEFW_LIB_DIR=`"$LibDir`"" }
+# The launcher carries the six FetchContent archives in tools\cache\deps. Point CMake there when that folder exists, so
+# a configure uses the verified local copies instead of downloading from GitHub; a developer can still override it with
+# -CMakeArgs "-DNXRT_DEPS_DIR=...". Forward slashes keep cmd.exe from reading backslashes as escapes.
+$deps_dir = [System.IO.Path]::GetFullPath((Join-Path $root '..\tools\cache\deps'))
+if ((Test-Path -LiteralPath $deps_dir -PathType Container) -and ($CMakeArgs -notmatch 'NXRT_DEPS_DIR')) {
+    $deps_cmake = $deps_dir.Replace('\', '/')
+    $cfg += " -DNXRT_DEPS_DIR=`"$deps_cmake`""
+    Write-Host "pinned CMake sources: $deps_dir"
+}
+# dav1d's detection looks in NASM's own installer folders before PATH, so an older system NASM could win over the copy
+# the release carries. Name the carried folder as the first hint; a developer can override it with
+# -CMakeArgs "-DNXRT_NASM_DIR=...".
+$nasm_dir = Join-Path $root '..\tools\bin'
+if ((Test-Path -LiteralPath (Join-Path $nasm_dir 'nasm.exe')) -and ($CMakeArgs -notmatch 'NXRT_NASM_DIR')) {
+    $nasm_hint = $nasm_dir.Replace('\', '/')
+    $cfg += " -DNXRT_NASM_DIR=`"$nasm_hint`""
+}
 if ($CMakeArgs) { $cfg += " $CMakeArgs" }
 $tgt = if ($Target -eq "fefw_obj") { "CMakeFiles/fefw.dir/src/fefw_main.cpp.obj" } else { $Target }
 # What the cache says after the configure, which is what the build actually uses. A configure that ended in the middle of a cache

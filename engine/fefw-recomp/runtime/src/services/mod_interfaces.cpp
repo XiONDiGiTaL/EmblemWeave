@@ -8,6 +8,7 @@
 
 #include <cstring>
 
+#include "nxrt/log.h"
 #include "nxrt/mod_nxp.h"
 
 namespace nxrt::nxmod {
@@ -106,6 +107,12 @@ InterfaceRegistry& interfaces() {
         // renderer's existing grade, with no device state to bind.
         r->add_resolver(::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion,
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::render_table(); });
+        // One line as the table is built, so a start-up log names the optional interfaces this build actually
+        // serves. A name in the binary proves nothing by itself: a resolver that was never added answers no mod.
+        NXLOG_I("mods", "host interfaces: %s v%u, %s v%u, %s v%u",
+                ::nxrt::nxmod::nxp::kInputName, ::nxrt::nxmod::nxp::kVersion,
+                ::nxrt::nxmod::nxp::kCaptureName, ::nxrt::nxmod::nxp::kVersion,
+                ::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion);
         return r;
     }();
     return *registry;

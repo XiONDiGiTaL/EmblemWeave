@@ -27,6 +27,9 @@ Fetched into this folder (git-ignored by `tools/textures/.gitignore`). Nothing h
 
 ## ISPC compiler (Intel Corporation)
 
+Only the developer `fetch_third_party.ps1 -Ispc` build fetches this. The default player texture build uses `A2B_BC7E=cpp`
+and never downloads or runs ISPC.
+
 - URL: https://github.com/ispc/ispc/releases/download/v1.32.0/ispc-v1.32.0-windows.zip
 - Tag: `v1.32.0`, build commit 2b17b0ef24032610 (per `ispc --version`, LLVM 23.1.2)
 - ZIP SHA-256: `148D5CD96ABE7501C730D5FBD00F1F0C893B96BFEADA38D1811C9B6251E86A5C`
