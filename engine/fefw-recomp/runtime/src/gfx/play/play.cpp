@@ -1590,7 +1590,10 @@ bool start(const StartOptions& opt) {
         if (gp && gp->install_render) gp->install_render(st.base, st.settings.display, ww, wh);   // the game's display options, tone curve
     }
     // the frame boundary, then the game's input, camera, lock-on and menu hooks (hooks of one address run in registration order)
-    if (gp && gp->frame_update) st.hook_update = hook_add_entry(st.base + gp->frame_update, &update_hook);
+    if (gp && gp->frame_update) {
+        st.hook_update = hook_add_entry(st.base + gp->frame_update, &update_hook);
+        hook_set_owner(st.hook_update, "runtime:play");
+    }
     else NXLOG_W(kTag, "the game (%s) names no frame update: play mode is not pumped", game::info().id);
     if (gp && gp->install) gp->install(st.base, &g_game_host, st.settings);
     // code mods (mods/<name>/exefs/*.dll, nxrt/mod_api.h) after the game's own hooks, so theirs run after the game's at a shared site

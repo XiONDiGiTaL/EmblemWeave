@@ -380,10 +380,19 @@ void add_hooks(const Config& c) {
         NXLOG_I(kTag, "the game lists no frame-step sites: the retail step stays");
         return;
     }
-    auto E = [&](uint64_t off, SiteHookFn fn) { if (off) s.hooks.push_back(hook_add_entry(b + off, fn, nullptr)); };
+    // Every hook this layer owns is labelled, so the hook-chain report (hooks.h) names this subsystem rather than "?".
+    auto E = [&](uint64_t off, SiteHookFn fn) {
+        if (!off) return;
+        const uint32_t id = hook_add_entry(b + off, fn, nullptr);
+        hook_set_owner(id, "runtime:timestep");
+        s.hooks.push_back(id);
+    };
     E(sites->frame_update, &hook_update);
-    for (uint32_t i = 0; i < sites->mid_count; ++i)
-        s.hooks.push_back(hook_add_mid(b + sites->mids[i].offset, &hook_mid, const_cast<MidSite*>(&sites->mids[i])));
+    for (uint32_t i = 0; i < sites->mid_count; ++i) {
+        const uint32_t id = hook_add_mid(b + sites->mids[i].offset, &hook_mid, const_cast<MidSite*>(&sites->mids[i]));
+        hook_set_owner(id, "runtime:timestep");
+        s.hooks.push_back(id);
+    }
     E(sites->tick_render_timings, &hook_render_timings);
     E(sites->movie_update, &hook_movie);
     E(sites->per_tick_sampler, &hook_stuck_add_state);

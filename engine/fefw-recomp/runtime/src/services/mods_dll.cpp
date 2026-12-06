@@ -131,7 +131,12 @@ void api_log(const NxModApi* api, int level, const char* text) {
 }
 
 uint32_t track(uint32_t id) {
-    if (id && st().in_init) st().in_init->hooks.push_back(id);
+    if (id && st().in_init) {
+        st().in_init->hooks.push_back(id);
+        // Attribution for the hook-chain report (hooks.h): a mod's hooks carry its folder name, so two mods at one site are
+        // named in the runtime log and the crash report instead of both reading "?".
+        hook_set_owner(id, st().in_init->name.c_str());
+    }
     return id;
 }
 
@@ -688,7 +693,10 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     }
     std::lock_guard<std::mutex> lk(st().mu);
     if (st().mods.empty()) return;
-    if (frame_update) st().frame_hook = hook_add_entry(base + frame_update, &frame_hook);
+    if (frame_update) {
+        st().frame_hook = hook_add_entry(base + frame_update, &frame_hook);
+        hook_set_owner(st().frame_hook, "runtime:mods");
+    }
     else NXLOG_W(kTag, "the game names no frame boundary: code mods are loaded but never started");
 }
 

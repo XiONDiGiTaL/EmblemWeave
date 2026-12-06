@@ -109,6 +109,10 @@ std::string summary() {
         s += "lifted modules: " + std::to_string(nxmodules().size()) + ", imports through the registry: " + std::to_string(import_calls()) + ", site hooks: " +
              std::to_string(hook_count()) + " (calls: inline " + std::to_string(hook_site_calls(HookKind::Inline)) + ", mid " + std::to_string(hook_site_calls(HookKind::Mid)) +
              ", entry " + std::to_string(hook_site_calls(HookKind::Entry)) + ")\n";
+        // Only present when two hooks share one site: the report then names the chain and its order, so a mod that changed
+        // another mod's site is visible in the same text the crash and freeze reports carry.
+        char conflicts[1024];
+        if (hook_conflict_report(conflicts, sizeof conflicts) > 0) s += "hook chains: " + std::string(conflicts);
         s += "c++ exceptions: " + std::to_string(e.raised) + " raised, " + std::to_string(e.resumed) + " resumed, " + std::to_string(e.caught) + " caught, " +
              std::to_string(e.cleanups) + " cleanup landings, " + std::to_string(e.uncaught) + " uncaught, " + std::to_string(e.frames_walked) + " frames walked\n";
     }

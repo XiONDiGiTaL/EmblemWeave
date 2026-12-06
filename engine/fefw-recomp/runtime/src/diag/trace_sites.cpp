@@ -81,7 +81,10 @@ void trace_sites_install() {
         if (j == std::string::npos) j = list.size();
         if (j > i) {
             const uint64_t a = std::strtoull(list.substr(i, j - i).c_str(), nullptr, 0);
-            if (a) { hook_add_mid(a, trace_site, new unsigned(0)); ++n; }
+            if (a) {
+                hook_set_owner(hook_add_mid(a, trace_site, new unsigned(0)), "diag:trace");
+                ++n;
+            }
         }
         i = j + 1;
     }

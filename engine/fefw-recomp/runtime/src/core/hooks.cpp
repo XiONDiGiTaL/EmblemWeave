@@ -7,6 +7,8 @@
 #include "nxrt/hooks.h"
 
 #include <atomic>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -44,6 +46,8 @@ struct Hook {
     InlineHookFn inl = nullptr;
     SiteHookFn site = nullptr;
     void* user = nullptr;
+    // Diagnostic attribution only (hooks.h): never read by the call path or the snapshot tables.
+    char owner[kHookOwnerMax] = {};
     CallShard shards[kCallShards];
 
     void inc(size_t shard) { shards[shard].count.fetch_add(1, std::memory_order_relaxed); }
@@ -149,6 +153,44 @@ uint32_t add(HookKind kind, uint64_t addr, InlineHookFn inl, SiteHookFn site, vo
     return h->id;
 }
 
+const char* kind_name(HookKind kind) {
+    switch (kind) {
+        case HookKind::Inline: return "inline";
+        case HookKind::Mid: return "mid";
+        case HookKind::Entry: return "entry";
+    }
+    return "?";
+}
+
+// The label a report shows for an unlabelled hook. A chain of "?" is honest: it says nobody claimed the hook.
+const char* owner_or_unknown(const Hook& h) { return h.owner[0] ? h.owner : "?"; }
+
+size_t count_at_locked(uint64_t addr, HookKind kind) {
+    size_t n = 0;
+    for (const auto& h : g_all)
+        if (h->addr == addr && h->kind == kind) n++;
+    return n;
+}
+
+// "modA -> modB" for one site, bounded. Returns the written length (0 when the site has one hook or the buffer is too small).
+size_t chain_text_locked(uint64_t addr, HookKind kind, char* out, size_t cap) {
+    if (!out || cap == 0) return 0;
+    size_t used = 0;
+    out[0] = 0;
+    size_t seen = 0;
+    for (const auto& h : g_all) {
+        if (h->addr != addr || h->kind != kind) continue;
+        const int w = std::snprintf(out + used, cap - used, "%s%s", seen ? " -> " : "", owner_or_unknown(*h));
+        if (w < 0 || static_cast<size_t>(w) >= cap - used) {
+            out[0] = 0;
+            return 0;
+        }
+        used += static_cast<size_t>(w);
+        seen++;
+    }
+    return seen > 1 ? used : 0;
+}
+
 }  // namespace
 
 uint32_t hook_add_inline(uint64_t addr, InlineHookFn fn, void* user) { return add(HookKind::Inline, addr, fn, nullptr, user); }
@@ -168,6 +210,96 @@ bool hook_remove(uint32_t id) {
     if (!found) return false;
     publish(build_snapshot());
     return true;
+}
+
+bool hook_set_owner(uint32_t id, const char* owner) {
+    std::lock_guard<std::mutex> lk(g_write);
+    Hook* found = nullptr;
+    for (auto& h : g_all)
+        if (h->id == id) {
+            found = h.get();
+            break;
+        }
+    if (!found) return false;
+    if (!owner || !*owner) {
+        found->owner[0] = 0;
+        return true;
+    }
+    std::snprintf(found->owner, sizeof found->owner, "%s", owner);
+    // Attributable after the fact: once a site carries two hooks, the log states the whole chain and its order.
+    if (count_at_locked(found->addr, found->kind) > 1) {
+        char chain[8 * kHookOwnerMax];
+        if (chain_text_locked(found->addr, found->kind, chain, sizeof chain) > 0)
+            NXLOG_I("hooks", "site 0x%016llx %s: %zu hooks in chain order: %s", static_cast<unsigned long long>(found->addr),
+                    kind_name(found->kind), count_at_locked(found->addr, found->kind), chain);
+    }
+    return true;
+}
+
+size_t hook_owner(uint32_t id, char* out, size_t cap) {
+    if (!out || cap == 0) return 0;
+    std::lock_guard<std::mutex> lk(g_write);
+    for (const auto& h : g_all)
+        if (h->id == id) {
+            const size_t n = std::strlen(h->owner);
+            const size_t copy = n < cap - 1 ? n : cap - 1;
+            std::memcpy(out, h->owner, copy);
+            out[copy] = 0;
+            return copy;
+        }
+    out[0] = 0;
+    return 0;
+}
+
+size_t hook_conflicts(HookChainInfo* out, size_t cap) {
+    std::lock_guard<std::mutex> lk(g_write);
+    size_t found = 0;
+    for (size_t i = 0; i < g_all.size(); ++i) {
+        const Hook& h = *g_all[i];
+        // The first hook of a site reports the whole site once.
+        bool first = true;
+        for (size_t j = 0; j < i; ++j)
+            if (g_all[j]->addr == h.addr && g_all[j]->kind == h.kind) {
+                first = false;
+                break;
+            }
+        if (!first) continue;
+        const size_t n = count_at_locked(h.addr, h.kind);
+        if (n < 2) continue;
+        if (out && found < cap) out[found] = HookChainInfo{h.addr, h.kind, static_cast<uint32_t>(n)};
+        found++;
+    }
+    return found;
+}
+
+size_t hook_conflict_report(char* out, size_t cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    std::lock_guard<std::mutex> lk(g_write);
+    size_t used = 0;
+    for (size_t i = 0; i < g_all.size(); ++i) {
+        const Hook& h = *g_all[i];
+        bool first = true;
+        for (size_t j = 0; j < i; ++j)
+            if (g_all[j]->addr == h.addr && g_all[j]->kind == h.kind) {
+                first = false;
+                break;
+            }
+        if (!first) continue;
+        const size_t n = count_at_locked(h.addr, h.kind);
+        if (n < 2) continue;
+        char chain[8 * kHookOwnerMax];
+        if (chain_text_locked(h.addr, h.kind, chain, sizeof chain) == 0) continue;
+        const int w = std::snprintf(out + used, cap - used, "site 0x%016llx %s, %zu hooks: %s\n",
+                                    static_cast<unsigned long long>(h.addr), kind_name(h.kind), n, chain);
+        // A line that does not fit is dropped whole: the report never ends mid-line.
+        if (w < 0 || static_cast<size_t>(w) >= cap - used) {
+            out[used] = 0;
+            break;
+        }
+        used += static_cast<size_t>(w);
+    }
+    return used;
 }
 
 size_t hook_count() {

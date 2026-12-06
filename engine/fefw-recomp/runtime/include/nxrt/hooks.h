@@ -38,4 +38,36 @@ uint64_t hook_calls(uint32_t id);                    // times the hook was calle
 uint64_t hook_site_calls(HookKind kind);             // calls into nx_site_inline / nx_site_midhook / nx_hook_entry, hooked or not
 void hooks_clear();                                  // tests: remove every hook and zero the counters (no guest thread may be inside a hook)
 
+// ---------------------------------------------------------------------------------------------------------------
+// Ownership and conflict diagnostics.
+//
+// Several hooks at one address are intentional and keep their registration order, so a chain is not a fault by itself. What was
+// missing is attribution: nothing said which mod or subsystem changed the chain another one depends on. The owner label is
+// optional, copied (never retained by pointer) and bounded, so an unlabelled hook keeps behaving exactly as before. Neither the
+// call path nor the snapshot layout uses the label; only the diagnostic readers below do.
+constexpr size_t kHookOwnerMax = 48;   // label bytes kept, including the terminating NUL
+
+// Labels the hook for diagnostics; false for an unknown id. An empty or null label clears it. Labels longer than
+// kHookOwnerMax-1 bytes are truncated rather than rejected. Info level: a site that now carries more than one hook logs the
+// whole chain once, which is what makes a conflict attributable after the fact in the runtime log.
+bool hook_set_owner(uint32_t id, const char* owner);
+// Copies the label into `out` (always NUL-terminated when cap > 0) and returns its length; 0 for an unknown id or no label.
+size_t hook_owner(uint32_t id, char* out, size_t cap);
+
+struct HookChainInfo {
+    uint64_t addr = 0;
+    HookKind kind = HookKind::Inline;
+    uint32_t count = 0;   // hooks at this site, run in registration order
+};
+
+// Sites that carry more than one hook of one kind. Fills up to `cap` entries and returns the number of sites found, which may be
+// larger than `cap`. Read-only and lock-bounded: it takes the registration lock, so it is a diagnostics call, not a per-frame one.
+size_t hook_conflicts(HookChainInfo* out, size_t cap);
+
+// One line per conflicting site, in registration order, for a crash or diagnostics report:
+//   site 0x000000007100123450 entry, 2 hooks: modA -> modB
+// Writes at most cap bytes including the NUL and returns the written length; 0 when there is no conflict or cap is 0. A chain
+// line that does not fit is dropped whole, so the text never ends in a partial line.
+size_t hook_conflict_report(char* out, size_t cap);
+
 }  // namespace nxrt

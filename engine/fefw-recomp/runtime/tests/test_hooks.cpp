@@ -9,7 +9,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <set>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -405,6 +408,113 @@ NXTEST(concurrent_same_address_registration_churn) {
     CHECK_EQ(hits.load(), calls.load());
     CHECK_EQ(nxrt::hook_count(), 1u);
     CHECK_EQ(nxrt::hook_count_at(kHotAddr, HookKind::Entry), 1u);
+    nxrt::hooks_clear();
+}
+
+NXTEST(owner_label_roundtrip_clear_and_truncation) {
+    nxrt::hooks_clear();
+    const uint32_t id = nxrt::hook_add_entry(kAddrA, noop_entry);
+    CHECK(id != 0);
+
+    char label[64];
+    CHECK_EQ(nxrt::hook_owner(id, label, sizeof label), 0u);   // unlabelled: empty, not a failure
+    CHECK_EQ(label[0], '\0');
+
+    CHECK(nxrt::hook_set_owner(id, "modA"));
+    CHECK_EQ(nxrt::hook_owner(id, label, sizeof label), 4u);
+    CHECK_EQ(std::string(label), std::string("modA"));
+
+    // A label is copied: changing the caller's buffer afterwards leaves the hook's copy alone.
+    char caller_owned[16] = "first";
+    CHECK(nxrt::hook_set_owner(id, caller_owned));
+    std::snprintf(caller_owned, sizeof caller_owned, "changed");
+    CHECK_EQ(nxrt::hook_owner(id, label, sizeof label), 5u);
+    CHECK_EQ(std::string(label), std::string("first"));
+
+    // Clearing, an unknown id, and a label longer than kHookOwnerMax-1 bytes.
+    CHECK(nxrt::hook_set_owner(id, ""));
+    CHECK_EQ(nxrt::hook_owner(id, label, sizeof label), 0u);
+    CHECK(!nxrt::hook_set_owner(999999, "nobody"));
+    CHECK_EQ(nxrt::hook_owner(999999, label, sizeof label), 0u);
+
+    std::string long_label(nxrt::kHookOwnerMax + 20, 'x');
+    CHECK(nxrt::hook_set_owner(id, long_label.c_str()));
+    CHECK_EQ(nxrt::hook_owner(id, label, sizeof label), nxrt::kHookOwnerMax - 1);
+    // The stored label is NUL-terminated inside its own buffer, so the read is safe.
+    char full[nxrt::kHookOwnerMax * 2];
+    CHECK_EQ(nxrt::hook_owner(id, full, sizeof full), nxrt::kHookOwnerMax - 1);
+    CHECK_EQ(full[nxrt::kHookOwnerMax - 1], '\0');
+    nxrt::hooks_clear();
+}
+
+NXTEST(conflict_report_names_each_hook_in_chain_order) {
+    nxrt::hooks_clear();
+    const uint32_t a = nxrt::hook_add_entry(kAddrA, noop_entry);
+    const uint32_t b = nxrt::hook_add_entry(kAddrA, noop_entry);
+    nxrt::hook_add_entry(kAddrB, noop_entry);   // one hook: not a conflict
+    nxrt::hook_set_owner(a, "modA");
+    nxrt::hook_set_owner(b, "modB");
+
+    nxrt::HookChainInfo sites[4];
+    CHECK_EQ(nxrt::hook_conflicts(sites, 4), 1u);
+    CHECK_EQ(sites[0].addr, kAddrA);
+    CHECK(sites[0].kind == HookKind::Entry);
+    CHECK_EQ(sites[0].count, 2u);
+
+    char report[512];
+    const size_t n = nxrt::hook_conflict_report(report, sizeof report);
+    CHECK(n > 0);
+    const std::string text(report);
+    CHECK(text.find("entry, 2 hooks: modA -> modB") != std::string::npos);
+    CHECK_EQ(text.find("hooks") == text.rfind("hooks"), true);   // one line: the single-hook site is absent
+    CHECK_EQ(text.size(), n);
+    CHECK_EQ(text.back(), '\n');
+
+    // Chain order is registration order: swapping the labels shows up in the report, not in the run order.
+    nxrt::hook_remove(a);
+    CHECK_EQ(nxrt::hook_conflicts(sites, 4), 0u);
+    CHECK_EQ(nxrt::hook_conflict_report(report, sizeof report), 0u);
+    CHECK_EQ(report[0], '\0');
+    nxrt::hooks_clear();
+}
+
+NXTEST(conflict_report_is_bounded_and_never_partial) {
+    nxrt::hooks_clear();
+    // Eight two-hook sites: enough lines to overflow any small buffer.
+    for (int i = 0; i < 8; i++) {
+        const uint64_t addr = kAddrA + static_cast<uint64_t>(i) * 0x100;
+        nxrt::hook_add_inline(addr, noop_inline);
+        nxrt::hook_add_inline(addr, noop_inline);
+    }
+
+    // A buffer smaller than one line: nothing is written and the bytes past the declared cap are never touched.
+    char tiny[32];
+    std::memset(tiny, 0x7f, sizeof tiny);
+    const size_t tiny_n = nxrt::hook_conflict_report(tiny, 24);
+    CHECK(tiny_n < 24u);
+    CHECK_EQ(tiny_n, 0u);
+    CHECK_EQ(tiny[0], '\0');
+    for (size_t i = 24; i < sizeof tiny; i++) CHECK_EQ(static_cast<unsigned char>(tiny[i]), 0x7f);
+
+    // A buffer that fits some whole lines: every returned byte is inside the declared cap and the text ends at a line boundary.
+    char small[160];
+    std::memset(small, 0x7f, sizeof small);
+    const size_t small_cap = sizeof small - 8;
+    const size_t n = nxrt::hook_conflict_report(small, small_cap);
+    CHECK(n > 0);
+    CHECK(n < small_cap);
+    CHECK_EQ(small[n], '\0');
+    CHECK_EQ(small[n - 1], '\n');
+    for (size_t i = small_cap; i < sizeof small; i++) CHECK_EQ(static_cast<unsigned char>(small[i]), 0x7f);
+
+    // A large buffer holds every site.
+    char large[1024];
+    const size_t all = nxrt::hook_conflict_report(large, sizeof large);
+    CHECK(all >= n);
+    size_t lines = 0;
+    for (size_t i = 0; i < all; i++)
+        if (large[i] == '\n') lines++;
+    CHECK_EQ(lines, 8u);
     nxrt::hooks_clear();
 }
 
