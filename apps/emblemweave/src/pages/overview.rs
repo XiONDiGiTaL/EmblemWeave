@@ -164,8 +164,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             .collect::<Vec<_>>()
                             .join("\n");
                         ui.label(
-                            RichText::new(format!(
-                                "Missing or damaged: {list}. A quarantine can leave the install record behind; Repair fetches only the damaged pieces."
+                            RichText::new(crate::i18n::tr_args(
+                                "Missing or damaged: {list}. A quarantine can leave the install record behind; Repair fetches only the damaged pieces.",
+                                &[("list", list)],
                             ))
                             .size(12.5)
                             .color(p.warn),
@@ -339,7 +340,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         widgets::section(&mut cols[1], &p, "Recent activity", |ui| {
             if app.activity.is_empty() {
-                ui.label(RichText::new("Nothing yet").color(p.muted));
+                ui.label(crate::i18n::text("Nothing yet").color(p.muted));
             }
             for a in app.activity.iter().rev().take(7) {
                 ui.horizontal(|ui| {
@@ -536,7 +537,7 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                 }
             }
             ui.label(
-                RichText::new("Steam → Library → Non-Steam Games. Game Mode uses the same shortcut.")
+                crate::i18n::text("Steam → Library → Non-Steam Games. Game Mode uses the same shortcut.")
                     .size(12.5)
                     .color(p.muted),
             );
@@ -689,7 +690,7 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                             if changes.notes.is_empty() {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(
+                                        crate::i18n::text(
                                             "The shipped release notes for this version were not found. A rebuild still compiles the engine sources that came with this launcher.",
                                         )
                                         .size(12.5)
@@ -724,9 +725,9 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                             if changes.older > 0 {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(format!(
-                                            "Plus {} earlier release(s). A rebuild compiles all of them, not only the notes shown.",
-                                            changes.older
+                                        RichText::new(crate::i18n::tr_args(
+                                            "Plus {n} earlier release(s). A rebuild compiles all of them, not only the notes shown.",
+                                            &[("n", changes.older.to_string())],
                                         ))
                                         .size(11.5)
                                         .color(p.muted),

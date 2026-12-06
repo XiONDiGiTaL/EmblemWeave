@@ -129,7 +129,7 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         if let Some(latest) = reports.first() {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Newest automatic report:").size(11.5).color(p.body));
+                ui.label(crate::i18n::text("Newest automatic report:").size(11.5).color(p.body));
                 ui.label(
                     egui::RichText::new(
                         latest
@@ -157,16 +157,15 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
             });
         }
         ui.label(
-            egui::RichText::new(format!(
-                "{} automatic game crash report(s); {} launcher crash bundle(s).",
-                reports.len(),
-                bundles.len()
+            egui::RichText::new(crate::i18n::tr_args(
+                "{reports} automatic game crash report(s); {bundles} launcher crash bundle(s).",
+                &[("reports", reports.len().to_string()), ("bundles", bundles.len().to_string())],
             ))
             .size(12.0)
             .color(p.muted),
         );
         ui.label(
-            egui::RichText::new(
+            crate::i18n::text(
                 "Automatic reports are written when the game ends unexpectedly. They are kept until you delete them and are never uploaded.",
             )
             .size(11.0)
@@ -199,7 +198,7 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                 }
             }
             ui.label(
-                egui::RichText::new(
+                crate::i18n::text(
                     "Dumps are optional: they can be tens of megabytes and contain process memory, so they stay on this PC beside the reports. The textual report is written with or without one.",
                 )
                 .size(10.5)

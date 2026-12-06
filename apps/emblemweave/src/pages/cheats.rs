@@ -80,10 +80,10 @@ impl Ui {
         self.scan_start = None;
         self.item_on = false;
         self.item_search = None;
-        self.item_status = "Start the game and load a save, then switch the multiplier on again.".into();
+        self.item_status = crate::i18n::tr("Start the game and load a save, then switch the multiplier on again.");
         self.clock_on = false;
         self.clock_search = None;
-        self.clock_status = "Start the game and load a save, then switch the clock hold on again.".into();
+        self.clock_status = crate::i18n::tr("Start the game and load a save, then switch the clock hold on again.");
     }
 }
 
@@ -497,7 +497,10 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                     r.lock().unwrap().item_multiplier = Some(m);
                 }
                 app.cheats_ui.item_on = true;
-                app.cheats_ui.item_status = format!("Watching {rows} convoy rows at {base:#x}.");
+                app.cheats_ui.item_status = crate::i18n::tr_args(
+                    "Watching {rows} convoy rows at {base}.",
+                    &[("rows", rows.to_string()), ("base", format!("{base:#x}"))],
+                );
             }
             Err(e) => {
                 app.cheats_ui.item_on = false;
@@ -520,7 +523,10 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                     r.lock().unwrap().clock_freeze = Some(c);
                 }
                 app.cheats_ui.clock_on = true;
-                app.cheats_ui.clock_status = format!("Holding {text} in {n} memory location(s).");
+                app.cheats_ui.clock_status = crate::i18n::tr_args(
+                    "Holding {text} in {n} memory location(s).",
+                    &[("text", text), ("n", n.to_string())],
+                );
             }
             Err(e) => {
                 app.cheats_ui.clock_on = false;
@@ -554,7 +560,7 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                             });
                             app.cheats_ui.item_search = Some(slot);
                             app.cheats_ui.item_on = true;
-                            app.cheats_ui.item_status = "Searching the game's memory for the current convoy…".into();
+                            app.cheats_ui.item_status = crate::i18n::tr("Searching the game's memory for the current convoy…");
                         }
                         (None, _) => {
                             app.cheats_ui.item_on = false;
@@ -568,7 +574,7 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     app.cheats_ui.item_on = false;
                     app.cheats_ui.item_search = None;
-                    app.cheats_ui.item_status = "Off.".into();
+                    app.cheats_ui.item_status = crate::i18n::tr("Off.");
                     if let Some(r) = &app.cheats_ui.runner {
                         r.lock().unwrap().item_multiplier = None;
                     }
@@ -592,7 +598,8 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
             ui.label(crate::i18n::text("×").color(p.muted));
         });
         if !app.cheats_ui.item_status.is_empty() {
-            ui.label(crate::i18n::text(&app.cheats_ui.item_status).size(11.5).color(p.muted));
+            // Stored already translated when it is set, so the render only draws it.
+            ui.label(egui::RichText::new(&app.cheats_ui.item_status).size(11.5).color(p.muted));
         }
 
         ui.add_space(6.0);
@@ -612,7 +619,7 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                             });
                             app.cheats_ui.clock_search = Some(slot);
                             app.cheats_ui.clock_on = true;
-                            app.cheats_ui.clock_status = "Looking for the free-time clock in the game's memory…".into();
+                            app.cheats_ui.clock_status = crate::i18n::tr("Looking for the free-time clock in the game's memory…");
                         }
                         (None, _) => {
                             app.cheats_ui.clock_on = false;
@@ -626,7 +633,7 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     app.cheats_ui.clock_on = false;
                     app.cheats_ui.clock_search = None;
-                    app.cheats_ui.clock_status = "Off.".into();
+                    app.cheats_ui.clock_status = crate::i18n::tr("Off.");
                     if let Some(r) = &app.cheats_ui.runner {
                         r.lock().unwrap().clock_freeze = None;
                     }
@@ -638,7 +645,7 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                 .on_hover_text(crate::i18n::tr("Freezes the in-game date and time at the save's current value, so the clock never crosses the six-hour boundaries that spend free-time turns"));
         });
         if !app.cheats_ui.clock_status.is_empty() {
-            ui.label(crate::i18n::text(&app.cheats_ui.clock_status).size(11.5).color(p.muted));
+            ui.label(egui::RichText::new(&app.cheats_ui.clock_status).size(11.5).color(p.muted));
         }
         ui.label(
             crate::i18n::text(
