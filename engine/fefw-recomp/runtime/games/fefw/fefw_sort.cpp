@@ -44,7 +44,7 @@ void sort_tail_guard(::Ctx* c, uint64_t, void*) {
 }
 
 uint32_t sort_install(uint64_t base) {
-    return hook_add_inline(base + kSortTailCheck, &sort_tail_guard);
+    return hook_owned(hook_add_inline(base + kSortTailCheck, &sort_tail_guard), "game:sort");
 }
 
 }  // namespace nxrt::games::fefw

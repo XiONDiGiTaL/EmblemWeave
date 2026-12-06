@@ -577,7 +577,7 @@ void wide_install(uint64_t base, int out_w, int out_h) {
     std::string skip = "," + config_get_str("fefw", "ultrawide_skip", "") + ",";
     skip.erase(std::remove(skip.begin(), skip.end(), ' '), skip.end());
     auto on = [&](const char* g) { return skip.find(std::string(",") + g + ",") == std::string::npos; };
-    auto add = [&](uint64_t off, InlineHookFn fn) { w.hooks.push_back(hook_add_inline(base + off, fn)); };
+    auto add = [&](uint64_t off, InlineHookFn fn) { w.hooks.push_back(hook_owned(hook_add_inline(base + off, fn), "game:wide")); };
     if (on("camera")) add(kCameraUpdate, &hook_camera);
     if (on("ui")) add(kProjSet, &hook_projection);
     if (on("backdrop")) {
@@ -608,7 +608,7 @@ void wide_install(uint64_t base, int out_w, int out_h) {
     }
     if (on("movie")) {
         add(kMovieTarget, &hook_movie_target);
-        w.hooks.push_back(hook_add_mid(base + kMovieDraw, &hook_movie_draw));
+        w.hooks.push_back(hook_owned(hook_add_mid(base + kMovieDraw, &hook_movie_draw), "game:wide"));
     }
     NXLOG_I(kTag, "ultrawide: output %dx%d (%.3f:1, %.4fx 16:9): wider camera, UI / movies / 2D effects in the centred %dx%d, %zu hooks "
                   "(sites after Kompas9's ultrawide patch)",

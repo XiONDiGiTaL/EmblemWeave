@@ -54,6 +54,14 @@ bool hook_set_owner(uint32_t id, const char* owner);
 // Copies the label into `out` (always NUL-terminated when cap > 0) and returns its length; 0 for an unknown id or no label.
 size_t hook_owner(uint32_t id, char* out, size_t cap);
 
+// Labels a hook in the expression that registers it, for call sites that keep the id inline:
+//     s.step_hook = hook_owned(hook_add_inline(base + kStepChoice, &hook_step_choice), "game:play");
+// Returns the id unchanged; a registration that failed (id 0) is not labelled.
+inline uint32_t hook_owned(uint32_t id, const char* owner) {
+    if (id) hook_set_owner(id, owner);
+    return id;
+}
+
 struct HookChainInfo {
     uint64_t addr = 0;
     HookKind kind = HookKind::Inline;

@@ -591,7 +591,7 @@ void frame_install(uint64_t base) {
         NXLOG_W(kTag, "frame-rate fixes: no fefw.sites next to the exe, so the frame-fix hook sites cannot be checked against this build");
     for (const MovkSite& m : kMovk) {
         check_site(base, "inline", m.off + 4, "per-frame constant", checked, missing);
-        n += hook_add_inline(base + m.off + 4, &hook_movk, const_cast<MovkSite*>(&m)) ? 1 : 0;
+        n += hook_owned(hook_add_inline(base + m.off + 4, &hook_movk, const_cast<MovkSite*>(&m)), "game:frame") ? 1 : 0;
     }
     struct { uint32_t off; InlineHookFn fn; const char* what; } const items[] = {
         {kClothPhase, hook_cloth_phase, "cloth wind phase"}, {kClothBlend, hook_cloth_blend, "cloth blend"},
@@ -610,15 +610,15 @@ void frame_install(uint64_t base) {
     };
     for (const auto& it : items) {
         check_site(base, "inline", it.off, it.what, checked, missing);
-        n += hook_add_inline(base + it.off, it.fn) ? 1 : 0;
+        n += hook_owned(hook_add_inline(base + it.off, it.fn), "game:frame") ? 1 : 0;
     }
     // the quake's 30 Hz block needs the lifted rest of its function (the midhook site 0x11eb084 in main.sites), looked up at the first quake:
     // the lifted modules are registered after play mode installs its hooks
     check_site(base, "midhook", kQuakeStart, "cutscene quake start", checked, missing);
     check_site(base, "midhook", kQuakeEnd, "cutscene quake rest", checked, missing);
-    n += hook_add_mid(base + kQuakeStart, &hook_quake) ? 1 : 0;
+    n += hook_owned(hook_add_mid(base + kQuakeStart, &hook_quake), "game:frame") ? 1 : 0;
     check_site(base, "entryhook", kTextStep, "dialogue text step", checked, missing);
-    n += hook_add_entry(base + kTextStep, &hook_text_step) ? 1 : 0;
+    n += hook_owned(hook_add_entry(base + kTextStep, &hook_text_step), "game:frame") ? 1 : 0;
     if (missing)
         NXLOG_E(kTag, "frame-rate fixes: %zu of %zu hook sites are missing from this build; those fixes are inactive (main.sites and the "
                       "game build must match)", missing, checked);

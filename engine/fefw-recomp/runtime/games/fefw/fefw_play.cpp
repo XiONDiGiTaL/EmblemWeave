@@ -331,7 +331,7 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings& settings
     twprobe_start(base);
     s.fps60 = config_get_bool("fefw", "fps60", false);
     s.fps120 = config_get_bool("fefw", "fps120", false);
-    if (s.fps60 || s.fps120) s.hook = hook_add_inline(base + kGameplayTargetStore, &hook_gameplay_target);
+    if (s.fps60 || s.fps120) s.hook = hook_owned(hook_add_inline(base + kGameplayTargetStore, &hook_gameplay_target), "game:play");
     // The game only runs at its target when the frame limit lets that many frames through: the shipped [display] fps_limit = 60 held fps120 at
     // 60 without a word in the log. The floor raises a numeric limit below the target (play mode logs it); "auto" and vsync keep the display's say
     // and get a warning there.
@@ -346,16 +346,16 @@ void play_install(uint64_t base, play::GameHost*, const play::Settings& settings
         NXLOG_I(kTag, "step csv %s: host_ms %.3f at this line", step_csv.c_str(), host_ms());
     }
     // always installed: frame_step (fefw_frame.cpp) runs from it, and the F1 menu switches frame_fixes while the game runs
-    s.step_hook = hook_add_inline(base + kStepChoice, &hook_step_choice);
+    s.step_hook = hook_owned(hook_add_inline(base + kStepChoice, &hook_step_choice), "game:play");
     frame_install(base);   // fefw_frame.cpp: after the gameplay target hook, both see the same store
     filecache_install(base);   // fefw_filecache.cpp: explicit budget and optional reporting, installed before nnMain's set-up
     if (config_get_bool("fefw", "cursor_real_time", true)) {
-        s.cursor_x = hook_add_inline(base + kCursorStepX, &hook_cursor_step);
-        s.cursor_y = hook_add_inline(base + kCursorStepY, &hook_cursor_step);
+        s.cursor_x = hook_owned(hook_add_inline(base + kCursorStepX, &hook_cursor_step), "game:play");
+        s.cursor_y = hook_owned(hook_add_inline(base + kCursorStepY, &hook_cursor_step), "game:play");
     }
     if (media::movie_decoder_enabled()) {
-        s.movie_select = hook_add_inline(base + kMovieSelect, &hook_movie_select);
-        s.movie_count = hook_add_inline(base + kMovieCount, &hook_movie_count);
+        s.movie_select = hook_owned(hook_add_inline(base + kMovieSelect, &hook_movie_select), "game:play");
+        s.movie_count = hook_owned(hook_add_inline(base + kMovieCount, &hook_movie_count), "game:play");
     }
     const int64_t period = config_get_int("fefw", "clock_log", 10);
     g_clock_period.store(static_cast<int>(std::clamp<int64_t>(period, 0, 3600)));

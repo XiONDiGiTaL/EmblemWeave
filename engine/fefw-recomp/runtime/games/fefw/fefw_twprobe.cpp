@@ -454,13 +454,13 @@ void caller_report() {
 
 void twprobe_start(uint64_t base) {
     if (config_get_int("fefw", "tw_hooks", 0) == 2) {
-        hook_add_entry(base + 0x568880, &hook_print_any);
-        hook_add_entry(base + 0x566e80, &hook_print_any);
+        hook_owned(hook_add_entry(base + 0x568880, &hook_print_any), "game:twprobe");
+        hook_owned(hook_add_entry(base + 0x566e80, &hook_print_any), "game:twprobe");
         std::thread([] { Sleep(55000); caller_report(); }).detach();
         NXLOG_I(kTag, "print-caller hooks on");
     } else if (config_get_int("fefw", "tw_hooks", 0) == 1) {
-        hook_add_entry(base + 0x59c320, &hook_textbox_update);
-        hook_add_entry(base + 0x568880, &hook_print16);
+        hook_owned(hook_add_entry(base + 0x59c320, &hook_textbox_update), "game:twprobe");
+        hook_owned(hook_add_entry(base + 0x568880, &hook_print16), "game:twprobe");
         NXLOG_I(kTag, "typewriter hooks on");
     }
     const double at = config_get_double("fefw", "tw_probe", 0.0);

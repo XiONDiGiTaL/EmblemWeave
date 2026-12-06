@@ -136,17 +136,17 @@ void crowd_install(uint64_t base, double npc_distance) {
     g_npc_model = m > 0 ? m : g_npc;
     g_npc_radius = r > 0 ? r : g_npc;
     g_npc_budget = b > 0 ? b : g_npc;
-    hook_add_inline(base + kHubRadius, &hook_hub_radius);
-    hook_add_inline(base + kModelLimit, &hook_model_limit);
+    hook_owned(hook_add_inline(base + kHubRadius, &hook_hub_radius), "game:crowd");
+    hook_owned(hook_add_inline(base + kModelLimit, &hook_model_limit), "game:crowd");
     if (g_npc_budget > 1.0)
-        for (uint64_t off : kCrowdBudget) hook_add_inline(base + off, &hook_crowd_budget);
+        for (uint64_t off : kCrowdBudget) hook_owned(hook_add_inline(base + off, &hook_crowd_budget), "game:crowd");
     NXLOG_I(kTag, "hub NPCs x%.2f (%s; 1 = the game's own): model limit x%.2f%s, display distance x%.2f%s, budget x%.2f%s", g_npc,
             ini > 0.0 ? "[fefw] npc_distance" : "[display] npc_distance", g_npc_model, m > 0 ? " ([fefw] npc_model_limit)" : "",
             g_npc_radius, r > 0 ? " ([fefw] npc_radius)" : "", g_npc_budget, b > 0 ? " ([fefw] npc_budget)" : "");
     if (config_get_bool("fefw", "npc_log", false)) {
         g_crowd_base = base;
-        hook_add_inline(base + kCrowdRef, &hook_crowd_ref);
-        hook_add_entry(base + kShowHide, &hook_show_hide);
+        hook_owned(hook_add_inline(base + kCrowdRef, &hook_crowd_ref), "game:crowd");
+        hook_owned(hook_add_entry(base + kShowHide, &hook_show_hide), "game:crowd");
         NXLOG_I(kTag, "npc log: character show / hide changes are logged ([fefw] npc_log)");
     }
 }
