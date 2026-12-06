@@ -339,6 +339,14 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
 #endif
     CHECK(h->host_id != nullptr && h->host_name != nullptr);
     CHECK(h->host_version != nullptr);
+    // The build identity: a tree with git reports the commit this build was made from, through the same macro the About page
+    // uses (defined on the nxrt target, not per source). A tree without git reports an empty string, never a made-up one.
+#ifdef NXRT_BUILD_COMMIT
+    CHECK_EQ(std::string(h->host_version ? h->host_version : ""), std::string(NXRT_BUILD_COMMIT));
+    CHECK(h->host_version != nullptr && h->host_version[0] != '\0');
+#else
+    CHECK_EQ(std::string(h->host_version ? h->host_version : ""), std::string(""));
+#endif
     CHECK((h->capabilities & nxp::kCapHostInfo) != 0);
     CHECK((h->capabilities & nxp::kCapNxmod) != 0);
     CHECK((h->capabilities & nxp::kCapInput) != 0);

@@ -69,6 +69,20 @@ endif()
 set(NXRT_HOST_ID "${NXRT_HOST_ID}" CACHE STRING "Product id this runtime reports through nxp.host")
 set(NXRT_HOST_NAME "${NXRT_HOST_NAME}" CACHE STRING "Product name this runtime reports through nxp.host")
 
+# The commit this build was made from, for the F1 menu's About page and for nxp.host's host_version (a bug report needs to name
+# the build). Read when CMake configures; a source tree without git leaves it unset, and both readers then report nothing rather
+# than a made-up value. It is a target-wide definition, not a per-source one: nxp.host needed it in src/services/mod_nxp_host.cpp
+# while the compiler only had it for the About page, so the identity came out empty.
+find_package(Git QUIET)
+set(NXRT_BUILD_COMMIT "")
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=10 HEAD
+        OUTPUT_VARIABLE NXRT_BUILD_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _nxrt_git_rc)
+    if(NOT _nxrt_git_rc EQUAL 0)
+        set(NXRT_BUILD_COMMIT "")
+    endif()
+endif()
+
 # Optional upscaler backends (header-only SDKs, runtime DLLs loaded from upscalers/ folders).
 # Disabling removes the corresponding headers from the build and the mode from the UI.
 option(NXRT_UPSCALER_FSR "AMD FidelityFX FSR 1/3/4 via FFX API (temporal_ffx.cpp)" ON)
@@ -264,6 +278,7 @@ endif()
 target_compile_definitions(nxrt PUBLIC
     NXRT_HOST_ID="${NXRT_HOST_ID}"
     NXRT_HOST_NAME="${NXRT_HOST_NAME}"
+
     NXRT_DAV1D=${NXRT_DAV1D}
     NXRT_LIBVPX=${NXRT_LIBVPX}
     NXRT_UPSCALER_FSR=${_nxrt_upscaler_fsr}
@@ -272,6 +287,9 @@ target_compile_definitions(nxrt PUBLIC
     NXRT_UPSCALER_NIS=${_nxrt_upscaler_nis}
     NXRT_UPSCALER_MAKO=${_nxrt_upscaler_mako}
 )
+if(NXRT_BUILD_COMMIT)
+    target_compile_definitions(nxrt PUBLIC NXRT_BUILD_COMMIT="${NXRT_BUILD_COMMIT}")
+endif()
 include(cmake/media_deps.cmake)   # libvpx for the Switch 2 video decoders (optional)
 
 if(NXRT_BUILD_TESTS)

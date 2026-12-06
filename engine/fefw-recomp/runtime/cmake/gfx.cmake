@@ -118,15 +118,8 @@ endif()
 if(NXRT_UNITY_BUILD)
     set_target_properties(nxrt_gfx PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 4)
 endif()
-# The About page of the F1 menu shows the commit this build was made from (read when CMake configures; absent without git).
-find_package(Git QUIET)
-if(GIT_FOUND)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=10 HEAD
-        OUTPUT_VARIABLE NXRT_BUILD_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _nxrt_git_rc)
-    if(_nxrt_git_rc EQUAL 0 AND NXRT_BUILD_COMMIT)
-        set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/play/play_ui_about.cpp" PROPERTIES COMPILE_DEFINITIONS "NXRT_BUILD_COMMIT=\"${NXRT_BUILD_COMMIT}\"")
-    endif()
-endif()
+# NXRT_BUILD_COMMIT (the About page of the F1 menu, and nxp.host's host_version) is read once in the main CMakeLists.txt and
+# defined on the nxrt target, so every source that reports the build sees it, not just the About page.
 target_include_directories(nxrt_gfx PUBLIC include src/gfx/nvn/third_party PRIVATE src/gfx src/gfx/nvn)
 target_link_libraries(nxrt_gfx PUBLIC nxrt nxrt_volk nxrt_vma nxrt_imgui nxrt_tiling nxrt_astc2bc7 nxrt_zstd SDL3::SDL3-static)
 # Upscaler feature gates are propagated from nxrt (main CMakeLists.txt converts ON/OFF to 1/0)
