@@ -24,6 +24,7 @@ namespace nxrt::services::fs {
 namespace {
 
 std::atomic<int> g_crash_point{0};
+std::atomic<int> g_commit_fault{0};
 
 stdfs::path u8(const std::string& s) { return stdfs::u8path(s); }
 std::string to_u8(const stdfs::path& p) {
@@ -93,7 +94,7 @@ private:
 // Applies a decided commit. Marker lines: "W <work folder>", "R <committed folder>", then "D rel" (delete), "M rel" (make folder),
 // "F rel" (move file work -> committed). Every step can be repeated, so a commit interrupted here is finished by running it again.
 // Returns the number of steps, -1 when the marker cannot be read. `stop_after` (> 0) stops after that many steps (crash simulation).
-int apply_marker(const stdfs::path& marker, int stop_after = 0) {
+int apply_marker(const stdfs::path& marker, int stop_after = 0, int fail_step = 0) {
     std::ifstream in(marker, std::ios::binary);
     if (!in) return -1;
     std::string line;
@@ -104,6 +105,12 @@ int apply_marker(const stdfs::path& marker, int stop_after = 0) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
         if (line.size() < 3) continue;
         const std::string arg = line.substr(2);
+        // A step that cannot be written (a locked file, a full disk) fails like a crash inside the apply: the marker stays decided
+        // and the next recover() runs it again, so the slot is finished before it is read.
+        if (fail_step > 0 && line[0] != 'W' && line[0] != 'R' && n + 1 == fail_step) {
+            NXLOG_E("fs", "commit: applying step %d (%s %s) failed: simulated write failure", fail_step, std::string(1, line[0]).c_str(), arg.c_str());
+            return -1;
+        }
         if (line[0] == 'W') work = u8(arg);
         else if (line[0] == 'R') root = u8(arg);
         else if (work.empty() || root.empty()) continue;
@@ -377,6 +384,7 @@ Volume::~Volume() {
 bool Volume::ok() const { return p_->ok; }
 
 void Volume::set_crash_point_for_tests(int point) { g_crash_point = point; }
+void Volume::set_commit_fault_for_tests(int fault) { g_commit_fault = fault; }
 
 void Volume::recover(const std::string& root_s) {
     const stdfs::path root = u8(root_s);
@@ -572,6 +580,7 @@ uint64_t Volume::used_bytes() {
 uint32_t Volume::commit() {
     if (!p_->journal) return 0;
     if (read_only_) return 0;
+    const int fault = g_commit_fault.exchange(kFaultNone);   // one shot: the next commit is unaffected
     Impl& s = *p_;
     std::lock_guard<std::mutex> lk(s.mu);
     SaveFolderLock lock(to_u8(s.root));
@@ -593,6 +602,7 @@ uint32_t Volume::commit() {
     for (const std::string& t : s.tomb) body += "D " + rel_of(t) + "\n";
     int changes = static_cast<int>(s.tomb.size());
     std::vector<std::string> files, dirs;
+    bool flushed = true;
     for (stdfs::recursive_directory_iterator it(s.work, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string rel = to_u8(stdfs::relative(it->path(), s.work, ec));
         std::string g = rel;
@@ -601,30 +611,46 @@ uint32_t Volume::commit() {
             dirs.push_back(g);
         } else {
             files.push_back(g);
-            nxrt::platform::file_sync(to_u8(it->path()).c_str());
+            if (!nxrt::platform::file_sync(to_u8(it->path()).c_str())) flushed = false;
+            if (fault == kFaultFlush) flushed = false;   // simulated: the changed file did not reach the disk
         }
+    }
+    // The changes are not on the disk yet, so nothing may be decided: the committed slot stays as it was and the work folder keeps
+    // the new data for the next commit.
+    if (!flushed) {
+        NXLOG_E("fs", "save commit %s: flushing a changed file failed; nothing was committed", to_u8(s.root).c_str());
+        return rc::kGenericFailure;
     }
     for (const std::string& d : dirs) body += "M " + d + "\n";
     for (const std::string& f : files) body += "F " + f + "\n";
     changes += static_cast<int>(dirs.size() + files.size());
+    bool journal_written = false;
     {
         std::ofstream j(s.journal_file, std::ios::binary | std::ios::trunc);
         j << body;
         j.flush();
-        if (!j) {
-            NXLOG_E("fs", "save commit %s: writing the journal failed", to_u8(s.root).c_str());
-            return rc::kGenericFailure;
-        }
+        if (fault == kFaultJournalWrite) j.setstate(std::ios::failbit);   // simulated: the body did not make it
+        journal_written = static_cast<bool>(j);
     }
-    nxrt::platform::file_sync(to_u8(s.journal_file).c_str());
-    if (!nxrt::platform::file_rename(to_u8(s.journal_file).c_str(), to_u8(s.marker).c_str(), true)) {
+    if (!journal_written) {
+        NXLOG_E("fs", "save commit %s: writing the journal failed", to_u8(s.root).c_str());
+        stdfs::remove(s.journal_file, ec);   // nothing was decided: leave no journal behind to be mistaken for one
+        return rc::kGenericFailure;
+    }
+    if (fault == kFaultJournalSync || !nxrt::platform::file_sync(to_u8(s.journal_file).c_str())) {
+        NXLOG_E("fs", "save commit %s: the journal did not reach the disk, so it is not made the marker", to_u8(s.root).c_str());
+        stdfs::remove(s.journal_file, ec);
+        return rc::kGenericFailure;
+    }
+    if (fault == kFaultDecideRename || !nxrt::platform::file_rename(to_u8(s.journal_file).c_str(), to_u8(s.marker).c_str(), true)) {
         NXLOG_E("fs", "save commit %s: making the decided marker failed", to_u8(s.root).c_str());
+        stdfs::remove(s.journal_file, ec);
         return rc::kGenericFailure;
     }
     if (g_crash_point == 1) return rc::kGenericFailure;   // decided, nothing applied
 
     // Phase 2: apply. A crash in here is repaired by the next recover().
-    const int applied = apply_marker(s.marker, g_crash_point == 2 ? 1 : 0);
+    const int applied = apply_marker(s.marker, g_crash_point == 2 ? 1 : 0, fault == kFaultApply ? 1 : 0);
     if (g_crash_point == 2) return rc::kGenericFailure;
     if (applied < 0) {
         NXLOG_E("fs", "save commit %s: applying the decided marker failed", to_u8(s.root).c_str());

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 
 #include "../src/services/fs_volume.h"
 #include "nxrt/platform.h"
@@ -447,4 +448,101 @@ NXTEST(journal_space_accounting) {
     CHECK_EQ(v.used_bytes(), 300u);
     CHECK_EQ(v.delete_file("/f"), 0u);
     CHECK_EQ(v.used_bytes(), 0u);
+}
+
+// ---- write failures per journal phase ---------------------------------------------------------------------------------------
+// Each phase of commit() can fail at its write. The contract is the same for all of them: the committed slot is either exactly the
+// old save or exactly the new one, never a mixture, and the volume stays usable once the failure is gone.
+
+namespace {
+
+using Snap = std::map<std::string, std::string>;   // committed file (relative, '/') -> exact contents
+
+Snap snapshot(const stdfs::path& root) {
+    Snap s;
+    std::error_code ec;
+    for (stdfs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_directory(ec)) continue;
+        std::ifstream in(it->path(), std::ios::binary);
+        s[stdfs::relative(it->path(), root, ec).generic_string()] = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    return s;
+}
+
+Snap want_new_state() { return Snap{{"added", "added"}, {"save0", "new0"}, {"save1", "old1"}}; }
+
+stdfs::path current_journal_path(const TempDir& t) { return t.p / ("save.journal." + std::to_string(GetCurrentProcessId())); }
+
+// The old save ("old0", "old1", "doomed") committed; three pending changes (rewrite save0, delete doomed, add "added").
+void write_new_state(Volume& v) {
+    CHECK(put(v, "/save0", "new0", false));
+    CHECK_EQ(v.delete_file("/doomed"), 0u);
+    CHECK(put(v, "/added", "added"));
+}
+
+void write_old_state(Volume& v) {
+    CHECK(put(v, "/save0", "old0"));
+    CHECK(put(v, "/save1", "old1"));
+    CHECK(put(v, "/doomed", "gone"));
+    CHECK_EQ(v.commit(), 0u);
+}
+
+}  // namespace
+
+NXTEST(journal_phase_write_failure_keeps_the_old_slot) {
+    const int phases[] = {Volume::kFaultFlush, Volume::kFaultJournalWrite, Volume::kFaultJournalSync, Volume::kFaultDecideRename};
+    for (int phase : phases) {
+        TempDir t("phasefault");
+        Volume v(t.root("save"), true, false, 0);
+        REQUIRE(v.ok());
+        write_old_state(v);
+        const Snap before = snapshot(t.p / "save");
+        REQUIRE(before.size() == 3);
+
+        write_new_state(v);
+        Volume::set_commit_fault_for_tests(phase);
+        CHECK_MSG(v.commit() != 0, "a write failure in a journal phase must fail the commit");
+        CHECK_MSG(snapshot(t.p / "save") == before, "the committed slot changed although the commit failed");
+        CHECK_MSG(!stdfs::exists(t.p / "save.commit"), "nothing was decided, so no marker may be left");
+        CHECK_MSG(!stdfs::exists(current_journal_path(t)), "a journal that was never decided must not be left behind");
+
+        // The slot is still usable, and the retried commit lands the complete new state in one go.
+        CHECK_EQ(v.commit(), 0u);
+        CHECK_MSG(snapshot(t.p / "save") == want_new_state(), "the retried commit did not write the complete new slot");
+        CHECK_EQ(read_all(v, "/save0"), std::string("new0"));
+        CHECK_EQ(read_all(v, "/added"), std::string("added"));
+        CHECK(!stdfs::exists(t.p / "save.commit"));
+        std::error_code ec;
+        stdfs::remove_all(t.p / ("save.work." + std::to_string(GetCurrentProcessId())), ec);
+    }
+}
+
+NXTEST(journal_apply_write_failure_rolls_forward_whole) {
+    TempDir t("applyfault");
+    {
+        Volume v(t.root("save"), true, false, 0);
+        REQUIRE(v.ok());
+        write_old_state(v);
+        const Snap before = snapshot(t.p / "save");
+        write_new_state(v);
+        Volume::set_commit_fault_for_tests(Volume::kFaultApply);
+        CHECK_MSG(v.commit() != 0, "a write failure in the apply phase must fail the commit");
+        CHECK_MSG(stdfs::exists(t.p / "save.commit"), "the decided marker is the only copy of the new save: it must stay");
+        CHECK_MSG(snapshot(t.p / "save") == before, "the failed apply step must leave the old slot untouched");
+    }
+    // The next mount finishes the decided commit before the save is read.
+    Volume v(t.root("save"), true, false, 0);
+    CHECK(!stdfs::exists(t.p / "save.commit"));
+    CHECK_MSG(snapshot(t.p / "save") == want_new_state(), "the rolled-forward slot is not exactly the new save");
+    CHECK_EQ(read_all(v, "/save0"), std::string("new0"));
+    CHECK_EQ(read_all(v, "/save1"), std::string("old1"));
+    CHECK_EQ(read_all(v, "/added"), std::string("added"));
+    uint32_t type = 0;
+    CHECK_EQ(v.entry_type("/doomed", &type), rc::kPathNotFound);
+    CHECK(!stdfs::exists(t.p / ("save.journal." + std::to_string(GetCurrentProcessId()))));
+
+    // And the slot keeps committing after the repair.
+    CHECK(put(v, "/save1", "later", false));
+    CHECK_EQ(v.commit(), 0u);
+    CHECK_EQ(read_all(v, "/save1"), std::string("later"));
 }

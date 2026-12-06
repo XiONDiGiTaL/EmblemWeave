@@ -104,6 +104,17 @@ public:
     // Test hook: when set to 1 commit() stops after phase 1 (the marker is written, nothing applied); 2 stops inside phase 2 after the
     // first applied change. The volume object is left as a crashed process would leave the folders.
     static void set_crash_point_for_tests(int point);
+    // Test hook: make one write of the next commit() fail, at the phase named. One shot: the commit consumes it. Each fault leaves
+    // either the old slot (phases before the decision) or a decided marker the next mount finishes (kFaultApply), never a half slot.
+    enum CommitFault : int {
+        kFaultNone = 0,
+        kFaultFlush = 1,          // a changed file cannot be flushed to disk
+        kFaultJournalWrite = 2,   // the journal body cannot be written
+        kFaultJournalSync = 3,    // the journal cannot be synced before the rename
+        kFaultDecideRename = 4,   // the journal cannot be renamed to the decided marker
+        kFaultApply = 5,          // the first phase-2 step cannot be applied
+    };
+    static void set_commit_fault_for_tests(int fault);
 
 private:
     struct Impl;
