@@ -214,16 +214,38 @@ void check_hook(const char* api_fn, const char* kind, uint64_t addr) {
             static_cast<unsigned long long>(addr), kind);
 }
 
+// Two mods at one site: report the clash while the mods load, before either hook can run, naming the target and both owners in the
+// log and in the start-up notice. The order that decides is the registration order, and it is deterministic here: installed_mods()
+// sorts by folder name (case-insensitive) and a mod registers its hooks in its own nxmod_init. An entry or midhook that returns
+// nonzero ends the chain, so the first-loaded mod owns the decision; inline hooks all run, in that same order.
+void note_hook_clash(uint64_t addr, ::nxrt::HookKind kind, const char* kind_name) {
+    const Mod* m = st().in_init;
+    if (!m) return;   // the runtime's own hooks are labelled where they are added, not here
+    char chain[4 * ::nxrt::kHookOwnerMax] = {};
+    if (::nxrt::hook_note_conflict(addr, kind, m->name.c_str(), chain, sizeof chain) == 0) return;
+    const char* owners = chain[0] ? chain : "?";
+    NXLOG_W(kTag, "%s: also hooks 0x%llx (%s), which another mod took first: %s. They run in mod folder order; an %s that returns "
+                  "nonzero ends the chain, so the first mod decides.",
+            m->name.c_str(), static_cast<unsigned long long>(addr), kind_name, owners, kind_name);
+    char target[32];
+    std::snprintf(target, sizeof target, "0x%llx", static_cast<unsigned long long>(addr));
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().notices.push_back(std::string(owners) + " both hook " + target + " (" + kind_name + "); they run in that order");
+}
+
 uint32_t api_hook_inline(uint64_t addr, NxModInlineFn fn, void* user) {
     check_hook("hook_inline", "inline", addr);
+    note_hook_clash(addr, ::nxrt::HookKind::Inline, "inline");
     return track(hook_add_inline(addr, fn, user));
 }
 uint32_t api_hook_mid(uint64_t addr, NxModSiteFn fn, void* user) {
     check_hook("hook_mid", "midhook", addr);
+    note_hook_clash(addr, ::nxrt::HookKind::Mid, "midhook");
     return track(hook_add_mid(addr, fn, user));
 }
 uint32_t api_hook_entry(uint64_t addr, NxModSiteFn fn, void* user) {
     check_hook("hook_entry", "entryhook", addr);
+    note_hook_clash(addr, ::nxrt::HookKind::Entry, "entryhook");
     return track(hook_add_entry(addr, fn, user));
 }
 int api_hook_remove(uint32_t id) { return hook_remove(id) ? 1 : 0; }

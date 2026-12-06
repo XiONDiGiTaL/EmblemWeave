@@ -71,6 +71,22 @@ Rules enforced by the registry:
 
 A host adds its interfaces before it loads mods. `nxp.nxmod` version 1 is registered on first use.
 
+## Two mods at one hook site
+
+Hooks at one address form a chain in registration order, and EmblemWeave makes that order deterministic: mods load in
+folder-name order (case-insensitive, `installed_mods()`), the DLLs inside one mod folder load in name order, and a mod
+registers its hooks in its own `nxmod_init`. The same mod therefore runs first on every start.
+
+- `hook_inline`: every hook runs, in that order.
+- `hook_mid` / `hook_entry`: the first hook that returns nonzero ends the chain, so the earliest-loaded mod owns the
+decision; a later mod's hook runs only when the earlier one passes.
+- Detection: when a mod registers at a site another mod already took, `api_hook_*` calls `nxrt::hook_note_conflict`
+  (`include/nxrt/hooks.h`) before the hook is added. The host logs a warning and adds a start-up notice naming the target,
+  the kind and both owners in chain order — before either hook can run. `hook_conflicts` / `hook_conflict_report` answer
+  the same question for the diagnostics readers, and the crash report carries that text.
+- A clash is reported, not refused. Refusing would break mods that legitimately share a site, and the order above is
+  already deterministic; what was missing was that nobody said which mods met at which address.
+
 ## Version 5 is not part of EmblemWeave's lineage
 
 EmblemWeave goes from 4 to 6. Version 5 was ObeliskChamber's `open_list` variant, which placed `open_list` in the
@@ -86,6 +102,9 @@ named interface such as `obeliskchamber.list`.
 - compile-time offsets for every version-3/4 member against the pre-v6 table, and `get_interface` as the last member;
 - registration, lookup, version 0, older/newer requests, unknown and invalid names, duplicates and bad versions;
 - the `nxp.nxmod` bridge through the real `get_interface`, including the names this host does not own;
+- two code mods at one site (`tests/test_mod_api.cpp`, group `mod_api`): `hook_note_conflict` reports both owners in run
+  order before either hook is called, a different kind at the same address is not a clash, the report names the target and
+  both mods, and one mod leaving ends the clash;
 - `nxp.host` through the real `get_interface` (`tests/test_mod_nxp.cpp`, group `nxmod_nxp`): the published size, the host
   id/name matching the build's own `NXRT_HOST_ID` / `NXRT_HOST_NAME`, the build identity, the API and ABI versions, the
   capability bits it sets and the ones it clears, and that a newer version request is refused while 0 answers the same table;

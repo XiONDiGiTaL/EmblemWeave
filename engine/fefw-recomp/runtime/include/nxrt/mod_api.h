@@ -128,7 +128,11 @@ typedef struct NxModApi {
      * level 0 error, 1 warning, 2 info, 3 debug */
     void (*log)(const struct NxModApi* api, int level, const char* text);
 
-    /* hooks at lifted sites (absolute guest addresses); each returns an id, 0 on failure. All of a mod's hooks are removed if it declines. */
+    /* hooks at lifted sites (absolute guest addresses); each returns an id, 0 on failure. All of a mod's hooks are removed if it declines.
+     * Two mods may hook one site, and the outcome is defined: hooks run in the order their mods loaded (mod folder name order,
+     * case-insensitive, the same on every start), and a hook_entry or hook_mid that returns nonzero ends the chain, so the
+     * earliest-loaded mod decides; hook_inline hooks all run, in that order. When a second mod registers at a site another mod
+     * already took, the host reports it once, naming the target and both mods, in the log and in the start-up notice. */
     uint32_t (*hook_inline)(uint64_t addr, NxModInlineFn fn, void* user);
     uint32_t (*hook_mid)(uint64_t addr, NxModSiteFn fn, void* user);
     uint32_t (*hook_entry)(uint64_t addr, NxModSiteFn fn, void* user);

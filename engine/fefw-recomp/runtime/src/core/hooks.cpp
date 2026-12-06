@@ -302,6 +302,39 @@ size_t hook_conflict_report(char* out, size_t cap) {
     return used;
 }
 
+size_t hook_note_conflict(uint64_t addr, HookKind kind, const char* new_owner, char* out, size_t cap) {
+    if (out && cap) out[0] = 0;
+    std::lock_guard<std::mutex> lk(g_write);
+    const char* who = new_owner && *new_owner ? new_owner : "?";
+    size_t existing = 0;
+    size_t used = 0;
+    bool fits = out && cap > 0;
+    for (const auto& h : g_all) {
+        if (h->addr != addr || h->kind != kind) continue;
+        if (fits) {
+            const int w = std::snprintf(out + used, cap - used, "%s%s", existing ? " -> " : "", owner_or_unknown(*h));
+            if (w < 0 || static_cast<size_t>(w) >= cap - used) {
+                out[0] = 0;
+                fits = false;
+            } else {
+                used += static_cast<size_t>(w);
+            }
+        }
+        existing++;
+    }
+    if (existing == 0) return 0;
+    if (fits) {
+        const int w = std::snprintf(out + used, cap - used, " -> %s", who);
+        if (w < 0 || static_cast<size_t>(w) >= cap - used) out[0] = 0;
+    }
+    // At registration, not on the first call: whoever reads the log or the start-up notice learns about the clash before the
+    // game reaches the site, and the message says which hook decides.
+    NXLOG_W("hooks", "site 0x%016llx %s: %zu hook(s) already there, %s joins last; the chain runs in registration order and for "
+                      "entry and midhooks the first hook that returns nonzero ends it",
+            static_cast<unsigned long long>(addr), kind_name(kind), existing, who);
+    return existing;
+}
+
 size_t hook_count() {
     std::lock_guard<std::mutex> lk(g_write);
     return g_all.size();

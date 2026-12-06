@@ -62,6 +62,14 @@ inline uint32_t hook_owned(uint32_t id, const char* owner) {
     return id;
 }
 
+// A caller is about to add a hook at a site that other hooks already use: describes the clash once, at registration and before
+// any of them can run. Returns the hooks already at the site (0: no clash, nothing logged, `out` left empty). `out` receives the
+// chain with the new owner last ("modA -> modB"), bounded and NUL-terminated; a name that does not fit leaves it empty rather
+// than truncated. The logged warning names the target, the kind, the owners and the order that decides. The chain order is the
+// registration order, so with a deterministic loader (EmblemWeave loads mods in folder-name order) the same mod wins every run.
+// This is a registration-time diagnostic: it takes the registration lock and must not be called from a hook or a frame callback.
+size_t hook_note_conflict(uint64_t addr, HookKind kind, const char* new_owner, char* out, size_t cap);
+
 struct HookChainInfo {
     uint64_t addr = 0;
     HookKind kind = HookKind::Inline;
