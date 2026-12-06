@@ -73,6 +73,9 @@ void handle_word_probe_reset();
 // Brings the Vulkan layer up on a device without touching the NVN entry points (tests of nvn_gpu_*.cpp).
 bool init_for_test(gfx::Device& dev, gfx::Renderer* renderer = nullptr);
 void shutdown_for_test();
+// Test hook: takes the next submission serial without recording anything, as a submission that is queued and not recorded yet does.
+// A deferred destroy queued while this serial is outstanding must not run: the queued submission may still read the object.
+uint64_t reserve_submission_for_tests();
 
 // ---- the recording context of one submission ---------------------------------------------------------------------------
 struct UploadAlloc {

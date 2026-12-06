@@ -210,7 +210,11 @@ void absorb_pending_destroy() {
         std::lock_guard<std::mutex> lk(g->dmu);
         pend.swap(g->pending_destroy);
     }
-    const uint64_t s = g->recording ? g->recording : g->submitted;
+    // A submission is reserved when it is queued, before the render thread records it, so a destroy queued after it must wait for
+    // that reservation: stamping only the last recorded serial let a destroy run while a submission queued before it was still
+    // waiting to be recorded and would read the object (a retire from another thread's frame is enough to get there).
+    uint64_t s = g->reserved.load(std::memory_order_relaxed);
+    if (std::this_thread::get_id() == g->tid) s = std::max(s, std::max(g->submitted, g->recording));
     for (auto& fn : pend) g->deferred.push_back({s, std::move(fn)});
 }
 
@@ -1612,6 +1616,11 @@ void drain_pending_destroy() {
 
 bool init_for_test(gfx::Device& dev, gfx::Renderer* renderer) { return bring_up(dev, renderer, nullptr, false); }
 void shutdown_for_test() { tear_down(); }
+
+uint64_t reserve_submission_for_tests() {
+    if (!g) return 0;
+    return g->reserved.fetch_add(1, std::memory_order_relaxed) + 1;   // a submission queued and not yet recorded
+}
 
 }  // namespace nxrt::nvn::be::gpu
 
