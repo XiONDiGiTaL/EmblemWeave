@@ -1472,10 +1472,25 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
             desired.insert("audio.eq_preamp".to_string(), format!("{preamp:.1}"));
         }
         let (pending, kept) = waiting(&desired, &l.values);
-        let summary = format!("Master {:.0} %  ·  EQ {}", l.volume * 100.0, if a.eq { "on" } else { "off" });
+        let summary = crate::i18n::tr_args(
+            "Master {level} %  ·  EQ {state}",
+            &[
+                ("level", format!("{:.0}", l.volume * 100.0)),
+                ("state", crate::i18n::tr(if a.eq { "on" } else { "off" })),
+            ],
+        );
         widgets::section_drawer(ui, &p, "audio-live", "What the game will start with", &summary, false, |ui| {
             widgets::kv(ui, &p, "Master volume", &format!("{:.0} %", l.volume * 100.0));
-            widgets::kv(ui, &p, "Equalizer", &format!("{} ({})", if a.eq { "on" } else { "off" }, eq_preset_label(&a.eq_preset)));
+            widgets::kv(
+                ui,
+                &p,
+                "Equalizer",
+                &format!(
+                    "{} ({})",
+                    crate::i18n::tr(if a.eq { "on" } else { "off" }),
+                    crate::i18n::tr(eq_preset_label(&a.eq_preset))
+                ),
+            );
             waiting_line(ui, &p, pending, kept);
         });
     }
