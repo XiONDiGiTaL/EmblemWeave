@@ -62,6 +62,10 @@ endif()
 set(FEFW_RUNTIME_DIR "${FEFW_ROOT}/runtime" CACHE PATH "runtime source tree compiled into fefw.exe")
 set(NXRT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(NXRT_GAMES "fefw" CACHE STRING "" FORCE)            # runtime/games/fefw only
+# The product this game build reports to mods through nxp.host (Trinity's NxpHostInfoApi): the launcher that ships it, not
+# the runtime's folder name. The runtime's source is shared with other hosts, so its identity is set here, before it is added.
+set(NXRT_HOST_ID "emblemweave" CACHE STRING "product id nxp.host reports")
+set(NXRT_HOST_NAME "EmblemWeave" CACHE STRING "product name nxp.host reports")
 set(NXRT_RECOMP_INCLUDE "${FEFW_ROOT}/recomp/include" CACHE PATH "")
 # Drop OFF values that older game builds cached automatically when the sources were missing.
 if(DEFINED CACHE{NXRT_ASTC2BC7} AND NOT NXRT_ASTC2BC7)

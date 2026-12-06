@@ -56,6 +56,19 @@ endif()
 
 option(NXRT_BUILD_TESTS "Build the nxrt_tests executable and register its CTest entries" ON)
 
+# The product this runtime is built into, reported to mods through nxp.host (Trinity's NxpHostInfoApi). The runtime's source
+# is shared by several hosts (EmblemWeave, fefw-recomp, ObeliskChamber), so the identity is a build input rather than a
+# constant in a .cpp: a host's top-level CMakeLists sets these before add_subdirectory(runtime), and a plain build of this
+# tree answers with the project it lives in. Empty means the build knows no host, which a mod reads as unknown.
+if(NOT DEFINED NXRT_HOST_ID)
+    set(NXRT_HOST_ID "fefw-recomp")
+endif()
+if(NOT DEFINED NXRT_HOST_NAME)
+    set(NXRT_HOST_NAME "fefw-recomp")
+endif()
+set(NXRT_HOST_ID "${NXRT_HOST_ID}" CACHE STRING "Product id this runtime reports through nxp.host")
+set(NXRT_HOST_NAME "${NXRT_HOST_NAME}" CACHE STRING "Product name this runtime reports through nxp.host")
+
 # Optional upscaler backends (header-only SDKs, runtime DLLs loaded from upscalers/ folders).
 # Disabling removes the corresponding headers from the build and the mode from the UI.
 option(NXRT_UPSCALER_FSR "AMD FidelityFX FSR 1/3/4 via FFX API (temporal_ffx.cpp)" ON)
@@ -249,6 +262,8 @@ endif()
 
 # Propagate feature gates as compile definitions for conditional compilation in headers
 target_compile_definitions(nxrt PUBLIC
+    NXRT_HOST_ID="${NXRT_HOST_ID}"
+    NXRT_HOST_NAME="${NXRT_HOST_NAME}"
     NXRT_DAV1D=${NXRT_DAV1D}
     NXRT_LIBVPX=${NXRT_LIBVPX}
     NXRT_UPSCALER_FSR=${_nxrt_upscaler_fsr}

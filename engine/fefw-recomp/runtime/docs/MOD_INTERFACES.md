@@ -35,7 +35,7 @@ implements; it does not synthesize another host's names.
 | Name | Owner | Meaning |
 | --- | --- | --- |
 | `nxp.nxmod` | NXP (shared) | Version 1. The host's own `NxModApi` table. |
-| `nxp.host` | NXP (shared) | Version 1. Host id, name, build identity, `NxModApi` version, ABI version and capability bits. Served by this runtime (`src/services/mod_nxp_host.cpp`), so a code mod can name its host rather than infer it. Published at the short size (through `capabilities`): the appended `game_language` is absent and `NXP_CAP_GAME_LANGUAGE` is clear until the runtime knows the game's language as a BCP-47 tag. |
+| `nxp.host` | NXP (shared) | Version 1. Host id, name, build identity, `NxModApi` version, ABI version and capability bits. Served by this runtime (`src/services/mod_nxp_host.cpp`), so a code mod can name its host rather than infer it. The id and name are build inputs (`NXRT_HOST_ID` / `NXRT_HOST_NAME`): `game-build/fefw/CMakeLists.txt` sets them to the launcher's product, and a plain build of the runtime tree answers `fefw-recomp`, so a build for another host does not misreport itself. An empty id means the build knows no host. Published at the short size (through `capabilities`): the appended `game_language` is absent and `NXP_CAP_GAME_LANGUAGE` is clear until the runtime knows the game's language as a BCP-47 tag. |
 | `nxp.ui` | NXP (shared) | The portable panel canvas (Trinity's adapter). |
 | `nxp.settings`, `nxp.files`, `nxp.frame` | NXP (shared) | The other NXP v1 services (Trinity's adapter). |
 | `emblemweave.*` | EmblemWeave | Host-only interfaces and game integrations. |
@@ -87,8 +87,8 @@ named interface such as `obeliskchamber.list`.
 - registration, lookup, version 0, older/newer requests, unknown and invalid names, duplicates and bad versions;
 - the `nxp.nxmod` bridge through the real `get_interface`, including the names this host does not own;
 - `nxp.host` through the real `get_interface` (`tests/test_mod_nxp.cpp`, group `nxmod_nxp`): the published size, the host
-  id/name/build, the API and ABI versions, the capability bits it sets and the ones it clears, and that a newer version
-  request is refused while 0 answers the same table;
+  id/name matching the build's own `NXRT_HOST_ID` / `NXRT_HOST_NAME`, the build identity, the API and ABI versions, the
+  capability bits it sets and the ones it clears, and that a newer version request is refused while 0 answers the same table;
 - `tests/mods/test_mod.cpp`, a fixture DLL compiled as a version-3, version-4 and version-6 mod, loaded by
   `LoadLibraryExW` and called with the table `make_mod_api()` builds for `load_dll_mods`.
 

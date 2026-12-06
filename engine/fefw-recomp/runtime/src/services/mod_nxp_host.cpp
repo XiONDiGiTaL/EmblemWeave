@@ -24,10 +24,20 @@ constexpr const char* kBuildIdentity =
     "";
 #endif
 
-// The host name and id: what a mod names in its own log, and the prefix this runtime answers for. The launcher's product
-// name is the id here because the runtime is the launcher's engine build (fefw-recomp's own runtime answers "fefw-recomp").
-constexpr const char* kHostId = "emblemweave";
-constexpr const char* kHostName = "EmblemWeave";
+// The host's id and name are build inputs (NXRT_HOST_ID / NXRT_HOST_NAME, runtime/CMakeLists.txt), because this source is
+// shared by several hosts: EmblemWeave's game build sets them to its own product, and a plain build of this tree answers
+// with the project it lives in. Nothing here may name one host, or a different host's build would misreport itself. A build
+// that sets neither reports an empty id, which a mod reads as unknown.
+#if defined(NXRT_HOST_ID)
+constexpr const char* kHostId = NXRT_HOST_ID;
+#else
+constexpr const char* kHostId = "";
+#endif
+#if defined(NXRT_HOST_NAME)
+constexpr const char* kHostName = NXRT_HOST_NAME;
+#else
+constexpr const char* kHostName = "";
+#endif
 
 HostInfo g_table{};
 

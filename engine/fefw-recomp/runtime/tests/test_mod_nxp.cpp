@@ -329,8 +329,15 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
     CHECK_EQ(h->version, 1u);
     CHECK_EQ(h->api_version, NXMOD_API_VERSION);
     CHECK_EQ(h->abi_version, 1u);
-    CHECK_EQ(std::string(h->host_id ? h->host_id : ""), std::string("emblemweave"));
-    CHECK_EQ(std::string(h->host_name ? h->host_name : ""), std::string("EmblemWeave"));
+    // The identity is a build input, not a constant in the runtime: this asserts the table reports what the build was told
+    // (game-build/fefw/CMakeLists.txt sets EmblemWeave for a game build), so a build for another host cannot misreport itself.
+#ifdef NXRT_HOST_ID
+    CHECK_EQ(std::string(h->host_id ? h->host_id : ""), std::string(NXRT_HOST_ID));
+#endif
+#ifdef NXRT_HOST_NAME
+    CHECK_EQ(std::string(h->host_name ? h->host_name : ""), std::string(NXRT_HOST_NAME));
+#endif
+    CHECK(h->host_id != nullptr && h->host_name != nullptr);
     CHECK(h->host_version != nullptr);
     CHECK((h->capabilities & nxp::kCapHostInfo) != 0);
     CHECK((h->capabilities & nxp::kCapNxmod) != 0);
