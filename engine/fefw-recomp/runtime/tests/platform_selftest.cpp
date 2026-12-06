@@ -96,6 +96,36 @@ int main() {
         cond_destroy(c);
         mutex_destroy(m);
     }
+
+    // priority: a call straight after thread_start must not depend on the worker having entered thread_main and stored
+    // its TID yet. The worker waits on a gate so the handle stays valid while the priority is set.
+    {
+        Mutex* m = mutex_create();
+        Cond* c = cond_create();
+        bool open = false;
+        struct Gate {
+            Mutex* m;
+            Cond* c;
+            bool* open;
+        } gate{m, c, &open};
+        Thread* t = thread_start("nxrt-platform-prio", [](void* arg) {
+            auto* g = static_cast<Gate*>(arg);
+            mutex_lock(g->m);
+            while (!*g->open) cond_wait(g->c, g->m);
+            mutex_unlock(g->m);
+        }, &gate);
+        check(t != nullptr, "thread_start returns a handle for the priority test");
+        if (t) {
+            check(thread_set_priority(t, ThreadPriority::Normal), "priority can be set immediately after thread_start");
+            mutex_lock(m);
+            open = true;
+            cond_signal(c);
+            mutex_unlock(m);
+            thread_join(t);
+        }
+        cond_destroy(c);
+        mutex_destroy(m);
+    }
     check(thread_id() != 0, "thread_id names the calling thread");
 
     // files: create, write, size, seek, read back, exists, mkdirs.

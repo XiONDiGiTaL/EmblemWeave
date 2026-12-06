@@ -431,7 +431,9 @@ bool thread_set_priority(Thread* t, ThreadPriority prio) {
     }
 #if defined(__linux__)
     const pid_t tid = t->tid.load(std::memory_order_acquire);
-    return tid > 0 && setpriority(PRIO_PROCESS, static_cast<id_t>(tid), nice_val) == 0;
+    // A worker that has not entered thread_main yet has no TID recorded. Use the process handle (0) rather than
+    // refusing the request; once the worker runs, later calls target its own TID.
+    return setpriority(PRIO_PROCESS, tid > 0 ? static_cast<id_t>(tid) : 0, nice_val) == 0;
 #else
     (void)t;
     return setpriority(PRIO_PROCESS, 0, nice_val) == 0;
