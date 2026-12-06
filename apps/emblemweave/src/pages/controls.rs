@@ -410,6 +410,9 @@ struct Spot {
     at: (f32, f32),
     half: (f32, f32),
     cap: (f32, f32),
+    /// Which side of `cap` the caption is anchored on, so a longer (or shorter)
+    /// translation grows away from the button instead of over it.
+    cap_align: egui::Align2,
     pad: u16,
     face: Face,
 }
@@ -422,28 +425,28 @@ struct Spot {
 const SPOTS: [Spot; 15] = [
     // The face diamond: the artwork carries the X/Y/A/B letters, so only the
     // caption and the hit area are added.
-    Spot { action: "Menu", caption: "Menu", glyph: "X", at: (0.761, 0.190), half: (0.0335, 0.0480), cap: (0.761, 0.118), pad: button::NORTH, face: Face::Circle },
-    Spot { action: "Unit details", caption: "Details", glyph: "Y", at: (0.691, 0.290), half: (0.0335, 0.0480), cap: (0.594, 0.290), pad: button::WEST, face: Face::Circle },
-    Spot { action: "Confirm", caption: "Confirm", glyph: "A", at: (0.829, 0.289), half: (0.0335, 0.0480), cap: (0.829, 0.222), pad: button::EAST, face: Face::Circle },
-    Spot { action: "Cancel", caption: "Cancel", glyph: "B", at: (0.761, 0.387), half: (0.0335, 0.0480), cap: (0.761, 0.463), pad: button::SOUTH, face: Face::Circle },
+    Spot { action: "Menu", caption: "Menu", glyph: "X", at: (0.761, 0.190), half: (0.0335, 0.0480), cap: (0.761, 0.118), cap_align: egui::Align2::CENTER_CENTER, pad: button::NORTH, face: Face::Circle },
+    Spot { action: "Unit details", caption: "Details", glyph: "Y", at: (0.691, 0.290), half: (0.0335, 0.0480), cap: (0.594, 0.290), cap_align: egui::Align2::CENTER_CENTER, pad: button::WEST, face: Face::Circle },
+    Spot { action: "Confirm", caption: "Confirm", glyph: "A", at: (0.829, 0.289), half: (0.0335, 0.0480), cap: (0.829, 0.222), cap_align: egui::Align2::CENTER_CENTER, pad: button::EAST, face: Face::Circle },
+    Spot { action: "Cancel", caption: "Cancel", glyph: "B", at: (0.761, 0.387), half: (0.0335, 0.0480), cap: (0.761, 0.463), cap_align: egui::Align2::CENTER_CENTER, pad: button::SOUTH, face: Face::Circle },
     // The bumpers. The artwork has one per side, so each carries a trigger and
-    // a shoulder label, triggers outboard.
-    // The captions are localised, so the two bumper pairs sit further apart than
-    // the English labels needed.
-    Spot { action: "Danger zone", caption: "Danger", glyph: "ZL", at: (0.230, 0.030), half: (0.027, 0.019), cap: (0.150, 0.078), pad: 0, face: Face::Keycap },
-    Spot { action: "Previous unit", caption: "Prev", glyph: "L", at: (0.285, 0.030), half: (0.019, 0.019), cap: (0.337, 0.078), pad: button::LEFT_SHOULDER, face: Face::Keycap },
-    Spot { action: "Next unit", caption: "Next", glyph: "R", at: (0.720, 0.030), half: (0.019, 0.019), cap: (0.638, 0.078), pad: button::RIGHT_SHOULDER, face: Face::Keycap },
-    Spot { action: "Fast forward", caption: "Fast fwd", glyph: "ZR", at: (0.775, 0.030), half: (0.027, 0.019), cap: (0.872, 0.078), pad: 0, face: Face::Keycap },
+    // a shoulder label, triggers outboard. Their captions hang off the outer
+    // edge of the keycap and grow away from it, so whichever language is active
+    // a longer word never covers the button next door.
+    Spot { action: "Danger zone", caption: "Danger", glyph: "ZL", at: (0.230, 0.030), half: (0.027, 0.019), cap: (0.195, 0.078), cap_align: egui::Align2::RIGHT_CENTER, pad: 0, face: Face::Keycap },
+    Spot { action: "Previous unit", caption: "Prev", glyph: "L", at: (0.285, 0.030), half: (0.019, 0.019), cap: (0.312, 0.078), cap_align: egui::Align2::LEFT_CENTER, pad: button::LEFT_SHOULDER, face: Face::Keycap },
+    Spot { action: "Next unit", caption: "Next", glyph: "R", at: (0.720, 0.030), half: (0.019, 0.019), cap: (0.693, 0.078), cap_align: egui::Align2::RIGHT_CENTER, pad: button::RIGHT_SHOULDER, face: Face::Keycap },
+    Spot { action: "Fast forward", caption: "Fast fwd", glyph: "ZR", at: (0.775, 0.030), half: (0.027, 0.019), cap: (0.810, 0.078), cap_align: egui::Align2::LEFT_CENTER, pad: 0, face: Face::Keycap },
     // The minus and plus pills in the strip below the sticks.
-    Spot { action: "Map", caption: "Map", glyph: "", at: (0.358, 0.671), half: (0.026, 0.021), cap: (0.300, 0.671), pad: button::BACK, face: Face::Bare },
-    Spot { action: "End turn", caption: "End turn", glyph: "", at: (0.640, 0.672), half: (0.026, 0.021), cap: (0.725, 0.672), pad: button::START, face: Face::Bare },
+    Spot { action: "Map", caption: "Map", glyph: "", at: (0.358, 0.671), half: (0.026, 0.021), cap: (0.300, 0.671), cap_align: egui::Align2::CENTER_CENTER, pad: button::BACK, face: Face::Bare },
+    Spot { action: "End turn", caption: "End turn", glyph: "", at: (0.640, 0.672), half: (0.026, 0.021), cap: (0.725, 0.672), cap_align: egui::Align2::CENTER_CENTER, pad: button::START, face: Face::Bare },
     // The D-pad, one hit area per arm of the artwork's cross.
-    Spot { action: "Cursor up", caption: "Up", glyph: "", at: (0.361, 0.451), half: (0.025, 0.054), cap: (0.361, 0.365), pad: button::DPAD_UP, face: Face::Bare },
-    Spot { action: "Cursor down", caption: "Down", glyph: "", at: (0.361, 0.559), half: (0.025, 0.054), cap: (0.361, 0.647), pad: button::DPAD_DOWN, face: Face::Bare },
-    Spot { action: "Cursor left", caption: "Left", glyph: "", at: (0.324, 0.505), half: (0.038, 0.036), cap: (0.245, 0.505), pad: button::DPAD_LEFT, face: Face::Bare },
-    Spot { action: "Cursor right", caption: "Right", glyph: "", at: (0.398, 0.505), half: (0.038, 0.036), cap: (0.478, 0.505), pad: button::DPAD_RIGHT, face: Face::Bare },
+    Spot { action: "Cursor up", caption: "Up", glyph: "", at: (0.361, 0.451), half: (0.025, 0.054), cap: (0.361, 0.365), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_UP, face: Face::Bare },
+    Spot { action: "Cursor down", caption: "Down", glyph: "", at: (0.361, 0.559), half: (0.025, 0.054), cap: (0.361, 0.647), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_DOWN, face: Face::Bare },
+    Spot { action: "Cursor left", caption: "Left", glyph: "", at: (0.324, 0.505), half: (0.038, 0.036), cap: (0.245, 0.505), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_LEFT, face: Face::Bare },
+    Spot { action: "Cursor right", caption: "Right", glyph: "", at: (0.398, 0.505), half: (0.038, 0.036), cap: (0.478, 0.505), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_RIGHT, face: Face::Bare },
     // The right stick is the camera; the artwork's ring is the control.
-    Spot { action: "Camera", caption: "Camera", glyph: "", at: (0.705, 0.615), half: (0.032, 0.012), cap: (0.705, 0.615), pad: 0, face: Face::Bare },
+    Spot { action: "Camera", caption: "Camera", glyph: "", at: (0.705, 0.615), half: (0.032, 0.012), cap: (0.705, 0.615), cap_align: egui::Align2::CENTER_CENTER, pad: 0, face: Face::Bare },
 ];
 
 /// The pad, drawn from the outline artwork and tinted with the scheme accent.
@@ -517,7 +520,7 @@ fn controller_map(ui: &mut egui::Ui, p: &theme::Palette, bindings: &[crate::conf
         let cap_size = if matches!(s.face, Face::Keycap) { 9.0 } else { 10.0 };
         painter.text(
             at(s.cap.0, s.cap.1),
-            egui::Align2::CENTER_CENTER,
+            s.cap_align,
             crate::i18n::tr(s.caption),
             egui::FontId::new(cap_size, egui::FontFamily::Proportional),
             cap_colour,
@@ -565,6 +568,17 @@ mod tests {
         assert_eq!(cursors.len(), 4);
         for (s, bit) in cursors.iter().zip(arms) {
             assert_eq!(s.pad, bit, "{} has the wrong D-pad button", s.action);
+        }
+    }
+
+    /// A keycap's caption is anchored on its outer edge, so a longer translation
+    /// grows away from the button instead of across it.
+    #[test]
+    fn keycap_captions_hang_off_their_button() {
+        for s in SPOTS.iter().filter(|s| matches!(s.face, super::Face::Keycap)) {
+            let (left, right) = (s.at.0 - s.half.0, s.at.0 + s.half.0);
+            assert!(s.cap.0 <= left || s.cap.0 >= right, "{} caption starts over its keycap", s.action);
+            assert_ne!(s.cap_align, super::egui::Align2::CENTER_CENTER, "{} caption should hang off its keycap", s.action);
         }
     }
 
