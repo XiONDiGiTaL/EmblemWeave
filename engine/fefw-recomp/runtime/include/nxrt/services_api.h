@@ -64,6 +64,18 @@ namespace modapi {
 // The table a code mod is given (version 6, every function pointer): what load_dll_mods passes to nxmod_init and nxmod_early.
 // main_base is main's guest address. Exposed so tests can build the loader's exact table without a game running.
 void make_mod_api(::NxModApi* api, uint64_t main_base);
+// The warning and the start-up notice for two mods at one hook site, as the text a user and the log read. `id` is what the
+// registration returned: 0 means it failed, and a hook that cannot run is not a clash. `owners` is hook_owners_at's answer for
+// the site just before the new hook went in ("Alpha -> Beta", without the joining mod); `mod_name` is the mod joining. A
+// site only that same mod already hooked is its own chain, not a clash. Pure: no logging, no state, so the wording itself is
+// what a test asserts. clash is false and both strings are empty when nothing is due.
+struct ModHookClash {
+    bool clash = false;
+    std::string log;
+    std::string notice;
+};
+ModHookClash mod_hook_clash_text(uint32_t id, uint64_t addr, const char* kind, const std::string& mod_name,
+                                 const std::string& owners);
 // Loads the exefs/*.dll of the installed mods and calls their nxmod_init (once; later calls do nothing). base = main's guest address,
 // frame_update = the game's frame boundary relative to base (GamePlay::frame_update; 0 = no frame calls). Play mode start, main thread.
 void load_dll_mods(uint64_t base, uint64_t frame_update);

@@ -214,39 +214,71 @@ void check_hook(const char* api_fn, const char* kind, uint64_t addr) {
             static_cast<unsigned long long>(addr), kind);
 }
 
+// The two lines a clash produces, from names and the target only: no logging, no state, so a test asserts the wording itself
+// instead of capturing a log sink. `owners` come from hook_owners_at before the new hook is installed.
+ModHookClash hook_clash_text_impl(uint32_t id, uint64_t addr, const char* kind, const std::string& mod_name,
+                                  const std::string& owners) {
+    ModHookClash out;
+    if (!id || owners.empty()) return out;   // no registration, no site: nothing to report
+    // A mod that hooks one site twice makes a chain of its own labels; that is its business, not a clash between mods.
+    bool other_mod = false;
+    for (size_t at = 0; at < owners.size();) {
+        const size_t next = owners.find(" -> ", at);
+        const std::string name = owners.substr(at, next == std::string::npos ? std::string::npos : next - at);
+        if (name != mod_name) other_mod = true;
+        if (next == std::string::npos) break;
+        at = next + 4;
+    }
+    if (!other_mod) return out;
+    char target[32];
+    std::snprintf(target, sizeof target, "0x%llx", static_cast<unsigned long long>(addr));
+    const std::string k = kind ? kind : "?";
+    out.clash = true;
+    out.log = mod_name + ": also hooks " + target + " (" + k + "), which another mod took first: " + owners +
+              ". They run in mod folder order; an " + k + " that returns nonzero ends the chain, so the first mod decides.";
+    out.notice = owners + " -> " + mod_name + " both hook " + target + " (" + k + "); they run in that order";
+    return out;
+}
+
 // Two mods at one site: report the clash while the mods load, before either hook can run, naming the target and both owners in the
 // log and in the start-up notice. The order that decides is the registration order, and it is deterministic here: installed_mods()
 // sorts by folder name (case-insensitive) and a mod registers its hooks in its own nxmod_init. An entry or midhook that returns
 // nonzero ends the chain, so the first-loaded mod owns the decision; inline hooks all run, in that same order.
-void note_hook_clash(uint64_t addr, ::nxrt::HookKind kind, const char* kind_name) {
+void note_hook_clash(uint32_t id, uint64_t addr, const char* kind_name, const char* owners) {
     const Mod* m = st().in_init;
     if (!m) return;   // the runtime's own hooks are labelled where they are added, not here
-    char chain[4 * ::nxrt::kHookOwnerMax] = {};
-    if (::nxrt::hook_note_conflict(addr, kind, m->name.c_str(), chain, sizeof chain) == 0) return;
-    const char* owners = chain[0] ? chain : "?";
-    NXLOG_W(kTag, "%s: also hooks 0x%llx (%s), which another mod took first: %s. They run in mod folder order; an %s that returns "
-                  "nonzero ends the chain, so the first mod decides.",
-            m->name.c_str(), static_cast<unsigned long long>(addr), kind_name, owners, kind_name);
-    char target[32];
-    std::snprintf(target, sizeof target, "0x%llx", static_cast<unsigned long long>(addr));
+    const ModHookClash text = hook_clash_text_impl(id, addr, kind_name, m->name, owners ? owners : "");
+    if (!text.clash) return;
+    NXLOG_W(kTag, "%s", text.log.c_str());
     std::lock_guard<std::mutex> lk(st().mu);
-    st().notices.push_back(std::string(owners) + " both hook " + target + " (" + kind_name + "); they run in that order");
+    st().notices.push_back(text.notice);
 }
 
+// The site is described before the hook goes in (so the chain names the other mods and not this one twice) and reported only
+// after the registration succeeded: a hook that failed to register (a null function) never runs, so it is not a clash.
 uint32_t api_hook_inline(uint64_t addr, NxModInlineFn fn, void* user) {
     check_hook("hook_inline", "inline", addr);
-    note_hook_clash(addr, ::nxrt::HookKind::Inline, "inline");
-    return track(hook_add_inline(addr, fn, user));
+    char owners[4 * ::nxrt::kHookOwnerMax] = {};
+    ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Inline, owners, sizeof owners);
+    const uint32_t id = track(hook_add_inline(addr, fn, user));
+    note_hook_clash(id, addr, "inline", owners);
+    return id;
 }
 uint32_t api_hook_mid(uint64_t addr, NxModSiteFn fn, void* user) {
     check_hook("hook_mid", "midhook", addr);
-    note_hook_clash(addr, ::nxrt::HookKind::Mid, "midhook");
-    return track(hook_add_mid(addr, fn, user));
+    char owners[4 * ::nxrt::kHookOwnerMax] = {};
+    ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Mid, owners, sizeof owners);
+    const uint32_t id = track(hook_add_mid(addr, fn, user));
+    note_hook_clash(id, addr, "midhook", owners);
+    return id;
 }
 uint32_t api_hook_entry(uint64_t addr, NxModSiteFn fn, void* user) {
     check_hook("hook_entry", "entryhook", addr);
-    note_hook_clash(addr, ::nxrt::HookKind::Entry, "entryhook");
-    return track(hook_add_entry(addr, fn, user));
+    char owners[4 * ::nxrt::kHookOwnerMax] = {};
+    ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Entry, owners, sizeof owners);
+    const uint32_t id = track(hook_add_entry(addr, fn, user));
+    note_hook_clash(id, addr, "entryhook", owners);
+    return id;
 }
 int api_hook_remove(uint32_t id) { return hook_remove(id) ? 1 : 0; }
 
@@ -734,5 +766,12 @@ std::vector<PanelInfo> panels() {
 }
 
 void set_panel_visible(bool visible) { g_panel_visible.store(visible, std::memory_order_relaxed); }
+
+// The pure half of the clash report (services_api.h explains the arguments): the anonymous helper above builds it, this puts it
+// on the module's boundary so a test reads the exact wording a user and the log get.
+ModHookClash mod_hook_clash_text(uint32_t id, uint64_t addr, const char* kind, const std::string& mod_name,
+                                 const std::string& owners) {
+    return hook_clash_text_impl(id, addr, kind, mod_name, owners);
+}
 
 }  // namespace nxrt::services::modapi

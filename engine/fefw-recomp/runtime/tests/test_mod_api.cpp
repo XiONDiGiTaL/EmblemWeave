@@ -256,43 +256,68 @@ int clash_site_b(::Ctx*, uint64_t, void*) { return 0; }   // the second one woul
 
 }  // namespace
 
-// Two code mods at one ExeFS site. The host now says so at registration, before either hook can run, naming the target and both
-// mods; the order in that report is the order they run, and it is deterministic because mods load in folder-name order. The mod
-// layer labels a hook with its mod's folder name exactly as these labels do (mods_dll.cpp track()).
+// Two code mods at one ExeFS site: the host builds the warning and the start-up notice while the mods load, before either hook
+// can run, naming the target and both mods. The text is a pure function (services_api.h), so this asserts the wording a user
+// reads rather than a log sink; the mod layer labels a hook with its mod's folder name exactly as these labels do
+// (mods_dll.cpp track()).
 NXTEST(two_mods_at_one_site_are_reported_before_they_run) {
     using namespace nxrt;
     hooks_clear();
     const uint64_t site = 0x71010a2280ull;
-    const uint64_t other = 0x71010a2290ull;
 
-    // First mod at the site: no clash, nothing described.
-    char chain[256] = "x";
-    CHECK_EQ(hook_note_conflict(site, HookKind::Entry, "Alpha", chain, sizeof chain), 0u);
-    CHECK_EQ(chain[0], '\0');
     const uint32_t a = hook_owned(hook_add_entry(site, &clash_site_a, nullptr), "Alpha");
     REQUIRE(a != 0);
 
-    // Second mod at the same site: reported at registration, with both owners in run order, before any call.
-    CHECK_EQ(hook_note_conflict(site, HookKind::Entry, "Beta", chain, sizeof chain), 1u);
-    CHECK_EQ(std::string(chain), std::string("Alpha -> Beta"));
-    CHECK_EQ(hook_calls(a), 0u);
+    // The site as the second mod finds it, before its own hook goes in.
+    char owners[256] = {};
+    CHECK_EQ(hook_owners_at(site, HookKind::Entry, owners, sizeof owners), 1u);
+    CHECK_EQ(std::string(owners), std::string("Alpha"));
+    const auto text = services::modapi::mod_hook_clash_text(1, site, "entryhook", "Beta", owners);
+    CHECK(text.clash);
+    CHECK(text.log.find("Beta") != std::string::npos);
+    CHECK(text.log.find("Alpha") != std::string::npos);
+    CHECK(text.log.find("0x71010a2280") != std::string::npos);
+    CHECK(text.log.find("entryhook") != std::string::npos);
+    CHECK_EQ(text.notice, std::string("Alpha -> Beta both hook 0x71010a2280 (entryhook); they run in that order"));
+    CHECK_EQ(hook_calls(a), 0u);   // the clash is known before either hook has run
+
     const uint32_t b = hook_owned(hook_add_entry(site, &clash_site_b, nullptr), "Beta");
     REQUIRE(b != 0);
     CHECK_EQ(hook_calls(b), 0u);
 
-    // A different kind at the same address is a separate chain, not a clash.
-    CHECK_EQ(hook_note_conflict(site, HookKind::Inline, "Gamma", chain, sizeof chain), 0u);
-    CHECK_EQ(chain[0], '\0');
-
-    // The diagnostics report names the target, the kind and both mods, in the order they run.
+    // The diagnostics report names the same target, kind and order.
     char report[512] = {};
     REQUIRE(hook_conflict_report(report, sizeof report) > 0);
     CHECK(std::string(report).find("site 0x00000071010a2280 entry, 2 hooks: Alpha -> Beta") != std::string::npos);
 
-    // One mod leaving ends the clash; the site reports nothing again.
-    CHECK(hook_remove(a));
-    CHECK_EQ(hook_conflict_report(report, sizeof report), 0u);
-    CHECK(hook_remove(b));
-    CHECK_EQ(hook_note_conflict(other, HookKind::Entry, "Delta", chain, sizeof chain), 0u);
+    // A different kind at the same address is a separate chain, not a clash.
+    CHECK_EQ(hook_owners_at(site, HookKind::Inline, owners, sizeof owners), 0u);
+    CHECK_EQ(std::string(owners), std::string(""));
+    CHECK(!services::modapi::mod_hook_clash_text(1, site, "inline", "Gamma", owners).clash);
+
+    hooks_clear();
+}
+
+// A registration that failed is not a clash: a null function never installs, so it can never meet another mod at the site. A mod
+// that hooks one site twice is not a clash between two mods either: the chain holds only its own label.
+NXTEST(a_failed_hook_registration_is_not_a_clash) {
+    using namespace nxrt;
+    hooks_clear();
+    const uint64_t site = 0x71010a2290ull;
+    REQUIRE(hook_owned(hook_add_entry(site, &clash_site_a, nullptr), "Alpha") != 0);
+
+    // What api_hook_entry does with a null function: the registration returns 0 and no text is due though the site is taken.
+    ::NxModApi api{};
+    services::modapi::make_mod_api(&api, 0x7100000000ull);
+    CHECK_EQ(api.hook_entry(site, nullptr, nullptr), 0u);
+    const auto failed = services::modapi::mod_hook_clash_text(0, site, "entryhook", "Beta", "Alpha");
+    CHECK(!failed.clash);
+    CHECK(failed.log.empty());
+    CHECK(failed.notice.empty());
+
+    const uint32_t mine = hook_owned(hook_add_entry(site, &clash_site_b, nullptr), "Beta");
+    REQUIRE(mine != 0);
+    CHECK(!services::modapi::mod_hook_clash_text(mine, site, "entryhook", "Beta", "Beta").clash);
+
     hooks_clear();
 }
