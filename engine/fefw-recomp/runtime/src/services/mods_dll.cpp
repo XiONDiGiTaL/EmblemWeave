@@ -171,19 +171,27 @@ bool read_site_list(const std::filesystem::path& file, SiteList* out) {
     return true;
 }
 
+// The list written next to the running binary, read once.
+SiteList exe_site_list() {
+    SiteList l;
+    wchar_t exe[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+    if (n == 0 || n >= std::size(exe)) return l;
+    const std::filesystem::path file = std::filesystem::path(exe).replace_extension(L".sites");
+    const std::u8string name = file.filename().u8string();
+    const char* shown = reinterpret_cast<const char*>(name.c_str());
+    if (read_site_list(file, &l)) NXLOG_I(kTag, "this build's hook sites: %zu (%s)", l.sites.size(), shown);
+    else NXLOG_I(kTag, "no %s next to the exe: hooks of code mods are not checked against this build's sites", shown);
+    return l;
+}
+
+// set_lifted_sites_for_tests() replaces the list for a test; until it does, the binary's own is read on first use.
+SiteList g_test_sites;
+bool g_test_sites_on = false;
+
 const SiteList& lifted_sites() {
-    static const SiteList list = [] {
-        SiteList l;
-        wchar_t exe[MAX_PATH * 2];
-        const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-        if (n == 0 || n >= std::size(exe)) return l;
-        const std::filesystem::path file = std::filesystem::path(exe).replace_extension(L".sites");
-        const std::u8string name = file.filename().u8string();
-        const char* shown = reinterpret_cast<const char*>(name.c_str());
-        if (read_site_list(file, &l)) NXLOG_I(kTag, "this build's hook sites: %zu (%s)", l.sites.size(), shown);
-        else NXLOG_I(kTag, "no %s next to the exe: hooks of code mods are not checked against this build's sites", shown);
-        return l;
-    }();
+    if (g_test_sites_on) return g_test_sites;
+    static const SiteList list = exe_site_list();
     return list;
 }
 
@@ -671,6 +679,18 @@ std::vector<std::string> notices_for_tests() {
 void clear_notices_for_tests() {
     std::lock_guard<std::mutex> lk(st().mu);
     st().notices.clear();
+}
+
+void set_lifted_sites_for_tests(const char* sites_path) {
+    g_test_sites = SiteList{};
+    if (sites_path) read_site_list(std::filesystem::u8path(sites_path), &g_test_sites);
+    g_test_sites_on = sites_path != nullptr;
+}
+
+void reset_loader_for_tests() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().loaded = false;
+    st().in_init = nullptr;
 }
 
 void set_codec(const ModCodec& c) { st().codec = c; }

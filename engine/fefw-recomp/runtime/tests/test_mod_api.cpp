@@ -6,8 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
+#include "nxrt/config.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/mod_api.h"
@@ -366,5 +369,60 @@ NXTEST(a_hook_clash_warns_and_notices_end_to_end) {
     CHECK(clash->find("entryhook") != std::string::npos);
 
     hooks_clear();
+    services::modapi::clear_notices_for_tests();
+}
+
+// The other start-up notice: a code mod whose hook sites this build was not lifted with. The same seam supplies the site list the
+// loader reads, so load_dll_mods() runs its real start-up pass over a mods folder that holds only a .sites file, and the entry a
+// player sees (and the warning beside it) is asserted from the notice list.
+NXTEST(a_code_mod_with_missing_sites_is_noticed_at_start_up) {
+    using namespace nxrt;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+        ("nxrt-mod-notice-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "mods" / "BustScaler" / "exefs", ec);
+    {
+        std::ofstream out(root / "mods" / "BustScaler" / "exefs" / "BustScaler.sites");
+        out << "@nsobid DB93B0125F4850601D61C3EDDE012F8EB2ECFE77\nentryhook 0x71010a2280\n";
+    }
+    {
+        std::ofstream out(root / "fefw.sites");   // this build's list: no @nsobid line, so the mod's build ID is accepted
+        out << "inline 0x7100000200\n";
+    }
+
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", (root / "mods").string().c_str());
+    services::modapi::set_lifted_sites_for_tests((root / "fefw.sites").string().c_str());
+
+    struct Lines {
+        std::vector<std::string> warn;
+    };
+    Lines logged;
+    log_set_sink([](LogLevel level, const char* line, void* user) {
+        if (level == LogLevel::Warn) static_cast<Lines*>(user)->warn.emplace_back(line);
+    }, &logged);
+
+    services::modapi::clear_notices_for_tests();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+    const auto notices = services::modapi::notices_for_tests();
+
+    log_set_sink(nullptr, nullptr);
+    config_set("fs", "mods", saved_mods.c_str());
+    services::modapi::set_lifted_sites_for_tests(nullptr);
+    services::modapi::reset_loader_for_tests();
+
+    REQUIRE(notices.size() == 1u);   // one entry per mod, not one per missing site
+    CHECK_EQ(notices[0], std::string("BustScaler: rebuild the game (its hook sites are not in this build)"));
+    const auto line = std::find_if(logged.warn.begin(), logged.warn.end(), [](const std::string& l) {
+        return l.find("not in this build") != std::string::npos;
+    });
+    REQUIRE(line != logged.warn.end());
+    CHECK(line->find("BustScaler") != std::string::npos);
+    CHECK(line->find("1 of its hook sites") != std::string::npos);
+    CHECK(line->find("Rebuild") != std::string::npos);
+
+    std::filesystem::remove_all(root, ec);
     services::modapi::clear_notices_for_tests();
 }

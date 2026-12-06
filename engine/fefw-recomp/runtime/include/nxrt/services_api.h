@@ -86,6 +86,12 @@ void with_init_mod_for_tests(const char* name, const std::function<void()>& fn);
 // joined string; and a clear for a test that starts from nothing.
 std::vector<std::string> notices_for_tests();
 void clear_notices_for_tests();
+// Tests: points "the hook sites this build was lifted with" at a file of the same format as <exe>.sites instead of the one next
+// to the running binary, so load_dll_mods()'s start-up pass — and the notice a code mod with missing sites gets — can run
+// without a built game next to the test binary. Null restores the default.
+void set_lifted_sites_for_tests(const char* sites_path);
+// Tests: forgets that load_dll_mods() already ran, so a test can run that start-up pass again.
+void reset_loader_for_tests();
 // Loads the exefs/*.dll of the installed mods and calls their nxmod_init (once; later calls do nothing). base = main's guest address,
 // frame_update = the game's frame boundary relative to base (GamePlay::frame_update; 0 = no frame calls). Play mode start, main thread.
 void load_dll_mods(uint64_t base, uint64_t frame_update);
