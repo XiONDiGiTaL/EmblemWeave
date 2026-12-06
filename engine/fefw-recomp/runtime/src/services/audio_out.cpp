@@ -31,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include "audren/Dsp/PcmHelper.h"
 #include "audren/Integration/ThreadBoost.h"
 #include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
@@ -137,6 +138,7 @@ bool open_host_locked(uint32_t rate, uint32_t channels) {
 // Where a buffer ended up in the sink: its end in the sink's write position, and the opening that position belongs to.
 struct HostMark {
     bool device = false;   // the sink has a device clock, so the mark can be compared with host_played()
+    uint32_t accepted = 0; // frames the sink took: less than the buffer when its queue is full (the rest is lost)
     uint64_t gen = 0;
     uint64_t end = 0;
 };
@@ -146,7 +148,8 @@ HostMark play_host(uint32_t rate, uint32_t channels, const int16_t* pcm, uint32_
     HostMark m;
     if (!open_host_locked(rate, channels)) return m;
     HostSink& h = host();
-    h.written += h.sink->write(pcm, frames);
+    m.accepted = h.sink->write(pcm, frames);
+    h.written += m.accepted;
     m.device = h.sink->has_device_clock();
     m.gen = h.gen;
     m.end = h.written;
@@ -226,7 +229,8 @@ public:
 
 private:
     void pace();
-    HostMark play(const Entry& e);
+    HostMark play(const Entry& e, float volume);   // pacing thread only
+    void note_dropped(uint64_t frames);            // pacing thread only
     void halt();                       // stops and joins the pacing thread; caller holds life_
     void release_all_locked();         // every queued buffer is released now (unplayed)
     void sync_event_locked();          // the buffer event is signalled while a released tag is waiting
@@ -248,6 +252,12 @@ private:
     float volume_ = 1.0f;
     std::thread th_;
     ServiceEvent ev_;                  // readable while released_ is not empty
+
+    // The pacing thread's own copy of the buffer it plays. It is reused so that a stream that plays for an hour does not allocate a
+    // buffer-sized vector every few milliseconds (the heap lock of the process is not a real-time-safe wait). Only pace() touches it.
+    std::vector<int16_t> pcm_;
+    uint64_t dropped_ = 0;             // frames the host sink refused since the stream was made
+    Clock::time_point dropped_logged_{};   // when the drop warning was last written (zero: never)
 };
 
 struct Registry {
@@ -383,9 +393,11 @@ float Stream::volume() {
     return volume_;
 }
 
+// nn::audio's stream volume is a linear gain in [0, 1]; a NaN is ignored so a bad value cannot silence the stream forever.
 void Stream::set_volume(float v) {
+    if (v != v) return;
     std::lock_guard<std::mutex> lk(mu_);
-    volume_ = v;
+    volume_ = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
 }
 
 void Stream::release_all_locked() {
@@ -403,8 +415,10 @@ void Stream::sync_event_locked() {
     else ev_.signal();
 }
 
-// The samples of one buffer: written to the sink (out) or zeroed (in). Runs without mu_ held.
-HostMark Stream::play(const Entry& e) {
+// The samples of one buffer: written to the sink (out) or zeroed (in). Runs without mu_ held, so `volume` is a snapshot the caller
+// took under the lock. nn::audio applies a stream's volume to the samples before the device plays them; a game that fades a dialogue
+// voice or ducks its music through SetAudioOutVolume expects to hear it, so the gain is applied here.
+HostMark Stream::play(const Entry& e, float volume) {
     if (e.frames == 0) return {};
     const uint64_t n = static_cast<uint64_t>(e.frames) * channels_ * 2u;
     const bool readable = e.samples != 0 && nxrt::mem::is_mapped(e.samples, n);
@@ -412,9 +426,28 @@ HostMark Stream::play(const Entry& e) {
         if (readable) std::memset(reinterpret_cast<void*>(static_cast<uintptr_t>(e.samples)), 0, static_cast<size_t>(n));
         return {};
     }
-    std::vector<int16_t> pcm(static_cast<size_t>(e.frames) * channels_, 0);   // silence when the samples cannot be read
-    if (readable) std::memcpy(pcm.data(), reinterpret_cast<const void*>(static_cast<uintptr_t>(e.samples)), static_cast<size_t>(n));
-    return play_host(rate_, channels_, pcm.data(), e.frames);
+    const size_t samples = static_cast<size_t>(e.frames) * channels_;
+    pcm_.resize(samples, 0);   // silence when the samples cannot be read
+    if (readable) {
+        std::memcpy(pcm_.data(), reinterpret_cast<const void*>(static_cast<uintptr_t>(e.samples)), static_cast<size_t>(n));
+        if (volume != 1.0f) {
+            for (size_t i = 0; i < samples; i++) {
+                pcm_[i] = nxrt::audren::PcmHelper::Saturate(static_cast<float>(pcm_[i]) * volume);
+            }
+        }
+    }
+    return play_host(rate_, channels_, pcm_.data(), e.frames);
+}
+
+// A buffer the sink did not take in full (its queue is full, or no device is open) is audio that will not be heard: count it and say
+// so, once every five seconds, because a full queue arrives in bursts of one warning per buffer otherwise.
+void Stream::note_dropped(uint64_t frames) {
+    dropped_ += frames;
+    const Clock::time_point now = Clock::now();
+    if (dropped_logged_.time_since_epoch().count() != 0 && now - dropped_logged_ < std::chrono::seconds(5)) return;
+    dropped_logged_ = now;
+    NXLOG_W("audout", "%s: the host sink refused %llu frames (%llu so far): the device queue is full or no device is open",
+            dir_ == Dir::Out ? "out" : "in", static_cast<unsigned long long>(frames), static_cast<unsigned long long>(dropped_));
 }
 
 // The stream thread. Each pass submits every buffer appended since the last pass, then releases the buffers at the front that have
@@ -442,6 +475,7 @@ void Stream::pace() {
             continue;
         }
         const uint64_t epoch = epoch_;
+        const float volume = volume_;   // snapshot: play() runs without mu_ held
 
         // Submit what was appended, in order. References into the deque stay valid while epoch_ is unchanged (only this thread pops,
         // every other removal bumps epoch_, and push_back keeps references).
@@ -456,12 +490,13 @@ void Stream::pace() {
             }
             const Entry copy = queue_[i];
             lk.unlock();
-            const HostMark m = play(copy);
+            const HostMark m = play(copy, volume);
             lk.lock();
             if (!started_ || epoch_ != epoch) {
                 restart = true;
                 break;
             }
+            if (dir_ == Dir::Out && m.accepted < copy.frames) note_dropped(copy.frames - m.accepted);
             Entry& e = queue_[i];
             e.submitted = true;
             e.mark = m;

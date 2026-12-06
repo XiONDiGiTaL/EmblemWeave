@@ -40,10 +40,62 @@ nxrt::audio::NullSink* use_null_sink() {
     return raw;
 }
 
+// A sink that keeps every sample written to it (no device clock, so buffers are released on the host clock like the null sink's), so
+// what the stream actually handed the device can be checked sample by sample.
+class CaptureSink final : public nxrt::audio::AudioSink {
+public:
+    bool open(uint32_t, uint32_t ch) override {
+        channels = ch;
+        return true;
+    }
+    void close() override {}
+    uint32_t write(const int16_t* pcm, uint32_t frames) override {
+        pcm_out.insert(pcm_out.end(), pcm, pcm + static_cast<size_t>(frames) * channels);
+        return frames;
+    }
+    uint32_t queued_frames() override { return 0; }
+    const char* name() const override { return "capture"; }
+
+    uint32_t channels = 2;
+    std::vector<int16_t> pcm_out;
+};
+
+// A device with almost no room: it takes at most `room` frames of each write and refuses the rest, like a device whose queue is full.
+class StingySink final : public nxrt::audio::AudioSink {
+public:
+    explicit StingySink(uint32_t frames) : room(frames) {}
+    bool open(uint32_t, uint32_t) override { return true; }
+    void close() override {}
+    uint32_t write(const int16_t*, uint32_t frames) override {
+        const uint32_t took = frames < room ? frames : room;
+        taken += took;
+        return took;
+    }
+    uint32_t queued_frames() override { return 0; }
+    const char* name() const override { return "stingy"; }
+
+    uint32_t room;
+    uint64_t taken = 0;
+};
+
 // Waits for the buffer event (at most `ms`). True when it was signaled.
 bool wait_event(uint32_t h, int64_t ms) {
     int32_t idx = -1;
     return nxrt::kernel::wait_synchronization(&h, 1, ms * 1000000, &idx) == 0;
+}
+
+// Takes released tags until `tag` has come back (at most 100 ms per round, 3 rounds). True when it did.
+bool wait_tag(nxsvc::Session& s, uint32_t event, uint64_t tag) {
+    for (int round = 0; round < 3; round++) {
+        if (!wait_event(event, 100)) continue;
+        uint64_t tags[6] = {};
+        nxsvc::Reply r = s.call(5, nxsvc::Args().buf_b(tags, sizeof tags));
+        if (!r.ok()) return false;
+        const uint32_t n = r.get<uint32_t>(0);
+        for (uint32_t k = 0; k < n && k < 6; k++)
+            if (tags[k] == tag) return true;
+    }
+    return false;
 }
 
 // Calls GetReleased (cmd 5 for an out, cmd 5 for an in) until `want` tags are collected, waiting at most 100 ms per round, 3 rounds.
@@ -280,6 +332,74 @@ NXTEST(audout_session_close_joins_thread) {
     }
     nxrt::services::reset_all();   // calls audio_out_reset(): idempotent with nothing running
     nxrt::services::reset_all();
+}
+
+// SetAudioOutVolume is a linear gain the device applies to the stream: the guest fades and ducks its own dialogue and music through it,
+// so a value the engine only stored (and reported back) was a fade the player never heard.
+NXTEST(audout_applies_the_stream_volume) {
+    nxsvc::Env env;
+    auto s = std::make_shared<CaptureSink>();
+    CaptureSink* sink = s.get();
+    nxrt::audio::set_sink(s);
+    nxsvc::Session audout = nxsvc::connect("audout:u");
+    REQUIRE(audout.valid());
+    nxsvc::Session out;
+    REQUIRE(open_out(audout, kRate48k, 2, out).ok());
+    nxsvc::Reply ev = out.call(4);
+    REQUIRE(ev.ok() && ev.copy.size() == 1);
+    const uint32_t event = ev.copy[0];
+    REQUIRE(out.call(1).ok());
+
+    static int16_t samples[kFrames10ms * 2];
+    for (size_t i = 0; i < sizeof samples / sizeof samples[0]; i++) samples[i] = 1000;
+    OutBuffer b{0, reinterpret_cast<uint64_t>(samples), sizeof samples, kBytes10ms, 0};
+    const size_t frame_samples = kFrames10ms * 2;
+
+    // The volume a buffer plays at is the one set when the pacing thread hands that buffer to the device, so each volume change waits
+    // for the buffer before it to be released (10 ms of host clock).
+    CHECK(out.call(3, nxsvc::Args().u64(0x7001).buf_a(&b, sizeof b)).ok());   // volume 1.0 (the default)
+    CHECK(wait_tag(out, event, 0x7001));
+    CHECK(out.call(12, nxsvc::Args().f32(0.5f)).ok());                        // SetAudioOutVolume(0.5)
+    CHECK(out.call(3, nxsvc::Args().u64(0x7002).buf_a(&b, sizeof b)).ok());
+    CHECK(wait_tag(out, event, 0x7002));
+    CHECK(out.call(12, nxsvc::Args().f32(0.0f)).ok());                        // muted
+    CHECK(out.call(3, nxsvc::Args().u64(0x7003).buf_a(&b, sizeof b)).ok());
+    CHECK(wait_tag(out, event, 0x7003));
+    REQUIRE(sink->pcm_out.size() == 3 * frame_samples);
+    CHECK_EQ(sink->pcm_out[0], 1000);                    // 1.0: the guest's samples, unchanged
+    CHECK_EQ(sink->pcm_out[frame_samples], 500);         // 0.5: halved
+    CHECK_EQ(sink->pcm_out[2 * frame_samples], 0);       // 0.0: silent
+    CHECK(out.call(2).ok());
+}
+
+// A sink that refuses part of every write reports that it took less than the buffer. The tag still has to come back on the stream's own
+// timeline: the release compares the buffer's end in the sink's write position, so a full device queue cannot hold the guest's tags
+// (and with them the guest's refill loop) forever.
+NXTEST(audout_releases_tags_the_sink_only_partly_took) {
+    nxsvc::Env env;
+    auto s = std::make_shared<StingySink>(kFrames10ms / 2);
+    StingySink* sink = s.get();
+    nxrt::audio::set_sink(s);
+    nxsvc::Session audout = nxsvc::connect("audout:u");
+    REQUIRE(audout.valid());
+    nxsvc::Session out;
+    REQUIRE(open_out(audout, kRate48k, 2, out).ok());
+    nxsvc::Reply ev = out.call(4);
+    REQUIRE(ev.ok() && ev.copy.size() == 1);
+    REQUIRE(out.call(1).ok());
+
+    static int16_t samples[kFrames10ms * 2];
+    OutBuffer b{0, reinterpret_cast<uint64_t>(samples), sizeof samples, kBytes10ms, 0};
+    CHECK(out.call(3, nxsvc::Args().u64(0x8001).buf_a(&b, sizeof b)).ok());
+    CHECK(out.call(3, nxsvc::Args().u64(0x8002).buf_a(&b, sizeof b)).ok());
+
+    std::vector<uint64_t> got = collect_released(out, 5, ev.copy[0], 2);
+    REQUIRE(got.size() == 2);
+    CHECK_EQ(got[0], 0x8001ull);
+    CHECK_EQ(got[1], 0x8002ull);
+    CHECK_EQ(sink->taken, 2 * (kFrames10ms / 2));   // each write took half of its 10 ms
+    CHECK_EQ(out.call(10).get<uint64_t>(0), 960ull);   // the stream counts what it released, not what the device kept
+    CHECK(out.call(2).ok());
 }
 
 NXTEST(audin_list_open_and_silent_capture) {

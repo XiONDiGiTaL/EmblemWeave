@@ -6,8 +6,11 @@
 // Channel count: 2 (stereo, default) or 6 (5.1). The config key [audio] channels selects which one the processor opens (see
 // HostAudioDeviceDriver). The rate is always 48000 (Constants::TargetSampleRate).
 #pragma once
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "../Constants.h"
 #include "../audren_common.h"
@@ -34,9 +37,18 @@ class HostAudioDevice : public IHardwareDevice {
     int64_t GetQueuedNanoseconds() override;
 
   private:
+    // Frames the host sink refused (its queue is full, or no device could be opened): audio the player does not hear. Reported once
+    // every five seconds instead of once per buffer, which is 200 times a second otherwise.
+    void NoteDropped(uint64_t frames);
+
     uint32_t _sampleRate;
     uint32_t _channelCount;
-    float _volume = 1.0f;
+    // Written by the guest's SetVolume, read by the audio processor's thread in AppendBuffer.
+    std::atomic<float> _volume{1.0f};
+    // The scaled, channel-mapped copy of one renderer frame that goes to the sink. Reused: the DSP thread must not allocate every 5 ms.
+    std::vector<int16_t> _out;
+    uint64_t _dropped = 0;
+    std::chrono::steady_clock::time_point _dropped_logged{};   // zero until the first drop
 };
 
 class HostAudioDeviceDriver : public IHardwareDeviceDriver {

@@ -2,6 +2,7 @@
 // Implementation of HostAudioDevice / HostAudioDeviceDriver (see HostAudioDevice.h).
 #include "HostAudioDevice.h"
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -32,13 +33,24 @@ HostAudioDevice::HostAudioDevice(uint32_t sampleRate, uint32_t channelCount) : _
     NXAUDREN_ASSERT(channelCount == 2 || channelCount == 6);
 }
 
-void HostAudioDevice::SetVolume(float volume) { _volume = volume; }
+void HostAudioDevice::SetVolume(float volume) { _volume.store(volume, std::memory_order_relaxed); }
 
-float HostAudioDevice::GetVolume() { return _volume; }
+float HostAudioDevice::GetVolume() { return _volume.load(std::memory_order_relaxed); }
 
 uint32_t HostAudioDevice::GetSampleRate() { return _sampleRate; }
 
 uint32_t HostAudioDevice::GetChannelCount() { return _channelCount; }
+
+void HostAudioDevice::NoteDropped(uint64_t frames) {
+    _dropped += frames;
+    const auto now = std::chrono::steady_clock::now();
+    if (_dropped_logged.time_since_epoch().count() != 0 && now - _dropped_logged < std::chrono::seconds(5)) {
+        return;
+    }
+    _dropped_logged = now;
+    NXLOG_W("AudioRenderer", "the host sink refused %llu frames (%llu so far): the device queue is full or no device is open",
+            static_cast<unsigned long long>(frames), static_cast<unsigned long long>(_dropped));
+}
 
 void HostAudioDevice::AppendBuffer(Span<const int16_t> data, uint32_t channelCount) {
     NXAUDREN_ASSERT(channelCount > 0);
@@ -49,17 +61,24 @@ void HostAudioDevice::AppendBuffer(Span<const int16_t> data, uint32_t channelCou
         return;
     }
 
-    // Interleaved, scaled, at this device's channel count.
-    std::vector<int16_t> out(frames * _channelCount, 0);
+    // Interleaved, scaled, at this device's channel count. The buffer is a member so that the DSP thread (one AppendBuffer every 5 ms
+    // frame, process wide) does not allocate for every frame it renders.
+    _out.resize(frames * _channelCount);
 
     const uint32_t copyChannels = channelCount < _channelCount ? channelCount : _channelCount;
+    const float volume = _volume.load(std::memory_order_relaxed);
+
+    // The channels the input does not have stay silent; only then is a clear needed, since every copied sample is overwritten.
+    if (copyChannels < _channelCount) {
+        std::fill(_out.begin(), _out.end(), int16_t{0});
+    }
 
     for (size_t frame = 0; frame < frames; frame++) {
         for (uint32_t c = 0; c < copyChannels; c++) {
             const int16_t sample = data[frame * channelCount + c];
 
             // C# PcmHelper.Saturate(sample * volume) for the scaled case; the unit volume is a copy.
-            out[frame * _channelCount + c] = _volume == 1.0f ? sample : PcmHelper::Saturate(static_cast<float>(sample) * _volume);
+            _out[frame * _channelCount + c] = volume == 1.0f ? sample : PcmHelper::Saturate(static_cast<float>(sample) * volume);
         }
     }
 
@@ -72,6 +91,7 @@ void HostAudioDevice::AppendBuffer(Span<const int16_t> data, uint32_t channelCou
         if (!changed) {
             const auto now = std::chrono::steady_clock::now();
             if (now < gNextEndpointCheck) {
+                NoteDropped(frames);   // no device: this frame is not heard
                 return;
             }
             gNextEndpointCheck = now + std::chrono::seconds(1);
@@ -80,9 +100,11 @@ void HostAudioDevice::AppendBuffer(Span<const int16_t> data, uint32_t channelCou
             const std::wstring def = ::nxrt::audio::default_output_id();
             if (def.empty()) {
                 gFailedDefaultId.clear();
+                NoteDropped(frames);
                 return;
             }
             if (def == gFailedDefaultId) {
+                NoteDropped(frames);
                 return;
             }
         }
@@ -100,12 +122,16 @@ void HostAudioDevice::AppendBuffer(Span<const int16_t> data, uint32_t channelCou
             gNextEndpointCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
             NXLOG_W("AudioRenderer", "host audio sink %s failed to open (%u Hz, %u channels): playing without sound", sink->name(),
                     _sampleRate, _channelCount);
+            NoteDropped(frames);
             return;
         }
         gFailedDefaultId.clear();
     }
 
-    sink->write(out.data(), static_cast<uint32_t>(frames));
+    const uint32_t took = sink->write(_out.data(), static_cast<uint32_t>(frames));
+    if (took < frames) {
+        NoteDropped(frames - took);
+    }
 }
 
 int64_t HostAudioDevice::GetQueuedNanoseconds() {
