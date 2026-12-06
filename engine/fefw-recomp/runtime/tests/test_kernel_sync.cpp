@@ -1207,3 +1207,86 @@ NXTEST(handoffs_survive_cpu_contention) {
     hogs.stop();
     end();
 }
+
+// ---- wait-for sampler: the freeze dump's waiter / owner / duration view -------------------------------------------------------
+
+NXTEST(wait_for_sampler_names_waiter_owner_and_duration) {
+    begin();
+    GMutex m;
+    std::atomic<bool> held{false}, release{false};
+    const uint32_t holder = guest_spawn(40, 1, [&m, &held, &release] {
+        mutex_lock(m);
+        held = true;
+        while (!release) sleep_ms(1);
+        mutex_unlock(m);
+    });
+    CHECK_MSG(wait_until([&] { return held.load(); }), "the holder never took the mutex");
+    const uint32_t blocked = guest_spawn(45, 2, [&m] {
+        mutex_lock(m);
+        mutex_unlock(m);
+    });
+    CHECK_MSG(wait_until([&m] { return (load_word(&m.word) & kWaitMask) != 0; }), "the waiter never announced itself");
+    // Two passes: the first starts the wait's clock, the second must carry it, which is what the freeze dump reports.
+    ks::wait_sample_once();
+    sleep_ms(50);
+    ks::wait_sample_once();
+    ks::WaitForInfo info[8];
+    const size_t n = ks::wait_for_snapshot(info, 8);
+    int found = -1;
+    for (size_t i = 0; i < n; i++)
+        if (info[i].kind == 1 && info[i].addr == addr_of(&m.word)) found = static_cast<int>(i);
+    CHECK_MSG(found >= 0, "the sampler did not see the mutex waiter");
+    if (found >= 0) {
+        const auto owner = ks::handle_as<ks::KThread>(holder);
+        const auto waiter = ks::handle_as<ks::KThread>(blocked);
+        CHECK(owner && waiter);
+        if (owner && waiter) {
+            CHECK_EQ(info[found].waiter_id, waiter->id);
+            CHECK_EQ(info[found].owner_id, owner->id);
+            CHECK_EQ(info[found].owner[0] != 0, true);
+        }
+        CHECK_MSG(info[found].wait_ns >= 45ull * kMs, "the sampler did not keep the wait's duration across passes");
+    }
+    const std::string r = ks::wait_for_report();
+    CHECK_MSG(r.find("mutex hand-over") != std::string::npos, "the report does not name the primitive");
+    CHECK_MSG(r.find("owner ?") == std::string::npos, "the report did not resolve the owner");
+    release = true;
+    join_guest("wait_for_sampler_names_waiter_owner_and_duration", holder);
+    join_guest("wait_for_sampler_names_waiter_owner_and_duration", blocked);
+    CHECK_EQ(g_guest_errors.load(), 0);
+    end();
+}
+
+NXTEST(wait_for_sampler_is_bounded) {
+    begin();
+    GMutex m;
+    std::atomic<bool> held{false}, release{false};
+    const uint32_t holder = guest_spawn(40, 1, [&m, &held, &release] {
+        mutex_lock(m);
+        held = true;
+        while (!release) sleep_ms(1);
+        mutex_unlock(m);
+    });
+    CHECK_MSG(wait_until([&] { return held.load(); }), "the holder never took the mutex");
+    std::vector<uint32_t> ws;
+    for (int i = 0; i < 4; i++) {
+        ws.push_back(guest_spawn(41 + i, i % 3, [&m] {
+            mutex_lock(m);
+            mutex_unlock(m);
+        }));
+        sleep_ms(15);
+    }
+    CHECK_MSG(wait_until([&m] { return (load_word(&m.word) & kWaitMask) != 0; }), "the waiters never announced themselves");
+    sleep_ms(30);
+    ks::wait_sample_once();
+    ks::WaitForInfo two[2];
+    CHECK_EQ(ks::wait_for_snapshot(two, 2), 2u);          // the snapshot honours its capacity
+    const std::string r = ks::wait_for_report();
+    CHECK_EQ(r.find("wait-for sampler:"), 0u);
+    CHECK_MSG(r.size() <= 3500, "the report is not bounded");
+    release = true;
+    join_guest("wait_for_sampler_is_bounded", holder);
+    for (uint32_t h : ws) join_guest("wait_for_sampler_is_bounded", h);
+    CHECK_EQ(g_guest_errors.load(), 0);
+    end();
+}

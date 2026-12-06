@@ -461,6 +461,7 @@ NXTEST(dump_request_file_writes_dump) {
     CHECK_MSG(wait_for([&] { return !file_exists(req); }, 3000), "dump_threads request file was not consumed");
     CHECK_MSG(wait_for([&] { return has(read_file(rep), "THREAD DUMP REQUESTED"); }, 3000),
               "no THREAD DUMP REQUESTED in the report file");
+    CHECK_MSG(has(read_file(rep), "wait-for sampler:"), "the freeze dump does not carry the wait-for sampler section");
     CHECK_EQ(nxrt::watchdog_fire_count() - base, 0u);
     CHECK_EQ(cap.calls.load(), 0);
     nxrt::watchdog_stop();

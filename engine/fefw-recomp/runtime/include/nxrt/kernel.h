@@ -185,6 +185,21 @@ int sched_current_core();
 void sched_set_process_priority(bool interactive);
 void sched_apply(KThread& t);            // (re)applies affinity + priority of t to its host thread
 std::string sync_wait_report();          // the guest threads blocked in WaitForAddress / process-wide keys / mutex hand-overs, with the word each waits on (watchdog dump; never blocks)
+
+// ---- wait-for sampler (kernel_sync.cpp) ------------------------------------------------------------------------------------
+// One waiter as the sampler last saw it. kind: 0 WaitForAddress, 1 mutex hand-over, 2 process-wide key, 3 WaitSynchronization.
+// addr is the word waited on (the key for a process-wide key wait). owner_id/owner name the thread that holds the mutex word when
+// the primitive has one; 0 and empty when there is no owner or it could not be resolved. wait_ns is how long the sampler has seen
+// this same waiter waiting, so the freeze dump can name a hang's duration, not only its players.
+struct WaitForInfo {
+    int kind = 0;
+    uint64_t addr = 0, waiter_id = 0, owner_id = 0, wait_ns = 0;
+    char waiter[32] = {};
+    char owner[32] = {};
+};
+void wait_sample_once();                                  // take one sampler pass now (the sampler thread and tests)
+size_t wait_for_snapshot(WaitForInfo* out, size_t cap);   // the last pass, bounded to cap records; returns how many were copied
+std::string wait_for_report();                            // the last pass as text for the freeze dump (no lock, bounded)
 void yield_host();                       // the calling thread offers its processor to another ready thread (SwitchToThread), unless the starvation guard aged it
 void starvation_guard_start();           // ages guest threads the host leaves ready but never runs (starvation_guard.cpp, [sched] starvation_guard)
 void starvation_guard_stop();

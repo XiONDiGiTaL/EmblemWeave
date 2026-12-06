@@ -14,6 +14,8 @@
 #include <functional>
 #include <string>
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -412,13 +414,188 @@ void sync_reset() {
 using namespace detail;
 
 // The kernel lock is a process-wide member of g_k; kept for callers that initialize at startup.
-void init_kernel_locks() {}
+// ---- wait-for sampler (the freeze dump's "who waits for whom, and for how long") --------------------------------------------
+// The wait queues name the waiter and the word, but neither how long it has waited nor who owns the word: both need a second look.
+// A sampler thread takes one pass every [kernel] wait_for_ms (default 250; 0 = off) and keeps the latest pass in a bounded table.
+// Nothing is added to a wait path: the sampler only reads, it takes the kernel lock by trylock so it can never delay a sync call,
+// and it publishes by flipping a buffer index, so the watchdog's report takes no lock and does not touch the queues either.
+namespace {
+constexpr int kWaitForMax = 32;          // records per pass: a freeze dump lists at most this many waiters
+constexpr size_t kWaitForReportCap = 3500;
+
+struct RawWait {
+    int kind = 0;
+    uint64_t addr = 0, mutex = 0, waiter_id = 0, word = 0;
+    uint32_t tag = 0;
+    char waiter[32] = {};
+};
+
+struct WaitForPass {
+    int count = 0;
+    int64_t sampled_ns = 0;
+    WaitForInfo r[kWaitForMax];
+};
+
+WaitForPass g_wait_for[2];
+std::atomic<int> g_wait_for_live{-1};    // index of the last published pass, -1 = none yet
+
+// One sampler pass. Never blocks: without the kernel lock it leaves the published pass alone.
+void sample_waits() {
+    RawWait raw[kWaitForMax];
+    int n = 0;
+    if (!nxrt::platform::mutex_trylock(g_k.m)) return;
+    auto take = [&](int kind, const std::vector<KThread*>& v, uint64_t KThread::*field) {
+        for (KThread* t : v) {
+            if (n >= kWaitForMax) break;
+            RawWait& w = raw[n++];
+            w.kind = kind;
+            w.addr = t->*field;
+            w.mutex = t->wait_mutex;
+            w.waiter_id = t->id;
+            w.tag = t->wait_tag;
+            w.word = w.addr ? load32(w.addr) : 0;
+            std::snprintf(w.waiter, sizeof w.waiter, "%s", t->name.c_str());
+        }
+    };
+    take(0, g_addr_waiters, &KThread::wait_addr);
+    take(2, g_cv_waiters, &KThread::wait_key);
+    take(1, g_mutex_waiters, &KThread::wait_mutex);
+    for (KThread* t : g_sync_waiters) {
+        if (n >= kWaitForMax) break;
+        RawWait& w = raw[n++];
+        w.kind = 3;
+        w.waiter_id = t->id;
+        std::snprintf(w.waiter, sizeof w.waiter, "%s", t->name.c_str());
+    }
+    nxrt::platform::mutex_unlock(g_k.m);
+
+    // Owner: the mutex word holds the owner's tag, which the SDK protocol sets to the guest thread's handle (wait_tag for a thread
+    // that has queued at least once). Resolved outside the kernel lock, from the thread list's shared pointers.
+    uint64_t owner_word[kWaitForMax];
+    bool need_owner = false;
+    for (int i = 0; i < n; i++) {
+        owner_word[i] = raw[i].kind == 1 ? raw[i].addr : raw[i].kind == 2 ? raw[i].mutex : 0;
+        if (owner_word[i] && (load32(owner_word[i]) & ~kHandleWaitMask)) need_owner = true;
+    }
+    std::vector<std::shared_ptr<KThread>> all;
+    if (need_owner) all = threads();
+
+    const int prev_idx = g_wait_for_live.load(std::memory_order_acquire);
+    WaitForPass& out = g_wait_for[prev_idx == 0 ? 1 : 0];
+    const WaitForPass* prev = prev_idx < 0 ? nullptr : &g_wait_for[prev_idx];
+    const int64_t now = now_ns();
+    out.count = 0;
+    out.sampled_ns = now;
+    for (int i = 0; i < n; i++) {
+        const RawWait& w = raw[i];
+        WaitForInfo& s = out.r[out.count];
+        s.kind = w.kind;
+        s.addr = w.addr;
+        s.waiter_id = w.waiter_id;
+        std::snprintf(s.waiter, sizeof s.waiter, "%s", w.waiter);
+        s.owner_id = 0;
+        s.owner[0] = 0;
+        if (owner_word[i]) {
+            const uint32_t tag = load32(owner_word[i]) & ~kHandleWaitMask;
+            for (auto& t : all) {
+                if (tag && (t->handle == tag || t->wait_tag == tag)) {
+                    s.owner_id = t->id;
+                    std::snprintf(s.owner, sizeof s.owner, "%s", t->name.c_str());
+                    break;
+                }
+            }
+        }
+        // Same waiter on the same word as the previous pass: the wait started before that pass, so its clock does.
+        int64_t since = now;
+        for (int k = 0; prev && k < prev->count; k++) {
+            const WaitForInfo& p = prev->r[k];
+            if (p.kind == w.kind && p.addr == w.addr && p.waiter_id == w.waiter_id) {
+                since = prev->sampled_ns - static_cast<int64_t>(p.wait_ns);
+                break;
+            }
+        }
+        s.wait_ns = static_cast<uint64_t>(std::max<int64_t>(0, now - since));
+        out.count++;
+    }
+    g_wait_for_live.store(&out == &g_wait_for[0] ? 0 : 1, std::memory_order_release);
+}
+
+void sampler_loop(int64_t ms) {
+    for (;;) {
+        nxrt::platform::sleep_ns(ms * 1000000);
+        sample_waits();
+    }
+}
+
+const char* wait_kind_name(int kind) {
+    switch (kind) {
+        case 0: return "WaitForAddress";
+        case 1: return "mutex hand-over";
+        case 2: return "process-wide key";
+        default: return "WaitSynchronization";
+    }
+}
+
+void append_line(std::string& out, const char* line) {
+    if (out.size() + std::strlen(line) > kWaitForReportCap) return;   // drop a line whole rather than end mid-line
+    out += line;
+}
+}  // namespace
+
+void init_kernel_locks() {
+    const int64_t ms = config_get_int("kernel", "wait_for_ms", 250);
+    if (ms <= 0) return;
+    static std::once_flag once;
+    std::call_once(once, [ms] { std::thread(sampler_loop, ms).detach(); });
+}
+
+void wait_sample_once() { sample_waits(); }
+
+size_t wait_for_snapshot(WaitForInfo* out, size_t cap) {
+    const int idx = g_wait_for_live.load(std::memory_order_acquire);
+    if (idx < 0) return 0;
+    const WaitForPass& p = g_wait_for[idx];
+    const size_t n = std::min<size_t>(cap, static_cast<size_t>(p.count));
+    for (size_t i = 0; i < n; i++) out[i] = p.r[i];
+    return n;
+}
+
+// The sampler's last pass. Never waits for anything, so the watchdog can print it while the process is frozen; the durations are
+// measured against the clock at dump time, so a waiter whose sampler thread also stopped still shows how long it has been stuck.
+std::string wait_for_report() {
+    const int idx = g_wait_for_live.load(std::memory_order_acquire);
+    if (idx < 0) return "wait-for sampler: no sample yet (wait_for_ms is off, or the sampler has not run)\n";
+    const WaitForPass& p = g_wait_for[idx];
+    char b[256];
+    const long long age_ms = static_cast<long long>((now_ns() - p.sampled_ns) / 1000000);
+    if (!p.count) {
+        std::snprintf(b, sizeof b, "wait-for sampler: no waiter at the last sample (%lld ms ago)\n", age_ms);
+        return b;
+    }
+    std::snprintf(b, sizeof b, "wait-for sampler: %d waiter(s), last sample %lld ms ago\n", p.count, age_ms);
+    std::string out = b;
+    for (int i = 0; i < p.count; i++) {
+        const WaitForInfo& s = p.r[i];
+        if (s.owner_id)
+            std::snprintf(b, sizeof b, "  %-18s 0x%012llx  %s (guest %llu) waiting %.1f ms; owner %s (guest %llu)\n", wait_kind_name(s.kind),
+                          static_cast<unsigned long long>(s.addr), s.waiter[0] ? s.waiter : "?",
+                          static_cast<unsigned long long>(s.waiter_id), s.wait_ns / 1e6, s.owner[0] ? s.owner : "?",
+                          static_cast<unsigned long long>(s.owner_id));
+        else
+            std::snprintf(b, sizeof b, "  %-18s 0x%012llx  %s (guest %llu) waiting %.1f ms; owner ?\n", wait_kind_name(s.kind),
+                          static_cast<unsigned long long>(s.addr), s.waiter[0] ? s.waiter : "?",
+                          static_cast<unsigned long long>(s.waiter_id), s.wait_ns / 1e6);
+        append_line(out, b);
+    }
+    return out;
+}
 
 std::string sync_wait_report() {
     // Called from the watchdog thread while the process may be frozen: never block on the kernel lock.
-    if (!nxrt::platform::mutex_trylock(g_k.m)) return "kernel sync report: the kernel lock is held (a thread is inside a sync call)\n";
+    std::string out = wait_for_report();   // the sampler's waiter/owner/duration view needs no lock at all
+    if (!nxrt::platform::mutex_trylock(g_k.m)) return out + "kernel sync report: the kernel lock is held (a thread is inside a sync call)\n";
     struct Release { ~Release() { nxrt::platform::mutex_unlock(g_k.m); } } release;
-    std::string out = "kernel sync waiters:\n";
+    out += "kernel sync waiters:\n";
     char b[256];
     auto list = [&](const char* kind, const std::vector<KThread*>& v, uint64_t KThread::*field) {
         for (KThread* t : v) {
