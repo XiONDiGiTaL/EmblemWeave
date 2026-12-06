@@ -712,44 +712,76 @@ pub fn scan_units(
     let start = std::time::Instant::now();
     let deadline = start + std::time::Duration::from_secs_f64(config.timeout_secs);
 
+    // The counters below are additive per pass, so a scan starts them from zero even if the caller reuses its
+    // ScanProgress from an earlier scan.
+    if let Some(p) = progress {
+        let mut pg = p.lock().unwrap_or_else(|e| e.into_inner());
+        pg.rejects = [0; UnitReject::COUNT];
+        pg.candidates_rejected = 0;
+        pg.pass = 0;
+    }
+
     // First pass: the heap, where live unit records are allocated. Most scans
     // finish here without reading the alias views or main module at all.
-    let (mut units, mut prog) = scan_units_in(mem, HEAP_RANGE, 1, HEAP_RANGE.0, &config, cancel, &deadline, &start, progress);
+    let first = scan_units_in(mem, HEAP_RANGE, 1, HEAP_RANGE.0, &[], &config, cancel, &deadline, &start, progress);
+    let mut units = first.units;
+    let mut prog = first.progress;
+    // The reject tally describes the whole scan: a later pass has its own fresh counters, so they are carried over
+    // here instead of replacing what the earlier passes learned.
+    let mut rejects_total = prog.rejects;
+    let mut rejected_total = prog.candidates_rejected;
+    // Every piece a pass queued is ground this scan has already read. The fallback must skip it, or its byte cap is
+    // spent re-reading the heap and the start of the guest range before it reaches anything new.
+    let mut covered = first.covered;
     // Second pass: the rest of the guest range, but never the heap twice.
     if units.is_empty() && !prog.cancelled && !prog.timed_out && !prog.device_lost {
-        let (more, next) = scan_units_in(
+        let next = scan_units_in(
             mem,
             (GUEST_RANGE.0, HEAP_BASE),
             2,
             GUEST_RANGE.0,
+            &[],
             &config,
             cancel,
             &deadline,
             &start,
             progress,
         );
-        units.extend(more);
-        prog = next;
+        units.extend(next.units);
+        covered.extend(next.covered);
+        for (total, add) in rejects_total.iter_mut().zip(next.progress.rejects) {
+            *total = total.saturating_add(add);
+        }
+        rejected_total = rejected_total.saturating_add(next.progress.candidates_rejected);
+        prog = next.progress;
     }
     if units.is_empty() && !prog.cancelled && !prog.timed_out && !prog.device_lost {
         // Fallback: scan committed RW regions, but limit total bytes. The same cancel, deadline and device checks
-        // apply; a process that disappeared in the first pass is not read again.
+        // apply; a process that disappeared in the first pass is not read again. The ground the two passes above
+        // covered is skipped, so the whole cap is spent where this scan has not looked yet.
         let fallback_range = (0x1_0000, 0x7FFF_FFFF_FFFF);
-        let (more, prog2) = scan_units_in(
+        let last = scan_units_in(
             mem,
             fallback_range,
             3,
             HEAP_BASE,
+            &merge_spans(covered),
             &config,
             cancel,
             &deadline,
             &start,
             progress,
         );
-        units.extend(more);
-        prog = prog2;
+        units.extend(last.units);
+        for (total, add) in rejects_total.iter_mut().zip(last.progress.rejects) {
+            *total = total.saturating_add(add);
+        }
+        rejected_total = rejected_total.saturating_add(last.progress.candidates_rejected);
+        prog = last.progress;
     }
 
+    prog.candidates_rejected = rejected_total;
+    prog.rejects = rejects_total;
     prog.elapsed_secs = start.elapsed().as_secs_f64();
     prog.remaining_secs = deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
     if let Some(p) = progress {
@@ -805,26 +837,81 @@ fn publish_progress(
     pg.device_lost |= device_lost;
 }
 
+/// One pass's results: its units, its final progress, and the ground it actually read (the pieces it queued, merged
+/// into spans). The next pass takes the spans as its skip list.
+struct ScanPass {
+    units: Vec<u64>,
+    progress: ScanProgress,
+    covered: Vec<(u64, u64)>,
+}
+
+/// `spans` sorted and merged, so overlapping pieces become one range and lookup in `skip_scanned` is ordered.
+fn merge_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    spans.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for (s, e) in spans {
+        match out.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ => out.push((s, e)),
+        }
+    }
+    out
+}
+
+/// `regions` with the parts `skip` names removed. Both are sorted and non-overlapping (a `VirtualQueryEx` list and a
+/// `merge_spans` result), so one walk of the skip list splits each region around the ground already read.
+fn skip_scanned(regions: Vec<(u64, u64)>, skip: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    if skip.is_empty() {
+        return regions;
+    }
+    let mut out = Vec::with_capacity(regions.len());
+    for (s, e) in regions {
+        let mut a = s;
+        for &(ss, se) in skip {
+            if se <= a {
+                continue;
+            }
+            if ss >= e {
+                break;
+            }
+            if ss > a {
+                out.push((a, ss.min(e)));
+            }
+            a = a.max(se);
+            if a >= e {
+                break;
+            }
+        }
+        if a < e {
+            out.push((a, e));
+        }
+    }
+    out
+}
+
 fn scan_units_in(
     mem: &(dyn Memory + Sync),
     range: (u64, u64),
     pass: u8,
     prefer_near: u64,
+    skip: &[(u64, u64)],
     config: &ScanUnitsConfig,
     cancel: Option<&ScanCancelToken>,
     deadline: &std::time::Instant,
     start: &std::time::Instant,
     progress: Option<&std::sync::Mutex<ScanProgress>>,
-) -> (Vec<u64>, ScanProgress) {
+) -> ScanPass {
     // 4 MiB pieces: each ReadProcessMemory call lasts milliseconds even when
     // the game is busy, so cancellation is observed promptly and the game's
     // own reads are not queued behind a 64 MiB copy.
     const PIECE: u64 = 4 << 20;
 
-    // Collect all pieces from committed RW regions.
+    // Collect all pieces from committed RW regions, minus the ground an earlier pass already read, so the byte
+    // budget below buys new ground rather than a second copy of the heap.
     let mut pieces = Vec::new();
     let mut total_bytes = 0u64;
-    let mut regions = mem.regions(range.0, range.1);
+    let mut covered = Vec::new();
+    let mut regions = skip_scanned(mem.regions(range.0, range.1), skip);
     // The byte budget below is spent in this order. The fallback covers the whole address space, where the lowest
     // regions are executables' and libraries' data: read in address order it used the whole cap before reaching any of
     // the game's own allocations, which look like nothing at all. Nearest the guest heap first is where records are.
@@ -844,6 +931,7 @@ fn scan_units_in(
                 break;
             }
             pieces.push((a, piece_end));
+            covered.push((a, piece_end));
             total_bytes += piece_bytes;
             a += PIECE;
         }
@@ -1065,7 +1153,7 @@ fn scan_units_in(
         threads,
     );
     publish_pass(progress, pass, &rejects);
-    (v, prog)
+    ScanPass { units: v, progress: prog, covered: merge_spans(covered) }
 }
 
 fn publish_pass(
@@ -1076,8 +1164,10 @@ fn publish_pass(
     let Some(p) = progress else { return };
     let mut pg = p.lock().unwrap_or_else(|e| e.into_inner());
     pg.pass = pass;
+    // Each pass starts with zeroed counters, so adding them once per pass accumulates the whole scan. The start-of-pass
+    // call adds nothing; the end-of-pass call adds that pass's rejects.
     for (i, r) in rejects.iter().enumerate() {
-        pg.rejects[i] = r.load(std::sync::atomic::Ordering::Relaxed);
+        pg.rejects[i] = pg.rejects[i].saturating_add(r.load(std::sync::atomic::Ordering::Relaxed));
     }
 }
 
@@ -1092,7 +1182,8 @@ fn publish_diagnostics(
     let mut pg = p.lock().unwrap_or_else(|e| e.into_inner());
     pg.regions_examined = regions;
     pg.bytes_examined = bytes;
-    pg.candidates_rejected = rejected;
+    // Additive like the rejects: the start-of-pass call passes 0, the end-of-pass call adds that pass's count.
+    pg.candidates_rejected = pg.candidates_rejected.saturating_add(rejected);
     pg.workers = workers;
 }
 
@@ -2455,9 +2546,9 @@ mod tests {
         assert_eq!(prog.units_found, 0);
         assert_eq!(prog.pass, 3, "the last pass is the process-wide fallback");
         assert_eq!(prog.pass_name(), "fallback");
-        // The heap holds the candidate; the guest pass finds nothing and the fallback reads the heap again, so the same
-        // rejected record is counted once per pass that read it.
-        assert!(prog.rejects[UnitReject::Level.index()] >= 1, "rejects: {:?}", prog.rejects);
+        // The heap holds the candidate; the guest pass finds nothing, and the fallback skips the ground both passes
+        // covered, so the rejected record is counted once, by the pass that read it.
+        assert_eq!(prog.rejects[UnitReject::Level.index()], 1, "rejects: {:?}", prog.rejects);
         assert_eq!(prog.rejects[UnitReject::Gap.index()], 0);
         assert!(prog.reject_summary().starts_with("level "));
     }
@@ -2477,11 +2568,12 @@ mod tests {
         let start = std::time::Instant::now();
         let deadline = start + std::time::Duration::from_secs_f64(config.timeout_secs);
 
-        let (units, prog) = scan_units_in(
+        let pass = scan_units_in(
             &m,
             (0x1_0000, 0x7FFF_FFFF_FFFF),
             3,
             HEAP_BASE,
+            &[],
             &config,
             None,
             &deadline,
@@ -2489,8 +2581,68 @@ mod tests {
             None,
         );
 
-        assert_eq!(units, vec![HEAP_BASE + 0x1100]);
+        assert_eq!(pass.units, vec![HEAP_BASE + 0x1100]);
+        assert_eq!(pass.progress.pass, 3);
+        assert!(pass.progress.bytes_examined <= config.max_fallback_bytes);
+    }
+
+    /// A growth-shaped record the heap and guest passes already rejected must not be counted again by the fallback: the
+    /// skip list covers both regions, so the fallback reads only the far region and its byte budget is not spent on the
+    /// heap or alias view a second time.
+    #[test]
+    fn the_fallback_does_not_recount_candidates_the_earlier_passes_read() {
+        let cap = 1 << 20;
+        let heap = (HEAP_BASE, HEAP_BASE + 0x2000);
+        let guest = (ALIAS_BASE, ALIAS_BASE + 0x2000);
+        let far = (0x7000_0000u64, 0x7000_1000);
+        let mut heap_bad = unit_record();
+        heap_bad[unit::LEVEL as usize] = 41; // growth-shaped, rejected by the level check
+        let mut guest_bad = unit_record();
+        guest_bad[unit::LEVEL as usize] = 10;
+        guest_bad[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&10_000u32.to_le_bytes()); // Exp reject
+        let m = Sparse {
+            regions: vec![heap, guest, far],
+            data: std::collections::HashMap::from([
+                (HEAP_BASE + 0x100, heap_bad.to_vec()),
+                (ALIAS_BASE + 0x100, guest_bad.to_vec()),
+                (0x7000_0100, unit_record().to_vec()),
+            ]),
+        };
+        let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: cap, ..Default::default() };
+
+        let (units, prog) = scan_units(&m, config, None, None);
+
+        assert_eq!(units, vec![0x7000_0100], "the record outside the guest range is still reached");
         assert_eq!(prog.pass, 3);
+        assert_eq!(prog.rejects[UnitReject::Level.index()], 1, "the heap candidate is counted once: {:?}", prog.rejects);
+        assert_eq!(prog.rejects[UnitReject::Exp.index()], 1, "the guest candidate is counted once: {:?}", prog.rejects);
+        assert_eq!(prog.candidates_rejected, 2);
+        assert_eq!(prog.regions_examined, 1, "the fallback examines only the region the earlier passes did not read");
+        assert_eq!(prog.bytes_examined, 0x1000, "the cap is not spent reading the heap or alias view again");
+        assert!(prog.bytes_examined <= config.max_fallback_bytes);
+    }
+
+    /// The fallback must not spend its cap on ground the heap and guest passes already read. Without the skip, the
+    /// heap region below fills the cap on its own and the record outside the guest range is never reached.
+    #[test]
+    fn the_fallback_skips_the_ground_the_earlier_passes_covered() {
+        let cap = 1 << 20;
+        // The heap pass reads exactly the cap's worth. Nearest the heap first, the fallback would read it a second time
+        // and stop there.
+        let heap = (HEAP_BASE, HEAP_BASE + cap);
+        let far = (0x7000_0000u64, 0x7000_1000);
+        let m = Sparse {
+            regions: vec![heap, far],
+            data: std::collections::HashMap::from([(0x7000_0100, unit_record().to_vec())]),
+        };
+        let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: cap, ..Default::default() };
+
+        let (units, prog) = scan_units(&m, config, None, None);
+
+        assert_eq!(units, vec![0x7000_0100]);
+        assert_eq!(prog.pass, 3);
+        assert_eq!(prog.regions_examined, 1, "only the region the earlier passes did not read is examined");
+        assert_eq!(prog.bytes_examined, 0x1000, "the cap was not spent on the heap again");
         assert!(prog.bytes_examined <= config.max_fallback_bytes);
     }
 
@@ -2989,12 +3141,12 @@ unregistersymbol(diet)
 
         assert!(units.is_empty());
         assert!(!prog.cancelled && !prog.timed_out && !prog.device_lost);
-        // No unit was found in the guest pass, so the same region is deliberately read once more by the fallback
-        // pass. Progress describes the pass that finished last, which is one piece.
-        assert_eq!(m.reads(), 2);
+        // Only the heap pass reads the region: the guest pass has no region outside it, and the fallback skips the
+        // ground already read, so it has nothing left to examine.
+        assert_eq!(m.reads(), 1);
         assert_eq!(scan_outcome(units, &prog), Ok(Vec::new()));
         let pg = progress.lock().unwrap();
-        assert_eq!((pg.completed_pieces, pg.total_pieces), (1, 1));
+        assert_eq!((pg.completed_pieces, pg.total_pieces), (0, 0));
         assert!(!pg.cancelled && !pg.timed_out && !pg.device_lost);
     }
 
