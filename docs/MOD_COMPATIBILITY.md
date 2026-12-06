@@ -4,7 +4,7 @@ What this covers: every GameBanana mod for Fire Emblem: Fortune's Weave that men
 actually verified**, and where the limits of that verification are. The inventory is the complete result set of the
 GameBanana search for "EmblemWeave" in game 26274 (14 mods, one page) plus the Character Loader it belongs to.
 
-Last tested: **2026-12-04** · EmblemWeave **0.1.46 + 0.1.47 development tree** · bundled Trinity **0.3.0**
+Last tested: **2026-12-06** · EmblemWeave **0.1.47** · bundled Trinity **0.3.0**
 (`apps/emblemweave/src/trinity_bundle.rs:13`) · game update **131072**, main build ID
 `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`.
 

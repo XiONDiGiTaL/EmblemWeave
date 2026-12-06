@@ -49,10 +49,10 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
-> **Current release: 0.1.46.** The 0.1.46 Windows package is the current public download.
-> The [0.1.46 changelog](docs/changelog/0.1.46.md) covers RecompLauncher-managed storage in
-> `{data}`, NASM detection for installs made before or after the launcher starts, the new
-> search-path diagnostic, and the archive-only release-metadata note. The launcher also builds
+> **Current release: 0.1.47.** The 0.1.47 Windows package is the current public download.
+> The [0.1.47 changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in
+> `{data}` and the hook-site fix that stopped a code mod being asked for a rebuild it already had
+> (GameBanana 743476), plus `nxp.host` and a defined order for two mods at one hook site. The launcher also builds
 > and runs natively on Linux and starts the Windows engine through Proton; that path remains
 > **experimental**. Read
 > [docs/LINUX.md](docs/LINUX.md) before using it. Field limitations from 0.1.42 for
