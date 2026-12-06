@@ -220,12 +220,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let logs = crate::jobs::newest_log();
     let log_text = logs
         .as_ref()
-        .map(|p| format!("Newest log: {}", p.display()))
+        .map(|p| {
+            crate::i18n::tr_args("Newest log: {path}", &[("path", p.display().to_string())])
+        })
         .unwrap_or_else(|| "No task logs have been written yet.".into());
     let save_dir = crate::config::Config::save_dir();
     let save_text = save_dir
         .as_ref()
-        .map(|p| format!("Save folder: {}", p.display()))
+        .map(|p| {
+            crate::i18n::tr_args("Save folder: {path}", &[("path", p.display().to_string())])
+        })
         .unwrap_or_else(|| "The launcher's data folder is not set.".into());
 
     widgets::section(ui, &p, "Start here", |ui| {

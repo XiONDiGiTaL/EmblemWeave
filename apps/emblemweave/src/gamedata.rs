@@ -1321,10 +1321,13 @@ fn use_nup(
     g.checks.push(Check::new(
         Severity::Ok,
         "Game file",
-        format!(
-            ".nup, title {base:016X} v{}, {} files, checked against its SHA-256",
-            pkg.version,
-            nup.files.len()
+        crate::i18n::tr_args(
+            ".nup, title {base} v{version}, {files} files, checked against its SHA-256",
+            &[
+                ("base", format!("{base:016X}")),
+                ("version", pkg.version.to_string()),
+                ("files", nup.files.len().to_string()),
+            ],
         ),
     ));
     if let Ok(meta) = nup.metadata(pkg) {

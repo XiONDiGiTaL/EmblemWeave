@@ -1860,7 +1860,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(6.0);
-        ui.label(RichText::new("Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is a DLL that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: Windows keeps a running mod's DLL locked.").size(12.5).color(p.muted));
+        ui.label(crate::i18n::text("Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is a DLL that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: Windows keeps a running mod's DLL locked.").size(12.5).color(p.muted));
     });
 
     draw_hover_card(app, ui.ctx(), &p);
