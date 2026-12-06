@@ -253,11 +253,17 @@ process (`cheats::tests::the_record_check_names_the_field_that_failed`,
 - **Which check rejected a candidate.** `unit_reject_reason` returns the first failing field (short, gap, growth, max
   HP, HP above max, level, EXP) and the scan counts them per check. The completion text lists them largest first
   ("level 812, EXP 44"), so the next field report can name the field that does not match this build's records rather
-  than the scan being re-guessed.
-- **The fallback budget spends itself near the guest heap.** The fallback covers the whole address space; read in
-  address order its 768 MiB cap was used by the executables' and libraries' data at the bottom before any of the game's
-  allocations were reached, which finishes quickly with nothing. Regions are now ordered by distance from
-  `HEAP_BASE` in that pass. The heap and guest passes keep address order.
+  than the scan being re-guessed. A run whose growth bytes are not multiples of five is still counted as growth when
+  the rest of its record shape matches, so a build with a different growth field reports "growth" instead of nothing;
+  empty or random memory fails the other fields and is not counted
+  (`cheats::tests::a_growth_field_that_does_not_match_is_counted`).
+- **The fallback budget spends itself near the guest heap, on ground not yet read.** The fallback covers the whole
+  address space; read in address order its 768 MiB cap was used by the executables' and libraries' data at the bottom
+  before any of the game's allocations were reached, which finishes quickly with nothing. Regions are now ordered by
+  distance from `HEAP_BASE` in that pass. The heap and guest passes keep address order. The pieces those two passes
+  queued are also skipped in the fallback, so ordering alone does not spend the cap re-reading the heap and the start
+  of the guest range: the fallback's byte budget goes to regions the scan has not read yet
+  (`cheats::tests::the_fallback_skips_the_ground_the_earlier_passes_covered`).
 
 What this does **not** do: prove the record layout. If the reject tally comes back dominated by one field, that field is
 the mismatch; if every check stays at zero, the game's records never reached a read region and the pass/byte figures say

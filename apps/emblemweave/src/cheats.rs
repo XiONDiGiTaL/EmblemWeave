@@ -550,6 +550,13 @@ pub fn unit_reject_reason(b: &[u8]) -> Option<UnitReject> {
     if b[0..5].iter().any(|&g| g == 0 || g > 100 || g % 5 != 0) {
         return Some(UnitReject::Growth);
     }
+    unit_value_reject_reason(b)
+}
+
+/// The record checks after the growth bytes: max HP, current HP, level and experience. `None` when those fields look
+/// like a unit. The scan also asks this on its own: a run whose growth field differs but whose other fields match is a
+/// growth mismatch worth naming, while empty or random memory fails these too and is not a candidate.
+fn unit_value_reject_reason(b: &[u8]) -> Option<UnitReject> {
     // Max HP and the stats are single bytes, so 200 is an ordinary value, not
     // an outlier; a unit at 0 HP is still a unit, and the one that most needs
     // infinite HP.
@@ -694,6 +701,27 @@ impl ScanProgress {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// One line for the launcher log: which pass finished and which record check rejected candidates. The notification is
+/// transient; this line stays in `launcher.log` for a reporter's log excerpt. `found` counts the addresses the scan
+/// returned and `kept` what survived `scan_outcome` (a cancelled, timed-out or disconnected scan keeps none).
+pub fn find_units_log_line(found: usize, kept: usize, prog: &ScanProgress, error: Option<&str>) -> String {
+    let rejects = prog.reject_summary();
+    let mut line = format!(
+        "find units: pass={}; found={found} kept={kept}; rejected={} ({}); regions={}; bytes={:.1} MB; workers={}; elapsed={:.1}s",
+        prog.pass_name(),
+        prog.candidates_rejected,
+        if rejects.is_empty() { "no growth-shaped candidates".to_string() } else { rejects },
+        prog.regions_examined,
+        prog.bytes_examined as f64 / (1024.0 * 1024.0),
+        prog.workers,
+        prog.elapsed_secs
+    );
+    if let Some(error) = error {
+        line.push_str(&format!("; error={error}"));
+    }
+    line
 }
 
 /// Scan for unit records in the game's memory.
@@ -1074,7 +1102,10 @@ fn scan_units_in(
                                 let growth = buf[o..o + 5]
                                     .iter()
                                     .all(|&g| g != 0 && g <= 100 && g % 5 == 0);
-                                if growth {
+                                // A growth-shaped run is checked in full, and so is one whose growth bytes do not match
+                                // but whose other fields do: that is a growth mismatch the summary should name. Empty or
+                                // random memory fails the other fields too and is still not counted.
+                                if growth || unit_value_reject_reason(&buf[o..o + unit::LEN]).is_none() {
                                     match unit_reject_reason(&buf[o..o + unit::LEN]) {
                                         None => local.push(a + o as u64),
                                         Some(reason) => {
@@ -1203,6 +1234,8 @@ pub struct ItemMultiplier {
     pub base: u64,
     /// Bytes from `base` through the last row's item id, read once per tick.
     pub span: usize,
+    /// The convoy's row count when it was found, checked against the live marker at `base+4` every tick.
+    pub count: u16,
     pub factor: u32,
     pub slots: Vec<LiveConvoySlot>,
     pub last_qty: Vec<u16>,
@@ -1236,6 +1269,9 @@ fn single_item_ids() -> HashSet<u32> {
 pub struct ClockFreeze {
     pub addresses: Vec<u64>,
     pub value: Vec<u8>,
+    /// Bytes that matched: 7 (date through seconds) or 6 when only the minute was found. Writing a seventh byte
+    /// into a six-byte match would overwrite whatever field follows the clock.
+    pub width: u8,
 }
 
 /// One piece of a memory, as its only region.
@@ -1322,6 +1358,14 @@ impl VarType {
             VarType::Double => t.parse::<f64>().ok()?.to_le_bytes().to_vec(),
             _ => {
                 let v: i128 = if let Some(h) = t.strip_prefix("0x") { i128::from_str_radix(h, 16).ok()? } else { t.parse().ok()? };
+                // A value that does not fit the field would be truncated to a different number, so it is refused
+                // rather than written: the signed lower bound is what a reader of the same width can show.
+                let bits = self.size() * 8;
+                let low = -(1i128 << (bits - 1));
+                let high = (1i128 << bits) - 1;
+                if v < low || v > high {
+                    return None;
+                }
                 (v as u64).to_le_bytes()[..self.size()].to_vec()
             }
         };
@@ -1876,10 +1920,29 @@ pub fn run(words: &[u32], st: &mut VmState, mem: &dyn Memory, keys_held: u32) {
 /// Hold one unit's switched-on quick cheats. Runs every tick from the cheat
 /// thread, so it keeps applying while the in-game menu is closed and to a
 /// unit whose HP has just reached 0.
+///
+/// The address came from a scan and the game may reuse it after a map load, so every tick first checks that the record
+/// still looks like a unit. A stale address is refused and counted instead of having the cheats written into whatever
+/// now lives there.
 fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected: &mut u64) {
+    let mut rec = [0u8; unit::LEN];
+    if !mem.read(a, &mut rec) || !looks_like_unit(&rec) {
+        *rejected += 1;
+        return;
+    }
     if c.max_stats {
         for off in std::iter::once(unit::MAX_HP).chain(unit::STAT_OFFSETS) {
             if !mem.write(a + off, &[unit::MAX_STAT]) {
+                *rejected += 1;
+            }
+        }
+        // Max HP is 99 now, and HP above max is not a valid record (nor a state the game handles): lower a larger
+        // current HP to the new maximum so the next tick's check still passes. Infinite HP writes the same value.
+        if !c.infinite_hp {
+            let hp = u16::from_le_bytes([rec[unit::HP as usize], rec[unit::HP as usize + 1]]);
+            if hp > u16::from(unit::MAX_STAT)
+                && !mem.write(a + unit::HP, &u16::from(unit::MAX_STAT).to_le_bytes())
+            {
                 *rejected += 1;
             }
         }
@@ -1948,7 +2011,7 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
             {
                 return Err("the game refused the level write".into());
             }
-            Ok(format!("Set the unit to level {level} with 0 EXP"))
+            Ok(format!("Set the unit to level {level} with EXP {total} (0 EXP into the level)"))
         }
         UnitAction::ResetLevelAndExp => {
             if !mem.write(a + unit::LEVEL, &[1]) || !mem.write(a + unit::EXP, &0u32.to_le_bytes()) {
@@ -1987,7 +2050,7 @@ pub fn find_item_multiplier(
     if count != convoy.count {
         return Err("the convoy in memory has a different row count from the save".into());
     }
-    let span = convoy.slots.iter().map(|row| row.qty_at + 7).max().unwrap_or(0);
+    let span = convoy.slots.iter().map(|row| row.qty_at + 7).max().unwrap_or(0).max(7);
     let mut slots = Vec::with_capacity(convoy.slots.len());
     let mut last_qty = Vec::with_capacity(convoy.slots.len());
     let mut last_item = Vec::with_capacity(convoy.slots.len());
@@ -2019,7 +2082,16 @@ pub fn find_item_multiplier(
         last_qty.push(qty);
         last_item.push(item);
     }
-    Ok(ItemMultiplier { base, span, factor: factor.max(2), slots, last_qty, last_item, single: single_item_ids() })
+    Ok(ItemMultiplier {
+        base,
+        span,
+        count: convoy.count as u16,
+        factor: factor.max(2),
+        slots,
+        last_qty,
+        last_item,
+        single: single_item_ids(),
+    })
 }
 
 fn newest_convoy(save_dir: &std::path::Path) -> Result<(crate::savefile::Slot, crate::savefile::Convoy), String> {
@@ -2049,31 +2121,33 @@ pub fn find_clock_freeze(
         let Some(clock) = slot.game_clock() else {
             continue;
         };
-        let addresses = scan_clock(mem, &clock);
+        let (addresses, width) = scan_clock(mem, &clock);
         if addresses.is_empty() {
             return Err("the save's clock was not found in the game's memory: load that save and switch this on while free time is showing".into());
         }
-        return Ok(ClockFreeze { addresses, value: clock.to_vec() });
+        return Ok(ClockFreeze { addresses, value: clock.to_vec(), width });
     }
     Err("no current save has a free-time clock yet: save once in free time and try again".into())
 }
 
-fn scan_clock(mem: &(dyn Memory + Sync), clock: &[u8; 7]) -> Vec<u64> {
+/// The live clock copies, and how many bytes matched (7, or 6 through the minute).
+fn scan_clock(mem: &(dyn Memory + Sync), clock: &[u8; 7]) -> (Vec<u64>, u8) {
     let exact: Vec<Option<u8>> = clock.iter().copied().map(Some).collect();
     let mut found = aob_scan_all(mem, GUEST_RANGE.0, GUEST_RANGE.1, &exact, 64);
     if found.is_empty() {
         found = aob_scan_all(mem, 0x1_0000, 0x7FFF_FFFF_FFFF, &exact, 64);
     }
-    if found.is_empty() {
-        // Some builds keep the seconds byte elsewhere; hold the date and time
-        // to the minute, which is all a six-hour turn boundary needs.
-        let minute: Vec<Option<u8>> = clock[..6].iter().copied().map(Some).collect();
-        found = aob_scan_all(mem, GUEST_RANGE.0, GUEST_RANGE.1, &minute, 64);
-        if found.is_empty() {
-            found = aob_scan_all(mem, 0x1_0000, 0x7FFF_FFFF_FFFF, &minute, 64);
-        }
+    if !found.is_empty() {
+        return (found, 7);
     }
-    found
+    // Some builds keep the seconds byte elsewhere; hold the date and time
+    // to the minute, which is all a six-hour turn boundary needs.
+    let minute: Vec<Option<u8>> = clock[..6].iter().copied().map(Some).collect();
+    let mut found = aob_scan_all(mem, GUEST_RANGE.0, GUEST_RANGE.1, &minute, 64);
+    if found.is_empty() {
+        found = aob_scan_all(mem, 0x1_0000, 0x7FFF_FFFF_FFFF, &minute, 64);
+    }
+    (found, 6)
 }
 
 /// Compare every convoy row with the previous tick. A gain is multiplied only
@@ -2084,6 +2158,12 @@ pub fn apply_item_multiplier(mem: &dyn Memory, m: &mut ItemMultiplier) -> u64 {
     let factor = m.factor.max(2) as u32;
     let mut buf = vec![0u8; m.span];
     if !mem.read(m.base, &mut buf) {
+        return 1;
+    }
+    // The convoy base came from a pattern search; a save load or a map change can move it. Refuse to write into
+    // whatever now lives there unless the marker and row count still match the convoy the search found.
+    let Some(head) = buf.get(4..7) else { return 1 };
+    if head[0] != 1 || u16::from_le_bytes([head[1], head[2]]) != m.count {
         return 1;
     }
     let mut rejected = 0u64;
@@ -2136,8 +2216,29 @@ pub fn apply_item_multiplier(mem: &dyn Memory, m: &mut ItemMultiplier) -> u64 {
     rejected
 }
 
+/// The address still holds the date the clock was found at. The year, month and day are compared rather than a
+/// calendar range, because the game's calendar is its own; an address reused for other data almost never shares the
+/// four bytes, while the game's own second-by-second advance keeps them. If the day changes under the hold (writes were
+/// failing for hours), the address is no longer treated as the clock instead of being written blindly.
+fn clock_still_held(now: &[u8], held: &[u8]) -> bool {
+    now.len() >= 4 && held.len() >= 4 && now[..4] == held[..4]
+}
+
 pub fn apply_clock_freeze(mem: &dyn Memory, c: &ClockFreeze) -> u64 {
-    c.addresses.iter().filter(|a| !mem.write(**a, &c.value)).count() as u64
+    if c.value.len() < 6 {
+        return c.addresses.len() as u64;
+    }
+    let width = (c.width as usize).clamp(6, 7).min(c.value.len());
+    let mut rejected = 0u64;
+    for &a in &c.addresses {
+        let mut now = [0u8; 7];
+        if !mem.read(a, &mut now[..width]) || !clock_still_held(&now[..width], &c.value[..width]) {
+            rejected += 1;
+        } else if !mem.write(a, &c.value[..width]) {
+            rejected += 1;
+        }
+    }
+    rejected
 }
 
 // ------------------------------------------------------------------ runner
@@ -2240,11 +2341,15 @@ pub fn start() -> Handle {
                     for c in &codes {
                         run(&c.words, &mut vm, p.as_ref(), k);
                     }
+                    let mut rejected = 0u64;
                     for (a, b) in &freezes {
-                        p.write(*a, b);
+                        // A freeze whose address no longer exists is reported like any other refused write instead of
+                        // showing a checked box that is not being applied.
+                        if !p.write(*a, b) {
+                            rejected += 1;
+                        }
                     }
                     let due = leveled.elapsed() >= std::time::Duration::from_millis(250);
-                    let mut rejected = 0u64;
                     for (a, c) in &units {
                         apply_unit(p.as_ref(), *a, *c, due, &mut rejected);
                     }
@@ -2450,6 +2555,17 @@ mod tests {
         }
     }
 
+    /// A record that passes every check, with the fields a quick-cheat test wants to vary.
+    fn unit_record_with(max_hp: u8, hp: u16, level: u8) -> [u8; unit::LEN] {
+        let mut b = unit_record();
+        b[unit::MAX_HP as usize] = max_hp;
+        b[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&hp.to_le_bytes());
+        b[unit::LEVEL as usize] = level;
+        b[unit::EXP as usize..unit::EXP as usize + 4]
+            .copy_from_slice(&(u32::from(level.saturating_sub(1)) * 100).to_le_bytes());
+        b
+    }
+
     /// A record that passes every check: 50 50 20 90 80 growth, three zeros, max HP 40, eight stats of 20,
     /// current HP 30, level 5 and the running EXP total 399.
     fn unit_record() -> [u8; unit::LEN] {
@@ -2529,6 +2645,150 @@ mod tests {
         b[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&5000u32.to_le_bytes());
         assert_eq!(unit_reject_reason(&b), Some(Exp));
         assert!(!looks_like_unit(&b));
+    }
+
+    /// A record whose growth bytes are not the multiples of five this build expects is still a candidate: the scan
+    /// counts it as a growth-field mismatch instead of reporting no growth-shaped runs at all.
+    #[test]
+    fn a_growth_field_that_does_not_match_is_counted() {
+        let m = fake();
+        let mut b = unit_record();
+        b[2] = 7;   // not a multiple of five; every other field still matches
+        m.write(HEAP_BASE + 0x100, &b);
+
+        let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: 1 << 20, ..Default::default() };
+        let (units, prog) = scan_units(&m, config, None, None);
+
+        assert!(units.is_empty());
+        assert_eq!(prog.rejects[UnitReject::Growth.index()], 1, "rejects: {:?}", prog.rejects);
+        assert_eq!(prog.candidates_rejected, 1);
+        assert_eq!(prog.reject_summary(), "growth 1");
+    }
+
+    /// A record whose address the game has reused is refused, and no field of it is written.
+    #[test]
+    fn a_stale_record_is_refused_instead_of_written() {
+        let m = fake();
+        let mut b = unit_record();
+        b[2] = 7; // no longer a growth value: the record no longer looks like a unit
+        m.write(HEAP_BASE + 0x100, &b);
+
+        let mut rejected = 0;
+        apply_unit(
+            &m,
+            HEAP_BASE + 0x100,
+            UnitCheats { infinite_hp: true, quick_level: true, max_stats: true },
+            true,
+            &mut rejected,
+        );
+        assert_eq!(rejected, 1, "one refused tick, not one per field");
+        let mut after = [0u8; unit::LEN];
+        assert!(m.read(HEAP_BASE + 0x100, &mut after));
+        assert_eq!(after, b, "no field of a record that is not a unit is written");
+
+        rejected = 0;
+        apply_unit(&m, 0x1000, UnitCheats { infinite_hp: true, ..Default::default() }, false, &mut rejected);
+        assert_eq!(rejected, 1, "an unreadable address is refused the same way");
+    }
+
+    /// Max stats lowers max HP to 99; a larger current HP is lowered with it so the record stays valid and the other
+    /// cheats keep applying.
+    #[test]
+    fn max_stats_lowers_hp_that_was_above_the_new_maximum() {
+        let m = fake();
+        m.write(HEAP_BASE + 0x100, &unit_record_with(200, 150, 5));
+
+        let mut rejected = 0;
+        apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { max_stats: true, ..Default::default() }, false, &mut rejected);
+        assert_eq!(rejected, 0);
+
+        let mut after = [0u8; unit::LEN];
+        assert!(m.read(HEAP_BASE + 0x100, &mut after));
+        assert_eq!(after[unit::MAX_HP as usize], 99);
+        assert_eq!(u16::from_le_bytes([after[0x20], after[0x21]]), 99);
+        for off in unit::STAT_OFFSETS {
+            assert_eq!(after[off as usize], 99);
+        }
+        assert!(looks_like_unit(&after), "the next tick must still accept the record: {after:?}");
+    }
+
+    /// Quick level-up writes the next level and its running EXP total, stops at 40, and leaves a valid record behind.
+    #[test]
+    fn quick_level_up_writes_the_next_level_and_its_running_total() {
+        let m = fake();
+        m.write(HEAP_BASE + 0x100, &unit_record_with(40, 30, 39));
+
+        let mut rejected = 0;
+        apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { quick_level: true, ..Default::default() }, true, &mut rejected);
+        let mut after = [0u8; unit::LEN];
+        assert!(m.read(HEAP_BASE + 0x100, &mut after));
+        assert_eq!(after[unit::LEVEL as usize], 40);
+        assert_eq!(u32::from_le_bytes(after[0x2C..0x30].try_into().unwrap()), 3900);
+        assert!(looks_like_unit(&after));
+
+        // At the cap a due tick writes nothing and is not a refusal.
+        apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { quick_level: true, ..Default::default() }, true, &mut rejected);
+        assert_eq!(rejected, 0);
+        let mut again = [0u8; unit::LEN];
+        assert!(m.read(HEAP_BASE + 0x100, &mut again));
+        assert_eq!(again, after);
+    }
+
+    /// Infinite HP holds a unit at 0 HP at its maximum on the next tick.
+    #[test]
+    fn infinite_hp_holds_zero_hp_at_the_maximum() {
+        let m = fake();
+        m.write(HEAP_BASE + 0x100, &unit_record_with(40, 0, 5));
+        let mut rejected = 0;
+        apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { infinite_hp: true, ..Default::default() }, false, &mut rejected);
+        let mut after = [0u8; unit::LEN];
+        assert!(m.read(HEAP_BASE + 0x100, &mut after));
+        assert_eq!(u16::from_le_bytes([after[0x20], after[0x21]]), 40);
+        assert_eq!(rejected, 0);
+    }
+
+    /// The one-shot actions write what their labels say: HP to max, level 10 with EXP 900, and level 1 with 0 EXP
+    /// while leaving HP and stats alone.
+    #[test]
+    fn the_one_shot_actions_write_what_they_advertise() {
+        let m = fake();
+        m.write(HEAP_BASE + 0x100, &unit_record_with(40, 10, 5));
+
+        assert!(apply_unit_action(&m, HEAP_BASE + 0x100, UnitAction::RestoreHp).is_ok());
+        let mut b = [0u8; unit::LEN];
+        assert!(m.read(HEAP_BASE + 0x100, &mut b));
+        assert_eq!(u16::from_le_bytes([b[0x20], b[0x21]]), 40);
+
+        assert!(apply_unit_action(&m, HEAP_BASE + 0x100, UnitAction::SetLevel(10)).is_ok());
+        assert!(m.read(HEAP_BASE + 0x100, &mut b));
+        assert_eq!(b[unit::LEVEL as usize], 10);
+        assert_eq!(u32::from_le_bytes(b[0x2C..0x30].try_into().unwrap()), 900);
+
+        let stats_before: Vec<u8> = unit::STAT_OFFSETS.iter().map(|o| b[*o as usize]).collect();
+        assert!(apply_unit_action(&m, HEAP_BASE + 0x100, UnitAction::ResetLevelAndExp).is_ok());
+        assert!(m.read(HEAP_BASE + 0x100, &mut b));
+        assert_eq!(b[unit::LEVEL as usize], 1);
+        assert_eq!(u32::from_le_bytes(b[0x2C..0x30].try_into().unwrap()), 0);
+        assert_eq!(u16::from_le_bytes([b[0x20], b[0x21]]), 40, "current HP is untouched");
+        assert_eq!(unit::STAT_OFFSETS.iter().map(|o| b[*o as usize]).collect::<Vec<_>>(), stats_before);
+
+        assert!(apply_unit_action(&m, 0x1000, UnitAction::RestoreHp).is_err(), "a stale address is refused");
+    }
+
+    /// A value that does not fit its field is refused instead of being truncated to a different number.
+    #[test]
+    fn a_table_value_that_does_not_fit_its_field_is_refused() {
+        assert_eq!(VarType::Byte.encode("255"), Some(vec![255]));
+        assert_eq!(VarType::Byte.encode("0xFF"), Some(vec![255]));
+        assert_eq!(VarType::Byte.encode("-128"), Some(vec![0x80]));
+        assert_eq!(VarType::Byte.encode("256"), None, "a byte cannot hold 256");
+        assert_eq!(VarType::Byte.encode("-129"), None);
+        assert_eq!(VarType::Bytes2.encode("65535"), Some(vec![0xFF, 0xFF]));
+        assert_eq!(VarType::Bytes2.encode("65536"), None);
+        assert_eq!(VarType::Bytes4.encode("4294967296"), None);
+        assert_eq!(VarType::Bytes8.encode("18446744073709551616"), None, "one past u64::MAX");
+        assert!(VarType::Float.encode("1.5").is_some());
+        assert_eq!(VarType::Float.encode("not a number"), None);
     }
 
     /// A finished scan reports which pass it was in and why its candidates were rejected.
@@ -2620,6 +2880,36 @@ mod tests {
         assert_eq!(prog.regions_examined, 1, "the fallback examines only the region the earlier passes did not read");
         assert_eq!(prog.bytes_examined, 0x1000, "the cap is not spent reading the heap or alias view again");
         assert!(prog.bytes_examined <= config.max_fallback_bytes);
+    }
+
+    /// The notification disappears; the launcher log has to name the pass that ran and the checks that rejected
+    /// candidates, including why a scan kept nothing.
+    #[test]
+    fn the_find_units_log_line_names_the_pass_and_reject_checks() {
+        let mut prog = ScanProgress {
+            total_pieces: 3,
+            completed_pieces: 3,
+            units_found: 0,
+            elapsed_secs: 1.25,
+            remaining_secs: 0.0,
+            cancelled: false,
+            timed_out: true,
+            device_lost: false,
+            regions_examined: 4,
+            bytes_examined: 2 << 20,
+            candidates_rejected: 3,
+            workers: 2,
+            pass: 3,
+            rejects: [0; UnitReject::COUNT],
+        };
+        prog.rejects[UnitReject::Level.index()] = 2;
+        prog.rejects[UnitReject::Growth.index()] = 1;
+
+        let line = find_units_log_line(0, 0, &prog, Some("Scan timed out after 5.0s"));
+        assert_eq!(
+            line,
+            "find units: pass=fallback; found=0 kept=0; rejected=3 (level 2, growth 1); regions=4; bytes=2.0 MB; workers=2; elapsed=1.2s; error=Scan timed out after 5.0s"
+        );
     }
 
     /// The fallback must not spend its cap on ground the heap and guest passes already read. Without the skip, the
@@ -2808,7 +3098,10 @@ unregistersymbol(diet)
         m.write(at, &rec);
         assert_eq!(apply_unit_action(&m, at, UnitAction::RestoreHp), Ok("Restored the unit to 99 HP".into()));
         assert_eq!(rd(&m, at + unit::HP, 2), 99);
-        assert_eq!(apply_unit_action(&m, at, UnitAction::SetLevel(10)), Ok("Set the unit to level 10 with 0 EXP".into()));
+        assert_eq!(
+            apply_unit_action(&m, at, UnitAction::SetLevel(10)),
+            Ok("Set the unit to level 10 with EXP 900 (0 EXP into the level)".into())
+        );
         assert_eq!(rd(&m, at + unit::LEVEL, 1), 10);
         assert_eq!(rd(&m, at + unit::EXP, 4), 900);
         assert_eq!(apply_unit_action(&m, at, UnitAction::ResetLevelAndExp), Ok("Reset level and EXP to level 1; stat gains were left untouched".into()));
@@ -2844,12 +3137,14 @@ unregistersymbol(diet)
         let m = fake();
         let base = HEAP_BASE + 0x2000;
         let item = 0x1122_3344u32;
+        m.write(base + 4, &[1, 1, 0]); // the convoy marker and its one row
         m.write(base + 0x10, &3u16.to_le_bytes());
         m.write(base + 0x12, &[0x41]);
         m.write(base + 0x13, &item.to_le_bytes());
         let mut watch = ItemMultiplier {
             base,
             span: 0x20,
+            count: 1,
             factor: 3,
             slots: vec![LiveConvoySlot { qty_at: 0x10, tag_at: 0x12, item_at: 0x13 }],
             last_qty: vec![3],
@@ -2883,9 +3178,11 @@ unregistersymbol(diet)
         let base = HEAP_BASE + 0x2400;
         let gear = 0x2f0d_2589u32; // Wooden Sword, from the bundled stack list.
         assert!(single_item_ids().contains(&gear), "the bundled list must mark the Wooden Sword as one-per-slot");
+        m.write(base + 4, &[1, 1, 0]);
         let mut watch = ItemMultiplier {
             base,
             span: 0x20,
+            count: 1,
             factor: 3,
             slots: vec![LiveConvoySlot { qty_at: 0x10, tag_at: 0x12, item_at: 0x13 }],
             last_qty: vec![0],
@@ -2906,6 +3203,64 @@ unregistersymbol(diet)
         m.write(base + 0x10, &6u16.to_le_bytes());
         assert_eq!(apply_item_multiplier(&m, &mut watch), 0);
         assert_eq!(rd(&m, base + 0x10, 2), 6, "gear quantity is never rewritten");
+    }
+
+    /// A convoy that moved (a save load, a map change) must not have the rows of whatever now sits at its old address
+    /// multiplied. The marker and row count are checked before any write.
+    #[test]
+    fn a_moved_convoy_is_not_written_into() {
+        let m = fake();
+        let base = HEAP_BASE + 0x2600;
+        let item = 0x1122_3344u32;
+        m.write(base + 4, &[1, 1, 0]);
+        m.write(base + 0x10, &3u16.to_le_bytes());
+        m.write(base + 0x12, &[0x41]);
+        m.write(base + 0x13, &item.to_le_bytes());
+        let mut watch = ItemMultiplier {
+            base,
+            span: 0x20,
+            count: 1,
+            factor: 3,
+            slots: vec![LiveConvoySlot { qty_at: 0x10, tag_at: 0x12, item_at: 0x13 }],
+            last_qty: vec![3],
+            last_item: vec![item],
+            single: HashSet::new(),
+        };
+
+        m.write(base + 4, &[0, 0, 0]); // the convoy is no longer here
+        m.write(base + 0x10, &5u16.to_le_bytes()); // another field now looks like a gain
+        assert_eq!(apply_item_multiplier(&m, &mut watch), 1, "the watch refuses to write");
+        assert_eq!(rd(&m, base + 0x10, 2), 5, "the stale address is left as it is");
+
+        // A row count that no longer matches is refused the same way.
+        m.write(base + 4, &[1, 2, 0]);
+        assert_eq!(apply_item_multiplier(&m, &mut watch), 1);
+        assert_eq!(rd(&m, base + 0x10, 2), 5);
+    }
+
+    /// A six-byte clock match (date and time to the minute) is held with six writes: the byte after it is not part of
+    /// the clock and must not be overwritten with the save's seconds.
+    #[test]
+    fn a_clock_match_is_written_only_as_far_as_it_matched() {
+        let m = fake();
+        let at = HEAP_BASE + 0x500;
+        let clock = [0xEA, 0x07, 6, 12, 9, 30, 45]; // 2026-06-12 09:30:45
+        m.write(at, &clock[..6]);
+        m.write(at + 6, &[0xAB]);
+        let c = ClockFreeze { addresses: vec![at], value: clock.to_vec(), width: 6 };
+        assert_eq!(apply_clock_freeze(&m, &c), 0);
+        let mut b = [0u8; 7];
+        assert!(m.read(at, &mut b));
+        assert_eq!(&b[..6], &clock[..6]);
+        assert_eq!(b[6], 0xAB, "the byte after a six-byte match is left alone");
+
+        // An address reused for another date is refused instead of being written: the check is the found date, not a
+        // calendar range.
+        let reused = HEAP_BASE + 0x600;
+        m.write(reused, &[0xEB, 0x07, 6, 12, 9, 30, 45]); // 2027-06-12
+        let c = ClockFreeze { addresses: vec![reused], value: clock.to_vec(), width: 7 };
+        assert_eq!(apply_clock_freeze(&m, &c), 1);
+        assert_eq!(rd(&m, reused, 2), 0x07EB, "the other date is left as it is");
     }
 
     #[test]

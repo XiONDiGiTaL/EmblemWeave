@@ -189,6 +189,20 @@ pub fn log_dir() -> Option<PathBuf> {
     Some(base.join("logs"))
 }
 
+/// Append one line to the launcher's own log, `%APPDATA%\EmblemWeave\logs\launcher.log`. Unlike a toast, this line is
+/// still there when a reporter copies the log into an issue.
+pub fn launcher_log(line: impl AsRef<str>) {
+    let dir = log_dir().unwrap_or_else(std::env::temp_dir);
+    append_launcher_line(&dir, line.as_ref());
+}
+
+fn append_launcher_line(dir: &Path, line: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("launcher.log")) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 /// The newest engine log, the one the last build wrote. `--verify-log` reads it
 /// when it is given no path; the diagnostics export quotes it.
 pub fn newest_log() -> Option<std::path::PathBuf> {
@@ -1179,6 +1193,18 @@ pub fn boot(config: &Config, game: &GameData) -> Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launcher_log_line_is_appended() {
+        let dir = std::env::temp_dir().join(format!("ew-launcher-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        append_launcher_line(&dir, "find units: pass=fallback; rejected=3 (level 2, growth 1)");
+        append_launcher_line(&dir, "second line");
+        let text = std::fs::read_to_string(dir.join("launcher.log")).unwrap();
+        assert!(text.contains("find units: pass=fallback; rejected=3 (level 2, growth 1)\n"));
+        assert!(text.ends_with("second line\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_job_log_starts_with_what_a_report_needs() {

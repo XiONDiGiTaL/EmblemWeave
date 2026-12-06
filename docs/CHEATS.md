@@ -30,11 +30,13 @@ a transition.
 | --- | --- | --- |
 | Infinite HP | Holds current HP at the record's max HP every 8 ms while active; works from 0 HP. | Synthetic memory tests only; no game session in this change. |
 | Quick level-up | Adds one level every 250 ms and writes the matching running EXP total, stopping at level 40. | Synthetic memory tests only. It does **not** synthesize level-up stat gains; the game's own level-up routine remains the authority. |
-| Max stats (99) | Writes 99 to max HP and the eight stat bytes. It never writes outside those fields. | Synthetic memory tests only. |
+| Max stats (99) | Writes 99 to max HP and the eight stat bytes. If current HP was above 99 it is lowered to 99 as well, because HP above max is not a valid record; no other field is touched. | Synthetic memory tests only. |
 
-The cheat thread stops writing when the game changes process, when a record is
-no longer valid, or when the toggle is switched off. It does not keep a worker
-per unit or per cheat.
+The cheat thread stops writing when the game changes process, when a record is no longer valid, or when the toggle is switched off. Each tick re-reads the
+record and refuses a stale one (counting it as a refused write) before any field is changed. It does not keep a worker
+per unit or per cheat. Switching a cheat off stops holding it; it does not restore values it already wrote (Max stats
+leaves the 99s in place). When the game stops, the page drops the found records and turns these switches off instead
+of showing a switch that no thread is applying.
 
 ## Selected-unit actions
 
@@ -44,12 +46,42 @@ Select a unit with the **Unit N** button, then use:
 | --- | --- |
 | Restore HP | Reads the record, validates it, and writes current HP = max HP. |
 | Set Level 10 | Validates the record, then writes level 10 and EXP 900 (the running total for 0 EXP into level 10). |
-| Reset level & EXP | Requires a second **Confirm reset** click, then writes level 1 and EXP 0 and restores HP. It deliberately leaves stat gains alone. |
+| Reset level & EXP | Requires a second **Confirm reset** click, then writes level 1 and EXP 0. It deliberately leaves current HP and stat gains alone. |
 
 Reset does **not** restore per-character base stats. The live record does not
 carry the character's base-stat table or a replayable level-up history, and
 subtracting estimated growths would corrupt a legitimate character. A true
 stat reset needs the game's base-stat data and has not been implemented.
+
+## Cheat Engine tables
+
+`aobscan*` scripts find their symbols in the game's memory; `registersymbol` is accepted and code injection is not.
+An entry whose script uses commands EmblemWeave cannot run shows the warning and has no switch, rather than a switch
+that only ends in "pattern not found". A typed value is written only when it fits the field's width (a Byte refuses
+256 instead of writing 0), and **Freeze** is available only for a value that was read successfully, so an unreadable
+address is never held at zeros. Symbols, switched-on scripts and frozen values belong to the attached process and are
+dropped when it changes, so nothing found in one run is applied to the next one.
+
+## Party & free time
+
+The item pickup multiplier multiplies the quantity a pickup adds to an existing stack of 2 or more; new rows and
+one-per-slot gear (weapons, tomes, staves, shields) are left alone. The live convoy is located from the current save;
+every tick its marker and row count are checked before any row is written, so a save load or map change that moves
+the convoy makes the watch count a refused write instead of multiplying whatever now sits at the old address. Switch
+the multiplier off and on again after loading a save. The factor multiplies each pickup (a gain of 2 at x3 becomes 6).
+
+The free-time hold keeps the date and clock at the save's value, so the six-hour turn boundaries do not pass. It
+writes only the bytes that matched in memory: date through the minute when the seconds field is kept elsewhere, or
+through the second when the whole clock was found. Each tick also checks that the address still holds the found date
+before writing, so a reused address is refused instead of corrupted. Switching it off releases the clock; it does not
+rewind anything that was already spent.
+
+## Cheat codes
+
+Atmosphere codes are run repeatedly while switched on. Turning one off stops further writes but does not undo the
+values it already changed. The runner implements data writes, pointer reads, loops, conditions, register arithmetic,
+static registers and button tests. Code types it does not implement are skipped, so a code that patches the game's
+instructions changes nothing in the recompiled game; the page's note says instruction patches do not work here.
 
 ## Not implemented
 

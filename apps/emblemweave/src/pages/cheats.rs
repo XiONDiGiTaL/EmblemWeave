@@ -21,6 +21,8 @@ struct CodeFile {
 struct TableState {
     table: Table,
     path: PathBuf,
+    /// The game process the symbols, switched-on scripts and frozen values belong to.
+    pid: Option<u32>,
     symbols: HashMap<String, u64>,
     /// Script entries switched on, by id.
     active: HashSet<String>,
@@ -67,8 +69,20 @@ pub struct Ui {
 }
 
 impl Ui {
-    /// Forget the units of the game that just stopped: their records live at
-    /// different addresses in the next run.
+    /// Drop live state when the game is not running: a switch must not stay on for a process that is gone. Returns
+    /// whether anything was cleared.
+    pub fn forget_stopped_game(&mut self) -> bool {
+        let live = self.item_on
+            || self.clock_on
+            || !self.units.is_empty()
+            || !self.unit_cheats.is_empty()
+            || self.selected_unit.is_some();
+        if live {
+            self.reset_units();
+        }
+        live
+    }
+
     pub fn reset_units(&mut self) {
         self.units.clear();
         self.unit_cheats.clear();
@@ -110,6 +124,7 @@ fn load(ui_state: &mut Ui, dir: &std::path::Path) {
                     ui_state.tables.push(TableState {
                         table,
                         path,
+                        pid: None,
                         symbols: HashMap::new(),
                         active: HashSet::new(),
                         edits: HashMap::new(),
@@ -135,6 +150,21 @@ fn copy_in(dir: &std::path::Path, from: &std::path::Path) -> Result<(), String> 
     Ok(())
 }
 
+/// Drop what a previous run of the game found. Addresses scanned in one process mean nothing in the next, and
+/// re-applying its frozen bytes would write them into whatever now sits there. Text typed into an edit box is not game
+/// state, so it is kept.
+fn forget_old_process(t: &mut TableState, pid: Option<u32>) {
+    if t.pid == pid {
+        return;
+    }
+    t.pid = pid;
+    t.symbols.clear();
+    t.active.clear();
+    t.frozen.clear();
+    t.notes.clear();
+    t.pending.clear();
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     widgets::page_header(ui, &p, "Cheats", "Quick per-unit cheats, Atmosphere cheat codes and Cheat Engine tables, applied to the game while it runs.");
@@ -155,7 +185,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     match &game {
-        Some(g) => widgets::status_line(ui, &p, Tone::Ok, "Game running", &format!("Attached to {} (process {}). Switched-on codes are applied about 60 times a second.", cheats::GAME_EXE, g.pid)),
+        Some(g) => widgets::status_line(ui, &p, Tone::Ok, "Game running", &format!("Attached to {} (process {}). Switched-on codes are applied continuously while the game runs.", cheats::GAME_EXE, g.pid)),
         None => widgets::status_line(ui, &p, Tone::Neutral, "Game not running", "Switch codes on here; they apply as soon as the game starts. Table values show while it runs."),
     }
     ui.add_space(theme::SPACE_S);
@@ -285,10 +315,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.label(
-            crate::i18n::text("Switch on a script entry to find its pattern in the game's memory; the values below it then show live. Type a value and press Enter to write it, or tick Freeze to hold it.")
+            crate::i18n::text("Switch on a script entry to find its pattern in the game's memory; the values below it then show live. The script switch only finds addresses; it does not apply a cheat by itself. Type a value and press Enter to write it, or tick Freeze to hold it.")
                 .size(12.5)
                 .color(p.muted),
         );
+        let pid = game.as_ref().map(|g| g.pid);
+        for t in app.cheats_ui.tables.iter_mut() {
+            forget_old_process(t, pid);
+        }
         for (ti, t) in app.cheats_ui.tables.iter_mut().enumerate() {
             egui::CollapsingHeader::new(crate::i18n::text(&t.table.name).font(theme::semibold(14.0)).color(p.ink)).id_salt(("table", ti)).default_open(true).show(ui, |ui| {
                 let entries = t.table.entries.clone();
@@ -337,19 +371,23 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
                 t.symbols.insert(sym, a.unwrap());
             }
             t.active.insert(e.id.clone());
-            t.notes.insert(e.id.clone(), "found".into());
+            t.notes.insert(e.id.clone(), "found; edit or freeze the values below".into());
         } else {
             t.notes.insert(e.id.clone(), "pattern not found (the data may not be loaded yet: try again in game)".into());
         }
     }
     if script {
         ui.horizontal(|ui| {
+            if e.unsupported_script {
+                // No switch: this entry's script patches the game's code, which EmblemWeave cannot do, and the scan
+                // path below would only ever end in "pattern not found".
+                ui.label(crate::i18n::text(&e.description).font(theme::semibold(13.5)).color(p.ink));
+                ui.label(crate::i18n::text("uses script commands EmblemWeave cannot run (no switch)").size(12.0).color(p.warn));
+                return;
+            }
             let mut on = t.active.contains(&e.id) || t.pending.contains_key(&e.id);
             let r = widgets::toggle(ui, p, &mut on);
             ui.label(crate::i18n::text(&e.description).font(theme::semibold(13.5)).color(p.ink));
-            if e.unsupported_script {
-                ui.label(crate::i18n::text("uses script commands EmblemWeave cannot run").size(12.0).color(p.warn));
-            }
             if let Some(n) = t.notes.get(&e.id) {
                 ui.label(crate::i18n::text(n).size(12.0).color(p.muted));
             }
@@ -393,7 +431,8 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
             match (addr, game) {
                 (Some(a), Some(g)) => {
                     let mut buf = vec![0u8; var.size()];
-                    let value = if g.read(a, &mut buf) { var.format(&buf, e.signed) } else { "??".into() };
+                    let read_ok = g.read(a, &mut buf);
+                    let value = if read_ok { var.format(&buf, e.signed) } else { "??".into() };
                     ui.label(crate::i18n::text(&value).font(theme::mono(13.0)).color(p.ink)).on_hover_text(format!("{a:#x}"));
                     let text = t.edits.entry(e.id.clone()).or_default();
                     let r = ui.add(egui::TextEdit::singleline(text).desired_width(90.0).hint_text(crate::i18n::tr("new value")));
@@ -412,7 +451,12 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
                         text.clear();
                     }
                     let mut frozen = t.frozen.contains_key(&e.id);
-                    if ui.checkbox(&mut frozen, crate::i18n::text("Freeze")).changed() {
+                    // An unreadable value is zeros in `buf`: freezing it would write those zeros into the game. The
+                    // switch stays usable to release an existing freeze.
+                    let freeze = ui.add_enabled_ui(frozen || read_ok, |ui| {
+                        ui.checkbox(&mut frozen, crate::i18n::text("Freeze"))
+                    });
+                    if freeze.inner.changed() {
                         if frozen {
                             t.frozen.insert(e.id.clone(), (a, buf));
                         } else {
@@ -461,7 +505,10 @@ fn all_ids(e: &Entry) -> Vec<String> {
 const QUICK: [(&str, &str); 3] = [
     ("Infinite HP", "HP is held at the unit's max HP every tick, including from 0 HP"),
     ("Quick level-up", "+1 level every quarter second with a valid running EXP total, up to 40"),
-    ("Max stats (99)", "max HP and every stat set to 99"),
+    (
+        "Max stats (99)",
+        "max HP and every stat set to 99; current HP is lowered to 99 if it was above. Switching it off stops holding the stats, but it does not restore their old values",
+    ),
 ];
 
 fn clock_text(value: &[u8]) -> String {
@@ -491,7 +538,10 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
     {
         app.cheats_ui.item_search = None;
         match done {
-            Ok(m) => {
+            Ok(mut m) => {
+                // The search was started with the factor the UI showed then; the reader may have moved the value while
+                // it ran, and the number on screen is what the multiplier must apply.
+                m.factor = app.cheats_ui.item_factor.max(2);
                 let (base, rows) = (m.base, m.slots.len());
                 if let Some(r) = &app.cheats_ui.runner {
                     r.lock().unwrap().item_multiplier = Some(m);
@@ -585,7 +635,7 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
             let mut factor = app.cheats_ui.item_factor.max(2);
             if ui
                 .add(egui::DragValue::new(&mut factor).range(2..=9).speed(0.2))
-                .on_hover_text(crate::i18n::tr("How many copies a gain becomes (2-9)"))
+                .on_hover_text(crate::i18n::tr("How many times each pickup is multiplied (2-9)"))
                 .changed()
             {
                 app.cheats_ui.item_factor = factor;
@@ -639,17 +689,17 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             }
-            ui.label(crate::i18n::text("Max action points (hold the free-time clock)")
+            ui.label(crate::i18n::text("Hold the free-time clock")
                 .font(theme::semibold(13.0))
                 .color(p.ink))
-                .on_hover_text(crate::i18n::tr("Freezes the in-game date and time at the save's current value, so the clock never crosses the six-hour boundaries that spend free-time turns"));
+                .on_hover_text(crate::i18n::tr("Holds the in-game date and time at the save's current value, so the clock does not cross the six-hour boundaries that spend free-time turns. When the seconds byte is stored elsewhere, the hold is to the minute"));
         });
         if !app.cheats_ui.clock_status.is_empty() {
             ui.label(egui::RichText::new(&app.cheats_ui.clock_status).size(11.5).color(p.muted));
         }
         ui.label(
             crate::i18n::text(
-                "Switch the clock hold on while free time is visible. It keeps the current date and time, so exploration and activities no longer cross a turn boundary; save before switching it off if you want the game's clock to continue normally.",
+                "Switch the clock hold on while free time is visible. It holds the current date and time (to the minute when the seconds field is stored elsewhere), so exploration and activities do not cross a turn boundary. Switching it off lets the clock run again from the held time; it does not spend or refund turns.",
             )
             .size(11.0)
             .color(p.muted),
@@ -665,6 +715,9 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
     }
     toolbox(app, ui);
     let game = cheats::game();
+    if game.is_none() {
+        app.cheats_ui.forget_stopped_game();   // the switches and records belong to the process that is gone
+    }
     widgets::section(ui, &p, "Units on the map", |ui| {
         ui.label(
             crate::i18n::text("Finds the units in the game's memory by the layout their records share (experimental: results may include units not on the map). Search once a map is loaded, and again on the next map.")
@@ -672,9 +725,14 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.muted),
         );
         ui.label(
-            crate::i18n::text("Each unit has three switches: Infinite HP (HP held at max, even from 0), Quick level-up (one level every quarter second, to 40) and Max stats (max HP and every stat set to 99). Select a unit for the one-shot Restore HP, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
+            crate::i18n::text("Each unit has three switches: Infinite HP (HP held at max, even from 0), Quick level-up (one level every quarter second, to 40) and Max stats (max HP and every stat set to 99, lowering current HP if it was above). Select a unit for the one-shot Restore HP, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
                 .size(12.5)
                 .color(p.body),
+        );
+        ui.label(
+            crate::i18n::text("Switching a cheat off stops holding it; values it already wrote stay. Max stats is one-way: the 99s remain until the game changes them.")
+                .size(11.5)
+                .color(p.muted),
         );
 
         let busy = app.cheats_ui.searching.is_some();
@@ -778,7 +836,15 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                                 Some(&out_cancel),
                                 Some(&out_progress),
                             );
+                            let found = units.len();
                             let result = cheats::scan_outcome(units, &prog);
+                            let (kept, error) = match &result {
+                                Ok(units) => (units.len(), None),
+                                Err(e) => (0, Some(e.as_str())),
+                            };
+                            // The notification is gone after a few seconds; the launcher log keeps the pass and reject
+                            // summary for a report.
+                            crate::jobs::launcher_log(cheats::find_units_log_line(found, kept, &prog, error));
                             *out_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                         });
 
@@ -929,7 +995,83 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         s.freezes.retain(|(a, _)| !app.cheats_ui.units.iter().any(|u| *a >= *u && *a < *u + cheats::unit::LEN as u64));
         if s.rejected > 0 {
             let n = s.rejected;
-            ui.label(crate::i18n::text(format!("{n} writes were refused by the game: the record may have moved (find units again).")).size(12.0).color(p.warn));
+            ui.label(crate::i18n::text(format!("{n} live cheat writes were refused: a unit, convoy or clock address may have moved. Find units again, or switch the party cheat off and on.")).size(12.0).color(p.warn));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table_state() -> TableState {
+        TableState {
+            table: Table { name: "test".into(), entries: Vec::new() },
+            path: PathBuf::from("test.CT"),
+            pid: None,
+            symbols: HashMap::new(),
+            active: HashSet::new(),
+            edits: HashMap::new(),
+            frozen: HashMap::new(),
+            notes: HashMap::new(),
+            pending: HashMap::new(),
+        }
+    }
+
+    /// A new run of the game must not inherit the old run's scan results: its addresses are meaningless, and frozen
+    /// bytes pushed at them would be written into whatever now lives there.
+    #[test]
+    fn a_new_game_process_forgets_what_the_old_one_found() {
+        let mut t = table_state();
+        forget_old_process(&mut t, Some(1));
+        t.symbols.insert("gold".into(), 0x1000);
+        t.active.insert("7".into());
+        t.frozen.insert("7".into(), (0x1000, vec![1, 2]));
+        t.notes.insert("7".into(), "found".into());
+        t.pending.insert("8".into(), Arc::default());
+        t.edits.insert("7".into(), "42".into());
+
+        forget_old_process(&mut t, Some(1));
+        assert!(t.active.contains("7"), "the same process keeps its scan");
+
+        forget_old_process(&mut t, Some(2));
+        assert!(t.symbols.is_empty(), "symbols belong to the old process");
+        assert!(t.active.is_empty(), "no script stays switched on across a restart");
+        assert!(t.frozen.is_empty(), "frozen addresses are not written into the new process");
+        assert!(t.notes.is_empty());
+        assert!(t.pending.is_empty());
+        assert_eq!(t.edits.get("7").map(String::as_str), Some("42"), "typed text is not game state");
+        assert_eq!(t.pid, Some(2));
+    }
+
+    #[test]
+    fn the_game_stopping_drops_the_scan_state() {
+        let mut t = table_state();
+        forget_old_process(&mut t, Some(3));
+        t.frozen.insert("1".into(), (0x2000, vec![9]));
+        forget_old_process(&mut t, None);
+        assert!(t.frozen.is_empty());
+        assert_eq!(t.pid, None);
+    }
+
+    /// The page's switches and found records belong to a running game. Once it is gone they must not stay on, with no
+    /// thread left to apply them and no row to switch them off from.
+    #[test]
+    fn switches_do_not_stay_on_for_a_game_that_is_gone() {
+        let mut ui = Ui::default();
+        ui.item_on = true;
+        ui.item_status = "Watching 3 convoy rows at 0x1234.".into();
+        ui.clock_on = true;
+        ui.units = vec![0x1000];
+        ui.unit_cheats.insert(0x1000, [true, false, false]);
+        ui.selected_unit = Some(0x1000);
+
+        assert!(ui.forget_stopped_game(), "there was live state to clear");
+        assert!(!ui.item_on && !ui.clock_on);
+        assert!(ui.units.is_empty(), "the old process's records are not kept");
+        assert!(ui.unit_cheats.is_empty(), "no unit switch stays on");
+        assert!(ui.selected_unit.is_none());
+        assert!(!ui.item_status.is_empty(), "the status says what to do next instead of looking switched on");
+        assert!(!ui.forget_stopped_game(), "nothing live is left to clear");
     }
 }
