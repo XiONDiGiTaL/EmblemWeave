@@ -74,7 +74,10 @@ fn game_frame_history(s: &crate::performance::RuntimeStatus, ui: &mut egui::Ui, 
     }
     ui.add_space(4.0);
     ui.label(
-        crate::i18n::text(format!("The game's last {} presented frames, oldest on the left. These are the runtime's samples, not the launcher's.", n))
+        crate::i18n::text(crate::i18n::tr_args(
+            "The game's last {count} presented frames, oldest on the left. These are the runtime's samples, not the launcher's.",
+            &[("count", n.to_string())],
+        ))
             .size(11.5)
             .color(p.muted),
     );
@@ -129,7 +132,10 @@ fn runtime(status: Option<&crate::performance::RuntimeStatus>, ui: &mut egui::Ui
     game_frame_history(s, ui, p);
     if !s.profile_reason.is_empty() {
         ui.label(
-            crate::i18n::text(format!("Profile: {} · {}", s.scene, s.profile_reason))
+            crate::i18n::text(crate::i18n::tr_args(
+                "Profile: {scene} · {reason}",
+                &[("scene", s.scene.clone()), ("reason", s.profile_reason.clone())],
+            ))
                 .size(12.0)
                 .color(p.muted),
         );
@@ -386,7 +392,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if let Some(path) = crate::performance::reshade_ini() {
                 ui.label(
-                    crate::i18n::text(format!("ReShade.ini found at {}", path.display()))
+                    crate::i18n::text(crate::i18n::tr_args(
+                        "ReShade.ini found at {path}",
+                        &[("path", path.display().to_string())],
+                    ))
                         .size(11.5)
                         .color(p.muted),
                 );
