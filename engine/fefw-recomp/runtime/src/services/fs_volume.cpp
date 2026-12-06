@@ -25,6 +25,7 @@ namespace {
 
 std::atomic<int> g_crash_point{0};
 std::atomic<int> g_commit_fault{0};
+std::atomic<int> g_commit_fault_step{1};   // kFaultApply: which apply step fails
 
 stdfs::path u8(const std::string& s) { return stdfs::u8path(s); }
 std::string to_u8(const stdfs::path& p) {
@@ -384,7 +385,10 @@ Volume::~Volume() {
 bool Volume::ok() const { return p_->ok; }
 
 void Volume::set_crash_point_for_tests(int point) { g_crash_point = point; }
-void Volume::set_commit_fault_for_tests(int fault) { g_commit_fault = fault; }
+void Volume::set_commit_fault_for_tests(int fault, int step) {
+    g_commit_fault_step = step > 0 ? step : 1;
+    g_commit_fault = fault;
+}
 
 void Volume::recover(const std::string& root_s) {
     const stdfs::path root = u8(root_s);
@@ -650,7 +654,7 @@ uint32_t Volume::commit() {
     if (g_crash_point == 1) return rc::kGenericFailure;   // decided, nothing applied
 
     // Phase 2: apply. A crash in here is repaired by the next recover().
-    const int applied = apply_marker(s.marker, g_crash_point == 2 ? 1 : 0, fault == kFaultApply ? 1 : 0);
+    const int applied = apply_marker(s.marker, g_crash_point == 2 ? 1 : 0, fault == kFaultApply ? g_commit_fault_step.load() : 0);
     if (g_crash_point == 2) return rc::kGenericFailure;
     if (applied < 0) {
         NXLOG_E("fs", "save commit %s: applying the decided marker failed", to_u8(s.root).c_str());

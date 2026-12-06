@@ -112,9 +112,10 @@ public:
         kFaultJournalWrite = 2,   // the journal body cannot be written
         kFaultJournalSync = 3,    // the journal cannot be synced before the rename
         kFaultDecideRename = 4,   // the journal cannot be renamed to the decided marker
-        kFaultApply = 5,          // the first phase-2 step cannot be applied
+        kFaultApply = 5,          // a phase-2 step cannot be applied (step, default 1: the first)
     };
-    static void set_commit_fault_for_tests(int fault);
+    // `step` picks which apply step fails (1 = the first change the marker lists); it only applies to kFaultApply.
+    static void set_commit_fault_for_tests(int fault, int step = 1);
 
 private:
     struct Impl;

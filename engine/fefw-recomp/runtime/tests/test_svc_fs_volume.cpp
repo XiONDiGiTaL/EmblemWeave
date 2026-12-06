@@ -546,3 +546,56 @@ NXTEST(journal_apply_write_failure_rolls_forward_whole) {
     CHECK_EQ(v.commit(), 0u);
     CHECK_EQ(read_all(v, "/save1"), std::string("later"));
 }
+
+// A failure in the middle of the apply, not at its first step: the deletions ahead of it have already landed, so the committed folder
+// holds a mix of the old and the new save while the marker is there. Recovery must finish the marker and leave exactly the new save.
+NXTEST(journal_later_apply_step_failure_rolls_forward_whole) {
+    TempDir t("applyfault2");
+    {
+        Volume v(t.root("save"), true, false, 0);
+        REQUIRE(v.ok());
+        CHECK(put(v, "/save0", "old0"));
+        CHECK(put(v, "/save1", "old1"));
+        CHECK(put(v, "/doomed", "gone"));
+        CHECK(put(v, "/stale", "stale"));
+        CHECK_EQ(v.commit(), 0u);
+        const Snap before = snapshot(t.p / "save");
+        REQUIRE(before.size() == 4);
+
+        CHECK(put(v, "/save0", "new0", false));
+        CHECK_EQ(v.delete_file("/doomed"), 0u);
+        CHECK_EQ(v.delete_file("/stale"), 0u);
+        CHECK(put(v, "/added", "added"));
+
+        // Tombstones are the marker's first steps and are listed sorted (/doomed, /stale), so failing step 3 leaves two steps applied.
+        Volume::set_commit_fault_for_tests(Volume::kFaultApply, 3);
+        CHECK_MSG(v.commit() != 0, "a write failure in a later apply step must fail the commit");
+        CHECK_MSG(stdfs::exists(t.p / "save.commit"), "the decided marker is the only copy of the new save: it must stay");
+
+        // A real partial apply: the deletions landed, the rewrite and the new file did not.
+        const Snap mixed = snapshot(t.p / "save");
+        CHECK_MSG(mixed != before, "the test did not reach a partly applied slot");
+        CHECK(mixed.count("doomed") == 0);
+        CHECK(mixed.count("stale") == 0);
+        CHECK(mixed.count("added") == 0);
+        CHECK(mixed.count("save0") == 1);
+        if (mixed.count("save0")) CHECK_EQ(mixed.at("save0"), std::string("old0"));
+        CHECK(mixed.count("save1") == 1);
+        if (mixed.count("save1")) CHECK_EQ(mixed.at("save1"), std::string("old1"));
+    }
+    // The next mount finishes the decided commit; the slot it exposes is the complete new save, never the mix above.
+    Volume v(t.root("save"), true, false, 0);
+    CHECK(!stdfs::exists(t.p / "save.commit"));
+    CHECK_MSG(snapshot(t.p / "save") == want_new_state(), "the rolled-forward slot is not exactly the complete new save");
+    CHECK_EQ(read_all(v, "/save0"), std::string("new0"));
+    CHECK_EQ(read_all(v, "/save1"), std::string("old1"));
+    CHECK_EQ(read_all(v, "/added"), std::string("added"));
+    for (const char* gone : {"/doomed", "/stale"}) {
+        uint32_t type = 0;
+        CHECK_EQ(v.entry_type(gone, &type), rc::kPathNotFound);
+    }
+    CHECK(!stdfs::exists(current_journal_path(t)));
+    CHECK(put(v, "/save0", "later", false));
+    CHECK_EQ(v.commit(), 0u);
+    CHECK_EQ(read_all(v, "/save0"), std::string("later"));
+}
