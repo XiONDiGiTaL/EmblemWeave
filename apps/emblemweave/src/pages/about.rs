@@ -176,6 +176,10 @@ fn link_tile(
     url: &str,
     tint: egui::Color32,
 ) {
+    // Names and subtitles are painted directly, so they are looked up here;
+    // brand names are their own key and come back unchanged.
+    let name = crate::i18n::tr(name);
+    let detail = crate::i18n::tr(detail);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(112.0, 88.0), egui::Sense::click());
     let hover = ui
         .ctx()
