@@ -412,6 +412,84 @@ const MOD_ARCHIVES: [&str; 6] = ["zip", "7z", "rar", "tar", "gz", "tgz"];
 
 /// Whether a path dropped on the page is something `mods::prepare` can look at: one of [`MOD_ARCHIVES`] (`.tar.gz`
 /// ends in `.gz`), or a folder, which is a mod unzipped by hand.
+/// The order the installed list is drawn in. The scan's own order is by folder name; a sort only chooses the
+/// order of the rows drawn, never the mods themselves, so a toggle keeps addressing the row it was drawn for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Name,
+    Newest,
+    Oldest,
+}
+
+const SORTS: &[(&str, Sort)] = &[
+    ("Name (A-Z)", Sort::Name),
+    ("Newest first", Sort::Newest),
+    ("Oldest first", Sort::Oldest),
+];
+
+/// The kind filter's choices. `kind_group` maps the scan's seven kinds onto these five, because a player thinks
+/// in "code mods" and "content", not in "RomFS + code" and "metadata only".
+const INSTALLED_KINDS: &[&str] = &["All", "Code", "RomFS", "Patches", "Other"];
+
+/// The group a row answers to in the kind filter: a combined mod is code, and the runtime component, an emptied
+/// folder and a metadata-only folder are all "Other".
+fn kind_group(k: mods::Kind) -> &'static str {
+    match k {
+        mods::Kind::Code | mods::Kind::Combined => "Code",
+        mods::Kind::RomFs => "RomFS",
+        mods::Kind::Patch => "Patches",
+        _ => "Other",
+    }
+}
+
+/// Whether a row answers the search: its title, folder, author, version, kind or API, case-insensitively. A blank
+/// search matches every row, so an untouched box filters nothing.
+fn matches(m: &Mod, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    [
+        m.info.title.as_str(),
+        m.name.as_str(),
+        m.info.author.as_str(),
+        m.info.version.as_str(),
+        kind_group(m.kind),
+        m.api.label(),
+    ]
+    .iter()
+    .any(|field| field.to_lowercase().contains(&q))
+}
+
+/// The rows to draw, in the chosen order. Ties fall back to the title so two mods installed in the same second
+/// keep a stable order instead of swapping between passes.
+fn visible<'a>(list: &'a [Mod], query: &str, kind: &str, sort: Sort) -> Vec<&'a Mod> {
+    let mut out: Vec<&Mod> = list
+        .iter()
+        .filter(|m| (kind == "All" || kind_group(m.kind) == kind) && matches(m, query))
+        .collect();
+    let by_title = |a: &Mod, b: &Mod| a.info.title.to_lowercase().cmp(&b.info.title.to_lowercase()).then_with(|| a.name.cmp(&b.name));
+    match sort {
+        Sort::Name => out.sort_by(|a, b| by_title(a, b)),
+        Sort::Newest => out.sort_by(|a, b| b.installed_at.cmp(&a.installed_at).then_with(|| by_title(a, b))),
+        Sort::Oldest => out.sort_by(|a, b| a.installed_at.cmp(&b.installed_at).then_with(|| by_title(a, b))),
+    }
+    out
+}
+
+/// A small picker for the list controls; the Graphics page's combo takes a translated label, these are launcher
+/// nouns with no translation entry.
+fn pick(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str]) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(value.clone())
+        .width(130.0)
+        .show_ui(ui, |ui| {
+            for o in options {
+                ui.selectable_value(value, o.to_string(), *o);
+            }
+        });
+}
+
 fn installable(path: &std::path::Path) -> bool {
     if path.is_dir() {
         return true;
@@ -1577,6 +1655,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if list.is_empty() {
             ui.label(RichText::new("No mods installed.").color(p.muted));
         }
+        // Search, kind and order for the rows below. They live in the context, not in the scan: the scan is thrown
+        // away whenever a mod changes, and a query the player typed should survive that.
+        let query_id = egui::Id::new("mods-query");
+        let kind_id = egui::Id::new("mods-kind");
+        let sort_id = egui::Id::new("mods-sort");
+        let mut query = ui.ctx().data(|d| d.get_temp::<String>(query_id).unwrap_or_default());
+        let mut kind = ui.ctx().data(|d| d.get_temp::<String>(kind_id).unwrap_or_else(|| "All".to_string()));
+        let mut sort_label = ui.ctx().data(|d| d.get_temp::<String>(sort_id).unwrap_or_else(|| SORTS[0].0.to_string()));
+        if list.len() > 1 || !query.is_empty() || kind != "All" {
+            let sort = SORTS.iter().find(|(label, _)| *label == sort_label).map(|(_, s)| *s).unwrap_or(Sort::Name);
+            let shown = visible(list, &query, &kind, sort).len();
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text("Search mods")
+                        .desired_width(190.0),
+                );
+                pick(ui, "mods-kind", &mut kind, INSTALLED_KINDS);
+                let labels: Vec<&str> = SORTS.iter().map(|(l, _)| *l).collect();
+                pick(ui, "mods-sort", &mut sort_label, &labels);
+                ui.label(RichText::new(format!("{shown} of {}", list.len())).size(12.0).color(p.muted));
+            });
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(query_id, query.clone());
+                d.insert_temp(kind_id, kind.clone());
+                d.insert_temp(sort_id, sort_label.clone());
+            });
+            ui.add_space(theme::SPACE_S);
+        }
         // Updates from GameBanana: the check, and the button that takes them all.
         let updates: Vec<(Mod, GbMod, GbFile)> = list
             .iter()
@@ -1658,7 +1765,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let mut do_update: Option<(Mod, GbMod, GbFile)> = None;
         let mut skip: Option<(Mod, u64)> = None;
-        for m in list {
+        let sort = SORTS.iter().find(|(label, _)| *label == sort_label).map(|(_, s)| *s).unwrap_or(Sort::Name);
+        for m in visible(list, &query, &kind, sort) {
             let update = updates.iter().find(|(u, _, _)| u.path == m.path);
             let updating = app.mods_ui.updating(m);
             let removing = app.mods_ui.removing(m);
@@ -2287,6 +2395,57 @@ mod tests {
         let c = explorer(std::path::Path::new(r"C:\Mods\Turn Control, v2\exefs\settings.ini"));
         let args: Vec<_> = c.get_args().collect();
         assert_eq!(args, vec![std::ffi::OsStr::new(r#""C:\Mods\Turn Control, v2\exefs\settings.ini""#)]);
+    }
+
+    /// A row built for the list tests: its title, what the scan found and when it was installed are what the
+    /// controls look at.
+    fn row(title: &str, author: &str, kind: mods::Kind, at: u64) -> Mod {
+        let mut m = installed(1);
+        m.info.title = title.into();
+        m.info.author = author.into();
+        m.name = title.into();
+        m.kind = kind;
+        m.installed_at = at;
+        m
+    }
+
+    /// The search reads the facts a player knows, and a word that appears in none of them matches nothing.
+    #[test]
+    fn the_search_reads_title_author_version_and_kind() {
+        let m = row("Turn Control", "Mikel", mods::Kind::Code, 10);
+        assert!(matches(&m, ""));
+        assert!(matches(&m, "   "), "a blank box filters nothing");
+        assert!(matches(&m, "turn"));
+        assert!(matches(&m, "MIKEL"), "case does not matter");
+        assert!(matches(&m, "code"), "the kind is searchable");
+        assert!(!matches(&m, "romfs"));
+        assert!(!matches(&m, "inventory"));
+    }
+
+    /// The kind filter groups the scan's seven kinds, and the sort orders the rows it kept without dropping one.
+    #[test]
+    fn the_kind_filter_and_the_sort_choose_rows_without_losing_one() {
+        let list = vec![
+            row("Bust Slider", "saere", mods::Kind::Code, 30),
+            row("PS Prompts", "Dallon", mods::Kind::RomFs, 20),
+            row("Skill Limit", "dg^", mods::Kind::Combined, 10),
+            row("Old Patch", "someone", mods::Kind::Patch, 40),
+            row("Trinity Core", "XiONDiGiTaL", mods::Kind::Runtime, 1),
+        ];
+        assert_eq!(visible(&list, "", "All", Sort::Name).len(), 5);
+        let code = visible(&list, "", "Code", Sort::Name);
+        assert_eq!(code.iter().map(|m| m.info.title.as_str()).collect::<Vec<_>>(), vec!["Bust Slider", "Skill Limit"]);
+        assert_eq!(visible(&list, "", "RomFS", Sort::Name).len(), 1);
+        assert_eq!(visible(&list, "", "Patches", Sort::Name).len(), 1);
+        assert_eq!(visible(&list, "", "Other", Sort::Name).len(), 1);
+        let newest = visible(&list, "", "All", Sort::Newest);
+        assert_eq!(newest.first().map(|m| m.installed_at), Some(40));
+        assert_eq!(newest.last().map(|m| m.installed_at), Some(1));
+        assert_eq!(visible(&list, "", "All", Sort::Oldest).first().map(|m| m.installed_at), Some(1));
+        // A search and a filter narrow together.
+        assert_eq!(visible(&list, "mikel", "All", Sort::Name).len(), 0, "no author by that name here");
+        assert_eq!(visible(&list, "skill", "Code", Sort::Name).len(), 1);
+        assert_eq!(visible(&list, "skill", "RomFS", Sort::Name).len(), 0);
     }
 
     /// A pending Install again lasts only while nothing moved under it.

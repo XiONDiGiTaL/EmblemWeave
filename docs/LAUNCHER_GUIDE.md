@@ -59,6 +59,7 @@ The complete walkthrough, including the account-folder layout, is in [Save recov
 2. When a page offers several files and versions, the launcher asks which to install and marks the build that fits this PC. Install one variant of a mutually exclusive set; optional parts can be installed together.
 3. Switch a mod on or off with its toggle. A mod with settings files gets **Settings**; the launcher opens the file in the app Windows associates with it and does not edit it itself.
 4. ExeFS code patches live under `mods/<name>/exefs` and are applied to the launcher's copy of `main` before the lift. Rebuild after changing the active set.
+5. With more than one mod installed, the list carries a search box (title, folder, author, version, kind or API), a kind filter (All, Code, RomFS, Patches, Other) and an order (name, newest, oldest). It states how many rows it kept of the total; a combined mod counts as Code, and the controls only choose which rows are drawn, so a toggle still switches the mod it is drawn for.
 
 Trinity Core has its own expandable section under the installed list. It shows the installed version, checks the official releases, and can update, reinstall or verify the payload; the section keeps `.nxp-settings.ini` and user files and never reports a file check as runtime success. See [Trinity Core](TRINITY.md).
 
