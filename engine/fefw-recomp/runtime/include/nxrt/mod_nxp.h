@@ -26,6 +26,7 @@ namespace nxrt::nxmod::nxp {
 inline constexpr const char* kInputName = "nxp.input";
 inline constexpr const char* kCaptureName = "nxp.capture";
 inline constexpr const char* kRenderName = "nxp.render";
+inline constexpr const char* kHostName = "nxp.host";
 inline constexpr uint32_t kVersion = 1;
 
 // ---- nxp.input, version 1 ---------------------------------------------------
@@ -141,6 +142,50 @@ bool input_captured();
 std::string input_owner();
 
 const InputTable* input_table();
+
+// ---- nxp.host, version 1 ----------------------------------------------------------------------------------------------------
+// Trinity's shared host description (include/nxp/nxp.h, NXP_INTERFACE_HOST): the same identity a launcher-side plugin reads
+// from the root table, offered as a versioned interface so a code mod discovers it through get_interface like every other
+// optional feature instead of inferring it from the API version. api_version is the NxModApi version this runtime serves;
+// abi_version is the NXP ABI (1).
+//
+// game_language is Trinity's appended member, a BCP-47 tag ("en-US", "ja-JP", ...). This runtime does not yet publish one:
+// it publishes the shorter table (through `capabilities`) and leaves NXP_CAP_GAME_LANGUAGE clear, which the contract allows;
+// a plugin must then use its own default rather than read the member.
+struct HostInfo {
+    uint32_t size;
+    uint32_t version;
+    uint32_t api_version;
+    uint32_t abi_version;
+    const char* host_id;
+    const char* host_name;
+    const char* host_version;
+    uint32_t capabilities;
+    const char* game_language;
+};
+constexpr uint32_t kHostInfoShortSize = 44;   // through capabilities
+constexpr uint32_t kHostInfoSize = 56;        // with the appended game_language
+static_assert(sizeof(HostInfo) == kHostInfoSize, "nxp.host v1 is 56 bytes");
+static_assert(offsetof(HostInfo, capabilities) == 40, "capabilities follow the three strings");
+static_assert(offsetof(HostInfo, game_language) == 48, "game_language is appended");
+
+// Capability bits (NXP_CAP_*, Trinity's include/nxp/nxp.h). get_interface stays authoritative for every one of them: a
+// bit says the host has the feature, the interface says how. Only the bits this runtime can answer for are set.
+constexpr uint32_t kCapHostInfo = 1u << 0;
+constexpr uint32_t kCapLog = 1u << 1;
+constexpr uint32_t kCapUiPanel = 1u << 2;
+constexpr uint32_t kCapUiWidgets = 1u << 3;
+constexpr uint32_t kCapSettings = 1u << 4;
+constexpr uint32_t kCapFiles = 1u << 5;
+constexpr uint32_t kCapFrame = 1u << 6;
+constexpr uint32_t kCapRegistry = 1u << 7;
+constexpr uint32_t kCapNxmod = 1u << 8;
+constexpr uint32_t kCapInput = 1u << 9;
+constexpr uint32_t kCapCapture = 1u << 10;
+constexpr uint32_t kCapGameLanguage = 1u << 11;
+
+// The host description table, filled on first use (src/services/mod_nxp_host.cpp).
+const HostInfo* host_table();
 
 // ---- capture ----------------------------------------------------------------
 

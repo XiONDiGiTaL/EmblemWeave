@@ -210,7 +210,7 @@ void check_hook(const char* api_fn, const char* kind, uint64_t addr) {
     if (site_ok(kind, addr)) return;
     const Mod* m = st().in_init;
     NXLOG_W(kTag, "%s: %s(0x%llx): this build has no %s site there, the hook will never run (a mod lists its sites in "
-                  "exefs/*.sites; Set up builds them in)", m ? m->name.c_str() : "a code mod", api_fn,
+                  "exefs/*.sites; building the game again lifts them in)", m ? m->name.c_str() : "a code mod", api_fn,
             static_cast<unsigned long long>(addr), kind);
 }
 
@@ -668,10 +668,11 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         if (mod.exefs.empty()) continue;
         const int missing = sites_missing(u8(std::filesystem::u8path(mod.exefs).parent_path()));
         if (missing <= 0) continue;
-        NXLOG_W(kTag, "%s: %d of its hook sites (exefs/*.sites) are not in this build: its hooks will not run. Run Set up.",
+        NXLOG_W(kTag, "%s: %d of its hook sites (exefs/*.sites) are not in this build: its hooks will not run. Build the game "
+                       "again in the launcher (EmblemWeave: Rebuild).",
                 mod.name.c_str(), missing);
         std::lock_guard<std::mutex> lk(st().mu);
-        st().notices.push_back(mod.name + ": run Set up (its hook sites are not in this build)");
+        st().notices.push_back(mod.name + ": rebuild the game (its hook sites are not in this build)");
     }
     if (!config_get_bool("fs", "dll_mods", true)) {
         NXLOG_I(kTag, "code mods (exefs/*.dll) are off ([fs] dll_mods = false)");

@@ -314,3 +314,36 @@ NXTEST(render_grade_reaches_a_bound_sink) {
     CHECK(!seen.active);
     nxp::render_reset_for_tests();
 }
+
+// nxp.host: Trinity's NXP_INTERFACE_HOST. The launcher's interface documentation listed this name among the ones a code mod
+// can ask for, but nothing registered it, so get_interface answered NULL for a name the shared contract says is available.
+// A mod could not tell which host it was running in (EmblemWeave, fefw-recomp, ObeliskChamber) except by guessing.
+NXTEST(host_info_is_served_and_describes_this_runtime) {
+    const void* raw = get_interface(nullptr, nxp::kHostName, 1);
+    REQUIRE(raw != nullptr);
+    const nxp::HostInfo* h = static_cast<const nxp::HostInfo*>(raw);
+    // The table is published at the short size: this runtime does not know the game's language as an NXP tag yet, so a
+    // plugin must not read game_language (Trinity's rule is to publish the shorter size, or NULL, in that case).
+    CHECK_EQ(h->size, nxp::kHostInfoShortSize);
+    CHECK(h->size < sizeof(nxp::HostInfo));
+    CHECK_EQ(h->version, 1u);
+    CHECK_EQ(h->api_version, NXMOD_API_VERSION);
+    CHECK_EQ(h->abi_version, 1u);
+    CHECK_EQ(std::string(h->host_id ? h->host_id : ""), std::string("emblemweave"));
+    CHECK_EQ(std::string(h->host_name ? h->host_name : ""), std::string("EmblemWeave"));
+    CHECK(h->host_version != nullptr);
+    CHECK((h->capabilities & nxp::kCapHostInfo) != 0);
+    CHECK((h->capabilities & nxp::kCapNxmod) != 0);
+    CHECK((h->capabilities & nxp::kCapInput) != 0);
+    CHECK((h->capabilities & nxp::kCapCapture) != 0);
+    // Advertised only when the runtime answers for it: nxp.ui (portable widgets), nxp.settings and nxp.files are not served.
+    CHECK((h->capabilities & nxp::kCapUiWidgets) == 0);
+    CHECK((h->capabilities & nxp::kCapSettings) == 0);
+    CHECK((h->capabilities & nxp::kCapFiles) == 0);
+    CHECK((h->capabilities & nxp::kCapGameLanguage) == 0);
+
+    // A version the runtime does not have is NULL, version 0 asks for any, and the answer is the same table every time.
+    CHECK(get_interface(nullptr, nxp::kHostName, 2) == nullptr);
+    CHECK(get_interface(nullptr, nxp::kHostName, 0) == raw);
+    CHECK(get_interface(nullptr, nxp::kHostName, 1) == raw);
+}

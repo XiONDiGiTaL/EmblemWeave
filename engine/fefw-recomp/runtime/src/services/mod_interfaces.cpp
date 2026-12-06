@@ -99,6 +99,10 @@ InterfaceRegistry& interfaces() {
         // The optional NXP interfaces this runtime implements (issue #2). The
         // input gate always exists; capture answers only while a renderer is
         // bound, so a headless process never advertises it.
+        // nxp.host: the runtime's identity as an interface (Trinity's NXP_INTERFACE_HOST). Always present, so a mod that
+        // discovers its host by name does not depend on which of the optional services happen to be bound.
+        r->add_resolver(::nxrt::nxmod::nxp::kHostName, ::nxrt::nxmod::nxp::kVersion,
+                        [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::host_table(); });
         r->add_resolver(::nxrt::nxmod::nxp::kInputName, ::nxrt::nxmod::nxp::kVersion,
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::input_table(); });
         r->add_resolver(::nxrt::nxmod::nxp::kCaptureName, ::nxrt::nxmod::nxp::kVersion,
@@ -109,7 +113,8 @@ InterfaceRegistry& interfaces() {
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::render_table(); });
         // One line as the table is built, so a start-up log names the optional interfaces this build actually
         // serves. A name in the binary proves nothing by itself: a resolver that was never added answers no mod.
-        NXLOG_I("mods", "host interfaces: %s v%u, %s v%u, %s v%u",
+        NXLOG_I("mods", "host interfaces: %s v%u, %s v%u, %s v%u, %s v%u",
+                ::nxrt::nxmod::nxp::kHostName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kInputName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kCaptureName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion);
