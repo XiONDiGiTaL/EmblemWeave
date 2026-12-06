@@ -1229,7 +1229,7 @@ void preset_group(Menu& m) {
 
 void detail_group(UiHost& host, Menu& m) {
     section("Graphics detail");
-    ImGui::TextWrapped(tr("The game's own graphics settings files, edited as they load: these apply on restart."));
+    ImGui::TextWrapped("%s", tr("The game's own graphics settings files, edited as they load: these apply on restart."));
     if (!begin_rows("detail")) return;
     ini_combo_row(m, *ini_key("fefw", "reflections"), "Reflections",
                   "Screen-space reflections on floors and water. Reduced takes 8 rays instead of 32 and mostly helps in the hubs.",
