@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -78,6 +79,7 @@ std::size_t page_size() {
 
 struct Thread {
     pthread_t thread{};
+    std::atomic<pid_t> tid{0};
     const char* name = nullptr;
     ThreadFn fn = nullptr;
     void* arg = nullptr;
@@ -88,6 +90,7 @@ namespace {
 void* thread_main(void* p) {
     auto* t = static_cast<Thread*>(p);
 #if defined(__linux__)
+    t->tid.store(static_cast<pid_t>(syscall(SYS_gettid)), std::memory_order_release);
     if (t->name) pthread_setname_np(pthread_self(), t->name);
 #endif
     t->fn(t->arg);
@@ -131,6 +134,9 @@ uint32_t thread_id() {
 Thread* thread_self() {
     static thread_local Thread self;
     self.thread = pthread_self();
+#if defined(__linux__)
+    self.tid.store(static_cast<pid_t>(syscall(SYS_gettid)), std::memory_order_release);
+#endif
     self.name = nullptr;
     self.fn = nullptr;
     self.arg = nullptr;
@@ -423,8 +429,9 @@ bool thread_set_priority(Thread* t, ThreadPriority prio) {
         case ThreadPriority::Highest: nice_val = -10; break;
         case ThreadPriority::TimeCritical: nice_val = -20; break;
     }
-#if defined(__linux__) && defined(__GLIBC__) && __GLIBC_PREREQ(2, 30)
-    return setpriority(PRIO_PROCESS, static_cast<id_t>(pthread_gettid_np(t->thread)), nice_val) == 0;
+#if defined(__linux__)
+    const pid_t tid = t->tid.load(std::memory_order_acquire);
+    return tid > 0 && setpriority(PRIO_PROCESS, static_cast<id_t>(tid), nice_val) == 0;
 #else
     (void)t;
     return setpriority(PRIO_PROCESS, 0, nice_val) == 0;

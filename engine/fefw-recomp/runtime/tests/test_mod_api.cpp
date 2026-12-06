@@ -18,14 +18,7 @@
 #include "nxrt/services_api.h"
 #include "test_framework.h"
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include "test_win32.h"
-
-#include <filesystem>
-#endif
 
 NXTEST_GROUP(mod_api)
 

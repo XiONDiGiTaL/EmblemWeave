@@ -49,6 +49,7 @@ endif()
 set(NXRT_A2B_DLLS "${NXRT_A2B_DLLS}" CACHE INTERNAL "astcdec DLLs of the prebuilt ISPC transcoder, copied next to the executables")
 
 file(GLOB_RECURSE NXRT_GFX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/*.cpp")
+list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/(extras_state|hdr_math)[.]cpp$")   # core state, built into nxrt
 list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "nvn_gpu_stub[.]cpp$")   # unit-test stand-in of the GPU boundary (scripts/nvn_unit.ps1)
 list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "nvn_a2b_off[.]cpp$")    # the transcoder's stand-in (NXRT_ASTC2BC7=OFF above)
 # Filter out optional upscaler backends based on feature gates

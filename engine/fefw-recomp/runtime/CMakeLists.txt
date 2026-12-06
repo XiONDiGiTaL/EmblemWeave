@@ -158,6 +158,11 @@ endif()
 
 file(GLOB_RECURSE NXRT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/gfx/")   # the graphics shell is its own library (cmake/gfx.cmake)
+# Display-extra settings/state are core state: nxp.render (src/services) writes them even in a
+# no-graphics runtime build, so these two pure/state sources cannot live only in nxrt_gfx.
+list(APPEND NXRT_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/extras_state.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/hdr_math.cpp")
 list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/platform/")   # both backends live there; only this host's is compiled
 
 # Subsystems that are Windows-only today: they call Win32 APIs that have no POSIX backend yet, not portable features
@@ -170,7 +175,6 @@ if(NOT WIN32)
         src/diag/symbols.cpp src/diag/watchdog.cpp src/diag/cpu_info.cpp src/diag/gauge.cpp src/diag/stackwalk.cpp
         src/media/movie_mf.cpp src/media/movie_ffmpeg.cpp
         src/services/audio_devices.cpp src/services/audio_xaudio2.cpp
-        src/services/mods_dll.cpp
         src/testtools/tt_core.cpp src/testtools/tt_game.cpp src/testtools/tt_runner.cpp src/testtools/tt_script.cpp
     )
     foreach(_s ${_nxrt_windows_only_sources})
@@ -224,7 +228,7 @@ endif()
 if(NXRT_UNITY_BUILD)
     set_target_properties(nxrt PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
 endif()
-target_include_directories(nxrt PUBLIC include)
+target_include_directories(nxrt PUBLIC include PRIVATE src/gfx)
 if(EXISTS "${NXRT_RECOMP_INCLUDE}")
     target_include_directories(nxrt PUBLIC "${NXRT_RECOMP_INCLUDE}")
 endif()

@@ -7,7 +7,7 @@
 #define _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
 #include <algorithm>
 #include <cstring>
-#include <cwctype>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -31,9 +31,11 @@
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_panels.h"
+#include "nxrt/platform.h"
 #include "nxrt/services_api.h"
 #include "services_internal.h"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -41,6 +43,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+using HMODULE = void*;
+#endif
 
 namespace nxrt::services::modapi {
 namespace {
@@ -164,7 +169,7 @@ bool read_site_list(const std::filesystem::path& file, SiteList* out) {
         if (const size_t h = line.find('#'); h != std::string::npos) line.resize(h);
         char kind[32] = {}, arg[80] = {};
         if (std::sscanf(line.c_str(), "%31s %79s", kind, arg) != 2) continue;
-        if (_stricmp(kind, "@nsobid") == 0) out->bid = upper(arg);
+        if (upper(kind) == "@NSOBID") out->bid = upper(arg);
         else out->sites.insert({kind, std::strtoull(arg, nullptr, 16)});
     }
     out->known = true;
@@ -174,10 +179,9 @@ bool read_site_list(const std::filesystem::path& file, SiteList* out) {
 // The list written next to the running binary, read once.
 SiteList exe_site_list() {
     SiteList l;
-    wchar_t exe[MAX_PATH * 2];
-    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-    if (n == 0 || n >= std::size(exe)) return l;
-    const std::filesystem::path file = std::filesystem::path(exe).replace_extension(L".sites");
+    const std::string exe = platform::module_path();
+    if (exe.empty()) return l;
+    const std::filesystem::path file = std::filesystem::u8path(exe).replace_extension(".sites");
     const std::u8string name = file.filename().u8string();
     const char* shown = reinterpret_cast<const char*>(name.c_str());
     if (read_site_list(file, &l)) NXLOG_I(kTag, "this build's hook sites: %zu (%s)", l.sites.size(), shown);
@@ -414,7 +418,7 @@ int api_write_file(const char* path, const void* data, uint64_t size) {
     if (!path || !*path || (size && !data)) return 0;
     const std::filesystem::path p = std::filesystem::u8path(path);
     std::filesystem::path tmp = p;
-    tmp += L".tmp";
+    tmp += ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return 0;
@@ -422,8 +426,9 @@ int api_write_file(const char* path, const void* data, uint64_t size) {
         f.flush();
         if (!f) return 0;
     }
-    if (!MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        std::error_code ec;
+    std::error_code ec;
+    std::filesystem::rename(tmp, p, ec);
+    if (ec) {
         std::filesystem::remove(tmp, ec);
         return 0;
     }
@@ -542,8 +547,20 @@ std::string u8(const std::filesystem::path& p) {
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
 
+bool has_extension(const std::filesystem::path& p, const char* want) {
+    std::string ext = u8(p.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext == want;
+}
+
 void load_one(const std::string& mod, const std::filesystem::path& mod_dir, const std::filesystem::path& file, uint64_t base) {
     const std::string name = mod + "/" + u8(file.filename());
+#ifndef _WIN32
+    (void)mod_dir;
+    (void)base;
+    NXLOG_W(kTag, "%s: Windows code-mod DLLs cannot be loaded by the native Linux runtime yet", name.c_str());
+    diag_note_event("mods", (name + ": DLL loading unsupported on this platform").c_str());
+#else
     // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR needs a full path (a relative one fails with ERROR_INVALID_PARAMETER): [fs] mods may be relative
     std::error_code ec;
     const std::filesystem::path full = std::filesystem::absolute(file, ec);
@@ -586,6 +603,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
             diag_note_event("mods", (name + ": declined at nxmod_early").c_str());
         }
     }
+#endif
 }
 
 }  // namespace
@@ -643,7 +661,7 @@ int sites_missing(const std::string& mod_dir) {
     std::error_code ec;
     int missing = 0;
     for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(mod_dir) / "exefs", ec)) {
-        if (!e.is_regular_file(ec) || _wcsicmp(e.path().extension().c_str(), L".sites") != 0) continue;
+        if (!e.is_regular_file(ec) || !has_extension(e.path(), ".sites")) continue;
         SiteList want;
         if (!read_site_list(e.path(), &want) || want.bid.empty() || !same_build(want.bid, l.bid)) continue;
         for (const auto& s : want.sites) missing += l.sites.count(s) == 0;
@@ -782,9 +800,7 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         std::vector<stdfs::path> dlls;
         for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(mod.exefs), ec)) {
             if (!e.is_regular_file(ec)) continue;
-            std::wstring ext = e.path().extension().wstring();
-            std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-            if (ext == L".dll") dlls.push_back(e.path());
+            if (has_extension(e.path(), ".dll")) dlls.push_back(e.path());
         }
         std::sort(dlls.begin(), dlls.end());
         for (const stdfs::path& p : dlls) load_one(mod.name, stdfs::u8path(mod.exefs).parent_path(), p, base);
