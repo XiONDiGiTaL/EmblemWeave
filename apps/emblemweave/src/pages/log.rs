@@ -194,8 +194,12 @@ fn view(app: &mut App, ui: &mut egui::Ui, in_window: bool) {
         }
         ui.separator();
         ui.checkbox(&mut s.show_info, crate::i18n::text("Info"));
-        ui.checkbox(&mut s.show_warn, crate::i18n::text(format!("Warnings ({warns})")).color(p.warn));
-        ui.checkbox(&mut s.show_error, crate::i18n::text(format!("Errors ({errors})")).color(p.bad));
+        // The count goes into the catalog entry after the lookup, so the
+        // template key still matches.
+        let warn_label = crate::i18n::tr_args("Warnings ({warns})", &[("warns", warns.to_string())]);
+        ui.checkbox(&mut s.show_warn, crate::i18n::text(warn_label).color(p.warn));
+        let error_label = crate::i18n::tr_args("Errors ({errors})", &[("errors", errors.to_string())]);
+        ui.checkbox(&mut s.show_error, crate::i18n::text(error_label).color(p.bad));
         ui.separator();
         ui.add(egui::TextEdit::singleline(&mut s.search).hint_text(crate::i18n::tr("search")).desired_width(180.0));
         ui.checkbox(&mut s.follow, crate::i18n::text("Follow"));

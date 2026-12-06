@@ -44,14 +44,17 @@ pub(crate) fn frame_times(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Pa
         }
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
-            for (label, value) in [
-                ("Frames", format!("{}", s.frames)),
-                ("Average", format!("{:.1} fps  ({:.1} ms)", s.avg_fps, s.avg_ms)),
-                ("1 % low", format!("{:.0} fps", s.low1_fps)),
-                ("0.1 % low", format!("{:.0} fps", s.low01_fps)),
-                ("Worst frame", format!("{:.1} ms", s.max_ms)),
+            // The label is part of the catalog key, so the number is filled in
+            // after the lookup: a composed string would never match an entry.
+            for (template, value) in [
+                ("Frames  {value}", format!("{}", s.frames)),
+                ("Average  {value}", format!("{:.1} fps  ({:.1} ms)", s.avg_fps, s.avg_ms)),
+                ("1 % low  {value}", format!("{:.0} fps", s.low1_fps)),
+                ("0.1 % low  {value}", format!("{:.0} fps", s.low01_fps)),
+                ("Worst frame  {value}", format!("{:.1} ms", s.max_ms)),
             ] {
-                widgets::pill(ui, p, &format!("{label}  {value}"), Tone::Neutral);
+                let text = crate::i18n::tr_args(template, &[("value", value)]);
+                widgets::pill(ui, p, &text, Tone::Neutral);
             }
         });
         ui.add_space(4.0);
