@@ -196,7 +196,9 @@ struct Scan {
     /// the draw path was as expensive as the scan they depend on.
     site_problem: Option<String>,
     site_stale: bool,
-    missing_code: Vec<String>,
+    /// Each code mod and how many of its hook sites the built game lacks: the
+    /// row says what a build would add, not only that one is needed.
+    missing_code: Vec<(String, usize)>,
     /// Each mod's settings files (`mods::settings_of`), by folder: its
     /// Settings button opens them. Read with the scan, never per frame.
     settings: HashMap<PathBuf, Vec<String>>,
@@ -369,15 +371,14 @@ fn compute_scan(dir: &std::path::Path, deep: Option<Deep>) -> (Scan, Deep) {
             .as_deref()
             .and_then(|root| crate::sites::stale_for(root, &installed))
             == Some(true);
-    let missing_code = installed
+    let missing_code: Vec<(String, usize)> = installed
         .iter()
         .filter(|m| m.has_code)
-        .filter(|m| {
-            engine
-                .as_deref()
-                .is_some_and(|root| crate::sites::mod_missing(root, &m.path))
+        .filter_map(|m| {
+            let root = engine.as_deref()?;
+            let sites = crate::sites::missing_for(root, &m.path).len();
+            (sites > 0).then(|| (m.name.clone(), sites))
         })
-        .map(|m| m.name.clone())
         .collect();
     let scan = Scan {
         at: std::time::Instant::now(),
@@ -1761,13 +1762,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     // What the folder actually holds, from its files. A code
                     // mod needs no romfs folder, and a metadata-only or empty
                     // folder gets its own words rather than a mod warning.
-                    let missing = missing_code.iter().any(|name| name == &m.name);
+                    let missing = missing_code.iter().find(|(name, _)| name == &m.name).map(|(_, n)| *n);
+                    let sites_word = |n: usize| format!("{n} hook site{}", if n == 1 { "" } else { "s" });
                     match m.kind {
                         mods::Kind::RomFs => {}
-                        mods::Kind::Code => bits.push(if missing { "code mod: needs Build the game".into() } else { "code mod".into() }),
+                        mods::Kind::Code => bits.push(match missing {
+                            Some(n) => format!("code mod: needs Build the game ({})", sites_word(n)),
+                            None => "code mod".into(),
+                        }),
                         mods::Kind::Patch => bits.push("patch: applies when the game is built".into()),
                         mods::Kind::Combined => {
-                            bits.push(if missing { "RomFS + code: needs Build the game".into() } else { "RomFS + code mod".into() });
+                            bits.push(match missing {
+                                Some(n) => format!("RomFS + code: needs Build the game ({})", sites_word(n)),
+                                None => "RomFS + code mod".into(),
+                            });
                             if m.has_patches {
                                 bits.push("patch: applies when the game is built".into());
                             }

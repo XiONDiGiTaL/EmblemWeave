@@ -258,7 +258,13 @@ pub fn stale_for(root: &Path, installed: &[crate::mods::Mod]) -> Option<bool> {
 
 /// Whether one mod's sites are missing from the built game (for the Mods page).
 pub fn mod_missing(root: &Path, mod_path: &Path) -> bool {
-    let (Some(built), Some(bid)) = (std::fs::read_to_string(built_list(root)).ok(), main_build_id(root)) else { return false };
+    !missing_for(root, mod_path).is_empty()
+}
+
+/// The sites one mod brings that the built game does not carry, so the Mods page can say what a build would add rather than
+/// only that one is needed. Empty when nothing is missing, or when the built list or main's build ID cannot be read.
+pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
+    let (Some(built), Some(bid)) = (std::fs::read_to_string(built_list(root)).ok(), main_build_id(root)) else { return Vec::new() };
     let have: std::collections::BTreeSet<(String, u64)> = built
         .lines()
         .filter_map(|l| {
@@ -266,16 +272,30 @@ pub fn mod_missing(root: &Path, mod_path: &Path) -> bool {
             (t.len() >= 2).then(|| u64::from_str_radix(t[1].trim_start_matches("0x"), 16).ok().map(|a| (t[0].to_string(), a))).flatten()
         })
         .collect();
+    let mut out = Vec::new();
     for exefs in crate::mods::exefs_dirs(mod_path) {
-        for f in std::fs::read_dir(&exefs).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| has_ext(p, "sites")) {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&exefs)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| has_ext(p, "sites"))
+            .collect();
+        files.sort();
+        for f in files {
             let Ok(text) = std::fs::read_to_string(&f) else { continue };
             let Ok((Some(b), sites)) = parse(&text, "") else { continue };
-            if bid_matches(&b, &bid) && sites.iter().any(|s| !have.contains(&(s.kind.clone(), s.addr))) {
-                return true;
+            if !bid_matches(&b, &bid) {
+                continue;
+            }
+            for s in sites {
+                if !have.contains(&(s.kind.clone(), s.addr)) {
+                    out.push(s);
+                }
             }
         }
     }
-    false
+    out
 }
 
 /// What the installed code mods need from the next build, for pages drawn every frame (Overview's Play): a problem in a .sites
@@ -436,6 +456,55 @@ mod tests {
         let first = std::fs::read_to_string(&built).unwrap();
         stamp(&root, &list).unwrap();
         assert_eq!(std::fs::read_to_string(&built).unwrap(), first, "stamping twice changes nothing");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The Mods page says what a build would add, not only that one is needed: the sites this mod brings that the built game
+    /// lacks, and nothing once they are in the marker. Bust Slider's one `entryhook` is the case.
+    #[test]
+    fn missing_sites_name_what_a_build_would_add() {
+        let root = std::env::temp_dir().join(format!("ew-sites-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exefs = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let mut nso = vec![0u8; 0x100];
+        nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes());
+        nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes());
+        nso[0x40..0x54].copy_from_slice(&[
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
+            0xFE, 0x77,
+        ]);
+        std::fs::write(exefs.join("main"), &nso).unwrap();
+        std::fs::create_dir_all(base_list(&root).parent().unwrap()).unwrap();
+        std::fs::write(base_list(&root), "inline 0x7100000200
+").unwrap();
+
+        let mods = root.join("mods");
+        let ex = mods.join("BustScaler").join("exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join("BustScaler.dll"), b"MZ").unwrap();
+        std::fs::write(
+            ex.join("BustScaler.sites"),
+            "@nsobid DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+entryhook 0x71010a2280",
+        )
+        .unwrap();
+
+        let installed = crate::mods::list(&mods);
+        let built = built_list(&root);
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::write(&built, "inline 0x7100000200
+").unwrap();
+        let missing = missing_for(&root, &installed[0].path);
+        assert_eq!(missing.len(), 1, "one site, named: {missing:?}");
+        assert_eq!((missing[0].kind.as_str(), missing[0].addr), ("entryhook", 0x71010a2280));
+        assert!(mod_missing(&root, &installed[0].path));
+
+        let (list, _) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
+        let text = std::fs::read_to_string(&list).unwrap();
+        std::fs::write(&built, &text).unwrap();
+        assert!(missing_for(&root, &installed[0].path).is_empty(), "the marker now carries it");
+        assert!(!mod_missing(&root, &installed[0].path));
         let _ = std::fs::remove_dir_all(root);
     }
 
