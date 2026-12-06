@@ -8,8 +8,8 @@ use crate::App;
 use eframe::egui;
 use std::collections::HashSet;
 
-fn yes(b: bool) -> &'static str {
-    if b { "yes" } else { "no" }
+fn yes(b: bool) -> String {
+    crate::i18n::tr(if b { "yes" } else { "no" })
 }
 
 fn level_tone(level: Level) -> Tone {
@@ -27,7 +27,11 @@ fn unavailable(ui: &mut egui::Ui, p: &theme::Palette, key: &str, why: &str) {
             ui.set_min_width(170.0);
             ui.label(crate::i18n::text(key).size(13.0).color(p.muted));
         });
-        ui.label(crate::i18n::text(format!("Unavailable · {why}")).size(12.0).color(p.warn));
+        ui.label(
+            egui::RichText::new(crate::i18n::tr_args("Unavailable · {why}", &[("why", crate::i18n::tr(why))]))
+                .size(12.0)
+                .color(p.warn),
+        );
     });
 }
 
@@ -97,12 +101,26 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         }
         match (profile.memory.commit_free_mb, profile.memory.commit_limit_mb) {
             (Some(free), Some(limit)) => {
-                widgets::kv(ui, p, "Commit", &format!("{} free of {}", crate::memory::gb(free), crate::memory::gb(limit)));
+                widgets::kv(
+                    ui,
+                    p,
+                    "Commit",
+                    &crate::i18n::tr_args(
+                        "{free} free of {limit}",
+                        &[("free", crate::memory::gb(free)), ("limit", crate::memory::gb(limit))],
+                    ),
+                );
             }
             _ => unavailable(ui, p, "Commit", "the Windows commit counters were unavailable"),
         }
         if let Some((level, note)) = &profile.pressure.host {
-            widgets::status_line(ui, p, level_tone(*level), &format!("Host pressure: {}", level.label()), note);
+            widgets::status_line(
+                ui,
+                p,
+                level_tone(*level),
+                &crate::i18n::tr_args("Host pressure: {level}", &[("level", crate::i18n::tr(level.label()))]),
+                note,
+            );
         }
         ui.label(
             crate::i18n::text("Host memory is tracked separately from GPU memory. The guest heap reservation and the runtime's host guard are not counted as committed RAM here.")
@@ -140,36 +158,65 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             widgets::kv(ui, p, "Vulkan API", &gpu.api_version);
             widgets::kv(ui, p, "Driver", &gpu.driver);
             widgets::kv(ui, p, "Dedicated memory", &crate::memory::gb(gpu.device.vram_mb));
-            widgets::kv(ui, p, "Extensions", &format!("{} advertised; VK_EXT_memory_budget {}", gpu.extensions.len(), yes(gpu.has_extension("VK_EXT_memory_budget"))));
+            widgets::kv(
+                ui,
+                p,
+                "Extensions",
+                &crate::i18n::tr_args(
+                    "{count} advertised; VK_EXT_memory_budget {state}",
+                    &[("count", gpu.extensions.len().to_string()), ("state", yes(gpu.has_extension("VK_EXT_memory_budget")))],
+                ),
+            );
             for heap in &gpu.heaps {
-                let kind = if heap.device_local { "device-local" } else { "shared/host-visible" };
+                let label = crate::i18n::tr_args(
+                    "Heap · {kind}",
+                    &[("kind", crate::i18n::tr(if heap.device_local { "device-local" } else { "shared/host-visible" }))],
+                );
                 match (heap.budget_mb, heap.usage_mb) {
                     (Some(budget), Some(used)) => widgets::kv(
                         ui,
                         p,
-                        &format!("Heap · {kind}"),
-                        &format!(
-                            "{} · {} used of {} budget ({}%)",
-                            crate::memory::gb(heap.size_mb),
-                            crate::memory::gb(used),
-                            crate::memory::gb(budget),
-                            used.saturating_mul(100) / budget.max(1)
+                        &label,
+                        &crate::i18n::tr_args(
+                            "{size} · {used} used of {budget} budget ({pct}%)",
+                            &[
+                                ("size", crate::memory::gb(heap.size_mb)),
+                                ("used", crate::memory::gb(used)),
+                                ("budget", crate::memory::gb(budget)),
+                                ("pct", (used.saturating_mul(100) / budget.max(1)).to_string()),
+                            ],
                         ),
                     ),
                     _ => unavailable(
                         ui,
                         p,
-                        &format!("Heap · {kind}"),
-                        &format!("{} reported; budget unavailable (driver did not expose a usable VK_EXT_memory_budget figure)", crate::memory::gb(heap.size_mb)),
+                        &label,
+                        &crate::i18n::tr_args(
+                            "{size} reported; budget unavailable (driver did not expose a usable VK_EXT_memory_budget figure)",
+                            &[("size", crate::memory::gb(heap.size_mb))],
+                        ),
                     ),
                 }
             }
             if let Some((level, note)) = &profile.pressure.gpu {
-                widgets::status_line(ui, p, level_tone(*level), &format!("GPU pressure: {}", level.label()), note);
+                widgets::status_line(
+                    ui,
+                    p,
+                    level_tone(*level),
+                    &crate::i18n::tr_args("GPU pressure: {level}", &[("level", crate::i18n::tr(level.label()))]),
+                    note,
+                );
             }
         }
         if let Some((_, _, source)) = &profile.gpu_budget {
-            ui.label(crate::i18n::text(format!("Budget source: {source}. The game's own budget comes from its engine log when present. The Lab never adds Vulkan and DXGI figures together.")).size(11.5).color(p.muted));
+            ui.label(
+                egui::RichText::new(crate::i18n::tr_args(
+                    "Budget source: {source}. The game's own budget comes from its engine log when present. The Lab never adds Vulkan and DXGI figures together.",
+                    &[("source", source.clone())],
+                ))
+                .size(11.5)
+                .color(p.muted),
+            );
         }
         ui.label(crate::i18n::text("VK_EXT heap usage is this launcher process; the running game reports its own use in the engine log.").size(11.5).color(p.muted));
     });
@@ -603,9 +650,21 @@ fn recommend_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     }
                 }
                 ui.indent(("rec", &r.id), |ui| {
-                    ui.label(crate::i18n::text(format!("Why: {}", r.reason)).size(12.0).color(p.body));
-                    ui.label(crate::i18n::text(format!("Expected benefit: {}", r.benefit)).size(12.0).color(p.body));
-                    ui.label(crate::i18n::text(format!("Trade-off: {}", r.tradeoff)).size(12.0).color(p.warn));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr_args("Why: {text}", &[("text", r.reason.clone())]))
+                            .size(12.0)
+                            .color(p.body),
+                    );
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr_args("Expected benefit: {text}", &[("text", r.benefit.clone())]))
+                            .size(12.0)
+                            .color(p.body),
+                    );
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr_args("Trade-off: {text}", &[("text", r.tradeoff.clone())]))
+                            .size(12.0)
+                            .color(p.warn),
+                    );
                     ui.label(crate::i18n::text(if r.restart { "Restart required: the engine reads this at start." } else { "No engine restart required." }).size(11.5).color(p.muted));
                 });
                 ui.separator();

@@ -130,14 +130,16 @@ pub fn classify_gpu(used_mb: u64, budget_mb: u64, t: &Thresholds) -> (Level, Str
     };
     (
         level,
-        format!(
-            "{} of {} used ({}%) · thresholds {} / {} / {}%",
-            memory::gb(used_mb),
-            memory::gb(budget_mb),
-            pct,
-            t.gpu_elevated,
-            t.gpu_high,
-            t.gpu_critical
+        crate::i18n::tr_args(
+            "{used} of {budget} used ({pct}%) · thresholds {elevated} / {high} / {critical}%",
+            &[
+                ("used", memory::gb(used_mb)),
+                ("budget", memory::gb(budget_mb)),
+                ("pct", pct.to_string()),
+                ("elevated", t.gpu_elevated.to_string()),
+                ("high", t.gpu_high.to_string()),
+                ("critical", t.gpu_critical.to_string()),
+            ],
         ),
     )
 }
@@ -170,15 +172,18 @@ pub fn classify_host(s: &memory::Snapshot, t: &Thresholds) -> Option<(Level, Str
     };
     let level = available_level.max(commit_level);
     let commit = commit_pct
-        .map(|p| format!(" · commit {p}% free"))
-        .unwrap_or_else(|| " · commit headroom unavailable".into());
+        .map(|p| crate::i18n::tr_args(" · commit {pct}% free", &[("pct", p.to_string())]))
+        .unwrap_or_else(|| crate::i18n::tr(" · commit headroom unavailable"));
     Some((
         level,
-        format!(
-            "{} of {} physical available ({}%){commit}",
-            memory::gb(available),
-            memory::gb(installed),
-            available_pct
+        crate::i18n::tr_args(
+            "{free} of {total} physical available ({pct}%){commit}",
+            &[
+                ("free", memory::gb(available)),
+                ("total", memory::gb(installed)),
+                ("pct", available_pct.to_string()),
+                ("commit", commit),
+            ],
         ),
     ))
 }
