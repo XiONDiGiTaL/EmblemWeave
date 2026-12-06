@@ -46,7 +46,7 @@ removed, uses `%APPDATA%\EmblemWeave` (Windows) or `$XDG_CONFIG_HOME/EmblemWeave
 When RecompLauncher starts EmblemWeave, `RECOMPLAUNCHER_DATA` names the game's `{data}` folder and takes precedence over
 portable mode: settings, saves, mods and logs go there, **About > Storage** marks it RecompLauncher-managed, and
 `--portable` refuses instead of creating a second storage location. In 0.1.47 the compiled engine build and its caches
-live under `{data}build` and `{data}chesccache`; an independent install keeps the engine checkout.
+live under `{data}\build` and `{data}\cache\sccache`; an independent install keeps the engine checkout.
 
 The zip and what it deliberately leaves out are listed in [PACKAGE.md](PACKAGE.md), and
 `tools/package_release.ps1` builds it reproducibly.
@@ -116,16 +116,18 @@ player to install what the zip can carry:
 | LLVM `clang-cl` + `lld-link` | about 250 MB unpacked | yes, LLVM's own licence allows redistribution | removes the LLVM install |
 | CMake | about 60 MB unpacked | yes, BSD-3-Clause | removes the CMake install |
 | Ninja | under 1 MB | yes, Apache-2.0 | removes the Ninja install |
-| Python + `zbic`, `capstone`, `lz4`, `zstandard` | about 120 MB | yes, PSF licence plus wheel licences | removes the Python install and the pip step |
+| Python + `zbic`, `capstone`, `lz4`, `zstandard` | about 120 MB | yes, PSF licence plus wheel licences | removes the Python install and the pip step; the carried interpreter is a full CPython with `venv` and pip |
 | PowerShell 7, `uv`, Git, .NET SDK | 0 to 300 MB | already optional or replaced by the bundled translator | nothing to remove |
 | Visual Studio C++ tools and the Windows SDK | 2 to 6 GB | the headers and import libraries are Microsoft's, and redistributing them is not ours to do | stays, but the launcher's one-button `winget` install already runs it unattended |
 
 The launcher now does that itself (`apps/emblemweave/src/portable.rs`). `toolchain::tool_path` puts
 `engine/fefw-recomp/tools\bin` first on the PATH every probe and every build step uses, so a piece that lands there is
 found before anything installed on the PC, and the Requirements page reports it as **Carried** rather than installed.
-On first run it fetches **only the pieces the PC does not already have**: LLVM 23, CMake 3.25+, Ninja and Python 3.9+
-are checked first, so a machine that already has them downloads nothing. `EmblemWeave.exe --fetch-tools` forces the
-four pinned pieces into the foreground, which is what a build machine should run. Progress from the automatic fetch goes
+On first run it fetches **only the pieces the PC does not already have**: LLVM 23, CMake 3.25+, Ninja, NASM 2.14+ and a
+Python that can create a virtual environment are checked first, so a machine that already has usable copies downloads
+nothing. A Python is only accepted when it can actually import `venv`, `ensurepip` and `ssl`; a 3.12 whose version looks
+right but cannot build the environment is reported as **Incomplete** instead of **Ready**. `EmblemWeave.exe --fetch-tools`
+forces the pinned pieces into the foreground, which is what a build machine should run. Progress from the automatic fetch goes
 to `tools\fetch.log` and is shown in the setup guide and on Requirements while it runs.
 
 | Piece | Archive | Pinned SHA-256 |
@@ -133,16 +135,23 @@ to `tools\fetch.log` and is shown in the setup guide and on Requirements while i
 | LLVM `clang-cl`, `lld-link`, `llvm-rc` 23.1.5 | `clang+llvm-23.1.5-x86_64-pc-windows-msvc.tar.zst` (264 MB) | `b2be3338…5029d7` |
 | CMake 3.31.6 | `cmake-3.31.6-windows-x86_64.zip` (46 MB) | `d163cd3a…e4f836` |
 | Ninja 1.13.1 | `ninja-win.zip` (0.3 MB) | `26a40fa8…74ae25bf` |
-| Python 3.12.8 (embeddable) | `python-3.12.8-embed-amd64.zip` (11 MB) | `8d3f33be…e3ced2fb` |
+| Python 3.12.8 (full CPython) | `python.3.12.8.nupkg` (14 MB) | `406856be…faec049d` |
+| NASM 3.02 (win64) | `nasm-3.02-win64.zip` (0.6 MB) | `161d0bfa…a19aee7` |
 
-The first run downloads about **320 MB** when it needs all four pieces, instead of the 1 GB the old full LLVM `.tar.xz`
-cost. Each archive is checked against the hash pinned in the table before it is unpacked, so a truncated or substituted
+The first run downloads about **360 MB** when it needs every piece, including the six CMake sources, instead of the
+1 GB the old full LLVM `.tar.xz` cost. Each archive is checked against the hash pinned in the table before it is unpacked, so a truncated or substituted
 download stops with a message instead of filling `tools\bin` with something that half works. Anything that fails the
 check is deleted and fetched again on the next run. The executables are linked into `tools\bin` (a hard link, which is
 instant and costs no extra space) with LLVM's `lib` and CMake's `share` beside it, because both look for their files next
 to their own `bin`. Only the LLVM files the build invokes are unpacked (about 320 MB instead of 3.4 GB), and a successful
 install deletes its archive, so a first run leaves neither a second copy of LLVM nor a full LLVM tool directory behind.
-Older full LLVM installs are trimmed on the next start; CMake, Python and Ninja are left alone.
+Older full LLVM installs are trimmed on the next start; CMake, Python, Ninja and NASM are left alone.
+
+The six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by
+`EmblemWeave.exe --fetch-tools` and also checked by the build before its CMake configure. They live in `tools\cache\deps`,
+which the build passes as `NXRT_DEPS_DIR`, so a configure verifies the pinned hashes and extracts local files instead of
+downloading from GitHub; a machine that ran `--fetch-tools` can build with the network disconnected. The texture build no longer fetches ISPC: the player build uses the translated C++ encoder (`A2B_BC7E=cpp`);
+ISPC (158 MB) is only fetched by `fetch_third_party.ps1 -Ispc` for the developer build.
 
 The `.tar.zst` is decoded by the launcher itself (`zstd` + `tar`), so no 7-Zip, `zstd` or other program is needed. The
 LLVM release uses a 1 GiB zstd window; unpacking it briefly uses about 1 GB of memory, then that memory is released.

@@ -35,9 +35,9 @@ starts, and the Requirements page names each missing one with the command that i
 | .NET 10 SDK | Build the game (only without the bundled translator) | 10 | `winget install --id Microsoft.DotNet.SDK.10 --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | .NET runtime | Shaders (optional) | 10 | Only runs a translator that was built here without being published as one executable. The bundled one carries its own runtime. |
 | Shader translator | Shaders | any | Turns the game's shaders into SPIR-V. The release zip carries it, published with its own .NET runtime. |
-| Python | Decode | 3.9 | `winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| zbic (Python package) | Decode | any | `py -m pip install zbic` |
-| C compiler | Recompilation | any | `py -m pip install ziglang` |
+| Python | Decode, Build the game | 3.9 | `winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| zbic (Python package) | Decode, Build the game | any | `Press Build the game: it installs zbic from recomp\requirements-player.txt into tools\.venv. To repair that environment, run tools\.venv\Scripts\python.exe -m pip install -r recomp\requirements-player.txt.` |
+| C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.` |
 <!-- requirements:end -->
 
 The .NET 10 SDK is **not** needed: the release zip carries the shader translator published with its own runtime, so the

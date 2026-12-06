@@ -1,0 +1,10 @@
+# The Python packages the player build needs in tools\.venv: the lifter's instruction decode (capstone), NSO
+# decompression (lz4, zbic) and the .zst romfs archives (zstandard). unicorn and pyelftools are test/research
+# dependencies and live in requirements.txt, which includes this file.
+#
+# The build installs this list with the venv's own pip (or uv when it is installed):
+#   tools\.venv\Scripts\python.exe -m pip install -r recomp\requirements-player.txt
+capstone==5.0.9     # instruction decode for the tier-2 lifter and for corpus shape names
+lz4                 # NSO segment decompression (nxrecomp/nso.py)
+zbic                # ZBIC-compressed NSOs (tools/nso: the console's main of some Switch 2 games); https://github.com/kinnay/zbic, GPLv2
+zstandard           # *.zst archives in the romfs (tools/shaders/ampere/extract_corpus.py)

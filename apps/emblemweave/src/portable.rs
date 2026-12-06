@@ -74,16 +74,27 @@ const CMAKE_KEEP: &[&str] = &[
     "share/cmake-3.31/Modules/Platform/Windows-Clang.cmake",
 ];
 
-/// The embeddable Python cannot start its stdlib or load an extension without these: the interpreter DLL, the
-/// stable-ABI DLL extensions link against, and the standard-library zip.
+/// The Python piece is a full, relocatable CPython 3.12.8 (the `python` NuGet package): unlike the embeddable
+/// distribution it ships `Lib`, `DLLs`, `venv`, `ensurepip` and pip, so it can make the build's virtual environment
+/// without a system Python. These are the files that prove the unpack is complete and that the venv path exists;
+/// the archive is extracted whole, so the rest of the stdlib travels with them.
 const PYTHON_KEEP: &[&str] = &[
     "bin/python312.dll",
     "bin/python3.dll",
-    "bin/python312.zip",
+    "bin/vcruntime140.dll",
+    "bin/vcruntime140_1.dll",
+    "bin/Lib/os.py",
+    "bin/Lib/venv/__init__.py",
+    "bin/Lib/ensurepip/__init__.py",
+    "bin/Lib/ensurepip/_bundled/pip-24.3.1-py3-none-any.whl",
+    "bin/Lib/site-packages/pip/__init__.py",
+    "bin/DLLs/_ssl.pyd",
+    "bin/DLLs/_socket.pyd",
 ];
 
-/// The four pieces, at the versions the engine builds against. LLVM 23 is the release `MIN_CLANG_MAJOR` asks for;
-/// CMake 3.31 is past the 3.25 the projects require; the 3.12 embeddable Python is the interpreter the translator runs.
+/// The carried pieces, at the versions the engine builds against. LLVM 23 is the release `MIN_CLANG_MAJOR` asks for;
+/// CMake 3.31 is past the 3.25 the projects require; Python 3.12.8 is a full portable interpreter (not the embeddable
+/// one, which cannot create a virtual environment); NASM 3.02 assembles dav1d's AV1 decoder.
 pub const PIECES: &[Piece] = &[
     Piece {
         key: "clang",
@@ -119,15 +130,97 @@ pub const PIECES: &[Piece] = &[
         keep: &[],
     },
     Piece {
+        key: "nasm",
+        name: "NASM",
+        file: "nasm-3.02-win64.zip",
+        url: "https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-win64.zip",
+        sha256: "161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7",
+        bytes: 641314,
+        exe: "nasm.exe",
+        version: "3.02",
+        keep: &[],
+    },
+    Piece {
         key: "python",
         name: "Python",
-        file: "python-3.12.8-embed-amd64.zip",
-        url: "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip",
-        sha256: "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb",
-        bytes: 11094114,
+        // The NuGet package is a full install layout (python.exe, Lib, DLLs, venv, ensurepip, pip) under `tools/`.
+        // The embeddable zip has no venv and no ensurepip, which made every build stop at `No module named venv`.
+        file: "python.3.12.8.nupkg",
+        url: "https://globalcdn.nuget.org/packages/python.3.12.8.nupkg",
+        sha256: "406856be971d957e0bee7a5cefe20a5ec78d70a495e9e33cd0e53d31faec049d",
+        bytes: 14465481,
         exe: "python.exe",
         version: "3.12.8",
         keep: PYTHON_KEEP,
+    },
+];
+
+/// One pinned source archive CMake's `FetchContent` needs. Unlike a [`Piece`] these are not executables and have no
+/// manifest: CMake verifies each archive against the same SHA-256 from its own `URL_HASH`, and the launcher leaves a
+/// valid archive in place so a later configure (including an offline one) does not download it again.
+#[derive(Debug, Clone, Copy)]
+pub struct FetchArchive {
+    /// Stable identifier for progress and tests.
+    pub key: &'static str,
+    pub name: &'static str,
+    /// The name CMake's `FetchContent` gives the file in `NXRT_DEPS_DIR` (`DOWNLOAD_NAME`, or the URL's last part).
+    pub file: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+/// The six archives the runtime's CMake configure fetches (runtime/cmake/{sdl,zstd,gfx}_deps.cmake). The URLs, names
+/// and hashes are kept in step with those files by a unit test; a launcher that carried a different archive would let
+/// CMake download the real one and could fail offline.
+pub const FETCH_ARCHIVES: &[FetchArchive] = &[
+    FetchArchive {
+        key: "sdl3",
+        name: "SDL 3.4.20",
+        file: "SDL3-3.4.20.tar.gz",
+        url: "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz",
+        sha256: "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f",
+        bytes: 15656494,
+    },
+    FetchArchive {
+        key: "zstd",
+        name: "zstd 1.5.7",
+        file: "zstd-1.5.7.tar.gz",
+        url: "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
+        sha256: "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
+        bytes: 2434947,
+    },
+    FetchArchive {
+        key: "imgui",
+        name: "Dear ImGui 1.92.9b",
+        file: "v1.92.9b.zip",
+        url: "https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9b.zip",
+        sha256: "e1c46d676c2bcb7ced847ba27f50553e33a19db97b3cadaec7f8be64449139f8",
+        bytes: 2318242,
+    },
+    FetchArchive {
+        key: "vulkan_headers",
+        name: "Vulkan-Headers 1.4.363.0",
+        file: "vulkan-headers-vulkan-sdk-1.4.363.0.zip",
+        url: "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.zip",
+        sha256: "f4be95220ff0ee0b1c620301ff4fe9ae48592d71f4c30f2d5c571351a153ae81",
+        bytes: 3453844,
+    },
+    FetchArchive {
+        key: "volk",
+        name: "volk 1.4.363.0",
+        file: "volk-vulkan-sdk-1.4.363.0.zip",
+        url: "https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.4.363.0.zip",
+        sha256: "889b90fdcbe9cee7b118339d640c6895b7be5c920d309c44b744692063275b3d",
+        bytes: 95980,
+    },
+    FetchArchive {
+        key: "vma",
+        name: "VulkanMemoryAllocator 3.4.0",
+        file: "v3.4.0.zip",
+        url: "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.4.0.zip",
+        sha256: "ce9a61ea5e72284ac9ccc152c214eef381ab57bfd7383f20232e5a652e3afda6",
+        bytes: 1232483,
     },
 ];
 
@@ -141,6 +234,13 @@ pub fn dir() -> Option<PathBuf> {
 /// `engine/fefw-recomp/tools/bin`: the one folder `toolchain::tool_path` puts first.
 pub fn bin_dir() -> Option<PathBuf> {
     dir().map(|d| d.join("bin"))
+}
+
+/// `engine/fefw-recomp/tools/cache/deps`: the archives the runtime's CMake `FetchContent` reads. Build scripts pass
+/// this as `NXRT_DEPS_DIR` when it exists, so the sources travel with the install instead of coming from the user's
+/// `%LOCALAPPDATA%` cache or the network.
+pub fn fetchcontent_dir() -> Option<PathBuf> {
+    dir().map(|d| d.join("cache").join("deps"))
 }
 
 const MANIFEST_SUFFIX: &str = ".manifest";
@@ -439,8 +539,8 @@ impl Damage {
             // `find_clang` skips an incomplete carried folder, so a complete installed LLVM takes over even while the
             // damaged `clang-cl.exe` is still present.
             "clang" => !system_ready,
-            // CMake, Ninja and Python are single executables: a present carried copy is found first and cannot yield to
-            // an installed one, so only a missing executable makes the fall-through safe.
+            // CMake, Ninja, NASM and Python are single executables: a present carried copy is found first and cannot
+            // yield to an installed one, so only a missing executable makes the fall-through safe.
             _ => !self.executable_missing() || !system_ready,
         }
     }
@@ -553,9 +653,11 @@ fn system_ready(piece: &Piece) -> bool {
         "cmake" => crate::toolchain::cmake_version()
             .is_some_and(|version| crate::deps::compare(&version, &[3, 25])),
         "ninja" => crate::toolchain::ninja_version().is_some(),
-        "python" => crate::deps::pythons()
-            .iter()
-            .any(|python| crate::deps::compare(&python.version, &[3, 9])),
+        // Only a copy the PC owns counts here: the carried interpreter is installed by this module, and a stale or
+        // incomplete carried copy must be replaced rather than excusing its own download (the old version check did
+        // exactly that, leaving the embeddable Python without `venv` in place).
+        "python" => crate::deps::system_python_ready(),
+        "nasm" => crate::deps::system_nasm_ready(),
         _ => false,
     }
 }
@@ -614,7 +716,18 @@ fn install_inner(piece: &'static Piece, progress: &dyn Fn(f32, String), force: b
         }
     }
 
-    let exe = find_file(&unpack, piece.exe, 5).ok_or_else(|| format!("{} holds no {}", piece.file, piece.exe))?;
+    // The NuGet Python layout is `tools/python.exe`, with a second `python.exe` under
+    // `tools/Lib/venv/scripts/nt` that `find_file` may reach first. That launcher would be merged into tools\bin and
+    // every standard-library file would be left behind, so name the top-level executable exactly.
+    let exe = if piece.key == "python" {
+        let expected = unpack.join("tools").join("python.exe");
+        if !expected.is_file() {
+            return Err(format!("{} does not contain tools/python.exe; the NuGet layout changed", piece.file));
+        }
+        expected
+    } else {
+        find_file(&unpack, piece.exe, 5).ok_or_else(|| format!("{} holds no {}", piece.file, piece.exe))?
+    };
     let source = exe.parent().ok_or("the archive's executable has no folder")?;
     merge_into(source, &bin)?;
     // A toolchain's `bin` sits beside the folders it needs at run time: LLVM's `lib/clang/<version>` headers and CMake's
@@ -630,6 +743,22 @@ fn install_inner(piece: &'static Piece, progress: &dyn Fn(f32, String), force: b
         }
     }
     let _ = fs::remove_dir_all(&unpack);
+
+    // An older release carried the embeddable Python, whose `._pth` sits beside python.exe and switches Python to
+    // isolated mode: after the full distribution is merged in, that file would hide its `Lib` and `venv` would still
+    // fail. Remove the old layout's markers as part of the upgrade; the executable and DLLs are overwritten above.
+    if piece.key == "python" {
+        for legacy in [
+            "python312._pth",
+            "python311._pth",
+            "python310._pth",
+            "python312.zip",
+            "python311.zip",
+            "python310.zip",
+        ] {
+            let _ = fs::remove_file(bin.join(legacy));
+        }
+    }
 
     // Record the installed files before stamping the piece: the stamp says the archive was unpacked, the manifest says
     // what it produced. A required file the archive did not hold fails here instead of being stamped as carried.
@@ -665,7 +794,12 @@ pub fn install_all(progress: &dyn Fn(f32, String)) -> Result<(), String> {
         );
     }
     let pieces: Vec<&'static Piece> = PIECES.iter().collect();
-    trim_after_fetch(install_selected(&pieces, progress, true))
+    trim_after_fetch(install_selected(&pieces, progress, true))?;
+    // `--fetch-tools` is the build machine's one preparation command. The six CMake sources are part of that
+    // preparation: without them a machine that goes offline after this command still has its first configure try to
+    // reach GitHub. The build also checks them, so an install that never ran this command fetches them there.
+    ensure_fetchcontent_archives(progress)?;
+    Ok(())
 }
 
 /// Trim whatever an older full LLVM install left behind, then clear the download cache only when every piece is in
@@ -692,6 +826,53 @@ pub fn repair_damaged(progress: &dyn Fn(f32, String)) -> Result<(), String> {
         return Ok(());
     }
     trim_after_fetch(install_selected(&damaged, progress, false))
+}
+
+/// Downloads the six pinned CMake source archives into [`fetchcontent_dir`] and verifies each against its SHA-256.
+/// A valid archive is never downloaded again, so a configure after the first one is offline. The caller runs this
+/// before the runtime build; `build_fefw.ps1` passes the folder as `NXRT_DEPS_DIR` when it exists.
+pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<PathBuf, String> {
+    let deps = fetchcontent_dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    fs::create_dir_all(&deps).map_err(|e| format!("creating {}: {e}", deps.display()))?;
+    let mut missing: Vec<&FetchArchive> = Vec::new();
+    for archive in FETCH_ARCHIVES {
+        let dest = deps.join(archive.file);
+        let intact = dest.is_file() && sha256_file(&dest).is_ok_and(|got| got == archive.sha256);
+        if intact {
+            continue;
+        }
+        let _ = fs::remove_file(&dest);
+        missing.push(archive);
+    }
+    if missing.is_empty() {
+        progress(1.0, format!("the {} pinned CMake sources are already carried", FETCH_ARCHIVES.len()));
+        return Ok(deps);
+    }
+    let total: u64 = missing.iter().map(|a| a.bytes).sum::<u64>().max(1);
+    let mut done = 0u64;
+    for archive in &missing {
+        let dest = deps.join(archive.file);
+        // Download beside the final name: a dropped connection leaves a `.part`, never a truncated archive that a
+        // later check could mistake for a cache hit.
+        let part = deps.join(format!("{}.part", archive.file));
+        let _ = fs::remove_file(&part);
+        let base = done as f32 / total as f32;
+        download_url(archive.url, archive.file, archive.bytes, &part, &|f, line| {
+            progress(base + f * (archive.bytes as f32 / total as f32), line)
+        })?;
+        let got = sha256_file(&part)?;
+        if got != archive.sha256 {
+            let _ = fs::remove_file(&part);
+            return Err(format!(
+                "{} did not match its hash: expected {}, got {got}. The download was damaged or replaced; press Build the game again.",
+                archive.file, archive.sha256
+            ));
+        }
+        fs::rename(&part, &dest).map_err(|e| format!("keeping {}: {e}", dest.display()))?;
+        done += archive.bytes;
+    }
+    progress(1.0, format!("the {} pinned CMake sources are carried", FETCH_ARCHIVES.len()));
+    Ok(deps)
 }
 
 /// The state the first-run fetch reports to the setup guide and the Requirements page. Before this, progress
@@ -997,7 +1178,7 @@ fn clean_downloads() {
             continue;
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-        if [".zip", ".xz", ".zst"].iter().any(|ext| name.ends_with(ext)) {
+        if [".zip", ".xz", ".zst", ".nupkg"].iter().any(|ext| name.ends_with(ext)) {
             let _ = fs::remove_file(path);
         }
     }
@@ -1005,13 +1186,17 @@ fn clean_downloads() {
 }
 
 fn download(piece: &Piece, to: &Path, progress: &dyn Fn(f32, String)) -> Result<(), String> {
-    if !piece.url.starts_with("https://") {
+    download_url(piece.url, piece.file, piece.bytes, to, progress)
+}
+
+fn download_url(url: &str, file: &str, bytes: u64, to: &Path, progress: &dyn Fn(f32, String)) -> Result<(), String> {
+    if !url.starts_with("https://") {
         return Err("the download address is not https".into());
     }
     let mut child = hidden(&mut Command::new(system_tool("curl.exe")))
         .args(["-sSfL", "--retry", "2", "--max-time", "1800", "-A", concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")), "-o"])
         .arg(to)
-        .arg(piece.url)
+        .arg(url)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -1023,8 +1208,8 @@ fn download(piece: &Piece, to: &Path, progress: &dyn Fn(f32, String)) -> Result<
         let done = fs::metadata(to).map(|m| m.len()).unwrap_or(0);
         if done != last {
             last = done;
-            let frac = if piece.bytes > 0 { (done as f32 / piece.bytes as f32).min(0.99) } else { 0.0 };
-            progress(frac, format!("downloading {} — {:.0} of {:.0} MB", piece.file, done as f64 / 1e6, piece.bytes as f64 / 1e6));
+            let frac = if bytes > 0 { (done as f32 / bytes as f32).min(0.99) } else { 0.0 };
+            progress(frac, format!("downloading {file} — {:.0} of {:.0} MB", done as f64 / 1e6, bytes as f64 / 1e6));
         }
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -1035,7 +1220,7 @@ fn download(piece: &Piece, to: &Path, progress: &dyn Fn(f32, String)) -> Result<
                 if let Some(mut e) = child.stderr.take() {
                     let _ = e.read_to_string(&mut err);
                 }
-                return Err(format!("downloading {} failed: {}", piece.file, err.trim()));
+                return Err(format!("downloading {file} failed: {}", err.trim()));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
             Err(e) => return Err(format!("waiting for curl: {e}")),
@@ -1208,6 +1393,16 @@ mod tests {
         assert!(archive_relative(Path::new("top/../evil")).is_none());
         assert!(archive_relative(Path::new("../evil")).is_none());
         assert_eq!(archive_relative(Path::new("top/bin/clang-cl.exe")), Some(PathBuf::from("bin/clang-cl.exe")));
+    }
+
+    #[test]
+    fn every_fetch_archive_pins_a_full_hash_and_an_https_address() {
+        for archive in FETCH_ARCHIVES {
+            assert_eq!(archive.sha256.len(), 64, "{}", archive.key);
+            assert!(archive.sha256.chars().all(|c| c.is_ascii_hexdigit()), "{}", archive.key);
+            assert!(archive.url.starts_with("https://"), "{}", archive.key);
+            assert!(archive.bytes > 0, "{}", archive.key);
+        }
     }
 
     #[test]
@@ -1403,21 +1598,75 @@ mod tests {
     }
 
     #[test]
-    fn a_quarantined_python_dll_or_zip_is_damage() {
+    fn a_quarantined_python_stdlib_or_dll_is_damage() {
         let temp = tempfile::tempdir().unwrap();
         let tools = temp.path();
         plant_carried_toolchain(tools);
         assert!(damage_in(tools, false).is_empty());
 
         fs::remove_file(tools.join("bin/python312.dll")).unwrap();
-        fs::remove_file(tools.join("bin/python312.zip")).unwrap();
+        fs::remove_file(tools.join("bin/Lib/venv/__init__.py")).unwrap();
         let damage = damage_in(tools, false);
         assert_eq!(damage.len(), 1, "only Python is damaged");
         let summary = damage[0].summary();
         assert!(summary.contains("python312.dll"), "{summary}");
-        assert!(summary.contains("python312.zip"), "{summary}");
+        assert!(
+            damage[0]
+                .missing
+                .iter()
+                .any(|p| p.to_string_lossy().contains("venv")),
+            "the missing venv module is named: {summary}"
+        );
         let keys = damaged_in(tools).iter().map(|p| p.key).collect::<Vec<_>>();
         assert_eq!(keys, vec!["python"]);
+    }
+
+    /// The embeddable Python had no `venv` at all, and the build stopped at the first venv command. The carried piece
+    /// must be the full distribution, and its completeness list must include the modules and pip that prove it.
+    #[test]
+    fn the_python_piece_ships_a_virtual_environment_and_pip() {
+        let python = PIECES.iter().find(|p| p.key == "python").expect("the Python piece");
+        assert!(python.file.ends_with(".nupkg"), "the full NuGet layout, not the embeddable zip");
+        for needed in [
+            "bin/Lib/venv/__init__.py",
+            "bin/Lib/ensurepip/__init__.py",
+            "bin/Lib/site-packages/pip/__init__.py",
+            "bin/DLLs/_ssl.pyd",
+        ] {
+            assert!(python.keep.contains(&needed), "the Python piece must require {needed}");
+        }
+        assert!(!python.keep.iter().any(|p| p.ends_with("python312.zip")), "the embeddable stdlib zip is gone");
+    }
+
+    #[test]
+    fn the_nasm_piece_is_the_windows_64_bit_build() {
+        let nasm = PIECES.iter().find(|p| p.key == "nasm").expect("the NASM piece");
+        assert_eq!(nasm.exe, "nasm.exe");
+        assert!(nasm.file.contains("win64"));
+        assert_eq!(nasm.version, "3.02");
+        assert!(nasm.bytes < 2_000_000, "the assembler is about 1.5 MB unpacked");
+    }
+
+    /// The launcher and CMake must agree on every archive: URL, name and hash. A drift here means the launcher carries
+    /// a file CMake never looks for (or, worse, a different version), and the offline build then downloads the real one.
+    #[test]
+    fn fetch_archive_pins_match_the_cmake_declarations() {
+        let cmake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/fefw-recomp/runtime/cmake");
+        let text = ["sdl_deps.cmake", "zstd_deps.cmake", "gfx_deps.cmake"]
+            .iter()
+            .map(|name| {
+                std::fs::read_to_string(cmake.join(name))
+                    .unwrap_or_else(|e| panic!("{}: {e}", cmake.join(name).display()))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for archive in FETCH_ARCHIVES {
+            assert!(text.contains(archive.url), "{} is not declared in CMake", archive.url);
+            assert!(text.contains(archive.sha256), "{} has a different hash in CMake", archive.file);
+            let named = text.contains(&format!("DOWNLOAD_NAME {}", archive.file))
+                || archive.url.ends_with(&format!("/{}", archive.file));
+            assert!(named, "CMake would cache {} under another name", archive.file);
+        }
     }
 
     /// A quarantine can leave a file that still exists but is truncated. Presence alone (and the stamp) called that
