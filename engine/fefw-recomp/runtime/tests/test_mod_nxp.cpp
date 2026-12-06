@@ -16,6 +16,7 @@
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_nxp.h"
+#include "nxrt/services.h"
 #include "test_framework.h"
 
 NXTEST_GROUP(nxmod_nxp)
@@ -322,10 +323,14 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
     const void* raw = get_interface(nullptr, nxp::kHostName, 1);
     REQUIRE(raw != nullptr);
     const nxp::HostInfo* h = static_cast<const nxp::HostInfo*>(raw);
-    // The table is published at the short size: this runtime does not know the game's language as an NXP tag yet, so a
-    // plugin must not read game_language (Trinity's rule is to publish the shorter size, or NULL, in that case).
-    CHECK_EQ(h->size, nxp::kHostInfoShortSize);
-    CHECK(h->size < sizeof(nxp::HostInfo));
+    // The profile names a language, so the long table is published with Trinity's canonical tag and its capability bit:
+    // the runtime's own codes ("en-US", "ja") are the settings services' 8-byte strings, not BCP-47, which is why the tag
+    // comes from a mapping and not from those codes.
+    const char* want = nxp::language_tag(static_cast<uint32_t>(nxrt::services::profile().language));
+    REQUIRE(want != nullptr);
+    CHECK_EQ(h->size, nxp::kHostInfoSize);
+    CHECK_EQ(std::string(h->game_language ? h->game_language : ""), std::string(want));
+    CHECK(h->game_language != nullptr && h->game_language[0] != '\0');
     CHECK_EQ(h->version, 1u);
     CHECK_EQ(h->api_version, NXMOD_API_VERSION);
     CHECK_EQ(h->abi_version, 1u);
@@ -355,10 +360,32 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
     CHECK((h->capabilities & nxp::kCapUiWidgets) == 0);
     CHECK((h->capabilities & nxp::kCapSettings) == 0);
     CHECK((h->capabilities & nxp::kCapFiles) == 0);
-    CHECK((h->capabilities & nxp::kCapGameLanguage) == 0);
+    CHECK((h->capabilities & nxp::kCapGameLanguage) != 0);
 
     // A version the runtime does not have is NULL, version 0 asks for any, and the answer is the same table every time.
     CHECK(get_interface(nullptr, nxp::kHostName, 2) == nullptr);
     CHECK(get_interface(nullptr, nxp::kHostName, 0) == raw);
     CHECK(get_interface(nullptr, nxp::kHostName, 1) == raw);
+}
+
+// Every nn::settings Language value maps to Trinity's canonical BCP-47 tag (NXP_LANGUAGE_*), and nothing outside the enum
+// gets a made-up one. The mapping is what nxp.host publishes, so a plugin comparing tags case-insensitively sees the
+// spelling the contract lists, not the runtime's own settings codes.
+NXTEST(host_language_tags_are_trinitys_canonical_tags) {
+    struct Row {
+        uint32_t language;
+        const char* tag;
+    };
+    const Row rows[] = {
+        {0, "ja-JP"},    {1, "en-US"},  {2, "fr-FR"},   {3, "de-DE"},    {4, "it-IT"},     {5, "es-ES"},
+        {6, "zh-CN"},    {7, "ko-KR"},  {8, "nl-NL"},   {9, "pt-PT"},    {10, "ru-RU"},    {11, "zh-TW"},
+        {12, "en-GB"},   {13, "fr-CA"}, {14, "es-419"}, {15, "zh-Hans"}, {16, "zh-Hant"},  {17, "pt-BR"},
+    };
+    for (const Row& r : rows) {
+        const char* got = nxp::language_tag(r.language);
+        REQUIRE(got != nullptr);
+        CHECK_EQ(std::string(got), std::string(r.tag));
+    }
+    CHECK_EQ(nxp::language_tag(18), nullptr);   // Language::Count
+    CHECK_EQ(nxp::language_tag(99), nullptr);
 }

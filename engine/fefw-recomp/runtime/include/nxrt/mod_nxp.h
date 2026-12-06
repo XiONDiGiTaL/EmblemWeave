@@ -149,9 +149,10 @@ const InputTable* input_table();
 // optional feature instead of inferring it from the API version. api_version is the NxModApi version this runtime serves;
 // abi_version is the NXP ABI (1).
 //
-// game_language is Trinity's appended member, a BCP-47 tag ("en-US", "ja-JP", ...). This runtime does not yet publish one:
-// it publishes the shorter table (through `capabilities`) and leaves NXP_CAP_GAME_LANGUAGE clear, which the contract allows;
-// a plugin must then use its own default rather than read the member.
+// game_language is Trinity's appended member, a BCP-47 tag ("en-US", "ja-JP", ...) naming the language the game is
+// configured to use, not the operating system locale. The runtime publishes the long table (kHostInfoSize) with the tag and
+// NXP_CAP_GAME_LANGUAGE set whenever the profile names a language; a host that cannot tell publishes the short table and
+// leaves the bit clear, and the plugin then uses its own default. The string is host-owned and valid for the run.
 struct HostInfo {
     uint32_t size;
     uint32_t version;
@@ -183,6 +184,31 @@ constexpr uint32_t kCapNxmod = 1u << 8;
 constexpr uint32_t kCapInput = 1u << 9;
 constexpr uint32_t kCapCapture = 1u << 10;
 constexpr uint32_t kCapGameLanguage = 1u << 11;
+
+// Trinity's canonical tags (NXP_LANGUAGE_*, include/nxp/nxp.h), in nn::settings Language order (include/nxrt/services.h).
+// A host maps its own language setting to one of these instead of inventing a spelling; they compare case-insensitively.
+inline constexpr const char* kLanguageJaJp = "ja-JP";
+inline constexpr const char* kLanguageEnUs = "en-US";
+inline constexpr const char* kLanguageFrFr = "fr-FR";
+inline constexpr const char* kLanguageDeDe = "de-DE";
+inline constexpr const char* kLanguageItIt = "it-IT";
+inline constexpr const char* kLanguageEsEs = "es-ES";
+inline constexpr const char* kLanguageZhCn = "zh-CN";
+inline constexpr const char* kLanguageKoKr = "ko-KR";
+inline constexpr const char* kLanguageNlNl = "nl-NL";
+inline constexpr const char* kLanguagePtPt = "pt-PT";
+inline constexpr const char* kLanguageRuRu = "ru-RU";
+inline constexpr const char* kLanguageZhTw = "zh-TW";
+inline constexpr const char* kLanguageEnGb = "en-GB";
+inline constexpr const char* kLanguageFrCa = "fr-CA";
+inline constexpr const char* kLanguageEs419 = "es-419";
+inline constexpr const char* kLanguageZhHans = "zh-Hans";
+inline constexpr const char* kLanguageZhHant = "zh-Hant";
+inline constexpr const char* kLanguagePtBr = "pt-BR";
+
+// The NXP tag for an nn::settings Language value (0 = Japanese ... 17 = BrazilianPortuguese), or nullptr for a value NXP has
+// no tag for. Declared so a test can check every value, not only the configured one.
+const char* language_tag(uint32_t language);
 
 // The host description table, filled on first use (src/services/mod_nxp_host.cpp).
 const HostInfo* host_table();

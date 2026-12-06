@@ -81,9 +81,10 @@ Trinity 0.3.0 serves `trinity.registry` v1 and the NXP host table, but **no mod 
 time**. Since 2026-12-06 the game runtime also answers `nxp.host` v1 through `get_interface` (it was documented as
 available but registered by nothing, so it returned NULL): a code mod can now name the host it runs in (a game build reports the launcher's product, `emblemweave`; the id is a build
 input, so the same runtime built for another host names that host),
-read the `NxModApi` and NXP ABI versions and see which capabilities are advertised. The table is published without the
-appended `game_language` member (short size, `NXP_CAP_GAME_LANGUAGE` clear), so a mod must use its own default for
-language. Eleven are NxModApi DLLs or `.sites` hooks, one is asset-only, two target other launchers.
+read the `NxModApi` and NXP ABI versions and see which capabilities are advertised. The table carries the
+appended `game_language` member, Trinity's canonical BCP-47 tag for the game's configured language (`en-US`, `ja-JP`,
+`zh-Hant`, …), with `NXP_CAP_GAME_LANGUAGE` set; a build whose profile names no language publishes the short table
+instead, and a mod then uses its own default. Eleven are NxModApi DLLs or `.sites` hooks, one is asset-only, two target other launchers.
 
 The one exception is worth stating precisely: the **Character Loader 1.2.0** package ships `source/trinity/registry.h`
 and `source/trinity/registry_client.h`, but **no source file in the package includes them** — its `char_loader.cpp`
