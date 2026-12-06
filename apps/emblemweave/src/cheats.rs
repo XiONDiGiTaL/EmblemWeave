@@ -478,19 +478,77 @@ pub mod unit {
     pub const MAX_STAT: u8 = 99;
 }
 
+/// The check that rejected a candidate byte run, in the order `unit_reject_reason` applies them. A scan that finds
+/// nothing reports how many candidates each check rejected, so the next attempt can name the field that does not match
+/// instead of only saying "0 units".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnitReject {
+    /// Shorter than a record.
+    Short,
+    /// The three bytes after the growth rates are not zero.
+    Gap,
+    /// A growth rate is zero, above 100, or not a multiple of five.
+    Growth,
+    /// Max HP is zero.
+    MaxHp,
+    /// Current HP is above max HP.
+    HpAboveMax,
+    /// Level outside 1..=40.
+    Level,
+    /// Experience is not a running total this level can hold.
+    Exp,
+}
+
+impl UnitReject {
+    pub const COUNT: usize = 7;
+
+    pub fn index(self) -> usize {
+        match self {
+            UnitReject::Short => 0,
+            UnitReject::Gap => 1,
+            UnitReject::Growth => 2,
+            UnitReject::MaxHp => 3,
+            UnitReject::HpAboveMax => 4,
+            UnitReject::Level => 5,
+            UnitReject::Exp => 6,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UnitReject::Short => "short",
+            UnitReject::Gap => "gap",
+            UnitReject::Growth => "growth",
+            UnitReject::MaxHp => "max HP",
+            UnitReject::HpAboveMax => "HP above max",
+            UnitReject::Level => "level",
+            UnitReject::Exp => "EXP",
+        }
+    }
+}
+
 /// Whether `b` (at least `unit::LEN` bytes) looks like a unit record.
 ///
 /// The layout is the one the community Cheat Engine tables for this game use:
 /// five growth bytes, three zeros, then max HP and eight stats as single
 /// bytes, current HP as a u16, the level, and experience as a u32.
 pub fn looks_like_unit(b: &[u8]) -> bool {
-    if b.len() < unit::LEN || b[5..8] != [0, 0, 0] {
-        return false;
+    unit_reject_reason(b).is_none()
+}
+
+/// The first record check `b` fails, or `None` when it looks like a unit record. `looks_like_unit` is exactly
+/// `unit_reject_reason(b).is_none()`; this form exists so a scan can tally which check rejects its candidates.
+pub fn unit_reject_reason(b: &[u8]) -> Option<UnitReject> {
+    if b.len() < unit::LEN {
+        return Some(UnitReject::Short);
+    }
+    if b[5..8] != [0, 0, 0] {
+        return Some(UnitReject::Gap);
     }
     // The five signature bytes are non-zero multiples of 5 in every record
     // the community tables name (50 50 20 90 80, 5 5 90 35 90, ...).
     if b[0..5].iter().any(|&g| g == 0 || g > 100 || g % 5 != 0) {
-        return false;
+        return Some(UnitReject::Growth);
     }
     // Max HP and the stats are single bytes, so 200 is an ordinary value, not
     // an outlier; a unit at 0 HP is still a unit, and the one that most needs
@@ -504,10 +562,19 @@ pub fn looks_like_unit(b: &[u8]) -> bool {
     // upper bound rejects the many random byte runs that satisfy the looser
     // growth/HP shape.
     let max_exp = u32::from(level.max(1)) * 100 + 99;
-    max_hp > 0
-        && hp <= u16::from(max_hp)
-        && (1..=unit::MAX_LEVEL).contains(&level)
-        && (exp == 0 || exp <= max_exp)
+    if max_hp == 0 {
+        return Some(UnitReject::MaxHp);
+    }
+    if hp > u16::from(max_hp) {
+        return Some(UnitReject::HpAboveMax);
+    }
+    if !(1..=unit::MAX_LEVEL).contains(&level) {
+        return Some(UnitReject::Level);
+    }
+    if !(exp == 0 || exp <= max_exp) {
+        return Some(UnitReject::Exp);
+    }
+    None
 }
 
 /// Every unit record in the game's memory, lowest address first.
@@ -583,6 +650,50 @@ pub struct ScanProgress {
     /// checks, and the number of worker threads actually used.
     pub candidates_rejected: usize,
     pub workers: usize,
+    /// Which pass these numbers come from: 1 the heap, 2 the rest of the guest range, 3 the process-wide fallback.
+    /// 0 before the first pass has started.
+    pub pass: u8,
+    /// Growth-shaped candidates by the check that rejected them (`UnitReject::index`), so a scan that finds nothing says
+    /// which field of the layout the game's memory does not match.
+    pub rejects: [u32; UnitReject::COUNT],
+}
+
+impl ScanProgress {
+    /// "heap", "guest range", "fallback" or "not started", for the status line.
+    pub fn pass_name(&self) -> &'static str {
+        match self.pass {
+            1 => "heap",
+            2 => "guest range",
+            3 => "fallback",
+            _ => "not started",
+        }
+    }
+
+    /// "growth 12, level 420, EXP 3": the reject checks that fired, largest first. Empty when none did.
+    pub fn reject_summary(&self) -> String {
+        let mut parts: Vec<(usize, u32)> = self
+            .rejects
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(i, n)| (i, *n))
+            .collect();
+        parts.sort_by(|a, b| b.1.cmp(&a.1));
+        let names = [
+            UnitReject::Short,
+            UnitReject::Gap,
+            UnitReject::Growth,
+            UnitReject::MaxHp,
+            UnitReject::HpAboveMax,
+            UnitReject::Level,
+            UnitReject::Exp,
+        ];
+        parts
+            .iter()
+            .map(|(i, n)| format!("{} {}", names[*i].name(), n))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// Scan for unit records in the game's memory.
@@ -603,12 +714,14 @@ pub fn scan_units(
 
     // First pass: the heap, where live unit records are allocated. Most scans
     // finish here without reading the alias views or main module at all.
-    let (mut units, mut prog) = scan_units_in(mem, HEAP_RANGE, &config, cancel, &deadline, &start, progress);
+    let (mut units, mut prog) = scan_units_in(mem, HEAP_RANGE, 1, HEAP_RANGE.0, &config, cancel, &deadline, &start, progress);
     // Second pass: the rest of the guest range, but never the heap twice.
     if units.is_empty() && !prog.cancelled && !prog.timed_out && !prog.device_lost {
         let (more, next) = scan_units_in(
             mem,
             (GUEST_RANGE.0, HEAP_BASE),
+            2,
+            GUEST_RANGE.0,
             &config,
             cancel,
             &deadline,
@@ -625,6 +738,8 @@ pub fn scan_units(
         let (more, prog2) = scan_units_in(
             mem,
             fallback_range,
+            3,
+            HEAP_BASE,
             &config,
             cancel,
             &deadline,
@@ -693,6 +808,8 @@ fn publish_progress(
 fn scan_units_in(
     mem: &(dyn Memory + Sync),
     range: (u64, u64),
+    pass: u8,
+    prefer_near: u64,
     config: &ScanUnitsConfig,
     cancel: Option<&ScanCancelToken>,
     deadline: &std::time::Instant,
@@ -707,7 +824,13 @@ fn scan_units_in(
     // Collect all pieces from committed RW regions.
     let mut pieces = Vec::new();
     let mut total_bytes = 0u64;
-    let regions = mem.regions(range.0, range.1);
+    let mut regions = mem.regions(range.0, range.1);
+    // The byte budget below is spent in this order. The fallback covers the whole address space, where the lowest
+    // regions are executables' and libraries' data: read in address order it used the whole cap before reaching any of
+    // the game's own allocations, which look like nothing at all. Nearest the guest heap first is where records are.
+    if prefer_near != range.0 {
+        regions.sort_by_key(|&(s, _)| s.abs_diff(prefer_near));
+    }
     let regions_examined = regions.len();
     for (s, e) in regions {
         if total_bytes >= config.max_fallback_bytes {
@@ -735,6 +858,7 @@ fn scan_units_in(
     let completed = std::sync::atomic::AtomicUsize::new(0);
     let lost = std::sync::atomic::AtomicBool::new(false);
     let candidates_rejected = std::sync::atomic::AtomicUsize::new(0);
+    let rejects: [std::sync::atomic::AtomicU32; UnitReject::COUNT] = Default::default();
 
     let max_threads = if config.max_threads == 0 {
         1
@@ -745,6 +869,7 @@ fn scan_units_in(
 
     publish_progress(progress, total_pieces, 0, 0, start, deadline, cancel, false);
     publish_diagnostics(progress, regions_examined, total_bytes, 0, threads);
+    publish_pass(progress, pass, &rejects);
 
     // Spawn worker threads with lower priority. The scope joins every one before this function returns, including
     // after cancellation, so no worker can outlive the call or write into state the caller has dropped. A read that is
@@ -861,10 +986,14 @@ fn scan_units_in(
                                 let growth = buf[o..o + 5]
                                     .iter()
                                     .all(|&g| g != 0 && g <= 100 && g % 5 == 0);
-                                if looks_like_unit(&buf[o..o + unit::LEN]) {
-                                    local.push(a + o as u64);
-                                } else if growth {
-                                    candidates_rejected.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if growth {
+                                    match unit_reject_reason(&buf[o..o + unit::LEN]) {
+                                        None => local.push(a + o as u64),
+                                        Some(reason) => {
+                                            candidates_rejected.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                            rejects[reason.index()].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                        }
+                                    }
                                 }
                             }
                             o += 4;
@@ -915,6 +1044,8 @@ fn scan_units_in(
         bytes_examined: total_bytes,
         candidates_rejected: candidates_rejected.load(std::sync::atomic::Ordering::Relaxed),
         workers: threads,
+        pass,
+        rejects: std::array::from_fn(|i| rejects[i].load(std::sync::atomic::Ordering::Relaxed)),
     };
     publish_progress(
         progress,
@@ -933,7 +1064,21 @@ fn scan_units_in(
         prog.candidates_rejected,
         threads,
     );
+    publish_pass(progress, pass, &rejects);
     (v, prog)
+}
+
+fn publish_pass(
+    progress: Option<&std::sync::Mutex<ScanProgress>>,
+    pass: u8,
+    rejects: &[std::sync::atomic::AtomicU32; UnitReject::COUNT],
+) {
+    let Some(p) = progress else { return };
+    let mut pg = p.lock().unwrap_or_else(|e| e.into_inner());
+    pg.pass = pass;
+    for (i, r) in rejects.iter().enumerate() {
+        pg.rejects[i] = r.load(std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 fn publish_diagnostics(
@@ -2209,7 +2354,144 @@ mod tests {
             bytes_examined: 0,
             candidates_rejected: 0,
             workers: 0,
+            pass: 0,
+            rejects: [0; UnitReject::COUNT],
         }
+    }
+
+    /// A record that passes every check: 50 50 20 90 80 growth, three zeros, max HP 40, eight stats of 20,
+    /// current HP 30, level 5 and the running EXP total 399.
+    fn unit_record() -> [u8; unit::LEN] {
+        let mut b = [0u8; unit::LEN];
+        b[0..5].copy_from_slice(&[0x32, 0x32, 0x14, 0x5A, 0x50]);
+        b[unit::MAX_HP as usize] = 40;
+        for o in unit::STAT_OFFSETS {
+            b[o as usize] = 20;
+        }
+        b[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&30u16.to_le_bytes());
+        b[unit::LEVEL as usize] = 5;
+        b[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&399u32.to_le_bytes());
+        b
+    }
+
+    /// A target with arbitrary regions: reads answered from `data` (zeros elsewhere), so a test can put one record in a
+    /// region far from the low addresses where a process keeps its libraries' data.
+    struct Sparse {
+        regions: Vec<(u64, u64)>,
+        data: std::collections::HashMap<u64, Vec<u8>>,
+    }
+
+    impl Memory for Sparse {
+        fn read(&self, a: u64, b: &mut [u8]) -> bool {
+            if !self.regions.iter().any(|&(s, e)| a >= s && a + b.len() as u64 <= e) {
+                return false;
+            }
+            b.fill(0);
+            for (&at, bytes) in &self.data {
+                if at >= a && at + bytes.len() as u64 <= a + b.len() as u64 {
+                    let o = (at - a) as usize;
+                    b[o..o + bytes.len()].copy_from_slice(bytes);
+                }
+            }
+            true
+        }
+        fn write(&self, _a: u64, _d: &[u8]) -> bool {
+            false
+        }
+        fn regions(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
+            self.regions
+                .iter()
+                .filter_map(|&(s, e)| {
+                    let (s, e) = (s.max(lo), e.min(hi));
+                    (s < e).then_some((s, e))
+                })
+                .collect()
+        }
+    }
+
+    /// The record check reports the field that failed, which is what a scan tallies: "0 units" becomes "level rejected
+    /// 812 candidates".
+    #[test]
+    fn the_record_check_names_the_field_that_failed() {
+        use UnitReject::*;
+        let good = unit_record();
+        assert_eq!(unit_reject_reason(&good), None);
+        assert!(looks_like_unit(&good));
+        assert_eq!(unit_reject_reason(&good[..0x20]), Some(Short));
+
+        let mut b = good;
+        b[6] = 1;
+        assert_eq!(unit_reject_reason(&b), Some(Gap));
+        let mut b = good;
+        b[2] = 7;
+        assert_eq!(unit_reject_reason(&b), Some(Growth));
+        let mut b = good;
+        b[unit::MAX_HP as usize] = 0;
+        assert_eq!(unit_reject_reason(&b), Some(MaxHp));
+        let mut b = good;
+        b[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&41u16.to_le_bytes());
+        assert_eq!(unit_reject_reason(&b), Some(HpAboveMax));
+        let mut b = good;
+        b[unit::LEVEL as usize] = 41;
+        assert_eq!(unit_reject_reason(&b), Some(Level));
+        let mut b = good;
+        b[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&5000u32.to_le_bytes());
+        assert_eq!(unit_reject_reason(&b), Some(Exp));
+        assert!(!looks_like_unit(&b));
+    }
+
+    /// A finished scan reports which pass it was in and why its candidates were rejected.
+    #[test]
+    fn a_scan_reports_its_last_pass_and_why_candidates_were_rejected() {
+        let m = fake();
+        let mut bad = unit_record();
+        bad[unit::LEVEL as usize] = 41;   // the one field that does not match
+        m.write(HEAP_BASE + 0x100, &bad);
+
+        let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: 1 << 20, ..Default::default() };
+        let (units, prog) = scan_units(&m, config, None, None);
+
+        assert!(units.is_empty());
+        assert_eq!(prog.units_found, 0);
+        assert_eq!(prog.pass, 3, "the last pass is the process-wide fallback");
+        assert_eq!(prog.pass_name(), "fallback");
+        // The heap holds the candidate; the guest pass finds nothing and the fallback reads the heap again, so the same
+        // rejected record is counted once per pass that read it.
+        assert!(prog.rejects[UnitReject::Level.index()] >= 1, "rejects: {:?}", prog.rejects);
+        assert_eq!(prog.rejects[UnitReject::Gap.index()], 0);
+        assert!(prog.reject_summary().starts_with("level "));
+    }
+
+    /// The fallback covers the whole address space and its budget is spent nearest the guest heap first. Read in address
+    /// order the 8 MiB of library data at 0x4000_0000 used the whole cap before the record near the heap was reached,
+    /// which is one way a scan "completes" with nothing.
+    #[test]
+    fn the_fallback_reads_the_regions_nearest_the_guest_heap_first() {
+        let low = (0x4000_0000u64, 0x4000_0000 + (8 << 20));
+        let near = (HEAP_BASE + 0x1000, HEAP_BASE + 0x2000);
+        let m = Sparse {
+            regions: vec![low, near],
+            data: std::collections::HashMap::from([(HEAP_BASE + 0x1100, unit_record().to_vec())]),
+        };
+        let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: 2 << 20, ..Default::default() };
+        let start = std::time::Instant::now();
+        let deadline = start + std::time::Duration::from_secs_f64(config.timeout_secs);
+
+        let (units, prog) = scan_units_in(
+            &m,
+            (0x1_0000, 0x7FFF_FFFF_FFFF),
+            3,
+            HEAP_BASE,
+            &config,
+            None,
+            &deadline,
+            &start,
+            None,
+        );
+
+        assert_eq!(units, vec![HEAP_BASE + 0x1100]);
+        assert_eq!(prog.pass, 3);
+        assert!(prog.bytes_examined <= config.max_fallback_bytes);
     }
 
     #[test]
@@ -2567,6 +2849,8 @@ unregistersymbol(diet)
             bytes_examined: 0,
             candidates_rejected: 0,
             workers: 0,
+            pass: 0,
+            rejects: [0; UnitReject::COUNT],
         }));
 
         let (units, prog) = scan_units(&m, config, Some(&cancel), Some(&progress));
@@ -2613,6 +2897,8 @@ unregistersymbol(diet)
             bytes_examined: 0,
             candidates_rejected: 0,
             workers: 0,
+            pass: 0,
+            rejects: [0; UnitReject::COUNT],
         }));
 
         let (units, prog) = scan_units(&m, config, Some(&cancel), Some(&progress));
@@ -2659,6 +2945,8 @@ unregistersymbol(diet)
             bytes_examined: 0,
             candidates_rejected: 0,
             workers: 0,
+            pass: 0,
+            rejects: [0; UnitReject::COUNT],
         }));
 
         let (units, prog) = scan_units(&m, config, Some(&cancel), Some(&progress));
@@ -3075,6 +3363,8 @@ mod live_probe {
             bytes_examined: 0,
             candidates_rejected: 0,
             workers: 0,
+            pass: 0,
+            rejects: [0; UnitReject::COUNT],
         }));
         let done = Arc::new(AtomicBool::new(false));
 

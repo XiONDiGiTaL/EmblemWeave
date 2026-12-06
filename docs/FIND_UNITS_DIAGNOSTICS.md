@@ -237,3 +237,28 @@ ScanUnitsConfig {
 - [x] No visual stuttering during scan
 - [x] Error notifications on timeout/cancel
 - [x] Success notification on completion
+
+## 2026-12-06: which pass ran, and which check rejected the candidates
+
+The field returns are still "0 units": a 30.8 GB uncapped scan found no record, so the range was not the whole
+problem. The scan now carries two more facts to the UI, and one ordering fix, all covered by tests that need no game
+process (`cheats::tests::the_record_check_names_the_field_that_failed`,
+`a_scan_reports_its_last_pass_and_why_candidates_were_rejected`,
+`the_fallback_reads_the_regions_nearest_the_guest_heap_first`, and the helper's
+`progress_json_carries_the_pass_and_the_reject_tally`):
+
+- **Which pass.** `ScanProgress.pass` is 1 (heap), 2 (rest of the guest range) or 3 (process-wide fallback), and the
+  status line and completion notification name it. A completed scan in the fallback says so; one that never left the
+  heap says that instead.
+- **Which check rejected a candidate.** `unit_reject_reason` returns the first failing field (short, gap, growth, max
+  HP, HP above max, level, EXP) and the scan counts them per check. The completion text lists them largest first
+  ("level 812, EXP 44"), so the next field report can name the field that does not match this build's records rather
+  than the scan being re-guessed.
+- **The fallback budget spends itself near the guest heap.** The fallback covers the whole address space; read in
+  address order its 768 MiB cap was used by the executables' and libraries' data at the bottom before any of the game's
+  allocations were reached, which finishes quickly with nothing. Regions are now ordered by distance from
+  `HEAP_BASE` in that pass. The heap and guest passes keep address order.
+
+What this does **not** do: prove the record layout. If the reject tally comes back dominated by one field, that field is
+the mismatch; if every check stays at zero, the game's records never reached a read region and the pass/byte figures say
+where the scan stopped. Both outcomes are diagnostic evidence the next live run collects without a debugger.

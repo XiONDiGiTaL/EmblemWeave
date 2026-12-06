@@ -16,7 +16,10 @@ discarded after cancel, timeout or game exit.
 Each candidate must pass the unit-record checks: five non-zero growth bytes in
 multiples of five, three zero bytes, max HP, current HP no greater than max HP,
 level 1–40, and a running EXP total in the valid range. The UI shows the
-record's slot, level and current/max HP. The live record does not contain a name
+record's slot, level and current/max HP, and a finished scan names the pass it
+ended in plus how many candidates each check rejected: a scan that finds
+nothing says which field of the layout did not match instead of only "0
+records". The live record does not contain a name
 or class id, so those are not invented; use the Save Editor for names and
 classes. Records can move when a map loads, so press **Find units** again after
 a transition.

@@ -702,6 +702,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     (0, 0, 0, 0.0, false, false, false, 0, 0, 0)
                 };
+                // Which pass is reading, so "0 units" says where the scan has looked.
+                let pass = progress
+                    .as_ref()
+                    .map(|p| p.lock().unwrap_or_else(|e| e.into_inner()).pass_name())
+                    .unwrap_or("not started");
 
                 // Cancel and the deadline are observed when a read returns. The status says so rather than implying a
                 // ReadProcessMemory call in flight can be interrupted.
@@ -713,7 +718,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     "Cancelling; waiting for the current memory read to return".to_string()
                 } else if total > 0 {
                     format!(
-                        "Scanning… {}/{} pieces, {} unit(s), {} rejected, {} regions, {:.0} MB ({:.1}s)",
+                        "Scanning {pass}: {}/{} pieces, {} unit(s), {} rejected, {} regions, {:.0} MB ({:.1}s)",
                         completed,
                         total,
                         found,
@@ -756,6 +761,8 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                             bytes_examined: 0,
                             candidates_rejected: 0,
                             workers: 0,
+                            pass: 0,
+                            rejects: [0; cheats::UnitReject::COUNT],
                         }));
                         let start = Instant::now();
                         let out_cancel = cancel.clone();
@@ -791,13 +798,18 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         if let Some(done) = app.cheats_ui.searching.as_ref().and_then(|s| s.lock().unwrap().take()) {
             let diagnostics = app.cheats_ui.scan_progress.as_ref().map(|p| {
                 let pg = p.lock().unwrap_or_else(|e| e.into_inner());
+                // The pass and the reject breakdown are what say why a scan found nothing: a scan that matched no field
+                // of the layout reads very differently from one that never reached the game's memory.
+                let rejects = pg.reject_summary();
                 format!(
-                    "{} region(s), {:.1} MB, {} rejected, {} worker(s), {:.1}s",
+                    "{} region(s), {:.1} MB, {} rejected ({}), {} worker(s), {:.1}s, last pass: {}",
                     pg.regions_examined,
                     pg.bytes_examined as f64 / (1024.0 * 1024.0),
                     pg.candidates_rejected,
+                    if rejects.is_empty() { "no growth-shaped candidates" } else { rejects.as_str() },
                     pg.workers,
-                    pg.elapsed_secs
+                    pg.elapsed_secs,
+                    pg.pass_name()
                 )
             });
             app.cheats_ui.searching = None;

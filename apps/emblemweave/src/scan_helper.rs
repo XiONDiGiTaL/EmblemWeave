@@ -39,6 +39,8 @@ fn zero_progress(remaining: f64) -> ScanProgress {
         bytes_examined: 0,
         candidates_rejected: 0,
         workers: 0,
+        pass: 0,
+        rejects: [0; cheats::UnitReject::COUNT],
     }
 }
 
@@ -375,6 +377,8 @@ mod win {
             "bytes_examined": p.bytes_examined,
             "candidates_rejected": p.candidates_rejected,
             "workers": p.workers,
+            "pass": p.pass,
+            "rejects": p.rejects,
         })
     }
 
@@ -402,6 +406,16 @@ mod win {
             bytes_examined: g("bytes_examined").as_u64().unwrap_or(0),
             candidates_rejected: g("candidates_rejected").as_u64().unwrap_or(0) as usize,
             workers: g("workers").as_u64().unwrap_or(0) as usize,
+            pass: g("pass").as_u64().unwrap_or(0).min(3) as u8,
+            rejects: {
+                let mut r = [0u32; cheats::UnitReject::COUNT];
+                if let Some(list) = g("rejects").as_array() {
+                    for (slot, v) in r.iter_mut().zip(list) {
+                        *slot = v.as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
+                    }
+                }
+                r
+            },
         })
     }
 
@@ -429,6 +443,32 @@ mod tests {
             return None;
         }
         Some(pid)
+    }
+
+    /// The pass and the reject tally survive the helper's JSON on the way back to the launcher; a launcher and a
+    /// helper built on either side of this change must still understand each other's lines (missing keys read as zero).
+    #[test]
+    fn progress_json_carries_the_pass_and_the_reject_tally() {
+        let mut p = zero_progress(1.0);
+        p.pass = 3;
+        p.rejects[cheats::UnitReject::Level.index()] = 7;
+        let line = win::json_progress(&p);
+        let back = match win::parse(&line) {
+            Some(win::Event::Progress(q)) => q,
+            _ => panic!("a progress line did not parse: {line}"),
+        };
+        assert_eq!(back.pass, 3);
+        assert_eq!(back.rejects[cheats::UnitReject::Level.index()], 7);
+        assert_eq!(back.total_pieces, p.total_pieces);
+
+        let old = serde_json::json!({ "progress": { "units_found": 2, "elapsed_secs": 1.5 } }).to_string();
+        let back = match win::parse(&old) {
+            Some(win::Event::Progress(q)) => q,
+            _ => panic!("a line without the new keys must still parse"),
+        };
+        assert_eq!(back.units_found, 2);
+        assert_eq!(back.pass, 0);
+        assert_eq!(back.rejects, [0; cheats::UnitReject::COUNT]);
     }
 
     fn config(timeout: f64, cap: u64) -> ScanUnitsConfig {
