@@ -428,10 +428,12 @@ const SPOTS: [Spot; 15] = [
     Spot { action: "Cancel", caption: "Cancel", glyph: "B", at: (0.761, 0.387), half: (0.0335, 0.0480), cap: (0.761, 0.463), pad: button::SOUTH, face: Face::Circle },
     // The bumpers. The artwork has one per side, so each carries a trigger and
     // a shoulder label, triggers outboard.
-    Spot { action: "Danger zone", caption: "Danger", glyph: "ZL", at: (0.230, 0.030), half: (0.027, 0.019), cap: (0.230, 0.078), pad: 0, face: Face::Keycap },
-    Spot { action: "Previous unit", caption: "Prev", glyph: "L", at: (0.285, 0.030), half: (0.019, 0.019), cap: (0.285, 0.078), pad: button::LEFT_SHOULDER, face: Face::Keycap },
-    Spot { action: "Next unit", caption: "Next", glyph: "R", at: (0.720, 0.030), half: (0.019, 0.019), cap: (0.700, 0.078), pad: button::RIGHT_SHOULDER, face: Face::Keycap },
-    Spot { action: "Fast forward", caption: "Fast fwd", glyph: "ZR", at: (0.775, 0.030), half: (0.027, 0.019), cap: (0.760, 0.078), pad: 0, face: Face::Keycap },
+    // The captions are localised, so the two bumper pairs sit further apart than
+    // the English labels needed.
+    Spot { action: "Danger zone", caption: "Danger", glyph: "ZL", at: (0.230, 0.030), half: (0.027, 0.019), cap: (0.150, 0.078), pad: 0, face: Face::Keycap },
+    Spot { action: "Previous unit", caption: "Prev", glyph: "L", at: (0.285, 0.030), half: (0.019, 0.019), cap: (0.337, 0.078), pad: button::LEFT_SHOULDER, face: Face::Keycap },
+    Spot { action: "Next unit", caption: "Next", glyph: "R", at: (0.720, 0.030), half: (0.019, 0.019), cap: (0.638, 0.078), pad: button::RIGHT_SHOULDER, face: Face::Keycap },
+    Spot { action: "Fast forward", caption: "Fast fwd", glyph: "ZR", at: (0.775, 0.030), half: (0.027, 0.019), cap: (0.872, 0.078), pad: 0, face: Face::Keycap },
     // The minus and plus pills in the strip below the sticks.
     Spot { action: "Map", caption: "Map", glyph: "", at: (0.358, 0.671), half: (0.026, 0.021), cap: (0.300, 0.671), pad: button::BACK, face: Face::Bare },
     Spot { action: "End turn", caption: "End turn", glyph: "", at: (0.640, 0.672), half: (0.026, 0.021), cap: (0.725, 0.672), pad: button::START, face: Face::Bare },
@@ -513,7 +515,13 @@ fn controller_map(ui: &mut egui::Ui, p: &theme::Palette, bindings: &[crate::conf
 
         let cap_colour = if held { p.accent } else if on { p.body } else { theme::alpha(p.muted, 120) };
         let cap_size = if matches!(s.face, Face::Keycap) { 9.0 } else { 10.0 };
-        painter.text(at(s.cap.0, s.cap.1), egui::Align2::CENTER_CENTER, s.caption, egui::FontId::new(cap_size, egui::FontFamily::Proportional), cap_colour);
+        painter.text(
+            at(s.cap.0, s.cap.1),
+            egui::Align2::CENTER_CENTER,
+            crate::i18n::tr(s.caption),
+            egui::FontId::new(cap_size, egui::FontFamily::Proportional),
+            cap_colour,
+        );
     }
 }
 
