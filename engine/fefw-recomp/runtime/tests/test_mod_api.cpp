@@ -426,3 +426,42 @@ NXTEST(a_code_mod_with_missing_sites_is_noticed_at_start_up) {
     std::filesystem::remove_all(root, ec);
     services::modapi::clear_notices_for_tests();
 }
+
+// The other half of the clash rule, end to end: a second mod whose hook function is null registers at a site another mod already
+// took. hook_add refuses it (id 0), so there is nothing that runs and nothing to warn about: no log line and no notice entry.
+NXTEST(a_null_hook_at_a_taken_site_is_not_logged_or_noticed) {
+    using namespace nxrt;
+    hooks_clear();
+    services::modapi::clear_notices_for_tests();
+    const uint64_t site = 0x71010a2280ull;
+
+    struct Lines {
+        std::vector<std::string> warn;
+    };
+    Lines logged;
+    log_set_sink([](LogLevel level, const char* line, void* user) {
+        if (level == LogLevel::Warn) static_cast<Lines*>(user)->warn.emplace_back(line);
+    }, &logged);
+
+    ::NxModApi api{};
+    services::modapi::make_mod_api(&api, 0x7100000000ull);
+    services::modapi::with_init_mod_for_tests("Alpha", [&] { REQUIRE(api.hook_entry(site, &clash_site_a, nullptr) != 0); });
+
+    uint32_t beta = 1;
+    services::modapi::with_init_mod_for_tests("Beta", [&] { beta = api.hook_entry(site, nullptr, nullptr); });
+    const auto notices = services::modapi::notices_for_tests();
+
+    log_set_sink(nullptr, nullptr);   // before any assertion, so a failure cannot leave the sink installed for other tests
+
+    char owners[4 * ::nxrt::kHookOwnerMax] = {};
+    ::nxrt::hook_owners_at(site, ::nxrt::HookKind::Entry, owners, sizeof owners);
+
+    CHECK(beta == 0);                      // refused, as registering no function always is
+    CHECK(logged.warn.empty());            // nothing to say: no clash warning, and nothing else warns here
+    REQUIRE(notices.empty());              // and no start-up entry asking for a rebuild
+    CHECK(std::strstr(owners, "Alpha") != nullptr);
+    CHECK(std::strstr(owners, "Beta") == nullptr);   // the refused hook did not take an owner slot
+
+    hooks_clear();
+    services::modapi::clear_notices_for_tests();
+}
