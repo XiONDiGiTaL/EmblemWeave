@@ -396,6 +396,7 @@ Edit enhancements_window(AudioSettings& a, State& s) {
             ImGui::TextDisabled(a.eq_enabled ? "on the final mix" : "bypassed");
             ImGui::Spacing();
 
+            if (!a.eq_enabled) ImGui::TextDisabled("%s", "The equalizer is off: turn it on to change the presets, bands and preamp.");
             ImGui::BeginDisabled(!a.eq_enabled);
             ImGui::TextDisabled("PRESETS");
             if (ImGui::BeginTable("##eq_presets", 4, ImGuiTableFlags_SizingStretchSame)) {

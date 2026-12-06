@@ -472,22 +472,54 @@ bool check(Menu& m, const char* id, bool* v) {
     return changed;
 }
 
+// The value column beside a slider: the number in the setting's own units, after the track so it can be read at a glance. The track
+// keeps its own text as well, because that is what ImGui turns into the edit box when a slider is activated
+// (A on the pad, Ctrl+click with the mouse).
+constexpr float kSliderReadoutPx = 104.0f;
+
+float slider_readout_width() { return px(kSliderReadoutPx); }
+
+void slider_readout(const char* text) {
+    ImGui::SameLine();
+    ImGui::TextColored(kMuted, "%s", text);
+}
+
 // A slider; true when the value is to be applied (released after a drag, or stepped with left / right). *dragging: it moved this frame.
+// A drag or a typed value settles on `step` when it is released, so the ini holds the setting's own steps. A logarithmic slider keeps
+// the continuous value a drag gives it and steps by a share (5% for 0.05) with left / right, the same way ImGui's own keys do.
+// `readout_fmt` formats the value beside the track for a slider whose track text is a word ("auto") rather than the number.
 bool slider(Menu& m, const char* id, double* v, double lo, double hi, double step, const char* fmt, bool* dragging = nullptr,
-            ImGuiSliderFlags flags = 0) {
+            ImGuiSliderFlags flags = 0, const char* readout_fmt = nullptr) {
     float f = static_cast<float>(*v);
+    ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - slider_readout_width(), px(80)));
     const bool moved = ImGui::SliderFloat(id, &f, static_cast<float>(lo), static_cast<float>(hi), fmt, flags | ImGuiSliderFlags_AlwaysClamp);
     after_item(m);
     if (moved) *v = f;
     bool commit = ImGui::IsItemDeactivatedAfterEdit();
     if (const int d = step_dir()) {
-        const double to = std::clamp(std::round((*v + d * step) / step) * step, lo, hi);
+        double to = *v;
+        if (step > 0) {
+            if (flags & ImGuiSliderFlags_Logarithmic) {
+                to = *v * std::pow(1.0 + step, static_cast<double>(d));   // equal steps on a log track: a share per press
+                to = std::round(to * 1e4) / 1e4;
+            } else {
+                to = std::round((*v + d * step) / step) * step;
+            }
+        }
+        to = std::clamp(to, lo, hi);
         if (to != *v) {
             *v = to;
             commit = true;
         }
     }
+    if (commit && step > 0 && !(flags & ImGuiSliderFlags_Logarithmic)) {   // released or typed between steps: settle on the nearest
+        *v = std::clamp(std::round(*v / step) * step, lo, hi);
+        *v = std::round(*v * 1e6) / 1e6;   // 0.05 steps can land on 0.30000000000000004; keep what the ini will hold clean
+    }
     if (dragging) *dragging = moved;
+    char text[96];
+    std::snprintf(text, sizeof text, readout_fmt ? readout_fmt : fmt, *v);
+    slider_readout(text);
     return commit;
 }
 
@@ -495,13 +527,15 @@ bool slider(Menu& m, const char* id, double* v, double lo, double hi, double ste
 // from lo or above (a step left from the minimum), which goes to 0, so 0 is reachable with a gamepad or the keyboard too.
 bool zero_or_min_slider(Menu& m, const char* id, double* v, double lo, double hi, double step, const char* zero_label) {
     const double before = *v;
-    if (!slider(m, id, v, 0, hi, step, *v <= 0 ? zero_label : "%.0f nits")) return false;
+    const char* readout = *v <= 0 ? "auto" : "%.0f nits";   // the long zero label stays in the track; the column keeps the number short
+    if (!slider(m, id, v, 0, hi, step, *v <= 0 ? zero_label : "%.0f nits", nullptr, 0, readout)) return false;
     if (*v > 0 && *v < lo) *v = before >= lo && *v < before ? 0 : lo;
     return true;
 }
 
 bool islider(Menu& m, const char* id, int* v, int lo, int hi, int step, const char* fmt) {
     int x = *v;
+    ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - slider_readout_width(), px(80)));
     const bool moved = ImGui::SliderInt(id, &x, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp);
     after_item(m);
     if (moved) *v = x;
@@ -513,6 +547,9 @@ bool islider(Menu& m, const char* id, int* v, int lo, int hi, int step, const ch
             commit = true;
         }
     }
+    char text[96];
+    std::snprintf(text, sizeof text, fmt, *v);
+    slider_readout(text);
     return commit;
 }
 
@@ -634,14 +671,19 @@ void display_page(UiHost& host, Menu& m, const play::LiveStatus& live) {
 
     {
         extras::UpscaleSettings& u = m.edit.extras.upscale;
-        if (u.mode == extras::UpscaleMode::Fsr1 || u.mode == extras::UpscaleMode::Nis || u.mode == extras::UpscaleMode::Mako) {
-            section("Upscaler sharpness");
-            if (begin_rows("scale")) {
-                row(m, "Sharpness", When::Live,
-                    "How much the spatial upscaler sharpens while it scales (FSR 1, NIS, MAKO). Chosen in Graphics > Upscaling; 1 is the sharpest.");
-                if (slider(m, "##shp", &u.sharpness, 0.0, 1.0, 0.05, "%.2f")) apply(host, m);
-                end_rows();
-            }
+        const bool spatial = u.mode == extras::UpscaleMode::Fsr1 || u.mode == extras::UpscaleMode::Nis || u.mode == extras::UpscaleMode::Mako;
+        section("Upscaler sharpness");
+        if (begin_rows("scale")) {
+            row(m, "Sharpness", When::Live,
+                "How much the spatial upscaler sharpens while it scales (FSR 1, NIS, MAKO). Chosen in Graphics > Upscaling; 1 is the sharpest.");
+            ImGui::BeginDisabled(!spatial);
+            if (slider(m, "##shp", &u.sharpness, 0.0, 1.0, 0.05, "%.2f")) apply(host, m);
+            ImGui::EndDisabled();
+            if (!spatial)   // the row stays, disabled, so the page says why instead of quietly dropping it
+                ImGui::TextDisabled("%s", u.mode == extras::UpscaleMode::Off
+                                              ? tr("Upscaling is off: no pass scales the picture, so there is no sharpening to set.")
+                                              : tr("Only FSR 1, NIS and MAKO sharpen in this pass; the chosen upscaler sharpens its own picture."));
+            end_rows();
         }
     }
 
@@ -850,6 +892,22 @@ void upscaling_row(Menu& m) {
             if (running == kUpscaleModes[i]) label = kUpscaleModeNames[i];
         pending_note(true, label);
     }
+    // A mode whose vendor files are not next to the game leaves the picture as Off and logs the missing file: say so where it is chosen.
+    bool missing = false;
+    if (idx >= 0) {
+        switch (kUpscaleModes[idx]) {
+            case extras::UpscaleMode::Dlss:
+            case extras::UpscaleMode::Dlaa: missing = !extras::temporal_dlss_available(); break;
+            case extras::UpscaleMode::Xess: missing = !extras::temporal_xess_available(); break;
+            case extras::UpscaleMode::Fsr4:
+            case extras::UpscaleMode::Fsr3: missing = !extras::temporal_ffx_available(); break;
+            default: break;
+        }
+    }
+    if (missing)
+        ImGui::TextColored(kOrange,
+                           tr("%s is not available: its files are not next to the game, so the picture stays as Off (see Files found below)."),
+                           tr(kUpscaleModeNames[idx]));
 }
 
 void upscaler_group(Menu& m) {
@@ -953,6 +1011,7 @@ void hdr_group(UiHost& host, Menu& m) {
         }
         pending_note(h.mode != m.boot.extras.hdr.mode, kHdrModeNames[static_cast<int>(m.boot.extras.hdr.mode)]);
         if (h.mode == extras::HdrMode::Off) {   // HDR off: only the switch itself; the rest shows again once it is picked
+            ImGui::TextDisabled("%s", tr("HDR output is off: the signal, brightness and HDR look rows appear when it is set to Auto, On or Native."));
             end_rows();
             return;
         }
@@ -1003,21 +1062,21 @@ void grading_group(UiHost& host, Menu& m) {
         row(m, "Highlights", When::Live, "Above 1 brightens the scene above mid grey, below 1 tames it. 1 = the game's.");
         if (slider(m, "##ghl", &h.grade_highlights, 0.5, 1.5, 0.05, "%.2f")) apply(host, m);
         row(m, "Saturation", When::Live, "Scene colour intensity before the tone map (the UI is not touched). 1 = the game's.");
-        if (slider(m, "##gsa", &h.grade_saturation, 0.0, 2.0, 0.05, "%.2f")) apply(host, m);
+        if (slider(m, "##gsa", &h.grade_saturation, 0.0, 2.0, 0.1, "%.2f")) apply(host, m);
         end_rows();
     }
     section("Post effects");
     if (begin_rows("post")) {
         row(m, "Bloom", When::Live, "Strength of the game's glow around bright lights. 1 = the game's, 0 = none. SDR and HDR.");
-        if (slider(m, "##bl", &h.bloom, 0.0, 4.0, 0.05, "%.2f")) apply(host, m);
+        if (slider(m, "##bl", &h.bloom, 0.0, 4.0, 0.1, "%.2f")) apply(host, m);
         row(m, "Sharpening", When::Live, "Strength of the game's own sharpening of the finished picture. 1 = the game's, 0 = none. SDR and HDR.");
-        if (slider(m, "##sp", &h.sharpen, 0.0, 3.0, 0.05, "%.2f")) apply(host, m);
+        if (slider(m, "##sp", &h.sharpen, 0.0, 3.0, 0.1, "%.2f")) apply(host, m);
         row(m, "Motion blur", When::Live, "Strength of the game's camera motion blur. 1 = the game's, 0 = none, 2 = twice the blur length. SDR and HDR.");
-        if (slider(m, "##mb", &h.motion_blur, 0.0, 2.0, 0.05, "%.2f")) apply(host, m);
+        if (slider(m, "##mb", &h.motion_blur, 0.0, 2.0, 0.1, "%.2f")) apply(host, m);
         row(m, "Depth of field", When::Live, "Strength of the game's out-of-focus blur. 1 = the game's, 0 = everything sharp, 2 = a wider aperture: more blur, starting closer to the focus. SDR and HDR.");
-        if (slider(m, "##df", &h.depth_of_field, 0.0, 2.0, 0.05, "%.2f")) apply(host, m);
+        if (slider(m, "##df", &h.depth_of_field, 0.0, 2.0, 0.1, "%.2f")) apply(host, m);
         row(m, "Vignette", When::Live, "Strength of the darkened screen edges in the scenes that have one (the world map, some story scenes). 1 = the game's, 0 = none. SDR and HDR.");
-        if (slider(m, "##vg", &h.vignette, 0.0, 2.0, 0.05, "%.2f")) apply(host, m);
+        if (slider(m, "##vg", &h.vignette, 0.0, 2.0, 0.1, "%.2f")) apply(host, m);
         row(m, "Compare with the game", When::Live, "Testing aid: the left half of the screen as the game draws it, the right half with your scene grading, highlight saturation and sharpening (HDR needed for grading and highlight saturation).");
         if (check(m, "##cmp", &h.compare)) apply(host, m);
         end_rows();
@@ -1041,7 +1100,7 @@ void picture_group(UiHost& host, Menu& m) {
         }
         struct S { const char* label; const char* id; double* v; double lo, hi, step; const char* fmt; const char* help; };
         const S rows[] = {{"Contrast", "##ct", &c.contrast, 0.5, 1.5, 0.05, "%.2f", "Spreads the tones from mid grey; 1 is the game's own."},
-                          {"Saturation", "##sa", &c.saturation, 0.0, 2.0, 0.05, "%.2f", "Colour intensity; 0 is grey, 1 the game's own."},
+                          {"Saturation", "##sa", &c.saturation, 0.0, 2.0, 0.1, "%.2f", "Colour intensity; 0 is grey, 1 the game's own."},
                           {"Black level", "##bl", &c.black, -0.5, 0.25, 0.01, "%.2f", "Below 0 pulls dark tones to black, above 0 lifts them."},
                           {"Gamma", "##gm", &c.gamma, 0.5, 2.0, 0.05, "%.2f", "Mid-tone brightness: above 1 brightens."}};
         for (const S& s : rows) {
@@ -1253,7 +1312,10 @@ void graphics_page(UiHost& host, Menu& m) {
     detail_group(host, m);
     hdr_group(host, m);
     grading_group(host, m);
-    if (!extras::hdr_scene_active()) picture_group(host, m);   // SDR only: with HDR on, Scene grading takes its place
+    if (!extras::hdr_scene_active()) {   // SDR only: with HDR on, Scene grading takes its place
+        ImGui::TextDisabled("%s", tr("Scene grading needs the HDR tone map (HDR output); in SDR the Picture rows below set the look instead."));
+        picture_group(host, m);
+    }
 }
 
 void upscaling_page(UiHost& host, Menu& m) {
@@ -1746,6 +1808,11 @@ void haptic_group(UiHost& host, Menu& m) {
         ImGui::BeginDisabled(!can_test);
         if (button(m, "Buzz once")) haptic::test_start();
         ImGui::EndDisabled();
+        if (!can_test) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", st.requested == haptic::Mode::Off ? tr("Vibration is off.")
+                                                                        : tr("The haptics backend is not running."));
+        }
         end_rows();
     }
     if (!st.dll) ImGui::TextDisabled("%s", tr("renhdrum.dll is not next to the game: the standard rumble only."));
