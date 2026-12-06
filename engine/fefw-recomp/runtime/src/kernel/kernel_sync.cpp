@@ -425,8 +425,7 @@ constexpr size_t kWaitForReportCap = 3500;
 
 struct RawWait {
     int kind = 0;
-    uint64_t addr = 0, mutex = 0, waiter_id = 0, word = 0;
-    uint32_t tag = 0;
+    uint64_t addr = 0, mutex = 0, waiter_id = 0;
     char waiter[32] = {};
 };
 
@@ -452,8 +451,6 @@ void sample_waits() {
             w.addr = t->*field;
             w.mutex = t->wait_mutex;
             w.waiter_id = t->id;
-            w.tag = t->wait_tag;
-            w.word = w.addr ? load32(w.addr) : 0;
             std::snprintf(w.waiter, sizeof w.waiter, "%s", t->name.c_str());
         }
     };
@@ -471,11 +468,12 @@ void sample_waits() {
 
     // Owner: the mutex word holds the owner's tag, which the SDK protocol sets to the guest thread's handle (wait_tag for a thread
     // that has queued at least once). Resolved outside the kernel lock, from the thread list's shared pointers.
-    uint64_t owner_word[kWaitForMax];
+    uint32_t owner_tag[kWaitForMax];
     bool need_owner = false;
     for (int i = 0; i < n; i++) {
-        owner_word[i] = raw[i].kind == 1 ? raw[i].addr : raw[i].kind == 2 ? raw[i].mutex : 0;
-        if (owner_word[i] && (load32(owner_word[i]) & ~kHandleWaitMask)) need_owner = true;
+        const uint64_t word = raw[i].kind == 1 ? raw[i].addr : raw[i].kind == 2 ? raw[i].mutex : 0;
+        owner_tag[i] = word ? load32(word) & ~kHandleWaitMask : 0;
+        need_owner = need_owner || owner_tag[i];
     }
     std::vector<std::shared_ptr<KThread>> all;
     if (need_owner) all = threads();
@@ -495,10 +493,9 @@ void sample_waits() {
         std::snprintf(s.waiter, sizeof s.waiter, "%s", w.waiter);
         s.owner_id = 0;
         s.owner[0] = 0;
-        if (owner_word[i]) {
-            const uint32_t tag = load32(owner_word[i]) & ~kHandleWaitMask;
+        if (owner_tag[i]) {
             for (auto& t : all) {
-                if (tag && (t->handle == tag || t->wait_tag == tag)) {
+                if (t->handle == owner_tag[i] || t->wait_tag == owner_tag[i]) {
                     s.owner_id = t->id;
                     std::snprintf(s.owner, sizeof s.owner, "%s", t->name.c_str());
                     break;
