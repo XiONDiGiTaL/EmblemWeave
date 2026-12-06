@@ -358,4 +358,52 @@ mod tests {
         set_language(Language::English);
         assert_eq!(tr("Settings"), "Settings");
     }
+
+    /// Every brace token of a template, sorted, so a translation may move them
+    /// around but must keep each `{}` and each named field exactly once.
+    fn placeholders(text: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut open = None;
+        for (i, ch) in text.char_indices() {
+            match ch {
+                '{' => open = Some(i),
+                '}' => {
+                    if let Some(start) = open.take() {
+                        tokens.push(text[start..=i].to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        tokens.sort();
+        tokens
+    }
+
+    #[test]
+    fn placeholder_scan_counts_positional_and_named_fields() {
+        assert_eq!(placeholders("{} and {name}").len(), 2);
+        assert_eq!(placeholders("{a}{a}").len(), 2);
+        assert_ne!(placeholders("{} {}"), placeholders("{}"));
+        assert_ne!(placeholders("{} of {} readable"), placeholders("{} of {} {}"));
+        assert!(placeholders("no fields here").is_empty());
+    }
+
+    /// A Turkish value that drops, renames or duplicates a brace silently eats an
+    /// argument or prints raw text, so every entry must carry exactly the
+    /// placeholders of its English key.
+    #[test]
+    fn turkish_entries_keep_every_placeholder_of_their_key() {
+        let catalog = Language::Turkish.catalog().expect("Turkish catalog");
+        let broken: Vec<String> = catalog
+            .iter()
+            .filter(|(key, value)| placeholders(key) != placeholders(value))
+            .map(|(key, value)| format!("{key:?} -> {value:?}"))
+            .collect();
+        assert!(
+            broken.is_empty(),
+            "{} Turkish entries change placeholders:\n{}",
+            broken.len(),
+            broken.join("\n")
+        );
+    }
 }
