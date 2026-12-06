@@ -47,8 +47,11 @@ if(NXRT_PLATFORM_ONLY)
         target_link_libraries(nxrt_linux_probe PRIVATE nxrt_platform ${CMAKE_DL_LIBS})
     endif()
     enable_testing()
+    # The self-test clears a started worker's TID to cover thread_set_priority's pre-record fallback.
+    target_compile_definitions(nxrt_platform PRIVATE NXRT_PLATFORM_TESTING)
     add_executable(nxrt_platform_tests tests/platform_selftest.cpp)
     target_link_libraries(nxrt_platform_tests PRIVATE nxrt_platform)
+    target_compile_definitions(nxrt_platform_tests PRIVATE NXRT_PLATFORM_TESTING)
     add_test(NAME platform COMMAND nxrt_platform_tests)
     message(STATUS "nxrt: platform layer only (${NXRT_PLATFORM_DIR})")
     return()
@@ -298,6 +301,8 @@ include(cmake/media_deps.cmake)   # libvpx for the Switch 2 video decoders (opti
 
 if(NXRT_BUILD_TESTS)
     enable_testing()
+    # The self-test clears a started worker's TID to cover thread_set_priority's pre-record fallback.
+    target_compile_definitions(nxrt PRIVATE NXRT_PLATFORM_TESTING)
     if(NOT WIN32)
         add_test(NAME linux_link_check COMMAND nxrt_linux_link_check WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
@@ -339,6 +344,7 @@ if(NXRT_BUILD_TESTS)
     # The platform layer answers the runtime directly, so its self-test is its own executable rather than a group of nxrt_tests.
     add_executable(nxrt_platform_selftest "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform_selftest.cpp")
     target_link_libraries(nxrt_platform_selftest PRIVATE nxrt)
+    target_compile_definitions(nxrt_platform_selftest PRIVATE NXRT_PLATFORM_TESTING)
     add_test(NAME platform_selftest COMMAND nxrt_platform_selftest)
     add_executable(nxrt_tests ${NXRT_TEST_SOURCES})
     if(NOT WIN32)

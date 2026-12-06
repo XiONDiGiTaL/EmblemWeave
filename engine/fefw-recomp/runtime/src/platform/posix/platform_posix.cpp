@@ -123,6 +123,12 @@ void thread_detach(Thread* t) {
     delete t;
 }
 
+#if defined(NXRT_PLATFORM_TESTING) && defined(__linux__)
+void thread_forget_tid_for_test(Thread* t) {
+    if (t) t->tid.store(0, std::memory_order_release);
+}
+#endif
+
 uint32_t thread_id() {
 #if defined(__linux__)
     return static_cast<uint32_t>(syscall(SYS_gettid));

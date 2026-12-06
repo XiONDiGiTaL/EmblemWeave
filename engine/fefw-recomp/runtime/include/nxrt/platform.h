@@ -188,6 +188,10 @@ bool thread_set_affinity(Thread* t, uint64_t mask);
 bool thread_set_ideal_processor(Thread* t, int processor);
 // Set the priority of a thread. Returns false on failure.
 bool thread_set_priority(Thread* t, ThreadPriority prio);
+#if defined(NXRT_PLATFORM_TESTING) && defined(__linux__)
+// Test-only: clears the TID a started worker recorded, so thread_set_priority's pre-record fallback can be exercised.
+void thread_forget_tid_for_test(Thread* t);
+#endif
 // Disable Windows' dynamic priority boost for a thread (no-op on POSIX).
 void thread_disable_boost(Thread* t);
 // Get the current processor number for the calling thread. Returns -1 on failure.
