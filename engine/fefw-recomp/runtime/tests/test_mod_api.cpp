@@ -2,12 +2,14 @@
 // NxModApi version 6: the appended get_interface member, its registry, and the layout every existing mod relies on.
 // The fixture DLL (tests/mods/test_mod.cpp) is the other side of the boundary: a real mod binary built against this
 // header, called with the same table load_dll_mods builds.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
 
 #include "nxrt/hooks.h"
+#include "nxrt/log.h"
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/services_api.h"
@@ -320,4 +322,49 @@ NXTEST(a_failed_hook_registration_is_not_a_clash) {
     CHECK(!services::modapi::mod_hook_clash_text(mine, site, "entryhook", "Beta", "Beta").clash);
 
     hooks_clear();
+}
+
+// The whole clash path, not just the text helper: a synthetic mod in the loader's nxmod_init state registers two hooks at one
+// site through the real table, and both the warning line and the start-up notice entry are observed.
+NXTEST(a_hook_clash_warns_and_notices_end_to_end) {
+    using namespace nxrt;
+    hooks_clear();
+    services::modapi::clear_notices_for_tests();
+    const uint64_t site = 0x71010a2280ull;
+
+    struct Lines {
+        std::vector<std::string> warn;
+    };
+    Lines logged;
+    log_set_sink([](LogLevel level, const char* line, void* user) {
+        if (level == LogLevel::Warn) static_cast<Lines*>(user)->warn.emplace_back(line);
+    }, &logged);
+
+    ::NxModApi api{};
+    services::modapi::make_mod_api(&api, 0x7100000000ull);
+    services::modapi::with_init_mod_for_tests("Alpha", [&] { REQUIRE(api.hook_entry(site, &clash_site_a, nullptr) != 0); });
+    const auto first = services::modapi::notices_for_tests();
+
+    bool beta_ok = false;
+    services::modapi::with_init_mod_for_tests("Beta", [&] { beta_ok = api.hook_entry(site, &clash_site_b, nullptr) != 0; });
+    const auto notices = services::modapi::notices_for_tests();
+
+    log_set_sink(nullptr, nullptr);   // before any assertion, so a failure cannot leave the sink installed for other tests
+
+    CHECK(first.empty());   // the first mod at the site has nothing to report
+    REQUIRE(beta_ok);
+    REQUIRE(notices.size() == 1u);
+    CHECK_EQ(notices[0], std::string("Alpha -> Beta both hook 0x71010a2280 (entryhook); they run in that order"));
+
+    const auto clash = std::find_if(logged.warn.begin(), logged.warn.end(), [](const std::string& l) {
+        return l.find("also hooks") != std::string::npos;
+    });
+    REQUIRE(clash != logged.warn.end());
+    CHECK(clash->find("Beta") != std::string::npos);
+    CHECK(clash->find("Alpha") != std::string::npos);
+    CHECK(clash->find("0x71010a2280") != std::string::npos);
+    CHECK(clash->find("entryhook") != std::string::npos);
+
+    hooks_clear();
+    services::modapi::clear_notices_for_tests();
 }

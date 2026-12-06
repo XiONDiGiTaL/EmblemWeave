@@ -650,6 +650,29 @@ std::string notice() {
     return out;
 }
 
+// The test seam for the notice path (services_api.h): a synthetic mod in the state nxmod_init leaves behind, so api_hook_*
+// reports exactly as it does for a real mod, and the notices become readable one entry at a time.
+void with_init_mod_for_tests(const char* name, const std::function<void()>& fn) {
+    Mod mod;
+    mod.name = name ? name : "";
+    struct Restore {
+        Mod* prev;
+        ~Restore() { st().in_init = prev; }
+    } restore{st().in_init};
+    st().in_init = &mod;
+    if (fn) fn();
+}
+
+std::vector<std::string> notices_for_tests() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    return st().notices;
+}
+
+void clear_notices_for_tests() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().notices.clear();
+}
+
 void set_codec(const ModCodec& c) { st().codec = c; }
 
 bool file_edits_close() {

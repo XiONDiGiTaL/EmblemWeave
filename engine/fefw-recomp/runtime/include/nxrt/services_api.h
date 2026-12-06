@@ -3,6 +3,7 @@
 // layers (window focus, settings UI) call to change console state. Implemented in the .cpp of the service named in each comment.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,15 @@ struct ModHookClash {
 };
 ModHookClash mod_hook_clash_text(uint32_t id, uint64_t addr, const char* kind, const std::string& mod_name,
                                  const std::string& owners);
+// Tests: calls fn with the loader's "a mod's nxmod_init is running" state set to a synthetic mod named `name`, which is what
+// the notice path and track() read, and restores the previous state afterwards (even if fn throws). This runs the real
+// registration path — api_hook_*, the clash check, the log line and the notice entry — without a DLL on disk. Hooks the
+// synthetic mod registers stay registered, as a real mod's would until it is removed or declines.
+void with_init_mod_for_tests(const char* name, const std::function<void()>& fn);
+// Tests: the start-up notices (notice()) one entry at a time, so a test can name the line it expects instead of matching a
+// joined string; and a clear for a test that starts from nothing.
+std::vector<std::string> notices_for_tests();
+void clear_notices_for_tests();
 // Loads the exefs/*.dll of the installed mods and calls their nxmod_init (once; later calls do nothing). base = main's guest address,
 // frame_update = the game's frame boundary relative to base (GamePlay::frame_update; 0 = no frame calls). Play mode start, main thread.
 void load_dll_mods(uint64_t base, uint64_t frame_update);
