@@ -1184,14 +1184,17 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
         None => "missing: libxess.dll from the Intel XeSS SDK".to_string(),
     };
     let where_to = match &dir {
-        Some(d) => format!("Put them in {} (fsr, streamline and xess), or in an upscalers folder beside the game.", d.display()),
-        None => "Put them in an upscalers folder beside the game.".to_string(),
+        Some(d) => crate::i18n::tr_args(
+            "Put them in {dir} (fsr, streamline and xess), or in an upscalers folder beside the game.",
+            &[("dir", d.display().to_string())],
+        ),
+        None => crate::i18n::tr("Put them in an upscalers folder beside the game."),
     };
     let guide_id = egui::Id::new("upscaler-guide-open");
     let mut guide_open = ui.ctx().data(|d| d.get_temp::<bool>(guide_id).unwrap_or(false));
 
     let found = [!fsr_missing, !dlss_missing, !xess_missing].into_iter().filter(|found| *found).count();
-    let summary = format!("{found} of 3 found");
+    let summary = crate::i18n::tr_args("{found} of 3 found", &[("found", found.to_string())]);
     widgets::section_drawer(ui, &p, "upscaler-files", "Upscaler files", &summary, found < 3, |ui| {
         upscaler_line(
             ui,
@@ -1236,9 +1239,9 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.muted),
         );
         ui.add_space(theme::SPACE_S);
-        let note = format!(
-            "{} AMD, NVIDIA and Intel do not let these travel with EmblemWeave, so the game falls back to its own temporal upscaler until they are there; the F1 menu's Graphics tab then names them under Files found.",
-            where_to
+        let note = crate::i18n::tr_args(
+            "{where_to} AMD, NVIDIA and Intel do not let these travel with EmblemWeave, so the game falls back to its own temporal upscaler until they are there; the F1 menu's Graphics tab then names them under Files found.",
+            &[("where_to", where_to.clone())],
         );
         ui.label(crate::i18n::text(note).size(12.5).color(p.body));
         ui.add_space(theme::SPACE_S);
