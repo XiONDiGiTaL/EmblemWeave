@@ -3670,8 +3670,9 @@ pub fn built_by() -> Option<String> {
 /// Refresh the `[engine] built_by` stamp when the engine binary is newer than the ini that names it. A `fefw.exe` rebuilt
 /// outside the launcher (CMake straight from the engine folder, or a script) left the old stamp behind, and the Overview then
 /// called a current folder stale and told the player to rebuild — the different-version notice that reappeared in the
-/// screenshots after every rebuild. Only that one line is rewritten, and the rewrite also moves the ini's timestamp forward so
-/// the comparison settles; every other key is left exactly as it was.
+/// screenshots after every rebuild. Only that one line is rewritten when the stamp names another release; a binary newer than
+/// the ini only because startup branding touched it is ignored once the stamp already names this launcher. The rewrite also
+/// moves the ini's timestamp forward so the comparison settles; every other key is left exactly as it was.
 ///
 /// Returns the old and new stamp when it changed the file.
 pub fn refresh_build_stamp() -> Option<(String, String)> {
@@ -3682,14 +3683,26 @@ pub fn refresh_build_stamp() -> Option<(String, String)> {
         .join("build")
         .join("release")
         .join("fefw.exe");
-    let ini_at = std::fs::metadata(&ini).ok()?.modified().ok()?;
-    let exe_at = std::fs::metadata(&exe).ok()?.modified().ok()?;
+    let now = env!("CARGO_PKG_VERSION");
+    if built_by()? == now {
+        return None;
+    }
+    refresh_build_stamp_in(&ini, &exe, now)
+}
+
+/// The file-level check behind [`refresh_build_stamp`], with the paths and version passed in so a temporary install can
+/// exercise the repeated-start case without touching the running launcher's data.
+fn refresh_build_stamp_in(ini: &Path, exe: &Path, now: &str) -> Option<(String, String)> {
+    let ini_at = std::fs::metadata(ini).ok()?.modified().ok()?;
+    let exe_at = std::fs::metadata(exe).ok()?.modified().ok()?;
     if exe_at <= ini_at {
         return None;
     }
-    let old = built_by()?;
-    let now = env!("CARGO_PKG_VERSION");
-    let text = std::fs::read_to_string(&ini).ok()?;
+    let old = ini_map(ini).get("engine.built_by").cloned()?;
+    if old == now {
+        return None;
+    }
+    let text = std::fs::read_to_string(ini).ok()?;
     let mut out = String::new();
     for line in text.lines() {
         if line.trim_start().starts_with("built_by") {
@@ -3699,7 +3712,7 @@ pub fn refresh_build_stamp() -> Option<(String, String)> {
         }
         out.push_str("\r\n");
     }
-    std::fs::write(&ini, out).ok()?;
+    std::fs::write(ini, out).ok()?;
     Some((old, now.to_string()))
 }
 
@@ -9050,6 +9063,50 @@ mod tests {
             &install, &engine, &play, "0.1.43"
         ));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branding_only_rewrite_does_not_restamp_a_current_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("fefw.ini");
+        let exe = dir.path().join("fefw.exe");
+        let old = "0.1.46";
+        let now = "0.1.47";
+        std::fs::write(
+            &ini,
+            format!("[engine]\nbuilt_by = {old}\npacked_nup = 1\n[fs]\nromfs = game.nup\n"),
+        )
+        .unwrap();
+        std::fs::write(&exe, b"the branded game").unwrap();
+        let old_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let exe_at = old_at + std::time::Duration::from_secs(5);
+        set_mtime(&ini, old_at);
+        set_mtime(&exe, exe_at);
+        assert_eq!(
+            refresh_build_stamp_in(&ini, &exe, now),
+            Some((old.to_string(), now.to_string()))
+        );
+        let stamped = std::fs::read_to_string(&ini).unwrap();
+        assert!(stamped.contains("built_by = 0.1.47"), "{stamped}");
+        assert!(stamped.contains("packed_nup = 1"), "{stamped}");
+        let stamped_at = std::fs::metadata(&ini).unwrap().modified().unwrap();
+        // Branding rewrites the executable again after the refresh; the next start must leave the current stamp alone.
+        set_mtime(&exe, stamped_at + std::time::Duration::from_secs(5));
+        assert_eq!(refresh_build_stamp_in(&ini, &exe, now), None);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), stamped);
+        assert_eq!(
+            std::fs::metadata(&ini).unwrap().modified().unwrap(),
+            stamped_at
+        );
+    }
+
+    fn set_mtime(path: &std::path::Path, at: std::time::SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
     }
 
     #[test]

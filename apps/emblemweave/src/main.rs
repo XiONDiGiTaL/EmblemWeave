@@ -346,9 +346,12 @@ impl App {
         crate::engine::adopt_quiver_carried_build();
         // The game's taskbar icon comes from fefw.exe, which a build or the
         // engine can replace: make it ours again at every start, off the render
-        // thread because the executable is rewritten on disk.
+        // thread because the executable is rewritten on disk. Refresh the build
+        // stamp in the same thread afterwards: branding moves the executable's
+        // mtime, and refreshing first would leave the ini older than the binary.
         std::thread::spawn(|| {
             let _ = crate::engine::brand_game();
+            let _ = crate::engine::refresh_build_stamp();
         });
         // The dependency report takes a second (vswhere, dotnet, vcvars) and
         // every page reads it from the cache; nothing else fills it at start.
@@ -376,11 +379,7 @@ impl App {
                 }
             }
         });
-        // The build stamp refresh (checking if fefw.exe is newer than fefw.ini)
-        // can run in the background; the Overview page will read the cache.
-        std::thread::spawn(|| {
-            let _ = crate::engine::refresh_build_stamp();
-        });
+
         let lab = labb::Ui::load(&config);
         // The release carries Trinity in the launcher itself. Install or upgrade the
         // mod folder before any page lists mods; the runtime's existing DLL loader
