@@ -164,6 +164,7 @@ missing `ninja.exe`, an unreadable or missing stamp -- falls through to the ordi
 |---|---|---|
 | Before (configure every time) | 8450, 12420, 10977 | 11.0 s |
 | After (stamp + dry run) | 1041, 1072, 1002, 956, 918 | **1.0 s** |
+| After, on the development tree once it was current again | 594 | **0.6 s** |
 
 Verified that the fast path cannot keep a stale graph:
 
@@ -178,9 +179,10 @@ Verified that the fast path cannot keep a stale graph:
 
 ## 5. Header and source rebuilds
 
-Measured in the disposable `clean2` tree, each case from a quiet graph (every touched file's timestamp reset afterwards so
-the cases do not accumulate). Which units rebuild is decided by Ninja's depfiles from the compiler, not by timestamps of
-the source alone: touching a generated `funcs.h` rebuilds exactly the module that includes it.
+Measured in the disposable `clean2` tree, each case starting from a clean graph (every touched file's timestamp reset
+afterwards so the cases do not accumulate); the invalidation matrix was running on the same machine, so the wall times are
+upper bounds. Which units rebuild is decided by Ninja's depfiles from the compiler, not by timestamps of the source alone:
+touching a generated `funcs.h` rebuilds exactly the module that includes it.
 
 | Change | Units rebuilt | Wall |
 |---|---|---|
