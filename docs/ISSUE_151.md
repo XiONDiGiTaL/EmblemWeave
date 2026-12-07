@@ -89,6 +89,40 @@ Two limits matter for this report and are documented rather than guessed at:
 No mod-architecture change was made, so nothing here is claimed to be fixed for that package. The NxModApi/Trinity
 ownership boundary (shared interfaces in Trinity, host integration in EmblemWeave) was left as it is.
 
+## 3b. Firebird's Weave (HuoLiao406, 1.00.05)
+
+**The package could not be obtained.** A web search and GameBanana's own search return no mod named Firebird's Weave (or
+any result for "Firebird") for Fire Emblem: Fortune's Weave, and no modder page for HuoLiao406 is indexed. The package was
+neither downloaded nor redistributed, and nothing here is a test result for it.
+
+What was established from this repository and the local install instead:
+
+- **The loader exists and is in the played binary.** `runtime/src/services/mods_dll.cpp` loads every `*.dll` in
+  `<mod>/exefs`, requires `nxmod_init`, calls `nxmod_early` at load and `nxmod_init` at the first frame boundary, and
+  `add_panel` is how a mod puts a tab in the overlay's Mods area. The binary the launcher plays
+  (`<engine>/game-build/fefw/build/release/fefw.exe`, built 2026-12-06) contains the loader's strings; a leftover
+  `play/fefw.exe` from 2026-11-15 in the data folder does **not**, but that file is not the one `engine::game_exe`
+  returns, so it is not what runs.
+- **A mod's hooks only run at sites the build was lifted with.** EmblemWeave merges each mod's `exefs/*.sites` into
+  `main.sites` before lifting main (`sites::prepare_at` → `FEFW_SITES`), stamps the merged list beside the exe, and the
+  runtime refuses (with a log line and an on-screen notice) a hook whose site this build does not have.
+- **The one silent path was a build-ID mismatch.** `sites::collect_from` leaves out a `.sites` file whose `@nsobid` is not
+  this dump's build ID — correct, because those addresses are at no instruction this build has — but nothing said so. A mod
+  whose only site list is for another game build therefore installed, showed as enabled, rebuilt cleanly, and then had no
+  hook and no menu, with no message anywhere. That is the reported shape of the failure.
+
+**Fix.** `sites::wrong_build_for` names the site lists that were skipped for another build, and reports the mod only when
+*every* list it carries is for another build (an older list beside a matching one is normal). `sites::wrong_build_note`
+turns that into a sentence naming the mod, the build its sites are for and this dump's build, the Overview note shows it
+(`installed_note`), and the build log records it next to the hook-site line. Tests:
+`a_sites_list_for_another_build_is_reported` and `an_old_list_beside_the_matching_one_is_not_reported`; 9 site tests and
+887 launcher tests pass.
+
+**Still needed from the reporter to close this specific case:** the mod's page link or the installed folder (its `info.json`
+and the names of its `exefs` files), the launcher's Mods page status for it, and the `find units`/build log excerpt. With the
+package, the remaining stages — `nxmod_init` running, `add_panel` being reached, the panel appearing — can be checked one at
+a time against the runtime's log lines (`<mod>/<dll>: loaded`, `<mod>: code mod started (N hooks)`).
+
 ## 4. What is not claimed
 
 - **No gameplay was run.** No live `fefw.exe` session and no installed build were driven, so "Find Units finds units",
