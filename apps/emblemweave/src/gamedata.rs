@@ -3288,7 +3288,18 @@ mod tests {
     /// A plaintext program NCA with a minimal ExeFS; enough for the NSP
     /// detection path to dump and find its `main`.
     fn nsp_exefs_nca() -> Vec<u8> {
-        let exefs = nsp_pfs0(&[("main", b"main-bytes"), ("main.npdm", b"npdm")]);
+        nsp_program_nca(
+            &[("main", b"main-bytes".to_vec()), ("main.npdm", b"npdm".to_vec())],
+            0x0400_7EF0_1F8A_E000,
+        )
+    }
+
+    /// The same program NCA holding `exefs`, under `title`: what the folder and
+    /// `.nup` tests put in a package, so a package form is detected from the same
+    /// module bytes.
+    fn nsp_program_nca(exefs_files: &[(&str, Vec<u8>)], title: u64) -> Vec<u8> {
+        let files: Vec<(&str, &[u8])> = exefs_files.iter().map(|(name, bytes)| (*name, bytes.as_slice())).collect();
+        let exefs = nsp_pfs0(&files);
         let section_at = 0xc00u64;
         let data_at = 0x200u64;
         let section_end = (section_at + data_at + exefs.len() as u64 + 0x1ff) & !0x1ff;
@@ -3296,7 +3307,7 @@ mod tests {
         nca[0x200..0x204].copy_from_slice(b"NCA3");
         nca[0x205] = 0; // program
         nca[0x208..0x210].copy_from_slice(&section_end.to_le_bytes());
-        nca[0x210..0x218].copy_from_slice(&0x0400_7EF0_1F8A_E000u64.to_le_bytes());
+        nca[0x210..0x218].copy_from_slice(&title.to_le_bytes());
         nca[0x240..0x244].copy_from_slice(&((section_at / 0x200) as u32).to_le_bytes());
         nca[0x244..0x248].copy_from_slice(&((section_end / 0x200) as u32).to_le_bytes());
         let fs = 0x400usize;
@@ -3304,6 +3315,48 @@ mod tests {
         nca[fs + 0x40..fs + 0x48].copy_from_slice(&data_at.to_le_bytes());
         nca[fs + 0x48..fs + 0x50].copy_from_slice(&(exefs.len() as u64).to_le_bytes());
         let at = (section_at + data_at) as usize;
+        nca[at..at + exefs.len()].copy_from_slice(&exefs);
+        nca
+    }
+
+    /// A plaintext program NCA that carries an ExeFS *and* a RomFS, as a base
+    /// game's program NCA does: `nsp`/`xci` detection reads both from it. Section
+    /// 0 is the RomFS, section 1 the ExeFS, each with its own 0x200-byte header.
+    fn nsp_game_nca(exefs_files: &[(&str, Vec<u8>)], romfs_name: &str, romfs_data: &[u8], title: u64) -> Vec<u8> {
+        let files: Vec<(&str, &[u8])> = exefs_files.iter().map(|(name, bytes)| (*name, bytes.as_slice())).collect();
+        let exefs = nsp_pfs0(&files);
+        // The RomFS half is the one the data-NCA fixture builds; take its IVFC
+        // header and level bytes instead of writing the tree a second time.
+        let data_nca = nsp_romfs_nca(romfs_name, romfs_data, title);
+        let level_off = 0x200u64;
+        let romfs_len = u64::from_le_bytes(data_nca[0x420..0x428].try_into().unwrap());
+        let ivfc = &data_nca[0x400..0x600];
+        let romfs = &data_nca[(0xc00 + level_off) as usize..(0xc00 + level_off + romfs_len) as usize];
+
+        let section_at = 0xc00u64;
+        let romfs_section = (level_off + romfs_len + 0x1ff) & !0x1ff;
+        let exefs_at = section_at + romfs_section;
+        let exefs_off = 0x200u64;
+        let exefs_section = (exefs_off + exefs.len() as u64 + 0x1ff) & !0x1ff;
+        let end = exefs_at + exefs_section;
+        let mut nca = vec![0u8; end as usize];
+        nca[0x200..0x204].copy_from_slice(b"NCA3");
+        nca[0x205] = 0; // program
+        nca[0x208..0x210].copy_from_slice(&end.to_le_bytes());
+        nca[0x210..0x218].copy_from_slice(&title.to_le_bytes());
+        nca[0x240..0x244].copy_from_slice(&((section_at / 0x200) as u32).to_le_bytes());
+        nca[0x244..0x248].copy_from_slice(&(((section_at + romfs_section) / 0x200) as u32).to_le_bytes());
+        nca[0x250..0x254].copy_from_slice(&((exefs_at / 0x200) as u32).to_le_bytes());
+        nca[0x254..0x258].copy_from_slice(&((end / 0x200) as u32).to_le_bytes());
+        nca[0x400..0x600].copy_from_slice(ivfc);
+        nca[0x400 + 0x18..0x400 + 0x20].copy_from_slice(&level_off.to_le_bytes());
+        nca[0x400 + 0x20..0x400 + 0x28].copy_from_slice(&romfs_len.to_le_bytes());
+        nca[0x600..0x602].copy_from_slice(&2u16.to_le_bytes());
+        nca[0x600 + 0x40..0x600 + 0x48].copy_from_slice(&exefs_off.to_le_bytes());
+        nca[0x600 + 0x48..0x600 + 0x50].copy_from_slice(&(exefs.len() as u64).to_le_bytes());
+        let at = (section_at + level_off) as usize;
+        nca[at..at + romfs.len()].copy_from_slice(romfs);
+        let at = (exefs_at + exefs_off) as usize;
         nca[at..at + exefs.len()].copy_from_slice(&exefs);
         nca
     }
@@ -3984,6 +4037,329 @@ mod tests {
             std::fs::write(path, image).unwrap();
         }
 
+        /// The package forms' own title ids: `use_nup`/`use_nsp`/`use_xci`/`use_nx`
+        /// unpack into the work folder by title and version, and these tests run
+        /// at once, so no two tests may share one.
+        const NSP_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E11;
+        const XCI_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E12;
+        const NX_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E13;
+        const PATCH_NSP_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E21;
+        const PATCH_XCI_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E22;
+        const PATCH_NX_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E23;
+
+        /// A CRC-32C, the integrity unit of an NX archive.
+        fn crc32c(bytes: &[u8]) -> u32 {
+            let mut table = [0u32; 256];
+            for (i, slot) in table.iter_mut().enumerate() {
+                let mut c = i as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0x82F6_3B78 ^ (c >> 1) } else { c >> 1 };
+                }
+                *slot = c;
+            }
+            let mut c = 0xFFFF_FFFFu32;
+            for b in bytes {
+                c = table[((c ^ *b as u32) & 0xFF) as usize] ^ (c >> 8);
+            }
+            c ^ 0xFFFF_FFFF
+        }
+
+        /// An NX archive (NXFormat wire version 0.2) holding `files` as
+        /// `exefs/…` and `romfs/…`: one application, one program, one base
+        /// snapshot, one RAW block and one integrity slice per file. This is the
+        /// smallest archive `Nx::open`, `tree` and `read` accept, so the `.nx`
+        /// form can be proven from the same module bytes as the folder.
+        fn nx_archive(title_id: u64, version: u32, files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+            let mut data: Vec<u8> = Vec::new();
+            let mut blocks: Vec<u8> = Vec::new();
+            let mut checks: Vec<u8> = Vec::new();
+            let mut file_rows: Vec<(u64, u32)> = Vec::new();
+            for (_, bytes) in files {
+                assert!(!bytes.is_empty(), "an NX block cannot be empty");
+                while (8192 + data.len()) % 16 != 0 {
+                    data.push(0);
+                }
+                let offset = 8192 + data.len() as u64;
+                let logical = bytes.len() as u32;
+                blocks.extend_from_slice(&offset.to_le_bytes());
+                blocks.extend_from_slice(&logical.to_le_bytes()); // stored
+                blocks.extend_from_slice(&logical.to_le_bytes()); // logical
+                blocks.push(0); // RAW
+                blocks.extend_from_slice(&[0, 0, 0]);
+                blocks.extend_from_slice(&((checks.len() / 4) as u32).to_le_bytes());
+                checks.extend_from_slice(&crc32c(bytes).to_le_bytes());
+                data.extend_from_slice(bytes);
+                file_rows.push((bytes.len() as u64, (file_rows.len() as u32)));
+            }
+
+            // Catalog: one application, one program, one base snapshot.
+            let mut catalog = vec![0u8; 128];
+            catalog[0..4].copy_from_slice(b"NXCT");
+            catalog[4..6].copy_from_slice(&1u16.to_le_bytes());
+            catalog[6..8].copy_from_slice(&128u16.to_le_bytes());
+            catalog[20..24].copy_from_slice(&1u32.to_le_bytes());
+            catalog[24..28].copy_from_slice(&1u32.to_le_bytes());
+            catalog[28..32].copy_from_slice(&1u32.to_le_bytes());
+            for (at, off) in [(48usize, 128u64), (56, 208), (64, 272)] {
+                catalog[at..at + 8].copy_from_slice(&off.to_le_bytes());
+            }
+            let title = b"Test game";
+            let mut app = vec![0u8; 80];
+            app[0..8].copy_from_slice(&title_id.to_le_bytes());
+            app[12..16].copy_from_slice(&0u32.to_le_bytes());
+            app[16..20].copy_from_slice(&1u32.to_le_bytes());
+            app[20..24].copy_from_slice(&0u32.to_le_bytes());
+            app[24..28].copy_from_slice(&1u32.to_le_bytes());
+            app[28..32].copy_from_slice(&0u32.to_le_bytes());
+            app[32..36].copy_from_slice(&(title.len() as u32).to_le_bytes());
+            app[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
+            let mut program = vec![0u8; 64];
+            program[0..8].copy_from_slice(&title_id.to_le_bytes());
+            program[8..12].copy_from_slice(&0u32.to_le_bytes());
+            let mut snapshot = vec![0u8; 120];
+            snapshot[0..4].copy_from_slice(&0u32.to_le_bytes());
+            snapshot[8..12].copy_from_slice(&version.to_le_bytes());
+            snapshot[12..16].copy_from_slice(&0u32.to_le_bytes());
+            let logical: u64 = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+            snapshot[16..24].copy_from_slice(&logical.to_le_bytes());
+            catalog.extend_from_slice(&app);
+            catalog.extend_from_slice(&program);
+            catalog.extend_from_slice(&snapshot);
+            let pool_at = catalog.len() as u64;
+            catalog.extend_from_slice(title);
+            catalog[96..104].copy_from_slice(&pool_at.to_le_bytes());
+            catalog[104..112].copy_from_slice(&(title.len() as u64).to_le_bytes());
+            let catalog_size = (catalog.len() as u64).to_le_bytes();
+            catalog[8..16].copy_from_slice(&catalog_size);
+
+            // Manifest: the root with one directory per top folder, then each
+            // folder's files, one RAW block reference each.
+            let mut tops: Vec<&str> = Vec::new();
+            for (path, _) in files {
+                let (top, rest) = path.split_once('/').expect("a path under a folder");
+                assert!(!rest.contains('/'), "one level below the root: {path}");
+                if !tops.iter().any(|t| *t == top) {
+                    tops.push(top);
+                }
+            }
+            let entry_count = tops.len() + files.len();
+            let dirs_at = 96usize;
+            let files_at = dirs_at + (1 + tops.len()) * 16;
+            let entries_at = files_at + files.len() * 64;
+            let refs_at = entries_at + entry_count * 24;
+            let names_at = refs_at + files.len() * 4;
+            let mut names: Vec<u8> = Vec::new();
+            let mut name_off = |names: &mut Vec<u8>, name: &str| -> u64 {
+                let off = (names_at + names.len()) as u64;
+                names.extend_from_slice(name.as_bytes());
+                off
+            };
+            let mut entries: Vec<u8> = Vec::new();
+            for (i, top) in tops.iter().enumerate() {
+                let off = name_off(&mut names, top);
+                entries.extend_from_slice(&off.to_le_bytes());
+                entries.extend_from_slice(&(top.len() as u32).to_le_bytes());
+                entries.extend_from_slice(&((1 + i) as u32).to_le_bytes());
+                entries.push(1);
+                entries.extend_from_slice(&[0u8; 7]);
+            }
+            for (id, (path, _)) in files.iter().enumerate() {
+                let name = path.split_once('/').unwrap().1;
+                let off = name_off(&mut names, name);
+                entries.extend_from_slice(&off.to_le_bytes());
+                entries.extend_from_slice(&(name.len() as u32).to_le_bytes());
+                entries.extend_from_slice(&(id as u32).to_le_bytes());
+                entries.push(0);
+                entries.extend_from_slice(&[0u8; 7]);
+            }
+            // Each directory row is 16 bytes: first entry, entry count, 8 reserved.
+            let mut dirs: Vec<u8> = Vec::new();
+            dirs.extend_from_slice(&0u32.to_le_bytes());
+            dirs.extend_from_slice(&(tops.len() as u32).to_le_bytes());
+            dirs.extend_from_slice(&[0u8; 8]);
+            let mut first_entry = tops.len() as u32;
+            for top in &tops {
+                let count = files
+                    .iter()
+                    .filter(|(path, _)| path.split_once('/').unwrap().0 == *top)
+                    .count() as u32;
+                dirs.extend_from_slice(&first_entry.to_le_bytes());
+                dirs.extend_from_slice(&count.to_le_bytes());
+                dirs.extend_from_slice(&[0u8; 8]);
+                first_entry += count;
+            }
+            let mut file_table: Vec<u8> = Vec::new();
+            for (size, first_block) in &file_rows {
+                file_table.extend_from_slice(&size.to_le_bytes());
+                file_table.extend_from_slice(&first_block.to_le_bytes());
+                file_table.extend_from_slice(&1u32.to_le_bytes());
+                file_table.extend_from_slice(&[0u8; 48]);
+            }
+            let mut refs: Vec<u8> = Vec::new();
+            for i in 0..files.len() as u32 {
+                refs.extend_from_slice(&i.to_le_bytes());
+            }
+            let mut manifest = vec![0u8; 96];
+            manifest[0..4].copy_from_slice(b"NXMF");
+            manifest[4..6].copy_from_slice(&1u16.to_le_bytes());
+            manifest[6..8].copy_from_slice(&96u16.to_le_bytes());
+            manifest[16..20].copy_from_slice(&((1 + tops.len()) as u32).to_le_bytes());
+            manifest[20..24].copy_from_slice(&(files.len() as u32).to_le_bytes());
+            manifest[24..28].copy_from_slice(&(entry_count as u32).to_le_bytes());
+            manifest[28..32].copy_from_slice(&(files.len() as u32).to_le_bytes());
+            for (at, off) in [
+                (32usize, dirs_at as u64),
+                (40, files_at as u64),
+                (48, entries_at as u64),
+                (56, refs_at as u64),
+            ] {
+                manifest[at..at + 8].copy_from_slice(&off.to_le_bytes());
+            }
+            manifest.extend_from_slice(&dirs);
+            assert_eq!(manifest.len(), files_at);
+            manifest.extend_from_slice(&file_table);
+            assert_eq!(manifest.len(), entries_at);
+            manifest.extend_from_slice(&entries);
+            assert_eq!(manifest.len(), refs_at);
+            manifest.extend_from_slice(&refs);
+            assert_eq!(manifest.len(), names_at);
+            manifest.extend_from_slice(&names);
+
+            let mut image = vec![0u8; 8192];
+            image.extend_from_slice(&data);
+            while image.len() % 16 != 0 {
+                image.push(0);
+            }
+            let catalog_at = image.len() as u64;
+            image.extend_from_slice(&catalog);
+            while image.len() % 16 != 0 {
+                image.push(0);
+            }
+            let manifest_at = image.len() as u64;
+            image.extend_from_slice(&manifest);
+            let index_at = image.len() as u64;
+            image.extend_from_slice(&blocks);
+            let integrity_at = image.len() as u64;
+            image.extend_from_slice(&checks);
+            let archive_size = image.len() as u64;
+
+            let mut index_all = blocks.clone();
+            index_all.extend_from_slice(&checks);
+            let digest = |b: &[u8]| -> [u8; 32] {
+                let mut d = [0u8; 32];
+                d.copy_from_slice(&Sha256::digest(b));
+                d
+            };
+            let mut slot = vec![0u8; 256];
+            slot[0..4].copy_from_slice(b"NXAR");
+            slot[4..6].copy_from_slice(&0u16.to_le_bytes());
+            slot[6..8].copy_from_slice(&2u16.to_le_bytes());
+            slot[8..12].copy_from_slice(&256u32.to_le_bytes());
+            slot[12..14].copy_from_slice(&1u16.to_le_bytes());
+            slot[14..16].copy_from_slice(&0u16.to_le_bytes());
+            slot[16..24].copy_from_slice(&archive_size.to_le_bytes());
+            slot[24..32].copy_from_slice(&catalog_at.to_le_bytes());
+            slot[32..40].copy_from_slice(&(catalog.len() as u64).to_le_bytes());
+            slot[72..80].copy_from_slice(&manifest_at.to_le_bytes());
+            slot[80..88].copy_from_slice(&(manifest.len() as u64).to_le_bytes());
+            slot[88..96].copy_from_slice(&index_at.to_le_bytes());
+            slot[96..104].copy_from_slice(&(files.len() as u64).to_le_bytes());
+            slot[104..112].copy_from_slice(&integrity_at.to_le_bytes());
+            slot[112..120].copy_from_slice(&(checks.len() as u64).to_le_bytes());
+            slot[120..152].copy_from_slice(&digest(&catalog));
+            slot[152..184].copy_from_slice(&digest(&manifest));
+            slot[184..216].copy_from_slice(&digest(&index_all));
+            slot[216..224].copy_from_slice(&1u64.to_le_bytes());
+            slot[224..228].copy_from_slice(&16384u32.to_le_bytes());
+            let crc = crc32c(&slot[0..252]);
+            slot[252..256].copy_from_slice(&crc.to_le_bytes());
+            image[0..256].copy_from_slice(&slot);
+            image[4096..4352].copy_from_slice(&slot);
+            assert_eq!(image.len() as u64, archive_size);
+            image
+        }
+
+        fn nsp_form(dir: &Path, title: u64) -> PathBuf {
+            let path = dir.join(format!("FEFW-{title:016X}.nsp"));
+            let program = nsp_game_nca(
+                &[("main", main_module()), ("main.npdm", npdm())],
+                "GameData.bin",
+                &romfs_file(),
+                title,
+            );
+            std::fs::write(&path, nsp_pfs0(&[("program.nca", program.as_slice())])).unwrap();
+            path
+        }
+
+        fn xci_form(dir: &Path, title: u64) -> PathBuf {
+            let path = dir.join(format!("FEFW-{title:016X}.xci"));
+            let program = nsp_game_nca(
+                &[("main", main_module()), ("main.npdm", npdm())],
+                "GameData.bin",
+                &romfs_file(),
+                title,
+            );
+            std::fs::write(&path, xci_image(&[("program.nca", program.as_slice())])).unwrap();
+            path
+        }
+
+        fn nx_form(dir: &Path, title: u64) -> PathBuf {
+            let path = dir.join(format!("FEFW-{title:016X}.nx"));
+            std::fs::write(
+                &path,
+                nx_archive(
+                    title,
+                    1,
+                    &[
+                        ("exefs/main", main_module()),
+                        ("exefs/main.npdm", npdm()),
+                        ("romfs/GameData.bin", romfs_file()),
+                    ],
+                ),
+            )
+            .unwrap();
+            path
+        }
+
+        /// The same dump in every form the launcher accepts, as `(name, path)`.
+        /// `ids` are the four package title ids, so two tests never unpack into
+        /// the same work folder.
+        fn forms(dir: &Path, ids: [u64; 4]) -> Vec<(&'static str, PathBuf)> {
+            let folder = write_dump(&dir.join("dump"));
+            let nup = dir.join("FEFW.nup");
+            write_nup(
+                &nup,
+                ids[0],
+                1,
+                &[("main", main_module()), ("main.npdm", npdm())],
+                &[("GameData.bin", romfs_file())],
+            );
+            vec![
+                ("folder", folder),
+                ("nup", nup),
+                ("nsp", nsp_form(dir, ids[1])),
+                ("xci", xci_form(dir, ids[2])),
+                ("nx", nx_form(dir, ids[3])),
+            ]
+        }
+
+        /// Removes what detection unpacked for `ids`, so a test leaves no copy behind.
+        fn forget(ids: [u64; 4]) {
+            let Some(work) = Config::work_dir() else { return };
+            let _ = std::fs::remove_dir_all(work.join("nup").join(format!("{:016X}-v1", ids[0])));
+            let _ = std::fs::remove_dir_all(work.join("nx").join(format!("{:016X}-v1", ids[3])));
+            for (kind, id) in [("nsp", ids[1]), ("xci", ids[2])] {
+                let prefix = format!("{id:016X}-");
+                if let Ok(entries) = std::fs::read_dir(work.join(kind)) {
+                    for entry in entries.flatten() {
+                        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                            let _ = std::fs::remove_dir_all(entry.path());
+                        }
+                    }
+                }
+            }
+        }
+
         fn detect(root: &Path) -> GameData {
             detect_with(
                 &Paths {
@@ -4018,66 +4394,53 @@ mod tests {
             )
         }
 
-        /// `use_nup` keeps its extracted copy in the work folder, keyed by the package's title id and version.
-        fn remove_extracted_copy(title_id: u64) {
-            if let Some(work) = Config::work_dir() {
-                let _ = std::fs::remove_dir_all(work.join("nup").join(format!("{title_id:016X}-v1")));
-            }
-        }
-
         #[test]
-        fn a_nup_and_the_folder_of_the_same_dump_report_the_same_game() {
+        fn every_form_reports_the_same_game() {
             let dir = scratch("identity");
-            let folder = write_dump(&dir.join("dump"));
-            let nup = dir.join("FEFW.nup");
-            write_nup(
-                &nup,
-                TITLE_ID,
-                1,
-                &[("main", main_module()), ("main.npdm", npdm())],
-                &[("GameData.bin", romfs_file())],
-            );
-
-            let from_folder = detect(&folder);
-            let from_nup = detect(&nup);
+            let ids = [TITLE_ID, NSP_TITLE_ID, XCI_TITLE_ID, NX_TITLE_ID];
+            let forms = forms(&dir, ids);
+            let from_folder = detect(&forms[0].1);
 
             assert_eq!(
                 crate::patches::main_build_id(&from_folder.exefs.as_ref().unwrap().join("main")),
                 Some(build_id()),
                 "the folder's main does not carry the build ID the test set"
             );
-            assert_eq!(
-                identity(&from_folder),
-                identity(&from_nup),
-                "a .nup and the same dump as a folder were described as different games"
-            );
-
+            let want = identity(&from_folder);
             let card = |g: &GameData| {
                 g.checks
                     .iter()
                     .find(|c| c.label == "Game build")
                     .map(|c| (c.severity, c.detail.clone()))
             };
-            assert!(card(&from_folder).is_some(), "the Game build check must run for both forms");
-            assert_eq!(card(&from_folder), card(&from_nup));
-            remove_extracted_copy(TITLE_ID);
+            assert!(
+                card(&from_folder).is_some(),
+                "the Game build check must run for every form"
+            );
+            for (name, path) in &forms[1..] {
+                let g = detect(path);
+                assert_eq!(
+                    want,
+                    identity(&g),
+                    "a {name} and the same dump as a folder were described as different games: {:?}",
+                    g.checks
+                );
+                assert_eq!(card(&from_folder), card(&g), "{name}: the Game build check differs");
+            }
+            forget(ids);
             let _ = std::fs::remove_dir_all(&dir);
         }
 
         #[test]
-        fn the_same_patch_writes_the_same_bytes_to_a_nup_and_to_the_folder_dump() {
+        fn every_form_takes_the_same_patch() {
             let dir = scratch("patch");
-            let folder = write_dump(&dir.join("dump"));
-            let nup = dir.join("FEFW.nup");
-            write_nup(
-                &nup,
+            let ids = [
                 PATCH_TITLE_ID,
-                1,
-                &[("main", main_module()), ("main.npdm", npdm())],
-                &[("GameData.bin", romfs_file())],
-            );
-            let from_folder = detect(&folder);
-            let from_nup = detect(&nup);
+                PATCH_NSP_TITLE_ID,
+                PATCH_XCI_TITLE_ID,
+                PATCH_NX_TITLE_ID,
+            ];
+            let forms = forms(&dir, ids);
 
             let mods = dir.join("mods");
             std::fs::create_dir_all(mods.join("Same patch").join("exefs")).unwrap();
@@ -4088,34 +4451,42 @@ mod tests {
             .unwrap();
 
             let mut outcomes = Vec::new();
-            for (i, g) in [&from_folder, &from_nup].into_iter().enumerate() {
-                let main = g.exefs.as_ref().unwrap().join("main");
+            for (name, path) in &forms {
+                let g = detect(path);
+                let main = g
+                    .exefs
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{name}: no ExeFS: {:?}", g.checks))
+                    .join("main");
                 assert_eq!(
-                    std::fs::read(&main).unwrap_or_else(|e| panic!("form {i} {}: {e}", main.display())),
+                    std::fs::read(&main).unwrap_or_else(|e| panic!("{name} {}: {e}", main.display())),
                     main_module(),
-                    "form {i} handed the build different module bytes"
+                    "{name} handed the build different module bytes"
                 );
-                let copy = dir.join(format!("main-{i}"));
+                let copy = dir.join(format!("main-{name}"));
                 std::fs::copy(&main, &copy).unwrap();
                 let ins = crate::patches::inspect(
                     &mods,
                     crate::patches::main_build_id(&copy),
                     Some(std::fs::metadata(&copy).unwrap().len()),
                 );
-                assert!(ins.can_build(), "form {i}: {:?}", ins.errors());
+                assert!(ins.can_build(), "{name}: {:?}", ins.errors());
                 let applied = crate::patches::apply(&ins, &copy).unwrap();
-                assert_eq!(applied.count, 2, "form {i} did not write both records");
-                outcomes.push((ins.fingerprint(), applied.patched_sha256, std::fs::read(&copy).unwrap()));
+                assert_eq!(applied.count, 2, "{name} did not write both records");
+                outcomes.push((*name, ins.fingerprint(), applied.patched_sha256, std::fs::read(&copy).unwrap()));
             }
-            assert_eq!(
-                outcomes[0].0, outcomes[1].0,
-                "the patch fingerprint differs between a folder and a .nup, so one would rebuild and the other would not"
-            );
-            assert_eq!(outcomes[0].1, outcomes[1].1, "the patched bytes differ between a folder and a .nup");
-            assert_eq!(outcomes[0].2, outcomes[1].2);
-            assert_eq!(&outcomes[0].2[0x120..0x124], &[0x90, 0x90, 0x90, 0x90]);
-            assert_eq!(outcomes[0].2[0x12C], 0xC3);
-            remove_extracted_copy(PATCH_TITLE_ID);
+            let (first, first_fingerprint, first_sha, first_bytes) = &outcomes[0];
+            for (name, fingerprint, sha, bytes) in &outcomes[1..] {
+                assert_eq!(
+                    first_fingerprint, fingerprint,
+                    "the patch fingerprint of {name} and {first} differs, so one would rebuild and the other would not"
+                );
+                assert_eq!(first_sha, sha, "the patched bytes of {name} and {first} differ");
+                assert_eq!(first_bytes, bytes, "{name} and {first} were patched differently");
+            }
+            assert_eq!(&first_bytes[0x120..0x124], &[0x90, 0x90, 0x90, 0x90]);
+            assert_eq!(first_bytes[0x12C], 0xC3);
+            forget(ids);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
