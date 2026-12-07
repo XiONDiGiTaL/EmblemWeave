@@ -114,6 +114,15 @@ try {
     }
     if (-not (Test-Path $exe)) { throw "missing $exe (build it, or drop -SkipBuild)" }
 
+    # The stamp above records what was intended; the executable records what it is. A reused target/ can hold a launcher
+    # built from a commit this branch no longer has, and the stamp written by a "fresh" cargo run then describes a tree
+    # the binary never saw. Compare the artifact itself with HEAD before it enters a package.
+    try {
+        & (Join-Path $PSScriptRoot 'check_exe_revision.ps1') -Exe $exe -ExpectedCommit $commit
+    } catch {
+        if ($AllowStaleBuild) { Write-Warning $_.Exception.Message } else { throw }
+    }
+
     # 2. The shader translator, published once with its own .NET runtime. Kept out of git (engine .gitignore has *.exe).
     $translator = Join-Path $repo 'engine\fefw-recomp\tools\shaders\prebuilt\win-x64\spirv_harness.exe'
     if (-not (Test-Path $translator)) {

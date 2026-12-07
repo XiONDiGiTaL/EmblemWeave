@@ -13,7 +13,8 @@
 # target) and every other file in backups\ are left alone.
 param(
     [string]$InstallDir = 'E:\EmblemWeave',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$AllowStaleBuild
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -31,6 +32,14 @@ if (-not $SkipBuild) {
 }
 if (-not (Test-Path -LiteralPath $built -PathType Leaf)) {
     throw "no launcher at $built; run without -SkipBuild, or build it first"
+}
+
+# Never install a launcher built from another commit: after a rebase or a worktree build, target\release can hold an
+# executable whose embedded revision is not in this branch at all. The check reads the executable, not a stamp.
+try {
+    & (Join-Path $PSScriptRoot 'check_exe_revision.ps1') -Exe $built -Repo $repo
+} catch {
+    if ($AllowStaleBuild) { Write-Warning $_.Exception.Message } else { throw }
 }
 
 if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) { throw "no install folder at $InstallDir" }

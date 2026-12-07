@@ -2,24 +2,61 @@
 //!
 //! Records the git revision for the About page and, on Windows, embeds the
 //! EmblemWeave icon and version information into the executable.
+//!
+//! The launcher also carries the full commit as `ew-build-commit:<sha>` so a
+//! deploy script can compare the exact artifact with HEAD (tools/check_exe_revision.ps1).
+//! A stale revision cannot be noticed from the tree alone: after a rebase the
+//! tree can be identical while HEAD names a different commit, and a reused
+//! `target/` then ships the old binary. The deploy guard refuses that.
 
-fn main() {
-    let rev = std::process::Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|| "unknown".into());
-    println!("cargo:rustc-env=EW_GIT_REV={rev}");
-    // HEAD names the branch; the branch ref (or packed-refs) moves on every commit.
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
-    if let Ok(head) = std::fs::read_to_string("../../.git/HEAD") {
-        if let Some(r) = head.trim().strip_prefix("ref: ") {
-            println!("cargo:rerun-if-changed=../../.git/{r}");
+use std::path::PathBuf;
+use std::process::Command;
+
+fn git(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// Every path whose change moves HEAD. `../../.git` is the worktree pointer file in a linked worktree (`.worktrees/*`),
+/// not a directory, so the ref is resolved through `git rev-parse --absolute-git-dir` instead of guessed. Cargo ignores
+/// paths that do not exist yet and starts watching them once they appear.
+fn watch_git() {
+    let mut paths: Vec<PathBuf> = vec![
+        PathBuf::from("../../.git/HEAD"),
+        PathBuf::from("../../.git/index"),
+        PathBuf::from("../../.git/packed-refs"),
+    ];
+    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]).map(PathBuf::from) {
+        paths.push(dir.join("HEAD"));
+        paths.push(dir.join("index"));
+        paths.push(dir.join("packed-refs"));
+        paths.push(dir.join("refs"));
+        if let Ok(head) = std::fs::read_to_string(dir.join("HEAD")) {
+            if let Some(r) = head.trim().strip_prefix("ref: ") {
+                paths.push(dir.join(r));
+            }
         }
     }
-    println!("cargo:rerun-if-changed=../../.git/packed-refs");
+    for p in paths {
+        println!("cargo:rerun-if-changed={}", p.display());
+    }
+}
+
+fn main() {
+    let commit = git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".into());
+    let short = git(&["rev-parse", "--short", "HEAD"])
+        .unwrap_or_else(|| commit.chars().take(7).collect::<String>());
+    println!("cargo:rustc-env=EW_GIT_REV={short}");
+    println!("cargo:rustc-env=EW_BUILD_COMMIT={commit}");
+    watch_git();
     println!("cargo:rerun-if-changed=assets/icon.ico");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

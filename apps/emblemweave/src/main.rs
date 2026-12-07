@@ -2436,6 +2436,12 @@ fn main() -> eframe::Result<()> {
     if args.iter().any(|a| a == "--write-storage-probe") {
         write_storage_probe();
     }
+    // The commit this binary was built from, for the deploy guard (tools/check_exe_revision.ps1). A rebuilt tree can
+    // still yield an old executable when `target/` is reused; this line lets a script compare the artifact with HEAD.
+    if args.iter().any(|a| a == "--build-commit") {
+        println!("ew-build-commit:{}", env!("EW_BUILD_COMMIT"));
+        return Ok(());
+    }
     // Read-only evidence for issue #70: hash the effective ExeFS and RomFS from
     // a `.nup` and from an extracted folder, write both manifests and the
     // per-path differences as JSON, and exit 2 when they differ. This does not
