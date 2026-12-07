@@ -41,6 +41,7 @@ tools/lib/
 tools/share/
 tools/include/
 tools/fetch.log
+tools/sccache/
 obj/
 .vs/
 .venv/

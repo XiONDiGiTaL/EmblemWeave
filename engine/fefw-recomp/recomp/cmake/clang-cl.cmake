@@ -20,7 +20,10 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # the debug info format of an exe built here is not useful to the oracles: keep objects small
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
 if(NOT DEFINED ENV{NX_NO_SCCACHE})
-  find_program(NX_SCCACHE sccache HINTS "$ENV{LOCALAPPDATA}/Microsoft/WinGet/Links")
+  # A winget install links it into the WinGet folder; a checkout that fetched the release itself (scripts/fetch_sccache.ps1)
+  # keeps it in tools/sccache beside the other vendored tools. Either way it must be a real executable: sccache is optional.
+  find_program(NX_SCCACHE sccache HINTS "$ENV{LOCALAPPDATA}/Microsoft/WinGet/Links"
+               "${CMAKE_CURRENT_LIST_DIR}/../../tools/sccache")
   if(NX_SCCACHE)
     set(CMAKE_C_COMPILER_LAUNCHER "${NX_SCCACHE}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${NX_SCCACHE}")
