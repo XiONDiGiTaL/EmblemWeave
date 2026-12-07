@@ -13,6 +13,12 @@ valid records. Cancel and the 20-second deadline terminate the helper process,
 so a blocked `ReadProcessMemory` cannot hold the launcher. Partial results are
 discarded after cancel, timeout or game exit.
 
+Each pass has its own share of the deadline (the heap gets half), so a heap that
+is larger than the time left cannot use up the whole budget and leave the later
+passes unrun: the guest-range and fallback passes start with the rest. A pass
+that stopped early also does not mark the ground it never read as covered, so
+the fallback finishes that ground instead of skipping it.
+
 Each candidate must pass the unit-record checks: five non-zero growth bytes in
 multiples of five, three zero bytes, max HP, current HP no greater than max HP,
 level 1–40, and a running EXP total in the valid range. The UI shows the
@@ -37,6 +43,16 @@ record and refuses a stale one (counting it as a refused write) before any field
 per unit or per cheat. Switching a cheat off stops holding it; it does not restore values it already wrote (Max stats
 leaves the 99s in place). When the game stops, the page drops the found records and turns these switches off instead
 of showing a switch that no thread is applying.
+
+## Save editing
+
+The Saves page's editor writes in place and refuses anything that would change
+the save's shape: a payload whose length changed, a block table that was intact
+before the edit and is not now, or a slot file that changed on disk after the
+editor opened it (a game autosave, or a second editor) is refused with the reason
+and nothing is written. Every save keeps the file it replaces, so repeated edits
+stay reversible: `.orig` for the first edit of a slot, then one numbered `.bak`
+per later save, listed and restorable on the Saves page.
 
 ## Selected-unit actions
 

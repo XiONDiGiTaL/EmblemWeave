@@ -100,3 +100,10 @@ After every run, `tasklist` showed no `EmblemWeave.exe` child: the job is reaped
   load described above; it is covered by the heap-first and candidate tests but has **not** yet been re-measured against
   a running battle in this checkout. The 0.80 s/6 fps figures above are the earlier implementation's measurements.
 - `Cargo.toml` gains the `Win32_System_JobObjects`, `Win32_System_Kernel` and `Win32_Security` windows-sys features.
+- **2026-12-07 follow-up (issue #151):** each pass now gets its own slice of the deadline (the heap gets half) and the
+  next pass starts with the remainder instead of being skipped when the previous one timed out; only pieces actually read
+  are treated as covered. Before this, a heap larger than the time left set `timed_out` and the guest-range and fallback
+  passes never ran, so the scan could only report zero units. Covered by
+  `cheats::tests::a_heap_that_outlasts_its_share_still_lets_the_guest_pass_run` and
+  `a_pass_that_stopped_early_does_not_cover_ground_it_never_read`. Still not re-measured against a live battle in this
+  checkout.
