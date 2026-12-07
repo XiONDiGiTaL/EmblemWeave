@@ -139,6 +139,7 @@ bool glow_slider(const char* id, float* value, float lo, float hi, const char* f
     std::snprintf(text, sizeof text, fmt, static_cast<double>(*value));
     const ImVec2 text_size = ImGui::CalcTextSize(text);
     dl->AddText(ImVec2(max.x - text_size.x, min.y + (height - text_size.y) * 0.5f), rgba(kInk), text);
+    ImGui::LogText("%s", text);   // the readout is drawn directly; also let UI logging and tests see it
     ImGui::PopID();
     return changed;
 }
