@@ -294,20 +294,89 @@ impl Slot {
         Ok(slot)
     }
 
+    /// Problems with the payload's block table, empty when it is intact. Every
+    /// block must start and end inside the payload and no two may overlap.
+    /// `blocks()` already drops entries that do not resolve; this catches a
+    /// table that still parses but describes overlapping or out-of-range
+    /// regions, which the game's loader would follow into unrelated objects.
+    pub fn structure_problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut prev_end = 0usize;
+        for b in self.blocks() {
+            if b.start < 4 || b.end > self.payload.len() || b.start >= b.end {
+                out.push(format!(
+                    "block {} at 0x{:X}-0x{:X} is outside the {}-byte payload",
+                    b.name,
+                    b.start,
+                    b.end,
+                    self.payload.len()
+                ));
+            }
+            if b.start < prev_end {
+                out.push(format!("block {} at 0x{:X} overlaps the block before it", b.name, b.start));
+            }
+            prev_end = prev_end.max(b.end);
+        }
+        out
+    }
+
     /// Write the slot back. The first write keeps the untouched original as
-    /// `<slot>.orig`; the new file is written beside the slot, checked with the
-    /// same decoder and checksums the game uses, and only then swapped in.
+    /// `<slot>.orig` and every later write keeps the file it replaces as the
+    /// next `<slot>.bakN`, so repeated edits stay recoverable one step back.
+    /// The new file is written beside the slot, checked with the same decoder
+    /// and checksums the game uses, and only then swapped in.
     pub fn save(&mut self) -> Result<(), String> {
+        // The bytes this slot was opened from (or last saved as) still have to
+        // be the bytes on disk. A game autosave or a second editor between the
+        // open and the save would otherwise be silently overwritten, and the
+        // offsets this editor holds would no longer describe the file.
+        if self.path.is_file() {
+            let on_disk = std::fs::read(&self.path).map_err(|e| format!("reading {}: {e}", self.path.display()))?;
+            if on_disk != self.raw {
+                return Err(format!(
+                    "{} changed on disk since the editor opened it, so nothing was written. Close and reopen the slot to edit the current save",
+                    self.path.display()
+                ));
+            }
+        }
+        // Every current edit writes in place. A payload that changed length
+        // means an edit resized the object tree, which moves every block after
+        // it and leaves the game reading pointers into the wrong bytes.
+        let opened = Self::from_bytes(&self.path, self.raw.clone()).ok();
+        if let Some(before) = &opened {
+            if before.payload.len() != self.payload.len() {
+                return Err(format!(
+                    "the edited payload is {} bytes, but this slot's is {}; the edit resized the object tree, so nothing was written",
+                    self.payload.len(),
+                    before.payload.len()
+                ));
+            }
+            // A block table that was intact before the edit and is not now was
+            // written into by one of the edits. Refuse it rather than hand the
+            // game a container whose pointers disagree with its bytes.
+            if before.structure_problems().is_empty() && !self.structure_problems().is_empty() {
+                return Err(format!(
+                    "the edit damaged the save's block table ({}), so nothing was written. Reopen the slot and try again",
+                    self.structure_problems().join("; ")
+                ));
+            }
+        }
         let bytes = self.to_bytes();
         // Validate exactly what will land on disk before replacing the slot. A
         // checksum or frame that the game's native decoder rejects must never
         // be written, even if the in-memory payload looked readable.
         let check = Self::checked(&self.path, bytes.clone(), "edited slot")?;
-        // Only a slot that passed validation may leave an original behind: a
-        // refused first save must not create .orig for a file it never wrote.
+        // Only a slot that passed validation may leave a backup behind: a
+        // refused save must not create .orig for a file it never wrote.
         let orig = with_suffix(&self.path, ".orig");
-        if self.path.is_file() && !orig.exists() {
+        let first_save = !orig.exists();
+        if self.path.is_file() && first_save {
             std::fs::copy(&self.path, &orig).map_err(|e| format!("keeping the original: {e}"))?;
+        } else if self.path.is_file() {
+            // The first save's predecessor is `.orig`; every later save keeps
+            // what it replaces as the next numbered backup, which the Saves
+            // page already lists and restores.
+            crate::saves::keep_slot_backup(&self.path).map_err(|e| format!("keeping the previous save: {e}"))?;
         }
         let tmp = with_suffix(&self.path, ".tmp");
         std::fs::write(&tmp, &bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
@@ -1939,15 +2008,142 @@ mod tests {
     #[test]
     fn save_refuses_bytes_the_slot_cannot_read_and_leaves_the_file_alone() {
         let (dir, file) = temp_slot("save-refused", &[1, 2, 3, 4]);
+        // No magic at offset 0: what save() builds cannot be read back as a slot. The file holds exactly what the slot
+        // was opened from, so the check that runs is the serialization one, not the changed-on-disk one.
+        let raw = vec![0u8; 0x124];
+        std::fs::write(&file, &raw).unwrap();
         let before = std::fs::read(&file).unwrap();
-        // No magic at offset 0: what save() builds cannot be read back as a slot.
-        let mut slot = super::Slot { path: file.clone(), raw: vec![0u8; 0x124], zstd_at: 0x124, payload: vec![9; 4] };
+        let mut slot = super::Slot { path: file.clone(), raw, zstd_at: 0x124, payload: vec![9; 4] };
         let err = slot.save().unwrap_err();
         assert!(err.contains("not a Fortune's Weave save slot"), "{err}");
         assert_eq!(std::fs::read(&file).unwrap(), before, "the slot file must not change");
         assert!(!super::with_suffix(&file, ".tmp").exists());
         assert!(!super::with_suffix(&file, ".orig").exists(), "a refused save must not keep an original");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A payload with one `GameUserData` block and a player record, so a gold
+    /// or karma edit has a target and the block table is real.
+    fn payload_with_player(gold: u32, karma: u32) -> Vec<u8> {
+        let mut p = vec![0u8; 0x200];
+        let table = 0x20usize;
+        p[..4].copy_from_slice(&((table + 32) as u32).to_le_bytes());
+        p[table..table + 4].copy_from_slice(&super::fnv1_32(b"GameUserData").to_le_bytes());
+        p[table + 4..table + 8].copy_from_slice(&((0x100usize + 32) as u32).to_le_bytes());
+        let gud = 0x100usize;
+        p[gud..gud + 4].copy_from_slice(&((0x1A0usize + 32) as u32).to_le_bytes());
+        p[gud + 4] = 23;
+        p[gud + 10..gud + 14].copy_from_slice(&gold.to_le_bytes());
+        p[gud + 14..gud + 18].copy_from_slice(&5u32.to_le_bytes());
+        p[gud + 19..gud + 23].copy_from_slice(&karma.to_le_bytes());
+        p
+    }
+
+    /// Editing the same slot again and again, reopening it from disk between edits so every cycle sees exactly what the
+    /// game would, keeps it loadable: the checksums and frame stay valid, the block table does not move, and the value
+    /// written in each cycle is the one that comes back.
+    #[test]
+    fn repeated_edits_keep_the_slot_loadable() {
+        let (dir, file) = temp_slot("repeated", &payload_with_player(10, 0));
+        let mut slot = super::Slot::open(&file).unwrap();
+        let blocks = slot.blocks();
+        assert_eq!(blocks.len(), 1);
+        for cycle in 0..6u32 {
+            let mut pl = slot.player().expect("a player record");
+            pl.gold = 1_000 + cycle;
+            pl.karma = 50 + cycle;
+            assert!(slot.set_player(&pl));
+            slot.save().unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
+            slot = super::Slot::open(&file).unwrap();
+            assert!(slot.verify().is_empty(), "cycle {cycle}: {:?}", slot.verify());
+            slot.native_check().unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
+            assert_eq!(slot.player().unwrap().gold, 1_000 + cycle, "cycle {cycle}");
+            assert_eq!(slot.player().unwrap().karma, 50 + cycle, "cycle {cycle}");
+            assert_eq!(slot.blocks(), blocks, "cycle {cycle}: the block table moved");
+            assert!(slot.structure_problems().is_empty(), "cycle {cycle}: {:?}", slot.structure_problems());
+        }
+        assert!(super::with_suffix(&file, ".orig").is_file());
+        assert!(!super::with_suffix(&file, ".tmp").exists(), "no staging file is left behind");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Every save keeps the file it replaced: the untouched original once, then one numbered backup per save. The
+    /// newest backup is the state the last save replaced, so a later edit that validates but still turns out wrong in
+    /// the game can be rolled back one step instead of only all the way to the original.
+    #[test]
+    fn every_save_keeps_the_state_it_replaced() {
+        let (dir, file) = temp_slot("backups", &payload_with_player(10, 0));
+        let mut slot = super::Slot::open(&file).unwrap();
+        let original = std::fs::read(&file).unwrap();
+        let mut replaced = Vec::new();
+        for cycle in 0..3u32 {
+            replaced.push(std::fs::read(&file).unwrap());
+            let mut pl = slot.player().unwrap();
+            pl.gold = 2_000 + cycle;
+            slot.set_player(&pl);
+            slot.save().unwrap();
+            slot = super::Slot::open(&file).unwrap();
+        }
+        let kept = crate::saves::slot_backups(&file);
+        assert_eq!(kept.len(), 3, "the original and one copy per later save: {kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), original);
+        assert_eq!(std::fs::read(kept.last().unwrap()).unwrap(), replaced[2], "the newest backup is the state the last save replaced");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An edit that resizes the payload is refused before anything is written: moving a block would leave the game
+    /// reading pointers into the wrong bytes.
+    #[test]
+    fn an_edit_that_resizes_the_payload_is_refused() {
+        let (dir, file) = temp_slot("resize", &payload_with_player(10, 0));
+        let mut slot = super::Slot::open(&file).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        slot.payload.push(0);
+        let err = slot.save().unwrap_err();
+        assert!(err.contains("resized the object tree"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the slot file must not change");
+        assert!(!super::with_suffix(&file, ".tmp").exists());
+        assert!(!super::with_suffix(&file, ".orig").exists(), "a refused save must not keep an original");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A slot the game (or another editor) wrote after this editor opened it is not overwritten: the newer file is
+    /// kept and the edit is refused with an explanation, so play progress is never silently replaced with stale state.
+    #[test]
+    fn a_slot_changed_on_disk_is_not_overwritten() {
+        let (dir, file) = temp_slot("changed", &payload_with_player(10, 0));
+        let mut slot = super::Slot::open(&file).unwrap();
+        std::fs::write(&file, slot_bytes(&payload_with_player(999, 0))).unwrap();
+        let newer = std::fs::read(&file).unwrap();
+        let mut pl = slot.player().unwrap();
+        pl.gold = 12_345;
+        slot.set_player(&pl);
+        let err = slot.save().unwrap_err();
+        assert!(err.contains("changed on disk"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), newer, "the newer file is kept");
+        assert!(!super::with_suffix(&file, ".tmp").exists());
+        assert!(!super::with_suffix(&file, ".orig").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A block table that describes overlapping or out-of-range regions is reported; an intact one is not.
+    #[test]
+    fn block_table_damage_is_reported() {
+        let (ok_dir, ok_file) = temp_slot("structure-ok", &payload_with_player(1, 0));
+        let clean = super::Slot::open(&ok_file).unwrap();
+        assert!(clean.structure_problems().is_empty(), "{:?}", clean.structure_problems());
+        let _ = std::fs::remove_dir_all(ok_dir);
+
+        // A second entry whose block starts inside the first one: the table parses, but the regions overlap.
+        let mut p = payload_with_player(1, 0);
+        let table = 0x20usize;
+        p[table + 8..table + 12].copy_from_slice(&super::fnv1_32(b"Header").to_le_bytes());
+        p[table + 12..table + 16].copy_from_slice(&((0x120usize + 32) as u32).to_le_bytes());
+        p[0x120..0x124].copy_from_slice(&((0x1A0usize + 32) as u32).to_le_bytes());
+        let (bad_dir, bad_file) = temp_slot("structure-bad", &p);
+        let damaged = super::Slot::open(&bad_file).unwrap();
+        assert!(!damaged.structure_problems().is_empty(), "overlapping blocks must be reported");
+        let _ = std::fs::remove_dir_all(bad_dir);
     }
 
     #[test]
@@ -2067,6 +2263,87 @@ mod tests {
 mod edits {
     use super::Ids;
     use std::path::Path;
+
+    /// The player's own slots, read-only: every one must decode, pass its checksums, satisfy the game's own zstd
+    /// decoder and keep a consistent block table. Then one copy of the most-recently edited slot takes three gold
+    /// edits in a row, reopening from disk between them, which is the reported "edit, then edit again" sequence.
+    /// `#[ignore]`: it reads the local save folder, which CI does not have.
+    #[test]
+    #[ignore]
+    fn real_saves_validate_and_survive_repeated_edits() {
+        let Some(save) = crate::config::Config::save_dir() else { return };
+        let dir = crate::saves::account_dir(&save).join("000");
+        let mut checked = 0usize;
+        let mut target: Option<std::path::PathBuf> = None;
+        let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if name.contains('.') {
+                continue; // .orig, .bakN, .tmp and friends are backups, not slots
+            }
+            let slot = match super::Slot::open(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    println!("{name}: OPEN FAILED: {e}");
+                    continue;
+                }
+            };
+            checked += 1;
+            let problems = slot.verify();
+            let native = slot.native_check();
+            println!(
+                "{name}: {} bytes, payload {} bytes, {} block(s), checksums {}, native decoder {}, structure {}",
+                slot.raw.len(),
+                slot.payload.len(),
+                slot.blocks().len(),
+                if problems.is_empty() { "ok".to_string() } else { problems.join(", ") },
+                match &native {
+                    Ok(()) => "ok".to_string(),
+                    Err(e) => format!("FAILED: {e}"),
+                },
+                if slot.structure_problems().is_empty() { "ok".to_string() } else { slot.structure_problems().join("; ") }
+            );
+            assert!(problems.is_empty(), "{name}: {problems:?}");
+            assert!(native.is_ok(), "{name}: {native:?}");
+            assert!(slot.structure_problems().is_empty(), "{name}: {:?}", slot.structure_problems());
+            if name.contains("Chapter") {
+                target = Some(path);
+            }
+        }
+        assert!(checked > 0, "no slot in {} was readable", dir.display());
+        let Some(target) = target else { return };
+        let copy_dir = std::env::temp_dir().join(format!("ew-real-repeat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&copy_dir);
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let copy = copy_dir.join("slot");
+        std::fs::copy(&target, &copy).unwrap();
+        let mut slot = super::Slot::open(&copy).unwrap();
+        let blocks = slot.blocks();
+        let opened = slot.payload.len();
+        let start = slot.player().expect("a player record").gold;
+        for cycle in 1..=3u32 {
+            let mut pl = slot.player().unwrap();
+            pl.gold = start.wrapping_add(cycle);
+            slot.set_player(&pl);
+            slot.save().unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
+            slot = super::Slot::open(&copy).unwrap();
+            assert!(slot.verify().is_empty(), "cycle {cycle}: {:?}", slot.verify());
+            slot.native_check().unwrap();
+            assert_eq!(slot.payload.len(), opened, "cycle {cycle}: the payload changed size");
+            assert_eq!(slot.blocks(), blocks, "cycle {cycle}: the block table moved");
+            assert_eq!(slot.player().unwrap().gold, start.wrapping_add(cycle), "cycle {cycle}");
+            println!("repeat cycle {cycle}: gold {}", slot.player().unwrap().gold);
+        }
+        println!("repeat: {} backup(s) kept {}", crate::saves::slot_backups(&copy).len(), crate::saves::slot_backups(&copy).len());
+        let _ = std::fs::remove_dir_all(copy_dir);
+    }
 
     /// Edits a copy of the real Auto slot, when it is here: a class-history
     /// entry, a mastery, an item, gold and karma, a named flag, a convoy row

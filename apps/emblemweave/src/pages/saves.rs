@@ -3362,13 +3362,9 @@ fn editor(
                                     saved = true;
                                     (
                                         format!(
-                                            "Saved {}; the original is kept as {}.orig",
+                                            "Saved {}. The file it replaced is kept beside it: {} on the first edit of a slot, then a numbered .bak copy on every later one.",
                                             ed.slot.path.display(),
-                                            ed.slot
-                                                .path
-                                                .file_name()
-                                                .unwrap_or_default()
-                                                .to_string_lossy()
+                                            ".orig"
                                         ),
                                         Tone::Ok,
                                     )
