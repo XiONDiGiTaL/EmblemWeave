@@ -38,6 +38,13 @@ limit. Set `NX_JOBS` to an integer from 1 to 64 to override that choice for one 
 `$env:NX_JOBS = 6`). An invalid value is ignored and named in the build log rather than silently becoming one job.
 The chosen count and the reason are written to the job log before the compiler starts.
 
+A build with nothing to do costs about a second: `build_game.cmd` skips the CMake configure when a fingerprint of its
+inputs is unchanged (`recomp/scripts/configure_stamp.py`: the CMake files, the toolchain, the compiler and the environment
+the game folder reads) and a Ninja dry run then ends the build before the MSVC environment is set up.
+`NX_FORCE_CONFIGURE=1` configures anyway. Object caching is sccache: `recomp/scripts/fetch_sccache.ps1` fetches a pinned
+release into `tools/sccache` (or use `winget install Mozilla.sccache`); without either the build simply runs without it.
+`docs/BUILD_VALIDATION.md` has the measurements and the limits.
+
 `-LibDir` is only for a checkout whose lifted libraries are somewhere else. The
 script now removes inherited `PYTHONPATH` and `PYTHONHOME` and sets
 `PYTHONNOUSERSITE=1` before it starts anything, the same environment the

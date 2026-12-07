@@ -55,7 +55,11 @@ The process count (`--jobs`, `FEFW_LIFT_JOBS`, `NX_LIFT_JOBS`) is not part of an
   keeps the full rebuild path.
 * Every entry carries a magic line, its body length and its SHA-256. A truncated, edited or unreadable entry is **deleted and
   recomputed**, never used: an interrupted lift cannot poison the next one.
-* Writes go to a temporary name and are moved into place, so a killed lift leaves either the old entry or none.
+* Writes go to a temporary name and are moved into place, so a killed lift leaves either the old entry or none. A replace
+  that fails because another build has the destination open is retried briefly, then given up: a lost write costs the next
+  lift a recomputation, never correctness.
+* A cache directory that cannot be created or written (read-only tree, a file in the way, a full disk) disables reuse with
+  one diagnostic line and the lift continues; the cache is never allowed to fail a build.
 * Least-recently-used pruning keeps 500 entries per module (about three generations of `main`). Deleting the directory is always
   safe.
 * Both hits and misses are logged per module: `lift cache: discovery reused, 152/153 shards reused, 1 lifted`.
@@ -73,7 +77,9 @@ A cached lift must write exactly what a clean lift writes. Checked with `diff -r
 | Lifter sources changed | cold cache through CMake: 153 shards lifted | **0 files rewritten** — no recompiles |
 
 `recomp/tests/test_liftcache.py` pins the key discipline (what a key covers, and that an entryhook does not invalidate discovery)
-and the corruption handling (truncated and foreign entries are dropped).
+and the failure handling (truncated, edited and foreign entries are dropped; an unwritable cache disables itself; concurrent
+writers and readers do not corrupt or lose an entry). `docs/BUILD_VALIDATION.md` records the wider validation: a clean-room
+build of all six modules, the per-input invalidation matrix against a clean lift, and the resource measurements.
 
 ## Measurements
 
@@ -83,7 +89,7 @@ Machine: 16 logical cores, Windows 11, `NX_JOBS=12`, lift `--jobs 10`. Wall cloc
 
 | Scenario | Before | After | Notes |
 |----------|--------|-------|-------|
-| No-change build | 10 s | 10 s | `ninja: no work to do`; the 10 s is the CMake configure pass |
+| No-change build | 10 s | **1.0 s** | the CMake configure pass is skipped when its input fingerprint is unchanged, and a `ninja -n` dry run with no work ends the build before the MSVC environment is set up (`docs/BUILD_VALIDATION.md` §4) |
 | Full lift, `main`, cold cache | 155 s | 145–155 s | discovery ~73 s, emission ~72 s; the first build pays this once |
 | Full lift, all six modules, cold cache | ~230 s | 233 s | 0 source files rewritten, so no recompiles |
 | Full lift, `main`, warm cache | 155 s | **11 s** | discovery reused, 153/153 shards restored |
@@ -97,9 +103,11 @@ The remaining cost after a hook change is one shard's translation, one `clang-cl
 ## Related stages
 
 * **Object caching** is sccache, wired through `recomp/cmake/clang-cl.cmake` (`CMAKE_C/CXX_COMPILER_LAUNCHER`, cache in
-  `work/build/sccache`, 20 GB). It is dormant on a machine without an `sccache` binary — `NX_SCCACHE-NOTFOUND` in
-  `CMakeCache.txt`, no second cache is added in its place. Install sccache (`winget install Mozilla.sccache`) to enable it;
-  `NX_NO_SCCACHE=1` turns it off for one build.
+  `work/build/sccache`, 20 GB). `recomp/scripts/fetch_sccache.ps1` puts a pinned release in `tools/sccache` (verified by
+  SHA-256, gitignored); `winget install Mozilla.sccache` works too. Without either, the build runs without object caching
+  (`NX_SCCACHE-NOTFOUND`) rather than failing; `NX_NO_SCCACHE=1` turns it off for one build. It is verified working
+  (`docs/BUILD_VALIDATION.md` §6): a recompiled shard is a hit, but a second build tree is not, because the lifted
+  source's absolute path is part of the key.
 * **Game data** is already read in place: a `.nup` of stored files is served from the package, a `.nx` RomFS is read from its
   blocks, and only a zstd-packed package is written out once (`work/romfs-overlay`). There is no full RomFS copy on the normal
   path.
