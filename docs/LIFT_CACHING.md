@@ -2,8 +2,8 @@
 
 The lift (`recomp/scripts/build_game.cmd fefw` → `python -m nxrecomp lift`) is the first stage of a game build and the
 expensive one: it reads the module, finds every function, translates it to C++ and writes the shards that CMake then compiles.
-Since 0.1.47 the lifter keeps its results in a content-addressed cache, so an unchanged half of a lift is restored instead of
-recomputed. This document records the design, the invalidation rules and the measurements taken on the reference machine.
+The lifter now keeps its results in a content-addressed cache, so an unchanged half of a lift is restored instead of recomputed.
+This document records the design, the invalidation rules and the measurements taken on the reference machine.
 
 ## What was there before
 
