@@ -700,9 +700,10 @@ def lift_module(spec, outdir, jobs=8, shards=0, bucket=0xC000, log=print, cache_
             pool.close()
     if cache.enabled:
         cache.prune()
-        log('%s: lift cache: discovery %s, %d/%d shards reused, %d lifted%s'
+        log('%s: lift cache: discovery %s, %d/%d shards reused, %d lifted%s%s'
             % (img.name, 'reused' if discovery_reused else 'computed', len(jobs_list) - len(missing), len(jobs_list),
-               len(missing), (', %d corrupt entries dropped' % cache.corrupt) if cache.corrupt else ''))
+               len(missing), (', %d corrupt entries dropped' % cache.corrupt) if cache.corrupt else '',
+               (', %d entries could not be stored' % cache.write_failures) if cache.write_failures else ''))
     first = {}
     for lp, e in sorted(resume):
         first.setdefault(lp, e)

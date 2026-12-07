@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import struct
+import time
 
 CACHE_VERSION = 1
 MAGIC = ('#nxrecomp-lift-cache %d\n' % CACHE_VERSION).encode('ascii')
@@ -76,7 +77,8 @@ def _package_digest(root):
     for path in sorted(paths):
         h.update(os.path.relpath(path, root).replace(os.sep, '/').encode('utf-8'))
         h.update(b'\0')
-        h.update(open(path, 'rb').read())
+        with open(path, 'rb') as f:      # not open(...).read(): a CPython refcount would close it, but the handle lives until then
+            h.update(f.read())
         h.update(b'\0')
     return h.hexdigest()
 
@@ -229,8 +231,15 @@ class LiftCache(object):
         self.hits = 0
         self.misses = 0
         self.corrupt = 0
+        self.write_failures = 0
         if self.enabled:
-            os.makedirs(root, exist_ok=True)
+            # A cache is an optimisation: a root that cannot be created (read-only tree, a file in the way, a full disk)
+            # must cost the full lift, never the build.  Report it once and carry on without reuse.
+            try:
+                os.makedirs(root, exist_ok=True)
+            except OSError as e:
+                self.enabled = False
+                self.log('lift cache: %s cannot be used (%s); lifting without reuse' % (root, e))
 
     def path(self, kind, key):
         return os.path.join(self.root, '%s-%s.bin' % (kind, key))
@@ -277,8 +286,19 @@ class LiftCache(object):
                 f.write(MAGIC)
                 f.write(('%s %d\n' % (hashlib.sha256(body).hexdigest(), len(body))).encode('ascii'))
                 f.write(body)
-            os.replace(tmp, path)
+            # On Windows a reader holding the destination open without FILE_SHARE_DELETE makes the replace fail, so two
+            # builds populating the same key would drop a write for no reason.  Retry briefly: the loser's entry is
+            # identical anyway, and a permanent failure still only costs the next lift a recomputation.
+            for attempt in range(4):
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
         except OSError as e:
+            self.write_failures += 1
             self.log('lift cache: could not store %s (%s); the lift continues without it' % (os.path.basename(path), e))
             try:
                 os.remove(tmp)
