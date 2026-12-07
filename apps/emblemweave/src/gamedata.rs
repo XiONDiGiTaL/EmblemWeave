@@ -3798,4 +3798,325 @@ mod tests {
             assert_eq!(safe_relative(&root, bad), None, "{bad:?} must be rejected");
         }
     }
+    /// A `.nup` and an extracted folder of the same dump must be the same game to everything a build keys on: the ExeFS
+    /// identity on the Game data card, the fingerprint of the active patches, and the bytes those patches write. The
+    /// container is built here rather than checked in as a binary, so every byte of it can be read in this file: it follows
+    /// the layout in `crates/ew-format/src/nup.rs` and the checked-in `tests/fixtures/make_nup.py` writes the same way.
+    mod same_game_two_forms {
+        use super::*;
+        use sha2::{Digest, Sha256};
+
+        /// The build ID of the dump the engine's `BUILDS` table was tested with, where an NSO header holds it.
+        const BUILD_ID: [u8; 20] = [
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
+            0xFE, 0x77,
+        ];
+        /// Deliberately not the retail title id: `use_nup` extracts into the work folder under the package's title and
+        /// version, and a test must never land where a real dump's copy lives.
+        const TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E01;
+        /// The patch test's own title id, because the two tests run at once and `use_nup` extracts per title id.
+        const PATCH_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E02;
+
+        fn scratch(name: &str) -> PathBuf {
+            let dir = std::env::temp_dir().join(format!("ew-same-game-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        /// An uncompressed `NSO0` module with the shape `Nso::parse`, the ExeFS patch parser and the build-ID check read:
+        /// a 0x100 header, the module name before the text segment, and three segments of bytes a patch can change.
+        fn main_module() -> Vec<u8> {
+            let mut m = vec![0u8; 0x300];
+            m[..4].copy_from_slice(b"NSO0");
+            m[0x0C..0x10].copy_from_slice(&0u32.to_le_bytes()); // flags: not compressed
+            m[0x10..0x14].copy_from_slice(&0x110u32.to_le_bytes()); // text at 0x110
+            m[0x18..0x1C].copy_from_slice(&0x100u32.to_le_bytes()); // text size
+            m[0x1C..0x20].copy_from_slice(&0x100u32.to_le_bytes()); // header size
+            m[0x20..0x24].copy_from_slice(&0x210u32.to_le_bytes()); // rodata at 0x210
+            m[0x28..0x2C].copy_from_slice(&0x40u32.to_le_bytes()); // rodata size
+            m[0x2C..0x30].copy_from_slice(&4u32.to_le_bytes()); // the name before the text is four bytes
+            m[0x30..0x34].copy_from_slice(&0x250u32.to_le_bytes()); // data at 0x250
+            m[0x38..0x3C].copy_from_slice(&0x30u32.to_le_bytes()); // data size
+            m[0x3C..0x40].copy_from_slice(&0x1000u32.to_le_bytes()); // bss
+            m[0x40..0x54].copy_from_slice(&BUILD_ID);
+            m[0x10C..0x110].copy_from_slice(b"main");
+            for (i, b) in m[0x110..0x300].iter_mut().enumerate() {
+                *b = (i as u8).wrapping_mul(7).wrapping_add(3);
+            }
+            m
+        }
+
+        /// A `main.npdm` whose name and category the Game data card reads, so the identity covers it.
+        fn npdm() -> Vec<u8> {
+            let mut n = vec![0u8; 0x80];
+            n[..4].copy_from_slice(b"META");
+            n[0x0C..0x10].copy_from_slice(&2u32.to_le_bytes()); // Application
+            n[0x20..0x24].copy_from_slice(b"main");
+            n
+        }
+
+        fn romfs_file() -> Vec<u8> {
+            b"EW-ROMS-FILE\n".repeat(8)
+        }
+
+        /// The folder a player points at: `exefs` and `romfs` side by side under one root.
+        fn write_dump(root: &Path) -> PathBuf {
+            std::fs::create_dir_all(root.join("exefs")).unwrap();
+            std::fs::create_dir_all(root.join("romfs")).unwrap();
+            std::fs::write(root.join("exefs").join("main"), main_module()).unwrap();
+            std::fs::write(root.join("exefs").join("main.npdm"), npdm()).unwrap();
+            std::fs::write(root.join("romfs").join("GameData.bin"), romfs_file()).unwrap();
+            root.to_path_buf()
+        }
+
+        /// The same ExeFS and RomFS in a `.nup`: a superblock, one base package, its directories and files in the table of
+        /// contents, the children lists, the name pool, then the file bytes and the title metadata.
+        fn write_nup(
+            path: &Path,
+            title_id: u64,
+            version: u32,
+            exefs: &[(&str, Vec<u8>)],
+            romfs: &[(&str, Vec<u8>)],
+        ) {
+            let mut names: Vec<&str> = vec!["root", "exefs", "romfs"];
+            names.extend(exefs.iter().map(|(name, _)| *name));
+            names.extend(romfs.iter().map(|(name, _)| *name));
+            let (mut pool, mut at) = (Vec::new(), std::collections::HashMap::new());
+            for name in &names {
+                at.insert(*name, pool.len() as u32);
+                pool.extend_from_slice(name.as_bytes());
+                pool.push(0);
+            }
+            let (n_dir, n_file) = (3u32, (exefs.len() + romfs.len()) as u32);
+            let mut children = vec![1u32, 2]; // root's two directories
+            for i in 0..n_file {
+                children.push(n_dir + i);
+            }
+            let toc_size =
+                0x30 + 0x40 + n_dir as usize * 0x18 + n_file as usize * 0x50 + children.len() * 4 + pool.len();
+            let data_off = (0x80 + toc_size + 0x7F) & !0x7F;
+
+            let mut data = Vec::new();
+            let mut entries = Vec::new();
+            for (name, bytes) in exefs.iter().chain(romfs.iter()) {
+                entries.push((*name, data_off + data.len(), bytes.clone()));
+                data.extend_from_slice(bytes);
+            }
+            let meta_off = data_off + data.len();
+            let mut meta = Vec::new();
+            for (tag, value) in [
+                (4u32, b"1.0.0\0".to_vec()),
+                (5, b"Synthetic dump\0".to_vec()),
+                (6, b"EmblemWeave tests\0".to_vec()),
+            ] {
+                meta.extend_from_slice(&tag.to_le_bytes());
+                meta.extend_from_slice(&(value.len() as u32).to_le_bytes());
+                meta.extend_from_slice(&value);
+            }
+            let total = meta_off + meta.len();
+
+            let mut toc = Vec::new();
+            toc.extend_from_slice(b"TOC\x01");
+            toc.extend_from_slice(&1u32.to_le_bytes());
+            toc.extend_from_slice(&(n_dir as u64).to_le_bytes());
+            toc.extend_from_slice(&(n_file as u64).to_le_bytes());
+            toc.extend_from_slice(&((toc_size - pool.len()) as u64).to_le_bytes()); // where the name pool starts
+            toc.extend_from_slice(&(pool.len() as u64).to_le_bytes());
+            toc.extend_from_slice(&0u64.to_le_bytes());
+            // The one package: a base game with root 0, the exefs directory at 1 and the romfs at 2.
+            toc.extend_from_slice(&title_id.to_le_bytes());
+            for v in [0u32, 1, 2, version] {
+                toc.extend_from_slice(&v.to_le_bytes());
+            }
+            toc.extend_from_slice(&[0, 0]); // Base
+            toc.extend_from_slice(&0u16.to_le_bytes());
+            toc.extend_from_slice(&0u32.to_le_bytes());
+            toc.extend_from_slice(&(meta_off as u64).to_le_bytes());
+            toc.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+            toc.extend_from_slice(&[0u8; 20]);
+            // Directories: name, name length, first child, child count, reserved.
+            for (name, first, count) in [
+                ("root", 0u32, 2u32),
+                ("exefs", 2, exefs.len() as u32),
+                ("romfs", 2 + exefs.len() as u32, romfs.len() as u32),
+            ] {
+                toc.extend_from_slice(&at[name].to_le_bytes());
+                toc.extend_from_slice(&(name.len() as u32).to_le_bytes());
+                toc.extend_from_slice(&first.to_le_bytes());
+                toc.extend_from_slice(&count.to_le_bytes());
+                toc.extend_from_slice(&0u64.to_le_bytes());
+            }
+            for (name, offset, bytes) in &entries {
+                toc.extend_from_slice(&at[*name].to_le_bytes());
+                toc.extend_from_slice(&(name.len() as u32).to_le_bytes());
+                toc.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                toc.extend_from_slice(&(*offset as u64).to_le_bytes());
+                toc.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                toc.extend_from_slice(&Sha256::digest(bytes));
+                toc.push(0); // stored, not compressed
+                toc.extend_from_slice(&[0u8; 15]);
+            }
+            for c in &children {
+                toc.extend_from_slice(&c.to_le_bytes());
+            }
+            toc.extend_from_slice(&pool);
+            assert_eq!(toc.len(), toc_size, "the test's table of contents is laid out wrong");
+
+            let mut head = vec![0u8; 0x80];
+            head[..4].copy_from_slice(b"NUP\x01");
+            head[4..6].copy_from_slice(&0x80u16.to_le_bytes());
+            head[6..8].copy_from_slice(&1u16.to_le_bytes());
+            head[8..16].copy_from_slice(&0x80u64.to_le_bytes());
+            head[16..24].copy_from_slice(&(toc_size as u64).to_le_bytes());
+            head[24..56].copy_from_slice(&Sha256::digest(&toc));
+            head[56..64].copy_from_slice(&(data_off as u64).to_le_bytes());
+            head[64..72].copy_from_slice(&(total as u64).to_le_bytes());
+            head[72..76].copy_from_slice(&1u32.to_le_bytes());
+            head[80..92].copy_from_slice(b"EW-SAME-GAME");
+
+            let mut image = head;
+            image.extend_from_slice(&toc);
+            image.resize(data_off, 0);
+            image.extend_from_slice(&data);
+            image.extend_from_slice(&meta);
+            assert_eq!(image.len(), total);
+            std::fs::write(path, image).unwrap();
+        }
+
+        fn detect(root: &Path) -> GameData {
+            detect_with(
+                &Paths {
+                    game_root: root.to_string_lossy().into(),
+                    ..Default::default()
+                },
+                &mut |_, _| {},
+                &|| false,
+            )
+        }
+
+        fn build_id() -> String {
+            BUILD_ID.iter().map(|b| format!("{b:02X}")).collect()
+        }
+
+        /// What a build keys on: the build ID in the ExeFS `main`, its bytes, the NPDM beside it, and what the card counts.
+        fn identity(g: &GameData) -> String {
+            let main = g.exefs.as_ref().expect("an ExeFS").join("main");
+            let bytes = std::fs::read(&main).unwrap_or_else(|e| panic!("{}: {e}", main.display()));
+            let npdm = g
+                .npdm
+                .as_ref()
+                .map(|n| format!("{} {}", n.name, n.process_category))
+                .unwrap_or_default();
+            format!(
+                "build={:?} size={} sha256={:x} npdm={npdm:?} modules={} romfs={}",
+                crate::patches::main_build_id(&main),
+                bytes.len(),
+                Sha256::digest(&bytes),
+                g.modules.as_ref().map_or(0, |m| m.modules.len()),
+                g.romfs_entries
+            )
+        }
+
+        /// `use_nup` keeps its extracted copy in the work folder, keyed by the package's title id and version.
+        fn remove_extracted_copy(title_id: u64) {
+            if let Some(work) = Config::work_dir() {
+                let _ = std::fs::remove_dir_all(work.join("nup").join(format!("{title_id:016X}-v1")));
+            }
+        }
+
+        #[test]
+        fn a_nup_and_the_folder_of_the_same_dump_report_the_same_game() {
+            let dir = scratch("identity");
+            let folder = write_dump(&dir.join("dump"));
+            let nup = dir.join("FEFW.nup");
+            write_nup(
+                &nup,
+                TITLE_ID,
+                1,
+                &[("main", main_module()), ("main.npdm", npdm())],
+                &[("GameData.bin", romfs_file())],
+            );
+
+            let from_folder = detect(&folder);
+            let from_nup = detect(&nup);
+
+            assert_eq!(
+                crate::patches::main_build_id(&from_folder.exefs.as_ref().unwrap().join("main")),
+                Some(build_id()),
+                "the folder's main does not carry the build ID the test set"
+            );
+            assert_eq!(
+                identity(&from_folder),
+                identity(&from_nup),
+                "a .nup and the same dump as a folder were described as different games"
+            );
+
+            let card = |g: &GameData| {
+                g.checks
+                    .iter()
+                    .find(|c| c.label == "Game build")
+                    .map(|c| (c.severity, c.detail.clone()))
+            };
+            assert!(card(&from_folder).is_some(), "the Game build check must run for both forms");
+            assert_eq!(card(&from_folder), card(&from_nup));
+            remove_extracted_copy(TITLE_ID);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_same_patch_writes_the_same_bytes_to_a_nup_and_to_the_folder_dump() {
+            let dir = scratch("patch");
+            let folder = write_dump(&dir.join("dump"));
+            let nup = dir.join("FEFW.nup");
+            write_nup(
+                &nup,
+                PATCH_TITLE_ID,
+                1,
+                &[("main", main_module()), ("main.npdm", npdm())],
+                &[("GameData.bin", romfs_file())],
+            );
+            let from_folder = detect(&folder);
+            let from_nup = detect(&nup);
+
+            let mods = dir.join("mods");
+            std::fs::create_dir_all(mods.join("Same patch").join("exefs")).unwrap();
+            std::fs::write(
+                mods.join("Same patch").join("exefs").join("code.pchtxt"),
+                format!("@nsobid-{}\n0x120 90 90 90 90\n0x12C C3\n", build_id()),
+            )
+            .unwrap();
+
+            let mut outcomes = Vec::new();
+            for (i, g) in [&from_folder, &from_nup].into_iter().enumerate() {
+                let main = g.exefs.as_ref().unwrap().join("main");
+                assert_eq!(
+                    std::fs::read(&main).unwrap_or_else(|e| panic!("form {i} {}: {e}", main.display())),
+                    main_module(),
+                    "form {i} handed the build different module bytes"
+                );
+                let copy = dir.join(format!("main-{i}"));
+                std::fs::copy(&main, &copy).unwrap();
+                let ins = crate::patches::inspect(
+                    &mods,
+                    crate::patches::main_build_id(&copy),
+                    Some(std::fs::metadata(&copy).unwrap().len()),
+                );
+                assert!(ins.can_build(), "form {i}: {:?}", ins.errors());
+                let applied = crate::patches::apply(&ins, &copy).unwrap();
+                assert_eq!(applied.count, 2, "form {i} did not write both records");
+                outcomes.push((ins.fingerprint(), applied.patched_sha256, std::fs::read(&copy).unwrap()));
+            }
+            assert_eq!(
+                outcomes[0].0, outcomes[1].0,
+                "the patch fingerprint differs between a folder and a .nup, so one would rebuild and the other would not"
+            );
+            assert_eq!(outcomes[0].1, outcomes[1].1, "the patched bytes differ between a folder and a .nup");
+            assert_eq!(outcomes[0].2, outcomes[1].2);
+            assert_eq!(&outcomes[0].2[0x120..0x124], &[0x90, 0x90, 0x90, 0x90]);
+            assert_eq!(outcomes[0].2[0x12C], 0xC3);
+            remove_extracted_copy(PATCH_TITLE_ID);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
