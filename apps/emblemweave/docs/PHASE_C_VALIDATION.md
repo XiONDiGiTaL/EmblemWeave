@@ -277,7 +277,7 @@ All 6 documentation files created and validated:
 ## Known Limitations & Future Work
 
 ### Current Limitations
-1. **Lift reuse** not yet integrated into build system (compiler driver)
+1. **Lift reuse** is integrated in the lifter itself (`recomp/nxrecomp/liftcache.py`), not through this object/lift store, which stays a storage and accounting subsystem of the build path's outputs — see [LIFT_CACHING.md](../../docs/LIFT_CACHING.md)
 2. **Pipeline cache GPU detection** requires Vulkan instance (stubbed)
 3. **Compression** in Object Store disabled by default
 4. **Cross-volume hardlinks** not supported (Windows limitation)

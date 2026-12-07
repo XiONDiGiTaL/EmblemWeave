@@ -4811,6 +4811,9 @@ fn build_steps(
         let build_text = build_target.map(|p| p.display().to_string());
         let mut envs: Vec<(&str, &str)> = vec![
             ("NX_JOBS", jobs_text.as_str()),
+            // The lifters are much lighter than a clang-cl job, so the memory-gated compile count is a safe lift count and a
+            // low-memory machine stops starting ten of them. Sharding is by address, so the count never changes the output.
+            ("NX_LIFT_JOBS", jobs_text.as_str()),
             ("FEFW_CPU_VARIANT", variant.key()),
             ("NX_ENV_READY", "1"),
             ("FEFW_SITES", site_text.as_str()),

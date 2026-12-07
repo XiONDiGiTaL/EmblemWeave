@@ -39,6 +39,12 @@ endif()
 configure_file("${FEFW_SITES}" "${CMAKE_BINARY_DIR}/main.sites" COPYONLY)
 # the lifts run one at a time, each with FEFW_LIFT_JOBS processes, and every compile waits for all of them (target fefw_lift)
 set(FEFW_LIFT_JOBS 10 CACHE STRING "lifter processes")
+# The launcher's ConcurrencyCalculator knows the machine's memory and cores and names the build's job count in NX_JOBS; a lifter
+# process is much lighter than a clang-cl one, so that count is a safe lift count too, and a low-memory machine no longer starts
+# ten of them. The lift output does not depend on the process count (sharding is by address), so this never invalidates lifted code.
+if(DEFINED ENV{NX_LIFT_JOBS} AND NOT "$ENV{NX_LIFT_JOBS}" STREQUAL "")
+    set(FEFW_LIFT_JOBS "$ENV{NX_LIFT_JOBS}" CACHE STRING "lifter processes" FORCE)
+endif()
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS fefw_lift=1)
 
 nxrecomp_add_module(fefw_main INPUT "${FEFW_EXEFS}/main" NAME main INDEX 0 BASE 0x7100000000 GAME fefw SHARDS ${FEFW_SHARDS_MAIN}

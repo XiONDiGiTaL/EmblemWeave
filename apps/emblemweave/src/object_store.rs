@@ -1,8 +1,10 @@
 //! Object/Lift Store Architecture
 //!
 //! This module provides a content-addressed object store (similar to Git's object model)
-//! and a lift store for incremental build artifacts. It enables deduplication of build
-//! outputs across versions and efficient incremental builds.
+//! and a lift store for build outputs. It is a storage and accounting subsystem (used by
+//! StorageManager for deduplication, statistics and cleanup), not part of the compiler or
+//! linker path: the lift reuse a build actually performs lives in the lifter
+//! (`recomp/nxrecomp/liftcache.py`, docs/LIFT_CACHING.md).
 
 use std::collections::HashMap;
 use std::fs;

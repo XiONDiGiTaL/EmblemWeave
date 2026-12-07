@@ -2,7 +2,9 @@
 """python -m nxrecomp <command> ...   (see README.md)
 
   lift   <input> <outdir> [--game NAME] [--kind nso|nx_elf|static_elf] [--base 0x..] [--name N] [--jobs J] [--shards S]
-         [--patches FILE]            lift every function of one module
+         [--patches FILE] [--lift-cache DIR | --no-lift-cache]   lift every function of one module
+         Reuses unchanged lift results from <outdir>/.liftcache (discovery and per-shard text); a hook on one function
+         rewrites that function's shard alone. --no-lift-cache recomputes everything.
   cover  <input> [--game NAME] ...   per-instruction-word translation coverage of .text
   funcs  -> python -m nxrecomp.funcs
 """
@@ -56,6 +58,8 @@ def main(argv=None):
             p.add_argument('outdir')
             p.add_argument('--jobs', type=int, default=8)
             p.add_argument('--shards', type=int, default=0)
+            p.add_argument('--lift-cache', metavar='DIR', help='where lift results are reused (default: <outdir>/.liftcache)')
+            p.add_argument('--no-lift-cache', action='store_true', help='recompute every lift result; read and write no cache')
         p.add_argument('--game', default='generic')
         p.add_argument('--kind', choices=['nso', 'nx_elf', 'static_elf'])
         p.add_argument('--base', default='0x7100000000')
@@ -69,7 +73,7 @@ def main(argv=None):
     spec = spec_from(a)
     from . import program
     if a.cmd == 'lift':
-        program.lift_module(spec, a.outdir, a.jobs, a.shards)
+        program.lift_module(spec, a.outdir, a.jobs, a.shards, cache_dir=a.lift_cache, use_cache=not a.no_lift_cache)
         return 0
     from .config import load_game
     img = program.open_image(spec)
