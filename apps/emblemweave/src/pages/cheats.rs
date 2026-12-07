@@ -42,8 +42,10 @@ pub struct Ui {
     new_codes: String,
     tables: Vec<TableState>,
     runner: Option<cheats::Handle>,
-    /// Unit records found in the game's memory, and the search under way.
+    /// Unit records found in the game's memory, and the search under way. `found_total` is everything the last scan
+    /// found: `units` holds only the first [`UNIT_ROWS`] of them, so the page can say the rest are not listed.
     units: Vec<u64>,
+    found_total: usize,
     searching: Option<Arc<Mutex<Option<Result<Vec<u64>, String>>>>>,
     /// Cancellation token for the unit scan.
     scan_cancel: Option<Arc<ScanCancelToken>>,
@@ -85,6 +87,7 @@ impl Ui {
 
     pub fn reset_units(&mut self) {
         self.units.clear();
+        self.found_total = 0;
         self.unit_cheats.clear();
         self.selected_unit = None;
         self.pending_reset = None;
@@ -216,6 +219,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.label(crate::i18n::text(&c.name).color(p.body)).on_hover_text(crate::i18n::tr("Runs whenever any code of this file is on"));
                         return;
                     }
+                    if let Some(t) = c.unsupported {
+                        // A switch here would only look switched on: the runner has no case for this code type, so the
+                        // code would change nothing however often it was ticked.
+                        ui.label(crate::i18n::text(&c.name).color(p.muted));
+                        ui.label(
+                            crate::i18n::text(format!("uses code type {t:X}, which EmblemWeave cannot run (no switch)"))
+                                .size(12.0)
+                                .color(p.warn),
+                        );
+                        return;
+                    }
                     let mut is_on = on.contains(&c.name);
                     if widgets::toggle(ui, &p, &mut is_on).changed() {
                         if is_on {
@@ -342,11 +356,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let mut codes = Vec::new();
         for f in &app.cheats_ui.files {
             let on = app.cheats_ui.enabled.get(&f.name).cloned().unwrap_or_default();
-            if on.is_empty() {
-                continue;
-            }
-            codes.extend(f.codes.iter().filter(|c| c.master).cloned());
-            codes.extend(f.codes.iter().filter(|c| !c.master && on.contains(&c.name)).cloned());
+            codes.extend(cheats::codes_to_run(&f.codes, &on));
         }
         let freezes: Vec<(u64, Vec<u8>)> = app.cheats_ui.tables.iter().flat_map(|t| t.frozen.values().cloned()).collect();
         let mut s = r.lock().unwrap();
@@ -501,6 +511,10 @@ fn all_ids(e: &Entry) -> Vec<String> {
     }
     v
 }
+
+/// How many found records the page lists and gives switches. A scan can find more: `found_total` keeps that number so
+/// the page can say the rest are not listed.
+const UNIT_ROWS: usize = 40;
 
 const QUICK: [(&str, &str); 3] = [
     ("Infinite HP", "HP is held at the unit's max HP every tick, including from 0 HP"),
@@ -884,7 +898,12 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             app.cheats_ui.scan_start = None;
             match done {
                 Ok(units) => {
-                    app.cheats_ui.units = units.into_iter().take(40).collect();
+                    app.cheats_ui.found_total = units.len();
+                    app.cheats_ui.units = units.into_iter().take(UNIT_ROWS).collect();
+                    // The refused-write count belongs to the records that were on screen; a new set starts it again.
+                    if let Some(r) = &app.cheats_ui.runner {
+                        r.lock().unwrap().rejected = 0;
+                    }
                     app.cheats_ui.unit_cheats.retain(|k, _| app.cheats_ui.units.contains(k));
                     if !app.cheats_ui.units.contains(&app.cheats_ui.selected_unit.unwrap_or(0)) {
                         app.cheats_ui.selected_unit = None;
@@ -938,6 +957,17 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 ui.end_row();
             }
         });
+        if app.cheats_ui.found_total > app.cheats_ui.units.len() {
+            ui.label(
+                crate::i18n::text(format!(
+                    "Showing the first {} of the {} records the scan found; the rest are not listed and have no switches.",
+                    app.cheats_ui.units.len(),
+                    app.cheats_ui.found_total
+                ))
+                .size(11.5)
+                .color(p.muted),
+            );
+        }
         if let Some(a) = app.cheats_ui.selected_unit {
             ui.horizontal(|ui| {
                 if widgets::button(ui, &p, "Restore HP", true).clicked() {
@@ -992,7 +1022,6 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             .filter(|(a, on)| app.cheats_ui.units.contains(a) && on.iter().any(|x| *x))
             .map(|(a, on)| (*a, cheats::UnitCheats { infinite_hp: on[0], quick_level: on[1], max_stats: on[2] }))
             .collect();
-        s.freezes.retain(|(a, _)| !app.cheats_ui.units.iter().any(|u| *a >= *u && *a < *u + cheats::unit::LEN as u64));
         if s.rejected > 0 {
             let n = s.rejected;
             ui.label(crate::i18n::text(format!("{n} live cheat writes were refused: a unit, convoy or clock address may have moved. Find units again, or switch the party cheat off and on.")).size(12.0).color(p.warn));

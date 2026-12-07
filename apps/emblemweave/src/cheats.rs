@@ -1550,6 +1550,38 @@ pub struct Code {
     pub name: String,
     pub master: bool,
     pub words: Vec<u32>,
+    /// The first code type the runner cannot execute, when the code uses one (`unsupported_code_type`). A switch over
+    /// such a code would only look switched on.
+    pub unsupported: Option<u32>,
+}
+
+/// The first code type in `words` that [`run`] does not implement.
+///
+/// Atmosphere words are nibble-tagged: the low nibble of a word is its type. `run` skips a type it does not know, so a
+/// code using one changes nothing in the game whatever the switch says. The runner handles 0-9, A and C; B and D and
+/// above are the ones it drops, and this names the first of those so the page can say so instead of offering a switch.
+pub fn unsupported_code_type(words: &[u32]) -> Option<u32> {
+    let mut i = 0;
+    while i < words.len() {
+        let t = nib(words[i], 0);
+        if !matches!(t, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 0xA | 0xC) {
+            return Some(t);
+        }
+        i += op_len(words, i).max(1);
+    }
+    None
+}
+
+/// The codes the cheat thread runs for one file: its master codes (while any code of the file is on) and the codes that
+/// are switched on, leaving out any code whose type the runner cannot execute.
+pub fn codes_to_run(file: &[Code], on: &[String]) -> Vec<Code> {
+    if on.is_empty() {
+        return Vec::new();
+    }
+    file.iter()
+        .filter(|c| c.unsupported.is_none() && (c.master || on.contains(&c.name)))
+        .cloned()
+        .collect()
 }
 
 /// Parse an Atmosphere cheat file: `[name]` or `{master}` headers, each
@@ -1562,11 +1594,11 @@ pub fn parse_codes(text: &str) -> Result<Vec<Code>, String> {
             continue;
         }
         if let Some(name) = l.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-            out.push(Code { name: name.trim().to_string(), master: false, words: Vec::new() });
+            out.push(Code { name: name.trim().to_string(), master: false, words: Vec::new(), unsupported: None });
             continue;
         }
         if let Some(name) = l.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
-            out.push(Code { name: name.trim().to_string(), master: true, words: Vec::new() });
+            out.push(Code { name: name.trim().to_string(), master: true, words: Vec::new(), unsupported: None });
             continue;
         }
         let Some(cur) = out.last_mut() else {
@@ -1576,7 +1608,14 @@ pub fn parse_codes(text: &str) -> Result<Vec<Code>, String> {
             cur.words.push(u32::from_str_radix(w, 16).map_err(|_| format!("line {}: {w:?} is not a hex word", n + 1))?);
         }
     }
-    Ok(out.into_iter().filter(|c| !c.words.is_empty() || c.master).collect())
+    Ok(out
+        .into_iter()
+        .filter(|c| !c.words.is_empty() || c.master)
+        .map(|mut c| {
+            c.unsupported = unsupported_code_type(&c.words);
+            c
+        })
+        .collect())
 }
 
 /// The game's Switch buttons in the bit order cheats use.
@@ -4051,4 +4090,37 @@ mod live_probe {
         eprintln!("{summary}");
         probe.note(&summary);
     }
+    /// A code whose type the runner has no case for changes nothing in the game, so it gets no switch: the page names the
+    /// type instead. Types 0-9, A and C run; B and D and above do not.
+    #[test]
+    fn a_code_type_the_runner_cannot_run_is_named() {
+        let ok = parse_codes("[fine]
+04100000 00000020 00000063
+20000000
+").unwrap();
+        assert_eq!(ok[0].unsupported, None, "a data write runs");
+
+        let no = parse_codes("[patch]
+B1000000 00000020 00000063
+").unwrap();
+        assert_eq!(no[0].unsupported, Some(0xB), "type B has no case in run()");
+        assert_eq!(unsupported_code_type(&[0xD0000000]), Some(0xD));
+
+        // The thread is handed the runnable codes only, and the master codes with them.
+        let text = "{master}
+04100000 00000010 00000001
+[on]
+04100000 00000020 00000063
+[skipped]
+B1000000 00000020 00000063
+[off]
+04100000 00000030 00000001
+";
+        let codes = parse_codes(text).unwrap();
+        let run = codes_to_run(&codes, &["on".to_string(), "skipped".to_string()]);
+        let names: Vec<&str> = run.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["master", "on"], "the master and the switched-on runnable code, nothing else");
+        assert!(codes_to_run(&codes, &[]).is_empty(), "no switches on: nothing runs, not even a master");
+    }
+
 }
