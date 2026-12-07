@@ -91,37 +91,57 @@ ownership boundary (shared interfaces in Trinity, host integration in EmblemWeav
 
 ## 3b. Firebird's Weave (HuoLiao406, 1.00.05)
 
-**The package could not be obtained.** A web search and GameBanana's own search return no mod named Firebird's Weave (or
-any result for "Firebird") for Fire Emblem: Fortune's Weave, and no modder page for HuoLiao406 is indexed. The package was
-neither downloaded nor redistributed, and nothing here is a test result for it.
+Listing: <https://gamebanana.com/mods/750206> (Fire Emblem: Fortune's Weave, Other/Misc). Author: HuoLiao406 (Huoniao).
+Version on the page and in the package: **1.00.05**, game update 131072.
 
-What was established from this repository and the local install instead:
+**The package.** `fefw_hn406_mod_10005_recomp.zip`, 24,247,909 bytes,
+MD5 `619d3e371d011a431abb15bc3b89ce49` (matches GameBanana's own checksum; AV state clean). It is the native
+fefw-recomp build; a separate `..._emulator.zip` (MD5 `c4c58eb5c13741695779ba34a4b01ec2`) and two optional
+appearance/color packs are other downloads. The archive is not committed or redistributed here; the MD5 is recorded so
+the tests below are reproducible.
 
-- **The loader exists and is in the played binary.** `runtime/src/services/mods_dll.cpp` loads every `*.dll` in
-  `<mod>/exefs`, requires `nxmod_init`, calls `nxmod_early` at load and `nxmod_init` at the first frame boundary, and
-  `add_panel` is how a mod puts a tab in the overlay's Mods area. The binary the launcher plays
-  (`<engine>/game-build/fefw/build/release/fefw.exe`, built 2026-12-06) contains the loader's strings; a leftover
-  `play/fefw.exe` from 2026-11-15 in the data folder does **not**, but that file is not the one `engine::game_exe`
-  returns, so it is not what runs.
-- **A mod's hooks only run at sites the build was lifted with.** EmblemWeave merges each mod's `exefs/*.sites` into
-  `main.sites` before lifting main (`sites::prepare_at` → `FEFW_SITES`), stamps the merged list beside the exe, and the
-  runtime refuses (with a log line and an on-screen notice) a hook whose site this build does not have.
-- **The one silent path was a build-ID mismatch.** `sites::collect_from` leaves out a `.sites` file whose `@nsobid` is not
-  this dump's build ID — correct, because those addresses are at no instruction this build has — but nothing said so. A mod
-  whose only site list is for another game build therefore installed, showed as enabled, rebuilt cleanly, and then had no
-  hook and no menu, with no message anywhere. That is the reported shape of the failure.
+**What it actually is.** Not a DLL-only code mod, and not a plain RomFS mod:
 
-**Fix.** `sites::wrong_build_for` names the site lists that were skipped for another build, and reports the mod only when
-*every* list it carries is for another build (an older list beside a matching one is normal). `sites::wrong_build_note`
-turns that into a sentence naming the mod, the build its sites are for and this dump's build, the Overview note shows it
-(`installed_note`), and the build log records it next to the hook-site line. Tests:
-`a_sites_list_for_another_build_is_reported` and `an_old_list_beside_the_matching_one_is_not_reported`; 9 site tests and
-887 launcher tests pass.
+```
+mods/FEFW_HN406_Mod/exefs/G0.dll          3,376,640 B   exports nxmod_init and nxmod_early
+mods/FEFW_HN406_Mod/exefs/G0.sites          116,984 B   @nsobid db93b0125f4850601d61c3edde012f8eb2ecfe77
+                                                       640 entryhook + 4,156 inline + 643 midhook = 5,439 sites
+mods/FEFW_HN406_Mod/g0-data/               24 MB       GameData, Layout, Msg (CNzh/EUde/EUen/...), plans, resources.bin
+mods/FEFW_HN406_Mod/mod.json, catalog.json, resource-manifest.json, README-English.txt, source/, source/
+mods/FEFW_HN406_Mod/skill-data/{experimental,fodlan}/g0-data/   optional skill packs
+source/EnableRmap.cs, 可选修复/...zip                            extra top-level entries
+```
 
-**Still needed from the reporter to close this specific case:** the mod's page link or the installed folder (its `info.json`
-and the names of its `exefs` files), the launcher's Mods page status for it, and the `find units`/build log excerpt. With the
-package, the remaining stages — `nxmod_init` running, `add_panel` being reached, the panel appearing — can be checked one at
-a time against the runtime's log lines (`<mod>/<dll>: loaded`, `<mod>: code mod started (N hooks)`).
+Its README says to merge `mods/FEFW_HN406_Mod` into the fefw-recomp installation and that "features are configured
+through the in-game Mod menu" — the menu labels and layout are the `Msg`/`Layout` files in `g0-data`, and the behaviour is
+the 5,439 hooks in `G0.sites` plus `G0.dll`.
+
+**The cause of the missing menu.** The overlay is wrapped in `g0-data/`, the game image's root folder name, not in
+`romfs/`. `mods::analyse` found only `romfs` folders, so it saw this package as `exefs`-only: the installer copied
+`G0.dll` and `G0.sites` (about 3.5 MB) and **dropped the entire 24 MB `g0-data` tree**, and the runtime's mod layer only
+mounts `<mod>/romfs` (`services/common.cpp::find_mods`). The mod therefore installed, showed as enabled, rebuilt cleanly,
+loaded its DLL — and had no data, no layout and no menu text. Two hypotheses were checked and ruled out against the
+package: the build ID is not a mismatch (the mod's `@nsobid` is this dump's own `db93b0…`, the same ID this repository's
+fixtures use), and the sites are not rejected (all 5,439 are 4-aligned and inside main's code, text size 0x1a452f0, so
+`sites::parse`/`merged` accept every one).
+
+**Fix.** `mods::analyse` treats a `g0-data` folder as a RomFS root, exactly like `romfs/`: the installer copies it in as
+`<mod>/romfs`, which is the layout the runtime and the Mods page already understand, so no second convention is added
+anywhere else. A mod folder's label is taken from the folder that holds the wrapper, so the main mod reads
+"Firebird's Weave - main" rather than "… - g0-data". `mods::romfs_of` also looks for `g0-data` so a mod installed before
+this rule is recognised without reinstalling. Nothing about this mod's names, addresses or menu is special-cased.
+
+**Measured with the real package** (`mods::tests::real_firebird_package_installs_with_its_overlay`, ignored by default,
+`EW_FIREBIRD_PACKAGE=<extracted archive>`): one main mod plus the two optional skill packs, **44,693,763 bytes**
+installed for the main mod, `Kind::Combined`, `has_code`, `romfs = <mod>/romfs`, with `romfs/GameData/Person.bin`,
+`romfs/Msg/EUen/System.msbt.zst`, `romfs/Layout/CommonMenu.arc.zst`, `romfs/plans/Common.arc.g0ap`, `exefs/G0.dll` and
+`exefs/G0.sites` all present. All three replace `resources.bin`, so the installer treats them as variants: the main mod is
+on and the optional skill packs come in switched off, to be turned on one at a time.
+
+**Still not verified.** The game itself was not launched: the menu appearing, its controls and its features are
+**untested**. What is verified is everything up to that point — the package installs with both halves, its `@nsobid`
+matches this dump, all 5,439 sites pass the launcher's checks and are merged into the list handed to `FEFW_SITES`, and
+`G0.dll` exports the `nxmod_init`/`nxmod_early` the loader requires.
 
 ## 4. What is not claimed
 

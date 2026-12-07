@@ -534,6 +534,10 @@ pub struct Conflict {
 fn romfs_of(m: &Mod) -> Option<PathBuf> {
     let mut found = Vec::new();
     find_named(&m.path, "romfs", 3, &extras_of(&m.path), &mut found);
+    if found.is_empty() {
+        // A mod installed before `analyse` learned the recomp layout can still have its overlay in `g0-data/`.
+        find_named(&m.path, "g0-data", 3, &extras_of(&m.path), &mut found);
+    }
     found.into_iter().min()
 }
 
@@ -1024,6 +1028,14 @@ pub fn fit(text: &str) -> i32 {
 pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String> {
     let mut romfs = Vec::new();
     find_named(staged, "romfs", 4, &[], &mut romfs);
+    if romfs.is_empty() {
+        // A mod packed for fefw-recomp's own folder layout wraps its overlay in `g0-data/` — the name of the game image's
+        // root folder — instead of `romfs/`. Its contents are the overlay, exactly as a romfs folder's are, so it is
+        // installed as `<mod>/romfs` and the runtime needs no second convention (Firebird's Weave, GameBanana 750206,
+        // whose 24 MB of GameData/Layout/Msg/plans sat beside a DLL that did load: the mod was code-only on install and
+        // every data-driven menu and feature it brings was dropped).
+        find_named(staged, "g0-data", 4, &[], &mut romfs);
+    }
     romfs.sort();
     if romfs.is_empty() {
         // A folder whose top level looks like the game's RomFS.
@@ -1076,8 +1088,13 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         .iter()
         .map(|(r, x)| {
             let key = r.as_ref().or(x.as_ref()).expect("a unit has a romfs or an exefs");
-            let home = if romfs.iter().any(|q| Some(q) == r.as_ref()) && !key.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("romfs")) {
-                // A bare RomFS folder (Graphics/, Msg/…) is its own home.
+            let wrapped = key.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                // `romfs/` and the recomp layout's `g0-data/` are wrappers around a mod folder; a bare RomFS folder
+                // (Graphics/, Msg/…) is its own home.
+                n.eq_ignore_ascii_case("romfs") || n.eq_ignore_ascii_case("g0-data")
+            });
+            let home = if romfs.iter().any(|q| Some(q) == r.as_ref()) && !wrapped {
                 key.clone()
             } else {
                 key.parent().map(Path::to_path_buf).unwrap_or_default()
@@ -2779,6 +2796,103 @@ mod tests {
     fn write(p: &Path) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, "x").unwrap();
+    }
+
+    /// Firebird's Weave (GameBanana 750206) packs its overlay as `g0-data/` beside `exefs/`, the folder layout of
+    /// fefw-recomp itself. Both halves are installed, the overlay as `<mod>/romfs` so the runtime mounts it — before this
+    /// the mod installed as a code-only mod and its 24 MB of GameData, Layout, Msg and plans never reached the game.
+    #[test]
+    fn a_mod_packed_in_g0_data_keeps_its_overlay() {
+        let root = temp("g0data");
+        let staged = root.join("staged");
+        write(&staged.join("mods/Firebird's Weave/exefs/G0.dll"));
+        write(&staged.join("mods/Firebird's Weave/exefs/G0.sites"));
+        write(&staged.join("mods/Firebird's Weave/g0-data/GameData/Person.bin"));
+        write(&staged.join("mods/Firebird's Weave/g0-data/Msg/EUen/System.msbt.zst"));
+        write(&staged.join("mods/Firebird's Weave/g0-data/Layout/CommonMenu.arc.zst"));
+        write(&staged.join("mods/Firebird's Weave/g0-data/plans/Common.arc.g0ap"));
+        // The archive's other top-level folders are not mods of their own.
+        write(&staged.join("optional/source/EnableRmap.cs"));
+
+        let mods = root.join("mods");
+        let inst = install_from(&staged, &mods, &Info { title: "Firebird's Weave".into(), ..Info::default() }).unwrap();
+        assert_eq!(inst.mods, vec!["Firebird's Weave".to_string()], "one mod, not one per top-level folder");
+        assert!(!inst.exefs_only && !inst.patch_only, "it has RomFS content as well as code: {inst:?}");
+        assert!(inst.needs_build, "its .sites need the game built again");
+
+        let dir = mods.join("Firebird's Weave");
+        assert!(dir.join("romfs/GameData/Person.bin").is_file(), "the g0-data overlay is installed as romfs");
+        assert!(dir.join("romfs/Msg/EUen/System.msbt.zst").is_file());
+        assert!(dir.join("romfs/Layout/CommonMenu.arc.zst").is_file());
+        assert!(dir.join("romfs/plans/Common.arc.g0ap").is_file());
+        assert!(dir.join("exefs/G0.dll").is_file() && dir.join("exefs/G0.sites").is_file());
+
+        // The pages see one RomFS + code mod, so its files count as replaced ones.
+        let m = list(&mods).into_iter().find(|m| m.name == "Firebird's Weave").expect("listed");
+        assert_eq!(romfs_of(&m), Some(dir.join("romfs")));
+        assert!(m.has_code, "the DLL makes it a code mod");
+
+        // A mod installed before this rule keeps its overlay in g0-data/ and is still found.
+        let legacy = mods.join("Legacy Firebird");
+        write(&legacy.join("g0-data/GameData/Person.bin"));
+        write(&legacy.join("exefs/G0.dll"));
+        let old = list(&mods).into_iter().find(|m| m.name == "Legacy Firebird").expect("listed");
+        assert_eq!(romfs_of(&old), Some(legacy.join("g0-data")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The real download, installed the way the Mods menu installs it: `EW_FIREBIRD_PACKAGE` names the extracted
+    /// `fefw_hn406_mod_10005_recomp.zip` (GameBanana 750206, MD5 619d3e371d011a431abb15bc3b89ce49). Ignored by default:
+    /// it needs the package on disk. Its archive holds `mods/FEFW_HN406_Mod/{exefs,g0-data}`, `source/` and a fixes
+    /// archive, so this also checks that the extra top-level folders do not become mods of their own.
+    #[test]
+    #[ignore]
+    fn real_firebird_package_installs_with_its_overlay() {
+        let Ok(pkg) = std::env::var("EW_FIREBIRD_PACKAGE") else { return };
+        let pkg = PathBuf::from(pkg);
+        let root = temp("firebird-real");
+        let mods = root.join("mods");
+        let inst = install_from(&pkg, &mods, &Info { title: "Firebird's Weave".into(), ..Info::default() }).unwrap();
+        println!("installed mods: {:?}", inst.mods);
+        assert!(!inst.exefs_only, "its RomFS half is installed too: {inst:?}");
+        // The pack is one main mod (the DLL and the overlay beside it) plus the two optional skill packs, which replace the
+        // same GameData/Skill.bin and so are variants of each other: only one of those is on.
+        let main = inst.mods.iter().find(|n| !n.contains("skill-data")).expect("the main mod");
+        let dir = mods.join(main);
+        assert!(main.contains("Firebird's Weave"), "named after the listing: {main}");
+        assert_eq!(inst.mods.len(), 3, "the main overlay and the two skill packs: {:?}", inst.mods);
+        // All three replace `resources.bin`, so they are variants of each other to the installer: the main mod is on and
+        // the optional skill packs come in switched off, to be turned on one at a time.
+        let on: Vec<String> = list(&mods).into_iter().filter(|m| m.enabled).map(|m| m.name).collect();
+        assert_eq!(on, vec![main.clone()], "only the main mod is on");
+        for f in [
+            "exefs/G0.dll",
+            "exefs/G0.sites",
+            "romfs/GameData/Person.bin",
+            "romfs/Msg/EUen/System.msbt.zst",
+            "romfs/Layout/CommonMenu.arc.zst",
+            "romfs/plans/Common.arc.g0ap",
+        ] {
+            assert!(dir.join(f).is_file(), "{f} was not installed");
+        }
+        fn bytes(p: &Path) -> u64 {
+            std::fs::read_dir(p)
+                .map(|d| {
+                    d.flatten()
+                        .map(|e| match e.file_type() {
+                            Ok(t) if t.is_dir() => bytes(&e.path()),
+                            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
+                        })
+                        .sum()
+                })
+                .unwrap_or(0)
+        }
+        println!("installed {} bytes into {}", bytes(&dir), dir.display());
+        let m = list(&mods).into_iter().find(|m| m.name == *main).unwrap();
+        println!("kind {:?}, code {}, romfs {:?}", m.kind, m.has_code, romfs_of(&m));
+        assert_eq!(romfs_of(&m), Some(dir.join("romfs")));
+        assert!(m.has_code, "the DLL ships with the overlay, so this is one RomFS + code mod");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
