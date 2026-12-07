@@ -4752,6 +4752,12 @@ fn build_steps(
             from.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
+    // A mod whose site lists are all for another game build is left out of the merge above. Say so in the build log: the
+    // build succeeds, the mod stays installed and enabled, and without this line nothing anywhere explains why its hooks
+    // never run (#151).
+    if let Some(note) = crate::sites::wrong_build_note(&root, &crate::mods::list(&mods_dir)) {
+        ctx.log(format!("hook sites: {note}"));
+    }
     // cmd.exe splits its command line at & | < > ^ ( ) % even when the line is quoted, which is how `G:\Games\PC Ports &
     // Recomps` became a command called `CMakeFiles\G_\Games\PC_Ports_`. The build runs through a spelling of the checkout
     // that has none of those characters, or stops with that explanation instead of building.

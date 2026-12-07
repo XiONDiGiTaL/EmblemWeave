@@ -161,6 +161,73 @@ fn has_ext(p: &Path, ext: &str) -> bool {
     p.is_file() && p.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(ext))
 }
 
+/// Every `.sites` file directly in an `exefs` folder, by name.
+fn sites_files(exefs: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(exefs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| has_ext(p, "sites"))
+        .collect();
+    files.sort();
+    files
+}
+
+/// A mod's `.sites` list that this build cannot use because it was written for another game build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrongBuild {
+    /// `<mod>/exefs/<file>`, for the message.
+    pub from: String,
+    /// The `@nsobid` the list names.
+    pub build: String,
+}
+
+/// The mods whose hook sites are all for a game build other than `build_id`.
+///
+/// `collect_from` leaves those lists out, which is right — a site from another build is at no instruction this one has —
+/// but leaving them out silently is how a mod installs, enables, rebuilds and then does nothing in game. A mod that also
+/// carries a list for this build is not reported: the older lists beside it are normal.
+pub fn wrong_build_for(installed: &[crate::mods::Mod], build_id: &str) -> Vec<WrongBuild> {
+    let mut out = Vec::new();
+    for m in installed {
+        let mut matched = false;
+        let mut others = Vec::new();
+        for exefs in crate::mods::exefs_dirs(&m.path) {
+            for f in sites_files(&exefs) {
+                let from = format!("{}/exefs/{}", m.name, f.file_name().unwrap_or_default().to_string_lossy());
+                let Ok(text) = std::fs::read_to_string(&f) else { continue };
+                let Ok((Some(bid), _)) = parse(&text, &from) else { continue };
+                if bid_matches(&bid, build_id) {
+                    matched = true;
+                } else {
+                    others.push(WrongBuild { from, build: bid });
+                }
+            }
+        }
+        if !matched {
+            out.extend(others);
+        }
+    }
+    out
+}
+
+/// One line naming a mod whose hook sites are for another game build, for the pages and the build log. None when every
+/// installed `.sites` list is for this build or there are none.
+pub fn wrong_build_note(root: &Path, installed: &[crate::mods::Mod]) -> Option<String> {
+    let bid = main_build_id(root)?;
+    let wrong = wrong_build_for(installed, &bid);
+    let first = wrong.first()?;
+    let mut out = format!(
+        "{}: its hook sites are for game build {}, but this dump is {} — the mod cannot run in this build. Install the version of the mod for your game build, or use the dump the mod was made for.",
+        first.from, first.build, bid
+    );
+    if wrong.len() > 1 {
+        out.push_str(&format!(" ({} more site list(s) name another build.)", wrong.len() - 1));
+    }
+    Some(out)
+}
+
 /// main.sites, plus the mods' sites that are not in it already (each checked to lie in main's code, from the prepared
 /// ExeFS's NSO header when it is there). With no mod sites this is main.sites unchanged.
 pub fn merged(root: &Path, sites: &[Site]) -> Result<String, String> {
@@ -318,7 +385,10 @@ pub fn installed_note() -> Option<String> {
                 (stale(&root, &dir) == Some(true)).then(|| {
                     "Code mods bring hook sites the built game does not have yet: press Rebuild, or their code will not run.".to_string()
                 })
-            }),
+            })
+            // A mod whose sites are all for another game build installs and rebuilds cleanly and then never runs: say
+            // so instead of leaving the report at "the mod does nothing".
+            .or_else(|| wrong_build_note(&root, &crate::mods::list(&dir))),
         _ => None,
     };
     *c = Some((Instant::now(), v.clone()));
@@ -505,6 +575,82 @@ entryhook 0x71010a2280",
         std::fs::write(&built, &text).unwrap();
         assert!(missing_for(&root, &installed[0].path).is_empty(), "the marker now carries it");
         assert!(!mod_missing(&root, &installed[0].path));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A root whose prepared ExeFS carries `bid`, plus one installed code mod with the given `exefs` files.
+    fn sites_fixture(tag: &str, mod_name: &str, files: &[(&str, &str)], bid: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("ew-sites-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exefs = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let mut nso = vec![0u8; 0x100];
+        nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes());
+        nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes());
+        let raw = bid.as_bytes();
+        for (i, pair) in raw.chunks(2).enumerate() {
+            let hex = std::str::from_utf8(pair).unwrap();
+            nso[0x40 + i] = u8::from_str_radix(hex, 16).unwrap();
+        }
+        std::fs::write(exefs.join("main"), &nso).unwrap();
+        let mods = root.join("mods");
+        let ex = mods.join(mod_name).join("exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join(format!("{mod_name}.dll")), b"MZ").unwrap();
+        for (name, text) in files {
+            std::fs::write(ex.join(name), text).unwrap();
+        }
+        (root, mods)
+    }
+
+    /// A mod whose only site list is for another game build is named instead of silently doing nothing in game.
+    #[test]
+    fn a_sites_list_for_another_build_is_reported() {
+        const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        let (root, mods) = sites_fixture(
+            "wrong-build",
+            "Firebird",
+            &[("firebird.sites", &format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n"))],
+            BID,
+        );
+        let installed = crate::mods::list(&mods);
+        assert!(installed[0].has_code, "the DLL makes it a code mod");
+        let wrong = wrong_build_for(&installed, BID);
+        assert_eq!(wrong.len(), 1, "the list for another build is reported: {wrong:?}");
+        assert!(wrong[0].from.contains("Firebird"), "{}", wrong[0].from);
+        assert_eq!(wrong[0].build, OTHER);
+        assert!(collect_from(&installed, BID).unwrap().is_empty(), "and still not used");
+        let note = wrong_build_note(&root, &installed).expect("a note for the pages");
+        assert!(note.contains("Firebird") && note.contains(OTHER) && note.contains(BID), "{note}");
+
+        // The same list for this build is not reported at all.
+        std::fs::write(
+            mods.join("Firebird").join("exefs").join("firebird.sites"),
+            format!("@nsobid {BID}\nentryhook 0x71010a2280\n"),
+        )
+        .unwrap();
+        assert!(wrong_build_for(&crate::mods::list(&mods), BID).is_empty());
+        assert!(wrong_build_note(&root, &crate::mods::list(&mods)).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// One list for this build beside an older one is normal and is not reported: only a mod with no usable list is.
+    #[test]
+    fn an_old_list_beside_the_matching_one_is_not_reported() {
+        const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        let (root, mods) = sites_fixture(
+            "mixed-build",
+            "Mixed",
+            &[
+                ("a.sites", &format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n")),
+                ("b.sites", &format!("@nsobid {BID}\nentryhook 0x71010a2284\n")),
+            ],
+            BID,
+        );
+        let installed = crate::mods::list(&mods);
+        assert!(wrong_build_for(&installed, BID).is_empty());
+        assert_eq!(collect_from(&installed, BID).unwrap().len(), 1, "the matching list is used");
+        assert!(wrong_build_note(&root, &installed).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
