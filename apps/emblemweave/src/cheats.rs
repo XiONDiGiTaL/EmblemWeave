@@ -749,9 +749,32 @@ pub fn scan_units(
         pg.pass = 0;
     }
 
+    // Each pass gets its own slice of the deadline. A heap that is larger than the
+    // time left must not consume the whole budget: before this, running out of
+    // time in the first pass set `timed_out`, and the guest-range and fallback
+    // passes then never ran, so a slow heap scan could only ever report zero
+    // units. A pass that spent its slice is reported as incomplete, not as the
+    // whole scan failing; the next pass still gets the rest of the budget.
+    let slice = |from: std::time::Instant, share: f64| {
+        let budget = std::time::Duration::from_secs_f64((config.timeout_secs * share).max(0.0));
+        (from + budget).min(deadline)
+    };
     // First pass: the heap, where live unit records are allocated. Most scans
     // finish here without reading the alias views or main module at all.
-    let first = scan_units_in(mem, HEAP_RANGE, 1, HEAP_RANGE.0, &[], &config, cancel, &deadline, &start, progress);
+    let first_stop = slice(start, 0.5);
+    let first = scan_units_in(
+        mem,
+        HEAP_RANGE,
+        1,
+        HEAP_RANGE.0,
+        &[],
+        &config,
+        cancel,
+        &deadline,
+        &first_stop,
+        &start,
+        progress,
+    );
     let mut units = first.units;
     let mut prog = first.progress;
     // The reject tally describes the whole scan: a later pass has its own fresh counters, so they are carried over
@@ -762,7 +785,7 @@ pub fn scan_units(
     // spent re-reading the heap and the start of the guest range before it reaches anything new.
     let mut covered = first.covered;
     // Second pass: the rest of the guest range, but never the heap twice.
-    if units.is_empty() && !prog.cancelled && !prog.timed_out && !prog.device_lost {
+    if units.is_empty() && !prog.cancelled && !prog.device_lost && std::time::Instant::now() < deadline {
         let next = scan_units_in(
             mem,
             (GUEST_RANGE.0, HEAP_BASE),
@@ -771,6 +794,7 @@ pub fn scan_units(
             &[],
             &config,
             cancel,
+            &deadline,
             &deadline,
             &start,
             progress,
@@ -783,7 +807,7 @@ pub fn scan_units(
         rejected_total = rejected_total.saturating_add(next.progress.candidates_rejected);
         prog = next.progress;
     }
-    if units.is_empty() && !prog.cancelled && !prog.timed_out && !prog.device_lost {
+    if units.is_empty() && !prog.cancelled && !prog.device_lost && std::time::Instant::now() < deadline {
         // Fallback: scan committed RW regions, but limit total bytes. The same cancel, deadline and device checks
         // apply; a process that disappeared in the first pass is not read again. The ground the two passes above
         // covered is skipped, so the whole cap is spent where this scan has not looked yet.
@@ -796,6 +820,7 @@ pub fn scan_units(
             &merge_spans(covered),
             &config,
             cancel,
+            &deadline,
             &deadline,
             &start,
             progress,
@@ -810,6 +835,13 @@ pub fn scan_units(
 
     prog.candidates_rejected = rejected_total;
     prog.rejects = rejects_total;
+    // A pass that spent only its slice is not a failed scan: it ran out of its own budget while the rest of the
+    // deadline was still available. `timed_out` means the last pass stopped at the overall deadline without
+    // finishing, which is the only case where partial results must be discarded.
+    prog.timed_out = !prog.cancelled
+        && !prog.device_lost
+        && std::time::Instant::now() >= deadline
+        && prog.completed_pieces < prog.total_pieces;
     prog.elapsed_secs = start.elapsed().as_secs_f64();
     prog.remaining_secs = deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
     if let Some(p) = progress {
@@ -926,6 +958,7 @@ fn scan_units_in(
     config: &ScanUnitsConfig,
     cancel: Option<&ScanCancelToken>,
     deadline: &std::time::Instant,
+    stop_at: &std::time::Instant,
     start: &std::time::Instant,
     progress: Option<&std::sync::Mutex<ScanProgress>>,
 ) -> ScanPass {
@@ -938,7 +971,6 @@ fn scan_units_in(
     // budget below buys new ground rather than a second copy of the heap.
     let mut pieces = Vec::new();
     let mut total_bytes = 0u64;
-    let mut covered = Vec::new();
     let mut regions = skip_scanned(mem.regions(range.0, range.1), skip);
     // The byte budget below is spent in this order. The fallback covers the whole address space, where the lowest
     // regions are executables' and libraries' data: read in address order it used the whole cap before reaching any of
@@ -959,7 +991,6 @@ fn scan_units_in(
                 break;
             }
             pieces.push((a, piece_end));
-            covered.push((a, piece_end));
             total_bytes += piece_bytes;
             a += PIECE;
         }
@@ -1015,7 +1046,7 @@ fn scan_units_in(
                         // Check cancellation, the deadline and the target before starting another read. These checks
                         // bound the wait between reads, not the duration of a read already in flight.
                         if cancel.is_some_and(ScanCancelToken::is_cancelled)
-                            || std::time::Instant::now() >= *deadline
+                            || std::time::Instant::now() >= *stop_at
                             || lost.load(std::sync::atomic::Ordering::Relaxed)
                         {
                             publish_progress(
@@ -1076,7 +1107,7 @@ fn scan_units_in(
                             lost.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                         let stop = cancel.is_some_and(ScanCancelToken::is_cancelled)
-                            || std::time::Instant::now() >= *deadline
+                            || std::time::Instant::now() >= *stop_at
                             || !alive;
                         publish_progress(
                             progress,
@@ -1184,7 +1215,11 @@ fn scan_units_in(
         threads,
     );
     publish_pass(progress, pass, &rejects);
-    ScanPass { units: v, progress: prog, covered: merge_spans(covered) }
+    // Only the pieces that were actually read are covered: a pass that spent its own slice leaves the rest of its
+    // queued ground unread, and a later pass must still be allowed to scan it. Workers claim piece indices in order,
+    // so the first `completed` entries are the ones that were claimed.
+    let read = prog.completed_pieces.min(pieces.len());
+    ScanPass { units: v, progress: prog, covered: merge_spans(pieces[..read].to_vec()) }
 }
 
 fn publish_pass(
@@ -2616,6 +2651,68 @@ mod tests {
         }
     }
 
+    /// `Sparse` with a per-read delay in one address range, which models a heap whose reads are slow enough to outlast
+    /// a pass's share of the deadline without making the whole test slow.
+    struct Slow {
+        inner: Sparse,
+        delay: std::time::Duration,
+        only: std::ops::Range<u64>,
+    }
+
+    impl Memory for Slow {
+        fn read(&self, a: u64, b: &mut [u8]) -> bool {
+            if self.only.contains(&a) {
+                std::thread::sleep(self.delay);
+            }
+            self.inner.read(a, b)
+        }
+        fn write(&self, a: u64, d: &[u8]) -> bool {
+            self.inner.write(a, d)
+        }
+        fn regions(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
+            self.inner.regions(lo, hi)
+        }
+    }
+
+    /// A heap that outlasts its share of the deadline must not consume the whole budget: the guest pass still runs and
+    /// returns the record it finds. Before the per-pass slice, the first pass ran to the overall deadline, set
+    /// `timed_out`, and both later passes were skipped, so the scan could only report zero units.
+    #[test]
+    fn a_heap_that_outlasts_its_share_still_lets_the_guest_pass_run() {
+        let heap_end = HEAP_BASE + (64 << 20);
+        let m = Slow {
+            inner: Sparse {
+                regions: vec![(HEAP_BASE, heap_end), (ALIAS_BASE, ALIAS_BASE + 0x2000)],
+                data: std::collections::HashMap::from([(ALIAS_BASE + 0x100, unit_record().to_vec())]),
+            },
+            delay: std::time::Duration::from_millis(200),
+            only: HEAP_BASE..heap_end,
+        };
+        let config = ScanUnitsConfig { timeout_secs: 2.0, ..Default::default() };
+
+        let (units, prog) = scan_units(&m, config, None, None);
+
+        assert_eq!(units, vec![ALIAS_BASE + 0x100], "the guest pass ran after the heap spent its share");
+        assert_eq!(prog.pass, 2);
+        assert!(prog.completed_pieces < prog.total_pieces || prog.total_pieces == 1);
+        assert!(!prog.timed_out, "spending a pass's own slice is not the scan timing out");
+    }
+
+    /// A pass that stopped before reading its queued pieces does not claim them as covered. Otherwise the fallback skips
+    /// an earlier pass's unread tail, and a record there is never seen by any pass.
+    #[test]
+    fn a_pass_that_stopped_early_does_not_cover_ground_it_never_read() {
+        let m = Sparse { regions: vec![(HEAP_BASE, HEAP_BASE + 0x4000)], data: std::collections::HashMap::new() };
+        let config = ScanUnitsConfig::default();
+        let start = std::time::Instant::now();
+        let deadline = start + std::time::Duration::from_secs(5);
+
+        let pass = scan_units_in(&m, HEAP_RANGE, 1, HEAP_RANGE.0, &[], &config, None, &deadline, &start, &start, None);
+
+        assert_eq!(pass.progress.completed_pieces, 0);
+        assert!(pass.covered.is_empty(), "no piece was read, so none is covered: {:?}", pass.covered);
+    }
+
     /// The record check reports the field that failed, which is what a scan tallies: "0 units" becomes "level rejected
     /// 812 candidates".
     #[test]
@@ -2836,6 +2933,7 @@ mod tests {
             &[],
             &config,
             None,
+            &deadline,
             &deadline,
             &start,
             None,
