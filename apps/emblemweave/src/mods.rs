@@ -2851,7 +2851,13 @@ mod tests {
         let Ok(pkg) = std::env::var("EW_FIREBIRD_PACKAGE") else { return };
         let pkg = PathBuf::from(pkg);
         let root = temp("firebird-real");
-        let mods = root.join("mods");
+        // A live check can name the folder the launcher reads (`EW_FIREBIRD_MODS`), so the same installer that runs on a
+        // temp folder can be pointed at `play/mods` without a second install path.
+        let live = std::env::var("EW_FIREBIRD_MODS")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+        let mods = live.clone().unwrap_or_else(|| root.join("mods"));
         let inst = install_from(&pkg, &mods, &Info { title: "Firebird's Weave".into(), ..Info::default() }).unwrap();
         println!("installed mods: {:?}", inst.mods);
         assert!(!inst.exefs_only, "its RomFS half is installed too: {inst:?}");
@@ -2864,7 +2870,12 @@ mod tests {
         // All three replace `resources.bin`, so they are variants of each other to the installer: the main mod is on and
         // the optional skill packs come in switched off, to be turned on one at a time.
         let on: Vec<String> = list(&mods).into_iter().filter(|m| m.enabled).map(|m| m.name).collect();
-        assert_eq!(on, vec![main.clone()], "only the main mod is on");
+        if live.is_some() {
+            // The live folder holds other mods that were already switched on.
+            assert!(on.contains(&main), "the main mod did not come up switched on: {on:?}");
+        } else {
+            assert_eq!(on, vec![main.clone()], "only the main mod is on");
+        }
         for f in [
             "exefs/G0.dll",
             "exefs/G0.sites",
