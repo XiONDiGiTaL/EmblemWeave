@@ -386,6 +386,12 @@ if(NXRT_BUILD_TESTS)
         endforeach()
     endforeach()
     list(REMOVE_DUPLICATES NXRT_GROUPS)
+    if(WIN32)
+        # tests/test_svc_sdl.cpp is `#ifndef _WIN32` (the SDL3 host sink is a Linux target), so nxrt_tests does not register
+        # its group on Windows even though the group name is read from the source at configure time. Without this the two
+        # entries below run a group that does not exist and CTest reports "no test matches 'svc_audio_sdl'".
+        list(FILTER NXRT_GROUPS EXCLUDE REGEX "^svc_audio_sdl$")
+    endif()
     foreach(g ${NXRT_GROUPS})
         add_test(NAME ${g} COMMAND nxrt_tests ${g} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(${g} PROPERTIES TIMEOUT 120)
