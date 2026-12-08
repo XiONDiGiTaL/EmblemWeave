@@ -64,7 +64,8 @@ def load_sites(path, env):
                                                writes to one address chain: each orig = the previous new)
       inline   <addr>   `nx_site_inline(c, addr);` before the instruction (all registers are in c)
       midhook  <addr>   `if (nx_site_midhook(c, addr)) return;` before the instruction, and a new lifted function f_<addr>
-                        starting there: the runtime's "original" to continue with
+                        starting there: the runtime's "original" to continue with. On a function entry the check is the
+                        first statement of that function, so a site that sits exactly on an entry still runs its hooks
       entryhook <addr>  `if (nx_hook_entry(c, addr)) return;` at the start of the function (a function hook); the function is
                         noinline so no caller in its translation unit inlines the check away
       dynimm   <addr>   the immediate of the add/sub-immediate or movz/movn at addr is read from guest memory each time it runs
@@ -320,13 +321,20 @@ def lift_function(env, entry):
     img = env.img
     if env.full and env.plt_entry(entry):
         sym, shndx, value = env.plt_entry(entry)
+        # A stub's body is a forward, not lifted instructions, so a site on the stub is served here: a mod that hooks the
+        # stub (an import trampoline, whose address is in main's text) must run before the call it stands for.
+        pre = ''
+        if entry in env.sites['entryhook']:
+            pre += 'if (nx_hook_entry(c, 0x%xULL)) return; ' % entry
+        if entry in env.sites['midhook']:
+            pre += 'if (nx_site_midhook(c, 0x%xULL)) return; ' % entry
         if shndx:                                    # symbol defined inside this module
             tgt = env.base + value
             env.wanted.setdefault(tgt, None)
-            return '%svoid f_%x(Ctx *__restrict NX_NOESC c) { f_%x(c); }' % (env.section_attr(entry), entry, tgt), 0, [], []
+            return '%svoid f_%x(Ctx *__restrict NX_NOESC c) { %sf_%x(c); }' % (env.section_attr(entry), entry, pre, tgt), 0, [], []
         env.imports.add(env.plt_symbol(entry))
-        return ('%svoid f_%x(Ctx *__restrict NX_NOESC c) { host_import(c, NX_IMPORT_ID(%d, %d)); }'
-                % (env.section_attr(entry), entry, env.module_index, sym), 0, [], [])
+        return ('%svoid f_%x(Ctx *__restrict NX_NOESC c) { %shost_import(c, NX_IMPORT_ID(%d, %d)); }'
+                % (env.section_attr(entry), entry, pre, env.module_index, sym), 0, [], [])
     rep = env.cfg.inline_replace.get(entry) if getattr(env, 'no_replace', None) != entry else None
     if rep is not None:
         body, words = rep
@@ -384,6 +392,8 @@ def lift_function(env, entry):
            '  c->fn = 0x%xULL;' % entry]
     if entry in env.sites['entryhook']:
         out.append('  if (nx_hook_entry(c, 0x%xULL)) return;' % entry)
+    if entry in env.sites['midhook']:               # a midhook that lands on the entry: the check belongs at the start
+        out.append('  if (nx_site_midhook(c, 0x%xULL)) return;' % entry)
     if fn.has_br_fallback:
         out.append('  uint64_t jt = 0;')
         out.append('  const uint64_t lr0 = c->x[30];')   # where the caller resumes: an indirect branch there is a return
