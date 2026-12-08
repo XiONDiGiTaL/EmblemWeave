@@ -58,7 +58,7 @@ Snapshot on 2026-12-01 (`build_v6_clang`, Release, 83 groups): `nxrt_tests.exe -
 
     SUMMARY --all: 1026 passed, 0 failed, 29 skipped (of 1055)
 
-The 29 skipped cases need a facility this machine or build does not provide (for example a specific device, media fixture or child mode). CTest was not rerun for this snapshot; the binary's own `--all` run is the result above. A busy machine can push the older timing groups `kernel_sync` and `kernel_threads` over their limits; rerun those alone.
+The 29 skipped cases need a facility this machine or build does not provide (for example a specific device, media fixture or child mode). CTest was not rerun for this snapshot; the binary's own `--all` run is the result above. A busy machine can push the timing groups `kernel_sync`, `kernel_threads` and `kernel_starvation` over their limits; rerun those alone.
 
 ### Lifted-code tests
 
