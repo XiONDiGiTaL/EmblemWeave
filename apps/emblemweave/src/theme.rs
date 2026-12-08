@@ -92,6 +92,9 @@ pub struct Palette {
     pub on_accent: Color32,
     /// Ambient glow, already translucent.
     pub glow: Color32,
+    /// The navigation rail's own wash, from its top edge down to nothing at the
+    /// bottom. Fully transparent leaves the rail plain.
+    pub nav_glow: Color32,
     /// Restrained gold for brand details.
     pub gold: Color32,
     /// The logo artwork in this scheme's colourway (a transparent PNG).
@@ -162,6 +165,7 @@ impl Scheme {
             accent_deep: rgb(0x1A, 0x3D, 0x82),
             on_accent: Color32::WHITE,
             glow: rgba(0x3F, 0x80, 0xFF, 40),
+            nav_glow: rgba(0x3F, 0x80, 0xFF, 0),
             gold: rgb(0xCF, 0xD4, 0xDC),
             logo: crate::logo::LOGO_XION,
             ok: rgb(0x4F, 0xC9, 0x8C),
@@ -191,6 +195,7 @@ impl Scheme {
                 accent_deep: rgb(0x8A, 0x14, 0x56),
                 on_accent: Color32::WHITE,
                 glow: rgba(0xFF, 0x2E, 0x97, 48),
+                nav_glow: rgba(0xFF, 0x2E, 0x97, 56),
                 gold: rgb(0xFF, 0xD2, 0x3F),
                 logo: crate::logo::LOGO_ARCADE,
                 ok: rgb(0x4D, 0xFF, 0x9A),
@@ -199,24 +204,27 @@ impl Scheme {
                 grid: true,
             },
             Scheme::Fe => Palette {
-                bg: rgb(0x07, 0x07, 0x09),
-                bg_deep: rgb(0x04, 0x04, 0x05),
-                panel: rgb(0x0F, 0x10, 0x14),
-                panel_hi: rgb(0x1C, 0x1D, 0x24),
-                surface: rgb(0x15, 0x16, 0x1C),
-                line: rgb(0x2C, 0x2D, 0x38),
-                line_strong: rgb(0x3A, 0x3C, 0x4A),
-                ink: rgb(0xEE, 0xEC, 0xE6),
-                body: rgb(0xB4, 0xB1, 0xAA),
-                muted: rgb(0x7A, 0x77, 0x72),
-                accent: rgb(0x2A, 0x5B, 0xD0),
-                accent_hover: rgb(0x34, 0x68, 0xE0),
-                accent_hi: rgb(0xE9, 0xCD, 0x6B),
-                electric: rgb(0x5C, 0x8C, 0xFF),
-                accent_deep: rgb(0x1D, 0x48, 0xAF),
+                // Royal blue over darker blues, with white text and gold as
+                // the second accent: the colours of the FE logo.
+                bg: rgb(0x08, 0x0C, 0x1A),
+                bg_deep: rgb(0x05, 0x08, 0x12),
+                panel: rgb(0x0D, 0x14, 0x2A),
+                panel_hi: rgb(0x16, 0x21, 0x42),
+                surface: rgb(0x10, 0x19, 0x33),
+                line: rgba(0x5C, 0x8C, 0xFF, 0x33),
+                line_strong: rgba(0x79, 0xA8, 0xFF, 0x66),
+                ink: rgb(0xF4, 0xF7, 0xFF),
+                body: rgb(0xC5, 0xCF, 0xE8),
+                muted: rgb(0x86, 0x93, 0xB6),
+                accent: rgb(0x2E, 0x5F, 0xD8),
+                accent_hover: rgb(0x3F, 0x74, 0xF2),
+                accent_hi: rgb(0xEA, 0xCF, 0x77),
+                electric: rgb(0x7F, 0xA8, 0xFF),
+                accent_deep: rgb(0x16, 0x30, 0x6B),
                 on_accent: Color32::WHITE,
-                glow: rgba(0x1D, 0x48, 0xAF, 64),
-                gold: rgb(0xC9, 0xA2, 0x27),
+                glow: rgba(0x2E, 0x5F, 0xD8, 72),
+                nav_glow: rgba(0x3F, 0x80, 0xFF, 104),
+                gold: rgb(0xD9, 0xB6, 0x5A),
                 logo: crate::logo::LOGO_FE,
                 ok: rgb(0x7C, 0xB3, 0x7C),
                 warn: rgb(0xD4, 0xA0, 0x4C),
@@ -241,6 +249,7 @@ impl Scheme {
                 accent_deep: rgb(0x9A, 0x3D, 0x0C),
                 on_accent: Color32::WHITE,
                 glow: rgba(0xF9, 0x73, 0x16, 48),
+                nav_glow: rgba(0xF9, 0x73, 0x16, 48),
                 gold: rgb(0xF4, 0xC1, 0x5A),
                 logo: crate::logo::LOGO_EMBER,
                 ok: rgb(0x6E, 0xCF, 0x8E),
@@ -266,6 +275,7 @@ impl Scheme {
                 accent_deep: rgb(0x0A, 0x6B, 0x4B),
                 on_accent: Color32::WHITE,
                 glow: rgba(0x10, 0xB9, 0x81, 40),
+                nav_glow: rgba(0x10, 0xB9, 0x81, 40),
                 gold: rgb(0xD9, 0xC5, 0x6A),
                 logo: crate::logo::LOGO_VERDANT,
                 ok: rgb(0x5F, 0xD3, 0x9A),
@@ -292,6 +302,7 @@ impl Scheme {
                 // Glacier blue is light: dark ink keeps a white-free button legible.
                 on_accent: rgb(0x04, 0x16, 0x24),
                 glow: rgba(0x38, 0xBD, 0xF8, 40),
+                nav_glow: rgba(0x38, 0xBD, 0xF8, 40),
                 gold: rgb(0xCF, 0xE3, 0xF2),
                 logo: crate::logo::LOGO_FROST,
                 ok: rgb(0x5B, 0xD3, 0xA6),
@@ -562,6 +573,22 @@ mod tests {
         for s in Scheme::ALL {
             assert!(seen.insert(s.palette().logo.as_ptr()), "{} reuses another scheme's artwork", s.label());
         }
+    }
+
+    /// FE has to read as its own theme: royal blue over darker blues, gold as
+    /// the second accent, and the rail's blue wash. XiØN keeps a plain rail.
+    #[test]
+    fn fe_is_royal_blue_and_gold_over_a_washed_rail() {
+        let fe = Scheme::Fe.palette();
+        let x = Scheme::Xion.palette();
+        assert!(fe.bg.b() > fe.bg.r() + 8 && fe.bg.b() > fe.bg.g() + 4, "FE's background should be blue");
+        assert!(fe.accent.b() > fe.accent.r() + 40, "FE's accent should be royal blue");
+        assert!(fe.accent_hi.r() > fe.accent_hi.b() + 40, "FE's highlight should be gold");
+        assert!(fe.ink.r() > 240 && fe.ink.g() > 240 && fe.ink.b() > 250, "FE's text should be white");
+        assert!(fe.nav_glow.a() > 60, "the FE rail should glow");
+        assert_eq!(x.nav_glow.a(), 0, "XiØN's rail stays plain");
+        assert_ne!(fe.bg, x.bg);
+        assert_ne!(fe.panel, x.panel);
     }
 
     #[test]

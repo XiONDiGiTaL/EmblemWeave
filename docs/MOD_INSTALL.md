@@ -73,8 +73,16 @@ is executed: DLLs are only loaded by the game, at its next start.
 ## Conflicts, updates and rollback
 
 - **Existing files** — the conflict scan on the Mods page lists files two switched-on mods both ship, and install
-  warnings name a DLL two code mods share. Installing a second copy of a mod never overwrites the first: it comes in
-  under its own folder, switched off while the first is on.
+  warnings name a DLL two code mods share. A shared asset is composed rather than left to name order: the page runs
+  Trinity's `trinity-modweave` on the game's own copy and each mod's copy, and shows the result there — every
+  applied change and the mod that made it, or the engine's reason for refusing — instead of the old last-mod-wins
+  warning. The launcher ships the tool: it writes it to the data folder's `tools\trinity-modweave`
+  (`data\tools\trinity-modweave` for a portable copy, `%APPDATA%\EmblemWeave\tools\trinity-modweave` otherwise)
+  whenever it is missing or different, so a clean install composes without building Trinity. A copy named by
+  `EMBLEMWEAVE_MODWEAVE`, beside the launcher, or in its `tools` folder is used first; without any of them the page
+  keeps the warning and says which place it looked.
+  Installing a second copy of a mod never overwrites the first: it comes in under its own folder, switched off while
+  the first is on.
 - **Updates** — GameBanana installs of the same page update in place: the previous copy is moved aside (its folder is
   reported), settings files are carried over, `.ini` files gain the sections and keys the new version added, and the
   new version's defaults for other settings are written beside the user's as `<name>.new`.

@@ -7,7 +7,7 @@ use crate::widgets::{self, Tone};
 use crate::App;
 use eframe::egui::{self, RichText};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
@@ -123,10 +123,26 @@ pub struct Ui {
     /// A page read was started this session. Stale cache entries show at once
     /// and are refreshed once, not on every frame.
     info_attempted: std::collections::HashSet<u64>,
+    /// What a row says about itself before its page has been read, by mod id.
+    /// A GameBanana listing carries the title, author, version, kind and page
+    /// link but no summary or preview image; an installed mod's own record
+    /// names the page it came from. The panel shows these while the page read
+    /// runs, and keeps showing them when it cannot run at all (offline).
+    fallback: HashMap<u64, GbMod>,
     /// Thumbnail downloads, decoded on the UI thread after the bytes arrive.
     thumbs: HashMap<u64, Slot<Vec<u8>>>,
     textures: HashMap<u64, egui::TextureHandle>,
     hover: Option<HoverCard>,
+    /// The engine's mods report from the last run, and when it was last looked for.
+    runtime: Option<(PathBuf, crate::runtime_report::Report)>,
+    runtime_read: Option<std::time::Instant>,
+    /// The set of shared files and mod copies the compositions below belong
+    /// to: a mod replaced, switched or edited changes it, and they run again.
+    weave_key: Option<String>,
+    /// Compositions in flight, by file inside the RomFS.
+    weaving: Vec<(String, Slot<crate::modweave::Outcome>)>,
+    /// What trinity-modweave answered for each shared file, by the same path.
+    woven: HashMap<String, crate::modweave::Outcome>,
 }
 
 /// How long the pointer (or keyboard focus) rests on a title before its card
@@ -136,6 +152,11 @@ const SHOW_DELAY: std::time::Duration = std::time::Duration::from_millis(320);
 /// How long a card stays after the pointer and focus both leave it: enough to
 /// cross the gap from the title into the card.
 const GRACE: std::time::Duration = std::time::Duration::from_millis(220);
+
+/// GameBanana page reads allowed at once. A card asks for one only after it has
+/// stayed up, and sweeping the pointer across a long list must not leave a
+/// download behind for every row it passed.
+const INFO_LOADS_AT_ONCE: usize = 2;
 
 /// The contextual card the pointer is over (or was, within the grace period).
 struct HoverCard {
@@ -151,6 +172,22 @@ struct HoverCard {
     /// card opened by the keyboard closes once focus tabs away instead of
     /// staying open forever.
     title: egui::Id,
+    /// Where a card that does not hug its anchor opens; `None` hugs the anchor.
+    /// A listing card takes [`Beside`], which also carries the list's own
+    /// rectangle, so the card stays level with its row and off the note under
+    /// the list.
+    beside: Option<Beside>,
+}
+
+/// Where a listing card opens: `x` is just past the controls of the row that
+/// opened it, `top` is that row's own top (the taller of its title and
+/// controls), and `rows` is that list's rectangle. The card is kept inside the
+/// rows vertically, so a tall one cannot straddle the note printed below them.
+#[derive(Clone, Copy, Debug)]
+struct Beside {
+    x: f32,
+    top: f32,
+    rows: egui::Rect,
 }
 
 impl HoverCard {
@@ -554,6 +591,11 @@ fn ensure_info(app: &mut App, id: u64) {
     if fresh.is_some() || app.mods_ui.info_attempted.contains(&id) || app.mods_ui.info_failed.contains_key(&id) {
         return;
     }
+    if app.mods_ui.info_loading.len() >= INFO_LOADS_AT_ONCE {
+        // Every slot is busy. The id is not marked as attempted, so the row
+        // asks again on a later frame, once a read has ended.
+        return;
+    }
     app.mods_ui.info_attempted.insert(id);
     app.mods_ui.info_loading.push((id, spawn(move || mods::gb_info(id))));
 }
@@ -583,6 +625,7 @@ fn poll_info(app: &mut App) {
                 mods::remember_info(&m);
                 ensure_thumb(app, &m);
                 app.mods_ui.info.insert(id, m);
+                app.mods_ui.fallback.remove(&id);
                 app.mods_ui.info_failed.remove(&id);
             }
             Err(e) => {
@@ -624,7 +667,55 @@ fn card_for(app: &App, id: u64) -> Option<(GbMod, bool)> {
     if id == 0 {
         return Some((trinity_info(), true));
     }
-    app.mods_ui.info.get(&id).cloned().map(|m| (m, false))
+    app.mods_ui
+        .info
+        .get(&id)
+        .or_else(|| app.mods_ui.fallback.get(&id))
+        .cloned()
+        .map(|m| (m, false))
+}
+
+/// A listing row as the panel can show it before its page is read: the feed
+/// carries no summary or preview image, so the panel opens on the title,
+/// author, version, kind and page link, and the read fills in the rest.
+fn card_seed(m: &GbMod) -> GbMod {
+    let mut seed = m.clone();
+    if seed.url.is_empty() && seed.id != 0 {
+        seed.url = format!("https://gamebanana.com/mods/{}", seed.id);
+    }
+    seed
+}
+
+/// The same for an installed mod, from what the install recorded: the name,
+/// author and version on its row, and the page its mod id names.
+fn installed_seed(m: &Mod, id: u64) -> GbMod {
+    GbMod {
+        id,
+        kind: "Mod".into(),
+        name: m.info.title.clone(),
+        author: m.info.author.clone(),
+        version: m.info.version.clone(),
+        url: format!("https://gamebanana.com/mods/{id}"),
+        ..GbMod::default()
+    }
+}
+
+/// Point the shared preview panel at `id`, anchored on the row's title. The
+/// card keeps its start time, measured height and own rectangle while the same
+/// row holds it, so it neither flickers nor re-clamps as it redraws.
+fn aim_card(app: &mut App, id: u64, anchor: egui::Rect, title: egui::Id, seed: Option<GbMod>, beside: Option<Beside>) {
+    let now = std::time::Instant::now();
+    let (since, area, height) = app
+        .mods_ui
+        .hover
+        .as_ref()
+        .filter(|card| card.id == id)
+        .map(|card| (card.since, card.area, card.height))
+        .unwrap_or((now, None, 0.0));
+    if let Some(seed) = seed {
+        app.mods_ui.fallback.entry(id).or_insert(seed);
+    }
+    app.mods_ui.hover = Some(HoverCard { id, anchor, since, seen: now, area, height, title, beside });
 }
 
 /// A mod's title, focusable so its information card can be opened from the
@@ -634,18 +725,45 @@ fn title_label(ui: &mut egui::Ui, text: RichText) -> egui::Response {
     ui.add(egui::Label::new(text).sense(egui::Sense::click()).wrap())
 }
 
-/// The card's copy of a page description: a long one ends with an ellipsis
-/// rather than in the middle of a word, so the cut reads as a cut.
+/// The card's copy of a page description: a long one ends with an ellipsis at a
+/// word boundary rather than inside a word, so the cut reads as a cut.
 fn summary(text: &str) -> String {
     const LIMIT: usize = 420;
-    let mut out: String = text.chars().take(LIMIT).collect();
-    let mut rest = text.chars();
-    rest.by_ref().take(LIMIT).for_each(drop);
-    if rest.next().is_some() {
-        out = text.chars().take(LIMIT - 1).collect();
-        out.push('…');
+    if text.chars().count() <= LIMIT {
+        return text.to_string();
     }
-    out
+    // The longest word worth backing out of: a space further back than this
+    // begins a run, not a word this cut landed inside.
+    const WORD: usize = 60;
+    let mut head: String = text.chars().take(LIMIT - 1).collect();
+    // A cut through a word (“…react positively)he…”) is not a shorter sentence:
+    // back up to the space before it. Text with no spaces keeps the plain cut,
+    // and so does one unbroken run whose only space sits far behind the cut (a
+    // bare URL): backing up to it would leave just “…” instead of a summary.
+    if text.chars().nth(LIMIT - 1).is_some_and(|c| !c.is_whitespace()) {
+        if let Some(at) = head.rfind(char::is_whitespace) {
+            if head[at..].chars().count() <= WORD {
+                head.truncate(at);
+            }
+        }
+    }
+    // The space that ended the sentence goes with the cut, and a word kept whole
+    // should not carry the punctuation that followed it into the ellipsis.
+    let head = head
+        .trim_end()
+        .trim_end_matches(|c: char| ",;:-—()".contains(c))
+        .trim_end();
+    format!("{head}…")
+}
+
+/// A card's version line: `Version 1.1`, but `v1.3` as the author wrote it rather
+/// than `Version v1.3`. Half the pages carry their own v.
+fn version_line(version: &str) -> String {
+    let v = version.trim();
+    let own_v = v.len() > 1
+        && matches!(v.as_bytes()[0], b'v' | b'V')
+        && v[1..].starts_with(|c: char| c.is_ascii_digit());
+    if own_v { v.to_string() } else { format!("Version {v}") }
 }
 
 fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
@@ -666,18 +784,41 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
         app.mods_ui.hover = Some(hover);
         return;
     }
+    // The card has stayed up: read the page behind it once, so the summary and
+    // preview arrive while it is open. Until then, and if the read fails, the
+    // panel keeps the fields the row brought with it.
+    if hover.id != 0
+        && !app.mods_ui.info.contains_key(&hover.id)
+        && !app.mods_ui.info_attempted.contains(&hover.id)
+        && !app.mods_ui.info_failed.contains_key(&hover.id)
+        && !app.mods_ui.info_loading.iter().any(|(loading, _)| *loading == hover.id)
+    {
+        ensure_info(app, hover.id);
+    }
     let Some((m, trinity)) = card_for(app, hover.id) else {
         return;
     };
     let screen = ctx.content_rect();
-    let mut pos = egui::pos2(hover.anchor.right() + 10.0, hover.anchor.top());
+    // A listing card lines up with its row, not merely with the title's own
+    // label: the row's controls can be taller than its text.
+    let row_top = hover.beside.map(|b| b.top).unwrap_or(hover.anchor.top());
+    let mut pos = egui::pos2(
+        hover.beside.map(|b| b.x).unwrap_or(hover.anchor.right() + 10.0),
+        row_top,
+    );
     if pos.x + 330.0 > screen.right() - 8.0 {
-        let left = hover.anchor.left() - 340.0;
-        if left >= screen.left() + 8.0 {
-            pos.x = left;
+        if hover.beside.is_some() {
+            // A listing row's title starts at the page column's left edge,
+            // so there is never room to open its card on the other side of
+            // the title: the column is narrower than the card and the row's
+            // controls together. Slide the card left just enough to fit
+            // instead, so it keeps sitting beside the row it belongs to. It
+            // used to drop to the column's left edge, hundreds of points
+            // from the row's controls and over the names of the rows above.
+            pos.x = (screen.right() - 8.0 - 330.0).max(screen.left() + 8.0);
         } else {
-            // No room on either side: put the card under the title rather
-            // than over it (a long title at a narrow window).
+            // No room beside the title: put the card under it rather than
+            // over it (a long title at a narrow window).
             pos.x = hover
                 .anchor
                 .left()
@@ -698,6 +839,21 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
     if hover.height > 0.0 {
         let lift = ((pos.y + hover.height) - (screen.bottom() - 8.0)).max(0.0);
         pos.y = (pos.y - lift).max(screen.top() + 8.0);
+        // A listing card belongs to its row but not to the note under the list.
+        // It used to be lifted over the row it describes to clear that note,
+        // which buried the row at narrow widths. Open it upward from the row
+        // instead, so the row stays readable and the note stays whole.
+        if let Some(beside) = hover.beside {
+            let bottom = beside.rows.bottom() - 6.0;
+            if row_top + hover.height > bottom {
+                let above = row_top - 8.0 - hover.height;
+                pos.y = if above >= screen.top() + 8.0 {
+                    above
+                } else {
+                    (bottom - hover.height).max(screen.top() + 8.0)
+                };
+            }
+        }
     }
     let texture = app.mods_ui.textures.get(&hover.id).cloned();
     let trinity_logo = if trinity { crate::pages::trinity::logo_texture(ctx) } else { None };
@@ -737,7 +893,17 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
                 }
             }
             if !m.version.is_empty() {
-                ui.label(RichText::new(format!("Version {}", m.version)).size(11.5).color(p.muted));
+                ui.label(RichText::new(version_line(&m.version)).size(11.5).color(p.muted));
+            }
+            let mut bits = Vec::new();
+            if !m.kind.is_empty() && m.kind != "Mod" {
+                bits.push(m.kind.clone());
+            }
+            if m.likes > 0 {
+                bits.push(format!("♥ {}", m.likes));
+            }
+            if !bits.is_empty() {
+                ui.label(RichText::new(bits.join(" · ")).size(11.5).color(p.muted));
             }
             if !m.description.is_empty() {
                 ui.add_space(3.0);
@@ -818,6 +984,110 @@ fn installed_message(what: &str, r: Result<Installed, String>) -> (String, Tone)
     }
 }
 
+/// Composes the shared files again when the set or a mod's copy of one
+/// changes, and takes the results as they arrive. One run per file, off the UI
+/// thread: the tool reads the whole baseline and every mod's version of it, and
+/// a table can be megabytes.
+fn weave_shared(app: &mut App, shared: &[mods::Conflict], installed: &[Mod]) {
+    let romfs = crate::pages::saves::romfs_dir(app);
+    let key = weave_key(shared, installed, romfs.as_deref());
+    if app.mods_ui.weave_key.as_deref() != Some(key.as_str()) {
+        app.mods_ui.weave_key = Some(key);
+        app.mods_ui.woven.clear();
+        app.mods_ui.weaving.clear();
+        for c in shared {
+            match romfs.as_deref().and_then(|romfs| start_weave(c, installed, romfs)) {
+                Some(run) => app.mods_ui.weaving.push(run),
+                // A file nothing can be composed from is answered now, with the
+                // reason, instead of leaving the page saying it is composing.
+                None => {
+                    let why = match &romfs {
+                        None => "the game's own copy could not be found: point the launcher at the game data on the Game data page".to_string(),
+                        Some(_) => format!("a switched-on mod's copy of {} could not be found", c.file),
+                    };
+                    app.mods_ui.woven.insert(c.file.clone(), crate::modweave::Outcome::Unavailable(why));
+                }
+            }
+        }
+    }
+    let mut done = Vec::new();
+    app.mods_ui.weaving.retain(|(file, slot)| match slot.lock().ok().and_then(|mut s| s.take()) {
+        Some(Ok(outcome)) => {
+            done.push((file.clone(), outcome));
+            false
+        }
+        Some(Err(why)) => {
+            done.push((file.clone(), crate::modweave::Outcome::Unavailable(why)));
+            false
+        }
+        None => true,
+    });
+    for (file, outcome) in done {
+        app.mods_ui.woven.insert(file, outcome);
+    }
+}
+
+/// One file's composition: the game's own copy as the baseline, and every
+/// switched-on mod's copy of it. A copy that cannot be found leaves the file to
+/// the old warning: composing a subset would answer a different question.
+fn start_weave(c: &mods::Conflict, installed: &[Mod], romfs: &Path) -> Option<(String, Slot<crate::modweave::Outcome>)> {
+    let base = crate::modweave::resolve_ci(romfs, &c.file)?;
+    let mut inputs = Vec::new();
+    for name in &c.mods {
+        let root = installed.iter().find(|m| m.info.title == *name).and_then(mods::romfs_root)?;
+        let file = crate::modweave::resolve_ci(&root, &c.file)?;
+        inputs.push((name.clone(), file));
+    }
+    let cache = crate::modweave::cache_dir();
+    let asset = c.file.clone();
+    let slot = spawn(move || Ok(crate::modweave::compose(&base, &asset, &inputs, cache.as_deref())));
+    Some((c.file.clone(), slot))
+}
+
+/// The set the compositions belong to: each shared file with the baseline's and
+/// every mod's copy of it as size and modification time. The same bytes compose
+/// to the same answer, so the page only runs when this changes.
+fn weave_key(shared: &[mods::Conflict], installed: &[Mod], romfs: Option<&Path>) -> String {
+    let mut key = String::new();
+    for c in shared {
+        key.push_str(&c.file);
+        key.push('|');
+        if let Some(base) = romfs.and_then(|r| crate::modweave::resolve_ci(r, &c.file)) {
+            key.push_str(&stamp(&base));
+        }
+        for name in &c.mods {
+            let file = installed
+                .iter()
+                .find(|m| m.info.title == *name)
+                .and_then(mods::romfs_root)
+                .and_then(|root| crate::modweave::resolve_ci(&root, &c.file));
+            key.push('|');
+            key.push_str(name);
+            key.push('=');
+            key.push_str(&file.as_deref().map(stamp).unwrap_or_else(|| "missing".to_string()));
+        }
+        key.push('\n');
+    }
+    key
+}
+
+/// A file's size and modification time: what changes when a mod is reinstalled
+/// or edited in place.
+fn stamp(path: &Path) -> String {
+    match std::fs::metadata(path) {
+        Ok(m) => format!(
+            "{}-{}",
+            m.len(),
+            m.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        ),
+        Err(_) => "missing".to_string(),
+    }
+}
+
 /// A file inside a mod, from its `/`-separated path: Explorer needs backslashes.
 fn mod_file(m: &Mod, rel: &str) -> PathBuf {
     rel.split('/').fold(m.path.clone(), |p, part| p.join(part))
@@ -843,6 +1113,109 @@ fn explorer(path: &std::path::Path) -> std::process::Command {
 /// app Windows has for it; with several, or one with the new version's
 /// default beside it (`<file>.new`), a menu lists them and the folder. The
 /// launcher never edits them itself.
+/// How often the Mods page looks for a newer engine report.
+const RUNTIME_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The engine's per-mod status from the last run (the runtime's mods report,
+/// written beside its log): whether each code mod loaded, ran `nxmod_init`,
+/// hooked anything, added a panel, and lacks hook sites in this build.
+fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
+    use crate::runtime_report::{self, State};
+    if app
+        .mods_ui
+        .runtime_read
+        .map_or(true, |at| at.elapsed() >= RUNTIME_TTL)
+    {
+        app.mods_ui.runtime = runtime_report::latest();
+        app.mods_ui.runtime_read = Some(std::time::Instant::now());
+    }
+    let Some((path, report)) = &app.mods_ui.runtime else {
+        ui.label(
+            RichText::new("No runtime report yet. Start the game once: the engine writes one beside its log, and it shows here what each code mod did.")
+                .size(12.5)
+                .color(p.muted),
+        );
+        return;
+    };
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("the last run");
+    widgets::status_line(
+        ui,
+        p,
+        Tone::Neutral,
+        "Last run",
+        &format!(
+            "{name}{}",
+            if report.phase == "loaded" { ": nxmod_init had not run yet" } else { "" }
+        ),
+    );
+    if !report.dll_mods {
+        widgets::status_line(
+            ui,
+            p,
+            Tone::Warn,
+            "Code mods are off",
+            "[fs] dll_mods = false: no code mod (exefs/*.dll) runs.",
+        );
+    } else if report.mods.is_empty() {
+        ui.label(
+            RichText::new("No code mods (exefs/*.dll) were loaded in that run.")
+                .size(12.5)
+                .color(p.muted),
+        );
+    }
+    for m in &report.mods {
+        let (tone, status) = match m.state() {
+            State::Started => (Tone::Ok, "started".to_string()),
+            State::Silent => (
+                Tone::Warn,
+                "started, but it hooked nothing and added no panel: installed and built, it does nothing".to_string(),
+            ),
+            State::Waiting => (Tone::Warn, "loaded, but nxmod_init has not run".to_string()),
+            State::Declined(code) => (Tone::Bad, format!("declined: nxmod_init returned {code}")),
+            State::DeclinedAtLoad(code) => (Tone::Bad, format!("declined at load: nxmod_early returned {code}")),
+            State::Failed(ref why) => (Tone::Bad, format!("did not load: {why}")),
+            State::Unknown(ref s) => (Tone::Warn, s.clone()),
+        };
+        let hooks = m.hooks.total();
+        let mut detail = format!(
+            "{status} · {hooks} hook{} ({} inline, {} midhook, {} entryhook)",
+            if hooks == 1 { "" } else { "s" },
+            m.hooks.inline,
+            m.hooks.midhook,
+            m.hooks.entryhook
+        );
+        if m.panels > 0 {
+            detail += &format!(" · {} panel{}", m.panels, if m.panels == 1 { "" } else { "s" });
+        }
+        widgets::status_line(ui, p, tone, &m.folder, &detail);
+        if m.missing_sites > 0 {
+            widgets::status_line(
+                ui,
+                p,
+                Tone::Warn,
+                "Hook sites missing",
+                &format!(
+                    "{} of this mod's hook sites are not in this build: rebuild the game so its hooks are lifted in.",
+                    m.missing_sites
+                ),
+            );
+        }
+    }
+    if report.sites_known {
+        ui.label(
+            RichText::new(format!("This build was lifted with {} hook sites.", report.sites))
+                .size(12.0)
+                .color(p.muted),
+        );
+    } else {
+        ui.label(
+            RichText::new("This build has no site list beside fefw.exe: hook sites were not checked.")
+                .size(12.0)
+                .color(p.muted),
+        );
+    }
+}
+
 fn settings_button(ui: &mut egui::Ui, p: &theme::Palette, m: &Mod, files: &[String]) {
     if let [only] = files {
         if widgets::button(ui, p, "Settings", true).on_hover_text(format!("Opens {only} in the app Windows uses for it")).clicked() {
@@ -1499,6 +1872,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .as_ref()
         .map(|scan| scan.code_clashes.clone())
         .unwrap_or_default();
+    weave_shared(app, &shared, &installed);
     let site_problem = app
         .mods_ui
         .scan
@@ -1538,6 +1912,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         || app.mods_ui.listing.is_some()
         || app.mods_ui.checking.is_some()
         || !app.mods_ui.info_loading.is_empty()
+        || !app.mods_ui.weaving.is_empty()
         || !app.mods_ui.thumbs.is_empty();
     if busy {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
@@ -1818,33 +2193,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         {
                             app.capture_pointer = Some(title.rect.center());
                         }
-                        let card_id = if m.is_trinity_core() {
-                            Some(0)
+                        // Trinity Core is bundled; every other card is the
+                        // GameBanana page this install came from, which the
+                        // install recorded, so the panel opens without waiting
+                        // for a page read.
+                        let card = if m.is_trinity_core() {
+                            Some((0u64, None))
                         } else {
-                            m.info.gamebanana_id.filter(|id| app.mods_ui.info.contains_key(id))
+                            m.info.gamebanana_id.map(|id| (id, Some(installed_seed(m, id))))
                         };
-                        if let Some(id) = card_id {
+                        if let Some((id, seed)) = card {
                             if title.hovered() || title.has_focus() {
-                                let now = std::time::Instant::now();
-                                // The measured height is kept across frames so
-                                // the card can clamp itself after its first
-                                // draw; a fresh 0 would never clamp.
-                                let (since, area, height) = app
-                                    .mods_ui
-                                    .hover
-                                    .as_ref()
-                                    .filter(|card| card.id == id)
-                                    .map(|card| (card.since, card.area, card.height))
-                                    .unwrap_or((now, None, 0.0));
-                                app.mods_ui.hover = Some(HoverCard {
-                                    id,
-                                    anchor: title.rect,
-                                    since,
-                                    seen: now,
-                                    area,
-                                    height,
-                                    title: title.id,
-                                });
+                                aim_card(app, id, title.rect, title.id, seed, None);
                             }
                         }
                         if let Some((_, g, f)) = update {
@@ -1979,7 +2339,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.label(crate::i18n::text("Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is a DLL that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: Windows keeps a running mod's DLL locked.").size(12.5).color(p.muted));
     });
 
-    draw_hover_card(app, ui.ctx(), &p);
+    widgets::section(ui, &p, "Runtime", |ui| runtime_section(app, ui, &p));
 
     // Trinity's information belongs to the Mods page, not to a page of its own:
     // folded, so the installed mods stay the subject of the page.
@@ -2014,22 +2374,114 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::status_line(ui, &p, Tone::Ok, "No file is replaced twice", &format!("{on} mods are on and none of them ships a file another one ships."));
             return;
         }
-        widgets::status_line(
-            ui,
-            &p,
-            Tone::Warn,
-            &format!("{} shared file{}", shared.len(), if shared.len() == 1 { "" } else { "s" }),
-            "The game loads its mods in name order, so for these files the last mod wins. Switch one off to decide it yourself.",
-        );
-        ui.add_space(theme::SPACE_S);
-        egui::ScrollArea::vertical().id_salt("conflicts").max_height(crate::widgets::list_height(ui, 0.24)).show(ui, |ui| {
-            egui::Grid::new("conflict-grid").num_columns(2).spacing([20.0, 6.0]).striped(true).show(ui, |ui| {
-                for c in &shared {
-                    ui.label(RichText::new(&c.file).font(theme::mono(11.5)).color(p.body));
-                    ui.label(RichText::new(c.mods.join("  ›  ")).size(12.0).color(p.warn));
-                    ui.end_row();
-                }
+        // What the shared files come to, instead of only that name order
+        // decides them: the same composition Trinity's ModWeave performs, run
+        // once per file against the player's own copy of it.
+        let mut composed = 0;
+        let mut refused = 0;
+        for c in &shared {
+            match app.mods_ui.woven.get(&c.file) {
+                Some(crate::modweave::Outcome::Composed { .. }) => composed += 1,
+                Some(crate::modweave::Outcome::Refused { .. }) => refused += 1,
+                _ => {}
+            }
+        }
+        let files = format!("{} shared file{}", shared.len(), if shared.len() == 1 { "" } else { "s" });
+        if composed + refused == 0 {
+            // No composition ran: the tool, the game's own copy or a mod's copy
+            // is missing. The page says which, and keeps the warning it can
+            // stand behind until there is a result.
+            let why = shared.iter().find_map(|c| match app.mods_ui.woven.get(&c.file) {
+                Some(crate::modweave::Outcome::Unavailable(why)) => Some(why.clone()),
+                _ => None,
             });
+            let detail = match why {
+                Some(why) => format!("The game loads its mods in name order, so for these files the last mod wins. The launcher did not compose them: {why}."),
+                None => "The game loads its mods in name order, so for these files the last mod wins. Composing them with Trinity's ModWeave now…".to_string(),
+            };
+            widgets::status_line(ui, &p, Tone::Warn, &files, &detail);
+        } else if refused == 0 {
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Ok,
+                &files,
+                "Every mod's changes fit together: trinity-modweave composed each file, so none of them is decided by name order.",
+            );
+        } else if composed == 0 {
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Warn,
+                &files,
+                &if refused == 1 {
+                    "trinity-modweave refused the shared file: the mods cannot be applied together as they are, and the reason is under it. Switch one off to decide it yourself.".to_string()
+                } else {
+                    format!("trinity-modweave refused {refused} shared files: the mods cannot be applied together as they are, and the reason is under each file. Switch one off to decide it yourself.")
+                },
+            );
+        } else {
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Warn,
+                &files,
+                &format!("trinity-modweave composed {composed} and refused {refused}: the reason is under each refused file. Switch one off to decide it yourself."),
+            );
+        }
+        ui.add_space(theme::SPACE_S);
+        egui::ScrollArea::vertical().id_salt("conflicts").max_height(crate::widgets::list_height(ui, 0.3)).show(ui, |ui| {
+            for c in &shared {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(&c.file).font(theme::mono(11.5)).color(p.body));
+                    ui.label(RichText::new(c.mods.join("  ›  ")).size(11.5).color(p.muted));
+                });
+                match app.mods_ui.woven.get(&c.file) {
+                    Some(crate::modweave::Outcome::Composed { mods, applied, .. }) => {
+                        ui.label(
+                            RichText::new(format!(
+                                "Composed: {} change{} from {}",
+                                applied.len(),
+                                if applied.len() == 1 { "" } else { "s" },
+                                mods.join(", ")
+                            ))
+                            .size(12.0)
+                            .color(p.ok),
+                        );
+                        for line in crate::modweave::summary(applied) {
+                            ui.label(RichText::new(line).size(11.5).color(p.muted));
+                        }
+                    }
+                    Some(crate::modweave::Outcome::Refused { reason, conflicts, applied }) => {
+                        // The outcome belongs in the refusal's own sentence: the file
+                        // is decided by name order again, and saying so here keeps the
+                        // answer in one place the reader cannot miss.
+                        // The engine's sentence has no closing stop of its own, so one
+                        // is added unless it already ends in punctuation.
+                        let reason = reason.trim_end();
+                        let stop = if reason.ends_with('.') || reason.ends_with('!') || reason.ends_with('?') { "" } else { "." };
+                        let tail = if applied.is_empty() {
+                            " No mod's changes are applied: the file keeps the copy the last mod in name order ships.".to_string()
+                        } else {
+                            format!(" {} change{} would still apply.", applied.len(), if applied.len() == 1 { "" } else { "s" })
+                        };
+                        ui.label(RichText::new(format!("Refused: {reason}{stop}{tail}")).size(12.0).color(p.bad));
+                        for note in conflicts.iter().filter(|n| !n.detail.is_empty() && n.detail != *reason).take(3) {
+                            ui.label(RichText::new(format!("{}: {}", note.kind, note.detail)).size(11.5).color(p.muted));
+                        }
+                        for line in crate::modweave::summary(applied) {
+                            ui.label(RichText::new(line).size(11.5).color(p.muted));
+                        }
+                    }
+                    Some(crate::modweave::Outcome::Unavailable(why)) => {
+                        ui.label(RichText::new(format!("Not composed: {why}")).size(11.5).color(p.muted));
+                    }
+                    None => {
+                        ui.label(RichText::new("Composing…").size(11.5).color(p.muted));
+                    }
+                }
+                ui.add_space(6.0);
+            }
         });
     });
 
@@ -2272,17 +2724,61 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let mut update: Option<(Mod, GbMod, GbFile)> = None;
         let mut another: Option<u64> = None;
         let mut again = app.mods_ui.again;
+        let mut card: Option<(GbMod, egui::Rect, egui::Id)> = None;
+        // Just past the controls of the row that opened the card. Measured on
+        // that row alone: the widest row on the page (the "Install a second
+        // copy?" prompt) used to decide it for every row, which opened short
+        // rows' cards far to their right.
+        let mut card_x: Option<f32> = None;
+        // The same row's top: a card opening upward clears the whole row,
+        // controls included, not just the title's own line.
+        let mut card_top: Option<f32> = None;
+        let mut capture_at: Option<egui::Pos2> = None;
+        // Where the rows begin, so the card can be kept inside them once the
+        // grid has drawn.
+        let rows_top = ui.cursor().top();
         egui::Grid::new("gb").num_columns(4).spacing([14.0, 6.0]).striped(true).show(ui, |ui| {
             for m in &app.mods_ui.browse {
+                // Set by the title cell, read by the control cell: whether this
+                // is the row the card belongs to.
+                let mut hovered = false;
                 ui.vertical(|ui| {
                     ui.set_min_width(460.0);
-                    ui.hyperlink_to(RichText::new(&m.name).font(theme::semibold(13.5)), &m.url);
+                    // The link colour every other link on the page uses, so a
+                    // listing's name reads as something that opens.
+                    let title = ui.hyperlink_to(
+                        RichText::new(&m.name).font(theme::semibold(13.5)).color(p.accent_hi),
+                        &m.url,
+                    );
+                    // A capture run can rest the pointer on a listing row's name,
+                    // so its card is drawn in a screenshot without a mouse.
+                    if !app.capture_entered
+                        && app.capture_hover.as_deref().is_some_and(|want| want.eq_ignore_ascii_case(m.name.trim()))
+                    {
+                        capture_at = Some(title.rect.center());
+                    }
+                    // The same preview panel an installed row uses: resting on
+                    // the name opens it with what the feed already says, and
+                    // the page read fills in the summary and preview image.
+                    if m.id != 0 && (title.hovered() || title.has_focus()) {
+                        card = Some((card_seed(m), title.rect, title.id));
+                        hovered = true;
+                    }
                     ui.label(RichText::new(format!("{} by {}{}", m.kind, m.author, if m.version.is_empty() { String::new() } else { format!(", {}", m.version) })).size(12.0).color(p.muted));
                 });
-                ui.label(RichText::new(format!("♥ {}", m.likes)).color(p.muted));
+                // The card hides a count it does not have, and the GameBanana feed omits
+                // `_nLikeCount` for some entries: the row agrees with the card instead of
+                // claiming ♥ 0 for a mod the feed did not count.
+                ui.label(RichText::new(if m.likes > 0 { format!("♥ {}", m.likes) } else { String::new() }).color(p.muted));
                 let mine: Vec<&Mod> = installed.iter().filter(|x| x.info.gamebanana_id == Some(m.id)).collect();
                 let newer = mine.iter().filter(|x| !app.mods_ui.updating(x)).find_map(|x| update_of(&app.mods_ui.remote, x).map(|(g, f)| ((*x).clone(), g.clone(), f)));
                 let working = app.mods_ui.working_on(m.id);
+                // A capture run can show this row's "Install a second copy?"
+                // prompt without a click: `--confirm` names the row, and asking
+                // here keeps the prompt up for as long as the run needs it.
+                if app.capture_confirm.as_deref().is_some_and(|want| want.eq_ignore_ascii_case(m.name.trim())) {
+                    again = Some(Again { id: m.id, started: STARTED.load(std::sync::atomic::Ordering::Relaxed) });
+                }
                 if newer.is_some() {
                     widgets::pill(ui, &p, "Update available", Tone::Accent);
                 } else if !mine.is_empty() {
@@ -2290,6 +2786,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     ui.label("");
                 }
+                // The control cell is drawn in its own child ui so its rectangle
+                // is this row's alone.
+                let control = ui.scope(|ui| {
                 if working {
                     ui.spinner();
                 } else if let Some(u) = newer {
@@ -2337,10 +2836,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     ui.label(RichText::new("a tool, not a mod").size(12.0).color(p.muted));
                 }
+                });
+                // The card opens just past the controls of the row that holds
+                // it, so it sits beside that row rather than beside the widest
+                // one on the page.
+                if hovered {
+                    card_x = Some(control.response.rect.right() + 10.0);
+                    let title_top = card.as_ref().map(|c| c.1.top()).unwrap_or(f32::INFINITY);
+                    card_top = Some(control.response.rect.top().min(title_top));
+                }
                 ui.end_row();
             }
         });
+        // The list's own rectangle: from where the grid began to where it
+        // ended, before the More button and the note under the rows.
+        let rows = egui::Rect::from_min_max(
+            egui::pos2(ui.min_rect().left(), rows_top),
+            egui::pos2(ui.min_rect().right(), ui.min_rect().bottom()),
+        );
         app.mods_ui.again = again;
+        if let Some(at) = capture_at {
+            app.capture_pointer = Some(at);
+        }
+        if let Some((m, anchor, title)) = card {
+            let x = card_x.unwrap_or_else(|| anchor.right() + 10.0);
+            let top = card_top.unwrap_or(anchor.top());
+            aim_card(app, m.id, anchor, title, Some(m), Some(Beside { x, top, rows }));
+        }
         if let Some((m, files)) = another.and_then(|id| app.mods_ui.pages.get(&id).cloned()) {
             app.mods_ui.asks.push_back(file_ask(m, files, &installed));
         }
@@ -2358,6 +2880,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.label(RichText::new("Mods are made by their authors and installed as they are; code mods made for this engine (a DLL in exefs) load at start, but .ips / .pchtxt patches cannot apply.").size(12.5).color(p.muted));
     });
+
+    // After every row on the page: a card opened from the GameBanana list is
+    // anchored and drawn in the same frame as the row that opened it, and its
+    // 320 ms wait requests the repaint that shows it once the pointer rests.
+    draw_hover_card(app, ui.ctx(), &p);
 
     for (text, tone) in messages {
         app.notify(text, tone);
@@ -2675,6 +3202,7 @@ mod tests {
             area: None,
             height: 0.0,
             title: first,
+            beside: None,
         };
         // The pointer is nowhere near: only the title's focus can hold it.
         ctx.memory_mut(|m| m.request_focus(first));
@@ -2700,11 +3228,51 @@ mod tests {
             area: None,
             height: 0.0,
             title: egui::Id::new("title"),
+            beside: None,
         };
         assert!(!card.ready(base + std::time::Duration::from_millis(319)));
         assert!(card.ready(base + std::time::Duration::from_millis(320)));
         assert!(!card.expired(base + std::time::Duration::from_millis(220)));
         assert!(card.expired(base + std::time::Duration::from_millis(221)));
+    }
+
+    /// A listing row has no summary or preview, and its feed entry can lack a
+    /// profile URL: the panel still opens on the row and a link built from the id.
+    #[test]
+    fn a_listing_row_seeds_the_panel_before_its_page_is_read() {
+        let row = GbMod {
+            id: 738_457,
+            kind: "Mod".into(),
+            name: "Firebird's Weave".into(),
+            author: "wicsm".into(),
+            version: "1.00.05".into(),
+            likes: 42,
+            ..GbMod::default()
+        };
+        let seed = card_seed(&row);
+        assert_eq!(seed.id, 738_457);
+        assert_eq!(seed.name, "Firebird's Weave");
+        assert_eq!(seed.author, "wicsm");
+        assert_eq!(seed.version, "1.00.05");
+        assert_eq!(seed.likes, 42);
+        assert_eq!(seed.url, "https://gamebanana.com/mods/738457");
+        assert!(seed.description.is_empty() && seed.thumbnail.is_empty(), "the page read fills these in");
+        // A URL the feed did give is kept as it is.
+        let given = GbMod { url: "https://gamebanana.com/mods/42#downloads".into(), ..row };
+        assert_eq!(card_seed(&given).url, "https://gamebanana.com/mods/42#downloads");
+    }
+
+    /// An install records the page it came from, so its card opens without a
+    /// page read and still links to GameBanana with no network.
+    #[test]
+    fn an_installed_mod_seeds_the_panel_from_its_install() {
+        let m = row("Firebird's Weave", "wicsm", mods::Kind::RomFs, 1);
+        let seed = installed_seed(&m, 738_457);
+        assert_eq!(seed.id, 738_457);
+        assert_eq!(seed.name, m.info.title);
+        assert_eq!(seed.author, "wicsm");
+        assert_eq!(seed.url, "https://gamebanana.com/mods/738457");
+        assert!(seed.description.is_empty(), "only the page read adds a summary");
     }
 
     /// A long description ends with an ellipsis instead of mid-word, and stays
@@ -2718,5 +3286,34 @@ mod tests {
         assert_eq!(cut.chars().count(), 420, "{cut}");
         assert!(cut.ends_with('…'), "{cut}");
         assert!(cut.starts_with('b'));
+        // A cut inside a word backs up to the space before it.
+        let mid_word = format!("{}{}", "a ".repeat(200), "b".repeat(50));
+        let cut = summary(&mid_word);
+        assert!(cut.ends_with("a…"), "{cut}");
+        assert!(cut.chars().count() < 420, "{cut}");
+    }
+
+    /// A description whose only space is near the start and whose rest is one
+    /// unbroken run (a bare URL) keeps the character cut: backing up to that
+    /// space would collapse the summary to “…” or to a couple of words.
+    #[test]
+    fn a_bare_url_keeps_the_character_cut() {
+        let url = format!("See https://gamebanana.com/mods/{}", "a".repeat(600));
+        let cut = summary(&url);
+        assert_eq!(cut.chars().count(), 420, "{cut}");
+        assert!(cut.starts_with("See https://gamebanana.com/mods/aaa"), "{cut}");
+        assert!(cut.ends_with('…'), "{cut}");
+        assert!(cut.chars().count() > 100, "the summary is not emptied: {cut}");
+    }
+
+    /// A version that carries its own v is not prefixed again.
+    #[test]
+    fn a_version_with_its_own_v_is_not_prefixed() {
+        assert_eq!(version_line("v1.3"), "v1.3");
+        assert_eq!(version_line("V2"), "V2");
+        assert_eq!(version_line("  v1.0.05 "), "v1.0.05");
+        assert_eq!(version_line("1.1"), "Version 1.1");
+        assert_eq!(version_line("2026-12-06"), "Version 2026-12-06");
+        assert_eq!(version_line("verified"), "Version verified");
     }
 }

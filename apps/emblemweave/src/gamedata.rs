@@ -219,9 +219,9 @@ fn non_empty(s: &str) -> Option<PathBuf> {
 /// Add-ons for a base title live in the next title-id block: `...E000` has
 /// `...F001`, `...F002`; `...8BF001` belongs to another game.
 fn is_this_titles_addon(base: u64, title: u64) -> bool {
-    (base & !0xFFF)
-        .checked_add(0x1000)
-        .is_some_and(|group| title & !0xFFF == group && title & 0xFFF != 0)
+    // One rule for detection and for the Add-on content page: the next block of
+    // 0x1000, or the same program digits under the 0x0400… add-on prefix.
+    crate::dlc::is_addon_of(base, title)
 }
 
 /// A pack's RomFS, directly (`<id>/romfs`) or in one numbered folder (`<id>/<n>/romfs`).
@@ -265,7 +265,7 @@ fn scan_dlc(dir: &Path, base: u64) -> Vec<String> {
 
 /// The explicit `Paths.dlc`, else a `dlc/` folder beside the ExeFS, RomFS or
 /// game root that holds at least one pack for this title, and the packs found.
-fn find_dlc(g: &GameData, paths: &Paths) -> Option<(PathBuf, Vec<String>)> {
+pub(crate) fn find_dlc(g: &GameData, paths: &Paths) -> Option<(PathBuf, Vec<String>)> {
     let base = g.title_id.or_else(known_program_id)?;
     if let Some(p) = non_empty(&paths.dlc) {
         let ids = scan_dlc(&p, base);
@@ -822,6 +822,21 @@ fn unpack_nup_addons(
 /// `<dest>/<title id>/romfs`, the same layout `.nup` add-ons use. Reuses a
 /// complete unpack by its source stamp; on any failure or cancellation the
 /// cleanup guard removes the folder, so detection cannot serve a stale pack.
+/// Unpack the add-on packages of `nup` into `dest`, for the Add-on content
+/// page's importer. The dump flow calls the same routine, so both write the
+/// same layout; this one has nothing to report and cannot be cancelled, and
+/// its `dest` is a staging folder the caller removes.
+pub fn unpack_addons(nup_path: &Path, base: u64, dest: &Path) -> Result<usize, String> {
+    let nup = ew_format::nup::Nup::open(nup_path)
+        .map_err(|e| format!("reading {}: {e}", nup_path.display()))?;
+    unpack_nup_addons(&nup, base, dest, &mut |_, _| {}, &|| false)?;
+    let ids = scan_dlc(dest, base);
+    if ids.is_empty() {
+        return Err(format!("{} holds no add-on packages for this game", nup_path.display()));
+    }
+    Ok(ids.len())
+}
+
 fn unpack_package_addons(
     package: &Container,
     base: u64,

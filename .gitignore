@@ -32,6 +32,8 @@ __pycache__/
 !apps/emblemweave/src/pages/trinity_prefixes.json
 !assets/trinity/plugin.json
 !assets/trinity/emblemweave.json
+# The ModWeave engine the launcher embeds (built from Trinity's repo), not a local report.
+!assets/modweave/trinity-modweave.exe
 
 # Launch videos made with /brag (they contain game footage: keep them local)
 brag-output*/

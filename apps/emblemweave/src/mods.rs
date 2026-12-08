@@ -531,6 +531,13 @@ pub struct Conflict {
     pub mods: Vec<String>,
 }
 
+/// The folder a mod's files sit in, `romfs` or an older `g0-data` overlay.
+/// A file inside it is `romfs_root(m).join(relative path)` with the game's
+/// case-insensitive spelling, which `modweave::resolve_ci` resolves.
+pub fn romfs_root(m: &Mod) -> Option<PathBuf> {
+    romfs_of(m)
+}
+
 fn romfs_of(m: &Mod) -> Option<PathBuf> {
     let mut found = Vec::new();
     find_named(&m.path, "romfs", 3, &extras_of(&m.path), &mut found);

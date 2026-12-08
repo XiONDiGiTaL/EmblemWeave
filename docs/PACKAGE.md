@@ -55,6 +55,12 @@ SHA256SUMS               combined checksums for the zip, translator and manifest
             └── nso/       the NSO/module helpers
 ```
 
+`EmblemWeave.exe` also embeds the Trinity Core payload and `trinity-modweave`, the shared-asset composition
+engine the Conflicts panel runs. The launcher writes both out on start: Trinity into the play folder's mods, and
+`trinity-modweave` into the data folder's `tools` subfolder (`data\tools\trinity-modweave` for a portable copy,
+`%APPDATA%\EmblemWeave\tools\trinity-modweave` otherwise). Neither is a separate file in the zip, and no player
+needs a Trinity build.
+
 The engine tree is not a filesystem copy. `tools/package_release.ps1` asks `tools/verify_engine_tree.py` for the
 `git ls-files` list, copies exactly those files, adds only the generated Windows shader translator and its notices, and then verifies
 the copied tree has no untracked extras. The dump, `work`, `.github`, fetched texture/shader/download trees and the Linux

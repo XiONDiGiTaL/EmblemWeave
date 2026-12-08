@@ -32,6 +32,8 @@ mod logo;
 mod manifest;
 mod memory;
 mod mods;
+mod dlc;
+mod modweave;
 mod onboarding;
 mod trinity_bundle;
 mod trinity_update;
@@ -46,6 +48,7 @@ mod process;
 mod portraits;
 mod report;
 mod reweaver;
+mod runtime_report;
 mod savefile;
 mod saves;
 mod scan_helper;
@@ -225,6 +228,11 @@ pub struct App {
     capture_hover: Option<String>,
     /// `--hover-into-card`: once the card is shown, put the pointer on it.
     capture_enter: bool,
+    /// `--confirm TITLE`: a capture run shows that GameBanana row's "Install a
+    /// second copy?" prompt, so the page's widest control cell is captured
+    /// beside its own row without clicking Install. It is independent of
+    /// `--hover`, so a baseline frame can hold the prompt still.
+    capture_confirm: Option<String>,
     /// Where the capture run's pointer is: the title's, then the card's.
     capture_pointer: Option<egui::Pos2>,
     /// The pointer moved onto the card: stop following the title.
@@ -233,6 +241,8 @@ pub struct App {
     pub saves_ui: pages::saves::Ui,
     pub trouble_ui: pages::troubleshoot::Ui,
     pub mods_ui: pages::mods::Ui,
+    /// Game Setup's add-on content packs and the import running.
+    pub dlc_ui: dlc::Ui,
     pub trinity_ui: pages::trinity::Ui,
     pub reweaver_ui: pages::reweaver::Ui,
     pub cheats_ui: pages::cheats::Ui,
@@ -386,6 +396,10 @@ impl App {
         // then starts it on the next Play, with every other code mod unchanged.
         #[cfg(windows)]
         let trinity = trinity_bundle::ensure_installed();
+        // The shared-asset composition tool travels the same way, so a clean install does not need a
+        // Trinity build to answer the Conflicts panel.
+        #[cfg(windows)]
+        let modweave = modweave::ensure_installed();
         let mut app = App {
             stale_build_cache: None,
             stale_build_cached_at: None,
@@ -419,11 +433,13 @@ impl App {
             capture_scroll: 0.0,
             capture_hover: None,
             capture_enter: false,
+            capture_confirm: None,
             capture_pointer: None,
             capture_entered: false,
             saves_ui: Default::default(),
             trouble_ui: Default::default(),
             mods_ui: Default::default(),
+            dlc_ui: Default::default(),
             trinity_ui: Default::default(),
             reweaver_ui: Default::default(),
             cheats_ui: Default::default(),
@@ -451,6 +467,12 @@ impl App {
             Ok(Some(note)) => app.note(note, Tone::Accent),
             Ok(None) => {}
             Err(error) => app.notify(format!("Trinity code mod not installed: {error}"), Tone::Warn),
+        }
+        #[cfg(windows)]
+        match modweave {
+            Ok(Some(note)) => app.note(note, Tone::Accent),
+            Ok(None) => {}
+            Err(error) => app.notify(format!("trinity-modweave not installed: {error}"), Tone::Warn),
         }
         match repaired {
             Some(Ok(n)) if n > 0 => app.note(
@@ -496,6 +518,7 @@ impl App {
                 }
                 "--hover" => app.capture_hover = args.get(i + 1).cloned(),
                 "--hover-into-card" => app.capture_enter = true,
+                "--confirm" => app.capture_confirm = args.get(i + 1).cloned(),
                 "--gpu-list" => {
                     if let Some(spec) = args.get(i + 1) {
                         match parse_capture_devices(spec) {
@@ -531,6 +554,11 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        // A capture run that names a GameBanana row has to have the listing: the page loads it on
+        // request, so a screenshot run asks for it up front instead of capturing an empty section.
+        if app.screenshot.is_some() && app.capture_hover.is_some() {
+            pages::mods::load_gamebanana(&mut app);
         }
         let _ = last_boot;
         if app.config.discord.enabled {
@@ -1619,11 +1647,13 @@ impl App {
             capture_scroll: 0.0,
             capture_hover: None,
             capture_enter: false,
+            capture_confirm: None,
             capture_pointer: None,
             capture_entered: false,
             saves_ui: Default::default(),
             trouble_ui: Default::default(),
             mods_ui: Default::default(),
+            dlc_ui: Default::default(),
             trinity_ui: Default::default(),
             reweaver_ui: Default::default(),
             cheats_ui: Default::default(),

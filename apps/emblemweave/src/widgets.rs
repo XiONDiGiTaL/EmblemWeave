@@ -88,6 +88,10 @@ pub fn status_dot(ui: &mut egui::Ui, p: &Palette, tone: Tone) {
 pub fn glass_panel(ui: &egui::Ui, rect: Rect, p: &Palette, radius: CornerRadius) {
     let painter = ui.painter();
     painter.rect_filled(rect, radius, p.panel);
+    // A scheme's own wash down the rail: FE's blue gradient glow lives here.
+    if p.nav_glow.a() > 0 {
+        gradient_fill(painter, rect.shrink(1.0), radius.nw as f32 - 1.0, p.nav_glow, Color32::TRANSPARENT);
+    }
     gradient_fill(painter, rect.shrink(1.0), radius.nw as f32 - 1.0, alpha(p.accent, 12), Color32::TRANSPARENT);
     painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, p.line), StrokeKind::Inside);
 }
