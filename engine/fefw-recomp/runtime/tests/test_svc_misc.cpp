@@ -140,29 +140,33 @@ NXTEST(misc_aoc_lists_supplied_dlc) {
     std::filesystem::create_directories(id_dir(base + 3), ec);                  // no romfs/: not installed
     std::filesystem::create_directories(id_dir(base) / "romfs", ec);            // the base id itself is not an add-on
     std::filesystem::create_directories(id_dir(base + 0x10000) / "romfs", ec);  // another title's add-on
+    // The 0x0400... add-on prefix: the same program digits, which the launcher's Add-on content page accepts too.
+    const uint64_t other_prefix = (base & 0x0000FFFFFFFFFFFFull) | 0x0400000000000000ull;
+    std::filesystem::create_directories(id_dir(other_prefix | 4) / "romfs", ec);
     std::filesystem::create_directories(dir / "notes" / "romfs", ec);
     config_set("aoc", "dir", dir.string().c_str());
     nxsvc::Session s = nxsvc::connect("aoc:u");
     REQUIRE(s.valid());
     nxsvc::Reply cnt = s.call(2, nxsvc::Args().with_pid());
     REQUIRE(cnt.ok());
-    CHECK_EQ(cnt.get<int32_t>(0), 2);
+    CHECK_EQ(cnt.get<int32_t>(0), 3);
     // ListAddOnContent (cmd 3): u32 offset, u32 count, PID-descriptor; output buffer of u32 indices, sorted.
     uint32_t idx[4];
     std::memset(idx, 0xEE, sizeof idx);
     nxsvc::Reply list = s.call(3, nxsvc::Args().with_pid().u32(0).u32(4).buf_b(idx, sizeof idx));
     REQUIRE(list.ok());
-    CHECK_EQ(list.get<int32_t>(0), 2);
+    CHECK_EQ(list.get<int32_t>(0), 3);
     CHECK_EQ(idx[0], 1u);
     CHECK_EQ(idx[1], 2u);
-    CHECK_EQ(idx[2], 0u);
+    CHECK_EQ(idx[2], 4u);
+    CHECK_EQ(idx[3], 0u);
     // from offset 1, at most 1
     list = s.call(3, nxsvc::Args().with_pid().u32(1).u32(1).buf_b(idx, sizeof idx));
     REQUIRE(list.ok());
     CHECK_EQ(list.get<int32_t>(0), 1);
     CHECK_EQ(idx[0], 2u);
     // CountAddOnContentByApplicationId (cmd 0): only this title's application id counts.
-    CHECK_EQ(s.call(0, nxsvc::Args().u64(services::profile().program_id)).get<int32_t>(0), 2);
+    CHECK_EQ(s.call(0, nxsvc::Args().u64(services::profile().program_id)).get<int32_t>(0), 3);
     CHECK_EQ(s.call(0, nxsvc::Args().u64(services::profile().program_id + 0x10000)).get<int32_t>(0), 0);
     std::filesystem::remove_all(dir, ec);
     config_clear();
