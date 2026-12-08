@@ -117,6 +117,38 @@ bool site_list_known();
 // Whether that list has a hook site of this kind ("inline", "midhook", "entryhook") at addr, a guest address in main. True when the list is
 // unknown or addr is outside main (nothing to check against). Any thread.
 bool site_in_build(uint64_t main_base, const char* kind, uint64_t addr);
+// The runtime's mods report: <the log's name>.mods.json beside the runtime log, one row per loaded code-mod DLL, written when they are
+// loaded and again after nxmod_init. It is what the launcher's Mods page shows, so a mod that installs and starts but changes nothing
+// (no hooks, no panels) is visible without reading the log. A row says what each mod did: early/init are nxmod_early's and
+// nxmod_init's answers (-1: not called), missing_sites is sites_missing(folder) (-1: unknown), panels is the panels the mod added.
+// status is "started", "waiting" (loaded, nxmod_init not run yet), "declined", "declined-at-load" or "failed" (the DLL did
+// not load; `error` says why).
+struct ModReportMeta {
+    std::string phase;   // "loaded" or "started"
+    std::string game;    // the game id (nxrt/game.h)
+    bool dll_mods = true;
+    bool sites_known = false;
+    int sites = 0;       // sites in this build's list
+};
+struct ModReportRow {
+    std::string folder;  // the installed mod's folder
+    std::string dll;     // folder/exefs/Name.dll, as the log names it
+    int early_rc = -1;
+    int init_rc = -1;
+    int inline_hooks = 0;
+    int mid_hooks = 0;
+    int entry_hooks = 0;
+    int panels = 0;
+    int missing_sites = -1;
+    bool declined_at_load = false;
+    std::string error;   // why the DLL could not be loaded at all (empty: it was)
+};
+// The report's JSON text (promised fields above; strings escaped).
+std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModReportRow>& rows);
+// The JSON written to `path`: the writer the runtime uses, false when the file cannot be written.
+bool mods_report_file(const std::string& path, const ModReportMeta& meta, const std::vector<ModReportRow>& rows);
+// Where the runtime writes it: the log's path with `.mods.json` in place of `.log` (empty until the log is set).
+std::string mods_report_path();
 // What the overlay shows on screen at start about code mods (installed mods whose sites are missing): lines, "" for nothing.
 std::string notice();
 bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data);

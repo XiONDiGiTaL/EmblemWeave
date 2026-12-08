@@ -60,6 +60,12 @@ struct Mod {
     std::string dir;             // the mod's folder, UTF-8
     std::vector<uint32_t> hooks; // added during nxmod_init, removed if the mod declines
     bool declined = false;       // nxmod_early returned nonzero: nxmod_init is not called
+    int early_rc = -1;           // nxmod_early's answer (-1: the DLL has no nxmod_early)
+    int init_rc = -1;            // nxmod_init's answer (-1: not called, or declined at load)
+    int hooks_inline = 0;        // registrations, for the mods report: a mod with no hooks and no panels does nothing
+    int hooks_mid = 0;
+    int hooks_entry = 0;
+    int hooks_missing = 0;       // registrations this build has no site for: they never run
 };
 struct FrameFn {
     NxModFrameFn fn;
@@ -109,6 +115,7 @@ struct State {
     uint32_t frame_hook = 0;
     uint64_t main_base = 0;
     std::vector<std::string> notices;   // shown on screen at start (notice())
+    std::vector<std::pair<std::string, std::string>> failures;   // (mod/folder.dll, why it did not load), for the mods report
     bool loaded = false;
     bool started = false;        // nxmod_init has run (first frame boundary)
 };
@@ -220,10 +227,98 @@ bool site_ok(const char* kind, uint64_t addr) {
 
 void check_hook(const char* api_fn, const char* kind, uint64_t addr) {
     if (site_ok(kind, addr)) return;
-    const Mod* m = st().in_init;
+    Mod* m = st().in_init;
     NXLOG_W(kTag, "%s: %s(0x%llx): this build has no %s site there, the hook will never run (a mod lists its sites in "
                   "exefs/*.sites; building the game again lifts them in)", m ? m->name.c_str() : "a code mod", api_fn,
             static_cast<unsigned long long>(addr), kind);
+    if (m) ++m->hooks_missing;
+}
+
+std::string u8(const std::filesystem::path& p);   // defined below, with the other path helpers
+
+// ---- the mods report beside the log ---------------------------------------------------------------------------------------------------
+// <the log's name>.mods.json, rewritten when the DLLs are loaded and again after nxmod_init: what each code mod did, so a mod that
+// installs and starts but changes nothing (no hooks, no panels) can be told apart from one that never ran, without reading the log.
+std::string json_text(const std::string& s) {
+    std::string out = "\"";
+    for (const unsigned char c : s) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char esc[8];
+                std::snprintf(esc, sizeof esc, "\\u%04x", static_cast<unsigned>(c));
+                out += esc;
+            } else {
+                out += static_cast<char>(c);
+            }
+        }
+    }
+    return out + "\"";
+}
+
+std::string report_target() {
+    const char* path = log_path();
+    if (!path || !*path) return {};
+    std::filesystem::path file = std::filesystem::u8path(path);
+    file.replace_extension();
+    file += ".mods.json";
+    return u8(file);
+}
+
+void write_mods_report(const char* phase) {
+    const std::string path = report_target();
+    if (path.empty()) return;
+    std::vector<Mod*> mods;
+    std::unordered_map<const Mod*, int> panels;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        mods = st().mods;
+        for (const Panel& p : st().panels) ++panels[p.owner];
+    }
+    std::vector<std::pair<std::string, std::string>> failures;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        failures = st().failures;
+    }
+    std::vector<ModReportRow> rows;
+    rows.reserve(mods.size() + failures.size());
+    for (const auto& [name, error] : failures) {
+        ModReportRow row;
+        row.folder = name.substr(0, name.find('/'));
+        row.dll = name;
+        row.error = error;
+        rows.push_back(std::move(row));
+    }
+    for (const Mod* m : mods) {
+        ModReportRow row;
+        row.folder = m->name.substr(0, m->name.find('/'));
+        row.dll = m->name;
+        row.early_rc = m->early_rc;
+        row.init_rc = m->init_rc;
+        row.declined_at_load = m->declined;
+        row.inline_hooks = m->hooks_inline;
+        row.mid_hooks = m->hooks_mid;
+        row.entry_hooks = m->hooks_entry;
+        row.missing_sites = sites_missing(m->dir);
+        const auto it = panels.find(m);
+        row.panels = it == panels.end() ? 0 : it->second;
+        rows.push_back(std::move(row));
+    }
+    ModReportMeta meta;
+    meta.phase = phase ? phase : "";
+    meta.game = game::info().id ? game::info().id : "";
+    meta.dll_mods = config_get_bool("fs", "dll_mods", true);
+    const SiteList& sites = lifted_sites();
+    meta.sites_known = sites.known;
+    meta.sites = static_cast<int>(sites.sites.size());
+    if (mods_report_file(path, meta, rows)) NXLOG_I(kTag, "mods report: %s", path.c_str());
 }
 
 // The two lines a clash produces, from names and the target only: no logging, no state, so a test asserts the wording itself
@@ -273,6 +368,8 @@ uint32_t api_hook_inline(uint64_t addr, NxModInlineFn fn, void* user) {
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Inline, owners, sizeof owners);
     const uint32_t id = track(hook_add_inline(addr, fn, user));
+    if (id)
+        if (Mod* m = st().in_init) ++m->hooks_inline;
     note_hook_clash(id, addr, "inline", owners);
     return id;
 }
@@ -281,6 +378,8 @@ uint32_t api_hook_mid(uint64_t addr, NxModSiteFn fn, void* user) {
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Mid, owners, sizeof owners);
     const uint32_t id = track(hook_add_mid(addr, fn, user));
+    if (id)
+        if (Mod* m = st().in_init) ++m->hooks_mid;
     note_hook_clash(id, addr, "midhook", owners);
     return id;
 }
@@ -289,6 +388,8 @@ uint32_t api_hook_entry(uint64_t addr, NxModSiteFn fn, void* user) {
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Entry, owners, sizeof owners);
     const uint32_t id = track(hook_add_entry(addr, fn, user));
+    if (id)
+        if (Mod* m = st().in_init) ++m->hooks_entry;
     note_hook_clash(id, addr, "entryhook", owners);
     return id;
 }
@@ -458,11 +559,16 @@ int api_add_panel(const char* title, NxModPanelFn fn, void* user) {
         return 0;
     }
     if (!title || !*title || !fn) return 0;
-    std::lock_guard<std::mutex> lk(st().mu);
     // added from nxmod_early / nxmod_init: kept back until it returns 0, so the overlay never calls into a mod that is still starting
     // or declined
     const Mod* owner = t_starting;
-    st().panels.push_back({title, fn, user, owner, owner == nullptr});
+    bool started = false;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().panels.push_back({title, fn, user, owner, owner == nullptr});
+        started = st().started;
+    }
+    if (started) write_mods_report("started");   // a panel added after the start belongs in the report too
     return 1;
 }
 int api_panel_visible() { return g_panel_visible.load(std::memory_order_relaxed) ? 1 : 0; }
@@ -509,6 +615,7 @@ void start_all() {
         st().in_init = m;
         t_starting = m;
         const int rc = m->init(&m->api, m->dir.c_str());
+        m->init_rc = rc;
         t_starting = nullptr;
         st().in_init = nullptr;
         if (rc != 0) {
@@ -525,6 +632,7 @@ void start_all() {
         NXLOG_I(kTag, "%s: code mod started (%zu hooks)", m->name.c_str(), m->hooks.size());
         diag_note_event("mods", (m->name + ": started").c_str());
     }
+    write_mods_report("started");
 }
 
 // the game's frame boundary (GamePlay::frame_update, also play mode's own hook): never "handled", the game's function runs as usual
@@ -560,6 +668,10 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     (void)base;
     NXLOG_W(kTag, "%s: Windows code-mod DLLs cannot be loaded by the native Linux runtime yet", name.c_str());
     diag_note_event("mods", (name + ": DLL loading unsupported on this platform").c_str());
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().failures.emplace_back(name, "Windows DLLs cannot be loaded by this platform's runtime");
+    }
 #else
     // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR needs a full path (a relative one fails with ERROR_INVALID_PARAMETER): [fs] mods may be relative
     std::error_code ec;
@@ -568,12 +680,20 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     if (!dll) {
         NXLOG_E(kTag, "%s: cannot be loaded (Windows error %lu)", name.c_str(), static_cast<unsigned long>(GetLastError()));
         diag_note_event("mods", (name + ": load failed").c_str());
+        {
+            std::lock_guard<std::mutex> lk(st().mu);
+            st().failures.emplace_back(name, "Windows error " + std::to_string(static_cast<unsigned long>(GetLastError())));
+        }
         return;
     }
     const auto init = reinterpret_cast<NxModInitFn>(GetProcAddress(dll, "nxmod_init"));
     if (!init) {
         NXLOG_W(kTag, "%s: no nxmod_init export, not a code mod: unloaded", name.c_str());
         diag_note_event("mods", (name + ": no nxmod_init export").c_str());
+        {
+            std::lock_guard<std::mutex> lk(st().mu);
+            st().failures.emplace_back(name, "no nxmod_init export");
+        }
         FreeLibrary(dll);
         return;
     }
@@ -594,6 +714,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
         st().in_init = m;
         t_starting = m;
         const int rc = early(&m->api, m->dir.c_str());
+        m->early_rc = rc;
         t_starting = nullptr;
         st().in_init = nullptr;
         if (rc != 0) {
@@ -791,6 +912,7 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     }
     if (!config_get_bool("fs", "dll_mods", true)) {
         NXLOG_I(kTag, "code mods (exefs/*.dll) are off ([fs] dll_mods = false)");
+        write_mods_report("loaded");
         return;
     }
     namespace stdfs = std::filesystem;
@@ -805,13 +927,17 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         std::sort(dlls.begin(), dlls.end());
         for (const stdfs::path& p : dlls) load_one(mod.name, stdfs::u8path(mod.exefs).parent_path(), p, base);
     }
-    std::lock_guard<std::mutex> lk(st().mu);
-    if (st().mods.empty()) return;
-    if (frame_update) {
-        st().frame_hook = hook_add_entry(base + frame_update, &frame_hook);
-        hook_set_owner(st().frame_hook, "runtime:mods");
+    bool any = false;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        any = !st().mods.empty();
+        if (any && frame_update) {
+            st().frame_hook = hook_add_entry(base + frame_update, &frame_hook);
+            hook_set_owner(st().frame_hook, "runtime:mods");
+        }
     }
-    else NXLOG_W(kTag, "the game names no frame boundary: code mods are loaded but never started");
+    if (any && !frame_update) NXLOG_W(kTag, "the game names no frame boundary: code mods are loaded but never started");
+    write_mods_report("loaded");
 }
 
 // ---- the Mods tab's panels (mod API version 4) ----
@@ -825,6 +951,41 @@ std::vector<PanelInfo> panels() {
 }
 
 void set_panel_visible(bool visible) { g_panel_visible.store(visible, std::memory_order_relaxed); }
+
+std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModReportRow>& rows) {
+    const auto status = [](const ModReportRow& r) {
+        if (!r.error.empty()) return "failed";
+        if (r.declined_at_load) return "declined-at-load";
+        if (r.init_rc < 0) return "waiting";
+        if (r.init_rc != 0) return "declined";
+        return "started";
+    };
+    std::string out = "{\"phase\":" + json_text(meta.phase) + ",\"game\":" + json_text(meta.game) +
+                      ",\"dll_mods\":" + (meta.dll_mods ? "true" : "false") +
+                      ",\"sites_known\":" + (meta.sites_known ? "true" : "false") +
+                      ",\"sites\":" + std::to_string(meta.sites) + ",\"mods\":[";
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const ModReportRow& r = rows[i];
+        if (i) out += ',';
+        out += "{\"folder\":" + json_text(r.folder) + ",\"dll\":" + json_text(r.dll) + ",\"status\":\"" + status(r) +
+               "\",\"early\":" + (r.early_rc < 0 ? "null" : std::to_string(r.early_rc)) +
+               ",\"init\":" + (r.init_rc < 0 ? "null" : std::to_string(r.init_rc)) +
+               ",\"hooks\":{\"inline\":" + std::to_string(r.inline_hooks) + ",\"midhook\":" + std::to_string(r.mid_hooks) +
+               ",\"entryhook\":" + std::to_string(r.entry_hooks) + "},\"panels\":" + std::to_string(r.panels) +
+               ",\"missing_sites\":" + std::to_string(r.missing_sites) +
+               (r.error.empty() ? "" : ",\"error\":" + json_text(r.error)) + "}";
+    }
+    return out + "]}";
+}
+
+std::string mods_report_path() { return report_target(); }
+
+bool mods_report_file(const std::string& path, const ModReportMeta& meta, const std::vector<ModReportRow>& rows) {
+    std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << mods_report_json(meta, rows) << '\n';
+    return out.good();
+}
 
 // The pure half of the clash report (services_api.h explains the arguments): the anonymous helper above builds it, this puts it
 // on the module's boundary so a test reads the exact wording a user and the log get.

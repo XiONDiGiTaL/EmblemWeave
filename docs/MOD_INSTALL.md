@@ -107,6 +107,24 @@ every installed mod's sites, so it clears as soon as a build has lifted those si
 restarts while the installed mods do not change. Switching a mod off needs no rebuild: a site with no hook attached
 only passes through. Removing or adding sites does.
 
+## Checking whether a code mod ran
+
+After a launch, the runtime writes `fefw.mods.json` beside `fefw.log` in the run folder (a game started by hand from its
+build folder writes it beside `fefw.exe`). It describes what the launch found and what each code-mod DLL did, not what
+the mod is meant to do:
+
+- `phase` is `loaded` until `nxmod_init` has run, then `started`; `sites` and `sites_known` say how many hook sites the
+  built executable was lifted with;
+- every row carries the mod's `folder`, its `dll`, and a `status`: `started`, `waiting` (`nxmod_init` not run yet),
+  `declined` (the mod returned an error), `declined-at-load` (`nxmod_early` returned an error, so `nxmod_init` was not
+  called) or `failed` (the DLL did not load, with `error` naming why);
+- a row also lists the `early` and `init` return codes, the `hooks` it registered by kind, the `panels` it added, and
+  `missing_sites`: sites the mod lists that this build has no site for, so they never run (`-1` when unknown).
+
+A row with `status: started`, no hooks and no panels is a mod that loaded and did nothing; `missing_sites` above zero
+means the game needs another build with that mod switched on. The Mods page reads the same file and shows the state on
+the mod's row, so neither needs the log.
+
 ## Security
 
 - Everything is unpacked into a fresh staging folder; nothing is written into the mods folder until the staging tree
