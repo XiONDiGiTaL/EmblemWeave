@@ -511,21 +511,10 @@ std::vector<RomfsMod> installed_mods() {
 
 std::string aoc_dir() { return config_get_str("aoc", "dir", "game/dlc"); }
 
-// Whether `id` is an add-on title of `base`: the next 0x1000 block of the base title (...E000 -> ...F001), or the same program
-// digits under the 0x0400... add-on prefix (the launcher's dlc module and gamedata detection use this same rule, so a pack the
-// Add-on content page imports is one this runtime serves). `id == base` and a block's first id (...F000) are not packs.
-static bool is_addon_of(uint64_t base, uint64_t id) {
-    if (id == base || (id & 0xFFFull) == 0) return false;
-    const uint64_t group = base & ~0xFFFull;
-    if (group <= UINT64_MAX - 0x1000ull && (id & ~0xFFFull) == group + 0x1000ull) return true;
-    constexpr uint64_t kProgram = 0x0000FFFFFFFFF000ull;
-    return (id & kProgram) == (base & kProgram) && (id >> 48) != (base >> 48);
-}
-
 std::vector<AddOnContent> installed_aoc() {
     namespace stdfs = std::filesystem;
     std::vector<AddOnContent> out;
-    const uint64_t base = profile().program_id;
+    const uint64_t base = profile().program_id + 0x1000ull;
     std::error_code ec;
     const stdfs::path root = stdfs::u8path(aoc_dir());
     if (!stdfs::is_directory(root, ec)) return out;
@@ -535,7 +524,7 @@ std::vector<AddOnContent> installed_aoc() {
             const std::string name = u8str(e.path().filename());   // .string() throws on a name the code page cannot hold
             if (name.size() != 16 || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isxdigit(c) != 0; })) continue;
             const uint64_t id = std::strtoull(name.c_str(), nullptr, 16);
-            if (!is_addon_of(base, id)) continue;
+            if ((id & ~0xFFFull) != base || (id & 0xFFFull) == 0) continue;
             stdfs::path rom = e.path() / "romfs";
             if (!stdfs::is_directory(rom, ec)) {
                 // one level down: "<id>/<n>/romfs", the highest numbered folder that has a romfs/
