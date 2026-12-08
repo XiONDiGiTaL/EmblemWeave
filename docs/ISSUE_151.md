@@ -129,6 +129,8 @@ Two alternative explanations were checked against the inspected package and dump
 
 All three packages replace `resources.bin`, so the installer treats them as variants. The main mod is enabled and the optional skill packs are initially disabled; they should be enabled one at a time.
 
+**Mods report.** The runtime now writes `fefw.mods.json` beside `fefw.log` (`docs/MOD_INSTALL.md`), and the Mods page reads it. After a launch it names this mod's DLL with its hook counts, panels and missing sites, so a menu that still fails can be traced to the mod's own hooks rather than to a missing install or a stale build.
+
 **Still requires in-game verification.** The game was not launched for this package test. The menu appearing, its controls, and its features remain untested. The verified boundary is package inspection and installation: both halves are present, the inspected `@nsobid` matches the dump, all 5,439 sites pass the launcher's checks and are merged into the list passed to `FEFW_SITES`, and `G0.dll` exports the `nxmod_init`/`nxmod_early` symbols required by the loader.
 
 ## 4. Installed build and live gameplay validation
