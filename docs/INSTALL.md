@@ -18,8 +18,8 @@ rather than implying it was tried.
 
 | Setup type | Status | Evidence and limits |
 | --- | --- | --- |
-| Standard Windows release zip (portable, `portable.txt` beside the exe) | Supported | 0.1.47 Windows release; portable marker and data-folder tests. Settings, saves, mods and logs stay in `data` beside the executable |
-| RecompLauncher-managed install (`RECOMPLAUNCHER_DATA`) | Supported | 0.1.47 release; storage-mode and portable-refusal tests. Settings, saves, mods and logs use the launcher's `{data}` folder; **About > Storage** names it and `--portable` refuses there |
+| Standard Windows release zip (portable, `portable.txt` beside the exe) | Supported | 0.1.46 Windows release; portable marker and data-folder tests. Settings, saves, mods and logs stay in `data` beside the executable |
+| RecompLauncher-managed install (`RECOMPLAUNCHER_DATA`) | Supported | 0.1.46 release; storage-mode and portable-refusal tests. Settings, saves, mods and logs use the launcher's `{data}` folder; **About > Storage** names it and `--portable` refuses there |
 | Windows profile install (`%APPDATA%\EmblemWeave`) | Supported | `platform::data_root` tests. Used by a copy made before portable-by-default, or one whose marker was removed |
 | Custom folder, secondary drive, or a path containing `&` | Supported | The launcher writes no fixed paths, and an end-to-end CMake/Ninja build from a path containing `&` is a test (`engine::tests::a_cmake_ninja_build_runs_from_a_folder_cmd_would_split`) |
 | Reusing an existing engine build from **Engine folder** | Supported | `engine::remember_in` tests. A fresh copy offers a discovered build on Overview instead of compiling |
@@ -45,7 +45,7 @@ removed, uses `%APPDATA%\EmblemWeave` (Windows) or `$XDG_CONFIG_HOME/EmblemWeave
 
 When RecompLauncher starts EmblemWeave, `RECOMPLAUNCHER_DATA` names the game's `{data}` folder and takes precedence over
 portable mode: settings, saves, mods and logs go there, **About > Storage** marks it RecompLauncher-managed, and
-`--portable` refuses instead of creating a second storage location. In 0.1.47 the compiled engine build and its caches
+`--portable` refuses instead of creating a second storage location. In 0.1.47 (in development) the compiled engine build and its caches
 live under `{data}\build` and `{data}\cache\sccache`; an independent install keeps the engine checkout.
 
 The zip and what it deliberately leaves out are listed in [PACKAGE.md](PACKAGE.md), and

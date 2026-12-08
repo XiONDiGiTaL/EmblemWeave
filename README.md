@@ -49,10 +49,13 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
-> **Current release: 0.1.47.** The 0.1.47 Windows package is the current public download.
-> The [0.1.47 changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in
-> `{data}` and the hook-site fix that stopped a code mod being asked for a rebuild it already had
-> (GameBanana 743476), plus `nxp.host` and a defined order for two mods at one hook site. The launcher also builds
+> **Current release: 0.1.46.** The 0.1.46 Windows package is the current public download.
+> The [0.1.46 changelog](docs/changelog/0.1.46.md) covers RecompLauncher-managed storage in
+> `{data}`, NASM detection for late and PATH-less installs, a readable NASM search diagnostic and
+> archive-only release-metadata notes. **0.1.47 is in development**: its
+> [changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}` and the
+> hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476),
+> plus `nxp.host` and a defined order for two mods at one hook site. The launcher also builds
 > and runs natively on Linux and starts the Windows engine through Proton; that path remains
 > **experimental**. Read
 > [docs/LINUX.md](docs/LINUX.md) before using it. Field limitations from 0.1.42 for
@@ -84,7 +87,7 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Development status](docs/DEVELOPMENT.md) | Playable-build evidence, engine integration and known limitations. |
 | [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
 | [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
-| [0.1.43 issue map](docs/release/0.1.43/ISSUE_MAP.md) | What 0.1.43 changes for each open issue, with commit evidence and what remains unconfirmed. |
+| [0.1.43 issue map (historical)](docs/release/0.1.43/ISSUE_MAP.md) | What 0.1.43 changed for each open issue, with commit evidence and what remains unconfirmed. |
 | [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, from the current source tree. |
 | 📚 **Reference** |  |
 | [Key capabilities](docs/CAPABILITIES.md) | The deeper technical capabilities behind the feature list. |
