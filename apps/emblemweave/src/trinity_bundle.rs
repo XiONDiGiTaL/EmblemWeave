@@ -34,12 +34,18 @@ pub fn ensure_installed() -> Result<Option<String>, String> {
     ensure_in(&mods)
 }
 
-const EXTERNAL_PATHS: [&str; 6] = [
+const EXTERNAL_PATHS: [&str; 12] = [
     "plugins/TrinityCore/exefs/Trinity.dll",
+    "plugins/TrinityCore/lib/Trinity.dll",
     "plugins/TrinityCore/Trinity.dll",
+    "plugins/exefs/Trinity.dll",
+    "plugins/lib/Trinity.dll",
     "plugins/Trinity.dll",
     "TrinityCore/exefs/Trinity.dll",
+    "TrinityCore/lib/Trinity.dll",
     "TrinityCore/Trinity.dll",
+    "exefs/Trinity.dll",
+    "lib/Trinity.dll",
     "Trinity.dll",
 ];
 
