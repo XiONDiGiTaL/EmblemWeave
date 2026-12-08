@@ -47,6 +47,7 @@ mod portable;
 mod process;
 mod portraits;
 mod report;
+mod retranslation;
 mod reweaver;
 mod runtime_report;
 mod savefile;

@@ -226,6 +226,10 @@ struct Scan {
     at: std::time::Instant,
     installed: Vec<mods::Mod>,
     conflicts: Vec<mods::Conflict>,
+    /// The UNBURGER retranslation, when a copy is recognised
+    /// (`retranslation::findings`): both variants on, another game build, or
+    /// the release's code patch missing.
+    retranslation: Vec<crate::retranslation::Finding>,
     /// Code mods switched on together that ship a DLL of the same name.
     code_clashes: Vec<mods::Conflict>,
     /// The build's view of code mods, computed with the scan. These checks read
@@ -408,6 +412,10 @@ fn compute_scan(dir: &std::path::Path, deep: Option<Deep>) -> (Scan, Deep) {
             .as_deref()
             .and_then(|root| crate::sites::stale_for(root, &installed))
             == Some(true);
+    let game_build = engine.as_deref().and_then(|root| {
+        crate::patches::main_build_id(&root.join("game").join("dump").join("exefs").join("main"))
+    });
+    let retranslation = crate::retranslation::findings(&installed, game_build.as_deref());
     let missing_code: Vec<(String, usize)> = installed
         .iter()
         .filter(|m| m.has_code)
@@ -421,6 +429,7 @@ fn compute_scan(dir: &std::path::Path, deep: Option<Deep>) -> (Scan, Deep) {
         at: std::time::Instant::now(),
         installed,
         conflicts,
+        retranslation,
         code_clashes,
         site_problem,
         site_stale,
@@ -1889,6 +1898,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .as_ref()
         .map(|scan| scan.missing_code.clone())
         .unwrap_or_default();
+    let retranslation = app
+        .mods_ui
+        .scan
+        .as_ref()
+        .map(|scan| scan.retranslation.clone())
+        .unwrap_or_default();
     app.mods_ui.forget_again(ui.ctx().cumulative_pass_nr(), STARTED.load(std::sync::atomic::Ordering::Relaxed), &installed);
     if !app.mods_ui.started {
         app.mods_ui.started = true;
@@ -2353,6 +2368,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     widgets::section(ui, &p, "Conflicts", |ui| {
         let on = installed.iter().filter(|m| m.enabled).count();
+        // A recognised translation patch: its two variants replace the same
+        // files, and the release's code patch is tied to one game build.
+        for f in &retranslation {
+            let (label, detail) = f.message();
+            widgets::status_line(ui, &p, Tone::Warn, &label, &detail);
+        }
+        if retranslation.iter().any(|f| matches!(f, crate::retranslation::Finding::BothVariants { .. })) {
+            // Switching is a rename of each copy's own folder, so the version
+            // that is off contributes no file and no code patch.
+            let mut pick = None;
+            ui.horizontal(|ui| {
+                if widgets::button(ui, &p, "Use Honorifics", true).clicked() {
+                    pick = Some(crate::retranslation::Variant::Honorifics);
+                }
+                if widgets::button(ui, &p, "Use No Honorifics", true).clicked() {
+                    pick = Some(crate::retranslation::Variant::NoHonorifics);
+                }
+            });
+            if let Some(to) = pick {
+                match crate::retranslation::switch(&installed, to) {
+                    Ok(_) => {
+                        app.mods_ui.invalidate_scan();
+                        messages.push((format!("The translation now uses the {} version.", to.label()), Tone::Ok));
+                    }
+                    Err(e) => messages.push((e, Tone::Bad)),
+                }
+            }
+        }
+        if !retranslation.is_empty() {
+            ui.add_space(theme::SPACE_S);
+        }
         if !clashes.is_empty() {
             widgets::status_line(
                 ui,

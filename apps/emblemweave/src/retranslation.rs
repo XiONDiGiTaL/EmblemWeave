@@ -1,0 +1,645 @@
+//! The UNBURGER English retranslation, recognised as what it is.
+//!
+//! The public release (`rsc-pl/Fire-Emblem-Fortune-Weave-Unburger`, `v0.1.0`)
+//! is a plain RomFS and ExeFS patch in the layout every mod uses, so nothing
+//! here unpacks or converts it: the engine already lays a mod's `romfs/` over
+//! the game's files and the launcher already applies an ExeFS patch to its own
+//! copy of `main` (`mods.rs`, `patches.rs`).
+//!
+//! ```text
+//! <archive>/FEFW-UNBURGER-<variant>/
+//!   romfs/Msg/<language>/*.msbt.zst     the retranslated message tables
+//!   romfs/Layout/Textures/*.arc.zst     the layouts whose text grew
+//!   romfs/Sound/*.bin                   the Japanese voice table
+//!   exefs/<main build ID>.ips           one code patch, IPS32
+//! ```
+//!
+//! The game stores those files under the same `.zst` names, so each one
+//! replaces a game file at the same path. The two variants hold the same paths
+//! and differ only in their text: nothing in the bytes says which variant a
+//! copy is, so the name the release gives it is the only source, and a copy
+//! whose name says neither is reported as unknown rather than guessed at.
+//!
+//! This module only answers the questions the pages ask about that patch: is
+//! this it, which variant is it, is it the patch for this game build, and are
+//! both variants switched on at once. It reads no fixed version string, so a
+//! later release with the same layout is recognised the same way.
+
+use std::path::{Path, PathBuf};
+
+use crate::mods::{self, Kind, Mod};
+
+/// A translation replaces hundreds of message tables; a mod that replaces a
+/// handful is something else (a menu fix, a portrait pack).
+const MIN_MESSAGES: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    Honorifics,
+    NoHonorifics,
+}
+
+impl Variant {
+    pub fn label(self) -> &'static str {
+        match self {
+            Variant::Honorifics => "Honorifics",
+            Variant::NoHonorifics => "No Honorifics",
+        }
+    }
+
+    /// The variant a folder, archive or title names. The release's own names
+    /// are `FEFW-UNBURGER-Honorifics-…` and `FEFW-UNBURGER-No-Honorifics-…`;
+    /// `No Honorifics` is checked first, because it also contains
+    /// `Honorifics`.
+    pub fn named(text: &str) -> Option<Variant> {
+        let t = text.to_ascii_lowercase();
+        let squashed: String = t.chars().filter(|c| c.is_alphanumeric()).collect();
+        if squashed.contains("nohonorific") || t.contains("no honorific") || t.contains("no-honorific") {
+            return Some(Variant::NoHonorifics);
+        }
+        (squashed.contains("honorific")).then_some(Variant::Honorifics)
+    }
+}
+
+/// What a recognised copy holds, from its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shape {
+    /// The variant its name gives, when the name gives one.
+    pub variant: Option<Variant>,
+    /// The build ID its ExeFS patch is named after, when one is.
+    pub build: Option<String>,
+    /// ExeFS patch files (`.ips`, `.ips32`, `.pchtxt`).
+    pub patches: usize,
+    /// Message tables under `Msg/`.
+    pub messages: usize,
+    /// Layout archives under `Layout/`.
+    pub layouts: usize,
+    /// Anything else it replaces (`Sound/`, a texture, a note).
+    pub other: usize,
+}
+
+impl Shape {
+    /// The code patch is part of the release: it forces the Japanese voices and
+    /// carries the menu changes the text alone cannot make.
+    pub fn complete(&self) -> bool {
+        self.patches > 0
+    }
+}
+
+/// The variant a copy is, from what the launcher recorded, else its title,
+/// folder or the archive it came from.
+pub fn variant_of(m: &Mod) -> Option<Variant> {
+    [m.info.variant.as_str(), m.info.title.as_str(), m.info.file_name.as_str(), m.name.as_str()]
+        .into_iter()
+        .find_map(Variant::named)
+}
+
+/// Whether the name of a copy says it is the UNBURGER release, so an
+/// incomplete one can be reported as such instead of guessed at.
+pub fn named(m: &Mod) -> bool {
+    [m.info.title.as_str(), m.info.file_name.as_str(), m.name.as_str(), m.info.author.as_str()]
+        .into_iter()
+        .any(|t| t.to_ascii_lowercase().contains("unburger"))
+}
+
+fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let Ok(t) = e.file_type() else { continue };
+        if t.is_symlink() {
+            continue;
+        }
+        if t.is_dir() {
+            walk(&p, base, out);
+        } else if t.is_file() {
+            if let Ok(rel) = p.strip_prefix(base) {
+                out.push(rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase());
+            }
+        }
+    }
+}
+
+/// A `.msbt` message table, compressed (`.msbt.zst`) or not.
+fn is_message(rel: &str) -> bool {
+    let Some(rest) = rel.strip_prefix("msg/") else { return false };
+    rest.contains('/') && (rest.ends_with(".msbt") || rest.ends_with(".msbt.zst"))
+}
+
+/// A layout archive (`.arc`, or `.arc.zst` as the game stores it).
+fn is_layout(rel: &str) -> bool {
+    rel.starts_with("layout/") && (rel.ends_with(".arc") || rel.ends_with(".arc.zst") || rel.ends_with(".arc.pack"))
+}
+
+fn patch_ext(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| matches!(e.to_string_lossy().to_ascii_lowercase().as_str(), "ips" | "ips32" | "pchtxt"))
+}
+
+fn hex_build(stem: &str) -> Option<String> {
+    let t = stem.trim().to_ascii_uppercase();
+    ((t.len() == 32 || t.len() == 40) && t.chars().all(|c| c.is_ascii_hexdigit())).then_some(t)
+}
+
+/// The ExeFS patch files of a mod, by name.
+fn patches(m: &Mod) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in mods::exefs_dirs(&m.path) {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_file()) && patch_ext(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What a mod's files say it is, when they say it is this kind of translation
+/// patch: message tables from a RomFS, no code (a DLL would make it another
+/// kind of mod), and messages making up most of what it replaces. `None` for
+/// every other mod, so the pages can ask this of every row cheaply.
+pub fn inspect(m: &Mod) -> Option<Shape> {
+    if m.has_code || (m.kind != Kind::Combined && m.kind != Kind::RomFs) {
+        return None;
+    }
+    let root = mods::romfs_root(m)?;
+    let mut files = Vec::new();
+    walk(&root, &root, &mut files);
+    let messages = files.iter().filter(|f| is_message(f)).count();
+    if messages < MIN_MESSAGES || messages * 2 < files.len() {
+        return None;
+    }
+    let layouts = files.iter().filter(|f| is_layout(f)).count();
+    let patch_files = patches(m);
+    Some(Shape {
+        variant: variant_of(m),
+        build: patch_files
+            .iter()
+            .find_map(|p| p.file_stem().and_then(|s| hex_build(&s.to_string_lossy()))),
+        patches: patch_files.len(),
+        messages,
+        layouts,
+        other: files.len() - messages - layouts,
+    })
+}
+
+/// Whether two build IDs name the same build: the 40-hex form and its 32-hex
+/// prefix do (`patches.rs` accepts both).
+pub fn same_build(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim().to_ascii_uppercase(), b.trim().to_ascii_uppercase());
+    !a.is_empty() && !b.is_empty() && (a.starts_with(&b) || b.starts_with(&a))
+}
+
+/// One thing the Mods page must say about the installed translation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Finding {
+    /// Both variants are switched on: they replace the same files.
+    BothVariants {
+        honorifics: String,
+        no_honorifics: String,
+        files: usize,
+    },
+    /// Two copies of the same variant are switched on.
+    Twice { variant: Variant, mods: Vec<String> },
+    /// Its name says neither variant, so a clash cannot be named.
+    UnknownVariant { mod_name: String },
+    /// The release is for another game build: its code patch will not apply.
+    WrongBuild {
+        mod_name: String,
+        for_build: String,
+        game_build: String,
+    },
+    /// Message tables without the release's code patch.
+    Incomplete { mod_name: String },
+}
+
+impl Finding {
+    /// The line the Mods page draws: a short label and one plain sentence.
+    pub fn message(&self) -> (String, String) {
+        match self {
+            Finding::BothVariants { honorifics, no_honorifics, files } => (
+                "Both translation variants are on".to_string(),
+                format!(
+                    "\u{201c}{honorifics}\u{201d} (Honorifics) and \u{201c}{no_honorifics}\u{201d} (No Honorifics) both replace the same {files} game files. The game reads the later folder last, so the text becomes a mix of both versions. Switch one off."
+                ),
+            ),
+            Finding::Twice { variant, mods } => (
+                "The same translation variant is installed twice".to_string(),
+                format!(
+                    "{} are both the {} variant and both replace the same game files. The later folder wins; remove one copy.",
+                    mods.join(" and "),
+                    variant.label()
+                ),
+            ),
+            Finding::UnknownVariant { mod_name } => (
+                "The translation variant is not named".to_string(),
+                format!(
+                    "{mod_name}: neither its folder nor the archive it came from says Honorifics or No Honorifics, so the launcher cannot tell which version it is or warn you when the other one is installed too."
+                ),
+            ),
+            Finding::WrongBuild { mod_name, for_build, game_build } => (
+                "The translation patch is for another game version".to_string(),
+                format!(
+                    "{mod_name} is the patch for game build {for_build} (game version 1.0). This game is {game_build}. The release says only version 1.0 is supported, and its code patch will not be applied to another build."
+                ),
+            ),
+            Finding::Incomplete { mod_name } => (
+                "The translation's code patch is missing".to_string(),
+                format!(
+                    "{mod_name} replaces the game's message tables but has no ExeFS patch. That patch is part of the release: without it the forced Japanese voices and the menu changes are missing. Install the whole archive again."
+                ),
+            ),
+        }
+    }
+}
+
+/// What the Mods page must say about the installed copies. `game_build` is the
+/// build ID of the prepared `main` (`patches::main_build_id`); `None` when the
+/// game's code is not prepared yet, which only leaves the version check out.
+pub fn findings(installed: &[Mod], game_build: Option<&str>) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let on: Vec<(&Mod, Shape)> = installed
+        .iter()
+        .filter(|m| m.enabled)
+        .filter_map(|m| inspect(m).map(|s| (m, s)))
+        .collect();
+    let all: Vec<(&Mod, Shape)> = installed
+        .iter()
+        .filter_map(|m| inspect(m).map(|s| (m, s)))
+        .collect();
+
+    // An incomplete copy is reported whether it is on or not: switching it on
+    // is the step that would leave the game half translated.
+    for (m, s) in &all {
+        if !s.complete() && named(m) {
+            out.push(Finding::Incomplete { mod_name: m.info.title.clone() });
+        }
+    }
+
+    let mut by_variant: Vec<(Variant, Vec<&Mod>)> = Vec::new();
+    for (m, s) in &on {
+        let Some(v) = s.variant else {
+            // A translation that never says which release it is cannot be
+            // grouped with another, but only one that names the release is
+            // worth a warning: a plain message mod is not a broken UNBURGER.
+            if named(m) {
+                out.push(Finding::UnknownVariant { mod_name: m.info.title.clone() });
+            }
+            continue;
+        };
+        match by_variant.iter_mut().find(|(x, _)| *x == v) {
+            Some((_, list)) => list.push(m),
+            None => by_variant.push((v, vec![m])),
+        }
+    }
+    for (v, list) in &by_variant {
+        if list.len() > 1 {
+            out.push(Finding::Twice {
+                variant: *v,
+                mods: list.iter().map(|m| m.info.title.clone()).collect(),
+            });
+        }
+    }
+    let hon = by_variant.iter().find(|(v, _)| *v == Variant::Honorifics);
+    let nohon = by_variant.iter().find(|(v, _)| *v == Variant::NoHonorifics);
+    if let (Some((_, h)), Some((_, n))) = (hon, nohon) {
+        let files = shared_files(h[0], n[0]);
+        out.push(Finding::BothVariants {
+            honorifics: h[0].info.title.clone(),
+            no_honorifics: n[0].info.title.clone(),
+            files,
+        });
+    }
+
+    if let Some(game) = game_build {
+        for (m, s) in &on {
+            if let Some(for_build) = &s.build {
+                if !same_build(for_build, game) {
+                    out.push(Finding::WrongBuild {
+                        mod_name: m.info.title.clone(),
+                        for_build: for_build.clone(),
+                        game_build: game.to_ascii_uppercase(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How many paths two copies replace in common, so the warning names a count
+/// instead of "many". Case-insensitive, as the game's file system is.
+fn shared_files(a: &Mod, b: &Mod) -> usize {
+    let paths = |m: &Mod| -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(root) = mods::romfs_root(m) {
+            walk(&root, &root, &mut out);
+        }
+        out.sort();
+        out
+    };
+    let (pa, pb) = (paths(a), paths(b));
+    let have: std::collections::HashSet<&String> = pa.iter().collect();
+    pb.iter().filter(|p| have.contains(p)).count()
+}
+
+/// Switch the translation to `to`: that variant on, every other recognised
+/// copy off. Each copy is its own folder and a switched-off one is skipped by
+/// the engine, so no file of the other variant stays in play. The ExeFS copy is
+/// part of the folder too, so the build sees the variant that is left.
+/// Returns the folders that changed.
+pub fn switch(installed: &[Mod], to: Variant) -> Result<Vec<String>, String> {
+    let mut changed = Vec::new();
+    let mut failed = Vec::new();
+    let copies: Vec<(&Mod, Shape)> = installed.iter().filter_map(|m| inspect(m).map(|s| (m, s))).collect();
+    if !copies.iter().any(|(_, s)| s.variant == Some(to)) {
+        return Err(format!("no installed copy is the {} variant", to.label()));
+    }
+    for (m, s) in copies {
+        let on = s.variant == Some(to);
+        if on == m.enabled {
+            continue;
+        }
+        match mods::set_enabled(m, on) {
+            Ok(path) => changed.push(path.display().to_string()),
+            Err(e) => failed.push(e),
+        }
+    }
+    if failed.is_empty() {
+        Ok(changed)
+    } else {
+        Err(failed.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mods::Info;
+
+    const BID: &str = "DB93B0125F4850601D61C3EDDE012F8EB2ECFE77";
+    const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ew-retranslation-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A mod folder in the release's layout: `messages` message tables (with the
+    /// game's `.zst` name), one layout archive, one voice table, and `ips` an
+    /// ExeFS patch named after a build.
+    fn copy(root: &Path, name: &str, messages: usize, ips: Option<&str>) -> PathBuf {
+        let folder = root.join(name);
+        let msg = folder.join("romfs/Msg/USen");
+        std::fs::create_dir_all(&msg).unwrap();
+        for i in 0..messages {
+            std::fs::write(msg.join(format!("{i:03}_Test.msbt.zst")), [0x28, 0xB5, 0x2F, 0xFD, i as u8]).unwrap();
+        }
+        std::fs::create_dir_all(folder.join("romfs/Layout/Textures")).unwrap();
+        std::fs::write(folder.join("romfs/Layout/Textures/Common.arc.zst"), [1, 2, 3]).unwrap();
+        std::fs::create_dir_all(folder.join("romfs/Sound")).unwrap();
+        std::fs::write(folder.join("romfs/Sound/V_EN.bin"), [4, 5]).unwrap();
+        if let Some(build) = ips {
+            std::fs::create_dir_all(folder.join("exefs")).unwrap();
+            std::fs::write(folder.join(format!("exefs/{build}.ips")), b"IPS32\x00\x00\x01\x00\x00\x01\x00EEOF").unwrap();
+        }
+        folder
+    }
+
+    fn listed(root: &Path, name: &str) -> Mod {
+        mods::list(root).into_iter().find(|m| m.name == name).expect("the copy is installed")
+    }
+
+    #[test]
+    fn names_the_two_variants() {
+        assert_eq!(Variant::named("FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.1.0-public-test"), Some(Variant::Honorifics));
+        assert_eq!(
+            Variant::named("FEFW-UNBURGER-No-Honorifics-build-fefw-patch-v1-mod-0.1.0-public-test"),
+            Some(Variant::NoHonorifics)
+        );
+        assert_eq!(Variant::named("UNBURGER No Honorifics"), Some(Variant::NoHonorifics));
+        assert_eq!(Variant::named("FEFW-UNBURGER-NoHonorifics"), Some(Variant::NoHonorifics));
+        assert_eq!(Variant::named("FEFW-UNBURGER"), None);
+        assert_eq!(Variant::named("Translation"), None);
+    }
+
+    #[test]
+    fn recognises_the_release_layout_and_its_variant() {
+        let d = temp("shape");
+        copy(&d, "FEFW-UNBURGER-Honorifics", 20, Some(BID));
+        let m = listed(&d, "FEFW-UNBURGER-Honorifics");
+        let s = inspect(&m).expect("the layout is the release's");
+        assert_eq!(s.variant, Some(Variant::Honorifics));
+        assert_eq!(s.build.as_deref(), Some(BID));
+        assert_eq!(s.messages, 20);
+        assert_eq!(s.layouts, 1);
+        assert_eq!(s.other, 1);
+        assert!(s.complete());
+        assert!(findings(std::slice::from_ref(&m), Some(BID)).is_empty());
+    }
+
+    #[test]
+    fn a_mod_that_is_not_a_retranslation_is_left_alone() {
+        let d = temp("other");
+        // A texture pack: a RomFS with no message tables and no patch.
+        let folder = d.join("Textures");
+        std::fs::create_dir_all(folder.join("romfs/Character")).unwrap();
+        std::fs::write(folder.join("romfs/Character/Face.bin"), [1]).unwrap();
+        // A message fix with too few tables to be a translation.
+        copy(&d, "Menu fix", 3, None);
+        let list = mods::list(&d);
+        for m in &list {
+            assert!(inspect(m).is_none(), "{} was taken for a translation", m.name);
+        }
+        assert!(findings(&list, Some(BID)).is_empty());
+    }
+
+    #[test]
+    fn both_variants_on_is_one_finding_with_the_shared_count() {
+        let d = temp("both");
+        copy(&d, "FEFW-UNBURGER-Honorifics", 20, Some(BID));
+        copy(&d, "FEFW-UNBURGER-No-Honorifics", 20, Some(BID));
+        let list = mods::list(&d);
+        let f = findings(&list, Some(BID));
+        let both = f
+            .iter()
+            .find_map(|x| match x {
+                Finding::BothVariants { honorifics, no_honorifics, files } => {
+                    Some((honorifics.clone(), no_honorifics.clone(), *files))
+                }
+                _ => None,
+            })
+            .expect("both switched-on variants are reported");
+        assert_eq!(both.0, "FEFW-UNBURGER-Honorifics");
+        assert_eq!(both.1, "FEFW-UNBURGER-No-Honorifics");
+        assert_eq!(both.2, 22, "20 messages, the layout and the voice table");
+        // The message names both variants and says what to do.
+        let (label, detail) = f.iter().find(|x| matches!(x, Finding::BothVariants { .. })).unwrap().message();
+        assert!(label.contains("Both") && detail.contains("Switch one off"));
+    }
+
+    #[test]
+    fn switching_a_variant_turns_only_that_one_on() {
+        let d = temp("switch");
+        copy(&d, "FEFW-UNBURGER-Honorifics", 20, Some(BID));
+        copy(&d, "FEFW-UNBURGER-No-Honorifics", 20, Some(BID));
+        let list = mods::list(&d);
+        // Both start on; the switch leaves one on and renames the other out of play.
+        let changed = switch(&list, Variant::NoHonorifics).unwrap();
+        assert_eq!(changed.len(), 1);
+        let after = mods::list(&d);
+        let nohon = after.iter().find(|m| m.name == "FEFW-UNBURGER-No-Honorifics").unwrap();
+        let hon = after.iter().find(|m| m.name == "FEFW-UNBURGER-Honorifics").unwrap();
+        assert!(nohon.enabled && !hon.enabled);
+        assert!(d.join("_FEFW-UNBURGER-Honorifics/romfs/Msg/USen/000_Test.msbt.zst").is_file());
+        assert!(findings(&after, Some(BID)).is_empty(), "one variant on is not a clash");
+        // The other way round, and the copy that is off says which variant it is.
+        switch(&after, Variant::Honorifics).unwrap();
+        let back = mods::list(&d);
+        assert!(back.iter().find(|m| m.name == "FEFW-UNBURGER-Honorifics").unwrap().enabled);
+        assert!(!back.iter().find(|m| m.name == "FEFW-UNBURGER-No-Honorifics").unwrap().enabled);
+        assert!(switch(&back, Variant::Honorifics).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_same_variant_twice_and_an_unnamed_copy_are_reported() {
+        let d = temp("twice");
+        copy(&d, "UNBURGER Honorifics", 20, Some(BID));
+        copy(&d, "UNBURGER Honorifics (2)", 20, Some(BID));
+        copy(&d, "UNBURGER", 20, Some(BID));
+        let list = mods::list(&d);
+        let f = findings(&list, Some(BID));
+        assert!(f.iter().any(|x| matches!(x, Finding::Twice { .. })));
+        assert!(f.iter().any(|x| matches!(x, Finding::UnknownVariant { .. })));
+    }
+
+    #[test]
+    fn another_game_build_and_a_missing_patch_are_reported() {
+        let d = temp("build");
+        copy(&d, "UNBURGER-honorifics", 20, Some(OTHER));
+        let m = listed(&d, "UNBURGER-honorifics");
+        let f = findings(std::slice::from_ref(&m), Some(BID));
+        let wrong = f.iter().find(|x| matches!(x, Finding::WrongBuild { .. })).expect("the build is compared");
+        let (_, detail) = wrong.message();
+        assert!(detail.contains(OTHER) && detail.contains(BID) && detail.contains("1.0"));
+        // No game code prepared yet: the version is not guessed at.
+        assert!(!findings(std::slice::from_ref(&m), None).iter().any(|x| matches!(x, Finding::WrongBuild { .. })));
+
+        let d2 = temp("incomplete");
+        copy(&d2, "FEFW-UNBURGER-No-Honorifics", 20, None);
+        let m2 = listed(&d2, "FEFW-UNBURGER-No-Honorifics");
+        let s2 = inspect(&m2).expect("the messages alone still identify the patch");
+        assert!(!s2.complete());
+        let f2 = findings(std::slice::from_ref(&m2), Some(BID));
+        assert!(f2.iter().any(|x| matches!(x, Finding::Incomplete { .. })));
+        // An unnamed message-only mod is a different kind of mod, not a broken release.
+        let d3 = temp("unnamed");
+        copy(&d3, "Message fix", 20, None);
+        assert!(findings(&mods::list(&d3), Some(BID)).is_empty());
+    }
+
+    #[test]
+    fn build_ids_match_by_their_common_prefix() {
+        assert!(same_build(BID, BID));
+        assert!(same_build(BID, &BID[..32]));
+        assert!(same_build(&BID.to_ascii_lowercase(), BID));
+        assert!(!same_build(OTHER, BID));
+        assert!(!same_build("", BID));
+    }
+
+    /// The real `v0.1.0` archives, when the test run is given their paths:
+    /// `EW_UNBURGER_HONORIFICS` and `EW_UNBURGER_NOHONORIFICS`. The launcher's
+    /// own unpacker needs its data folder, so the archives are read with the
+    /// `zip` crate here, and everything from `prepare` onward runs for real.
+    /// With `EW_FEFW_ROMFS` set to the user's extracted RomFS, every file the
+    /// patch ships must replace a game file at the same path.
+    #[test]
+    fn the_real_release_archives_install_and_check_out() {
+        let (Ok(hon), Ok(nohon)) = (
+            std::env::var("EW_UNBURGER_HONORIFICS"),
+            std::env::var("EW_UNBURGER_NOHONORIFICS"),
+        ) else {
+            eprintln!("skipped: set EW_UNBURGER_HONORIFICS and EW_UNBURGER_NOHONORIFICS to the v0.1.0 zips");
+            return;
+        };
+        let d = temp("real");
+        let mods_dir = d.join("mods");
+        for zip_path in [&hon, &nohon] {
+            let zip_path = Path::new(zip_path);
+            let stage = d.join(format!(
+                "staged-{}",
+                zip_path.file_stem().unwrap_or_default().to_string_lossy()
+            ));
+            let file = std::fs::File::open(zip_path).expect("the release archive");
+            let mut zip = zip::ZipArchive::new(file).expect("a zip");
+            zip.extract(&stage).expect("the archive unpacks");
+            // The release names its variant in the one folder the archive
+            // holds, which is the title the dialog shows.
+            let title = std::fs::read_dir(&stage)
+                .expect("the unpacked archive")
+                .flatten()
+                .find(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .expect("the archive's folder");
+            assert!(title.contains("Honorifics"), "the release names its variant: {title}");
+            let info = Info { title, ..Info::default() };
+            let prepared = mods::prepare(&stage, info.clone()).expect("the archive is a mod");
+            assert_eq!(prepared.choices.len(), 1, "{info:?}: one romfs and one exefs");
+            assert!(!prepared.unusable_exefs);
+            let installed = mods::finish(&prepared, &[0], &mods_dir).expect("it installs");
+            assert_eq!(installed.mods.len(), 1);
+            assert!(installed.needs_build, "the ExeFS patch needs a build");
+            let m = mods::list(&mods_dir)
+                .into_iter()
+                .find(|m| m.info.title == installed.mods[0])
+                .expect("the installed mod is listed");
+            assert_eq!(m.kind, Kind::Combined);
+            let s = inspect(&m).expect("the installed copy is recognised");
+            assert_eq!(s.messages, 519, "the release's message tables");
+            assert_eq!(s.build.as_deref(), Some(BID), "its patch is named after game build 1.0");
+            assert_eq!(s.variant.expect("the release names its variant"), Variant::named(&m.name).unwrap());
+            assert!(m.path.join("romfs/Msg/USen/Chapter.msbt.zst").is_file());
+            assert!(m.path.join("romfs/Layout/Textures/Common.arc.zst").is_file());
+            assert!(m.path.join("romfs/Sound/V_EN.bin").is_file());
+            assert!(m.path.join(format!("exefs/{BID}.ips")).is_file());
+            if let Ok(romfs) = std::env::var("EW_FEFW_ROMFS") {
+                let base = Path::new(&romfs);
+                let mut files = Vec::new();
+                walk(&m.path.join("romfs"), &m.path.join("romfs"), &mut files);
+                let added: Vec<&String> = files.iter().filter(|f| !base.join(f).is_file()).collect();
+                assert!(added.is_empty(), "files with no game path to replace: {added:?}");
+            }
+        }
+        let list = mods::list(&mods_dir);
+        let hon = list
+            .iter()
+            .find(|m| !m.info.title.contains("No-Honorifics") && m.info.title.contains("Honorifics"))
+            .unwrap();
+        let nohon = list.iter().find(|m| m.info.title.contains("No-Honorifics")).unwrap();
+        assert_eq!(variant_of(hon), Some(Variant::Honorifics));
+        assert_eq!(variant_of(nohon), Some(Variant::NoHonorifics));
+        // Both are on after two separate installs: the clash is reported.
+        let f = findings(&list, Some(BID));
+        assert!(
+            f.iter().any(|x| matches!(x, Finding::BothVariants { files, .. } if *files > 500)),
+            "the two variants replace the same files: {f:?}"
+        );
+        // Switching leaves exactly one on, with its own paths.
+        switch(&list, Variant::NoHonorifics).unwrap();
+        let after = mods::list(&mods_dir);
+        assert_eq!(after.iter().filter(|m| m.enabled).count(), 1);
+        assert!(findings(&after, Some(BID)).is_empty());
+        // The real IPS parses, and applies to a main of the 1.0 build only.
+        let ins = crate::patches::inspect(&mods_dir, Some(BID.to_string()), Some(24 << 20));
+        assert!(ins.can_build(), "{:?}", ins.errors());
+        assert_eq!(ins.patches.len(), 1);
+        assert_eq!(ins.patches[0].records.len(), 3, "the IPS32 has three records");
+        let wrong = crate::patches::inspect(&mods_dir, Some(OTHER.to_string()), Some(24 << 20));
+        assert!(!wrong.can_build(), "a patch for another build must be refused");
+    }
+}
