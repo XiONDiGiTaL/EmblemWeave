@@ -641,5 +641,7 @@ mod tests {
         assert_eq!(ins.patches[0].records.len(), 3, "the IPS32 has three records");
         let wrong = crate::patches::inspect(&mods_dir, Some(OTHER.to_string()), Some(24 << 20));
         assert!(!wrong.can_build(), "a patch for another build must be refused");
+        // Two extracted archives and their copies: leave nothing behind.
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
