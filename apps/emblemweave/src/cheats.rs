@@ -27,6 +27,9 @@ pub const GUEST_RANGE: (u64, u64) = (0x60_0000_0000, 0x7C_0000_0000);
 /// Units checks this first: a successful scan never has to read the alias
 /// views, the main module or the rest of the guest address space.
 pub const HEAP_RANGE: (u64, u64) = (HEAP_BASE, 0x7C_0000_0000);
+/// Main's image: the game's own code, where every unit object's vtable pointer points. The text size of this build is
+/// 0x1a452f0, so the whole image fits well inside this range.
+pub const MAIN_RANGE: (u64, u64) = (0x71_0000_0000, 0x71_0200_0000);
 
 /// The engine's process name.
 pub const GAME_EXE: &str = "fefw.exe";
@@ -450,32 +453,30 @@ pub fn aob_scan_parallel(mem: &(dyn Memory + Sync), lo: u64, hi: u64, pattern: &
 
 // ------------------------------------------------------------ unit records
 
-/// Offsets in a unit's in-memory record, as Cheat Engine tables for this
-/// game use them: the record starts with five growth-rate bytes and three
-/// zero bytes, then max HP and the eight stats follow as single bytes.
-#[allow(dead_code)]
+/// Offsets in a unit's in-memory stat block, proven against a running battle of this build (2026-12-09).
+///
+/// A unit object holds its stat block at +0x1EC. The block is 0x20 bytes: a u32 current HP at +0, a u16 level at +6 and a u32
+/// experience total at +0xC. The evidence: the game's own record copy (main + 0x120b400) is handed `unit + 0x7b0`, and a scan of
+/// the whole heap found exactly two copies of the block and no other run of bytes with that level and experience. A write of 25
+/// into HP read back as 25.
+///
+/// The layout this file used before (five growth bytes, max HP at +8, HP u16 at +0x20, level at +0x26) came from community Cheat
+/// Engine tables. It does not exist in this build: the live scan rejected 12,016 of 12,027 candidates on the growth bytes alone and
+/// found no unit. Max HP is not stored in the block; the game computes it.
 pub mod unit {
-    /// The five growth-rate bytes that start every record, then three zeros.
-    pub const GROWTH: u64 = 0x00;
-    /// Max HP: one byte, the first of the nine stat bytes.
-    pub const MAX_HP: u64 = 0x08;
-    /// The eight other stats, one byte each, two bytes apart: Str, Mag, Dex,
-    /// Spd, Lck, Def, Res, Cha. The community tables read them as bytes at
-    /// +A, +C, +E, +10, +12, +14, +16 and +18.
-    pub const STAT_OFFSETS: [u64; 8] = [0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x14, 0x16, 0x18];
-    /// Current HP, a u16.
-    pub const HP: u64 = 0x20;
-    /// Level, one byte.
-    pub const LEVEL: u64 = 0x26;
-    /// Experience, a u32: a running total in the thousands, not a 0-99 bar.
-    pub const EXP: u64 = 0x2C;
-    pub const LEN: usize = 0x30;
+    /// Current HP, a u32.
+    pub const HP: u64 = 0x00;
+    /// Level, a u16.
+    pub const LEVEL: u64 = 0x06;
+    /// Experience, a u32 running total: `(level - 1) * 100 + exp into the level`.
+    pub const EXP: u64 = 0x0C;
+    pub const LEN: usize = 0x20;
     /// The level the game stops raising at.
-    pub const MAX_LEVEL: u8 = 40;
-    /// The highest stat value the game's own stat rules use. This was 200 in
-    /// an earlier build; 99 is the supported cap and the value the quick
-    /// cheat writes.
-    pub const MAX_STAT: u8 = 99;
+    pub const MAX_LEVEL: u16 = 99;
+    /// The highest HP a record can hold. The block has no max HP field, so a full heal writes this.
+    pub const MAX_HP: u32 = 999;
+    /// Where the block sits inside the unit object. The object starts with a vtable pointer into main and a self-pointer.
+    pub const RECORD_IN_OBJECT: u64 = 0x1EC;
 }
 
 /// The check that rejected a candidate byte run, in the order `unit_reject_reason` applies them. A scan that finds
@@ -485,9 +486,10 @@ pub mod unit {
 pub enum UnitReject {
     /// Shorter than a record.
     Short,
-    /// The three bytes after the growth rates are not zero.
+    /// The three bytes after the growth rates are not zero. Not returned any more: this build has no growth bytes, and the
+    /// variant stays only so the tally a scan prints keeps its shape.
     Gap,
-    /// A growth rate is zero, above 100, or not a multiple of five.
+    /// A growth rate is zero, above 100, or not a multiple of five. Not returned any more, for the same reason.
     Growth,
     /// Max HP is zero.
     MaxHp,
@@ -529,9 +531,8 @@ impl UnitReject {
 
 /// Whether `b` (at least `unit::LEN` bytes) looks like a unit record.
 ///
-/// The layout is the one the community Cheat Engine tables for this game use:
-/// five growth bytes, three zeros, then max HP and eight stats as single
-/// bytes, current HP as a u16, the level, and experience as a u32.
+/// The layout is the one proven against a running battle of this build: a u32 current HP at +0, a u16 level at +6 and a u32
+/// experience total at +0xC, in a 0x20-byte block. See `unit` for the evidence.
 pub fn looks_like_unit(b: &[u8]) -> bool {
     unit_reject_reason(b).is_none()
 }
@@ -542,43 +543,32 @@ pub fn unit_reject_reason(b: &[u8]) -> Option<UnitReject> {
     if b.len() < unit::LEN {
         return Some(UnitReject::Short);
     }
-    if b[5..8] != [0, 0, 0] {
-        return Some(UnitReject::Gap);
-    }
-    // The five signature bytes are non-zero multiples of 5 in every record
-    // the community tables name (50 50 20 90 80, 5 5 90 35 90, ...).
-    if b[0..5].iter().any(|&g| g == 0 || g > 100 || g % 5 != 0) {
-        return Some(UnitReject::Growth);
-    }
     unit_value_reject_reason(b)
 }
 
-/// The record checks after the growth bytes: max HP, current HP, level and experience. `None` when those fields look
-/// like a unit. The scan also asks this on its own: a run whose growth field differs but whose other fields match is a
-/// growth mismatch worth naming, while empty or random memory fails these too and is not a candidate.
+/// The record checks: current HP, level and experience. `None` when those fields look like a unit. The scan asks this on its
+/// own after its cheap HP gate, so the tally names the field that does not match.
 fn unit_value_reject_reason(b: &[u8]) -> Option<UnitReject> {
-    // Max HP and the stats are single bytes, so 200 is an ordinary value, not
-    // an outlier; a unit at 0 HP is still a unit, and the one that most needs
-    // infinite HP.
-    let max_hp = b[unit::MAX_HP as usize];
-    let hp = u16::from_le_bytes([b[unit::HP as usize], b[unit::HP as usize + 1]]);
-    let level = b[unit::LEVEL as usize];
-    let exp = u32::from_le_bytes(b[0x2C..0x30].try_into().unwrap());
-    // A real record's experience is the running total `(level-1)*100 + exp`;
-    // allowing a small slack keeps a record that is mid-update, while the
-    // upper bound rejects the many random byte runs that satisfy the looser
-    // growth/HP shape.
-    let max_exp = u32::from(level.max(1)) * 100 + 99;
-    if max_hp == 0 {
-        return Some(UnitReject::MaxHp);
+    let hp = u32::from_le_bytes(b[0x00..0x04].try_into().unwrap());
+    let level = u16::from_le_bytes(b[0x06..0x08].try_into().unwrap());
+    let exp = u32::from_le_bytes(b[0x0C..0x10].try_into().unwrap());
+    // The block has two padding runs: +4..+6 and +8..+0xC are zero in every copy found on a battle map. Without this check
+    // the HP/level/EXP shape alone matched 24,998 runs in the heap, almost all of them zero-ish noise.
+    if b[0x04..0x06] != [0, 0] || b[0x08..0x0C] != [0, 0, 0, 0] {
+        return Some(UnitReject::Gap);
     }
-    if hp > u16::from(max_hp) {
-        return Some(UnitReject::HpAboveMax);
+    // A unit at 0 HP is still a unit, and the one that most needs infinite HP. A zero run is rejected by the level check
+    // below, not by this one.
+    if hp > unit::MAX_HP {
+        return Some(UnitReject::MaxHp);
     }
     if !(1..=unit::MAX_LEVEL).contains(&level) {
         return Some(UnitReject::Level);
     }
-    if !(exp == 0 || exp <= max_exp) {
+    // The experience total is the running total `(level - 1) * 100 + exp into the level`. This is the check that tells a real
+    // record from a heap object that happens to hold small numbers: on the battle map it matched exactly two addresses.
+    let base = u32::from(level - 1) * 100;
+    if exp < base || exp > base + 99 {
         return Some(UnitReject::Exp);
     }
     None
@@ -605,7 +595,9 @@ pub struct ScanUnitsConfig {
 impl Default for ScanUnitsConfig {
     fn default() -> Self {
         Self {
-            timeout_secs: 20.0,
+            // A full heap read of this game takes about 45 s at the measured 233 MB/s, so a shorter deadline can only
+            // ever report a part of the map's units.
+            timeout_secs: 60.0,
             max_fallback_bytes: 768 * 1024 * 1024,
             thread_priority: "idle",
             max_threads: 0,
@@ -761,7 +753,8 @@ pub fn scan_units(
     };
     // First pass: the heap, where live unit records are allocated. Most scans
     // finish here without reading the alias views or main module at all.
-    let first_stop = slice(start, 0.5);
+    // The heap is where the units live and it is larger than the rest of the guest range, so it gets most of the budget.
+    let first_stop = slice(start, 0.7);
     let first = scan_units_in(
         mem,
         HEAP_RANGE,
@@ -842,6 +835,9 @@ pub fn scan_units(
         && !prog.device_lost
         && std::time::Instant::now() >= deadline
         && prog.completed_pieces < prog.total_pieces;
+    units.sort_unstable();
+    units.dedup();
+    prog.units_found = units.len();
     prog.elapsed_secs = start.elapsed().as_secs_f64();
     prog.remaining_secs = deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
     if let Some(p) = progress {
@@ -1097,7 +1093,20 @@ fn scan_units_in(
                         }
 
                         buf.resize(piece_size, 0);
-                        let read_ok = mem.read(a, &mut buf);
+                        let mut read_ok = mem.read(a, &mut buf);
+                        if !read_ok && mem.available() {
+                            // A piece that spans one unreadable page fails as a whole, and the units in its readable pages
+                            // were lost with it. Read the piece page by page instead, so only the unreadable pages are
+                            // dropped. A page that cannot be read stays zero, which no record check accepts.
+                            for (i, page) in buf.chunks_mut(0x1000).enumerate() {
+                                let pa = a + (i * 0x1000) as u64;
+                                if mem.read(pa, page) {
+                                    read_ok = true;
+                                } else {
+                                    page.fill(0);
+                                }
+                            }
+                        }
                         completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
                         // A read may return after Cancel or the deadline, and the process may have exited while it
@@ -1129,20 +1138,17 @@ fn scan_units_in(
                         let mut local = Vec::new();
                         let mut o = 0usize;
                         while o + unit::LEN <= buf.len() {
-                            if buf[o + 5] == 0 && buf[o + 6] == 0 && buf[o + 7] == 0 {
-                                let growth = buf[o..o + 5]
-                                    .iter()
-                                    .all(|&g| g != 0 && g <= 100 && g % 5 == 0);
-                                // A growth-shaped run is checked in full, and so is one whose growth bytes do not match
-                                // but whose other fields do: that is a growth mismatch the summary should name. Empty or
-                                // random memory fails the other fields too and is still not counted.
-                                if growth || unit_value_reject_reason(&buf[o..o + unit::LEN]).is_none() {
-                                    match unit_reject_reason(&buf[o..o + unit::LEN]) {
-                                        None => local.push(a + o as u64),
-                                        Some(reason) => {
-                                            candidates_rejected.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                            rejects[reason.index()].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                        }
+                            // The cheap first gate is a plausible current HP, which every real block starts with. The growth
+                            // bytes the old gate looked for do not exist in this build, and the gate also skipped every block
+                            // whose level byte sat at +6, which is where this build keeps it.
+                            let hp = u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
+                            let level = u16::from_le_bytes([buf[o + 6], buf[o + 7]]);
+                            if hp <= unit::MAX_HP && (1..=unit::MAX_LEVEL).contains(&level) {
+                                match unit_reject_reason(&buf[o..o + unit::LEN]) {
+                                    None => local.push(a + o as u64),
+                                    Some(reason) => {
+                                        candidates_rejected.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                        rejects[reason.index()].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                     }
                                 }
                             }
@@ -2004,41 +2010,18 @@ fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected
         *rejected += 1;
         return;
     }
-    if c.max_stats {
-        for off in std::iter::once(unit::MAX_HP).chain(unit::STAT_OFFSETS) {
-            if !mem.write(a + off, &[unit::MAX_STAT]) {
-                *rejected += 1;
-            }
-        }
-        // Max HP is 99 now, and HP above max is not a valid record (nor a state the game handles): lower a larger
-        // current HP to the new maximum so the next tick's check still passes. Infinite HP writes the same value.
-        if !c.infinite_hp {
-            let hp = u16::from_le_bytes([rec[unit::HP as usize], rec[unit::HP as usize + 1]]);
-            if hp > u16::from(unit::MAX_STAT)
-                && !mem.write(a + unit::HP, &u16::from(unit::MAX_STAT).to_le_bytes())
-            {
-                *rejected += 1;
-            }
-        }
-    }
-    if c.infinite_hp {
-        let max_hp = if c.max_stats {
-            unit::MAX_STAT
-        } else {
-            let mut b = [0u8; 1];
-            if mem.read(a + unit::MAX_HP, &mut b) { b[0] } else { 0 }
-        };
-        if max_hp > 0 && !mem.write(a + unit::HP, &u16::from(max_hp).to_le_bytes()) {
+    // The block holds no max HP (the game computes it), so a full heal writes the highest HP a record can hold.
+    if c.max_stats || c.infinite_hp {
+        let hp = u32::from_le_bytes(rec[0x00..0x04].try_into().unwrap());
+        if hp < unit::MAX_HP && !mem.write(a + unit::HP, &unit::MAX_HP.to_le_bytes()) {
             *rejected += 1;
         }
     }
     if c.quick_level && level_due {
-        let mut b = [0u8; 1];
-        if !mem.read(a + unit::LEVEL, &mut b) {
-            *rejected += 1;
-        } else if b[0] < unit::MAX_LEVEL {
-            let next = b[0] + 1;
-            if !mem.write(a + unit::LEVEL, &[next])
+        let level = u16::from_le_bytes(rec[0x06..0x08].try_into().unwrap());
+        if level < unit::MAX_LEVEL {
+            let next = level + 1;
+            if !mem.write(a + unit::LEVEL, &next.to_le_bytes())
                 || !mem.write(a + unit::EXP, &(u32::from(next - 1) * 100).to_le_bytes())
             {
                 *rejected += 1;
@@ -2066,21 +2049,19 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
     }
     match action {
         UnitAction::RestoreHp => {
-            let max_hp = b[unit::MAX_HP as usize];
-            if max_hp == 0 {
-                return Err("the unit's maximum HP is not readable".into());
-            }
-            if !mem.write(a + unit::HP, &u16::from(max_hp).to_le_bytes()) {
+            // The block has no max HP field, so the highest HP the record can hold is the value written.
+            if !mem.write(a + unit::HP, &unit::MAX_HP.to_le_bytes()) {
                 return Err("the game refused the HP write".into());
             }
-            Ok(format!("Restored the unit to {max_hp} HP"))
+            Ok(format!("Restored the unit to {} HP", unit::MAX_HP))
         }
         UnitAction::SetLevel(level) => {
+            let level = u16::from(level);
             if !(1..=unit::MAX_LEVEL).contains(&level) {
                 return Err(format!("level must be between 1 and {}", unit::MAX_LEVEL));
             }
             let total = u32::from(level.saturating_sub(1)) * 100;
-            if !mem.write(a + unit::LEVEL, &[level])
+            if !mem.write(a + unit::LEVEL, &level.to_le_bytes())
                 || !mem.write(a + unit::EXP, &total.to_le_bytes())
             {
                 return Err("the game refused the level write".into());
@@ -2088,7 +2069,7 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
             Ok(format!("Set the unit to level {level} with EXP {total} (0 EXP into the level)"))
         }
         UnitAction::ResetLevelAndExp => {
-            if !mem.write(a + unit::LEVEL, &[1]) || !mem.write(a + unit::EXP, &0u32.to_le_bytes()) {
+            if !mem.write(a + unit::LEVEL, &1u16.to_le_bytes()) || !mem.write(a + unit::EXP, &0u32.to_le_bytes()) {
                 return Err("the game refused the reset write".into());
             }
             Ok("Reset level and EXP to level 1; stat gains were left untouched".into())
@@ -2630,28 +2611,21 @@ mod tests {
     }
 
     /// A record that passes every check, with the fields a quick-cheat test wants to vary.
-    fn unit_record_with(max_hp: u8, hp: u16, level: u8) -> [u8; unit::LEN] {
+    fn unit_record_with(hp: u32, level: u16) -> [u8; unit::LEN] {
         let mut b = unit_record();
-        b[unit::MAX_HP as usize] = max_hp;
-        b[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&hp.to_le_bytes());
-        b[unit::LEVEL as usize] = level;
-        b[unit::EXP as usize..unit::EXP as usize + 4]
-            .copy_from_slice(&(u32::from(level.saturating_sub(1)) * 100).to_le_bytes());
+        b[0x00..0x04].copy_from_slice(&hp.to_le_bytes());
+        b[0x06..0x08].copy_from_slice(&level.to_le_bytes());
+        b[0x0C..0x10].copy_from_slice(&(u32::from(level.saturating_sub(1)) * 100).to_le_bytes());
         b
     }
 
-    /// A record that passes every check: 50 50 20 90 80 growth, three zeros, max HP 40, eight stats of 20,
-    /// current HP 30, level 5 and the running EXP total 399.
+    /// A record that passes every check, in the layout proven on a battle map: current HP 30 (u32 at +0), level 5 (u16 at
+    /// +6) and the running EXP total 399 (u32 at +0xC).
     fn unit_record() -> [u8; unit::LEN] {
         let mut b = [0u8; unit::LEN];
-        b[0..5].copy_from_slice(&[0x32, 0x32, 0x14, 0x5A, 0x50]);
-        b[unit::MAX_HP as usize] = 40;
-        for o in unit::STAT_OFFSETS {
-            b[o as usize] = 20;
-        }
-        b[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&30u16.to_le_bytes());
-        b[unit::LEVEL as usize] = 5;
-        b[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&399u32.to_le_bytes());
+        b[0x00..0x04].copy_from_slice(&30u32.to_le_bytes());
+        b[0x06..0x08].copy_from_slice(&5u16.to_le_bytes());
+        b[0x0C..0x10].copy_from_slice(&400u32.to_le_bytes());
         b
     }
 
@@ -2760,45 +2734,39 @@ mod tests {
         let good = unit_record();
         assert_eq!(unit_reject_reason(&good), None);
         assert!(looks_like_unit(&good));
-        assert_eq!(unit_reject_reason(&good[..0x20]), Some(Short));
+        assert_eq!(unit_reject_reason(&good[..0x1F]), Some(Short));
 
         let mut b = good;
-        b[6] = 1;
-        assert_eq!(unit_reject_reason(&b), Some(Gap));
-        let mut b = good;
-        b[2] = 7;
-        assert_eq!(unit_reject_reason(&b), Some(Growth));
-        let mut b = good;
-        b[unit::MAX_HP as usize] = 0;
+        b[0x00..0x04].copy_from_slice(&1000u32.to_le_bytes());
         assert_eq!(unit_reject_reason(&b), Some(MaxHp));
         let mut b = good;
-        b[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&41u16.to_le_bytes());
-        assert_eq!(unit_reject_reason(&b), Some(HpAboveMax));
-        let mut b = good;
-        b[unit::LEVEL as usize] = 41;
+        b[0x06..0x08].copy_from_slice(&0u16.to_le_bytes());
         assert_eq!(unit_reject_reason(&b), Some(Level));
         let mut b = good;
-        b[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&5000u32.to_le_bytes());
+        b[0x06..0x08].copy_from_slice(&100u16.to_le_bytes());
+        assert_eq!(unit_reject_reason(&b), Some(Level));
+        let mut b = good;
+        b[0x0C..0x10].copy_from_slice(&5000u32.to_le_bytes());
         assert_eq!(unit_reject_reason(&b), Some(Exp));
         assert!(!looks_like_unit(&b));
     }
 
     /// A record whose growth bytes are not the multiples of five this build expects is still a candidate: the scan
-    /// counts it as a growth-field mismatch instead of reporting no growth-shaped runs at all.
+    /// counts it as an EXP mismatch instead of reporting no candidates at all.
     #[test]
-    fn a_growth_field_that_does_not_match_is_counted() {
+    fn a_record_whose_exp_does_not_match_its_level_is_counted() {
         let m = fake();
         let mut b = unit_record();
-        b[2] = 7;   // not a multiple of five; every other field still matches
+        b[0x0C..0x10].copy_from_slice(&5000u32.to_le_bytes()); // level 5 cannot hold 5000 EXP
         m.write(HEAP_BASE + 0x100, &b);
 
         let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: 1 << 20, ..Default::default() };
         let (units, prog) = scan_units(&m, config, None, None);
 
         assert!(units.is_empty());
-        assert_eq!(prog.rejects[UnitReject::Growth.index()], 1, "rejects: {:?}", prog.rejects);
+        assert_eq!(prog.rejects[UnitReject::Exp.index()], 1, "rejects: {:?}", prog.rejects);
         assert_eq!(prog.candidates_rejected, 1);
-        assert_eq!(prog.reject_summary(), "growth 1");
+        assert_eq!(prog.reject_summary(), "EXP 1");
     }
 
     /// A record whose address the game has reused is refused, and no field of it is written.
@@ -2827,12 +2795,11 @@ mod tests {
         assert_eq!(rejected, 1, "an unreadable address is refused the same way");
     }
 
-    /// Max stats lowers max HP to 99; a larger current HP is lowered with it so the record stays valid and the other
-    /// cheats keep applying.
+    /// The block has no max HP field, so a full heal writes the highest HP a record can hold and the record stays valid.
     #[test]
-    fn max_stats_lowers_hp_that_was_above_the_new_maximum() {
+    fn max_stats_writes_the_highest_hp() {
         let m = fake();
-        m.write(HEAP_BASE + 0x100, &unit_record_with(200, 150, 5));
+        m.write(HEAP_BASE + 0x100, &unit_record_with(150, 5));
 
         let mut rejected = 0;
         apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { max_stats: true, ..Default::default() }, false, &mut rejected);
@@ -2840,26 +2807,22 @@ mod tests {
 
         let mut after = [0u8; unit::LEN];
         assert!(m.read(HEAP_BASE + 0x100, &mut after));
-        assert_eq!(after[unit::MAX_HP as usize], 99);
-        assert_eq!(u16::from_le_bytes([after[0x20], after[0x21]]), 99);
-        for off in unit::STAT_OFFSETS {
-            assert_eq!(after[off as usize], 99);
-        }
+        assert_eq!(u32::from_le_bytes(after[0x00..0x04].try_into().unwrap()), unit::MAX_HP);
         assert!(looks_like_unit(&after), "the next tick must still accept the record: {after:?}");
     }
 
-    /// Quick level-up writes the next level and its running EXP total, stops at 40, and leaves a valid record behind.
+    /// Quick level-up writes the next level and its running EXP total, stops at the cap, and leaves a valid record behind.
     #[test]
     fn quick_level_up_writes_the_next_level_and_its_running_total() {
         let m = fake();
-        m.write(HEAP_BASE + 0x100, &unit_record_with(40, 30, 39));
+        m.write(HEAP_BASE + 0x100, &unit_record_with(30, 98));
 
         let mut rejected = 0;
         apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { quick_level: true, ..Default::default() }, true, &mut rejected);
         let mut after = [0u8; unit::LEN];
         assert!(m.read(HEAP_BASE + 0x100, &mut after));
-        assert_eq!(after[unit::LEVEL as usize], 40);
-        assert_eq!(u32::from_le_bytes(after[0x2C..0x30].try_into().unwrap()), 3900);
+        assert_eq!(u16::from_le_bytes([after[0x06], after[0x07]]), 99);
+        assert_eq!(u32::from_le_bytes(after[0x0C..0x10].try_into().unwrap()), 9800);
         assert!(looks_like_unit(&after));
 
         // At the cap a due tick writes nothing and is not a refusal.
@@ -2870,16 +2833,16 @@ mod tests {
         assert_eq!(again, after);
     }
 
-    /// Infinite HP holds a unit at 0 HP at its maximum on the next tick.
+    /// Infinite HP holds a unit at 0 HP at the highest HP on the next tick.
     #[test]
     fn infinite_hp_holds_zero_hp_at_the_maximum() {
         let m = fake();
-        m.write(HEAP_BASE + 0x100, &unit_record_with(40, 0, 5));
+        m.write(HEAP_BASE + 0x100, &unit_record_with(0, 5));
         let mut rejected = 0;
         apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { infinite_hp: true, ..Default::default() }, false, &mut rejected);
         let mut after = [0u8; unit::LEN];
         assert!(m.read(HEAP_BASE + 0x100, &mut after));
-        assert_eq!(u16::from_le_bytes([after[0x20], after[0x21]]), 40);
+        assert_eq!(u32::from_le_bytes(after[0x00..0x04].try_into().unwrap()), unit::MAX_HP);
         assert_eq!(rejected, 0);
     }
 
@@ -2888,25 +2851,27 @@ mod tests {
     #[test]
     fn the_one_shot_actions_write_what_they_advertise() {
         let m = fake();
-        m.write(HEAP_BASE + 0x100, &unit_record_with(40, 10, 5));
+        m.write(HEAP_BASE + 0x100, &unit_record_with(10, 5));
 
         assert!(apply_unit_action(&m, HEAP_BASE + 0x100, UnitAction::RestoreHp).is_ok());
         let mut b = [0u8; unit::LEN];
         assert!(m.read(HEAP_BASE + 0x100, &mut b));
-        assert_eq!(u16::from_le_bytes([b[0x20], b[0x21]]), 40);
+        assert_eq!(u32::from_le_bytes(b[0x00..0x04].try_into().unwrap()), unit::MAX_HP);
 
         assert!(apply_unit_action(&m, HEAP_BASE + 0x100, UnitAction::SetLevel(10)).is_ok());
         assert!(m.read(HEAP_BASE + 0x100, &mut b));
-        assert_eq!(b[unit::LEVEL as usize], 10);
-        assert_eq!(u32::from_le_bytes(b[0x2C..0x30].try_into().unwrap()), 900);
+        assert_eq!(u16::from_le_bytes([b[0x06], b[0x07]]), 10);
+        assert_eq!(u32::from_le_bytes(b[0x0C..0x10].try_into().unwrap()), 900);
 
-        let stats_before: Vec<u8> = unit::STAT_OFFSETS.iter().map(|o| b[*o as usize]).collect();
         assert!(apply_unit_action(&m, HEAP_BASE + 0x100, UnitAction::ResetLevelAndExp).is_ok());
         assert!(m.read(HEAP_BASE + 0x100, &mut b));
-        assert_eq!(b[unit::LEVEL as usize], 1);
-        assert_eq!(u32::from_le_bytes(b[0x2C..0x30].try_into().unwrap()), 0);
-        assert_eq!(u16::from_le_bytes([b[0x20], b[0x21]]), 40, "current HP is untouched");
-        assert_eq!(unit::STAT_OFFSETS.iter().map(|o| b[*o as usize]).collect::<Vec<_>>(), stats_before);
+        assert_eq!(u16::from_le_bytes([b[0x06], b[0x07]]), 1);
+        assert_eq!(u32::from_le_bytes(b[0x0C..0x10].try_into().unwrap()), 0);
+        assert_eq!(
+            u32::from_le_bytes(b[0x00..0x04].try_into().unwrap()),
+            unit::MAX_HP,
+            "current HP is untouched"
+        );
 
         assert!(apply_unit_action(&m, 0x1000, UnitAction::RestoreHp).is_err(), "a stale address is refused");
     }
@@ -2932,7 +2897,7 @@ mod tests {
     fn a_scan_reports_its_last_pass_and_why_candidates_were_rejected() {
         let m = fake();
         let mut bad = unit_record();
-        bad[unit::LEVEL as usize] = 41;   // the one field that does not match
+        bad[0x0C..0x10].copy_from_slice(&5000u32.to_le_bytes()); // level 5 cannot hold 5000 EXP: the one field that does not match
         m.write(HEAP_BASE + 0x100, &bad);
 
         let config = ScanUnitsConfig { timeout_secs: 5.0, max_fallback_bytes: 1 << 20, ..Default::default() };
@@ -2944,9 +2909,9 @@ mod tests {
         assert_eq!(prog.pass_name(), "fallback");
         // The heap holds the candidate; the guest pass finds nothing, and the fallback skips the ground both passes
         // covered, so the rejected record is counted once, by the pass that read it.
-        assert_eq!(prog.rejects[UnitReject::Level.index()], 1, "rejects: {:?}", prog.rejects);
+        assert_eq!(prog.rejects[UnitReject::Exp.index()], 1, "rejects: {:?}", prog.rejects);
         assert_eq!(prog.rejects[UnitReject::Gap.index()], 0);
-        assert!(prog.reject_summary().starts_with("level "));
+        assert!(prog.reject_summary().starts_with("EXP "));
     }
 
     /// The fallback covers the whole address space and its budget is spent nearest the guest heap first. Read in address
@@ -2993,10 +2958,10 @@ mod tests {
         let guest = (ALIAS_BASE, ALIAS_BASE + 0x2000);
         let far = (0x7000_0000u64, 0x7000_1000);
         let mut heap_bad = unit_record();
-        heap_bad[unit::LEVEL as usize] = 41; // growth-shaped, rejected by the level check
+        heap_bad[0x0C..0x10].copy_from_slice(&5000u32.to_le_bytes()); // level 5 cannot hold 5000 EXP: an Exp reject
         let mut guest_bad = unit_record();
-        guest_bad[unit::LEVEL as usize] = 10;
-        guest_bad[unit::EXP as usize..unit::EXP as usize + 4].copy_from_slice(&10_000u32.to_le_bytes()); // Exp reject
+        guest_bad[0x06..0x08].copy_from_slice(&10u16.to_le_bytes());
+        guest_bad[0x0C..0x10].copy_from_slice(&10_000u32.to_le_bytes()); // Exp reject
         let m = Sparse {
             regions: vec![heap, guest, far],
             data: std::collections::HashMap::from([
@@ -3011,8 +2976,8 @@ mod tests {
 
         assert_eq!(units, vec![0x7000_0100], "the record outside the guest range is still reached");
         assert_eq!(prog.pass, 3);
-        assert_eq!(prog.rejects[UnitReject::Level.index()], 1, "the heap candidate is counted once: {:?}", prog.rejects);
-        assert_eq!(prog.rejects[UnitReject::Exp.index()], 1, "the guest candidate is counted once: {:?}", prog.rejects);
+        assert_eq!(prog.rejects[UnitReject::Exp.index()], 2, "each candidate is counted once: {:?}", prog.rejects);
+        assert_eq!(prog.rejects[UnitReject::Level.index()], 0, "no candidate failed the level check: {:?}", prog.rejects);
         assert_eq!(prog.candidates_rejected, 2);
         assert_eq!(prog.regions_examined, 1, "the fallback examines only the region the earlier passes did not read");
         assert_eq!(prog.bytes_examined, 0x1000, "the cap is not spent reading the heap or alias view again");
@@ -3158,18 +3123,12 @@ unregistersymbol(diet)
         assert_eq!(VarType::Byte.encode("200"), Some(vec![200]));
     }
 
-    /// A record as the community tables read it (Cai's in the supplied table):
-    /// growth 23 14 05 05 14, max HP and stats as bytes, HP u16, level, XP u32.
+    /// A record in the proven layout: HP 99 (u32 at +0), level 17 (u16 at +6), EXP 1626 (u32 at +0xC).
     fn cai_record() -> Vec<u8> {
         let mut r = vec![0u8; unit::LEN];
-        r[..5].copy_from_slice(&[35, 20, 5, 5, 20]);
-        r[unit::MAX_HP as usize] = 99;
-        for off in unit::STAT_OFFSETS {
-            r[off as usize] = 99;
-        }
-        r[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&99u16.to_le_bytes());
-        r[unit::LEVEL as usize] = 17;
-        r[0x2C..0x30].copy_from_slice(&1626u32.to_le_bytes());
+        r[0x00..0x04].copy_from_slice(&99u32.to_le_bytes());
+        r[0x06..0x08].copy_from_slice(&17u16.to_le_bytes());
+        r[0x0C..0x10].copy_from_slice(&1626u32.to_le_bytes());
         r
     }
 
@@ -3188,7 +3147,7 @@ unregistersymbol(diet)
         let m = fake();
         let at = HEAP_BASE + 0x900;
         let mut dead = cai_record();
-        dead[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&0u16.to_le_bytes());
+        dead[0x00..0x04].copy_from_slice(&0u32.to_le_bytes());
         m.write(at, &dead);
         assert!(looks_like_unit(&dead), "a unit at 0 HP is still a unit");
         let (units, _) = scan_units(&m, ScanUnitsConfig::default(), None, None);
@@ -3197,33 +3156,30 @@ unregistersymbol(diet)
         let mut rejected = 0;
         let c = UnitCheats { infinite_hp: true, quick_level: true, max_stats: true };
         apply_unit(&m, at, c, true, &mut rejected);
-        assert_eq!(rd(&m, at + unit::MAX_HP, 1), 99);
-        assert_eq!(rd(&m, at + unit::HP, 2), 99);
-        assert_eq!(rd(&m, at + unit::LEVEL, 1), 18);
+        assert_eq!(rd(&m, at + unit::HP, 4), u64::from(unit::MAX_HP));
+        assert_eq!(rd(&m, at + unit::LEVEL, 2), 18);
         assert_eq!(rd(&m, at + unit::EXP, 4), 1700, "a level-up keeps the running EXP total valid");
         assert_eq!(rejected, 0, "the fake accepts every write");
 
         // Maxed out, the level stops at the cap rather than running away.
-        m.write(at + unit::LEVEL, &[unit::MAX_LEVEL]);
+        m.write(at + unit::LEVEL, &unit::MAX_LEVEL.to_le_bytes());
         apply_unit(&m, at, c, true, &mut rejected);
-        assert_eq!(rd(&m, at + unit::LEVEL, 1), u64::from(unit::MAX_LEVEL));
+        assert_eq!(rd(&m, at + unit::LEVEL, 2), u64::from(unit::MAX_LEVEL));
     }
 
     #[test]
     fn candidate_validation_rejects_out_of_range_levels_and_exp() {
         let mut r = cai_record();
         assert!(looks_like_unit(&r));
-        r[unit::LEVEL as usize] = unit::MAX_LEVEL + 1;
-        assert!(!looks_like_unit(&r), "levels above 40 are not a unit record");
+        r[0x06..0x08].copy_from_slice(&(unit::MAX_LEVEL + 1).to_le_bytes());
+        assert!(!looks_like_unit(&r), "levels above the cap are not a unit record");
         let mut r = cai_record();
-        r[unit::LEVEL as usize] = 10;
-        r[unit::EXP as usize..unit::EXP as usize + 4]
-            .copy_from_slice(&10_000u32.to_le_bytes());
+        r[0x06..0x08].copy_from_slice(&10u16.to_le_bytes());
+        r[0x0C..0x10].copy_from_slice(&10_000u32.to_le_bytes());
         assert!(!looks_like_unit(&r), "an impossible running EXP total is rejected");
         let mut r = cai_record();
-        let too_much_hp = u16::from(r[unit::MAX_HP as usize]) + 1;
-        r[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&too_much_hp.to_le_bytes());
-        assert!(!looks_like_unit(&r), "current HP above max HP is rejected");
+        r[0x00..0x04].copy_from_slice(&(unit::MAX_HP + 1).to_le_bytes());
+        assert!(!looks_like_unit(&r), "an HP above the field's range is rejected");
     }
 
     #[test]
@@ -3231,15 +3187,18 @@ unregistersymbol(diet)
         let m = fake();
         let at = HEAP_BASE + 0xA00;
         let mut rec = cai_record();
-        rec[unit::HP as usize..unit::HP as usize + 2].copy_from_slice(&0u16.to_le_bytes());
+        rec[0x00..0x04].copy_from_slice(&0u32.to_le_bytes());
         m.write(at, &rec);
-        assert_eq!(apply_unit_action(&m, at, UnitAction::RestoreHp), Ok("Restored the unit to 99 HP".into()));
-        assert_eq!(rd(&m, at + unit::HP, 2), 99);
+        assert_eq!(
+            apply_unit_action(&m, at, UnitAction::RestoreHp),
+            Ok(format!("Restored the unit to {} HP", unit::MAX_HP))
+        );
+        assert_eq!(rd(&m, at + unit::HP, 4), u64::from(unit::MAX_HP));
         assert_eq!(
             apply_unit_action(&m, at, UnitAction::SetLevel(10)),
             Ok("Set the unit to level 10 with EXP 900 (0 EXP into the level)".into())
         );
-        assert_eq!(rd(&m, at + unit::LEVEL, 1), 10);
+        assert_eq!(rd(&m, at + unit::LEVEL, 2), 10);
         assert_eq!(rd(&m, at + unit::EXP, 4), 900);
         assert_eq!(apply_unit_action(&m, at, UnitAction::ResetLevelAndExp), Ok("Reset level and EXP to level 1; stat gains were left untouched".into()));
         assert_eq!(rd(&m, at + unit::LEVEL, 1), 1);
@@ -3457,12 +3416,23 @@ unregistersymbol(diet)
         let t = std::time::Instant::now();
         let (units, prog) = scan_units(&p, ScanUnitsConfig::default(), None, None);
         println!("{} unit records in {:?} (progress: {}/{})", units.len(), t.elapsed(), prog.completed_pieces, prog.total_pieces);
-        for a in units.iter().take(40) {
+        // Only a record above level 1 is a real unit: the heap is full of zero-ish runs that pass the shape checks.
+        let mut shown = 0;
+        for a in units.iter() {
             let mut b = [0u8; unit::LEN];
-            p.read(*a, &mut b);
-            let u16s: Vec<u16> = (0..9).map(|i| u16::from_le_bytes([b[8 + 2 * i], b[9 + 2 * i]])).collect();
-            println!("{a:#x} growth {:?} stats {:?} hp {} lv {} exp {}", &b[..5], u16s, u16::from_le_bytes([b[0x20], b[0x21]]), b[0x26], b[0x2C]);
+            if !p.read(*a, &mut b) {
+                continue;
+            }
+            let hp = u32::from_le_bytes(b[0x00..0x04].try_into().unwrap());
+            let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+            let exp = u32::from_le_bytes(b[0x0C..0x10].try_into().unwrap());
+            if level < 2 || shown >= 60 {
+                continue;
+            }
+            shown += 1;
+            println!("{a:#x} hp {hp} lv {level} exp {exp} | {:02x?}", &b[..0x10]);
         }
+        println!("{shown} record(s) above level 1");
     }
 
     /// Regression test for Issue #76: elapsed_secs must increase, remaining_secs must decrease,

@@ -936,9 +936,8 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 if !g.read(a, &mut b) || !cheats::looks_like_unit(&b) {
                     continue;
                 }
-                let max_hp = b[cheats::unit::MAX_HP as usize];
-                let hp = u16::from_le_bytes([b[0x20], b[0x21]]);
-                let level = b[cheats::unit::LEVEL as usize];
+                let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
+                let level = u16::from_le_bytes([b[0x06], b[0x07]]);
                 let selected = app.cheats_ui.selected_unit == Some(a);
                 if ui
                     .selectable_label(selected, format!("Unit {}", n + 1))
@@ -949,7 +948,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     app.cheats_ui.pending_reset = None;
                 }
                 ui.label(format!("{level}"));
-                ui.label(format!("{hp} / {max_hp}"));
+                ui.label(format!("{hp}"));
                 let on = app.cheats_ui.unit_cheats.entry(a).or_default();
                 for (i, (_, help)) in QUICK.iter().enumerate() {
                     widgets::toggle(ui, &p, &mut on[i]).on_hover_text(*help);
