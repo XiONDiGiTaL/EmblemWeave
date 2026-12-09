@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "nxrt/audio_sink.h"
+#include "nxrt/cheats.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/game.h"
 #include "play_display.h"
@@ -844,6 +845,7 @@ thread_local bool t_in_update = false;
 int update_hook(::Ctx*, uint64_t, void*) {
     G& st = g();
     ft::mark("main.update");
+    nxrt::cheats::tick();   // the switched-on cheat codes (nxrt/cheats.h): one pass per main loop, with no launcher involved
     struct InUpdate {
         InUpdate() { t_in_update = true; }
         ~InUpdate() { t_in_update = false; }
