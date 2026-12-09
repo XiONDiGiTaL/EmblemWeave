@@ -1,0 +1,171 @@
+# Importing a mod from anywhere
+
+EmblemWeave installs a mod from its **contents**, not from where it came from. A
+GameBanana download, a ZIP from a forum, a folder a player assembled and a
+project built on this PC go through the same inspection, the same review dialog
+and the same install. This page is the reference for what the launcher
+recognises, what it refuses, and how to lay out a mod of your own.
+
+The rules live in one module, `apps/emblemweave/src/modclass.rs`. Trinity
+carries a copy (`integrations/launcher-plugins/mod_compat.rs`) and the same rules
+in Python (`tools/mod_compat.py`), so both applications classify a package the
+same way. `tools/check_mod_compat.py` fails when the copies drift apart.
+
+## Ways to import
+
+| Way | What it takes |
+| --- | --- |
+| Drop on the Mods page | ZIP, 7z, RAR, TAR, TAR.GZ, an extracted folder, or a single `.ips`, `.ips32` or `.pchtxt` |
+| Drop anywhere else in the launcher | The same files, forwarded to the Mods page |
+| *From archive…* / *From folder…* | The same, through a file picker |
+| `EmblemWeave.exe --preview PATH` | Prints the classification and exits; nothing is installed |
+
+Several items may be dropped at once. They are inspected and installed one after
+another, each through its own review.
+
+## What a package can hold
+
+A package is a folder (or an archive that unpacks to one) with up to three
+parts. Each part is found by its folder:
+
+| Part | Where | What it is |
+| --- | --- | --- |
+| RomFS | `romfs/` anywhere in the package | Game files the engine lays over its own |
+| Code | `exefs/*.dll`, `exefs/*.sites` | A DLL the runtime loads, or hook sites the build needs |
+| Patch | `exefs/*.ips`, `*.ips32`, `*.pchtxt` (also in subfolders) | A patch the build applies to its copy of `main` |
+
+A package with `romfs/` only is a **RomFS** mod. A package with a DLL or hook
+sites only is a **code mod**. A package with patches only is a **patch** mod. A
+package with more than one part is **RomFS + code**: the launcher installs all
+its parts into one mod folder, because they are meant to work together.
+
+Two other layouts are understood, because real downloads use them:
+
+- A bare RomFS folder (`Msg/`, `Character/`, …) with no `romfs/` wrapper is
+  treated as the overlay itself.
+- `g0-data/` beside `exefs/` (the fefw-recomp layout) is installed as the mod's
+  `romfs/`.
+
+Nested wrappers are searched a few folders deep, so an archive with one top
+folder (`MyMod/romfs/…`) works.
+
+## Code mods
+
+- A `*.dll` in `exefs/` is a code mod **only** when it carries one of the
+  runtime's entry-point export names: `nxp_get_plugin`, `nxmod_init` or
+  `nxmod_early`. A DLL without one is listed in the review as not installed and
+  is never copied into the mod folder.
+- An `*.exe`, `*.bat`, `*.cmd`, `*.com`, `*.msi`, `*.ps1`, `*.sh`, `*.py`,
+  `*.js`, `*.elf`, `*.so` or `*.nro` is never installed and never run, wherever
+  it sits in the package.
+- `*.sites` files are hook sites: installing them asks for the game to be built
+  again.
+- A code mod's own settings beside its DLL (`config.json`, `quick.ini`, …) are
+  copied with it; they are not classified as parts.
+- An `*.nro` is not a code mod for this runtime: it runs only on an emulator's
+  plugin loader, and the review says so.
+
+## Patches and game builds
+
+The build applies patches to its own copy of `main`. Three formats are
+supported:
+
+| Format | Build ID |
+| --- | --- |
+| IPS | 32 or 40 hex digits, from the file name |
+| IPS32 | 32 or 40 hex digits, from the file name |
+| PCHTXT | `@nsobid-<id>` in the file's first lines |
+
+A patch file name (without extension) may be the build ID
+(`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips`), and a subfolder of `exefs/`
+may hold it.
+
+When a patch names the current game build, the mod installs switched on. When it
+names another build, the mod still installs, but **switched off**, and the Mods
+page says which build the patch wants. Switching it on would only make the build
+refuse the patch. A single patch dropped on its own is staged as
+`exefs/<name>` and follows the same rule.
+
+## The review before install
+
+Nothing is copied into the mods folder until the review has shown:
+
+- the name, version and author, with the name editable;
+- the classification, with the file counts (`RomFS + code: 519 game files, IPS
+  for build DB93…`);
+- the build a patch names;
+- files that will not be installed, and why;
+- files the choice would replace in a mod that is switched on;
+- an installed mod of the same name: installing replaces that copy and keeps
+  its settings, instead of adding a second one.
+
+A valid, compatible mod is switched on as it installs. A mod installed for
+another build, or a second copy of one already on, is installed switched off,
+with the reason on its row.
+
+## Security
+
+Imported packages are untrusted input:
+
+- An archive's listing is read before extraction. Absolute paths, drive letters,
+  `..` parts and links are refused, as are more than 60,000 entries or more than
+  8 GiB uncompressed. The same check runs for local drops, folder picks and
+  GameBanana downloads.
+- A folder's tree is walked without following links, so a link cannot pull a
+  file from outside the package into a mod.
+- Only the parts above are copied. Executables, scripts and DLLs without an
+  entry point stay in the package.
+- A patch is copied and applied by the build's own patcher; it is never run as a
+  program.
+- A malformed archive or an unusable package fails with a message in the page,
+  not a crash.
+
+## Making your own mod
+
+1. Make a folder named after the mod.
+2. Put game files under `romfs/`, keeping the paths the game uses
+   (`romfs/Msg/USen/Chapter.msbt.zst`).
+3. Put code under `exefs/`: a DLL with an entry point, `.sites`, or patches
+   named after the build.
+4. Optionally add `emblemweave.json` at the root for the name, version, author
+   and source:
+
+   ```json
+   { "title": "My Mod", "version": "1.0.0", "author": "me" }
+   ```
+
+5. Drop the folder on the Mods page (or zip it and drop the archive).
+
+A manifest is optional. Without one, the folder name is the mod's name, and the
+review lets you change it before installing.
+
+## Limitations
+
+- An archive must be one the platform's `tar` can read (ZIP, 7z, RAR, TAR,
+  TAR.GZ); an archive it cannot list fails before extraction.
+- A patch whose name has no build ID and whose content has no `@nsobid` still
+  installs, but the launcher cannot compare it with the game build; the build's
+  patcher decides when the game is built.
+- A package with no supported part at all (only notes, a manifest, or
+  executables) is refused.
+- Two different mods that replace the same game files both install; the
+  conflicts section of the Mods page reports the shared files rather than
+  refusing the second one.
+- The GameBanana update check only knows GameBanana packages. A mod installed
+  from elsewhere is updated by dropping its newer copy; the same-name rule
+  replaces the installed copy in place.
+
+## Evidence
+
+Captured from this build on 9 December 2026, with the real installed mods and a
+package assembled outside GameBanana:
+
+| Image | What it shows |
+| --- | --- |
+| [01-drop-target](screenshots/import/01-drop-target.png) | The Mods page's drop target, naming archives, folders and single patches |
+| [02-preview](screenshots/import/02-preview.png) | The review of a dropped `romfs/` + IPS package: `RomFS + code`, the build the patch names, the switched-on mod whose file it replaces, and the editable name |
+| [03-installed-romfs](screenshots/import/03-installed-romfs.png) | A RomFS-only mod installed and on, beside a code mod and a combined mod |
+| [04-conflict](screenshots/import/04-conflict.png) | Both UNBURGER variants on: the conflict warning and its two switch buttons |
+
+The tests behind these rules are in `apps/emblemweave/src/modclass.rs` and the
+`mods::tests` cases named for import, classification, re-import and conflicts.

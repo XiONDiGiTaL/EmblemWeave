@@ -12,7 +12,7 @@ The 0.1.43 material, including its issue map and publication checklist, remains 
 
 | Version | Date | In one line |
 | --- | --- | --- |
-| [0.1.47](0.1.47.md) | in development | RecompLauncher build output in `{data}`, code mods no longer asked for a rebuild they already had (GameBanana 743476), `nxp.host`, and a defined order for two mods at one hook site. |
+| [0.1.47](0.1.47.md) | in development | RecompLauncher build output in `{data}`, code mods no longer asked for a rebuild they already had (GameBanana 743476), `nxp.host`, a defined order for two mods at one hook site, and source-independent mod import shared with Trinity. |
 | [0.1.46](0.1.46.md) | 2026-12-03 | RecompLauncher-managed storage in `{data}`, NASM detection for late and PATH-less installs, a readable NASM search diagnostic, and archive-only release-metadata notes. |
 | [0.1.45](0.1.45.md) | 2026-12-02 | Required ASTC transcoder for playable builds, packaged clean-extraction configure check, and a full-engine ASTC release gate. |
 | [0.1.44](0.1.44.md) | 2026-12-02 | Complete launcher localization, live graphics validation, safer NVN handle invalidation, and the Issue #143 crash/reorder fixes. |
