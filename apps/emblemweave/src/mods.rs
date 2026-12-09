@@ -2308,7 +2308,17 @@ fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, k
 /// The installed copy a re-import replaces: the same name, ignoring case and
 /// the `_` of a switched-off copy.
 pub fn existing_match(p: &Prepared, installed: &[Mod]) -> Option<Mod> {
-    let want = clean_name(&p.info.title).to_lowercase();
+    existing_by_name(&p.info.title, installed)
+}
+
+/// The installed copy a mod installed under `name` replaces, ignoring case and
+/// the `_` of a switched-off copy. The review reads the name the user typed,
+/// not the one the package came with.
+pub fn existing_by_name(name: &str, installed: &[Mod]) -> Option<Mod> {
+    let want = clean_name(name).to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
     installed.iter().find(|m| m.name.to_lowercase() == want).cloned()
 }
 
@@ -4988,6 +4998,26 @@ mod tests {
         let l = list(&mods);
         assert_eq!(l.len(), 1, "no second copy");
         assert_eq!(std::fs::read(mods.join(&l[0].name).join("romfs/Msg/a.msbt.zst")).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The name field decides what a re-import replaces: the same package
+    /// renamed to an installed mod's name is that mod's update, and a blank
+    /// name matches nothing.
+    #[test]
+    fn the_edited_name_finds_the_installed_copy() {
+        let root = temp("name-match");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        std::fs::create_dir_all(a.join("romfs/Msg")).unwrap();
+        std::fs::write(a.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
+        let p = prepare_dir(&a, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
+        finish(&p, &[0], &mods).unwrap();
+        let installed = list(&mods);
+        assert_eq!(existing_by_name("portraits", &installed).map(|m| m.name), Some("Portraits".to_string()));
+        assert_eq!(existing_by_name("_Portraits", &installed).map(|m| m.name), Some("Portraits".to_string()));
+        assert!(existing_by_name("Something Else", &installed).is_none());
+        assert!(existing_by_name("  ", &installed).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 

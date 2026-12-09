@@ -1765,9 +1765,6 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
             };
             let rec = prep.recommended();
             let n_picked = picked.iter().filter(|x| **x).count();
-            // A package with the name of an installed mod replaces that copy:
-            // a re-import updates it instead of adding a second one.
-            let dup = if single { None } else { mods::existing_match(prep, &installed) };
             let modal = widgets::modal(
                 ctx,
                 &p,
@@ -1843,6 +1840,10 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                         });
                         ui.add_space(4.0);
                     }
+                    // A package installed under the name of an installed mod replaces
+                    // that copy: a re-import updates it instead of adding a second one.
+                    // The name is the one in the field, which the user can change.
+                    let dup = if single { None } else { mods::existing_by_name(mod_title.as_str(), &installed) };
                     if let Some(m) = &dup {
                         ui.label(
                             RichText::new(format!(
@@ -1893,7 +1894,10 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                     prep.info.title = mod_title.trim().to_string();
                 }
                 let d = dir.to_path_buf();
-                let target = update.clone().or_else(|| dup.clone());
+                // The match is the edited name's, not the package's own.
+                let target = update
+                    .clone()
+                    .or_else(|| mods::existing_by_name(&prep.info.title, &installed));
                 let name = prep.info.title.clone();
                 let gb = prep.info.gamebanana_id;
                 let then = std::mem::take(then);
