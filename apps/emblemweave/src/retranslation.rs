@@ -796,6 +796,7 @@ mod tests {
             paths: paths.clone(),
             extras: Vec::new(),
             extras_error: None,
+            report: crate::modclass::Report::default(),
         };
         assert_eq!(
             variant_to_record(&c, &Info { title: "UNBURGER Honorifics".into(), ..Info::default() }),

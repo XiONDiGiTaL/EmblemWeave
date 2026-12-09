@@ -465,6 +465,10 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
 fn walk_files(root: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for e in entries.flatten() {
+        // A link is not a file of the mod: never follow one out of the folder.
+        if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+            continue;
+        }
         let p = e.path();
         if p.is_dir() {
             walk_files(&p, base, out);
@@ -963,9 +967,18 @@ mod tests {
         std::fs::write(&dump, &bytes).unwrap();
         std::fs::copy(&dump, &main).unwrap();
         let bid = main_build_id(&main).unwrap();
+        // The installed folder: a patch for another build installs switched
+        // off, so its name is not fixed here.
+        let mut folder = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+        // A patch for another build installs switched off; this test patches the copy directly.
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        if let Some(on) = name.strip_prefix('_') {
+            std::fs::rename(&folder, folder.with_file_name(on)).unwrap();
+            folder = folder.with_file_name(on);
+        }
         // Rename the installed patch for this synthetic build ID.
-        let source = mods.join("Patch only/exefs").join(format!("{id}.ips"));
-        let target = mods.join("Patch only/exefs").join(format!("{bid}.ips"));
+        let source = folder.join("exefs").join(format!("{id}.ips"));
+        let target = folder.join("exefs").join(format!("{bid}.ips"));
         std::fs::rename(&source, &target).unwrap();
         let ins = inspect(&mods, Some(bid.clone()), Some(0x400));
         assert!(ins.can_build(), "{:?}", ins.errors());
@@ -1050,8 +1063,10 @@ mod tests {
         let list = crate::mods::list(&mods);
         assert_eq!(list.len(), 1);
         assert!(list[0].has_romfs && list[0].has_patches, "both halves must stay in one mod");
-        assert!(mods.join("Mixed/romfs/GameData/Person.bin").is_file());
-        assert!(mods.join("Mixed/exefs").join(format!("{id}.ips")).is_file());
+        // A patch for another build installs switched off: the folder name is not fixed here.
+        let folder = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+        assert!(folder.join("romfs/GameData/Person.bin").is_file());
+        assert!(folder.join("exefs").join(format!("{id}.ips")).is_file());
     }
 
     #[test]

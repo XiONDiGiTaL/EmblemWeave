@@ -50,7 +50,8 @@ enum Ask {
     /// exactly one, the upload that replaces the installed copy.
     File { m: GbMod, files: Vec<GbFile>, all: bool, picked: Vec<bool>, installed: Vec<bool>, update: Option<Mod> },
     /// Which variants of a download to install; `then` waits for the install.
-    Variant { name: String, p: Prepared, picked: Vec<bool>, update: Option<Mod>, then: Later },
+    /// `title` is the name the mod is installed under, which the user can change.
+    Variant { name: String, title: String, p: Prepared, picked: Vec<bool>, update: Option<Mod>, then: Later },
 }
 
 impl Ask {
@@ -89,6 +90,9 @@ pub struct Ui {
     /// Updates waiting for a free download slot (Update all), oldest first.
     queued: VecDeque<(Mod, GbMod, GbFile)>,
     asks: VecDeque<Ask>,
+    /// Paths dropped on another page: the Mods page installs them on its next
+    /// frame, through the same review as a drop on the page itself.
+    pub(crate) pending_drop: Vec<PathBuf>,
     /// The name typed into the save-as-profile box.
     profile_name: String,
     /// The installed mods' GameBanana pages, from the last update check.
@@ -541,13 +545,15 @@ fn installable(path: &std::path::Path) -> bool {
         return true;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     MOD_ARCHIVES.iter().any(|e| name.ends_with(&format!(".{e}")))
+        || crate::modclass::PATCH_EXTENSIONS.contains(&ext)
 }
 
 /// Look at an archive or folder the user picked or dropped, off the UI thread, and install it: one choice installs
 /// straight away, several open the variant dialog (`Step::Choose`). This is the one place an archive from this PC is
 /// installed, so a pick, a folder pick and a drop behave the same, and their build-state handling is `mods::finish`'s.
-fn install_from_path(app: &mut App, path: PathBuf) {
+pub(crate) fn install_from_path(app: &mut App, path: PathBuf) {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -947,7 +953,7 @@ fn installed_message(what: &str, r: Result<Installed, String>) -> (String, Tone)
             Tone::Warn,
         ),
         Ok(Installed { replaced: Some((old, kept)), ref mods, needs_build, ref merged, ref new_beside, ref dropped, .. }) => {
-            let i = Installed { mods: mods.clone(), exefs_only: false, patch_only: false, needs_build, parts: false, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for: None };
+            let i = Installed { mods: mods.clone(), exefs_only: false, patch_only: false, needs_build, parts: false, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for: None, off_reason: None };
             let mut kept = if kept == 0 { String::new() } else { format!(" Your settings were kept ({kept} file{}).", if kept == 1 { "" } else { "s" }) };
             for (file, added) in merged {
                 kept.push_str(&format!(
@@ -1620,6 +1626,8 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
     let mut message = None;
     let mut done = false;
     let mut after: Later = Vec::new();
+    // The installed list, for the review's duplicate and conflict lines.
+    let installed = app.mods_ui.scan.as_ref().map(|s| s.installed.clone()).unwrap_or_default();
     match app.mods_ui.asks.front_mut()? {
         Ask::File { m, files, all, picked, installed, update } => {
             // An update recommends the file that follows the installed one.
@@ -1739,10 +1747,10 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 done = true;
             }
         }
-        Ask::Variant { name, p: prep, picked, update, then } => {
+        Ask::Variant { name, title: mod_title, p: prep, picked, update, then } => {
             let single = update.is_some();
             let mut go = false;
-            let title = if single { format!("Which version of {name} to update to?") } else { format!("What to install from {name}?") };
+            let heading = if single { format!("Which version of {name} to update to?") } else { format!("What to install from {name}?") };
             let builds = prep.platform_builds();
             let sub = if single {
                 "The new download holds several versions; pick the one that replaces your copy."
@@ -1753,11 +1761,14 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
             };
             let rec = prep.recommended();
             let n_picked = picked.iter().filter(|x| **x).count();
+            // A package with the name of an installed mod replaces that copy:
+            // a re-import updates it instead of adding a second one.
+            let dup = if single { None } else { mods::existing_match(prep, &installed) };
             let modal = widgets::modal(
                 ctx,
                 &p,
                 "mods-pick-variant",
-                &title,
+                &heading,
                 sub,
                 640.0,
                 |ui| {
@@ -1773,6 +1784,10 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                         about.push("the package states no version or author".into());
                     }
                     ui.label(RichText::new(about.join("  ·  ")).size(12.0).color(p.muted));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Name").size(12.0).color(p.muted));
+                        ui.add(egui::TextEdit::singleline(mod_title).desired_width(320.0));
+                    });
                     ui.label(RichText::new(format!("Installs into {}", dir.display())).font(theme::mono(11.5)).color(p.muted));
                     ui.add_space(theme::SPACE_S);
                     for (i, c) in prep.choices.iter().enumerate() {
@@ -1795,14 +1810,24 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         widgets::pill(ui, &p, "Console / emulator", Tone::Warn);
                                     }
                                 });
-                                let mut bits = vec![format!("{} files", c.files)];
-                                if c.romfs.is_some() {
-                                    bits.push("game files (romfs)".into());
+                                // What it is, from its files: the same classification the install uses.
+                                ui.label(RichText::new(c.report.summary()).size(12.0).color(p.muted));
+                                if let Some(b) = &c.report.build {
+                                    ui.label(RichText::new(format!("its patch is for game build {b}")).size(11.5).color(p.muted));
                                 }
-                                if c.exefs.is_some() {
-                                    bits.push("code (exefs)".into());
+                                for u in &c.report.unsupported {
+                                    ui.label(RichText::new(format!("not installed: {u}")).size(11.5).color(p.warn));
                                 }
-                                ui.label(RichText::new(bits.join("  ·  ")).size(12.0).color(p.muted));
+                                for (m, n) in mods::shared_with(c, &installed) {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "replaces {n} file{} of {m}, which is on",
+                                            if n == 1 { "" } else { "s" }
+                                        ))
+                                        .size(11.5)
+                                        .color(p.warn),
+                                    );
+                                }
                                 if c.paths.iter().any(|f| is_hook_file(f)) {
                                     ui.label(
                                         RichText::new("adds hook sites or patches: the game needs building again after the install")
@@ -1813,6 +1838,16 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                             });
                         });
                         ui.add_space(4.0);
+                    }
+                    if let Some(m) = &dup {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} is installed already: installing replaces that copy and keeps its settings.",
+                                m.name
+                            ))
+                            .size(12.0)
+                            .color(p.warn),
+                        );
                     }
                     let n = picked.iter().filter(|x| **x).count();
                     let ticked: Vec<usize> = (0..picked.len()).filter(|&i| picked[i]).collect();
@@ -1848,10 +1883,14 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 if picks.is_empty() {
                     return None;
                 }
-                let prep = prep.clone();
+                let mut prep = prep.clone();
+                // The name the user gave it is the folder and the title it installs under.
+                if !mod_title.trim().is_empty() {
+                    prep.info.title = mod_title.trim().to_string();
+                }
                 let d = dir.to_path_buf();
-                let target = update.clone();
-                let name = name.clone();
+                let target = update.clone().or_else(|| dup.clone());
+                let name = prep.info.title.clone();
                 let gb = prep.info.gamebanana_id;
                 let then = std::mem::take(then);
                 let slot = spawn(move || {
@@ -2054,7 +2093,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let picked = (0..prep.choices.len()).map(|i| i == rec).collect();
                 mods::keep_stage(&prep);
                 // The files waiting for it wait for the variant question too.
-                app.mods_ui.asks.push_back(Ask::Variant { name, p: prep, picked, update, then });
+                let title = prep.info.title.clone();
+                app.mods_ui.asks.push_back(Ask::Variant { name, title, p: prep, picked, update, then });
             }
             Err(e) if update.is_some() => messages.push((format!("Could not update {name}: {e}"), Tone::Bad)),
             Err(e) => {
@@ -2285,7 +2325,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let missing = missing_code.iter().find(|(name, _)| name == &m.name).map(|(_, n)| *n);
                     let sites_word = |n: usize| format!("{n} hook site{}", if n == 1 { "" } else { "s" });
                     match m.kind {
-                        mods::Kind::RomFs => {}
+                        mods::Kind::RomFs => bits.push("RomFS: game files".into()),
                         mods::Kind::Code => bits.push(match missing {
                             Some(n) => format!("code mod: needs Build the game ({})", sites_word(n)),
                             None => "code mod".into(),
@@ -2686,9 +2726,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // Drag and drop. egui reports the drag for the window, not for a widget, and only the page on screen draws,
         // so this page is the target: a file dragged from Explorer lands here. The drop is read once, in this closure.
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        let dropped: Vec<PathBuf> = ui
-            .ctx()
-            .input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let mut dropped: Vec<PathBuf> = std::mem::take(&mut app.mods_ui.pending_drop);
+        dropped.extend(ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>()));
         let mut browse = false;
         let target = egui::Frame::new()
             .fill(if hovering { theme::alpha(p.accent, 20) } else { p.panel_hi })
@@ -2704,7 +2743,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             .color(if hovering { p.accent } else { p.ink }),
                     );
                     ui.label(
-                        RichText::new("ZIP, 7z, RAR, TAR, TAR.GZ or a folder. Several at once install one after another.")
+                        RichText::new("ZIP, 7z, RAR, TAR, TAR.GZ, a folder, or an IPS, IPS32 or PCHTXT patch. Several at once install one after another.")
                             .size(11.5)
                             .color(p.muted),
                     );
@@ -3101,6 +3140,7 @@ mod tests {
             new_beside: vec!["exefs/config.json".into()],
             dropped: Vec::new(),
             off_for: None,
+            off_reason: None,
         };
         let (text, tone) = installed_message("Turn Control", Ok(i));
         assert!(matches!(tone, Tone::Ok));
@@ -3210,7 +3250,7 @@ mod tests {
             let d = root.join(format!("dl{n}"));
             let dll = d.join("TurnControl/exefs").join(format!("turn_control_{n}.dll"));
             std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
-            std::fs::write(&dll, b"x").unwrap();
+            std::fs::write(&dll, b"MZ\0\0nxp_get_plugin\0\0").unwrap();
             let info = mods::Info { title: mm.name.clone(), gamebanana_id: Some(m.id), file_name: f.name.clone(), ..mods::Info::default() };
             mods::finish(&mods::prepare(&d, info).unwrap(), &[0], &mods_dir).unwrap();
         }

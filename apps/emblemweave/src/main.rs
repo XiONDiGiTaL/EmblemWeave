@@ -31,6 +31,7 @@ mod linux;
 mod logo;
 mod manifest;
 mod memory;
+mod modclass;
 mod mods;
 mod dlc;
 mod modweave;
@@ -516,6 +517,32 @@ impl App {
                 }
                 "--screenshot" => {
                     app.screenshot = args.get(i + 1).map(|p| (std::path::PathBuf::from(p), 0))
+                }
+                // `--preview PATH` prints what the launcher makes of a package
+                // and exits: the same classification the Mods page shows, for
+                // a script or a bug report.
+                "--preview" => {
+                    if let Some(path) = args.get(i + 1) {
+                        match mods::prepare(std::path::Path::new(path), mods::Info::default()) {
+                            Ok(p) => {
+                                println!("{}", preview_text(&p));
+                                p.discard();
+                                std::process::exit(0);
+                            }
+                            Err(e) => {
+                                eprintln!("--preview: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                }
+                // `--drop PATH` imports a package as if it had been dropped on
+                // the Mods page: what a capture run uses to show the review.
+                "--drop" => {
+                    if let Some(path) = args.get(i + 1) {
+                        app.page = Page::Mods;
+                        app.mods_ui.pending_drop.push(std::path::PathBuf::from(path));
+                    }
                 }
                 "--hover" => app.capture_hover = args.get(i + 1).cloned(),
                 "--hover-into-card" => app.capture_enter = true,
@@ -1429,6 +1456,28 @@ impl App {
     }
 }
 
+/// What `--preview` prints: the name, each choice's classification, the build
+/// it names, and what cannot be installed.
+fn preview_text(p: &mods::Prepared) -> String {
+    let mut out = format!("{}\n", p.info.title);
+    if !p.info.source.trim().is_empty() {
+        out.push_str(&format!("source: {}\n", p.info.source));
+    }
+    for c in &p.choices {
+        out.push_str(&format!("  [{}] {}\n", c.label, c.report.summary()));
+        if let Some(b) = &c.report.build {
+            out.push_str(&format!("    build: {b}\n"));
+        }
+        for u in &c.report.unsupported {
+            out.push_str(&format!("    not installed: {u}\n"));
+        }
+        for n in &c.report.notes {
+            out.push_str(&format!("    {n}\n"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{audio_boost_master, game_arg, parse_capture_devices, App};
@@ -1860,6 +1909,20 @@ impl eframe::App for App {
                         ui.add_space(pad);
                         ui.vertical(|ui| {
                             ui.set_max_width(w.max(320.0));
+                            // A mod dropped anywhere but the pages that take
+                            // drops themselves opens Mods, where the same
+                            // review and install run.
+                            if !matches!(self.page, Page::Setup | Page::Mods) {
+                                let dropped: Vec<std::path::PathBuf> = ctx
+                                    .input_mut(|i| std::mem::take(&mut i.raw.dropped_files))
+                                    .into_iter()
+                                    .map(|f| f.path().to_path_buf())
+                                    .collect();
+                                if !dropped.is_empty() {
+                                    self.page = Page::Mods;
+                                    self.mods_ui.pending_drop.extend(dropped);
+                                }
+                            }
                             pages::show(self, ui);
                             ui.add_space(theme::SPACE_XL);
                         });

@@ -368,6 +368,20 @@ fn exefs_has_patches(dir: &Path) -> bool {
             .unwrap_or(false)
 }
 
+/// An `exefs` folder that holds a file the launcher never installs: an
+/// executable, a script, or a DLL (which may lack an entry point).
+fn exefs_has_unsupported(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                let ext = n.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+                e.path().is_file() && (ext == "dll" || crate::modclass::is_executable(ext))
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// An `exefs` folder that holds a code mod for this engine (a DLL or hook sites).
 pub fn is_code_exefs(dir: &Path) -> bool {
     exefs_has(dir, &["dll", "sites"])
@@ -792,6 +806,9 @@ pub struct Installed {
     /// is the same one (the same GameBanana mod, or a code mod with a DLL of
     /// the same name): two copies switched on would both load.
     pub off_for: Option<String>,
+    /// The new copy was installed switched off because it cannot work here:
+    /// its patch names another game build.
+    pub off_reason: Option<String>,
 }
 
 /// One thing a download can install: a `romfs` and/or an `exefs` from one
@@ -819,6 +836,9 @@ pub struct Choice {
     /// Why its extras cannot be installed (a name, a case collision, a limit). Kept with the
     /// choice, so that the other choices of the download still install; `build_folder` fails with it.
     pub extras_error: Option<String>,
+    /// What the choice holds, from its files: the preview and the install use
+    /// this one answer, so a package is classified once.
+    pub report: crate::modclass::Report,
 }
 
 /// A download or folder unpacked and looked at, before anything is written
@@ -1069,7 +1089,13 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     exefs.sort();
     let code: Vec<PathBuf> = exefs.iter().filter(|e| is_code_exefs(e)).cloned().collect();
     let patches: Vec<PathBuf> = exefs.iter().filter(|e| exefs_has_patches(e)).cloned().collect();
-    let content: Vec<PathBuf> = exefs.iter().filter(|e| is_code_exefs(e) || exefs_has_patches(e)).cloned().collect();
+    // An `exefs` with only an executable or a DLL without an entry point is
+    // looked at too, so the review can say it is not installed.
+    let content: Vec<PathBuf> = exefs
+        .iter()
+        .filter(|e| is_code_exefs(e) || exefs_has_patches(e) || exefs_has_unsupported(e))
+        .cloned()
+        .collect();
     if romfs.is_empty() && content.is_empty() {
         if !exefs.is_empty() {
             return Ok((Vec::new(), true, false, false));
@@ -1154,9 +1180,24 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
                 Some(Err(e)) => (Vec::new(), Some(e)),
                 None => (Vec::new(), None),
             };
-            Choice { fit: fit(&parts.join("/")) + nro, label, romfs: r, exefs: x, files: names.len(), paths, extras, extras_error }
+            let report = crate::modclass::classify(&paths, &|p| {
+                let rel = p.strip_prefix("exefs/").unwrap_or(p);
+                x.as_deref()
+                    .and_then(|dir| std::fs::read(dir.join(rel)).ok())
+                    .is_some_and(|b| crate::modclass::dll_has_entry(&b))
+            });
+            Choice { fit: fit(&parts.join("/")) + nro, label, romfs: r, exefs: x, files: names.len(), paths, extras, extras_error, report }
         })
         .collect::<Vec<_>>();
+    if choices.is_empty() || choices.iter().all(|c| !c.report.installable()) {
+        let why = choices
+            .iter()
+            .flat_map(|c| c.report.unsupported.iter())
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "no romfs folder, patches or game files were found in it".into());
+        return Err(format!("nothing installable: {why}"));
+    }
     Ok((choices, false, patch_only, exefs_only))
 }
 
@@ -1428,6 +1469,32 @@ fn extra_names(c: &Choice) -> Vec<String> {
         .collect()
 }
 
+/// Whether an `exefs` file is copied with the mod: a DLL with a mod entry
+/// point, hook sites, a supported patch, or the mod's own settings. An
+/// executable, a script or a DLL without an entry point is not.
+fn installable_exefs_file(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    if ext == "dll" {
+        return std::fs::read(path).ok().is_some_and(|b| crate::modclass::dll_has_entry(&b));
+    }
+    !crate::modclass::is_executable(ext)
+}
+
+fn copy_supported_exefs(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let (s, d) = (e.path(), to.join(e.file_name()));
+        let Some(t) = kind(&e) else { continue };
+        if t.is_dir() {
+            copy_supported_exefs(&s, &d)?;
+        } else if t.is_file() && installable_exefs_file(&s) {
+            std::fs::copy(&s, &d).map_err(|e| format!("copying {}: {e}", s.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
     if let Some(e) = &c.extras_error {
         return Err(e.clone());
@@ -1441,7 +1508,9 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
         }
     }
     if let Some(x) = &c.exefs {
-        copy_tree(x, &folder.join("exefs"))?;
+        // Only the parts the preview called supported are copied: a stray
+        // executable or an unknown DLL stays in the package, not in the mod.
+        copy_supported_exefs(x, &folder.join("exefs"))?;
         needs_build |= exefs_has(x, &["sites"]) || exefs_has_patches(x);
     }
     for e in &c.extras {
@@ -1472,7 +1541,7 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
 /// made is removed again.
 pub fn finish(p: &Prepared, picks: &[usize], mods: &Path) -> Result<Installed, String> {
     if p.unusable_exefs {
-        return Ok(Installed { mods: Vec::new(), exefs_only: true, patch_only: false, needs_build: false, parts: false, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for: None });
+        return Ok(Installed { mods: Vec::new(), exefs_only: true, patch_only: false, needs_build: false, parts: false, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for: None, off_reason: None });
     }
     std::fs::create_dir_all(mods).map_err(|e| e.to_string())?;
     let mut partials: Vec<PathBuf> = Vec::new();
@@ -1518,11 +1587,31 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
     // below share its page and file, and never switch each other off.
     let dlls = built.first().map(|(_, partial)| dll_names(&partial.join("exefs"))).unwrap_or_default();
     let off_for = already_on(mods, p.info.gamebanana_id, &p.info.file_name, &dlls);
+    // A patch names the build it was made for. When this game is another
+    // build, the copy is installed switched off: switching it on would only
+    // make the build refuse the patch.
+    let game = crate::engine::root().and_then(|r| {
+        crate::patches::main_build_id(&r.join("game").join("dump").join("exefs").join("main"))
+    });
+    let mut off_reason: Option<String> = None;
     let mut names = Vec::new();
     for (n, (c, partial)) in built.into_iter().enumerate() {
         let want = if c.label.is_empty() || p.choices.len() < 2 { base.clone() } else { clean_name(&format!("{base} - {}", c.label)) };
         let name = free_name(mods, &want);
-        let folder = mods.join(if (n == 0 || parts) && off_for.is_none() { name.clone() } else { format!("_{name}") });
+        let mismatch = match (c.report.build.as_deref(), game.as_deref()) {
+            (Some(b), Some(g)) if !crate::retranslation::same_build(b, g) => {
+                Some(format!("its patch is for game build {b}; this game is {g}"))
+            }
+            _ => None,
+        };
+        if off_reason.is_none() {
+            off_reason = mismatch.clone();
+        }
+        let folder = mods.join(if (n == 0 || parts) && off_for.is_none() && mismatch.is_none() {
+            name.clone()
+        } else {
+            format!("_{name}")
+        });
         let mut info = p.info.clone();
         info.title = name.clone();
         // A recognised translation keeps the variant it was installed as, so a
@@ -1541,7 +1630,7 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
         placed.push(folder);
         names.push(name);
     }
-    Ok(Installed { mods: names, exefs_only: p.exefs_only, patch_only: p.patch_only, needs_build, parts, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for })
+    Ok(Installed { mods: names, exefs_only: p.exefs_only, patch_only: p.patch_only, needs_build, parts, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for, off_reason })
 }
 
 /// Files a mod keeps its settings in. An update carries them over from the
@@ -2191,7 +2280,33 @@ fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, k
         new_beside: carried.new_beside,
         dropped: carried.dropped,
         off_for: None,
+        off_reason: None,
     })
+}
+
+/// The installed copy a re-import replaces: the same name, ignoring case and
+/// the `_` of a switched-off copy.
+pub fn existing_match(p: &Prepared, installed: &[Mod]) -> Option<Mod> {
+    let want = clean_name(&p.info.title).to_lowercase();
+    installed.iter().find(|m| m.name.to_lowercase() == want).cloned()
+}
+
+/// The files a choice would share with the mods that are on: the mod's name
+/// and how many of its game files the choice replaces.
+pub fn shared_with(c: &Choice, installed: &[Mod]) -> Vec<(String, usize)> {
+    use std::collections::HashSet;
+    let mine: HashSet<&String> = c.paths.iter().filter(|p| p.starts_with("romfs/")).collect();
+    let mut out = Vec::new();
+    for m in installed.iter().filter(|m| m.enabled) {
+        let Some(root) = romfs_root(m) else { continue };
+        let mut files = Vec::new();
+        walk_rel(&root, &root, &mut files);
+        let n = files.iter().filter(|f| mine.contains(&format!("romfs/{f}"))).count();
+        if n > 0 {
+            out.push((m.name.clone(), n));
+        }
+    }
+    out
 }
 
 /// Install the mod in `staged` (an unpacked archive or a folder) into `mods`.
@@ -2311,6 +2426,26 @@ pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
     }
     if source.is_dir() {
         return prepare_dir(source, None, info);
+    }
+    let ext = source.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if crate::modclass::PATCH_EXTENSIONS.contains(&ext.as_str()) {
+        // A patch picked or dropped on its own is a package with one part:
+        // the same `exefs` layout every patch mod uses.
+        let stage = staging()?;
+        let unpacked = stage.join("unpacked");
+        let exefs = unpacked.join("exefs");
+        let name = source.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "patch".into());
+        let r = std::fs::create_dir_all(&exefs)
+            .map_err(|e| e.to_string())
+            .and_then(|_| std::fs::copy(source, exefs.join(&name)).map(|_| ()).map_err(|e| e.to_string()))
+            .and_then(|_| prepare_dir(&unpacked, Some(stage.clone()), info));
+        if r.is_err() {
+            let _ = std::fs::remove_dir_all(&stage);
+        }
+        return r;
+    }
+    if !source.is_file() {
+        return Err(format!("{} is not a file or a folder", source.display()));
     }
     let stage = staging()?;
     let unpacked = stage.join("unpacked");
@@ -2758,6 +2893,7 @@ pub fn gb_prepare(m: &GbMod, file: &GbFile) -> Result<Prepared, String> {
     let archive = stage.join(clean_name(&file.name));
     let r = fetch(&file.url).and_then(|bytes| {
         std::fs::write(&archive, bytes).map_err(|e| e.to_string())?;
+        check_archive(&archive)?;
         let unpacked = stage.join("unpacked");
         unpack(&archive, &unpacked)?;
         let _ = std::fs::remove_file(&archive);
@@ -2808,9 +2944,21 @@ mod tests {
         d
     }
 
+    /// A DLL the runtime would load: it carries an entry point name.
+    fn dll_bytes() -> &'static [u8] {
+        b"MZ\0\0nxp_get_plugin\0\0"
+    }
+
     fn write(p: &Path) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, "x").unwrap();
+        // A DLL is a code mod only when it exports an entry point: the
+        // fixtures carry the name the runtime looks for.
+        let body: &[u8] = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
+            b"MZ\0\0nxp_get_plugin\0\0"
+        } else {
+            b"x"
+        };
+        std::fs::write(p, body).unwrap();
     }
 
     /// Firebird's Weave (GameBanana 750206) packs its overlay as `g0-data/` beside `exefs/`, the folder layout of
@@ -3896,7 +4044,7 @@ mod tests {
         let old = list(&mods).remove(0);
         let new = root.join("new");
         std::fs::create_dir_all(new.join("QuickSave/exefs")).unwrap();
-        std::fs::write(new.join("QuickSave/exefs/quick_save.dll"), "new").unwrap();
+        std::fs::write(new.join("QuickSave/exefs/quick_save.dll"), dll_bytes()).unwrap();
         std::fs::write(new.join("QuickSave/settings.ini"), "slot=1").unwrap();
         std::fs::write(new.join("QuickSave/exefs/turn.cfg"), "t=2").unwrap();
         std::fs::write(new.join("QuickSave/exefs/quick.ini"), "a=1\nb=2\n").unwrap();
@@ -3915,7 +4063,7 @@ mod tests {
         assert_eq!(l[0].info.title, "Quick Save", "the installed name stays");
         assert_eq!(l[0].info.version, "1.0.1");
         assert_eq!(l[0].info.file_id, Some(7));
-        assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/quick_save.dll")).unwrap(), "new");
+        assert_eq!(std::fs::read(mods.join("_Quick Save/exefs/quick_save.dll")).unwrap(), dll_bytes());
         assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/settings.ini")).unwrap(), "slot=3", "the user's settings survive");
         assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg")).unwrap(), "t=5", "the user's copy stays");
         assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg.new")).unwrap(), "t=2", "the new default is beside it");
@@ -3934,7 +4082,7 @@ mod tests {
         let mods = root.join("mods");
         let v1 = root.join("v1");
         std::fs::create_dir_all(v1.join("M/exefs")).unwrap();
-        std::fs::write(v1.join("M/exefs/m.dll"), "1").unwrap();
+        std::fs::write(v1.join("M/exefs/m.dll"), dll_bytes()).unwrap();
         std::fs::write(v1.join("M/exefs/settings.ini"), "a=1").unwrap();
         std::fs::write(v1.join("M/exefs/turn.cfg"), "t=1").unwrap();
         let p = prepare_dir(&v1, None, Info { title: "M".into(), ..Info::default() }).unwrap();
@@ -3946,7 +4094,7 @@ mod tests {
         std::fs::write(mods.join("M/exefs/native_appearance.settings.favorite-characters"), "lyn").unwrap();
         let v2 = root.join("v2");
         std::fs::create_dir_all(v2.join("M/exefs")).unwrap();
-        std::fs::write(v2.join("M/exefs/m.dll"), "2").unwrap();
+        std::fs::write(v2.join("M/exefs/m.dll"), dll_bytes()).unwrap();
         std::fs::write(v2.join("M/exefs/settings.ini"), "a=2").unwrap();
         std::fs::write(v2.join("M/exefs/turn.cfg"), "t=2").unwrap();
         let p = prepare_dir(&v2, None, Info { title: "M".into(), version: "2".into(), ..Info::default() }).unwrap();
@@ -4068,7 +4216,7 @@ mod tests {
         let version = |n: &str, ini: &str, json: &str| {
             let d = root.join(format!("v{n}"));
             std::fs::create_dir_all(d.join("M/exefs")).unwrap();
-            std::fs::write(d.join("M/exefs/m.dll"), n).unwrap();
+            std::fs::write(d.join("M/exefs/m.dll"), dll_bytes()).unwrap();
             std::fs::write(d.join("M/exefs/settings.ini"), ini).unwrap();
             std::fs::write(d.join("M/exefs/config.json"), json).unwrap();
             prepare_dir(&d, None, Info { title: "M".into(), version: n.into(), ..Info::default() }).unwrap()
@@ -4412,7 +4560,8 @@ mod tests {
         let put = |rel: &str| {
             let p = mods.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, b"x").unwrap();
+            let body: &[u8] = if rel.ends_with(".dll") { dll_bytes() } else { b"x" };
+            std::fs::write(p, body).unwrap();
         };
         put("RomFS Mod/romfs/GameData/Job.bin");
         put("Code Mod/exefs/quick_save.dll");
@@ -4700,5 +4849,144 @@ mod tests {
         println!("SUMMARY ok={ok} failed={} of {}", failed.len(), files.len());
         let _ = std::fs::remove_dir_all(&root);
         assert!(failed.is_empty(), "failed to install: {failed:?}");
+    }
+
+    // --- source-independent import ---------------------------------------------------------------
+
+    /// A patch picked on its own is a package of one part: it installs as a
+    /// patch mod, switched on, and asks for a build.
+    #[test]
+    fn a_patch_file_on_its_own_installs() {
+        let root = temp("patch-file");
+        let file = root.join("DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips");
+        std::fs::write(&file, b"IPS32").unwrap();
+        let p = prepare(&file, Info::default()).unwrap();
+        assert_eq!(p.choices.len(), 1);
+        assert_eq!(p.choices[0].report.kind_label(), "Patch");
+        assert_eq!(p.choices[0].report.build.as_deref(), Some("DB93B0125F4850601D61C3EDDE012F8EB2ECFE77"));
+        let mods = root.join("mods");
+        let r = finish(&p, &[0], &mods).unwrap();
+        p.discard();
+        assert!(r.patch_only && r.needs_build);
+        let l = list(&mods);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].enabled, "a valid patch is switched on");
+        assert_eq!(l[0].kind, Kind::Patch);
+        assert!(mods.join(&l[0].name).join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A package with game files and a patch is one combined mod: both parts
+    /// are installed, and the mod is on.
+    #[test]
+    fn a_combined_package_installs_both_parts() {
+        let root = temp("combined");
+        let pack = root.join("Pack");
+        std::fs::create_dir_all(pack.join("romfs/Msg")).unwrap();
+        std::fs::create_dir_all(pack.join("exefs")).unwrap();
+        std::fs::write(pack.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
+        std::fs::write(pack.join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips"), b"IPS32").unwrap();
+        let p = prepare(&pack, Info::default()).unwrap();
+        assert_eq!(p.choices[0].report.kind_label(), "RomFS + code");
+        let mods = root.join("mods");
+        let r = finish(&p, &[0], &mods).unwrap();
+        assert!(r.needs_build);
+        let l = list(&mods);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].enabled);
+        assert_eq!(l[0].kind, Kind::Combined);
+        assert!(mods.join(&l[0].name).join("romfs/Msg/a.msbt.zst").is_file());
+        assert!(mods.join(&l[0].name).join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A folder of notes and a manifest is not a mod: it is refused, not
+    /// installed as an empty one.
+    #[test]
+    fn a_package_with_nothing_installable_is_refused() {
+        let root = temp("unknown");
+        let pack = root.join("Notes");
+        std::fs::create_dir_all(pack.join("docs")).unwrap();
+        std::fs::write(pack.join("docs/readme.md"), b"hi").unwrap();
+        std::fs::write(pack.join("plugin.json"), b"{}").unwrap();
+        assert!(prepare(&pack, Info::default()).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An arbitrary DLL is not a code mod: without an entry point it is
+    /// refused, and the error says why.
+    #[test]
+    fn a_dll_without_an_entry_point_is_refused() {
+        let root = temp("bad-dll");
+        let pack = root.join("Tool");
+        std::fs::create_dir_all(pack.join("exefs")).unwrap();
+        std::fs::write(pack.join("exefs/random.dll"), b"MZ not a mod").unwrap();
+        let e = prepare(&pack, Info::default()).unwrap_err();
+        assert!(e.contains("no mod entry point"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An executable beside a valid overlay is listed as unsupported and is
+    /// not copied into the mod.
+    #[test]
+    fn an_executable_in_a_package_is_not_installed() {
+        let root = temp("exe");
+        let pack = root.join("Pack");
+        std::fs::create_dir_all(pack.join("romfs/Msg")).unwrap();
+        std::fs::create_dir_all(pack.join("exefs")).unwrap();
+        std::fs::write(pack.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
+        std::fs::write(pack.join("exefs/setup.exe"), b"MZ").unwrap();
+        let p = prepare(&pack, Info::default()).unwrap();
+        assert!(p.choices[0].report.unsupported.iter().any(|u| u.contains("setup.exe")));
+        let mods = root.join("mods");
+        finish(&p, &[0], &mods).unwrap();
+        let l = list(&mods);
+        assert!(!mods.join(&l[0].name).join("exefs/setup.exe").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A package with the name of an installed mod is that mod's update: the
+    /// review finds it, and the install replaces the copy instead of adding a
+    /// second one.
+    #[test]
+    fn a_reimport_replaces_the_copy_of_the_same_name() {
+        let root = temp("reimport");
+        let mods = root.join("mods");
+        let v1 = root.join("v1");
+        std::fs::create_dir_all(v1.join("romfs/Msg")).unwrap();
+        std::fs::write(v1.join("romfs/Msg/a.msbt.zst"), b"one").unwrap();
+        let p = prepare_dir(&v1, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
+        finish(&p, &[0], &mods).unwrap();
+        let old = list(&mods).remove(0);
+        let v2 = root.join("v2");
+        std::fs::create_dir_all(v2.join("romfs/Msg")).unwrap();
+        std::fs::write(v2.join("romfs/Msg/a.msbt.zst"), b"two").unwrap();
+        let p = prepare_dir(&v2, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
+        assert_eq!(existing_match(&p, &[old.clone()]).map(|m| m.name), Some("Portraits".to_string()));
+        finish_update(&p, 0, &old).unwrap();
+        let l = list(&mods);
+        assert_eq!(l.len(), 1, "no second copy");
+        assert_eq!(std::fs::read(mods.join(&l[0].name).join("romfs/Msg/a.msbt.zst")).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The review names the mod whose files a choice would replace.
+    #[test]
+    fn the_review_names_the_mod_a_choice_would_replace_files_of() {
+        let root = temp("shared");
+        let mods = root.join("mods");
+        let a = root.join("a");
+        std::fs::create_dir_all(a.join("romfs/Msg")).unwrap();
+        std::fs::write(a.join("romfs/Msg/a.msbt.zst"), b"one").unwrap();
+        let p = prepare_dir(&a, None, Info { title: "A".into(), ..Info::default() }).unwrap();
+        finish(&p, &[0], &mods).unwrap();
+        let installed = list(&mods);
+        let b = root.join("b");
+        std::fs::create_dir_all(b.join("romfs/Msg")).unwrap();
+        std::fs::write(b.join("romfs/Msg/a.msbt.zst"), b"two").unwrap();
+        std::fs::write(b.join("romfs/Msg/b.msbt.zst"), b"two").unwrap();
+        let p = prepare_dir(&b, None, Info { title: "B".into(), ..Info::default() }).unwrap();
+        assert_eq!(shared_with(&p.choices[0], &installed), vec![("A".to_string(), 1)]);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
