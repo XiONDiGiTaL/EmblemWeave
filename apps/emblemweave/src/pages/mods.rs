@@ -993,6 +993,16 @@ fn installed_message(what: &str, r: Result<Installed, String>) -> (String, Tone)
     }
 }
 
+/// The shared files the page lists one by one. A file two translation
+/// variants both replace is not one of them: the warning and its switch answer
+/// it once, for all of them.
+fn listed_conflicts<'a>(shared: &'a [mods::Conflict], variants: &[(String, String)]) -> Vec<&'a mods::Conflict> {
+    shared
+        .iter()
+        .filter(|c| !crate::retranslation::variant_shared(c, variants))
+        .collect()
+}
+
 /// Composes the shared files again when the set or a mod's copy of one
 /// changes, and takes the results as they arrive. One run per file, off the UI
 /// thread: the tool reads the whole baseline and every mod's version of it, and
@@ -1004,7 +1014,7 @@ fn weave_shared(
     variants: &[(String, String)],
 ) {
     let romfs = crate::pages::saves::romfs_dir(app);
-    let key = weave_key(shared, installed, romfs.as_deref());
+    let key = weave_key(shared, installed, romfs.as_deref(), variants);
     if app.mods_ui.weave_key.as_deref() != Some(key.as_str()) {
         app.mods_ui.weave_key = Some(key);
         app.mods_ui.woven.clear();
@@ -1074,11 +1084,19 @@ fn start_weave(c: &mods::Conflict, installed: &[Mod], romfs: &Path) -> Option<(S
 /// The set the compositions belong to: each shared file with the baseline's and
 /// every mod's copy of it as size and modification time. The same bytes compose
 /// to the same answer, so the page only runs when this changes.
-fn weave_key(shared: &[mods::Conflict], installed: &[Mod], romfs: Option<&Path>) -> String {
+fn weave_key(shared: &[mods::Conflict], installed: &[Mod], romfs: Option<&Path>, variants: &[(String, String)]) -> String {
     let mut key = String::new();
     for c in shared {
         key.push_str(&c.file);
         key.push('|');
+        // A file two translation variants both replace is never composed: its
+        // entry is fixed, so looking up three paths for it every frame to notice
+        // an edit would only make the page slow. With 521 of them that lookup
+        // alone took over a second a frame.
+        if crate::retranslation::variant_shared(c, variants) {
+            key.push_str("variants\n");
+            continue;
+        }
         if let Some(base) = romfs.and_then(|r| crate::modweave::resolve_ci(r, &c.file)) {
             key.push_str(&stamp(&base));
         }
@@ -2435,6 +2453,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.add_space(theme::SPACE_S);
         }
+        // A pair of translation variants shares hundreds of files. The warning
+        // above already names both copies and offers the switch, so listing
+        // every file again would repeat one sentence hundreds of times and make
+        // the page crawl. Only the other shared files are listed and composed.
+        let listed = listed_conflicts(&shared, &variants);
+        if !shared.is_empty() && listed.is_empty() {
+            return;
+        }
         if shared.is_empty() {
             widgets::status_line(ui, &p, Tone::Ok, "No file is replaced twice", &format!("{on} mods are on and none of them ships a file another one ships."));
             return;
@@ -2444,19 +2470,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // once per file against the player's own copy of it.
         let mut composed = 0;
         let mut refused = 0;
-        for c in &shared {
+        for c in &listed {
             match app.mods_ui.woven.get(&c.file) {
                 Some(crate::modweave::Outcome::Composed { .. }) => composed += 1,
                 Some(crate::modweave::Outcome::Refused { .. }) => refused += 1,
                 _ => {}
             }
         }
-        let files = format!("{} shared file{}", shared.len(), if shared.len() == 1 { "" } else { "s" });
+        let files = format!("{} shared file{}", listed.len(), if listed.len() == 1 { "" } else { "s" });
         if composed + refused == 0 {
             // No composition ran: the tool, the game's own copy or a mod's copy
             // is missing. The page says which, and keeps the warning it can
             // stand behind until there is a result.
-            let why = shared.iter().find_map(|c| match app.mods_ui.woven.get(&c.file) {
+            let why = listed.iter().find_map(|c| match app.mods_ui.woven.get(&c.file) {
                 Some(crate::modweave::Outcome::Unavailable(why)) => Some(why.clone()),
                 _ => None,
             });
@@ -2496,7 +2522,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(theme::SPACE_S);
         egui::ScrollArea::vertical().id_salt("conflicts").max_height(crate::widgets::list_height(ui, 0.3)).show(ui, |ui| {
-            for c in &shared {
+            for c in &listed {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(&c.file).font(theme::mono(11.5)).color(p.body));
                     ui.label(RichText::new(c.mods.join("  ›  ")).size(11.5).color(p.muted));
@@ -3380,5 +3406,25 @@ mod tests {
         assert_eq!(version_line("1.1"), "Version 1.1");
         assert_eq!(version_line("2026-12-06"), "Version 2026-12-06");
         assert_eq!(version_line("verified"), "Version verified");
+    }
+
+    /// The two variants share every message table. The page names them once and
+    /// offers the switch; it does not list hundreds of files that one sentence
+    /// already answers. Other mods' shared files are still listed.
+    #[test]
+    fn a_variant_pair_is_not_listed_file_by_file() {
+        let pairs = vec![("Honorifics".to_string(), "No Honorifics".to_string())];
+        let variant_pair = mods::Conflict {
+            file: "msg/usen/chapter.msbt.zst".into(),
+            mods: vec!["Honorifics".into(), "No Honorifics".into()],
+        };
+        let other = mods::Conflict { file: "msg/usen/menu.msbt.zst".into(), mods: vec!["A".into(), "B".into()] };
+        let shared = vec![variant_pair.clone(), other];
+        let listed = listed_conflicts(&shared, &pairs);
+        assert_eq!(listed.len(), 1, "only the other shared file is listed");
+        assert_eq!(listed[0].file, "msg/usen/menu.msbt.zst");
+        assert!(listed_conflicts(std::slice::from_ref(&variant_pair), &pairs).is_empty());
+        // With no variant pair, every shared file is listed, as before.
+        assert_eq!(listed_conflicts(&shared, &[]).len(), 2);
     }
 }
