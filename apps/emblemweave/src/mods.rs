@@ -2450,8 +2450,21 @@ fn clean_in(run: &Path, now: std::time::SystemTime, live: Option<&[u32]>, own: u
     }
 }
 
+/// The one folder an unpacked archive holds, when it holds nothing else: the
+/// name the mod is known by.
+fn single_top_folder(staged: &Path) -> Option<String> {
+    let entries: Vec<_> = std::fs::read_dir(staged).ok()?.flatten().collect();
+    let dirs: Vec<_> = entries.iter().filter(|e| e.path().is_dir()).collect();
+    if entries.len() == 1 && dirs.len() == 1 {
+        return dirs[0].file_name().to_str().map(|s| s.to_string());
+    }
+    None
+}
+
 /// Unpack an archive (.zip, .7z, .rar) or look at a folder, ready for `finish`.
 pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
+    // Whether the name is this file's, which a package's own top folder names better.
+    let defaulted = info.title.is_empty();
     if info.title.is_empty() {
         info.title = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "mod".into());
     }
@@ -2482,7 +2495,16 @@ pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
     let unpacked = stage.join("unpacked");
     let r = check_archive(source)
         .and_then(|_| unpack(source, &unpacked))
-        .and_then(|_| prepare_dir(&unpacked, Some(stage.clone()), info));
+        .and_then(|_| {
+            // A download's file name is not the mod's name: an archive with one
+            // top folder (`FEFW-UNBURGER-No-Honorifics/`) is named by it.
+            if defaulted {
+                if let Some(name) = single_top_folder(&unpacked) {
+                    info.title = name;
+                }
+            }
+            prepare_dir(&unpacked, Some(stage.clone()), info)
+        });
     if r.is_err() {
         let _ = std::fs::remove_dir_all(&stage);
     }
@@ -4670,6 +4692,34 @@ mod tests {
         } else {
             PathBuf::from("tar")
         }
+    }
+
+    /// An archive with no manifest is named by its one top folder, not by the
+    /// download's file name.
+    #[test]
+    fn an_archive_takes_its_top_folder_for_its_name() {
+        let root = temp("archive-name");
+        let pack = root.join("Nice Mod");
+        std::fs::create_dir_all(pack.join("romfs/Msg")).unwrap();
+        std::fs::write(pack.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
+        #[cfg(windows)]
+        let archive = root.join("nice-mod-1.2.zip");
+        #[cfg(not(windows))]
+        let archive = root.join("nice-mod-1.2.tar.gz");
+        let mut tar = std::process::Command::new(tar_tool());
+        #[cfg(windows)]
+        tar.arg("-a");
+        #[cfg(not(windows))]
+        tar.arg("-z");
+        let made = tar.arg("-cf").arg(&archive).arg("-C").arg(&root).arg("Nice Mod").output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let p = prepare(&archive, Info::default()).unwrap();
+        assert_eq!(p.info.title, "Nice Mod", "the top folder names the mod");
+        let mods = root.join("mods");
+        finish(&p, &[0], &mods).unwrap();
+        p.discard();
+        assert!(mods.join("Nice Mod/romfs/Msg/a.msbt.zst").is_file());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// A real archive takes the same path a dropped file does: read, listed, unpacked into staging, looked at, installed.

@@ -235,6 +235,9 @@ pub struct App {
     /// beside its own row without clicking Install. It is independent of
     /// `--hover`, so a baseline frame can hold the prompt still.
     capture_confirm: Option<String>,
+    /// The frame a capture run saves at. A package that takes a while to unpack
+    /// needs more than the default.
+    capture_frames: u32,
     /// Where the capture run's pointer is: the title's, then the card's.
     capture_pointer: Option<egui::Pos2>,
     /// The pointer moved onto the card: stop following the title.
@@ -436,6 +439,7 @@ impl App {
             capture_hover: None,
             capture_enter: false,
             capture_confirm: None,
+            capture_frames: 90,
             capture_pointer: None,
             capture_entered: false,
             saves_ui: Default::default(),
@@ -547,6 +551,32 @@ impl App {
                 "--hover" => app.capture_hover = args.get(i + 1).cloned(),
                 "--hover-into-card" => app.capture_enter = true,
                 "--confirm" => app.capture_confirm = args.get(i + 1).cloned(),
+                // `--screenshot-after N` saves the capture at frame N: a real
+                // archive takes longer to unpack than the 90-frame default.
+                "--screenshot-after" => {
+                    app.capture_frames = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(90)
+                }
+                // `--install PATH` runs an import for a capture run: the same
+                // prepare and install the review dialog calls, without a click.
+                "--install" => {
+                    if let Some(path) = args.get(i + 1) {
+                        let path = std::path::PathBuf::from(path);
+                        if let Some(dir) = mods::dir() {
+                            match mods::prepare(&path, mods::Info::default()) {
+                                Ok(p) => {
+                                    let picks: Vec<usize> = (0..p.choices.len()).collect();
+                                    let r = mods::existing_match(&p, &mods::list(&dir))
+                                        .map(|old| mods::finish_update(&p, p.recommended(), &old))
+                                        .unwrap_or_else(|| mods::finish(&p, &picks, &dir));
+                                    eprintln!("--install {}: {r:?}", path.display());
+                                    p.discard();
+                                }
+                                Err(e) => eprintln!("--install {}: {e}", path.display()),
+                            }
+                        }
+                        app.page = Page::Mods;
+                    }
+                }
                 "--gpu-list" => {
                     if let Some(spec) = args.get(i + 1) {
                         match parse_capture_devices(spec) {
@@ -1603,7 +1633,7 @@ impl App {
         if self
             .screenshot
             .as_ref()
-            .is_some_and(|(_, frames)| *frames == 80)
+            .is_some_and(|(_, frames)| *frames + 10 == self.capture_frames)
         {
             self.toasts.clear();
         }
@@ -1612,7 +1642,7 @@ impl App {
         };
         *frames += 1;
         ctx.request_repaint();
-        if *frames == 90 {
+        if *frames == self.capture_frames {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
         let shot = ctx.input(|i| {
@@ -1698,6 +1728,7 @@ impl App {
             capture_hover: None,
             capture_enter: false,
             capture_confirm: None,
+            capture_frames: 90,
             capture_pointer: None,
             capture_entered: false,
             saves_ui: Default::default(),
