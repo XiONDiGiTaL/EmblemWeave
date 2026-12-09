@@ -2,9 +2,9 @@
 
 Status: 8 December 2026. This page describes the `v0.1.0` public test release of
 [Fire Emblem: Fortune's Weave UNBURGER](https://github.com/rsc-pl/Fire-Emblem-Fortune-Weave-Unburger)
-and what EmblemWeave does with it. The release was inspected and installed in
-this tree; it was **not** played in a game session (see
-[Verification](#verification)).
+and what EmblemWeave does with it. The release was inspected, installed,
+built into the game and run headless in this tree; its translated text was
+**not** seen in a window (see [Verification](#verification)).
 
 ## What the release is
 
@@ -99,10 +99,10 @@ archive as a normal mod, and the page reports what it found.
 
 ## Known limitations
 
-- **Not played in a game session.** The files were installed, their paths were
-  matched against the game's own RomFS and the code patch was parsed and checked
-  against build 1.0 in the launcher's tests. No frame of the translated game was
-  seen.
+- **Not seen in a window.** The build applied the code patch and the headless
+  run served the patch's 521 RomFS files, but no window was opened and no
+  translated line was read on screen. Whether the longer strings fit every
+  layout is the release's own question.
 - **The variant comes from the name at install time.** The two variants differ
   in their text, not in their paths, and the launcher does not decode the
   message tables. It reads the variant from the archive, folder or title when it
@@ -122,7 +122,8 @@ archive as a normal mod, and the page reports what it found.
 Run in this tree on 8 December 2026 with the two published archives and the
 user's extracted RomFS (`E:\FEFW\romfs`):
 
-- `cargo test -p emblemweave retranslation::` — 9 passed, 0 failed.
+- `cargo test -p emblemweave --bin EmblemWeave -- retranslation::` — 11
+  passed, 0 failed.
 - The same suite with `EW_UNBURGER_HONORIFICS`, `EW_UNBURGER_NOHONORIFICS` and
   `EW_FEFW_ROMFS` set installs both real archives and checks:
   - each archive gives one mod, `RomFS + code`, and needs a build;
@@ -134,6 +135,17 @@ user's extracted RomFS (`E:\FEFW\romfs`):
     one copy on;
   - the real IPS32 parses to three records, is accepted for build `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`
     and refused for another build.
+- A real build with the Honorifics variant installed ran the launcher's own
+  build job (`--build-engine`, 924 s, exit 0). `patch-audit.json` and
+  `patch-state.json` name `FEFW-UNBURGER-Honorifics`, format `IPS32`, three
+  ranges and status `applied`, with `patched_sha256` `7ed3cbee…`; the patched
+  `game/dump/exefs/main` hashes to the same value, so the code the build lifted
+  is the patched code.
+- That build's game ran headless for 40 seconds (`fefw.exe --headless
+  --max-seconds 40`, 12,282 frames). `fefw.log` names the mod's RomFS and reports
+  `1 installed RomFS mod(s), 521 file(s) from mods`; the same log says the mod's
+  `exefs` patches are left out at run time, which is correct because the build
+  applied them.
 - The engine's RomFS overlay tests (`romfs_overlays_replace_and_add`,
   `romfs_nup_overlay_replaces_packed_file`) already cover a mod file replacing a
   game file at the same path, including a packed one. They were not re-run for
