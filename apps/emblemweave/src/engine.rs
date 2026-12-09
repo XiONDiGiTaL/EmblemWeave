@@ -6471,7 +6471,22 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         "display.astc_quality".into(),
         g.astc_quality.to_ascii_lowercase(),
     );
-    d.insert("gfx.gpu".into(), gpu_word(&g.gpu).into());
+    // "Automatic" should prefer the discrete GPU on hybrid systems. Resolve it here
+    // so the engine receives an explicit device name instead of relying on its own
+    // enumeration order (which often lists integrated first). This fixes issue #66.
+    let gpu_value = if g.gpu.eq_ignore_ascii_case("Automatic") {
+        // Use cached GPU list to find the discrete GPU with the most VRAM
+        let devices = crate::gpu::cached().unwrap_or(&[]);
+        devices
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+            .max_by_key(|d| d.vram_mb)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| gpu_word(&g.gpu))
+    } else {
+        gpu_word(&g.gpu)
+    };
+    d.insert("gfx.gpu".into(), gpu_value);
     d.insert(
         "gfx.present_guard".into(),
         present_guard_word(&g.present_guard).into(),
@@ -7891,8 +7906,117 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
         ));
     }
 
-    // Check for incompatible combinations
-    if graphics.frame_gen != "Off" && graphics.upscaling == "Off" {
+    // Validate settings for integrated GPUs (shared system memory)
+    // Integrated GPUs are prone to VK_ERROR_DEVICE_LOST when render scale or texture
+    // quality are too high. Issue #72: Intel Iris Xe crashes after 7 frames.
+    let selected_gpu_kind = if graphics.gpu.eq_ignore_ascii_case("Automatic") {
+        // "Automatic" resolves to discrete GPU with most VRAM, but if none exists, it falls back
+        devices
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+            .max_by_key(|d| d.vram_mb)
+            .map(|d| d.kind)
+            .unwrap_or_else(|| {
+                devices
+                    .iter()
+                    .max_by_key(|d| d.vram_mb)
+                    .map(|d| d.kind)
+                    .unwrap_or("Unknown")
+            })
+    } else if graphics.gpu.eq_ignore_ascii_case("Discrete") {
+        devices
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+            .max_by_key(|d| d.vram_mb)
+            .map(|d| d.kind)
+            .unwrap_or("Discrete")
+    } else if graphics.gpu.eq_ignore_ascii_case("Integrated") {
+        "Integrated"
+    } else {
+        // Explicit device name
+        devices
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(&graphics.gpu))
+            .map(|d| d.kind)
+            .unwrap_or("Unknown")
+    };
+
+    // Also determine the selected GPU name for vendor-specific checks
+    let selected_gpu_name = if graphics.gpu.eq_ignore_ascii_case("Automatic") {
+        devices
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+            .max_by_key(|d| d.vram_mb)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| {
+                devices
+                    .iter()
+                    .max_by_key(|d| d.vram_mb)
+                    .map(|d| d.name.clone())
+                    .unwrap_or_default()
+            })
+    } else if graphics.gpu.eq_ignore_ascii_case("Discrete") {
+        devices
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+            .max_by_key(|d| d.vram_mb)
+            .map(|d| d.name.clone())
+            .unwrap_or_default()
+    } else if graphics.gpu.eq_ignore_ascii_case("Integrated") {
+        devices
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("Integrated"))
+            .max_by_key(|d| d.vram_mb)
+            .map(|d| d.name.clone())
+            .unwrap_or_default()
+    } else {
+        // Explicit device name - use as-is if found, otherwise empty
+        devices
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(&graphics.gpu))
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| graphics.gpu.clone())
+    };
+
+    // Check if the selected GPU is an Intel integrated GPU
+    let is_intel_integrated = selected_gpu_kind.eq_ignore_ascii_case("Integrated")
+        && (selected_gpu_name.eq_ignore_ascii_case("Intel")
+            || selected_gpu_name.to_ascii_lowercase().contains("iris")
+            || selected_gpu_name.to_ascii_lowercase().contains("uhd")
+            || selected_gpu_name.to_ascii_lowercase().contains("hd graphics")
+            || selected_gpu_name.to_ascii_lowercase().contains("intel"));
+
+    if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
+        // Render scale > 1.0 on integrated GPU is risky
+        if graphics.render_scale > 1.0 {
+            warnings.push(crate::i18n::tr_args(
+                "Render scale {scale}× on an integrated GPU may exhaust shared memory and cause GPU device loss (VK_ERROR_DEVICE_LOST); consider 1.0× or lower",
+                &[("scale", format!("{:.2}", graphics.render_scale))],
+            ));
+        }
+        // Enhanced texture quality on integrated GPU is risky
+        if graphics.quality.eq_ignore_ascii_case("Enhanced") {
+            warnings.push(crate::i18n::tr(
+                "Enhanced texture quality on an integrated GPU may exhaust shared memory and cause GPU device loss; consider Original quality",
+            ));
+        }
+        // Scene scale < 100% with high render scale compounds the risk
+        if graphics.render_scale > 1.0 && graphics.scene_scale < 100 {
+            warnings.push(crate::i18n::tr(
+                "High render scale combined with reduced scene scale increases memory pressure on integrated GPUs; this combination may cause instability",
+            ));
+        }
+
+    // Intel integrated GPUs need present_guard to prevent driver resets (issue #72)
+    if is_intel_integrated && graphics.present_guard.eq_ignore_ascii_case("Off") {
+        warnings.push(crate::i18n::tr(
+            "Present guard is off on an Intel integrated GPU; this may cause GPU device loss (VK_ERROR_DEVICE_LOST). Consider 'Automatic' or 'Always on'",
+        ));
+    }
+}
+
+// Check for incompatible combinations
+if graphics.frame_gen != "Off" && graphics.upscaling == "Off" {
         warnings.push(crate::i18n::tr(
             "Frame generation requires an upscaler to be selected; frame generation will be disabled",
         ));

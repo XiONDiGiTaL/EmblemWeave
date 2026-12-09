@@ -585,6 +585,40 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                                     .color(p.muted),
                             );
                         } else {
+                            // Show which GPU will actually be used (resolves "Automatic")
+                            let active_gpu = if g.gpu.eq_ignore_ascii_case("Automatic") {
+                                devices
+                                    .iter()
+                                    .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+                                    .max_by_key(|d| d.vram_mb)
+                                    .map(|d| format!("{} (Automatic → discrete, {:.1} GB)", d.name, d.vram_mb as f64 / 1024.0))
+                                    .unwrap_or_else(|| "Automatic (no discrete GPU found)".into())
+                            } else if g.gpu.eq_ignore_ascii_case("Discrete") {
+                                devices
+                                    .iter()
+                                    .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
+                                    .max_by_key(|d| d.vram_mb)
+                                    .map(|d| format!("{} (Discrete category, {:.1} GB)", d.name, d.vram_mb as f64 / 1024.0))
+                                    .unwrap_or_else(|| "Discrete (no discrete GPU found)".into())
+                            } else if g.gpu.eq_ignore_ascii_case("Integrated") {
+                                devices
+                                    .iter()
+                                    .filter(|d| d.kind.eq_ignore_ascii_case("Integrated"))
+                                    .max_by_key(|d| d.vram_mb)
+                                    .map(|d| format!("{} (Integrated category, {:.1} GB)", d.name, d.vram_mb as f64 / 1024.0))
+                                    .unwrap_or_else(|| "Integrated (no integrated GPU found)".into())
+                            } else {
+                                devices
+                                    .iter()
+                                    .find(|d| d.name.eq_ignore_ascii_case(&g.gpu))
+                                    .map(|d| format!("{} (explicit, {:.1} GB)", d.name, d.vram_mb as f64 / 1024.0))
+                                    .unwrap_or_else(|| format!("{} (not detected)", g.gpu))
+                            };
+                            ui.label(
+                                crate::i18n::text(format!("Active: {}", active_gpu))
+                                    .size(10.8)
+                                    .color(p.body),
+                            );
                             ui.label(
                                 crate::i18n::text(format!("Detected: {}", devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(" · ")))
                                     .size(10.8)
