@@ -997,7 +997,12 @@ fn installed_message(what: &str, r: Result<Installed, String>) -> (String, Tone)
 /// changes, and takes the results as they arrive. One run per file, off the UI
 /// thread: the tool reads the whole baseline and every mod's version of it, and
 /// a table can be megabytes.
-fn weave_shared(app: &mut App, shared: &[mods::Conflict], installed: &[Mod]) {
+fn weave_shared(
+    app: &mut App,
+    shared: &[mods::Conflict],
+    installed: &[Mod],
+    variants: &[(String, String)],
+) {
     let romfs = crate::pages::saves::romfs_dir(app);
     let key = weave_key(shared, installed, romfs.as_deref());
     if app.mods_ui.weave_key.as_deref() != Some(key.as_str()) {
@@ -1005,6 +1010,19 @@ fn weave_shared(app: &mut App, shared: &[mods::Conflict], installed: &[Mod]) {
         app.mods_ui.woven.clear();
         app.mods_ui.weaving.clear();
         for c in shared {
+            // Two variants of one translation ship the same hundreds of files
+            // with different text: no composition can merge them, so one run
+            // per file would only say what the warning above already says.
+            if crate::retranslation::variant_shared(c, variants) {
+                app.mods_ui.woven.insert(
+                    c.file.clone(),
+                    crate::modweave::Outcome::Unavailable(
+                        "both copies are variants of one translation and replace this file with different text; switch one off"
+                            .to_string(),
+                    ),
+                );
+                continue;
+            }
             match romfs.as_deref().and_then(|romfs| start_weave(c, installed, romfs)) {
                 Some(run) => app.mods_ui.weaving.push(run),
                 // A file nothing can be composed from is answered now, with the
@@ -1881,7 +1899,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .as_ref()
         .map(|scan| scan.code_clashes.clone())
         .unwrap_or_default();
-    weave_shared(app, &shared, &installed);
+    let retranslation = app
+        .mods_ui
+        .scan
+        .as_ref()
+        .map(|scan| scan.retranslation.clone())
+        .unwrap_or_default();
+    let variants = crate::retranslation::variant_pairs(&retranslation);
+    weave_shared(app, &shared, &installed, &variants);
     let site_problem = app
         .mods_ui
         .scan
@@ -1897,12 +1922,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .scan
         .as_ref()
         .map(|scan| scan.missing_code.clone())
-        .unwrap_or_default();
-    let retranslation = app
-        .mods_ui
-        .scan
-        .as_ref()
-        .map(|scan| scan.retranslation.clone())
         .unwrap_or_default();
     app.mods_ui.forget_again(ui.ctx().cumulative_pass_nr(), STARTED.load(std::sync::atomic::Ordering::Relaxed), &installed);
     if !app.mods_ui.started {

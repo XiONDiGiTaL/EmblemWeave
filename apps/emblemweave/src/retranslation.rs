@@ -357,6 +357,31 @@ pub fn findings(installed: &[Mod], game_build: Option<&str>) -> Vec<Finding> {
     out
 }
 
+/// The pairs of copies that are two variants of one translation, as the page's
+/// findings name them.
+pub fn variant_pairs(findings: &[Finding]) -> Vec<(String, String)> {
+    findings
+        .iter()
+        .filter_map(|f| match f {
+            Finding::BothVariants { honorifics, no_honorifics, .. } => {
+                Some((honorifics.clone(), no_honorifics.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a shared file's copies are two variants of one translation. Their
+/// files are the same paths with different text, so Trinity's ModWeave cannot
+/// merge them, and a composition per file would only repeat that for the
+/// hundreds of message tables the pair shares. One variant must be switched
+/// off instead.
+pub fn variant_shared(c: &mods::Conflict, pairs: &[(String, String)]) -> bool {
+    pairs.iter().any(|(a, b)| {
+        c.mods.iter().any(|m| m == a) && c.mods.iter().any(|m| m == b)
+    })
+}
+
 /// How many paths two copies replace in common, so the warning names a count
 /// instead of "many". Case-insensitive, as the game's file system is.
 fn shared_files(a: &Mod, b: &Mod) -> usize {
@@ -602,6 +627,34 @@ mod tests {
             .expect("the other variant installs");
         let list = mods::list(&mods_dir);
         assert!(findings(&list, Some(BID)).iter().any(|f| matches!(f, Finding::BothVariants { .. })));
+    }
+
+    /// Both variants share every message table. The page must not start a
+    /// composition for each one: ModWeave has nothing to merge, and one variant
+    /// has to be switched off.
+    #[test]
+    fn files_shared_by_two_variants_are_identified_for_skipping() {
+        let d = temp("nocompose");
+        copy(&d, "FEFW-UNBURGER-Honorifics", 20, Some(BID));
+        copy(&d, "FEFW-UNBURGER-No-Honorifics", 20, Some(BID));
+        let list = mods::list(&d);
+        let pairs = variant_pairs(&findings(&list, Some(BID)));
+        assert_eq!(pairs.len(), 1);
+        let shared = mods::conflicts(&list);
+        assert_eq!(shared.len(), 22, "20 messages, the layout and the voice table");
+        assert!(
+            shared.iter().all(|c| variant_shared(c, &pairs)),
+            "every file the two variants share is one to leave to a switch"
+        );
+        assert!(!variant_shared(
+            &mods::Conflict { file: "msg/usen/a.msbt.zst".into(), mods: vec!["A".into(), "B".into()] },
+            &pairs
+        ));
+        // With one variant off nothing is shared, so nothing is skipped.
+        switch(&list, Variant::Honorifics).unwrap();
+        let after = mods::list(&d);
+        assert!(mods::conflicts(&after).is_empty());
+        assert!(variant_pairs(&findings(&after, Some(BID))).is_empty());
     }
 
     #[test]
