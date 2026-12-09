@@ -1183,7 +1183,8 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
             let report = crate::modclass::classify(&paths, &|p| {
                 let rel = p.strip_prefix("exefs/").unwrap_or(p);
                 x.as_deref()
-                    .and_then(|dir| std::fs::read(dir.join(rel)).ok())
+                    .and_then(|dir| find_file_ci(dir, rel))
+                    .and_then(|f| std::fs::read(f).ok())
                     .is_some_and(|b| crate::modclass::dll_has_entry(&b))
             });
             Choice { fit: fit(&parts.join("/")) + nro, label, romfs: r, exefs: x, files: names.len(), paths, extras, extras_error, report }
@@ -1467,6 +1468,26 @@ fn extra_names(c: &Choice) -> Vec<String> {
         .filter_map(|e| e.file_name().map(|n| n.to_string_lossy().into_owned()))
         .filter(|n| !n.eq_ignore_ascii_case("emblemweave.json"))
         .collect()
+}
+
+/// A file below `dir` whose relative path matches `rel`, ignoring case: the
+/// classification works on lower-case paths, and a Linux file system is not.
+fn find_file_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p
+                .strip_prefix(dir)
+                .is_ok_and(|r| r.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case(rel))
+            {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 /// Whether an `exefs` file is copied with the mod: a DLL with a mod entry
