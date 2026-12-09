@@ -61,6 +61,23 @@ or class id, so those are not invented; use the Save Editor for names and
 classes. Records can move when a map loads, so press **Find units** again after
 a transition.
 
+## The in-game unit list (F1 → Cheats)
+
+The F1 Cheats page reads units without the launcher: `nxrt::units` walks the
+committed heap in a background thread, once when the page opens and again when
+the last walk ended 30 seconds ago, so the rows follow the map on screen. The
+rows are selectable, and four buttons act on the selected row inside the engine:
+**Restore HP**, **Level +1**, **Set Level 10** and **Reset Level and EXP**. Each
+press re-reads the block first, refuses a level outside 1–99, and writes only
+HP (+0), level (+6) and the EXP total (+0xC); the updated row is stored and the
+write is logged.
+
+Status: on a loaded battle the walk kept 26 records, among them three with
+different levels and HP (43/53, 42/48, 45/57). The same shape also matched runs
+that are not units: 19 blocks of level 2 with HP 128, and four blocks around
+`0x79d…`. The list is therefore wired but **not verified**: the shape check
+does not yet separate units from those runs.
+
 The page lists and gives switches to the first 40 records a scan finds. When a scan finds more, it says how many: those
 beyond the first 40 are not listed, and a cheat cannot be switched on for them.
 

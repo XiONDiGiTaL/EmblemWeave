@@ -61,6 +61,7 @@
 #include "nxrt/menu_i18n.h"
 #include "nxrt/units.h"
 #include "nxrt/mods.h"
+#include "nxrt/mod_api.h"   // NXMOD_API_VERSION: the panel's text must not name an old version
 #include "nxrt/perf.h"
 #include "nxrt/ui_theme.h"
 #include "nxrt/haptic.h"
@@ -2023,7 +2024,8 @@ void mods_page() {
     }
 
     section("Code mods' panels");
-    ImGui::TextDisabled("%s", tr("A code mod adds its own settings here (mod API version 4). Changes apply at once."));
+    ImGui::TextDisabled(tr("A code mod adds its own settings here (mod API version %u). Changes apply at once."),
+                        static_cast<unsigned>(NXMOD_API_VERSION));
     ImGui::Spacing();
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
     gfx::draw_mod_panels();
@@ -2120,19 +2122,48 @@ void cheats_page() {
 
     // ---- the unit records the engine found by itself ----
     section(tr("Units found"));
+    nxrt::units::rescan_if_stale(30);   // the rows follow the map the player is on, not the screen the page was opened on
     nxrt::units::Row rows[nxrt::units::kMax];
     const size_t found = nxrt::units::list(rows, nxrt::units::kMax);
-    ImGui::TextDisabled(tr("%d unit(s) from the game's own HP, level and EXP code (no scan, no launcher)."), static_cast<int>(found));
+    ImGui::TextDisabled(tr("%d unit(s) with a level, HP and EXP block (found without the launcher)."), static_cast<int>(found));
     if (found == 0) {
-        ImGui::TextWrapped("%s", tr("None yet. Open a map or a unit's status page once; the game reads a unit's HP and level there and the "
-                                     "record is kept from then on."));
+        // A loaded battle does not call the record copy the engine's hook watches, so the list starts empty. One walk of the
+        // heap finds the same blocks the launcher's Find Units proved; it runs on its own thread and fills this list.
+        if (nxrt::units::scan_heap_async()) {
+            ImGui::TextWrapped("%s", tr("Looking for unit records: a one-time scan of the game's memory is running."));
+        } else {
+            ImGui::TextWrapped("%s", tr("No unit record was found in this session's memory yet. Open a map or a unit's status page "
+                                         "once and look again."));
+        }
     } else {
-        ImGui::BeginChild("##units", ImVec2(0, 86), ImGuiChildFlags_Borders);
+        static int selected = 0;
+        if (selected >= static_cast<int>(found)) selected = 0;
+        ImGui::BeginChild("##units", ImVec2(0, 96), ImGuiChildFlags_Borders);
         ImGui::TextDisabled("%s", tr("Record             Level  Max HP   HP"));
-        for (size_t i = 0; i < found; ++i)
-            ImGui::Text("0x%012llx   %3u  %5u  %4u", static_cast<unsigned long long>(rows[i].record),
-                        static_cast<unsigned>(rows[i].level), static_cast<unsigned>(rows[i].max_hp), rows[i].hp);
+        for (size_t i = 0; i < found; ++i) {
+            char label[96];
+            std::snprintf(label, sizeof label, "0x%012llx   %3u  %5u  %4u", static_cast<unsigned long long>(rows[i].record),
+                          static_cast<unsigned>(rows[i].level), static_cast<unsigned>(rows[i].max_hp), rows[i].hp);
+            if (ImGui::Selectable(label, selected == static_cast<int>(i))) selected = static_cast<int>(i);
+        }
         ImGui::EndChild();
+        if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("Click a record to pick the unit; the buttons below act on it. Look again after a map or a save change."));
+        static std::string action_err;
+        auto act = [&](const char* label, nxrt::units::UnitAction what) {
+            if (!ImGui::Button(label)) return;
+            action_err.clear();
+            if (!nxrt::units::apply(static_cast<size_t>(selected), what, &action_err)) return;
+        };
+        act(tr("Restore HP"), nxrt::units::UnitAction::RestoreHp);
+        ImGui::SameLine();
+        act(tr("Level +1"), nxrt::units::UnitAction::LevelUp);
+        ImGui::SameLine();
+        act(tr("Set Level 10"), nxrt::units::UnitAction::SetLevel10);
+        ImGui::SameLine();
+        act(tr("Reset Level and EXP"), nxrt::units::UnitAction::ResetLevel);
+        if (!action_err.empty()) ImGui::TextColored(kRed, "%s", action_err.c_str());
     }
 
     // ---- the unit cheats that run here ----
@@ -2142,7 +2173,7 @@ void cheats_page() {
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("Every frame, writes the max HP of each record above into its current HP."));
     if (inf && found == 0)
-        ImGui::TextWrapped("%s", tr("No record yet: open a map or a unit's status page once, then the HP stays full."));
+        ImGui::TextWrapped("%s", tr("No record yet: the HP stays full once a record is found."));
 
     // ---- what still needs the launcher ----
     section(tr("Unit cheats and tables"));
@@ -2151,9 +2182,10 @@ void cheats_page() {
     } else {
         ImGui::TextColored(kRed, "%s", tr("Launcher Not Open, Required to use this cheat"));
     }
-    ImGui::TextWrapped("%s", tr("Infinite HP runs in the engine now. Max stats, Restore HP, Quick level-up, Set Level 10, Reset level and "
-                                 "EXP, the Cheat Engine tables and the save editor still use the launcher, which reads other offsets "
-                                 "and finds no unit in this build (issues #151 and #76). Cheat codes above run in the engine already."));
+    ImGui::TextWrapped("%s", tr("Infinite HP, Restore HP, Level +1, Set Level 10 and Reset Level and EXP run in the engine now, on the "
+                                 "fields the live block proved: HP, level and the EXP total. Max stats are not offered because the stat "
+                                 "fields are not verified in this block. The Cheat Engine tables and the save editor still use the launcher "
+                                 "(issues #151 and #76). Cheat codes above run in the engine already."));
 }
 
 void advanced_page(UiHost& host, Menu& m, const play::LiveStatus& live) {

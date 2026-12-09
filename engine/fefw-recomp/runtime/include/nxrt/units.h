@@ -1,62 +1,91 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The live unit records, found from the game's own code instead of a heap scan.
 //
-// A unit holds its stat record inline 0x7B0 bytes into the object. That came from main itself, not from a guess:
-//   - main + 0x120b400 copies the record field by field (a u32 at +0x08, nine stat bytes at +0x0C..+0x14, the level byte at +0x31,
-//     the EXP total at +0x32, max HP at +0x36), and its caller at 0x1213ab8 passes `x8 + 0x7b0` and `x9 + 0x7b0` to it, where x8
-//     and x9 are the two units of the copy;
-//   - main + 0x2af820 sets a level with `strb w1, [x0, #0x31]`, so x0 there is the record itself.
-// The record holds current HP at +0x0C (the first of the nine stat bytes; the save editor says the first stat is HP), the level byte
-// at +0x31, the EXP total as a u16 at +0x32, and max HP at +0x36.
-//
-// The pointers come from entry hooks on the game's own unit code (runtime/games/fefw/fefw_units.cpp), never from a scan. An offered
-// pointer is kept only when the record it leads to passes the field checks: level 1-99, max HP 1-199, current HP no higher than max HP,
-// and the EXP total equal to (level - 1) * 100 plus 0..99. That last check is what tells a real record from a heap object that happens
-// to hold small numbers.
+// The layout below was confirmed against a running battle, not guessed. A unit object holds its stat block at +0x1EC:
+//   - main + 0x120b400 is handed `unit + 0x7b0` for both units of a record copy (`add x0, x8, #0x7b0`, `add x1, x9, #0x7b0`, then
+//     `bl 0x120b400` at 0x1213ab8), so a unit pointer is that argument minus 0x7b0;
+//   - in the battle map the block reads: u32 current HP at +0x1EC (Theodora 34, later 25 after a test write), u16 level at +0x1F2
+//     (6), and the u32 EXP total at +0x1F8 (527 = 5 * 100 + 27). A scan of the whole heap found exactly these two copies and no
+//     other block with that level and EXP, so the fields are certain.
+// Max HP is not stored in the block or anywhere in the unit object: the game computes it (class base plus growth) and only the panel's
+// number shows it. So a record's max HP here is the highest HP seen since the record was found, which is full HP for a unit that is
+// first met at full health.
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace nxrt::units {
 
-// Offsets inside a unit (kRecord from the unit object, the rest from the record).
-constexpr uint64_t kRecord = 0x7b0;   // the stat record starts here, inside the unit object
-constexpr uint64_t kHp = 0x0c;        // u8 current HP (the first stat byte; the damage tick works on the word here)
-constexpr uint64_t kLevel = 0x31;     // u8
-constexpr uint64_t kExp = 0x32;       // u16 running total, (level - 1) * 100 + exp into the level
-constexpr uint64_t kMaxHp = 0x36;     // u8
-constexpr size_t kMax = 128;          // records kept; a party and its copies are far fewer
+// Offsets from the unit object (kRecord) and inside that block.
+constexpr uint64_t kRecord = 0x1ec;      // the stat block starts here
+constexpr uint64_t kHp = 0x00;           // u32 current HP
+constexpr uint64_t kLevel = 0x06;        // u16 level (1-99)
+constexpr uint64_t kExp = 0x0c;          // u32 running total, (level - 1) * 100 + exp into the level
+constexpr uint64_t kCopyBase = 0x7b0;    // the copy routine's argument is the unit + this
+constexpr size_t kMax = 128;             // records kept; a party and its copies are far fewer
 
 struct Row {
-    uint64_t record = 0;   // where the record starts (unit object + kRecord)
+    uint64_t record = 0;   // the stat block (unit object + kRecord)
     uint32_t hp = 0;
-    uint8_t level = 0;
-    uint8_t max_hp = 0;
+    uint32_t max_hp = 0;   // the highest HP seen for this record
+    uint32_t level = 0;
 };
 
-/// Called by the hooks with the function's x0, which must be a unit object, and the site it came from. Cheap on a repeat.
-void note(uint64_t candidate, uint64_t site);
-/// Called by the level setter, which is handed the stat record itself, not the unit object.
-void note_record(uint64_t record, uint64_t site);
+/// Called by the hooks with a pointer that is certainly a unit object. The block at +kRecord is read and kept when its fields agree.
+void note_unit(uint64_t unit, uint64_t site);
 
 /// The records found so far, newest last. Returns how many were written (at most `cap`).
 size_t list(Row* out, size_t cap);
 
-/// Infinite HP: every kept record stays at its max HP. The switch is [cheats] infinite_hp in fefw.ini, set from the F1 Cheats page;
-/// the frame tick calls fill_hp() while it is on.
+/// Reads a record again. False when the pointer no longer points at a unit record.
+bool read(uint64_t record, Row* out);
+
+/// Infinite HP: every kept record stays at its max HP (the highest HP seen). The switch is [cheats] infinite_hp in fefw.ini, set from
+/// the F1 Cheats page; the frame tick calls fill_hp() while it is on.
 bool infinite_hp();
 void set_infinite_hp(bool on);
 
-/// Writes each record's max HP (the byte at +0x36) into its current HP byte (+0x0C). Returns how many records were written. A record
-/// that is already full is left alone. Records that no longer read as a unit are skipped, so a stale pointer cannot write anywhere.
+/// Writes each record's max HP into its HP field. Returns how many records were written; a record already at its max is left alone,
+/// and one that no longer reads as a unit is skipped, so a stale pointer cannot write anywhere.
 size_t fill_hp();
-
-/// Reads a record again. False when the pointer no longer points at a unit record.
-bool read(uint64_t record, Row* out);
 
 /// How many records are kept and how many offers arrived in total (the ratio shows the hooks are running).
 size_t count();
 uint64_t notes();
+
+/// Starts one background scan of the game's heap for records, when no scan has run yet. A loaded battle does not call the
+/// record copy the hook watches, so the hooks alone can leave the list empty; the scan finds the same blocks the launcher's
+/// Find Units proved. Returns whether a scan is running (now or already).
+bool scan_heap_async();
+
+/// Called every game frame: starts a scan while no record is known, at most once every 15 seconds. A map loaded after an
+/// empty scan is found this way without opening the overlay.
+void tick();
+
+/// True while the background scan runs.
+bool scanning();
+
+/// Throws the table away and walks the heap again: the map changed, or the rows came from another screen. Returns whether a
+/// scan is running.
+bool rescan();
+
+/// The same, when the last scan ended at least `seconds` ago. The F1 page calls it while it is open, so the rows follow the
+/// map the player is on instead of the screen the page was first opened on.
+bool rescan_if_stale(int seconds);
+
+/// The unit cheats the F1 page runs on one kept record. Only fields the live block proved are written (HP, level, EXP);
+/// max stats are not offered because the stat fields are not verified in this block.
+enum class UnitAction {
+    RestoreHp,   // HP back to the highest seen
+    LevelUp,     // level + 1, EXP total set to the start of the new level
+    SetLevel10,  // level 10, EXP total 900
+    ResetLevel,  // level 1, EXP total 0
+};
+
+/// Applies `what` to record `index` (as `list` returned it). The block is re-read and re-checked first, so a stale pointer is
+/// refused instead of written. False with `err` set when the record is gone, the level would leave 1-99, or a write is refused.
+bool apply(size_t index, UnitAction what, std::string* err);
 
 /// Forgets every record: the game was left, or the pointers of an earlier session are stale.
 void clear();

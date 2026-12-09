@@ -37,6 +37,7 @@
 #include "nxrt/menu_i18n.h"
 #include "nxrt/mod_nxp.h"
 #include "nxrt/mod_panels.h"
+#include "nxrt/mod_api.h"   // NXMOD_API_VERSION
 #include "nxrt/nvn.h"
 #include "nxrt/nvn_backend.h"
 #include "nxrt/platform.h"
@@ -251,7 +252,8 @@ void clear_imgui_input(ImGuiContext* ctx) {
 void draw_mod_panels() {
     const std::vector<services::modapi::PanelInfo> list = services::modapi::panels();
     if (list.empty()) {
-        ImGui::TextDisabled("No code mod has a panel here (mods add one with add_panel, mod API version 4).");
+        ImGui::TextDisabled("No code mod has a panel here (mods add one with add_panel, mod API version %u).",
+                            static_cast<unsigned>(NXMOD_API_VERSION));
         return;
     }
     g_panels_drawn = true;

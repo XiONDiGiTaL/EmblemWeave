@@ -266,9 +266,14 @@ impl Slot {
     }
 
     /// The slot file with the current payload and fresh checksums.
+    ///
+    /// The payload is compressed with the same zstd the game writes. An
+    /// earlier version stored it in raw (uncompressed) blocks: valid zstd that
+    /// every decoder reads, but the game refused such a slot on load, so the
+    /// written frame now matches the shape of the game's own frame.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.raw[..self.zstd_at].to_vec();
-        out.extend(raw_zstd_frame(&self.payload));
+        out.extend(zstd::bulk::compress(&self.payload, 3).unwrap_or_else(|_| raw_zstd_frame(&self.payload)));
         let n = out.len();
         out[0x100..0x104].copy_from_slice(&((n - 0x104) as u32).to_le_bytes());
         out[0x104..0x108].copy_from_slice(&MAGIC.to_le_bytes());

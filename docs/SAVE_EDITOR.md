@@ -47,8 +47,10 @@ not reliable enough to expose.
 `Slot::save` performs these steps in order:
 
 1. On the first write, copy the untouched slot to `<slot>.orig`.
-2. Serialize the payload into a raw zstd frame and rebuild both slot checksums
-   (header FNV-1a and payload FNV-1).
+2. Compress the payload into a zstd frame (level 3) and rebuild both slot
+   checksums (header FNV-1a and payload FNV-1). The game refuses a frame made
+   of uncompressed (raw) blocks and returns to the title screen; a level-3
+   frame loads, which a live save test confirmed.
 3. Parse the exact bytes again with `Slot::from_bytes`, check both checksums,
    and decode the frame with the native zstd decoder.
 4. Require the decoded payload to equal the edited payload.

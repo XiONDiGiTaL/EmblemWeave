@@ -234,10 +234,25 @@ bool write_bytes(uint64_t addr, const void* data, size_t n) {
     return true;
 }
 
+/// The folder fefw.exe sits in. The launcher calls that the run folder and keeps cheats/ there too, so a run that did not name an ini file
+/// still finds the same codes (the ini path is empty until a file is loaded, and that must not send the game to a stray "cheats" folder
+/// below its working directory).
+std::filesystem::path exe_dir() {
+#if defined(_WIN32)
+    char buf[MAX_PATH];
+    const DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    if (n && n < MAX_PATH) return std::filesystem::path(std::filesystem::u8path(std::string(buf, n))).parent_path();
+#endif
+    std::error_code ec;
+    const std::filesystem::path p = std::filesystem::current_path(ec);
+    return ec ? std::filesystem::path(".") : p;
+}
+
 std::string dir() {
     const std::string ini = config_file_path();
-    if (ini.empty()) return "cheats";
-    return u8(std::filesystem::path(std::filesystem::u8path(ini)).parent_path() / "cheats");
+    const std::filesystem::path base =
+        ini.empty() ? exe_dir() : std::filesystem::path(std::filesystem::u8path(ini)).parent_path();
+    return u8(base / "cheats");
 }
 
 void reload() {
@@ -318,6 +333,9 @@ void tick() {
     // The unit cheats work on the records the game's own code offered (nxrt/units.h), so they need no scan and no launcher. The switch
     // is [cheats] infinite_hp; the writes are guarded like the code runner's.
     if (units::infinite_hp()) units::fill_hp();
+    // Test aid ([test] units_scan = 1): keep a heap walk going even when the F1 page is closed, so a scripted run can check the
+    // records. A normal run scans only from the F1 page, where a battle is on screen.
+    if (config_get_bool("test", "units_scan", false)) units::tick();
 }
 
 }  // namespace nxrt::cheats
