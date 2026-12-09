@@ -378,12 +378,39 @@ impl Slot {
             // page already lists and restores.
             crate::saves::keep_slot_backup(&self.path).map_err(|e| format!("keeping the previous save: {e}"))?;
         }
+        // The bytes that are on disk right now, so a failed read-back can put them back exactly.
+        let previous = self.raw.clone();
         let tmp = with_suffix(&self.path, ".tmp");
         std::fs::write(&tmp, &bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
+        // A written file is not a valid slot until it has been read back from disk and parsed. The checks above ran on the
+        // bytes in memory; a short write, a failing disk or another program touching the file would not show up there. If
+        // the read-back fails or holds a different payload, the bytes from before the save are put back, so a save either
+        // lands verified or leaves the slot as it was.
+        let read_back = std::fs::read(&self.path)
+            .map_err(|e| format!("reading back {}: {e}", self.path.display()))
+            .and_then(|raw| Self::checked(&self.path, raw, "saved slot"));
+        let saved = match read_back {
+            Ok(slot) if slot.payload == check.payload => slot,
+            Ok(_) => {
+                let _ = std::fs::write(&tmp, &previous);
+                let _ = std::fs::rename(&tmp, &self.path);
+                return Err(
+                    "the saved slot read back from disk with a different payload, so the file from before the save was put back"
+                        .into(),
+                );
+            }
+            Err(e) => {
+                let _ = std::fs::write(&tmp, &previous);
+                let _ = std::fs::rename(&tmp, &self.path);
+                return Err(format!(
+                    "the saved slot did not read back from disk ({e}), so the file from before the save was put back"
+                ));
+            }
+        };
         self.zstd_at = self.zstd_at.min(bytes.len());
         self.raw = bytes;
-        self.payload = check.payload;
+        self.payload = saved.payload;
         Ok(())
     }
 
@@ -2377,6 +2404,28 @@ mod edits {
         let file = dir.join("Auto");
         std::fs::write(&file, slot_bytes(&synthetic_payload())).unwrap();
         round_trip(super::Slot::open(&file).unwrap(), &ids, &file);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A save is reported as done only after the file has been read back from disk: the bytes on disk are the bytes the
+    /// editor built, and they reopen with the edit in place.
+    #[test]
+    fn a_save_is_verified_by_reading_the_file_back() {
+        let dir = std::env::temp_dir().join(format!("ew-readback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Auto");
+        std::fs::write(&file, slot_bytes(&synthetic_payload())).unwrap();
+        let mut s = super::Slot::open(&file).unwrap();
+        let mut pl = s.player().expect("a player record");
+        pl.gold = 987_654;
+        s.set_player(&pl);
+        s.save().expect("the save verifies");
+        assert_eq!(std::fs::read(&file).unwrap(), s.to_bytes(), "the file holds the bytes the editor built");
+        let reopened = super::Slot::open(&file).unwrap();
+        assert_eq!(reopened.player().unwrap().gold, 987_654);
+        assert!(reopened.verify().is_empty(), "{:?}", reopened.verify());
+        reopened.native_check().expect("the game's decoder accepts the file");
         let _ = std::fs::remove_dir_all(dir);
     }
 

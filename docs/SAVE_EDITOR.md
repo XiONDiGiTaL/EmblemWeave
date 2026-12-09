@@ -53,6 +53,12 @@ not reliable enough to expose.
    and decode the frame with the native zstd decoder.
 4. Require the decoded payload to equal the edited payload.
 5. Write `<slot>.tmp` and rename it over the slot only after all checks pass.
+6. Read the file back from disk, parse it again, and require its checksums, its
+   native decode and its payload to agree with the edit. Those checks in step 3
+   ran on the bytes in memory; a short write, a failing disk or another program
+   touching the file would not show up there. If the read-back fails, the bytes
+   from before the save are put back, so a save either lands verified or leaves
+   the slot as it was.
 
 A failed check leaves the slot untouched and returns the reason to the page.
 `Slot::restore_original` validates the `.orig` copy the same way, copies the
