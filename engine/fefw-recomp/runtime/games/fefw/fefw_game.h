@@ -131,6 +131,10 @@ MouseInfo mouse_info();
 void prompts_install(play::GameHost* host);
 void prompts_remove();
 void prompts_frame();      // main thread, once per frame (GamePlay::frame)
+// fefw_units.cpp: the live unit records, taken from the game's own level and max HP getters (nxrt/units.h) at 0x2af810 and 0x477be0.
+// Installed from play_install; both hooks are entry hooks that leave the getter's result alone.
+void units_install(uint64_t base);
+
 // fefw_sort.cpp: issue #143, f_710124f480's insert-after path. sort_tail_guard is the inline hook at 0x124f5f8 (the tests call it
 // directly); sort_install registers it and returns the hook id (0 when it could not register).
 void sort_tail_guard(::Ctx* c, uint64_t addr, void* user);

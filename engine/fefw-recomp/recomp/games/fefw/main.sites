@@ -194,3 +194,14 @@ entryhook 0x7100d039e0
 # exclusive-item count was read through a null class pointer (address 0x80). `csel x8, xzr, x22, eq` -> `mov x8, x22`: x8 is never null.
 # From xinthefreefallxai/ObeliskChamber patches/unitinfo_animal_crashfix.
 patch 0x7101703498 9a9603e8 aa1603e8
+# unit records (runtime games/fefw/fefw_units.cpp, nxrt/units.h: the engine's unit cheats). A unit object keeps its stat record
+# inline at +0x7B0: current HP word +0x7BC, level byte +0x7E1, EXP total u16 +0x7E2, max HP byte +0x7E6. Two functions prove it:
+# main + 0x120b400 copies exactly those fields between two objects + 0x7B0 (called from unit management at 0x1213ab8), and
+# main + 0x165b1f0 reads [x0, #0x7bc], subtracts one and stores it back (the damage tick). These four sites are the only ones where
+# a pointer is certainly a unit: the level setter is handed the record itself (`strb w1, [x0, #0x31]`), the record copy is called
+# from 0x1213ab8 with `x8 + 0x7b0` and `x9 + 0x7b0`, and both HP functions read [x0, #0x7bc]. The launcher's Find Units used other
+# offsets (+0x20 / +0x26 / +0x2C), which is why it found nothing for this build (issues 151 and 76).
+entryhook 0x71002af820
+inline 0x7101213ab0
+entryhook 0x710165b1f0
+entryhook 0x71012b4b20
