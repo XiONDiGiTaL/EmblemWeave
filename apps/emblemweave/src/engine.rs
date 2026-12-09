@@ -8013,6 +8013,124 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
             "Present guard is off on an Intel integrated GPU; this may cause GPU device loss (VK_ERROR_DEVICE_LOST). Consider 'Automatic' or 'Always on'",
         ));
     }
+
+    // VRAM budget validation: estimate memory pressure from settings
+    // Find the selected GPU's VRAM and budget info from detailed profiles
+    if let Some(profiles) = crate::gpu::cached_profiles() {
+        if let Some(profile) = profiles.iter().find(|p| p.device.name == selected_gpu_name) {
+            if let Some(heap) = profile.largest_device_local_heap() {
+                let vram_budget_mb = heap.budget_mb.unwrap_or(heap.size_mb);
+                let vram_usage_mb = heap.usage_mb.unwrap_or(0);
+                let available_mb = vram_budget_mb.saturating_sub(vram_usage_mb);
+
+                // Estimate VRAM usage from settings (rough heuristic)
+                let base_vram_mb = match graphics.quality.as_str() {
+                    "Enhanced" => 1500, // higher resolution textures
+                    _ => 800,
+                };
+                let render_scale_factor = graphics.render_scale.max(0.5);
+                let upscale_factor = match graphics.upscale_quality.as_str() {
+                    "Ultra performance" => 0.33,
+                    "Performance" => 0.5,
+                    "Balanced" => 0.67,
+                    "Quality" => 0.75,
+                    _ => 1.0, // Native
+                };
+                let frame_gen_overhead = if graphics.frame_gen != "Off" { 1.3 } else { 1.0 };
+                let re_shade_overhead = if graphics.re_shade { 1.15 } else { 1.0 };
+
+                let estimated_vram = (base_vram_mb as f32
+                    * render_scale_factor * render_scale_factor
+                    * upscale_factor
+                    * frame_gen_overhead
+                    * re_shade_overhead) as u64;
+
+                // Warn if estimated usage exceeds 80% of available VRAM
+                if estimated_vram > (available_mb * 4 / 5) && available_mb > 0 {
+                    warnings.push(crate::i18n::tr_args(
+                        "Estimated VRAM usage ({estimated} MiB) may exceed 80% of available GPU memory ({available} MiB free of {budget} MiB budget). Consider lowering render scale, upscaler quality, or texture quality.",
+                        &[
+                            ("estimated", estimated_vram.to_string()),
+                            ("available", available_mb.to_string()),
+                            ("budget", vram_budget_mb.to_string()),
+                        ],
+                    ));
+                }
+                // Error if estimated usage exceeds VRAM budget
+                if estimated_vram > vram_budget_mb && vram_budget_mb > 0 {
+                    errors.push(crate::i18n::tr_args(
+                        "Estimated VRAM usage ({estimated} MiB) exceeds GPU memory budget ({budget} MiB). This configuration will likely fail to launch. Reduce render scale, upscaler quality, or texture quality.",
+                        &[
+                            ("estimated", estimated_vram.to_string()),
+                            ("budget", vram_budget_mb.to_string()),
+                        ],
+                    ));
+                }
+            }
+        }
+    }
+
+    // Shader precompilation validation
+    if !graphics.shader_precompile {
+        // Check if GPU is discrete - shader precompile is more important for discrete GPUs
+        // to avoid first-frame stutters, but on integrated GPUs it can increase memory pressure
+        if selected_gpu_kind.eq_ignore_ascii_case("Discrete") {
+            warnings.push(crate::i18n::tr(
+                "Shader precompilation is off. On discrete GPUs this may cause visible stutters when new materials appear. Consider enabling it for smoother gameplay.",
+            ));
+        } else if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
+            warnings.push(crate::i18n::tr(
+                "Shader precompilation is off. This reduces memory pressure but may cause stutters when new shaders compile during gameplay. Consider enabling if you experience hitches.",
+            ));
+        }
+    } else if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
+        // Precompile on integrated GPU increases memory pressure
+        if graphics.render_scale > 1.0 || graphics.quality.eq_ignore_ascii_case("Enhanced") {
+            warnings.push(crate::i18n::tr(
+                "Shader precompilation is on with high render scale or Enhanced quality. This combination increases memory pressure on integrated GPUs and may cause instability.",
+            ));
+        }
+    }
+
+    // ASTC quality validation for integrated GPUs
+    if selected_gpu_kind.eq_ignore_ascii_case("Integrated")
+        && graphics.astc_quality.eq_ignore_ascii_case("Uncompressed")
+    {
+        warnings.push(crate::i18n::tr(
+            "ASTC quality 'Uncompressed' on an integrated GPU uses significantly more VRAM and shared system memory. Consider 'High' or 'Fast' to reduce memory pressure.",
+        ));
+    }
+
+    // Upscale quality compatibility with frame generation
+    if graphics.frame_gen != "Off"
+        && matches!(
+            graphics.upscale_quality.as_str(),
+            "Performance" | "Ultra performance"
+        )
+    {
+        warnings.push(crate::i18n::tr(
+            "Frame generation with 'Performance' or 'Ultra performance' upscaler quality may produce visible artifacts in interpolated frames. Consider 'Balanced' or 'Quality' for better image stability.",
+        ));
+    }
+
+    // Shader cache validation: warn about stale pipeline cache
+    // The engine uses pipeline_cache.bin and spirv.preload.pack in the run folder.
+    // If these are from an older build or different driver, they can cause issues.
+    let run_dir = run_dir();
+    if let Some(dir) = run_dir {
+        let pipeline_cache = dir.join("pipeline_cache.bin");
+        let shader_preload = dir.join("spirv.preload.pack");
+        if pipeline_cache.is_file() || shader_preload.is_file() {
+            // Check if the cache files are older than the current engine build
+            // This is a heuristic - we can't easily check driver version, but we can
+            // warn if the files exist and the user is changing upscaler/frame gen settings
+            if graphics.frame_gen != "Off" || graphics.upscaling != "Off" {
+                warnings.push(crate::i18n::tr(
+                    "Shader cache files (pipeline_cache.bin, spirv.preload.pack) exist from a previous run. Changing upscaler or frame generation settings may require a shader recompilation. If you experience crashes or rendering issues, use 'Reset graphics' to clear the cache.",
+                ));
+            }
+        }
+    }
 }
 
 // Check for incompatible combinations
