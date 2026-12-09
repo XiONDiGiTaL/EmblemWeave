@@ -73,7 +73,7 @@ When it recognises a copy, the Mods page's **Conflicts** section reports:
 
 | Situation | What the page says |
 | --- | --- |
-| Both variants switched on | Both replace the same files (519 message tables, the layout and the voice table). The later folder wins, so the text is a mix. A button switches to either variant. |
+| Both variants switched on | Both replace the same files (519 message tables, the layout and the voice table). The later folder wins, so the text is a mix. A button switches to either variant. No Trinity ModWeave composition starts for these files: they are the same paths with different text, so only a switch can decide them. |
 | The same variant installed twice | Both copies replace the same files; remove one. |
 | The release names neither variant | The launcher cannot tell which version it is, or warn when the other one is installed. |
 | The patch is for another game build | The release supports version 1.0 only. The code patch is not applied to another build. |
