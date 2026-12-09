@@ -69,11 +69,36 @@ therefore reversible too.
 
 ## UI behaviour
 
-- Current and proposed values are separate; **Revert** discards the proposal.
-- **Save** stays disabled when nothing changed and reports validation errors.
+- Current and proposed values are separate; **Revert** puts every field back
+  to its saved value.
+- **Save changes** stays disabled when nothing changed and reports validation
+  errors.
 - **Restore original** asks first and reopens the slot afterward.
 - A malformed slot, a failed checksum or a frame the game's decoder rejects is
   shown as an error instead of being written.
+
+## Undo, redo and a field's own revert
+
+Every edit is a step in a session history: **Undo** and **Redo** walk it, and
+Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y do the same from the keyboard. A run of values
+from one drag joins one step, so a held number is one undo, not one per frame.
+A new edit after an undo drops the redo steps. **Save changes** writes the file
+and starts the history over from what it wrote; nothing else in the session
+touches the slot.
+
+Each editable value has its own **Revert**: a small button next to the player
+fields, the name, a convoy quantity, a support pair and a flag, and a
+right-click menu on each unit level, experience, max HP and stat cell. It puts
+back only that one value, taken from the last save, and joins the undo history
+like any other edit.
+
+The editor title and a line above the fields say **unsaved changes** while the
+session differs from the last save. **Close** then asks before it throws the
+session away; the slot file is not touched either way.
+
+`pages::saves::editor_tests` covers the history: the dirty state against the
+saved values, undo and redo order, one drag as one step, a new edit clearing the
+redo steps, and a single-field revert leaving every other field alone.
 
 ## Tests
 

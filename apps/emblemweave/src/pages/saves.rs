@@ -125,6 +125,305 @@ pub struct ManageDialog {
     slots: Option<Vec<crate::saves::SlotInfo>>,
 }
 
+/// Every editable value of one editor session, taken as a whole. Undo, redo and
+/// the saved-value comparison all work on snapshots of this.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct Edits {
+    player: Option<Player>,
+    units: Vec<Unit>,
+    name: Option<String>,
+    convoy: Option<Convoy>,
+    convoy_qty: Vec<u16>,
+    flags: Vec<Flag>,
+    support: Option<SupportTable>,
+}
+
+/// One editable field, named well enough for its Revert control and for a test.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Field {
+    Gold,
+    Renown,
+    Karma,
+    Name,
+    UnitLevel(usize),
+    UnitExp(usize),
+    UnitMaxHp(usize),
+    UnitStat(usize, usize),
+    ConvoyQty(usize),
+    Flag(usize),
+    Support(usize),
+}
+
+/// One undoable step: the state before it, and what the edit was.
+#[derive(Clone)]
+struct Step {
+    label: String,
+    before: Edits,
+}
+
+/// Two edits with the same label less than this apart count as one step, so
+/// dragging a number is one undo, not one per frame.
+const COALESCE: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// The undo/redo history of one editor session, plus the values of its last
+/// save. Nothing here touches the slot file.
+struct Session {
+    saved: Edits,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    last: Option<(String, std::time::Instant)>,
+}
+
+impl Session {
+    fn new(saved: Edits) -> Self {
+        Self { saved, undo: Vec::new(), redo: Vec::new(), last: None }
+    }
+
+    /// True when the editor holds a value that differs from the last save.
+    fn dirty(&self, now: &Edits) -> bool {
+        *now != self.saved
+    }
+
+    /// Record the step from `before` to `now`, when the two differ.
+    fn note(&mut self, before: &Edits, now: &Edits) {
+        if before == now {
+            return;
+        }
+        let label = diff_label(before, now);
+        let merge = self
+            .last
+            .as_ref()
+            .is_some_and(|(l, t)| *l == label && t.elapsed() < COALESCE);
+        self.redo.clear();
+        if !merge {
+            self.undo.push(Step { label: label.clone(), before: before.clone() });
+            if self.undo.len() > 200 {
+                self.undo.remove(0);
+            }
+        }
+        self.last = Some((label, std::time::Instant::now()));
+    }
+
+    /// The state to go back to, with the label of the step that is undone.
+    fn undo(&mut self, now: &Edits) -> Option<(Edits, String)> {
+        let step = self.undo.pop()?;
+        self.redo.push(Step { label: step.label.clone(), before: now.clone() });
+        self.last = None;
+        Some((step.before, step.label))
+    }
+
+    fn redo(&mut self, now: &Edits) -> Option<(Edits, String)> {
+        let step = self.redo.pop()?;
+        self.undo.push(Step { label: step.label.clone(), before: now.clone() });
+        self.last = None;
+        Some((step.before, step.label))
+    }
+
+    /// Save wrote these values: they are the new baseline and the history starts over.
+    fn mark_saved(&mut self, now: Edits) {
+        self.saved = now;
+        self.undo.clear();
+        self.redo.clear();
+        self.last = None;
+    }
+
+    fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|s| s.label.as_str())
+    }
+
+    fn redo_label(&self) -> Option<&str> {
+        self.redo.last().map(|s| s.label.as_str())
+    }
+}
+
+/// What the first difference between two states is, for the undo list and the
+/// message a press of Undo or Redo shows.
+fn diff_label(before: &Edits, after: &Edits) -> String {
+    if before.player != after.player {
+        if let (Some(b), Some(a)) = (before.player, after.player) {
+            if b.gold != a.gold {
+                return crate::i18n::tr("Gold");
+            }
+            if b.renown != a.renown {
+                return crate::i18n::tr("Renown");
+            }
+            if b.karma != a.karma {
+                return crate::i18n::tr("Karma Shards");
+            }
+        }
+        return crate::i18n::tr("Player");
+    }
+    if before.name != after.name {
+        return crate::i18n::tr("Main character name");
+    }
+    if before.units != after.units {
+        for (i, a) in after.units.iter().enumerate() {
+            let Some(b) = before.units.get(i) else { break };
+            if b == a {
+                continue;
+            }
+            let what = if b.level != a.level {
+                crate::i18n::tr("level")
+            } else if b.exp != a.exp {
+                crate::i18n::tr("experience")
+            } else if b.max_hp != a.max_hp {
+                crate::i18n::tr("max HP")
+            } else if b.stats != a.stats {
+                crate::i18n::tr("stats")
+            } else if b.class != a.class {
+                crate::i18n::tr("class")
+            } else {
+                crate::i18n::tr("record")
+            };
+            return format!("{}: {what}", a.name);
+        }
+        return crate::i18n::tr("Units");
+    }
+    if before.convoy_qty != after.convoy_qty {
+        return crate::i18n::tr("Convoy quantity");
+    }
+    if before.convoy != after.convoy {
+        return crate::i18n::tr("Convoy");
+    }
+    if before.flags != after.flags {
+        return crate::i18n::tr("Named flag");
+    }
+    if before.support != after.support {
+        return crate::i18n::tr("Support points");
+    }
+    crate::i18n::tr("Edit")
+}
+
+/// Put one field back to its last saved value. Returns whether it changed
+/// anything, so a caller can say so.
+fn revert_field(now: &mut Edits, saved: &Edits, f: Field) -> bool {
+    let before = now.clone();
+    match f {
+        Field::Gold => {
+            if let (Some(p), Some(s)) = (now.player.as_mut(), saved.player.as_ref()) {
+                p.gold = s.gold;
+            }
+        }
+        Field::Renown => {
+            if let (Some(p), Some(s)) = (now.player.as_mut(), saved.player.as_ref()) {
+                p.renown = s.renown;
+            }
+        }
+        Field::Karma => {
+            if let (Some(p), Some(s)) = (now.player.as_mut(), saved.player.as_ref()) {
+                p.karma = s.karma;
+            }
+        }
+        Field::Name => now.name = saved.name.clone(),
+        Field::UnitLevel(i) => {
+            if let (Some(u), Some(s)) = (now.units.get_mut(i), saved.units.get(i)) {
+                u.level = s.level;
+            }
+        }
+        Field::UnitExp(i) => {
+            if let (Some(u), Some(s)) = (now.units.get_mut(i), saved.units.get(i)) {
+                u.exp = s.exp;
+            }
+        }
+        Field::UnitMaxHp(i) => {
+            if let (Some(u), Some(s)) = (now.units.get_mut(i), saved.units.get(i)) {
+                u.max_hp = s.max_hp;
+            }
+        }
+        Field::UnitStat(i, k) => {
+            if let (Some(u), Some(s)) = (now.units.get_mut(i), saved.units.get(i)) {
+                if let Some(v) = u.stats.get_mut(k) {
+                    *v = s.stats.get(k).copied().unwrap_or(*v);
+                }
+            }
+        }
+        Field::ConvoyQty(i) => {
+            if let (Some(q), Some(s)) = (now.convoy_qty.get_mut(i), saved.convoy_qty.get(i)) {
+                *q = *s;
+            }
+        }
+        Field::Flag(i) => {
+            if let (Some(f), Some(s)) = (now.flags.get_mut(i), saved.flags.get(i)) {
+                f.value = s.value;
+            }
+        }
+        Field::Support(i) => {
+            let Some(s) = saved.support.as_ref().and_then(|t| t.points.get(i)).map(|p| p.points) else {
+                return false;
+            };
+            if let Some(p) = now.support.as_mut().and_then(|t| t.points.get_mut(i)) {
+                p.points = s;
+            }
+        }
+    }
+    *now != before
+}
+
+/// The name a field has in its ↺ hover text and its context menu.
+fn field_name(now: &Edits, f: Field) -> String {
+    let unit = |i: usize| {
+        now.units
+            .get(i)
+            .map(|u| u.name.clone())
+            .unwrap_or_else(|| format!("#{}", i + 1))
+    };
+    match f {
+        Field::Gold => crate::i18n::tr("Gold"),
+        Field::Renown => crate::i18n::tr("Renown"),
+        Field::Karma => crate::i18n::tr("Karma Shards"),
+        Field::Name => crate::i18n::tr("Main character name"),
+        Field::UnitLevel(i) => format!("{}: {}", unit(i), crate::i18n::tr("level")),
+        Field::UnitExp(i) => format!("{}: {}", unit(i), crate::i18n::tr("experience")),
+        Field::UnitMaxHp(i) => format!("{}: {}", unit(i), crate::i18n::tr("max HP")),
+        Field::UnitStat(i, k) => format!(
+            "{}: {}",
+            unit(i),
+            STAT_NAMES.get(k).copied().unwrap_or("stat")
+        ),
+        Field::ConvoyQty(i) => format!("{} {}", crate::i18n::tr("Convoy row"), i + 1),
+        Field::Flag(i) => format!("{} {}", crate::i18n::tr("Flag"), i + 1),
+        Field::Support(i) => format!("{} {}", crate::i18n::tr("Support pair"), i + 1),
+    }
+}
+
+/// A small Revert that puts the saved value of one field back. `changed` is
+/// false when the field already holds that value, which disables the control.
+fn revert_button(ui: &mut egui::Ui, changed: bool, f: Field, what: &str, requests: &mut Vec<Field>) {
+    let hint = crate::i18n::tr("Revert {} to the saved value").replacen("{}", what, 1);
+    let resp = ui
+        .add_enabled(changed, egui::Button::new(crate::i18n::tr("Revert")).small())
+        .on_hover_text(hint);
+    if resp.clicked() {
+        requests.push(f);
+    }
+}
+
+/// The same control for a cell that has no room for a button: right-click the
+/// value, then choose the revert.
+fn cell_revert(
+    resp: &egui::Response,
+    changed: bool,
+    f: Field,
+    what: &str,
+    requests: &mut Vec<Field>,
+) {
+    resp.context_menu(|ui| {
+        let label = crate::i18n::tr("Revert {} to the saved value").replacen("{}", what, 1);
+        if ui.add_enabled(changed, egui::Button::new(label)).clicked() {
+            requests.push(f);
+            ui.close();
+        }
+    });
+}
+
 pub struct Editor {
     slot: Slot,
     player: Option<Player>,
@@ -141,18 +440,57 @@ pub struct Editor {
     support: Option<SupportTable>,
     support_filter: String,
     support_all: bool,
-    original: (
-        Option<Player>,
-        Vec<Unit>,
-        Option<String>,
-        Option<Convoy>,
-        Vec<u16>,
-        Vec<Flag>,
-        Option<SupportTable>,
-    ),
+    /// The values of the last save and this session's undo/redo history. It is
+    /// the baseline that "unsaved changes" and each field's ↺ compare against.
+    history: Session,
     /// The user pressed Restore original once; the second press is the
     /// confirmation that replaces the edited slot.
     restore_confirm: bool,
+    /// Close was pressed while the session held unsaved edits: the body asks
+    /// before it throws them away.
+    confirm_discard: bool,
+}
+
+impl Editor {
+    /// The whole editable state, cloned. The editor's fields stay the one copy
+    /// the widgets write to; this is only a snapshot.
+    fn edits(&self) -> Edits {
+        Edits {
+            player: self.player,
+            units: self.units.clone(),
+            name: self.name.clone(),
+            convoy: self.convoy.clone(),
+            convoy_qty: self.convoy_qty.clone(),
+            flags: self.flags.clone(),
+            support: self.support.clone(),
+        }
+    }
+
+    fn apply_edits(&mut self, e: Edits) {
+        self.player = e.player;
+        self.units = e.units;
+        self.name = e.name;
+        self.convoy = e.convoy;
+        self.convoy_qty = e.convoy_qty;
+        self.flags = e.flags;
+        self.support = e.support;
+    }
+
+    fn dirty(&self) -> bool {
+        self.history.dirty(&self.edits())
+    }
+
+    /// Put one field back to its saved value. The change joins the undo history
+    /// like any edit, so it can be undone.
+    fn revert(&mut self, f: Field) -> bool {
+        let mut now = self.edits();
+        if revert_field(&mut now, &self.history.saved, f) {
+            self.apply_edits(now);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -370,36 +708,21 @@ fn relocalize_editor(app: &mut App) {
     let Some(ed) = app.saves_ui.editor.as_mut() else {
         return;
     };
-    if (&ed.player, &ed.units, &ed.name, &ed.convoy, &ed.convoy_qty, &ed.flags, &ed.support)
-        != (
-            &ed.original.0,
-            &ed.original.1,
-            &ed.original.2,
-            &ed.original.3,
-            &ed.original.4,
-            &ed.original.5,
-            &ed.original.6,
-        )
-    {
+    if ed.dirty() {
         return;
     }
     let player = ed.slot.player();
     let units = ed.slot.units(&ids);
     let name = ed.slot.character_name();
     let support = ed.slot.support_points(&ids);
-    ed.original = (
-        player,
-        units.clone(),
-        name.clone(),
-        ed.original.3.clone(),
-        ed.original.4.clone(),
-        ed.original.5.clone(),
-        support.clone(),
-    );
     ed.player = player;
     ed.units = units;
     ed.name = name;
     ed.support = support;
+    // The same values under the game's own names: the baseline moves with them,
+    // so a finished read is not an unsaved edit.
+    let saved = ed.edits();
+    ed.history = Session::new(saved);
 }
 
 /// Open a slot in the editor. Profile slots work too: the editor writes the
@@ -427,16 +750,18 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         .unwrap_or_default();
     let flags: Vec<Flag> = slot.flag_maps().into_iter().flat_map(|m| m.flags).collect();
     let support = slot.support_points(&ids);
+    let saved = Edits {
+        player,
+        units: units.clone(),
+        name: name.clone(),
+        convoy: convoy.clone(),
+        convoy_qty: convoy_qty.clone(),
+        flags: flags.clone(),
+        support: support.clone(),
+    };
     app.saves_ui.editor = Some(Editor {
-        original: (
-            player,
-            units.clone(),
-            name.clone(),
-            convoy.clone(),
-            convoy_qty.clone(),
-            flags.clone(),
-            support.clone(),
-        ),
+        history: Session::new(saved),
+        confirm_discard: false,
         slot,
         player,
         units,
@@ -2976,6 +3301,13 @@ fn editor(
     let mut saved = false;
     let mut reopen = None;
     let mut restore_now = false;
+    let mut requests: Vec<Field> = Vec::new();
+    let mut want_undo = false;
+    let mut want_redo = false;
+    let mut clear_history = false;
+    // The state this frame started with: the widgets edit `ed` in place, and the
+    // difference to this snapshot becomes one undo step.
+    let mut before = ed.edits();
     let named = !ids.people.is_empty();
     let ids_loading = app.saves_ui.ids_loading;
     let name_limit = ed.slot.character_name_limit();
@@ -2985,18 +3317,33 @@ fn editor(
         .as_ref()
         .map(|c| (0..c.slots.len()).map(|i| c.item_id(&ed.slot.payload, i)).collect())
         .unwrap_or_default();
+    let dirty_at_start = ed.dirty();
     let title = format!(
-        "Editing {}",
+        "Editing {}{}",
         ed.slot
             .path
             .file_name()
             .unwrap_or_default()
-            .to_string_lossy()
+            .to_string_lossy(),
+        if dirty_at_start {
+            crate::i18n::tr(" — unsaved changes")
+        } else {
+            String::new()
+        }
     );
     widgets::section(ui, p, &title, |ui| {
         let problems = ed.slot.verify();
         if !problems.is_empty() {
             widgets::status_line(ui, p, Tone::Warn, "Checksums", &problems.join(", "));
+        }
+        if dirty_at_start {
+            widgets::status_line(
+                ui,
+                p,
+                Tone::Warn,
+                "Unsaved changes",
+                "The slot file is not touched until you press Save changes. Undo, redo and each field's Revert work on this session only.",
+            );
         }
         if let Some(pl) = ed.player.as_mut() {
             ui.horizontal(|ui| {
@@ -3006,6 +3353,8 @@ fn editor(
                         .color(p.ink),
                 );
                 ui.add(egui::DragValue::new(&mut pl.gold).range(0..=9_999_999));
+                let gold_changed = ed.history.saved.player.map(|s| s.gold) != Some(pl.gold);
+                revert_button(ui, gold_changed, Field::Gold, &crate::i18n::tr("Gold"), &mut requests);
                 ui.add_space(18.0);
                 ui.label(
                     crate::i18n::text("Renown")
@@ -3013,6 +3362,8 @@ fn editor(
                         .color(p.ink),
                 );
                 ui.add(egui::DragValue::new(&mut pl.renown).range(0..=999_999));
+                let renown_changed = ed.history.saved.player.map(|s| s.renown) != Some(pl.renown);
+                revert_button(ui, renown_changed, Field::Renown, &crate::i18n::tr("Renown"), &mut requests);
                 ui.add_space(18.0);
                 ui.label(
                     crate::i18n::text("Karma Shards")
@@ -3020,6 +3371,8 @@ fn editor(
                         .color(p.ink),
                 );
                 ui.add(egui::DragValue::new(&mut pl.karma).range(0..=9_999_999));
+                let karma_changed = ed.history.saved.player.map(|s| s.karma) != Some(pl.karma);
+                revert_button(ui, karma_changed, Field::Karma, &crate::i18n::tr("Karma Shards"), &mut requests);
             });
             ui.add_space(6.0);
         } else {
@@ -3037,6 +3390,8 @@ fn editor(
                         .char_limit(name_limit.unwrap_or(0))
                         .desired_width(220.0),
                 );
+                let saved_name = ed.history.saved.name.clone().unwrap_or_default();
+                revert_button(ui, *name != saved_name, Field::Name, &crate::i18n::tr("Main character name"), &mut requests);
             });
             ui.label(
                 crate::i18n::text(format!(
@@ -3093,14 +3448,47 @@ fn editor(
                                         .cloned()
                                         .unwrap_or_else(|| format!("class {:08x}", u.class));
                                 }
-                                ui.add(egui::DragValue::new(&mut u.level).range(1..=99));
-                                ui.add(egui::DragValue::new(&mut u.exp).range(0..=99));
-                                ui.add(
+                                let orig = ed.history.saved.units.get(n);
+                                let lv = ui.add(egui::DragValue::new(&mut u.level).range(1..=99));
+                                cell_revert(
+                                    &lv,
+                                    orig.is_some_and(|s| s.level != u.level),
+                                    Field::UnitLevel(n),
+                                    &format!("{}: {}", u.name, crate::i18n::tr("level")),
+                                    &mut requests,
+                                );
+                                let xp = ui.add(egui::DragValue::new(&mut u.exp).range(0..=99));
+                                cell_revert(
+                                    &xp,
+                                    orig.is_some_and(|s| s.exp != u.exp),
+                                    Field::UnitExp(n),
+                                    &format!("{}: {}", u.name, crate::i18n::tr("experience")),
+                                    &mut requests,
+                                );
+                                let hp = ui.add(
                                     egui::DragValue::new(&mut u.max_hp)
                                         .range(1..=if u.hp_width == 1 { 255 } else { 999 }),
                                 );
-                                for v in u.stats.iter_mut() {
-                                    ui.add(egui::DragValue::new(v).range(0..=255));
+                                cell_revert(
+                                    &hp,
+                                    orig.is_some_and(|s| s.max_hp != u.max_hp),
+                                    Field::UnitMaxHp(n),
+                                    &format!("{}: {}", u.name, crate::i18n::tr("max HP")),
+                                    &mut requests,
+                                );
+                                for (k, v) in u.stats.iter_mut().enumerate() {
+                                    let cell = ui.add(egui::DragValue::new(v).range(0..=255));
+                                    cell_revert(
+                                        &cell,
+                                        orig.is_some_and(|s| s.stats.get(k).copied() != Some(*v)),
+                                        Field::UnitStat(n, k),
+                                        &format!(
+                                            "{}: {}",
+                                            u.name,
+                                            STAT_NAMES.get(k).copied().unwrap_or("stat")
+                                        ),
+                                        &mut requests,
+                                    );
                                 }
                                 ui.end_row();
                             }
@@ -3161,7 +3549,7 @@ fn editor(
                             .color(p.muted),
                     );
                     egui::ScrollArea::vertical().max_height(260.0).id_salt("convoy-scroll").show(ui, |ui| {
-                        egui::Grid::new("convoy-grid").num_columns(3).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                        egui::Grid::new("convoy-grid").num_columns(4).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
                             for (i, item) in convoy_rows.iter().enumerate() {
                                 let name = item
                                     .and_then(|id| ids.items.get(&id))
@@ -3172,8 +3560,18 @@ fn editor(
                                 ui.label(crate::i18n::text(name).color(p.ink));
                                 if item.is_some() {
                                     ui.add(egui::DragValue::new(&mut ed.convoy_qty[i]).range(1..=9999));
+                                    let saved_qty = ed.history.saved.convoy_qty.get(i).copied();
+                                    let what = format!("{} {}", crate::i18n::tr("Convoy row"), i + 1);
+                                    revert_button(
+                                        ui,
+                                        saved_qty != Some(ed.convoy_qty[i]),
+                                        Field::ConvoyQty(i),
+                                        &what,
+                                        &mut requests,
+                                    );
                                 } else {
                                     ui.label(crate::i18n::text("empty").color(p.muted));
+                                    ui.label("");
                                 }
                                 ui.end_row();
                             }
@@ -3223,14 +3621,29 @@ fn editor(
                     .size(12.0)
                     .color(p.muted));
                     egui::ScrollArea::vertical().max_height(300.0).id_salt("supports-scroll").show(ui, |ui| {
-                        egui::Grid::new("supports-grid").num_columns(4).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                        egui::Grid::new("supports-grid").num_columns(5).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
                             for idx in rows.iter().take(400) {
+                                let saved_points = ed
+                                    .history
+                                    .saved
+                                    .support
+                                    .as_ref()
+                                    .and_then(|t| t.points.get(*idx))
+                                    .map(|p| p.points);
                                 let row = &mut table.points[*idx];
                                 ui.label(crate::i18n::text(format!("{} ↔ {}", row.a, row.b)).color(p.ink));
                                 ui.add(
                                     egui::DragValue::new(&mut row.points)
                                         .range(0..=SUPPORT_MAX_POINTS)
                                         .speed(1.0),
+                                );
+                                let what = format!("{}: {} ↔ {}", crate::i18n::tr("Support pair"), row.a, row.b);
+                                revert_button(
+                                    ui,
+                                    saved_points != Some(row.points),
+                                    Field::Support(*idx),
+                                    &what,
+                                    &mut requests,
                                 );
                                 ui.label(crate::i18n::text(format!("Lv {}", support_level(row.points))).color(p.accent_hi));
                                 let next = support_next_level(row.points)
@@ -3291,8 +3704,9 @@ fn editor(
                     .size(12.0)
                     .color(p.muted));
                     egui::ScrollArea::vertical().max_height(280.0).id_salt("flags-scroll").show(ui, |ui| {
-                        egui::Grid::new("flags-grid").num_columns(4).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                        egui::Grid::new("flags-grid").num_columns(5).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
                             for idx in matches.iter().take(400) {
+                                let saved_value = ed.history.saved.flags.get(*idx).map(|f| f.value);
                                 let flag = &mut ed.flags[*idx];
                                 ui.label(crate::i18n::text(format!("#{}", flag.map + 1)).color(p.muted));
                                 ui.label(crate::i18n::text(format!("{:08x}", flag.hash)).color(p.ink))
@@ -3302,6 +3716,19 @@ fn editor(
                                     egui::DragValue::new(&mut flag.value)
                                         .range(0..=if flag.wide { i32::MAX } else { 254 }),
                                 );
+                                let what = format!(
+                                    "{} {} (#{})",
+                                    crate::i18n::tr("Flag"),
+                                    flag.hash,
+                                    flag.map + 1
+                                );
+                                revert_button(
+                                    ui,
+                                    saved_value != Some(flag.value),
+                                    Field::Flag(*idx),
+                                    &what,
+                                    &mut requests,
+                                );
                                 ui.end_row();
                             }
                         });
@@ -3309,16 +3736,26 @@ fn editor(
                 });
         }
         ui.add_space(8.0);
-        let dirty = (&ed.player, &ed.units, &ed.name, &ed.convoy, &ed.convoy_qty, &ed.flags, &ed.support)
-            != (
-                &ed.original.0,
-                &ed.original.1,
-                &ed.original.2,
-                &ed.original.3,
-                &ed.original.4,
-                &ed.original.5,
-                &ed.original.6,
-            );
+        let dirty = ed.dirty();
+        // Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A focused text field keeps
+        // its own undo, so typing is not mixed into the session history.
+        if ui.ctx().memory(|m| m.focused().is_none()) {
+            ui.input(|i| {
+                if !i.modifiers.command {
+                    return;
+                }
+                if i.key_pressed(egui::Key::Z) {
+                    if i.modifiers.shift {
+                        want_redo = true;
+                    } else {
+                        want_undo = true;
+                    }
+                }
+                if i.key_pressed(egui::Key::Y) {
+                    want_redo = true;
+                }
+            });
+        }
         ui.horizontal(|ui| {
             if widgets::primary_button(ui, p, "Save changes", dirty && !running).clicked() {
                 // Stage every edit on a copy: a rejected name, convoy value or
@@ -3349,15 +3786,9 @@ fn editor(
                             Ok(()) => match staged.save() {
                                 Ok(()) => {
                                     ed.slot = staged;
-                                    ed.original = (
-                                        ed.player,
-                                        ed.units.clone(),
-                                        ed.name.clone(),
-                                        ed.convoy.clone(),
-                                        ed.convoy_qty.clone(),
-                                        ed.flags.clone(),
-                                        ed.support.clone(),
-                                    );
+                                    // The written values are the new baseline; the
+                                    // session history starts over from them.
+                                    clear_history = true;
                                     ed.restore_confirm = false;
                                     saved = true;
                                     (
@@ -3375,23 +3806,61 @@ fn editor(
                     }
                 });
             }
-            if widgets::button(ui, p, "Revert", dirty).clicked() {
-                ed.player = ed.original.0;
-                ed.units = ed.original.1.clone();
-                ed.name = ed.original.2.clone();
-                ed.convoy = ed.original.3.clone();
-                ed.convoy_qty = ed.original.4.clone();
-                ed.flags = ed.original.5.clone();
-                ed.support = ed.original.6.clone();
+            let undo_hint = match ed.history.undo_label() {
+                Some(l) => crate::i18n::tr("Undo {}").replacen("{}", l, 1),
+                None => crate::i18n::tr("Nothing to undo"),
+            };
+            if widgets::button(ui, p, "Undo", ed.history.can_undo())
+                .on_hover_text(undo_hint)
+                .clicked()
+            {
+                want_undo = true;
+            }
+            let redo_hint = match ed.history.redo_label() {
+                Some(l) => crate::i18n::tr("Redo {}").replacen("{}", l, 1),
+                None => crate::i18n::tr("Nothing to redo"),
+            };
+            if widgets::button(ui, p, "Redo", ed.history.can_redo())
+                .on_hover_text(redo_hint)
+                .clicked()
+            {
+                want_redo = true;
+            }
+            if widgets::button(ui, p, "Revert", dirty)
+                .on_hover_text(crate::i18n::tr("Put every field back to its saved value"))
+                .clicked()
+            {
+                let baseline = ed.history.saved.clone();
+                ed.apply_edits(baseline);
                 ed.restore_confirm = false;
             }
             if widgets::button(ui, p, "Restore original", ed.slot.has_original() && !running).clicked() {
                 ed.restore_confirm = true;
             }
             if widgets::button(ui, p, "Close", true).clicked() {
-                close = true;
+                if dirty {
+                    ed.confirm_discard = true;
+                } else {
+                    close = true;
+                }
             }
         });
+        if ed.confirm_discard {
+            ui.add_space(4.0);
+            let note = crate::i18n::tr(
+                "This session has edits that are not saved. Closing throws them away. The slot file is not touched, and Save changes is the only way to keep them.",
+            );
+            widgets::error_note(ui, p, &note);
+            ui.horizontal(|ui| {
+                if widgets::primary_button(ui, p, "Throw the edits away and close", !running).clicked() {
+                    ed.confirm_discard = false;
+                    close = true;
+                }
+                if widgets::button(ui, p, "Keep editing", true).clicked() {
+                    ed.confirm_discard = false;
+                }
+            });
+        }
         if ed.restore_confirm {
             ui.add_space(4.0);
             widgets::error_note(
@@ -3409,6 +3878,38 @@ fn editor(
             });
         }
     });
+    if clear_history {
+        ed.history.mark_saved(ed.edits());
+        before = ed.edits();
+    }
+    for f in std::mem::take(&mut requests) {
+        ed.revert(f);
+    }
+    if want_undo {
+        let now = ed.edits();
+        if let Some((state, label)) = ed.history.undo(&now) {
+            ed.apply_edits(state);
+            before = ed.edits();
+            message = Some((
+                format!("Undid {label}. Nothing is written until you press Save changes."),
+                Tone::Ok,
+            ));
+        }
+    }
+    if want_redo {
+        let now = ed.edits();
+        if let Some((state, label)) = ed.history.redo(&now) {
+            ed.apply_edits(state);
+            before = ed.edits();
+            message = Some((
+                format!("Redid {label}. Nothing is written until you press Save changes."),
+                Tone::Ok,
+            ));
+        }
+    }
+    // A revert from this frame is one undo step, like any other edit.
+    let after = ed.edits();
+    ed.history.note(&before, &after);
     if restore_now {
         let result = app
             .saves_ui
@@ -3476,6 +3977,189 @@ fn class_picker(
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+
+    fn player(gold: u32, renown: u32, karma: u32) -> Player {
+        Player { gold, renown, karma }
+    }
+
+    fn unit(level: u8, exp: u8, max_hp: u16) -> Unit {
+        Unit {
+            at: 0,
+            name: "Theodora".to_string(),
+            class: 0,
+            class_name: String::new(),
+            stats_at: 0,
+            stats: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            level_at: 0,
+            level,
+            exp,
+            max_hp,
+            hp_width: 2,
+            masteries: Vec::new(),
+            classes: Vec::new(),
+            items: Vec::new(),
+            spells: Vec::new(),
+        }
+    }
+
+    /// Two units, a player record, two convoy rows and one flag: enough to tell
+    /// one field from another.
+    fn edits() -> Edits {
+        Edits {
+            player: Some(player(100, 20, 5)),
+            units: vec![unit(6, 27, 34), unit(5, 10, 30)],
+            name: Some("Theodora".into()),
+            convoy: None,
+            convoy_qty: vec![3, 7],
+            flags: vec![Flag { map: 0, hash: 7, value_at: 0, wide: false, value: 1 }],
+            support: None,
+        }
+    }
+
+    #[test]
+    fn a_session_is_dirty_only_while_it_differs_from_its_saved_values() {
+        let saved = edits();
+        let mut session = Session::new(saved.clone());
+        assert!(!session.dirty(&saved));
+        let mut now = saved.clone();
+        now.player.as_mut().unwrap().gold = 200;
+        assert!(session.dirty(&now));
+        session.mark_saved(now.clone());
+        assert!(!session.dirty(&now));
+        assert!(!session.can_undo());
+        assert!(!session.can_redo());
+    }
+
+    #[test]
+    fn undo_steps_back_through_the_edits_and_redo_returns_them() {
+        let saved = edits();
+        let mut session = Session::new(saved.clone());
+
+        let mut one = saved.clone();
+        one.player.as_mut().unwrap().gold = 200;
+        session.note(&saved, &one);
+
+        // A different field is its own step, even in the same second.
+        let mut two = one.clone();
+        two.units[0].level = 9;
+        session.note(&one, &two);
+        assert_eq!(session.undo.len(), 2);
+
+        let (state, label) = session.undo(&two).expect("a step to undo");
+        assert_eq!(state, one);
+        assert!(label.contains("level"), "label {label:?}");
+
+        let (state, _) = session.undo(&state).expect("a step to undo");
+        assert_eq!(state, saved);
+        assert!(!session.can_undo());
+
+        let (state, _) = session.redo(&state).expect("a step to redo");
+        assert_eq!(state, one);
+    }
+
+    #[test]
+    fn a_held_edit_is_one_undo_step() {
+        let saved = edits();
+        let mut session = Session::new(saved.clone());
+        // A drag arrives as a run of values, one frame apart.
+        let mut previous = saved.clone();
+        for gold in 101..=140u32 {
+            let mut now = saved.clone();
+            now.player.as_mut().unwrap().gold = gold;
+            session.note(&previous, &now);
+            previous = now;
+        }
+        assert_eq!(session.undo.len(), 1, "one drag is one step");
+        let (state, _) = session.undo(&previous).expect("the drag to undo");
+        assert_eq!(state.player.unwrap().gold, 100);
+    }
+
+    #[test]
+    fn a_new_edit_clears_the_redo_steps() {
+        let saved = edits();
+        let mut session = Session::new(saved.clone());
+        let mut now = saved.clone();
+        now.player.as_mut().unwrap().gold = 300;
+        session.note(&saved, &now);
+        let (back, _) = session.undo(&now).unwrap();
+        assert!(session.can_redo());
+
+        let mut other = back.clone();
+        other.name = Some("Someone else".into());
+        session.note(&back, &other);
+        assert!(!session.can_redo(), "a new edit drops the steps that were undone");
+    }
+
+    #[test]
+    fn reverting_one_field_leaves_every_other_field_alone() {
+        let saved = edits();
+        let mut now = saved.clone();
+        now.player.as_mut().unwrap().gold = 999;
+        now.player.as_mut().unwrap().renown = 77;
+        now.units[0].level = 40;
+        now.units[0].exp = 50;
+        now.units[1].max_hp = 80;
+        now.convoy_qty[1] = 1;
+        now.flags[0].value = 9;
+        now.name = Some("Edited".into());
+
+        let mut only = now.clone();
+        assert!(revert_field(&mut only, &saved, Field::Gold));
+        assert_eq!(only.player.unwrap().gold, 100);
+        assert_eq!(only.player.unwrap().renown, 77, "the other player field keeps its value");
+        assert_eq!(only.units[0].level, 40);
+        assert_eq!(only.flags[0].value, 9);
+
+        assert!(revert_field(&mut only, &saved, Field::UnitLevel(0)));
+        assert_eq!(only.units[0].level, 6);
+        assert_eq!(only.units[0].exp, 50, "the other field of that unit keeps its value");
+
+        assert!(revert_field(&mut only, &saved, Field::ConvoyQty(1)));
+        assert_eq!(only.convoy_qty, vec![3, 7]);
+        assert!(revert_field(&mut only, &saved, Field::Flag(0)));
+        assert_eq!(only.flags[0].value, 1);
+        assert!(revert_field(&mut only, &saved, Field::Name));
+        assert_eq!(only.name.as_deref(), Some("Theodora"));
+
+        // A field that already holds its saved value is not a change.
+        assert!(!revert_field(&mut only, &saved, Field::Gold));
+
+        // The rest, one press each, brings the whole state back.
+        assert!(revert_field(&mut only, &saved, Field::Renown));
+        assert!(revert_field(&mut only, &saved, Field::UnitExp(0)));
+        assert!(revert_field(&mut only, &saved, Field::UnitMaxHp(1)));
+        assert_eq!(only, saved);
+    }
+
+    #[test]
+    fn an_undo_label_names_the_field_that_changed() {
+        let saved = edits();
+        let mut now = saved.clone();
+        now.player.as_mut().unwrap().renown = 500;
+        assert_eq!(diff_label(&saved, &now), crate::i18n::tr("Renown"));
+
+        let mut now = saved.clone();
+        now.units[0].exp = 40;
+        let label = diff_label(&saved, &now);
+        assert!(label.contains("experience"), "label {label:?}");
+        assert!(label.contains("Theodora"), "label {label:?}");
+
+        let mut now = saved.clone();
+        now.convoy_qty[0] = 1;
+        assert_eq!(diff_label(&saved, &now), crate::i18n::tr("Convoy quantity"));
+    }
+
+    #[test]
+    fn a_field_name_names_its_unit() {
+        let now = edits();
+        assert_eq!(field_name(&now, Field::UnitStat(1, 3)), "Theodora: Dex");
+        assert!(field_name(&now, Field::Gold).contains("Gold"));
+    }
 }
 
 #[cfg(test)]
