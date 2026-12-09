@@ -8,7 +8,7 @@
 //! reads.
 
 use crate::savefile::{
-    grade, support_level, support_next_level, Convoy, Flag, Ids, Player, Slot, SupportTable, Unit, GRADES,
+    grade, support_level, support_next_level, Convoy, Flag, Ids, Player, Slot, Story, SupportTable, Unit, GRADES,
     MASTERY_NAMES, STAT_NAMES, SUPPORT_MAX_POINTS,
 };
 use crate::saves::{self, Profile, ProfileMeta};
@@ -132,6 +132,7 @@ pub(crate) struct Edits {
     player: Option<Player>,
     units: Vec<Unit>,
     name: Option<String>,
+    story: Option<Story>,
     convoy: Option<Convoy>,
     convoy_qty: Vec<u16>,
     flags: Vec<Flag>,
@@ -145,6 +146,10 @@ pub(crate) enum Field {
     Renown,
     Karma,
     Name,
+    StoryChapter,
+    StoryYear,
+    StoryMonth,
+    StoryDay,
     UnitLevel(usize),
     UnitExp(usize),
     UnitMaxHp(usize),
@@ -264,6 +269,17 @@ fn diff_label(before: &Edits, after: &Edits) -> String {
     if before.name != after.name {
         return crate::i18n::tr("Main character name");
     }
+    if before.story != after.story {
+        if let (Some(b), Some(a)) = (before.story, after.story) {
+            if b.chapter != a.chapter {
+                return crate::i18n::tr("Chapter");
+            }
+            if b.year != a.year || b.month != a.month || b.day != a.day {
+                return crate::i18n::tr("In-game date");
+            }
+        }
+        return crate::i18n::tr("Story");
+    }
     if before.units != after.units {
         for (i, a) in after.units.iter().enumerate() {
             let Some(b) = before.units.get(i) else { break };
@@ -323,6 +339,26 @@ fn revert_field(now: &mut Edits, saved: &Edits, f: Field) -> bool {
             }
         }
         Field::Name => now.name = saved.name.clone(),
+        Field::StoryChapter => {
+            if let (Some(s), Some(o)) = (now.story.as_mut(), saved.story.as_ref()) {
+                s.chapter = o.chapter;
+            }
+        }
+        Field::StoryYear => {
+            if let (Some(s), Some(o)) = (now.story.as_mut(), saved.story.as_ref()) {
+                s.year = o.year;
+            }
+        }
+        Field::StoryMonth => {
+            if let (Some(s), Some(o)) = (now.story.as_mut(), saved.story.as_ref()) {
+                s.month = o.month;
+            }
+        }
+        Field::StoryDay => {
+            if let (Some(s), Some(o)) = (now.story.as_mut(), saved.story.as_ref()) {
+                s.day = o.day;
+            }
+        }
         Field::UnitLevel(i) => {
             if let (Some(u), Some(s)) = (now.units.get_mut(i), saved.units.get(i)) {
                 u.level = s.level;
@@ -380,6 +416,10 @@ fn field_name(now: &Edits, f: Field) -> String {
         Field::Renown => crate::i18n::tr("Renown"),
         Field::Karma => crate::i18n::tr("Karma Shards"),
         Field::Name => crate::i18n::tr("Main character name"),
+        Field::StoryChapter => crate::i18n::tr("Chapter"),
+        Field::StoryYear => crate::i18n::tr("In-game year"),
+        Field::StoryMonth => crate::i18n::tr("In-game month"),
+        Field::StoryDay => crate::i18n::tr("In-game day"),
         Field::UnitLevel(i) => format!("{}: {}", unit(i), crate::i18n::tr("level")),
         Field::UnitExp(i) => format!("{}: {}", unit(i), crate::i18n::tr("experience")),
         Field::UnitMaxHp(i) => format!("{}: {}", unit(i), crate::i18n::tr("max HP")),
@@ -429,6 +469,8 @@ pub struct Editor {
     player: Option<Player>,
     units: Vec<Unit>,
     name: Option<String>,
+    /// The chapter and in-game date from the header, when this build can read them.
+    story: Option<Story>,
     convoy: Option<Convoy>,
     convoy_qty: Vec<u16>,
     /// Existing named flags. Values are edited in place; the lists never gain
@@ -459,6 +501,7 @@ impl Editor {
             player: self.player,
             units: self.units.clone(),
             name: self.name.clone(),
+            story: self.story,
             convoy: self.convoy.clone(),
             convoy_qty: self.convoy_qty.clone(),
             flags: self.flags.clone(),
@@ -470,6 +513,7 @@ impl Editor {
         self.player = e.player;
         self.units = e.units;
         self.name = e.name;
+        self.story = e.story;
         self.convoy = e.convoy;
         self.convoy_qty = e.convoy_qty;
         self.flags = e.flags;
@@ -750,10 +794,12 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         .unwrap_or_default();
     let flags: Vec<Flag> = slot.flag_maps().into_iter().flat_map(|m| m.flags).collect();
     let support = slot.support_points(&ids);
+    let story = slot.story();
     let saved = Edits {
         player,
         units: units.clone(),
         name: name.clone(),
+        story,
         convoy: convoy.clone(),
         convoy_qty: convoy_qty.clone(),
         flags: flags.clone(),
@@ -766,6 +812,7 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         player,
         units,
         name,
+        story,
         convoy,
         convoy_qty,
         flags,
@@ -3059,11 +3106,12 @@ fn manage_dialog(
                     if slot.units > 0 {
                         parts.push(format!("{} units", slot.units))
                     }
-                    if let Some(d) = s.difficulty {
-                        parts.push(format!("Difficulty {d}"))
-                    }
-                    if let Some(t) = s.playthrough {
-                        parts.push(format!("Playthrough {t}"))
+                    if let Some(st) = s.story {
+                        parts.push(
+                            st.file_name()
+                                .unwrap_or_else(|| format!("route {} part {} chapter {}", st.route, st.part, st.chapter)),
+                        );
+                        parts.push(st.date());
                     }
                     if let Some(n) = s.flags {
                         parts.push(format!("{} flags", count(n)))
@@ -3404,6 +3452,71 @@ fn editor(
             ui.add_space(6.0);
         } else {
             ui.label(crate::i18n::text("This slot has no editable character name.").color(p.muted));
+        }
+        if let Some(st) = ed.story.as_mut() {
+            ui.add_space(8.0);
+            let saved_story = ed.history.saved.story;
+            let route = match crate::savefile::story_route_name(st.route) {
+                Some(name) => format!("route {name} (id {}), part {}", st.route, st.part),
+                None => format!("route {} part {}", st.route, st.part),
+            };
+            let title = match st.file_name() {
+                Some(name) => format!("Story: {name}"),
+                None => format!("Story: {route}"),
+            };
+            ui.label(crate::i18n::text(title).font(theme::semibold(14.0)).color(p.ink));
+            ui.label(
+                crate::i18n::text(format!(
+                    "The game names its chapter saves after these numbers ({route}), and its own slot card showed the same chapter. The route and the part are shown, not written."
+                ))
+                .size(12.0)
+                .color(p.muted),
+            );
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::text("Chapter").font(theme::semibold(14.0)).color(p.ink));
+                ui.add(egui::DragValue::new(&mut st.chapter).range(1..=99));
+                revert_button(
+                    ui,
+                    saved_story.map(|s| s.chapter) != Some(st.chapter),
+                    Field::StoryChapter,
+                    &crate::i18n::tr("Chapter"),
+                    &mut requests,
+                );
+                ui.add_space(18.0);
+                ui.label(crate::i18n::text("In-game date").font(theme::semibold(14.0)).color(p.ink));
+                ui.add(egui::DragValue::new(&mut st.day).range(1..=31).speed(0.2));
+                revert_button(
+                    ui,
+                    saved_story.map(|s| s.day) != Some(st.day),
+                    Field::StoryDay,
+                    &crate::i18n::tr("In-game day"),
+                    &mut requests,
+                );
+                ui.add(egui::DragValue::new(&mut st.month).range(1..=12).speed(0.2));
+                revert_button(
+                    ui,
+                    saved_story.map(|s| s.month) != Some(st.month),
+                    Field::StoryMonth,
+                    &crate::i18n::tr("In-game month"),
+                    &mut requests,
+                );
+                ui.add(egui::DragValue::new(&mut st.year).range(1000..=3000).speed(1.0));
+                revert_button(
+                    ui,
+                    saved_story.map(|s| s.year) != Some(st.year),
+                    Field::StoryYear,
+                    &crate::i18n::tr("In-game year"),
+                    &mut requests,
+                );
+                ui.label(crate::i18n::text(format!("= {}", st.date())).color(p.muted));
+            });
+            ui.label(
+                crate::i18n::text(
+                    "Day, month and year. The date is stored twice, in the header and in the day schedule; both copies are written or neither is. Changing the chapter or the date moves neither the party, the convoy nor the flags, so the game may refuse a chapter that its own state does not match.",
+                )
+                .size(12.0)
+                .color(p.muted),
+            );
         }
         if ids_loading {
             ui.label(crate::i18n::text("Reading the game's message files; the English unit, class and item names appear as soon as that finishes.").color(p.muted));
@@ -3774,7 +3887,19 @@ fn editor(
                     Some(table) => staged.set_support_points(table),
                     None => Ok(0),
                 };
-                message = Some(match name_result.and(convoy_result).and(flag_result).and(support_result) {
+                // An untouched story is not written at all, so a slot whose two
+                // date copies disagree can still take every other edit.
+                let story_result = match (ed.story.as_ref(), ed.history.saved.story) {
+                    (Some(story), Some(saved)) if *story == saved => Ok(()),
+                    (Some(story), _) => staged.set_story(story),
+                    (None, _) => Ok(()),
+                };
+                message = Some(match name_result
+                    .and(convoy_result)
+                    .and(flag_result)
+                    .and(support_result)
+                    .and(story_result)
+                {
                     Err(e) => (format!("Could not save the edit: {e}"), Tone::Bad),
                     Ok(_) => {
                         if let Some(pl) = ed.player {
@@ -4014,6 +4139,7 @@ mod editor_tests {
             player: Some(player(100, 20, 5)),
             units: vec![unit(6, 27, 34), unit(5, 10, 30)],
             name: Some("Theodora".into()),
+            story: Some(Story { route: 3, part: 1, chapter: 4, year: 1449, month: 3, day: 1 }),
             convoy: None,
             convoy_qty: vec![3, 7],
             flags: vec![Flag { map: 0, hash: 7, value_at: 0, wide: false, value: 1 }],
@@ -4134,6 +4260,30 @@ mod editor_tests {
         assert!(revert_field(&mut only, &saved, Field::UnitExp(0)));
         assert!(revert_field(&mut only, &saved, Field::UnitMaxHp(1)));
         assert_eq!(only, saved);
+    }
+
+    #[test]
+    fn the_story_fields_revert_one_at_a_time_and_count_as_an_edit() {
+        let saved = edits();
+        let mut now = saved.clone();
+        let story = now.story.as_mut().unwrap();
+        story.chapter = 6;
+        story.day = 9;
+        assert!(Session::new(saved.clone()).dirty(&now));
+
+        assert!(revert_field(&mut now, &saved, Field::StoryChapter));
+        assert_eq!(now.story.unwrap().chapter, 4);
+        assert_eq!(now.story.unwrap().day, 9, "the date keeps its own edit");
+        assert!(revert_field(&mut now, &saved, Field::StoryDay));
+        assert_eq!(now.story, saved.story);
+        assert!(!revert_field(&mut now, &saved, Field::StoryDay));
+
+        let mut moved = saved.clone();
+        moved.story.as_mut().unwrap().year = 1451;
+        assert_eq!(diff_label(&saved, &moved), crate::i18n::tr("In-game date"));
+        let mut next = saved.clone();
+        next.story.as_mut().unwrap().chapter = 7;
+        assert_eq!(diff_label(&saved, &next), crate::i18n::tr("Chapter"));
     }
 
     #[test]

@@ -661,13 +661,12 @@ impl Slot {
         })
     }
 
-    /// What the Saves page shows about a slot without changing it: gold and renown from the player record, the playthrough,
-    /// mode and difficulty from the payload header, and how many named flags the GameUserData block stores.
+    /// What the Saves page shows about a slot without changing it: gold and renown from the player record, the chapter and
+    /// date from the header, and how many named flags the GameUserData block stores.
     ///
-    /// The layout is the one the community save editor documents: byte 12 is 15 when the load screen carries the settings,
-    /// then 13 is the playthrough, 14 the mode and 15 the difficulty; the player record starts at GameUserData + 4, with gold
-    /// at +6 and renown at +10; a flag list is a `[u32 next][u8 0][u16 count]` head followed by `[u32 name][value]` entries,
-    /// the value one byte or, behind a 0xFF marker, an i32. Anything that cannot be read stays `None`.
+    /// The player record starts at GameUserData + 4, with gold at +6 and renown at +10; a flag list is a
+    /// `[u32 next][u8 0][u16 count]` head followed by `[u32 name][value]` entries, the value one byte or, behind a 0xFF
+    /// marker, an i32. Anything that cannot be read stays `None`.
     pub fn summary(&self) -> Summary {
         let p = &self.payload;
         let mut s = Summary::default();
@@ -675,15 +674,102 @@ impl Slot {
             s.gold = Some(player.gold);
             s.renown = Some(player.renown);
         }
-        if p.len() > 16 && p[12] == 15 {
-            s.playthrough = Some(p[13]);
-            s.mode = Some(p[14]);
-            s.difficulty = Some(p[15]);
-        }
+        s.story = self.story();
         if let Some(b) = self.block("GameUserData") {
             s.flags = count_flags(p, b.start, b.end);
         }
         s
+    }
+
+    /// Where the story bytes live: the `Header` block, when it still starts with
+    /// the fixed marker every real save carries.
+    fn story_at(&self) -> Option<usize> {
+        let b = self.block("Header")?;
+        let at = b.start;
+        if self.payload.get(at + 8..at + 12)? != STORY_MARKER.as_slice() {
+            return None;
+        }
+        (at + 0x1B <= b.end && b.end <= self.payload.len()).then_some(at)
+    }
+
+    /// The story the slot resumes at.
+    ///
+    /// Checked against the real saves in one account: the three bytes at Header
+    /// +0x0C, +0x0D and +0x0E are 3/1/1 to 3/1/4 in the five `Chapter_Seo_…`
+    /// saves and 9/0/2 to 9/0/3 in the `Chapter_Ism_…` ones, exactly the three
+    /// numbers the game puts in those file names, and the save whose chapter
+    /// byte is 4 is the one the game's own slot card showed as Chapter 4. The
+    /// five date bytes at Header +0x16 are the same in `GameSchedule` +5: the
+    /// save the card showed as 3/1/1449 holds year 0x05A9 = 1449, month 3 and
+    /// day 1. A header without the marker, or with a value that cannot be a
+    /// story (chapter 0, month 13), reads as unknown rather than a guess.
+    pub fn story(&self) -> Option<Story> {
+        let at = self.story_at()?;
+        let p = &self.payload;
+        let s = Story {
+            route: p[at + 0x0C],
+            part: p[at + 0x0D],
+            chapter: p[at + 0x0E],
+            year: u16::from_le_bytes([p[at + 0x16], p[at + 0x17]]),
+            month: p[at + 0x18],
+            day: p[at + 0x19],
+        };
+        (s.route > 0
+            && s.part < 16
+            && (1..=99).contains(&s.chapter)
+            && (1000..=3000).contains(&s.year)
+            && (1..=12).contains(&s.month)
+            && (1..=31).contains(&s.day))
+            .then_some(s)
+    }
+
+    /// Write the chapter and the in-game date in place.
+    ///
+    /// The three story bytes and the five date bytes never change length, so no
+    /// block, pointer or table moves. The date is stored twice, in the header
+    /// and at +5 of `GameSchedule`; both copies must agree before either is
+    /// written, and both are written, so the game cannot read one and show the
+    /// other. The route and the part are not written: they belong to the story
+    /// branch, not to a save edit. The caller's save path then writes the frame
+    /// and reads the file back, as with every other edit.
+    pub fn set_story(&mut self, s: &Story) -> Result<(), String> {
+        let at = self.story_at().ok_or("this slot's header does not carry the story fields")?;
+        if !(1..=99).contains(&s.chapter) {
+            return Err("the chapter must be between 1 and 99".into());
+        }
+        if !(1000..=3000).contains(&s.year) {
+            return Err("the year must be between 1000 and 3000".into());
+        }
+        if !(1..=12).contains(&s.month) {
+            return Err("the month must be between 1 and 12".into());
+        }
+        if !(1..=31).contains(&s.day) {
+            return Err("the day must be between 1 and 31".into());
+        }
+        if s.route != self.payload[at + 0x0C] || s.part != self.payload[at + 0x0D] {
+            return Err("the route and the part are shown but not written".into());
+        }
+        let sch = self
+            .block("GameSchedule")
+            .ok_or("this slot has no GameSchedule block, so the other copy of the date cannot be found")?;
+        if sch.start + 10 > self.payload.len() {
+            return Err("the GameSchedule block is too short for the date".into());
+        }
+        let header_date = &self.payload[at + 0x16..at + 0x1B];
+        if &self.payload[sch.start + 5..sch.start + 10] != header_date {
+            return Err(
+                "the two copies of the in-game date disagree, so nothing was written; reopen the slot".into(),
+            );
+        }
+        let mut date = [0u8; 5];
+        date.copy_from_slice(header_date);
+        date[0..2].copy_from_slice(&s.year.to_le_bytes());
+        date[2] = s.month;
+        date[3] = s.day;
+        self.payload[at + 0x0E] = s.chapter;
+        self.payload[at + 0x16..at + 0x1B].copy_from_slice(&date);
+        self.payload[sch.start + 5..sch.start + 10].copy_from_slice(&date);
+        Ok(())
     }
 
     pub fn set_player(&mut self, p: &Player) -> bool {
@@ -963,10 +1049,47 @@ pub fn raw_zstd_frame(data: &[u8]) -> Vec<u8> {
 pub struct Summary {
     pub gold: Option<u32>,
     pub renown: Option<u32>,
-    pub playthrough: Option<u8>,
-    pub mode: Option<u8>,
-    pub difficulty: Option<u8>,
+    pub story: Option<Story>,
     pub flags: Option<usize>,
+}
+
+/// The fixed bytes that follow the story fields in the header of every real slot.
+const STORY_MARKER: [u8; 4] = [0x0F, 0x02, 0x00, 0x00];
+
+/// The story a slot resumes at, read from its `Header` block: the route, part and
+/// chapter the game also names its chapter saves after, and the in-game date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Story {
+    pub route: u8,
+    pub part: u8,
+    pub chapter: u8,
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// The word the game's own chapter file names use for a route id, from the saves
+/// this was checked on (3 is `Seo`, 9 is `Ism`). An unknown route is named by
+/// its number by the caller, never by a guess.
+pub fn story_route_name(route: u8) -> Option<&'static str> {
+    match route {
+        3 => Some("Seo"),
+        9 => Some("Ism"),
+        _ => None,
+    }
+}
+
+impl Story {
+    /// The name the game gives a chapter save here (`Chapter_Seo_1_4`), when the
+    /// route is one of the two the real saves named.
+    pub fn file_name(&self) -> Option<String> {
+        story_route_name(self.route).map(|r| format!("Chapter_{r}_{}_{}", self.part, self.chapter))
+    }
+
+    /// The in-game date as the game writes it.
+    pub fn date(&self) -> String {
+        format!("{}/{}/{}", self.month, self.day, self.year)
+    }
 }
 
 /// Every named flag list between `start` and `end`. A list is a header whose
@@ -2054,6 +2177,118 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A payload with the `Header` and `GameSchedule` blocks the real saves
+    /// carry, so the story bytes have a home and the date has both copies.
+    fn payload_with_story(chapter: u8, year: u16, month: u8, day: u8) -> Vec<u8> {
+        const HEADER: usize = 0x100;
+        const SCHEDULE: usize = 0x200;
+        let mut p = vec![0u8; 0x300];
+        let table = 0x20usize;
+        p[..4].copy_from_slice(&((table + 32) as u32).to_le_bytes());
+        p[table..table + 4].copy_from_slice(&super::fnv1_32(b"Header").to_le_bytes());
+        p[table + 4..table + 8].copy_from_slice(&((HEADER + 32) as u32).to_le_bytes());
+        p[table + 8..table + 12].copy_from_slice(&super::fnv1_32(b"GameSchedule").to_le_bytes());
+        p[table + 12..table + 16].copy_from_slice(&((SCHEDULE + 32) as u32).to_le_bytes());
+        p[HEADER..HEADER + 4].copy_from_slice(&((0x1DCusize + 32) as u32).to_le_bytes());
+        p[SCHEDULE..SCHEDULE + 4].copy_from_slice(&((0x218usize + 32) as u32).to_le_bytes());
+        p[HEADER + 8..HEADER + 12].copy_from_slice(&super::STORY_MARKER);
+        p[HEADER + 0x0C] = 3;
+        p[HEADER + 0x0D] = 1;
+        p[HEADER + 0x0E] = chapter;
+        p[HEADER + 0x16..HEADER + 0x18].copy_from_slice(&year.to_le_bytes());
+        p[HEADER + 0x18] = month;
+        p[HEADER + 0x19] = day;
+        p[HEADER + 0x1A] = 0x0C;
+        let date: Vec<u8> = p[HEADER + 0x16..HEADER + 0x1B].to_vec();
+        p[SCHEDULE + 5..SCHEDULE + 10].copy_from_slice(&date);
+        p
+    }
+
+    fn slot_with_story(chapter: u8, year: u16, month: u8, day: u8) -> super::Slot {
+        super::Slot {
+            path: std::path::PathBuf::from("Auto"),
+            raw: Vec::new(),
+            zstd_at: 0,
+            payload: payload_with_story(chapter, year, month, day),
+        }
+    }
+
+    #[test]
+    fn the_story_fields_read_as_the_real_saves_store_them() {
+        let s = slot_with_story(4, 1449, 3, 1);
+        let story = s.story().expect("a story");
+        assert_eq!((story.route, story.part, story.chapter), (3, 1, 4));
+        assert_eq!((story.year, story.month, story.day), (1449, 3, 1));
+        assert_eq!(story.file_name().as_deref(), Some("Chapter_Seo_1_4"));
+        assert_eq!(story.date(), "3/1/1449");
+    }
+
+    #[test]
+    fn a_header_without_the_marker_or_with_an_impossible_value_is_not_a_story() {
+        let mut p = payload_with_story(4, 1449, 3, 1);
+        p[0x100 + 8] = 0;
+        assert!(super::Slot { payload: p, ..slot_with_story(1, 1449, 1, 1) }.story().is_none());
+
+        // Month 13 cannot be a date, and chapter 0 cannot be a chapter.
+        assert!(slot_with_story(4, 1449, 13, 1).story().is_none());
+        assert!(slot_with_story(0, 1449, 3, 1).story().is_none());
+        assert!(slot_with_story(4, 999, 3, 1).story().is_none());
+    }
+
+    #[test]
+    fn set_story_writes_the_chapter_and_both_date_copies() {
+        let (dir, file) = temp_slot("story", &payload_with_story(4, 1449, 3, 1));
+        let mut slot = super::Slot::open(&file).unwrap();
+        let mut story = slot.story().expect("a story");
+        story.chapter = 6;
+        story.year = 1451;
+        story.month = 11;
+        story.day = 30;
+        slot.set_story(&story).expect("a valid story is written");
+        let sch = slot.block("GameSchedule").unwrap().start;
+        let header = slot.block("Header").unwrap().start;
+        assert_eq!(slot.payload[header + 0x0E], 6);
+        assert_eq!(slot.payload[sch + 5..sch + 10], slot.payload[header + 0x16..header + 0x1B]);
+        assert_eq!(slot.payload[header + 0x1A], 0x0C, "the fifth date byte is not touched");
+        assert_eq!(slot.story(), Some(story));
+
+        slot.save().expect("the save verifies");
+        let back = super::Slot::open(&file).unwrap();
+        assert_eq!(back.story(), Some(story));
+        assert!(back.verify().is_empty(), "{:?}", back.verify());
+        back.native_check().unwrap();
+        assert!(super::with_suffix(&file, ".orig").is_file());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn set_story_refuses_a_bad_value_or_a_disagreeing_copy_without_writing() {
+        let mut slot = slot_with_story(4, 1449, 3, 1);
+        let story = slot.story().unwrap();
+
+        assert!(slot.set_story(&super::Story { month: 13, ..story }).is_err());
+        assert!(slot.set_story(&super::Story { day: 0, ..story }).is_err());
+        assert!(slot.set_story(&super::Story { chapter: 0, ..story }).is_err());
+        assert!(slot.set_story(&super::Story { year: 999, ..story }).is_err());
+        // The route and the part belong to the story branch, not to a save edit.
+        assert!(slot.set_story(&super::Story { route: 9, ..story }).is_err());
+        assert!(slot.set_story(&super::Story { part: 0, ..story }).is_err());
+
+        // One copy of the date changed behind the editor: neither is written.
+        let sch = slot.block("GameSchedule").unwrap().start;
+        slot.payload[sch + 7] = 9;
+        let split = slot.payload.clone();
+        assert!(slot.set_story(&super::Story { chapter: 7, ..story }).is_err());
+        assert_eq!(slot.payload, split);
+
+        // A slot without the schedule block cannot write the date at all.
+        let mut no_schedule = slot_with_story(4, 1449, 3, 1);
+        let mut p = no_schedule.payload.clone();
+        p[0x20 + 8..0x20 + 12].copy_from_slice(&0u32.to_le_bytes());
+        no_schedule.payload = p;
+        assert!(no_schedule.set_story(&story).is_err());
+    }
+
     /// A payload with one `GameUserData` block and a player record, so a gold
     /// or karma edit has a target and the block table is real.
     fn payload_with_player(gold: u32, karma: u32) -> Vec<u8> {
@@ -2658,6 +2893,66 @@ mod edits {
 
 #[cfg(test)]
 mod probe {
+    /// Prints the chapter and date of every real slot in the account save folder,
+    /// so the reader can be held against the game's own file names.
+    #[test]
+    #[ignore]
+    fn print_story() {
+        let dir = crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if name.ends_with(".bak") || name.ends_with(".orig") || name.ends_with(".tmp") {
+                continue;
+            }
+            match super::Slot::open(&path) {
+                Ok(slot) => match slot.story() {
+                    Some(s) => println!(
+                        "{name:18} route {} part {} chapter {} date {} file {}",
+                        s.route,
+                        s.part,
+                        s.chapter,
+                        s.date(),
+                        s.file_name().unwrap_or_else(|| "-".into())
+                    ),
+                    None => println!("{name:18} no story"),
+                },
+                Err(e) => println!("{name:18} {e}"),
+            }
+        }
+    }
+
+    /// The real save path end to end, on a copy of the player's Auto: open it,
+    /// change the chapter and the date, write it with `Slot::save`, reopen it
+    /// from disk and read the values back. The account save is not touched.
+    #[test]
+    #[ignore]
+    fn edit_a_copy_of_the_real_auto() {
+        let dir = crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
+        let tmp = std::env::temp_dir().join(format!("ew-story-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let copy = tmp.join("Auto");
+        std::fs::copy(dir.join("Auto"), &copy).unwrap();
+        let mut slot = super::Slot::open(&copy).unwrap();
+        let before = slot.story().expect("the real Auto carries a story");
+        println!("before: {} chapter {} date {}", before.file_name().unwrap_or_default(), before.chapter, before.date());
+        let mut edited = before;
+        edited.chapter = before.chapter + 1;
+        edited.day = if before.day == 1 { 2 } else { before.day - 1 };
+        slot.set_story(&edited).unwrap();
+        slot.save().unwrap();
+        let back = super::Slot::open(&copy).unwrap();
+        println!("after:  {} chapter {} date {}", back.story().unwrap().file_name().unwrap_or_default(), back.story().unwrap().chapter, back.story().unwrap().date());
+        assert_eq!(back.story(), Some(edited));
+        assert!(back.verify().is_empty(), "{:?}", back.verify());
+        assert!(back.structure_problems().is_empty(), "{:?}", back.structure_problems());
+        back.native_check().unwrap();
+        println!("the written slot reads back with the edit and decodes natively");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     /// Prints what the editor finds in the real Auto slot, when it is here.
     #[test]
     #[ignore]

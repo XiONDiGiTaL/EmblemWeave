@@ -9,6 +9,7 @@ the user's game data, not from a bundled ID table.
 | Area | Fields |
 | --- | --- |
 | Player | Gold, renown, Karma Shards |
+| Story | Chapter and in-game date; the route and the part are shown, not written |
 | Unit | Level, experience, max HP, the eight stat gains, current class, registered class history |
 | Unit equipment | Weapon mastery values, item slots, spell slots |
 | Convoy | Quantity of each existing stack |
@@ -38,9 +39,34 @@ contiguous run, so a partial match is not offered. Points are limited to
 0-3200; the editor shows the level and the next threshold. Only existing rows
 are changed, in place, so the table cannot grow, shrink or move.
 
-Playthrough and difficulty are shown but not written: the inspected saves all
-carry the same payload header (`0f 02 00 00`), so the field interpretation is
-not reliable enough to expose.
+## Chapter and the in-game date
+
+The `Header` block carries the story the slot resumes at. Three bytes after the
+fixed `0f 02 00 00` marker are the route, the part and the chapter, and five
+bytes further on are the year (u16), the month and the day. Checked against the
+real saves in one account:
+
+| Save | Route | Part | Chapter | Date |
+| --- | --- | --- | --- | --- |
+| `Chapter_Seo_1_1` … `_1_4` | 3 | 1 | 1 … 4 | 2/1/1446, 2/13/1446, 2/4/1449, 3/1/1449 |
+| `Chapter_Ism_0_2`, `_0_3` | 9 | 0 | 2, 3 | 12/16/1453, 12/20/1453 |
+| `Auto`, `Route_Ism` | 3 / 9 | 1 / 0 | 4 / 3 | 3/1/1449, 12/20/1453 |
+
+The three numbers are the three the game itself writes in the chapter file
+names, and the save the game's own slot card showed as Chapter 4, 3/1/1449 is
+the save whose bytes read 4, 3/1/1449. No other offset in any of those files
+holds the chapter byte.
+
+Only the chapter and the date are written. The date is stored twice, in the
+header and at +5 of `GameSchedule`; the editor refuses to write when the two
+copies differ, and writes both when they agree. The fifth date byte, the route
+and the part are left exactly as the game wrote them. A chapter or a date edit
+moves neither the party, the convoy nor the flags, so the game may refuse a
+chapter its own state does not match; the page says so.
+
+The previous build read bytes 12-15 of the payload as "playthrough, mode and
+difficulty". Every real save carries `0f 02 00 00` there, so those three values
+were the same on every slot and the reading is gone.
 
 ## Write safety
 

@@ -1544,7 +1544,7 @@ pub struct SlotInfo {
     pub leader: Option<String>,
     pub valid: bool,
     pub problems: Vec<String>,
-    /// The read-only summary: difficulty, playthrough, mode and how many flags the slot stores.
+    /// The read-only summary: gold, renown, the chapter and date from the header, and how many flags the slot stores.
     pub summary: crate::savefile::Summary,
 }
 
