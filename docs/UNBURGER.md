@@ -50,7 +50,9 @@ FEFW-UNBURGER-<variant>/
 1. Install game version 1.0 and let Set up finish, so `game/dump/exefs/main` is
    the 1.0 build (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`).
 2. Open **Mods → Install mods** and pick one archive, or drop it on the page.
-   The dialog shows one mod; install it.
+   The dialog shows one mod; install it. The launcher records which variant it
+   installed in the mod's `emblemweave.json`, so a later rename of the folder
+   or title does not lose it.
 3. Build the game again. The ExeFS patch is applied during the build, so the
    build is required before the patch takes effect.
 
@@ -101,10 +103,12 @@ archive as a normal mod, and the page reports what it found.
   matched against the game's own RomFS and the code patch was parsed and checked
   against build 1.0 in the launcher's tests. No frame of the translated game was
   seen.
-- **The variant is known from the name only.** The two variants differ in their
-  text, not in their paths, and the launcher does not decode the message tables.
-  A copy renamed so that it says neither `Honorifics` nor `No Honorifics` is not
-  identified, and its folder is used as it is.
+- **The variant comes from the name at install time.** The two variants differ
+  in their text, not in their paths, and the launcher does not decode the
+  message tables. It reads the variant from the archive, folder or title when it
+  installs a recognised copy, and writes it to `emblemweave.json`; a later
+  rename keeps it. A copy installed by an older launcher, or renamed before that
+  record existed, is not identified and its folder is used as it is.
 - **Version 1.0 only.** The upstream release states this, and its code patch is
   named after that build. Another game build is reported, not supported.
 - **Public test release.** Upstream calls `v0.1.0` a test release; translation
