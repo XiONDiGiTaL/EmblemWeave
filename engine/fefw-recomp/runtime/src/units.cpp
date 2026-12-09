@@ -10,13 +10,21 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <sstream>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/platform.h"
 
 namespace nxrt::units {
 namespace {
@@ -40,6 +48,11 @@ struct State {
     std::mutex mu;
     Row rows[kMax];
     size_t n = 0;
+    // Units only the launcher found: this engine cannot check their record, so it shows them but writes nothing to them.
+    SharedRow extra[kMax];
+    size_t nx = 0;
+    // The shared file's text as this engine last read or wrote it: equal text means no pull or push is needed.
+    std::string shared_text;
     uint64_t seen = 0;
     uint64_t logged = 0;
     SiteStat sites[kSites];
@@ -348,6 +361,268 @@ bool apply(size_t index, UnitAction what, std::string* err) {
     NXLOG_I(kTag, "record 0x%llx: level %u, HP %u%s", static_cast<unsigned long long>(cur.record), level, hp,
             write_exp ? ", EXP total set" : "");
     return true;
+}
+
+// ---- the state the launcher's Cheats page shares -------------------------------------------------------------------
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// `cheats\units.txt` beside the ini: the launcher builds the same path from the game's run folder.
+fs::path shared_path() {
+    const std::string ini = config_file_path();
+    if (ini.empty()) return {};
+    return fs::path(ini).parent_path() / "cheats" / "units.txt";
+}
+
+int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+uint32_t exp_of(uint64_t record) {
+    uint8_t b[kSpan] = {};
+    if (!peek(record, b, sizeof b)) return 0;
+    uint32_t e = 0;
+    std::memcpy(&e, b + kExp, 4);
+    return e;
+}
+
+struct Entry {
+    uint64_t record = 0;
+    uint32_t hp = 0, max_hp = 0, level = 0, exp = 0;
+    bool infinite_hp = false, quick_level = false;
+};
+
+/// The file's text. A row this engine keeps has no EXP field of its own (the scan reads it from the block), so it is read here.
+std::string encode_shared(uint32_t pid, const Row* rows, size_t n, const SharedRow* extra, size_t nx) {
+    std::ostringstream o;
+    o << "# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n";
+    o << "pid " << pid << "\n";
+    char line[160];
+    for (size_t i = 0; i < n; ++i) {
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d\n", static_cast<unsigned long long>(rows[i].record), rows[i].hp,
+                      rows[i].max_hp, rows[i].level, exp_of(rows[i].record), rows[i].infinite_hp ? 1 : 0,
+                      rows[i].quick_level ? 1 : 0);
+        o << line;
+    }
+    for (size_t i = 0; i < nx; ++i) {
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d\n", static_cast<unsigned long long>(extra[i].record), extra[i].hp,
+                      extra[i].max_hp, extra[i].level, extra[i].exp, extra[i].infinite_hp ? 1 : 0, extra[i].quick_level ? 1 : 0);
+        o << line;
+    }
+    return o.str();
+}
+
+/// False when the text carries no pid line, or one for another run of the game (its addresses mean nothing here).
+bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* out) {
+    out->clear();
+    std::istringstream in(text);
+    std::string line;
+    bool have_pid = false;
+    while (std::getline(in, line)) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        if (b == std::string::npos || line[b] == '#') continue;
+        std::istringstream ls(line.substr(b));
+        std::string head;
+        ls >> head;
+        if (head == "pid") {
+            uint32_t p = 0;
+            ls >> p;
+            have_pid = true;
+            if (p != pid) return false;
+            continue;
+        }
+        if (head.rfind("0x", 0) != 0) continue;
+        Entry e;
+        e.record = std::strtoull(head.c_str() + 2, nullptr, 16);
+        unsigned hp = 0, mx = 0, lv = 0, ex = 0, inf = 0, qk = 0;
+        if (!(ls >> hp >> mx >> lv >> ex >> inf >> qk)) continue;
+        if (!e.record || (e.record & 3) || lv < 1 || lv > 99 || hp > 999 || mx > 999) continue;
+        e.hp = hp;
+        e.max_hp = mx;
+        e.level = lv;
+        e.exp = ex;
+        e.infinite_hp = inf != 0;
+        e.quick_level = qk != 0;
+        out->push_back(e);
+    }
+    return have_pid;
+}
+
+/// Adds a level with the EXP total that goes with it. False at level 99 or when the block cannot be read or written.
+bool level_up_record(uint64_t record) {
+    Row cur;
+    if (!read_block(record, &cur) || cur.level >= 99) return false;
+    const uint16_t lv = static_cast<uint16_t>(cur.level + 1);
+    const uint32_t exp = static_cast<uint32_t>(lv - 1) * 100u;
+    return poke(record + kLevel, &lv, 2) && poke(record + kExp, &exp, 4);
+}
+
+}  // namespace
+
+void shared_pull() {
+    const fs::path path = shared_path();
+    if (path.empty()) return;
+    std::ifstream f(path);
+    if (!f) return;
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (text == st().shared_text) return;   // nothing new since this engine read or wrote it
+        st().shared_text = text;
+    }
+    std::vector<Entry> ents;
+    if (!decode_shared(text, platform::process_id(), &ents)) return;
+
+    std::lock_guard<std::mutex> lk(st().mu);
+    const auto find = [&](uint64_t a) -> const Entry* {
+        for (const Entry& e : ents)
+            if (e.record == a) return &e;
+        return nullptr;
+    };
+    // The file is the truth for its own units; a record the file does not list has both switches off.
+    for (size_t i = 0; i < st().n; ++i) {
+        const Entry* e = find(st().rows[i].record);
+        st().rows[i].infinite_hp = e && e->infinite_hp;
+        st().rows[i].quick_level = e && e->quick_level;
+    }
+    st().nx = 0;
+    for (const Entry& e : ents) {
+        bool local = false;
+        for (size_t i = 0; i < st().n; ++i)
+            if (st().rows[i].record == e.record) local = true;
+        if (local) continue;
+        Row r;
+        if (read_block(e.record, &r)) {
+            // A record this engine had not seen: its HP now is the highest HP seen, or infinite HP would have nothing to hold.
+            r.max_hp = r.hp;
+            r.infinite_hp = e.infinite_hp;
+            r.quick_level = e.quick_level;
+            if (st().n < kMax) st().rows[st().n++] = r;
+            continue;
+        }
+        if (st().nx < kMax) {
+            SharedRow s;
+            s.record = e.record;
+            s.hp = e.hp;
+            s.max_hp = e.max_hp;
+            s.level = e.level;
+            s.exp = e.exp;
+            s.infinite_hp = e.infinite_hp;
+            s.quick_level = e.quick_level;
+            st().extra[st().nx++] = s;
+        }
+    }
+}
+
+bool shared_push() {
+    const fs::path path = shared_path();
+    if (path.empty()) return false;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        text = encode_shared(platform::process_id(), st().rows, st().n, st().extra, st().nx);
+        if (text == st().shared_text) return true;
+    }
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    fs::path tmp = path;
+    tmp += ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) return false;
+        o << text;
+        if (!o) return false;
+    }
+    fs::remove(path, ec);
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(st().mu);
+    st().shared_text = text;
+    return true;
+}
+
+bool set_switch(uint64_t record, Switch which, bool on) {
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        bool found = false;
+        for (size_t i = 0; i < st().n; ++i) {
+            if (st().rows[i].record != record) continue;
+            (which == Switch::InfiniteHp ? st().rows[i].infinite_hp : st().rows[i].quick_level) = on;
+            found = true;
+        }
+        for (size_t i = 0; i < st().nx; ++i) {
+            if (st().extra[i].record != record) continue;
+            (which == Switch::InfiniteHp ? st().extra[i].infinite_hp : st().extra[i].quick_level) = on;
+            found = true;
+        }
+        if (!found) return false;
+    }
+    shared_push();
+    NXLOG_I(kTag, "record 0x%llx: %s %s", static_cast<unsigned long long>(record),
+            which == Switch::InfiniteHp ? "infinite HP" : "quick level-up", on ? "on" : "off");
+    return true;
+}
+
+bool shared_switch(uint64_t record, Switch which) {
+    std::lock_guard<std::mutex> lk(st().mu);
+    for (size_t i = 0; i < st().n; ++i)
+        if (st().rows[i].record == record) return which == Switch::InfiniteHp ? st().rows[i].infinite_hp : st().rows[i].quick_level;
+    for (size_t i = 0; i < st().nx; ++i)
+        if (st().extra[i].record == record) return which == Switch::InfiniteHp ? st().extra[i].infinite_hp : st().extra[i].quick_level;
+    return false;
+}
+
+size_t shared_extra(SharedRow* out, size_t cap) {
+    if (!out || !cap) return 0;
+    std::lock_guard<std::mutex> lk(st().mu);
+    const size_t n = st().nx < cap ? st().nx : cap;
+    std::memcpy(out, st().extra, n * sizeof *out);
+    return n;
+}
+
+void tick_switches() {
+    Row rows[kMax];
+    size_t n = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        n = st().n;
+        std::memcpy(rows, st().rows, n * sizeof *rows);
+    }
+    static int64_t last_quick = 0;
+    const int64_t now = steady_ms();
+    bool quick_any = false;
+    for (size_t i = 0; i < n; ++i)
+        if (rows[i].quick_level) quick_any = true;
+    const bool quick_due = quick_any && now - last_quick >= 250;
+    size_t held = 0, levelled = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (rows[i].infinite_hp) {
+            uint8_t b[kSpan] = {};
+            if (peek(rows[i].record, b, sizeof b)) {
+                uint32_t hp = 0;
+                std::memcpy(&hp, b + kHp, 4);
+                const uint32_t want = rows[i].max_hp > hp ? rows[i].max_hp : hp;
+                if (hp == want || poke(rows[i].record + kHp, &want, 4)) ++held;
+            }
+        }
+        if (quick_due && rows[i].quick_level && level_up_record(rows[i].record)) {
+            ++levelled;
+            std::lock_guard<std::mutex> lk(st().mu);
+            for (size_t k = 0; k < st().n; ++k)
+                if (st().rows[k].record == rows[i].record && st().rows[k].level < 99) ++st().rows[k].level;
+        }
+    }
+    if (quick_due) last_quick = now;
+    static size_t said = 0;
+    if ((held || levelled) && held + levelled != said) {
+        said = held + levelled;
+        NXLOG_I(kTag, "shared switches: %zu record(s) held at full HP, %zu levelled this tick", held, levelled);
+    }
 }
 
 size_t count() {

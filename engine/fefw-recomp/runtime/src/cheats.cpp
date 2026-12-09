@@ -331,8 +331,11 @@ void tick() {
             if (c.on && c.unsupported.empty()) run(c.words);
     }
     // The unit cheats work on the records the game's own code offered (nxrt/units.h), so they need no scan and no launcher. The switch
-    // is [cheats] infinite_hp; the writes are guarded like the code runner's.
+    // is [cheats] infinite_hp; the writes are guarded like the code runner's. The per-unit switches come from the state file the
+    // launcher's Cheats page shares (cheats\units.txt), so a switch set there runs here too.
+    units::shared_pull();
     if (units::infinite_hp()) units::fill_hp();
+    units::tick_switches();
     // Test aid ([test] units_scan = 1): keep a heap walk going even when the F1 page is closed, so a scripted run can check the
     // records. A normal run scans only from the F1 page, where a battle is on screen.
     if (config_get_bool("test", "units_scan", false)) units::tick();

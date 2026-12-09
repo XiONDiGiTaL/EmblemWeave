@@ -30,7 +30,52 @@ struct Row {
     uint32_t hp = 0;
     uint32_t max_hp = 0;   // the highest HP seen for this record
     uint32_t level = 0;
+    // The two switches, as the shared state file holds them (see shared_pull).
+    bool infinite_hp = false;
+    bool quick_level = false;
 };
+
+// ---- the state the launcher's Cheats page shares --------------------------------------------------------------
+// The launcher and this page must agree on the switches, or a cheat switched on in one looks off in the other. Both read and
+// write one small text file, `cheats\units.txt` beside fefw.ini: the game's pid, then one unit per line with its address, HP,
+// max HP, level, EXP and the two switches. Each side writes it when its own state changes and reads it back a few times a
+// second. A file written for another pid is ignored: its addresses came from another run of the game.
+
+/// Which switch `set_switch` changes.
+enum Switch { InfiniteHp = 0, QuickLevel = 1 };
+
+/// Reads the shared file when it changed since the last read and takes its switches: units this engine keeps get their flags,
+/// units only the launcher found are kept in a second list (see shared_extra) so this page can show them and their switches.
+void shared_pull();
+
+/// Writes the shared file (a temp file renamed over it) when its text differs from what this engine last read or wrote.
+/// False when there is no ini path or the write fails.
+bool shared_push();
+
+/// Sets one switch on one record, then writes the shared file. Returns false when the record is in neither list.
+bool set_switch(uint64_t record, Switch which, bool on);
+
+/// The switch a record has in the shared state, for a record this engine keeps or one only the launcher found.
+bool shared_switch(uint64_t record, Switch which);
+
+/// A unit only the launcher found: this engine cannot check its record (its object header does not match), so it shows the
+/// row and its switches but writes nothing to it; the launcher runs those that it found.
+struct SharedRow {
+    uint64_t record = 0;
+    uint32_t hp = 0;
+    uint32_t max_hp = 0;
+    uint32_t level = 0;
+    uint32_t exp = 0;
+    bool infinite_hp = false;
+    bool quick_level = false;
+};
+
+/// The rows only the launcher found, newest last. Returns how many were written (at most `cap`).
+size_t shared_extra(SharedRow* out, size_t cap);
+
+/// Applies the per-unit switches to the rows this engine keeps: Infinite HP holds each flagged row at its max HP, and Quick
+/// level-up adds a level every 250 ms with the matching EXP total. Called every frame; the flags come from the shared file.
+void tick_switches();
 
 /// Called by the hooks with a pointer that is certainly a unit object. The block at +kRecord is read and kept when its fields agree.
 void note_unit(uint64_t unit, uint64_t site);

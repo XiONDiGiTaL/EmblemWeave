@@ -965,6 +965,11 @@ fn scan_units_in(
 
     // Collect all pieces from committed RW regions, minus the ground an earlier pass already read, so the byte
     // budget below buys new ground rather than a second copy of the heap.
+    // The byte cap belongs to the fallback pass: it exists so a scan that finds nothing does not read every library's
+    // data. The heap and guest passes are bounded by their own time slice instead. Applying the cap to the heap read
+    // 768 MiB of this build's 10 GiB heap and stopped, while the unit records sit about 7 GiB into it, so Find units
+    // reported nothing on a battle that plainly had units.
+    let budget = if pass >= 3 { config.max_fallback_bytes } else { u64::MAX };
     let mut pieces = Vec::new();
     let mut total_bytes = 0u64;
     let mut regions = skip_scanned(mem.regions(range.0, range.1), skip);
@@ -976,21 +981,21 @@ fn scan_units_in(
     }
     let regions_examined = regions.len();
     for (s, e) in regions {
-        if total_bytes >= config.max_fallback_bytes {
+        if total_bytes >= budget {
             break;
         }
         let mut a = s;
         while a < e {
             let piece_end = (a + PIECE + unit::LEN as u64).min(e);
             let piece_bytes = piece_end - a;
-            if total_bytes + piece_bytes > config.max_fallback_bytes {
+            if total_bytes.saturating_add(piece_bytes) > budget {
                 break;
             }
             pieces.push((a, piece_end));
             total_bytes += piece_bytes;
             a += PIECE;
         }
-        if total_bytes >= config.max_fallback_bytes {
+        if total_bytes >= budget {
             break;
         }
     }
@@ -2459,6 +2464,162 @@ pub fn dir() -> Option<std::path::PathBuf> {
     crate::engine::run_dir().map(|d| d.join("cheats"))
 }
 
+/// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.
+///
+/// One small text file in the cheats folder beside `fefw.ini` holds every unit either side found, its HP, level and EXP, and
+/// the two switches set on it. Each side writes it when its own state changes and reads it back a few times a second, so a
+/// switch set in the launcher shows on the F1 tab and the other way round. The first data line is the game's pid: addresses
+/// from another run of the game mean nothing, so a file written for another pid is ignored.
+pub mod shared {
+    use std::path::{Path, PathBuf};
+
+    /// One unit as the shared file holds it.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Unit {
+        pub addr: u64,
+        pub hp: u32,
+        pub max_hp: u32,
+        pub level: u16,
+        pub exp: u32,
+        pub infinite_hp: bool,
+        pub quick_level: bool,
+    }
+
+    /// The file's name inside the cheats folder.
+    pub const NAME: &str = "units.txt";
+
+    /// Where the file lives: the cheats folder of the game's run directory, beside `fefw.ini`. The engine builds the same
+    /// path from its own ini, so both sides open one file.
+    pub fn path() -> Option<PathBuf> {
+        super::dir().map(|d| d.join(NAME))
+    }
+
+    /// The file's text: a comment, the game's pid, then one unit per line.
+    pub fn encode(pid: u32, units: &[Unit]) -> String {
+        let mut out = String::from("# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n");
+        out.push_str(&format!("pid {pid}\n"));
+        for u in units {
+            out.push_str(&format!(
+                "0x{:x} {} {} {} {} {} {}\n",
+                u.addr,
+                u.hp,
+                u.max_hp,
+                u.level,
+                u.exp,
+                u8::from(u.infinite_hp),
+                u8::from(u.quick_level)
+            ));
+        }
+        out
+    }
+
+    /// The units the text holds, when it was written for `pid`. A line that does not parse is skipped, so a half-written or
+    /// hand-edited file costs one row, not the list. A file with no pid line is not trusted: its addresses could be any run.
+    pub fn parse(text: &str, pid: u32) -> Vec<Unit> {
+        let mut units = Vec::new();
+        let mut seen_pid: Option<u32> = None;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut f = line.split_whitespace();
+            let Some(head) = f.next() else { continue };
+            if head == "pid" {
+                seen_pid = f.next().and_then(|v| v.parse().ok());
+                continue;
+            }
+            let Some(addr) = head.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok()) else { continue };
+            let n = |i: usize| f.clone().nth(i).and_then(|v| v.parse::<u64>().ok());
+            let (Some(hp), Some(max_hp), Some(level), Some(exp), Some(inf), Some(quick)) =
+                (n(0), n(1), n(2), n(3), n(4), n(5))
+            else {
+                continue;
+            };
+            if !(1..=99).contains(&level) || hp > 999 || max_hp > 999 {
+                continue;
+            }
+            units.push(Unit {
+                addr,
+                hp: hp as u32,
+                max_hp: max_hp as u32,
+                level: level as u16,
+                exp: exp as u32,
+                infinite_hp: inf != 0,
+                quick_level: quick != 0,
+            });
+        }
+        if seen_pid != Some(pid) {
+            return Vec::new();
+        }
+        units
+    }
+
+    /// Reads the file. A missing file is an empty list: the other side may never have run.
+    pub fn load(path: &Path, pid: u32) -> Vec<Unit> {
+        std::fs::read_to_string(path).map(|t| parse(&t, pid)).unwrap_or_default()
+    }
+
+    /// Writes the file, replacing it in one step so a reader never sees half of it (a temp file in the same folder, then a
+    /// rename). The folder is made when it does not exist yet.
+    pub fn save(path: &Path, pid: u32, units: &[Unit]) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, encode(pid, units))?;
+        std::fs::rename(&tmp, path)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn unit(addr: u64, inf: bool, quick: bool) -> Unit {
+            Unit { addr, hp: 30, max_hp: 34, level: 6, exp: 543, infinite_hp: inf, quick_level: quick }
+        }
+
+        #[test]
+        fn a_file_round_trips_through_the_shared_text() {
+            let units = vec![unit(0x7806_fde1_ec, true, false), unit(0x79a3_f219_5c, false, true)];
+            let text = encode(3528, &units);
+            assert_eq!(parse(&text, 3528), units);
+        }
+
+        #[test]
+        fn a_file_for_another_run_of_the_game_is_ignored() {
+            let text = encode(3528, &[unit(0x7806_fde1_ec, true, false)]);
+            assert!(parse(&text, 4100).is_empty(), "addresses of another process are not usable");
+        }
+
+        #[test]
+        fn a_file_without_a_pid_is_not_trusted() {
+            assert!(parse("0x7806fde1ec 30 34 6 543 1 0\n", 3528).is_empty());
+        }
+
+        #[test]
+        fn a_broken_line_costs_one_row_and_a_bad_level_is_dropped() {
+            let text = format!("pid 7\nhalf a line\n0x100 30 34 6 543 1 0\n0x200 30 34 100 543 1 0\n");
+            let rows = parse(&text, 7);
+            assert_eq!(rows.len(), 1, "only the good row survives: {rows:?}");
+            assert_eq!(rows[0].addr, 0x100);
+        }
+
+        #[test]
+        fn saving_replaces_the_file_and_leaves_no_temp_behind() {
+            let dir = std::env::temp_dir().join(format!("emblemweave-shared-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let path = dir.join("cheats").join(NAME);
+            save(&path, 9, &[unit(0x100, false, false)]).unwrap();
+            save(&path, 9, &[unit(0x100, true, true)]).unwrap();
+            let rows = load(&path, 9);
+            assert_eq!(rows, vec![unit(0x100, true, true)]);
+            assert!(!path.with_extension("tmp").exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
 /// The names of the codes switched on, per file, kept in `cheats/enabled.json`.
 pub fn load_enabled(dir: &std::path::Path) -> HashMap<String, Vec<String>> {
     std::fs::read_to_string(dir.join("enabled.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
@@ -3185,6 +3346,36 @@ unregistersymbol(diet)
         m.write(at + unit::LEVEL, &unit::MAX_LEVEL.to_le_bytes());
         apply_unit(&m, at, c, true, &mut rejected);
         assert_eq!(rd(&m, at + unit::LEVEL, 2), u64::from(unit::MAX_LEVEL));
+    }
+
+    /// Live check, with the game running and a battle on screen: hold Infinite HP through the launcher's own cheat
+    /// thread for fifteen seconds, so the game screen can be looked at while it holds, and report the HP before and
+    /// after. Run with `EW_UNIT=0x<record address> cargo test --bin EmblemWeave cheats::live_infinite_hp -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_infinite_hp() {
+        let Ok(text) = std::env::var("EW_UNIT") else { panic!("set EW_UNIT to the record address, e.g. EW_UNIT=0x79a3f2195c") };
+        let a = u64::from_str_radix(text.trim().trim_start_matches("0x"), 16).expect("EW_UNIT is a hex address");
+        let g = game().expect("the game is not running");
+        let mut b = [0u8; unit::LEN];
+        assert!(g.read(a, &mut b), "the record at {a:#x} cannot be read");
+        assert_eq!(unit_reject_reason(&b), None, "the record at {a:#x} fails the page's checks: {b:?}");
+        let before = u32::from_le_bytes(b[0..4].try_into().unwrap());
+        let level = u16::from_le_bytes(b[6..8].try_into().unwrap());
+        let exp = u32::from_le_bytes(b[0xC..0x10].try_into().unwrap());
+        println!("record {a:#x}: level {level}, HP {before}, EXP {exp} before the switch");
+
+        let h = start();
+        h.lock().unwrap().units = vec![(a, UnitCheats { infinite_hp: true, ..Default::default() })];
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        let rejected = h.lock().unwrap().rejected;
+        h.lock().unwrap().units.clear();
+
+        assert!(g.read(a, &mut b));
+        let after = u32::from_le_bytes(b[0..4].try_into().unwrap());
+        println!("record {a:#x}: level {level}, HP {after}, refusals {rejected} after fifteen seconds");
+        assert_eq!(after, unit::MAX_HP, "Infinite HP holds the record at {after}");
     }
 
     /// Level +1 reads the u16 level, writes the next one and the running EXP total that goes with it, and refuses at the cap.

@@ -57,6 +57,18 @@ pub struct Ui {
     unit_cheats: HashMap<u64, [bool; cheats::QUICK_COUNT]>,
     /// The unit one-shot actions (Restore HP, Set Level 10, Reset) apply to.
     selected_unit: Option<u64>,
+    /// The shared unit state file's text as this page last read or wrote it. A different text came from the engine's F1 tab, so
+    /// its switches are taken; equal text needs no read and no write.
+    shared_text: String,
+    /// Every unit the shared file held at the last read: entries for units this page does not list belong to the engine and are
+    /// written back unchanged, so neither side drops the other's rows.
+    shared_units: Vec<cheats::shared::Unit>,
+    /// A switch was clicked on this page, so the shared file needs writing. A pull never sets this: only a person's change does.
+    shared_dirty: bool,
+    /// When the shared file was last read.
+    shared_at: Option<Instant>,
+    /// A failure to write the shared file, shown on the page instead of being lost.
+    shared_error: Option<String>,
     /// A Reset was requested once; the second request is the confirmation.
     pending_reset: Option<u64>,
     /// Item pickup multiplier and its live convoy search.
@@ -95,6 +107,11 @@ impl Ui {
         self.scan_cancel = None;
         self.scan_progress = None;
         self.scan_start = None;
+        self.shared_text.clear();
+        self.shared_units.clear();
+        self.shared_dirty = false;
+        self.shared_at = None;
+        self.shared_error = None;
         self.item_on = false;
         self.item_search = None;
         self.item_status = crate::i18n::tr("Start the game and load a save, then switch the multiplier on again.");
@@ -748,7 +765,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.body),
         );
         ui.label(
-            crate::i18n::text("Switching a cheat off stops holding it; values it already wrote stay.")
+            crate::i18n::text("Switching a cheat off stops holding it; values it already wrote stay. These switches are one state shared with the engine's F1 Cheats tab: a switch set there shows here, and the units it found are listed here too.")
                 .size(11.5)
                 .color(p.muted),
         );
@@ -928,6 +945,30 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         }
 
         let Some(g) = game.as_deref() else { return };
+        // The engine's F1 tab writes the same file. Take its switches four times a second; text this page wrote is skipped, so a
+        // switch just clicked here is not undone before it is saved at the end of the frame.
+        let shared_path = cheats::shared::path();
+        if let Some(path) = &shared_path {
+            if app.cheats_ui.shared_at.is_none_or(|t: Instant| t.elapsed().as_millis() >= 250) {
+                app.cheats_ui.shared_at = Some(Instant::now());
+                let text = std::fs::read_to_string(path).unwrap_or_default();
+                if !text.is_empty() && text != app.cheats_ui.shared_text {
+                    let pid = g.pid;
+                    let units = cheats::shared::parse(&text, pid);
+                    for u in &units {
+                        if !app.cheats_ui.units.contains(&u.addr) && app.cheats_ui.units.len() < UNIT_ROWS {
+                            let mut b = [0u8; cheats::unit::LEN];
+                            if g.read(u.addr, &mut b) && cheats::looks_like_unit(&b) {
+                                app.cheats_ui.units.push(u.addr);
+                            }
+                        }
+                        app.cheats_ui.unit_cheats.insert(u.addr, [u.infinite_hp, u.quick_level]);
+                    }
+                    app.cheats_ui.shared_units = units;
+                    app.cheats_ui.shared_text = text;
+                }
+            }
+        }
         egui::Grid::new("quick-units").num_columns(6).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             if !app.cheats_ui.units.is_empty() {
                 for h in ["Select", "Lv", "HP", "EXP", QUICK[0].0, QUICK[1].0] {
@@ -960,7 +1001,9 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 ));
                 let on = app.cheats_ui.unit_cheats.entry(a).or_default();
                 for (i, (_, help)) in QUICK.iter().enumerate() {
-                    widgets::toggle(ui, &p, &mut on[i]).on_hover_text(*help);
+                    if widgets::toggle(ui, &p, &mut on[i]).on_hover_text(*help).changed() {
+                        app.cheats_ui.shared_dirty = true;
+                    }
                 }
                 ui.end_row();
             }
@@ -1022,6 +1065,43 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     .size(11.5)
                     .color(p.muted),
             );
+        }
+        // Write the switches out for the engine's F1 tab when a person changed one here. Only units with a switch on are listed: that
+        // is the state the tab has to show, and writing every scanned address would fill the file with records neither side acts on.
+        // Entries for units this page does not list are the engine's own and go back unchanged.
+        if let Some(path) = &shared_path {
+            if app.cheats_ui.shared_dirty {
+                let pid = g.pid;
+                let ours: std::collections::HashSet<u64> = app.cheats_ui.units.iter().copied().collect();
+                let mut list: Vec<cheats::shared::Unit> =
+                    app.cheats_ui.shared_units.iter().filter(|u| !ours.contains(&u.addr)).copied().collect();
+                for &a in &app.cheats_ui.units {
+                    let on = app.cheats_ui.unit_cheats.get(&a).copied().unwrap_or_default();
+                    if !on.iter().any(|x| *x) {
+                        continue;
+                    }
+                    let mut b = [0u8; cheats::unit::LEN];
+                    if !g.read(a, &mut b) || !cheats::looks_like_unit(&b) {
+                        continue;
+                    }
+                    let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
+                    let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+                    let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
+                    list.push(cheats::shared::Unit { addr: a, hp, max_hp: hp, level, exp, infinite_hp: on[0], quick_level: on[1] });
+                }
+                match cheats::shared::save(path, pid, &list) {
+                    Ok(()) => {
+                        app.cheats_ui.shared_text = cheats::shared::encode(pid, &list);
+                        app.cheats_ui.shared_units = list;
+                        app.cheats_ui.shared_dirty = false;
+                        app.cheats_ui.shared_error = None;
+                    }
+                    Err(e) => app.cheats_ui.shared_error = Some(format!("The shared unit state could not be saved: {e}")),
+                }
+            }
+        }
+        if let Some(e) = &app.cheats_ui.shared_error {
+            ui.label(crate::i18n::text(e).size(11.5).color(p.warn));
         }
         ui.label(crate::i18n::text("\"Unit can move again\" is not available yet: where the game keeps a unit's moved flag has not been found.").size(12.0).color(p.muted));
     });

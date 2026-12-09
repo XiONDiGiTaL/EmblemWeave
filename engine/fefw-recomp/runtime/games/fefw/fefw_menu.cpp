@@ -2120,13 +2120,16 @@ void cheats_page() {
         ImGui::TextColored(kRed, "%s", err.c_str());
     }
 
-    // ---- the unit records the engine found by itself ----
+    // ---- the unit records, with the switches the launcher's Cheats page shares ----
     section(tr("Units found"));
+    nxrt::units::shared_pull();         // a switch set in the launcher shows here, and a unit it found is listed too
     nxrt::units::rescan_if_stale(30);   // the rows follow the map the player is on, not the screen the page was opened on
     nxrt::units::Row rows[nxrt::units::kMax];
     const size_t found = nxrt::units::list(rows, nxrt::units::kMax);
+    nxrt::units::SharedRow extra[nxrt::units::kMax];
+    const size_t nextra = nxrt::units::shared_extra(extra, nxrt::units::kMax);
     ImGui::TextDisabled(tr("%d unit(s) with a level, HP and EXP block (found without the launcher)."), static_cast<int>(found));
-    if (found == 0) {
+    if (found == 0 && nextra == 0) {
         // A loaded battle does not call the record copy the engine's hook watches, so the list starts empty. One walk of the
         // heap finds the same blocks the launcher's Find Units proved; it runs on its own thread and fills this list.
         if (nxrt::units::scan_heap_async()) {
@@ -2138,18 +2141,42 @@ void cheats_page() {
     } else {
         static int selected = 0;
         if (selected >= static_cast<int>(found)) selected = 0;
-        ImGui::BeginChild("##units", ImVec2(0, 96), ImGuiChildFlags_Borders);
-        ImGui::TextDisabled("%s", tr("Record             Level  Max HP   HP"));
-        for (size_t i = 0; i < found; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof label, "0x%012llx   %3u  %5u  %4u", static_cast<unsigned long long>(rows[i].record),
-                          static_cast<unsigned>(rows[i].level), static_cast<unsigned>(rows[i].max_hp), rows[i].hp);
-            if (ImGui::Selectable(label, selected == static_cast<int>(i))) selected = static_cast<int>(i);
+        if (found && ImGui::BeginTable("##units", 6,
+                                       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn(tr("Record"));
+            ImGui::TableSetupColumn(tr("Level"));
+            ImGui::TableSetupColumn(tr("Max HP"));
+            ImGui::TableSetupColumn(tr("HP"));
+            ImGui::TableSetupColumn(tr("Infinite HP"));
+            ImGui::TableSetupColumn(tr("Quick level"));
+            ImGui::TableHeadersRow();
+            for (size_t i = 0; i < found; ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                char label[32];
+                std::snprintf(label, sizeof label, "0x%012llx", static_cast<unsigned long long>(rows[i].record));
+                if (ImGui::Selectable(label, selected == static_cast<int>(i))) selected = static_cast<int>(i);
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", static_cast<unsigned>(rows[i].level));
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", static_cast<unsigned>(rows[i].max_hp));
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", static_cast<unsigned>(rows[i].hp));
+                ImGui::TableNextColumn();
+                bool inf = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::InfiniteHp);
+                if (ImGui::Checkbox("##inf", &inf)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, inf);
+                ImGui::TableNextColumn();
+                bool up = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::QuickLevel);
+                if (ImGui::Checkbox("##up", &up)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::QuickLevel, up);
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
         }
-        ImGui::EndChild();
         if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr("Click a record to pick the unit; the buttons below act on it. Look again after a map or a save change."));
+        ImGui::TextDisabled("%s", tr("Click a record to pick the unit; the buttons below act on it. The two switches are the same state the "
+                                     "launcher's Cheats page shows."));
         static std::string action_err;
         auto act = [&](const char* label, nxrt::units::UnitAction what) {
             if (!ImGui::Button(label)) return;
@@ -2165,14 +2192,55 @@ void cheats_page() {
         act(tr("Reset Level and EXP"), nxrt::units::UnitAction::ResetLevel);
         if (!action_err.empty()) ImGui::TextColored(kRed, "%s", action_err.c_str());
     }
+    if (nextra) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", tr("From the launcher: %d unit(s) this engine cannot check, so it shows their switches and leaves the "
+                                     "writes to the launcher."),
+                            static_cast<int>(nextra));
+        if (ImGui::BeginTable("##units-extra", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn(tr("Record"));
+            ImGui::TableSetupColumn(tr("Level"));
+            ImGui::TableSetupColumn(tr("HP"));
+            ImGui::TableSetupColumn(tr("Infinite HP"));
+            ImGui::TableSetupColumn(tr("Quick level"));
+            ImGui::TableHeadersRow();
+            for (size_t i = 0; i < nextra; ++i) {
+                ImGui::PushID(static_cast<int>(1000 + i));
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("0x%012llx", static_cast<unsigned long long>(extra[i].record));
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", static_cast<unsigned>(extra[i].level));
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", static_cast<unsigned>(extra[i].hp));
+                ImGui::TableNextColumn();
+                bool inf = nxrt::units::shared_switch(extra[i].record, nxrt::units::Switch::InfiniteHp);
+                if (ImGui::Checkbox("##inf", &inf)) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::InfiniteHp, inf);
+                ImGui::TableNextColumn();
+                bool up = nxrt::units::shared_switch(extra[i].record, nxrt::units::Switch::QuickLevel);
+                if (ImGui::Checkbox("##up", &up)) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::QuickLevel, up);
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
 
     // ---- the unit cheats that run here ----
     section(tr("Unit cheats"));
-    bool inf = nxrt::units::infinite_hp();
-    if (ImGui::Checkbox(tr("Infinite HP"), &inf)) nxrt::units::set_infinite_hp(inf);
+    bool all_inf = found != 0 || nextra != 0;
+    for (size_t i = 0; i < found; ++i)
+        if (!nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::InfiniteHp)) all_inf = false;
+    for (size_t i = 0; i < nextra; ++i)
+        if (!nxrt::units::shared_switch(extra[i].record, nxrt::units::Switch::InfiniteHp)) all_inf = false;
+    if (ImGui::Checkbox(tr("Infinite HP on every unit"), &all_inf)) {
+        for (size_t i = 0; i < found; ++i) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, all_inf);
+        for (size_t i = 0; i < nextra; ++i) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::InfiniteHp, all_inf);
+        nxrt::units::set_infinite_hp(all_inf);   // the frame tick fills the rows while this ini key is on
+    }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr("Every frame, writes the max HP of each record above into its current HP."));
-    if (inf && found == 0)
+    ImGui::TextDisabled("%s", tr("Writes each record's max HP into its HP every frame. The per-unit switches above are the same state "
+                                 "the launcher's Cheats page shows, and each side reads the other's changes within a quarter second."));
+    if (all_inf && found == 0 && nextra == 0)
         ImGui::TextWrapped("%s", tr("No record yet: the HP stays full once a record is found."));
 
     // ---- what still needs the launcher ----
@@ -2183,9 +2251,11 @@ void cheats_page() {
         ImGui::TextColored(kRed, "%s", tr("Launcher Not Open, Required to use this cheat"));
     }
     ImGui::TextWrapped("%s", tr("Infinite HP, Restore HP, Level +1, Set Level 10 and Reset Level and EXP run in the engine now, on the "
-                                 "fields the live block proved: HP, level and the EXP total. Max stats are not offered because the stat "
-                                 "fields are not verified in this block. The Cheat Engine tables and the save editor still use the launcher "
-                                 "(issues #151 and #76). Cheat codes above run in the engine already."));
+                                 "fields the live block proved: HP, level and the EXP total. The unit list and its two switches are one "
+                                 "state shared with the launcher's Cheats page through cheats\\units.txt, so a switch set in either place "
+                                 "shows in both. Max stats are not offered because the stat fields are not verified in this block. The "
+                                 "Cheat Engine tables and the save editor still use the launcher (issues #151 and #76). Cheat codes above "
+                                 "run in the engine already."));
 }
 
 void advanced_page(UiHost& host, Menu& m, const play::LiveStatus& live) {

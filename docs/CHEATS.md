@@ -82,7 +82,28 @@ shape alone matched are gone. The list on a loaded battle map was not seen, so
 the page is wired and its writes are tested, but a battle-map list is still to
 be confirmed.
 
-The page lists and gives switches to the first 40 records a scan finds. When a scan finds more, it says how many: those
+## One state with the launcher
+
+The F1 tab and the launcher's Cheats page used to keep their own unit lists and
+their own switches, so a cheat switched on in one showed off in the other. They
+now share one file, `cheats/units.txt` beside `fefw.ini`. Its first data line is
+the game's process id; then one line per unit: address, HP, max HP, level, EXP
+and the two switches. Each side writes it when a person changes a switch on its
+own page, and reads it four times a second, so a switch set in one shows in the
+other within a quarter of a second. A file written for another run of the game
+is ignored, because its addresses belong to another process.
+
+The F1 tab lists its own records and, in a second table, the units only the
+launcher found. The engine cannot check those records (its check needs the unit
+object's header), so it shows their switches and leaves the writes to the
+launcher's cheat thread. The launcher lists its scan results and any unit the
+file names that it can read as a record.
+
+Status: the file round-trip is unit-tested on the launcher side and the engine
+builds with the shared code, but a run with both pages open was not done, so a
+switch crossing from one to the other has not been seen yet.
+
+The launcher's page lists and gives switches to the first 40 records a scan finds. When a scan finds more, it says how many: those
 beyond the first 40 are not listed, and a cheat cannot be switched on for them.
 
 ## Per-unit toggles
