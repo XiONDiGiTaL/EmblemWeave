@@ -44,7 +44,9 @@ pub struct Info {
     /// When the launcher installed this copy (Unix seconds).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub installed: u64,
-    /// The variant picked when the download offered several (one per platform, say).
+    /// The variant picked when the download offered several (one per platform, say),
+    /// or the translation variant a recognised patch was installed as, so a later
+    /// rename of the folder or title still says which one it is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub variant: String,
     /// The newest upload the user chose to skip (its GameBanana date): no
@@ -1523,7 +1525,11 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
         let folder = mods.join(if (n == 0 || parts) && off_for.is_none() { name.clone() } else { format!("_{name}") });
         let mut info = p.info.clone();
         info.title = name.clone();
-        info.variant = c.label.clone();
+        // A recognised translation keeps the variant it was installed as, so a
+        // later rename of its folder or title does not lose it.
+        info.variant = crate::retranslation::variant_to_record(c, &p.info)
+            .map(|v| v.label().to_string())
+            .unwrap_or_else(|| c.label.clone());
         info.installed = now();
         info.shipped = Some(shipped_settings(&partial));
         info.extras = extra_names(c);
@@ -2128,7 +2134,9 @@ fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, k
     }
     // The installed name stays: profiles and the load order refer to it.
     info.title = old.info.title.clone();
-    info.variant = c.label.clone();
+    info.variant = crate::retranslation::variant_to_record(c, &p.info)
+        .map(|v| v.label().to_string())
+        .unwrap_or_else(|| c.label.clone());
     info.installed = now();
     info.skip_update = 0;
     info.no_updates = false;

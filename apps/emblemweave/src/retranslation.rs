@@ -25,7 +25,7 @@
 //! both variants switched on at once. It reads no fixed version string, so a
 //! later release with the same layout is recognised the same way.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::mods::{self, Kind, Mod};
 
@@ -131,9 +131,10 @@ fn is_layout(rel: &str) -> bool {
     rel.starts_with("layout/") && (rel.ends_with(".arc") || rel.ends_with(".arc.zst") || rel.ends_with(".arc.pack"))
 }
 
-fn patch_ext(p: &Path) -> bool {
-    p.extension()
-        .is_some_and(|e| matches!(e.to_string_lossy().to_ascii_lowercase().as_str(), "ips" | "ips32" | "pchtxt"))
+/// Whether a file name is an ExeFS patch.
+fn patch_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low.ends_with(".ips") || low.ends_with(".ips32") || low.ends_with(".pchtxt")
 }
 
 fn hex_build(stem: &str) -> Option<String> {
@@ -141,20 +142,39 @@ fn hex_build(stem: &str) -> Option<String> {
     ((t.len() == 32 || t.len() == 40) && t.chars().all(|c| c.is_ascii_hexdigit())).then_some(t)
 }
 
-/// The ExeFS patch files of a mod, by name.
-fn patches(m: &Mod) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for dir in mods::exefs_dirs(&m.path) {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
-            let p = e.path();
-            if e.file_type().is_ok_and(|t| t.is_file()) && patch_ext(&p) {
-                out.push(p);
+/// The shape of a RomFS and ExeFS pair from its file paths, `romfs/…` and
+/// `exefs/…` in lower case as `mods::Choice::paths` lists them. `None` when the
+/// files are not this kind of patch.
+pub fn shape_of(paths: &[String], variant: Option<Variant>) -> Option<Shape> {
+    let (mut messages, mut layouts, mut other) = (0, 0, 0);
+    let (mut patches, mut build) = (0, None);
+    for path in paths {
+        if let Some(rel) = path.strip_prefix("romfs/") {
+            if is_message(rel) {
+                messages += 1;
+            } else if is_layout(rel) {
+                layouts += 1;
+            } else {
+                other += 1;
+            }
+        } else if let Some(rel) = path.strip_prefix("exefs/") {
+            if patch_name(rel) {
+                patches += 1;
+                if build.is_none() {
+                    build = rel
+                        .rsplit('/')
+                        .next()
+                        .and_then(|n| n.rsplit_once('.').map(|(stem, _)| stem))
+                        .and_then(hex_build);
+                }
             }
         }
     }
-    out.sort();
-    out
+    let total = messages + layouts + other;
+    if messages < MIN_MESSAGES || messages * 2 < total {
+        return None;
+    }
+    Some(Shape { variant, build, patches, messages, layouts, other })
 }
 
 /// What a mod's files say it is, when they say it is this kind of translation
@@ -168,22 +188,29 @@ pub fn inspect(m: &Mod) -> Option<Shape> {
     let root = mods::romfs_root(m)?;
     let mut files = Vec::new();
     walk(&root, &root, &mut files);
-    let messages = files.iter().filter(|f| is_message(f)).count();
-    if messages < MIN_MESSAGES || messages * 2 < files.len() {
+    let mut paths: Vec<String> = files.into_iter().map(|f| format!("romfs/{f}")).collect();
+    for dir in mods::exefs_dirs(&m.path) {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            if e.file_type().is_ok_and(|t| t.is_file()) {
+                paths.push(format!("exefs/{}", e.file_name().to_string_lossy().to_ascii_lowercase()));
+            }
+        }
+    }
+    shape_of(&paths, variant_of(m))
+}
+
+/// The variant an install must record for `choice`: its files must be the
+/// release's, with its code patch, and the name the download gave it must say
+/// which variant it is. Recorded in `emblemweave.json`, so a later rename of
+/// the folder or title does not lose it.
+pub fn variant_to_record(c: &crate::mods::Choice, info: &crate::mods::Info) -> Option<Variant> {
+    if !shape_of(&c.paths, None)?.complete() {
         return None;
     }
-    let layouts = files.iter().filter(|f| is_layout(f)).count();
-    let patch_files = patches(m);
-    Some(Shape {
-        variant: variant_of(m),
-        build: patch_files
-            .iter()
-            .find_map(|p| p.file_stem().and_then(|s| hex_build(&s.to_string_lossy()))),
-        patches: patch_files.len(),
-        messages,
-        layouts,
-        other: files.len() - messages - layouts,
-    })
+    [info.variant.as_str(), info.title.as_str(), info.file_name.as_str(), c.label.as_str()]
+        .into_iter()
+        .find_map(Variant::named)
 }
 
 /// Whether two build IDs name the same build: the 40-hex form and its 32-hex
@@ -379,6 +406,7 @@ pub fn switch(installed: &[Mod], to: Variant) -> Result<Vec<String>, String> {
 mod tests {
     use super::*;
     use crate::mods::Info;
+    use std::path::PathBuf;
 
     const BID: &str = "DB93B0125F4850601D61C3EDDE012F8EB2ECFE77";
     const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
@@ -543,6 +571,39 @@ mod tests {
         assert!(findings(&mods::list(&d3), Some(BID)).is_empty());
     }
 
+    /// The variant is written into the installed `emblemweave.json`: the two
+    /// variants ship the same paths, so nothing in the files gives it away after
+    /// a folder or title is renamed.
+    #[test]
+    fn the_install_records_the_variant_so_a_later_rename_keeps_it() {
+        let d = temp("record");
+        let staged = copy(&d, "FEFW-UNBURGER-No-Honorifics", 20, Some(BID));
+        let mods_dir = d.join("mods");
+        let installed = mods::install_from(
+            &staged,
+            &mods_dir,
+            &Info { title: "FEFW-UNBURGER-No-Honorifics".into(), ..Info::default() },
+        )
+        .expect("the copy installs");
+        assert_eq!(installed.mods, vec!["FEFW-UNBURGER-No-Honorifics".to_string()]);
+        let m = mods::list(&mods_dir).into_iter().next().expect("it is listed");
+        assert_eq!(m.info.variant, "No Honorifics");
+        let manifest = std::fs::read_to_string(m.path.join("emblemweave.json")).unwrap();
+        assert!(manifest.contains("\"variant\": \"No Honorifics\""), "{manifest}");
+        // The folder and the title no longer say which variant this is.
+        std::fs::rename(&m.path, mods_dir.join("Retranslation")).unwrap();
+        let mut after = mods::list(&mods_dir).into_iter().next().expect("it is listed after the rename");
+        after.info.title = "Retranslation".into();
+        assert_eq!(after.info.variant, "No Honorifics");
+        assert_eq!(variant_of(&after), Some(Variant::NoHonorifics));
+        // It still clashes with the Honorifics copy, from what was recorded.
+        let hon = copy(&d, "FEFW-UNBURGER-Honorifics", 20, Some(BID));
+        mods::install_from(&hon, &mods_dir, &Info { title: "FEFW-UNBURGER-Honorifics".into(), ..Info::default() })
+            .expect("the other variant installs");
+        let list = mods::list(&mods_dir);
+        assert!(findings(&list, Some(BID)).iter().any(|f| matches!(f, Finding::BothVariants { .. })));
+    }
+
     #[test]
     fn build_ids_match_by_their_common_prefix() {
         assert!(same_build(BID, BID));
@@ -602,7 +663,13 @@ mod tests {
             let s = inspect(&m).expect("the installed copy is recognised");
             assert_eq!(s.messages, 519, "the release's message tables");
             assert_eq!(s.build.as_deref(), Some(BID), "its patch is named after game build 1.0");
-            assert_eq!(s.variant.expect("the release names its variant"), Variant::named(&m.name).unwrap());
+            let variant = s.variant.expect("the release names its variant");
+            assert_eq!(variant, Variant::named(&m.name).unwrap());
+            assert_eq!(
+                m.info.variant,
+                variant.label(),
+                "the installed emblemweave.json records the variant"
+            );
             assert!(m.path.join("romfs/Msg/USen/Chapter.msbt.zst").is_file());
             assert!(m.path.join("romfs/Layout/Textures/Common.arc.zst").is_file());
             assert!(m.path.join("romfs/Sound/V_EN.bin").is_file());
