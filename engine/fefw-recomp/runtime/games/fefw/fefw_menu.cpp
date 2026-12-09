@@ -2,8 +2,8 @@
 // Fire Emblem: Fortune's Weave: the F1 menu (GamePlay::settings_menu, in place of the base settings page and the Diagnostics window).
 // notes/menu.md has the design and how it was tested.
 //
-// One window over the dimmed game, nine XiØN tabs: Overview, Graphics, Performance, Upscaling, Display & pacing, Audio, Advanced
-// (Controls / Game / Mods), Diagnostics and System. F1 or Minus + Plus on the pad open
+// One window over the dimmed game, eleven XiØN tabs: Overview, Graphics, Performance, Upscaling, Display & pacing, Audio, Mods, Cheats,
+// Advanced (Controls / Game), Diagnostics and System. F1 or Minus + Plus on the pad open
 // and close it ([gfx] overlay_key, [gfx] overlay_pad); while it is open the game gets no input (play.cpp holds the keyboard, the mouse and
 // the pad back). The mouse clicks and drags as usual; the pad navigates: the d-pad or the left stick moves, left / right change the value of
 // the focused row, A opens a list or holds a slider, B goes back (and closes the menu when nothing is open), L / R switch tabs.
@@ -27,10 +27,17 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
 
 #include "imgui.h"
 #include "imgui_internal.h"   // NavMoveRequestCancel: left / right change a value instead of moving the cursor
@@ -93,13 +100,16 @@ enum Tab {
     kTabUpscaling,
     kTabPacing,
     kTabAudio,
+    kTabMods,
+    kTabCheats,
     kTabAdvanced,
     kTabDiagnostics,
     kTabSystem,
     kTabCount
 };
-constexpr const char* kTabNames[kTabCount] = {"Overview", "Graphics", "Performance", "Upscaling", "Pacing",
-                                                "Audio",    "Advanced", "Diagnostics", "System"};
+constexpr const char* kTabNames[kTabCount] = {"Overview", "Graphics", "Performance", "Upscaling",   "Pacing",
+                                                "Audio",    "Mods",     "Cheats",      "Advanced", "Diagnostics",
+                                                "System"};
 
 // ---- the fefw.ini keys the menu edits -------------------------------------------------------------------------------------------------
 // The value read at start is kept (boot) so a restart-only row can show what is in force and the bottom bar can list what waits.
@@ -1940,8 +1950,219 @@ void game_page(UiHost& host, Menu& m) {
     }
 }
 
+// ---- Mods -------------------------------------------------------------------------------------------------------------------------------
+// The mods the runtime loads: the folders below [fs] mods that hold romfs/ or exefs/, the same leaves services::installed_mods() walks for the
+// RomFS overlay and the code mods. The launcher installs and removes them; this page shows what is in force and draws the code mods' own panels.
+struct ModRow {
+    std::string name;
+    bool romfs = false;
+    bool exefs = false;
+    std::string path;
+};
+
+std::string mods_root() {
+    const std::string root = config_get_str("fs", "mods", "mods");
+    return root.empty() ? std::string("mods") : root;
+}
+
+void find_mods(const std::filesystem::path& dir, const std::string& name, int depth, std::vector<ModRow>& out) {
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    const bool romfs = stdfs::is_directory(dir / "romfs", ec);
+    const bool exefs = stdfs::is_directory(dir / "exefs", ec);
+    if (depth > 0 && (romfs || exefs)) {
+        out.push_back(ModRow{name, romfs, exefs, dir.string()});
+        return;
+    }
+    if (depth >= 4) return;
+    for (const stdfs::directory_entry& e : stdfs::directory_iterator(dir, ec)) {
+        if (!e.is_directory(ec)) continue;
+        const std::string sub = e.path().filename().string();
+        if (sub.empty() || sub[0] == '-' || sub[0] == '_' || sub[0] == '.') continue;   // the same rule the loader uses
+        find_mods(e.path(), name.empty() ? sub : name + "/" + sub, depth + 1, out);
+    }
+}
+
+std::vector<ModRow> scan_mods() {
+    std::vector<ModRow> out;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::u8path(mods_root());
+    if (!std::filesystem::is_directory(root, ec)) return out;
+    try {
+        find_mods(root, "", 0, out);
+    } catch (const std::exception&) {   // a name the code page cannot hold: show the rest
+    }
+    std::sort(out.begin(), out.end(), [](const ModRow& a, const ModRow& b) { return lower(a.name) < lower(b.name); });
+    return out;
+}
+
+unsigned mod_file_count(const std::string& root, const char* sub) {
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    unsigned n = 0;
+    const stdfs::path dir = stdfs::u8path(root) / sub;
+    if (!stdfs::is_directory(dir, ec)) return 0;
+    for (stdfs::recursive_directory_iterator it(dir, stdfs::directory_options::skip_permission_denied, ec), end; it != end && n < 100000;
+         it.increment(ec)) {
+        if (ec) break;
+        if (it->is_regular_file(ec)) ++n;
+    }
+    return n;
+}
+
+void mods_page(Menu& m) {
+    (void)m;
+    static std::vector<ModRow> mods;
+    static double scanned_at = -1e9;
+    static int detail = -1;
+    static bool open_detail = false;
+    const double now = ImGui::GetTime();
+    if (now - scanned_at > 2.0) {   // the launcher can install one while the game runs; two seconds is enough to notice
+        mods = scan_mods();
+        scanned_at = now;
+    }
+
+    section("Installed mods");
+    ImGui::TextDisabled(tr("%d mod(s) below %s. The launcher installs and removes them; a change applies when the game starts."), static_cast<int>(mods.size()),
+                        mods_root().c_str());
+    ImGui::Spacing();
+    if (mods.empty()) {
+        ImGui::TextDisabled("%s", tr("No mod is installed. Add one on the launcher's Mods page."));
+    } else if (ImGui::BeginTable("##mods", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn(tr("Mod"), ImGuiTableColumnFlags_WidthStretch, 0.6f);
+        ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch, 0.3f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, px(80));
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < static_cast<int>(mods.size()); ++i) {
+            const ModRow& r = mods[i];
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(r.name.c_str());
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextDisabled("%s%s%s", r.romfs ? tr("RomFS") : "", r.romfs && r.exefs ? " + " : "", r.exefs ? tr("code") : "");
+            ImGui::TableSetColumnIndex(2);
+            ImGui::PushID(i);
+            if (ImGui::SmallButton(tr("Details"))) {
+                detail = i;
+                open_detail = true;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    if (open_detail) {
+        ImGui::OpenPopup("##mod_details");
+        open_detail = false;
+    }
+    if (detail >= 0 && detail < static_cast<int>(mods.size()) && ImGui::BeginPopupModal("##mod_details", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const ModRow& r = mods[static_cast<size_t>(detail)];
+        ImGui::TextUnformatted(r.name.c_str());
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", r.path.c_str());
+        if (r.romfs) ImGui::BulletText(tr("RomFS overlay: %u file(s)"), mod_file_count(r.path, "romfs"));
+        if (r.exefs) ImGui::BulletText(tr("Code: %u file(s) (a DLL loads, an IPS patch is left out)"), mod_file_count(r.path, "exefs"));
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", tr("Turn a mod off by starting its folder name with - or _."));
+        if (ImGui::Button(tr("Close"))) {
+            detail = -1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    section("Code mods' panels");
+    ImGui::TextDisabled("%s", tr("A code mod adds its own settings here (mod API version 4). Changes apply at once."));
+    ImGui::Spacing();
+    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    gfx::draw_mod_panels();
+    ImGui::PopItemWidth();
+}
+
+// ---- Cheats -----------------------------------------------------------------------------------------------------------------------------
+// F10's cheats run in the EmblemWeave launcher: it reads and writes this process from outside with ReadProcessMemory, and its overlay draws
+// over the game. The engine cannot run them itself, so the page shows the same list and says exactly which part is missing.
+bool launcher_running() {
+#if defined(_WIN32)
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    bool found = false;
+    if (Process32FirstW(snap, &e)) {
+        do {
+            if (_wcsicmp(e.szExeFile, L"EmblemWeave.exe") == 0) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snap, &e));
+    }
+    CloseHandle(snap);
+    return found;
+#else
+    return false;   // the cheats are Windows-only (docs/PLATFORMS.md)
+#endif
+}
+
+void cheats_page(Menu& m) {
+    (void)m;
+    static double checked_at = -1e9;
+    static bool launcher = false;
+    const double now = ImGui::GetTime();
+    if (now - checked_at > 1.0) {
+        launcher = launcher_running();
+        checked_at = now;
+    }
+
+    if (launcher) {
+        ImGui::TextColored(kGreen, "%s", tr("Launcher is open. Press F10 in the game, or use the launcher's Cheats page."));
+    } else {
+        ImGui::TextColored(kRed, "%s", tr("Launcher Not Open, Required to use this cheat"));
+    }
+    ImGui::TextWrapped("%s", tr("Cheats read and write the game's memory from the EmblemWeave launcher, which is why they need it running. "
+                                 "The launcher's F10 menu applies them while you play; this page lists the same cheats."));
+    ImGui::Spacing();
+
+    struct Cheat {
+        const char* name;
+        const char* what;
+        const char* where;
+    };
+    static const Cheat kCheats[] = {
+        {"Cheat codes", "Atmosphere-format codes, switched on or off one by one", "F10 > Codes"},
+        {"Cheat Engine tables", "A table's entries, shown with live values and frozen", "F10 > Tables"},
+        {"Find Units on the Map", "Reads the battle's units from this process", "F10 > Find Units"},
+        {"Infinite HP", "Keeps the selected unit at its maximum HP", "F10 > Units"},
+        {"Quick level-up", "Raises the level and the running EXP together", "F10 > Units"},
+        {"Max stats", "Sets the eight stats to 99", "F10 > Units"},
+        {"Restore HP", "Sets the current HP to the maximum", "F10 > Units"},
+        {"Set Level 10", "Level 10 and the EXP that belongs to it", "F10 > Units"},
+        {"Reset level and EXP", "Back to level 1 with 0 EXP", "F10 > Units"},
+        {"Save editor", "Edits a save slot on disk; works with the game closed", "Launcher > Saves"},
+    };
+    if (ImGui::BeginTable("##cheats", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn(tr("Cheat"), ImGuiTableColumnFlags_WidthStretch, 0.38f);
+        ImGui::TableSetupColumn(tr("What it does"), ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn(tr("Where"), ImGuiTableColumnFlags_WidthStretch, 0.20f);
+        ImGui::TableHeadersRow();
+        for (const Cheat& c : kCheats) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(tr(c.name));
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextDisabled("%s", tr(c.what));
+            ImGui::TableSetColumnIndex(2);
+            if (launcher) ImGui::TextUnformatted(tr(c.where));
+            else ImGui::TextColored(kRed, "%s", tr("Launcher required"));
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", tr("EmblemWeave applies the cheats. Start it, then press F10 in the game (Back + RB on a controller)."));
+}
+
 void advanced_page(UiHost& host, Menu& m, const play::LiveStatus& live) {
-    ImGui::TextDisabled("%s", tr("Controls, game integration and code mods keep their own pages; nothing here was removed by the redesign."));
+    ImGui::TextDisabled("%s", tr("Controls and game integration. Mods and Cheats have their own tabs."));
     if (ImGui::BeginTabBar("##advanced", ImGuiTabBarFlags_FittingPolicyShrink)) {
         if (ImGui::BeginTabItem(tr("Controls"))) {
             controls_page(host, m, live);
@@ -1949,14 +2170,6 @@ void advanced_page(UiHost& host, Menu& m, const play::LiveStatus& live) {
         }
         if (ImGui::BeginTabItem(tr("Game"))) {
             game_page(host, m);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem(tr("Mods"))) {
-            ImGui::TextColored(kMuted, "%s", tr("Code mods' own settings. Changes apply at once."));
-            ImGui::Spacing();
-            ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
-            gfx::draw_mod_panels();
-            ImGui::PopItemWidth();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -2394,6 +2607,8 @@ void settings_menu(play::UiHost& host, gfx::Overlay& ov) {
                     case kTabUpscaling: upscaling_page(host, m); break;
                     case kTabPacing: display_pacing_page(host, m, live, ov); break;
                     case kTabAudio: audio_page(host, m); break;
+                    case kTabMods: mods_page(m); break;
+                    case kTabCheats: cheats_page(m); break;
                     case kTabAdvanced: advanced_page(host, m, live); break;
                     case kTabDiagnostics: debug_page(host, m, ov); break;
                     case kTabSystem: system_page(host, ov); break;
