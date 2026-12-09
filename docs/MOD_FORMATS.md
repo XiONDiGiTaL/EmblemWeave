@@ -166,6 +166,17 @@ package assembled outside GameBanana:
 | [02-preview](screenshots/import/02-preview.png) | The review of a dropped `romfs/` + IPS package: `RomFS + code`, the build the patch names, the switched-on mod whose file it replaces, and the editable name |
 | [03-installed-romfs](screenshots/import/03-installed-romfs.png) | A RomFS-only mod installed and on, beside a code mod and a combined mod |
 | [04-conflict](screenshots/import/04-conflict.png) | Both UNBURGER variants on: the conflict warning and its two switch buttons |
+| [05-real-review](screenshots/import/05-real-review.png) | The review of a real third-party archive downloaded from GitHub, not GameBanana: its 521 game files, its IPS for build `DB93…`, and the file it would replace |
+| [06-real-installed](screenshots/import/06-real-installed.png) | That archive installed and on, beside the other mods |
+
+The archive in 05 and 06 is the UNBURGER No Honorifics public test release by
+`rsc-pl`, downloaded from
+`github.com/rsc-pl/Fire-Emblem-Fortune-Weave-Unburger/releases/download/v0.1.0/`
+(`FEFW-UNBURGER-No-Honorifics-build-fefw-patch-v1-mod-0.1.0-public-test.zip`,
+38,071,888 bytes, SHA-256
+`0da5841e525c026739c077fd2da2c9ac9c1e433976548cc88a9517537e46ad4f`, 522
+entries). It was installed with no installed copy of that name present, then
+removed and the machine's previous copy restored.
 
 The tests behind these rules are in `apps/emblemweave/src/modclass.rs` and the
 `mods::tests` cases named for import, classification, re-import and conflicts.
