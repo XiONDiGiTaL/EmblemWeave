@@ -552,3 +552,14 @@ std::vector<AddOnContent> installed_aoc() {
 }
 
 }  // namespace nxrt::services
+
+namespace nxrt {
+
+std::string mods_root() {
+    const std::string dir = services::mods_dir();
+    return dir.empty() ? "mods" : dir;
+}
+
+std::vector<InstalledMod> installed_mods() { return services::installed_mods(); }
+
+}  // namespace nxrt
