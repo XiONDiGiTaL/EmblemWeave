@@ -53,8 +53,8 @@ pub struct Ui {
     scan_progress: Option<Arc<Mutex<ScanProgress>>>,
     /// When the scan started.
     scan_start: Option<Instant>,
-    /// Per unit: infinite HP, quick level-up, max stats.
-    unit_cheats: HashMap<u64, [bool; 3]>,
+    /// Per unit: the switches in `QUICK` order (infinite HP, quick level-up).
+    unit_cheats: HashMap<u64, [bool; cheats::QUICK_COUNT]>,
     /// The unit one-shot actions (Restore HP, Set Level 10, Reset) apply to.
     selected_unit: Option<u64>,
     /// A Reset was requested once; the second request is the confirmation.
@@ -516,12 +516,16 @@ fn all_ids(e: &Entry) -> Vec<String> {
 /// the page can say the rest are not listed.
 const UNIT_ROWS: usize = 40;
 
-const QUICK: [(&str, &str); 3] = [
-    ("Infinite HP", "HP is held at the unit's max HP every tick, including from 0 HP"),
-    ("Quick level-up", "+1 level every quarter second with a valid running EXP total, up to 40"),
+/// The per-unit switches, in the order `cheats::UnitCheats` holds them. The record has current HP, level and EXP; it has no
+/// stat or max HP field, so a switch for those would write nothing the game reads.
+const QUICK: [(&str, &str); cheats::QUICK_COUNT] = [
     (
-        "Max stats (99)",
-        "max HP and every stat set to 99; current HP is lowered to 99 if it was above. Switching it off stops holding the stats, but it does not restore their old values",
+        "Infinite HP",
+        "current HP is held at 999 every tick, including from 0 HP; the record has no max HP field, the game computes it",
+    ),
+    (
+        "Quick level-up",
+        "+1 level every quarter second, with the running EXP total the game expects for the new level, up to 99",
     ),
 ];
 
@@ -739,12 +743,12 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.muted),
         );
         ui.label(
-            crate::i18n::text("Each unit has three switches: Infinite HP (HP held at max, even from 0), Quick level-up (one level every quarter second, to 40) and Max stats (max HP and every stat set to 99, lowering current HP if it was above). Select a unit for the one-shot Restore HP, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
+            crate::i18n::text("Each unit has two switches: Infinite HP (current HP held at 999, even from 0) and Quick level-up (one level every quarter second, with the EXP total that goes with it, to 99). The record holds current HP, level and EXP, and nothing else. Select a unit for the one-shot Restore HP, Level +1, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
                 .size(12.5)
                 .color(p.body),
         );
         ui.label(
-            crate::i18n::text("Switching a cheat off stops holding it; values it already wrote stay. Max stats is one-way: the 99s remain until the game changes them.")
+            crate::i18n::text("Switching a cheat off stops holding it; values it already wrote stay.")
                 .size(11.5)
                 .color(p.muted),
         );
@@ -886,7 +890,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     pg.regions_examined,
                     pg.bytes_examined as f64 / (1024.0 * 1024.0),
                     pg.candidates_rejected,
-                    if rejects.is_empty() { "no growth-shaped candidates" } else { rejects.as_str() },
+                    if rejects.is_empty() { "no candidate passed the first gate" } else { rejects.as_str() },
                     pg.workers,
                     pg.elapsed_secs,
                     pg.pass_name()
@@ -926,7 +930,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         let Some(g) = game.as_deref() else { return };
         egui::Grid::new("quick-units").num_columns(6).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             if !app.cheats_ui.units.is_empty() {
-                for h in ["Select", "Lv", "HP", QUICK[0].0, QUICK[1].0, QUICK[2].0] {
+                for h in ["Select", "Lv", "HP", "EXP", QUICK[0].0, QUICK[1].0] {
                     ui.label(crate::i18n::text(h).font(theme::semibold(12.0)).color(p.muted));
                 }
                 ui.end_row();
@@ -938,6 +942,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 }
                 let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
                 let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+                let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
                 let selected = app.cheats_ui.selected_unit == Some(a);
                 if ui
                     .selectable_label(selected, format!("Unit {}", n + 1))
@@ -949,6 +954,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.label(format!("{level}"));
                 ui.label(format!("{hp}"));
+                ui.label(format!("{exp}")).on_hover_text(format!(
+                    "running EXP total; {} into this level",
+                    exp.saturating_sub(u32::from(level.saturating_sub(1)) * 100)
+                ));
                 let on = app.cheats_ui.unit_cheats.entry(a).or_default();
                 for (i, (_, help)) in QUICK.iter().enumerate() {
                     widgets::toggle(ui, &p, &mut on[i]).on_hover_text(*help);
@@ -971,6 +980,12 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 if widgets::button(ui, &p, "Restore HP", true).clicked() {
                     match cheats::apply_unit_action(g, a, cheats::UnitAction::RestoreHp) {
+                        Ok(text) => app.notify(text, Tone::Ok),
+                        Err(text) => app.notify(text, Tone::Bad),
+                    }
+                }
+                if widgets::button(ui, &p, "Level +1", true).clicked() {
+                    match cheats::apply_unit_action(g, a, cheats::UnitAction::LevelUp) {
                         Ok(text) => app.notify(text, Tone::Ok),
                         Err(text) => app.notify(text, Tone::Bad),
                     }
@@ -1003,7 +1018,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             ui.label(
-                crate::i18n::text("Reset corrects level and experience only. Fortune's Weave's per-character base stats and level-up history are not available from the live record, so the launcher does not invent a stat rebuild.")
+                crate::i18n::text("Every action re-reads the record first and refuses a stale one. They change current HP, level and EXP only: the record has no stat field, so the launcher does not invent a stat rebuild.")
                     .size(11.5)
                     .color(p.muted),
             );
@@ -1019,7 +1034,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             .unit_cheats
             .iter()
             .filter(|(a, on)| app.cheats_ui.units.contains(a) && on.iter().any(|x| *x))
-            .map(|(a, on)| (*a, cheats::UnitCheats { infinite_hp: on[0], quick_level: on[1], max_stats: on[2] }))
+            .map(|(a, on)| (*a, cheats::UnitCheats { infinite_hp: on[0], quick_level: on[1] }))
             .collect();
         if s.rejected > 0 {
             let n = s.rejected;
@@ -1091,7 +1106,7 @@ mod tests {
         ui.item_status = "Watching 3 convoy rows at 0x1234.".into();
         ui.clock_on = true;
         ui.units = vec![0x1000];
-        ui.unit_cheats.insert(0x1000, [true, false, false]);
+        ui.unit_cheats.insert(0x1000, [true, false]);
         ui.selected_unit = Some(0x1000);
 
         assert!(ui.forget_stopped_game(), "there was live state to clear");

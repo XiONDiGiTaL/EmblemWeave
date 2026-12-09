@@ -645,8 +645,8 @@ pub struct ScanProgress {
     /// Memory regions returned by the target, and bytes queued for reading.
     pub regions_examined: usize,
     pub bytes_examined: u64,
-    /// Byte runs with the unit growth signature that failed the full record
-    /// checks, and the number of worker threads actually used.
+    /// Byte runs that passed the first gate and failed the full record checks, and
+    /// the number of worker threads actually used.
     pub candidates_rejected: usize,
     pub workers: usize,
     /// Which pass these numbers come from: 1 the heap, 2 the rest of the guest range, 3 the process-wide fallback.
@@ -704,7 +704,7 @@ pub fn find_units_log_line(found: usize, kept: usize, prog: &ScanProgress, error
         "find units: pass={}; found={found} kept={kept}; rejected={} ({}); regions={}; bytes={:.1} MB; workers={}; elapsed={:.1}s",
         prog.pass_name(),
         prog.candidates_rejected,
-        if rejects.is_empty() { "no growth-shaped candidates".to_string() } else { rejects },
+        if rejects.is_empty() { "no candidate passed the first gate".to_string() } else { rejects },
         prog.regions_examined,
         prog.bytes_examined as f64 / (1024.0 * 1024.0),
         prog.workers,
@@ -2010,8 +2010,8 @@ fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected
         *rejected += 1;
         return;
     }
-    // The block holds no max HP (the game computes it), so a full heal writes the highest HP a record can hold.
-    if c.max_stats || c.infinite_hp {
+    // The block holds no max HP (the game computes it), so the held value is the highest HP a record can hold.
+    if c.infinite_hp {
         let hp = u32::from_le_bytes(rec[0x00..0x04].try_into().unwrap());
         if hp < unit::MAX_HP && !mem.write(a + unit::HP, &unit::MAX_HP.to_le_bytes()) {
             *rejected += 1;
@@ -2038,6 +2038,8 @@ fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnitAction {
     RestoreHp,
+    /// One level more, with the running EXP total the game expects for it.
+    LevelUp,
     SetLevel(u8),
     ResetLevelAndExp,
 }
@@ -2054,6 +2056,18 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
                 return Err("the game refused the HP write".into());
             }
             Ok(format!("Restored the unit to {} HP", unit::MAX_HP))
+        }
+        UnitAction::LevelUp => {
+            let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+            if level >= unit::MAX_LEVEL {
+                return Err(format!("the unit is already at level {}", unit::MAX_LEVEL));
+            }
+            let next = level + 1;
+            let total = u32::from(level) * 100;
+            if !mem.write(a + unit::LEVEL, &next.to_le_bytes()) || !mem.write(a + unit::EXP, &total.to_le_bytes()) {
+                return Err("the game refused the level write".into());
+            }
+            Ok(format!("Raised the unit to level {next} with EXP {total}"))
         }
         UnitAction::SetLevel(level) => {
             let level = u16::from(level);
@@ -2299,12 +2313,18 @@ pub fn apply_clock_freeze(mem: &dyn Memory, c: &ClockFreeze) -> u64 {
 // ------------------------------------------------------------------ runner
 
 /// The quick cheats switched on for one unit.
+///
+/// Two, not three: the record holds HP, level and EXP, and nothing else the game keeps there. A "max stats" switch would
+/// have no stat field to write; the switch this build had was really a one-time full HP, which "Infinite HP" already does
+/// every tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnitCheats {
     pub infinite_hp: bool,
     pub quick_level: bool,
-    pub max_stats: bool,
 }
+
+/// The number of quick switches one unit has, in the order the page shows them.
+pub const QUICK_COUNT: usize = 2;
 
 /// What the cheat thread applies, shared with the launcher's UI.
 #[derive(Default)]
@@ -2781,7 +2801,7 @@ mod tests {
         apply_unit(
             &m,
             HEAP_BASE + 0x100,
-            UnitCheats { infinite_hp: true, quick_level: true, max_stats: true },
+            UnitCheats { infinite_hp: true, quick_level: true },
             true,
             &mut rejected,
         );
@@ -2795,14 +2815,14 @@ mod tests {
         assert_eq!(rejected, 1, "an unreadable address is refused the same way");
     }
 
-    /// The block has no max HP field, so a full heal writes the highest HP a record can hold and the record stays valid.
+    /// The block has no max HP field, so the held value is the highest HP a record can hold and the record stays valid.
     #[test]
-    fn max_stats_writes_the_highest_hp() {
+    fn infinite_hp_writes_the_highest_hp() {
         let m = fake();
         m.write(HEAP_BASE + 0x100, &unit_record_with(150, 5));
 
         let mut rejected = 0;
-        apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { max_stats: true, ..Default::default() }, false, &mut rejected);
+        apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { infinite_hp: true, ..Default::default() }, false, &mut rejected);
         assert_eq!(rejected, 0);
 
         let mut after = [0u8; unit::LEN];
@@ -3154,7 +3174,7 @@ unregistersymbol(diet)
         assert_eq!(units, vec![at]);
 
         let mut rejected = 0;
-        let c = UnitCheats { infinite_hp: true, quick_level: true, max_stats: true };
+        let c = UnitCheats { infinite_hp: true, quick_level: true };
         apply_unit(&m, at, c, true, &mut rejected);
         assert_eq!(rd(&m, at + unit::HP, 4), u64::from(unit::MAX_HP));
         assert_eq!(rd(&m, at + unit::LEVEL, 2), 18);
@@ -3164,6 +3184,31 @@ unregistersymbol(diet)
         // Maxed out, the level stops at the cap rather than running away.
         m.write(at + unit::LEVEL, &unit::MAX_LEVEL.to_le_bytes());
         apply_unit(&m, at, c, true, &mut rejected);
+        assert_eq!(rd(&m, at + unit::LEVEL, 2), u64::from(unit::MAX_LEVEL));
+    }
+
+    /// Level +1 reads the u16 level, writes the next one and the running EXP total that goes with it, and refuses at the cap.
+    #[test]
+    fn level_up_reads_the_u16_level_and_writes_the_running_total() {
+        let m = fake();
+        let at = HEAP_BASE + 0xB00;
+        let mut rec = cai_record();
+        rec[0x06..0x08].copy_from_slice(&17u16.to_le_bytes());
+        rec[0x0C..0x10].copy_from_slice(&1650u32.to_le_bytes()); // level 17, 50 EXP into it
+        m.write(at, &rec);
+
+        assert_eq!(
+            apply_unit_action(&m, at, UnitAction::LevelUp),
+            Ok("Raised the unit to level 18 with EXP 1700".into())
+        );
+        assert_eq!(rd(&m, at + unit::LEVEL, 2), 18);
+        assert_eq!(rd(&m, at + unit::EXP, 4), 1700);
+        let mut after = [0u8; unit::LEN];
+        assert!(m.read(at, &mut after));
+        assert!(looks_like_unit(&after), "the record still passes the checks: {after:?}");
+
+        m.write(at + unit::LEVEL, &unit::MAX_LEVEL.to_le_bytes());
+        assert!(apply_unit_action(&m, at, UnitAction::LevelUp).is_err());
         assert_eq!(rd(&m, at + unit::LEVEL, 2), u64::from(unit::MAX_LEVEL));
     }
 

@@ -13,11 +13,11 @@ a running game.
 
 | Cheat | Entry point | Implementation | Required game state | Version dependency | Status |
 | --- | --- | --- | --- | --- | --- |
-| Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | None: records are found by their shape (5 growth bytes in fives, 3 zero bytes, max HP, HP ≤ max, level 1–40, running EXP), not by a build offset | Wired. Unit-tested including the pass budget; **not verified in a live game** |
-| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread: re-reads the record, writes HP = max HP | A found record that still validates; any combat state, including 0 HP | Record layout only | Wired, synthetic |
-| Quick level-up | Same, per-unit switch | `apply_unit` every 250 ms: level + 1, EXP = (level − 1) × 100, stops at 40 | Found record below level 40 | `unit::MAX_LEVEL` = 40; EXP is the running total the game uses, not a bar | Wired, synthetic. Does **not** synthesize level-up stat gains |
-| Max stats (99) | Same, per-unit switch | `apply_unit`: writes 99 to max HP and the eight stat bytes, lowers current HP if above 99 | Found record | `unit::MAX_STAT` = 99 (an earlier build used 200) | Wired, synthetic. One-way: switching off does not restore the old values |
-| Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)`: validate, write HP = max HP | Selected record | Record layout | Wired, synthetic |
+| Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
+| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread: re-reads the record, writes current HP = 999 each tick | A found record that still validates; any combat state, including 0 HP | Record layout only | Wired, synthetic |
+| Quick level-up | Same, per-unit switch | `apply_unit` every 250 ms: level + 1, EXP = level × 100, stops at 99 | Found record below level 99 | `unit::MAX_LEVEL` = 99; EXP is the running total the game uses, not a bar | Wired, synthetic. Does **not** synthesize level-up stat gains |
+| Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)`: validate, write current HP = 999 | Selected record | Record layout | Wired, synthetic |
+| Level +1 | Same | `apply_unit_action(LevelUp)`: reads the u16 level, writes the next level and its EXP total | Selected record below level 99 | Record layout | Wired, synthetic |
 | Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic |
 | Reset level & EXP | Same, second click confirms | `apply_unit_action(ResetLevelAndExp)`: level 1, EXP 0 | Selected record | Record layout | Wired, synthetic. Base stats and stat gains are deliberately left alone |
 | Item pickup multiplier ×2–9 | Cheats page, Party & free time | `find_item_multiplier` (convoy pattern from the newest save) then `apply_item_multiplier` every tick | Game running **and** the save loaded in game; the newest save must hold a filled convoy row | Convoy row layout from the save; item tags 0x41/0x61; one-per-slot gear ids are excluded | Wired. Every tick re-checks the convoy marker and row count and refuses writes after a save load or map change; synthetic only |
@@ -50,10 +50,11 @@ passes unrun: the guest-range and fallback passes start with the rest. A pass
 that stopped early also does not mark the ground it never read as covered, so
 the fallback finishes that ground instead of skipping it.
 
-Each candidate must pass the unit-record checks: five non-zero growth bytes in
-multiples of five, three zero bytes, max HP, current HP no greater than max HP,
-level 1–40, and a running EXP total in the valid range. The UI shows the
-record's slot, level and current/max HP, and a finished scan names the pass it
+Each candidate must pass the unit-record checks: a u32 current HP at +0, a u16
+level at +6, a u32 running EXP total at +0xC, the padding at +4..+6 and +8..+0xC
+zero, current HP no greater than 999, level 1–99, and an EXP total in
+`(level − 1) × 100` to `+ 99`. The UI shows the record's slot, level, current HP
+and EXP, and a finished scan names the pass it
 ended in plus how many candidates each check rejected: a scan that finds
 nothing says which field of the layout did not match instead of only "0
 records". The live record does not contain a name
@@ -72,11 +73,14 @@ press re-reads the block first, refuses a level outside 1–99, and writes only
 HP (+0), level (+6) and the EXP total (+0xC); the updated row is stored and the
 write is logged.
 
-Status: on a loaded battle the walk kept 26 records, among them three with
-different levels and HP (43/53, 42/48, 45/57). The same shape also matched runs
-that are not units: 19 blocks of level 2 with HP 128, and four blocks around
-`0x79d…`. The list is therefore wired but **not verified**: the shape check
-does not yet separate units from those runs.
+Status: the walk also requires the block to sit inside a unit object: the
+record is 0x1EC bytes into an object whose first word is a pointer into the
+game's main module and whose second word points at the object itself. With that
+check, a run on the class intro kept three records at levels 43, 42 and 45 and
+no other; the 19 level-2/HP-128 runs and the four around `0x79d…` that the
+shape alone matched are gone. The list on a loaded battle map was not seen, so
+the page is wired and its writes are tested, but a battle-map list is still to
+be confirmed.
 
 The page lists and gives switches to the first 40 records a scan finds. When a scan finds more, it says how many: those
 beyond the first 40 are not listed, and a cheat cannot be switched on for them.
@@ -85,14 +89,15 @@ beyond the first 40 are not listed, and a cheat cannot be switched on for them.
 
 | Cheat | Behaviour | Verified |
 | --- | --- | --- |
-| Infinite HP | Holds current HP at the record's max HP every 8 ms while active; works from 0 HP. | Synthetic memory tests only; no game session in this change. |
-| Quick level-up | Adds one level every 250 ms and writes the matching running EXP total, stopping at level 40. | Synthetic memory tests only. It does **not** synthesize level-up stat gains; the game's own level-up routine remains the authority. |
-| Max stats (99) | Writes 99 to max HP and the eight stat bytes. If current HP was above 99 it is lowered to 99 as well, because HP above max is not a valid record; no other field is touched. | Synthetic memory tests only. |
+| Infinite HP | Holds current HP at 999 every 8 ms while active; works from 0 HP. The record has no max HP field, so 999 is the highest HP a record can hold. | Synthetic memory tests only; no game session in this change. |
+| Quick level-up | Adds one level every 250 ms and writes the matching running EXP total, stopping at level 99. | Synthetic memory tests only. It does **not** synthesize level-up stat gains; the game's own level-up routine remains the authority. |
+
+A third switch, "max stats", is gone: the record has no stat or max HP field, so it could only write HP once, which Infinite HP already does every tick.
 
 The cheat thread stops writing when the game changes process, when a record is no longer valid, or when the toggle is switched off. Each tick re-reads the
 record and refuses a stale one (counting it as a refused write) before any field is changed. It does not keep a worker
-per unit or per cheat. Switching a cheat off stops holding it; it does not restore values it already wrote (Max stats
-leaves the 99s in place). When the game stops, the page drops the found records and turns these switches off instead
+per unit or per cheat. Switching a cheat off stops holding it; it does not restore values it already wrote. When the game
+stops, the page drops the found records and turns these switches off instead
 of showing a switch that no thread is applying.
 
 ## Save editing
@@ -111,7 +116,8 @@ Select a unit with the **Unit N** button, then use:
 
 | Action | Behaviour |
 | --- | --- |
-| Restore HP | Reads the record, validates it, and writes current HP = max HP. |
+| Restore HP | Reads the record, validates it, and writes current HP = 999, the highest HP the field can hold. |
+| Level +1 | Reads the u16 level, refuses a record already at 99, then writes the next level and its running EXP total. |
 | Set Level 10 | Validates the record, then writes level 10 and EXP 900 (the running total for 0 EXP into level 10). |
 | Reset level & EXP | Requires a second **Confirm reset** click, then writes level 1 and EXP 0. It deliberately leaves current HP and stat gains alone. |
 
