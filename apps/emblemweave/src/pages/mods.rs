@@ -460,6 +460,10 @@ fn spawn<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'stat
 /// `mods::prepare` reads.
 const MOD_ARCHIVES: [&str; 6] = ["zip", "7z", "rar", "tar", "gz", "tgz"];
 
+/// What the file pickers offer: the archives above, plus the patch formats a
+/// single file may be, so browsing accepts what a drop accepts.
+const MOD_FILES: [&str; 9] = ["zip", "7z", "rar", "tar", "gz", "tgz", "ips", "ips32", "pchtxt"];
+
 /// Whether a path dropped on the page is something `mods::prepare` can look at: one of [`MOD_ARCHIVES`] (`.tar.gz`
 /// ends in `.gz`), or a folder, which is a mod unzipped by hand.
 /// The order the installed list is drawn in. The scan's own order is by folder name; a sort only chooses the
@@ -2764,7 +2768,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             browse = true;
         }
         if browse {
-            if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive", &MOD_ARCHIVES).pick_file() {
+            if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive or patch", &MOD_FILES).pick_file() {
                 install_from_path(app, f);
             }
         }
@@ -2785,7 +2789,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal(|ui| {
             if widgets::button(ui, &p, "From archive…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive", &MOD_ARCHIVES).pick_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive or patch", &MOD_FILES).pick_file() {
                     install_from_path(app, f);
                 }
             }
@@ -3466,5 +3470,16 @@ mod tests {
         assert!(listed_conflicts(std::slice::from_ref(&variant_pair), &pairs).is_empty());
         // With no variant pair, every shared file is listed, as before.
         assert_eq!(listed_conflicts(&shared, &[]).len(), 2);
+    }
+
+    /// The picker offers every patch format the drop target accepts.
+    #[test]
+    fn the_picker_offers_the_patch_formats() {
+        for ext in crate::modclass::PATCH_EXTENSIONS {
+            assert!(MOD_FILES.contains(&ext), "{ext} is missing from the picker");
+        }
+        for ext in MOD_ARCHIVES {
+            assert!(MOD_FILES.contains(&ext), "{ext} is missing from the picker");
+        }
     }
 }
