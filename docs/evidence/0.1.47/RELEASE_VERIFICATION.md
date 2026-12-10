@@ -253,8 +253,9 @@ side and the launcher's writer were both built; only the launcher's writer did n
 
 ## Documentation changes made with this pass
 
-- `docs/changelog/0.1.47.md` — a new section for the two fixes, marked as built and unit-tested,
-  not yet re-run in game.
+- `docs/changelog/0.1.47.md` — a section for the two fixes, and below it the 2026-12-10 in-game re-check:
+  one click on **Set Level 10** wrote one `units: record` line (six clicks, six lines), and **Infinite HP** off gave
+  53/53 back with `restored to 53 HP on 1 record(s)`. Screenshots are in this folder.
 - This page.
 
 ## What is blocked and why
