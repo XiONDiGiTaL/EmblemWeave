@@ -140,3 +140,32 @@ real 2,628-row table from `Reliance.bin`, changes one row's points to 3200,
 and verifies the pair hash and value after reopening. Those are file-level
 checks. They prove the edited file round-trips through EmblemWeave's reader
 and native decoder; they do not prove every edit is visible in a running game.
+
+## Related GitHub Issues and Verification
+
+- **[Issue #151 — cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
+  Part 2 of that report is the Save Editor: repeated edits could make a slot unloadable. This
+  page describes the editor that report asks about.
+- **[Issue #76 — Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
+  This report is about the unit scan, not the Save Editor. It does not cover this work.
+
+The live checks and the screenshots are in
+[evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md),
+Part 2. The steps are:
+[the slot list](evidence/save-editor/01-slot-list.png),
+[the slot open in the editor](evidence/save-editor/02-editor-opened.png),
+[unsaved changes](evidence/save-editor/03-edited-unsaved.png),
+[saved](evidence/save-editor/04-saved.png),
+[the values read back](evidence/save-editor/05-reopened-round-trip.png) and
+[the restore prompt](evidence/save-editor/06-restore-prompt.png).
+
+What the 2026-12-10 pass saw on a copy of the real `Chapter_Seo_1_4` slot:
+
+- **Proven:** the edit saved, the editor's `.orig` is byte-identical to the copy taken before
+  the edit (sha256 `4e55a53f…`), reopening the slot shows the saved values, and
+  **Restore original** put the slot back to the same bytes while keeping `.pre-restore`.
+- **Not proven:** that the game loads an edited slot. The game resumed its own autosave, and
+  its slot menu could not be opened with the input available, so the claim stays open.
+
+The 56 file-level tests listed above cover the reader, the writer and the backups. They do not
+show a game load, and they are not a substitute for the missing check.
