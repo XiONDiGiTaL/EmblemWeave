@@ -10,8 +10,8 @@ below is not met. Nothing in this page claims otherwise.
 
 | Change | File | Status |
 | --- | --- | --- |
-| A click on a cheat action writes once, not once per frame | `engine/fefw-recomp/runtime/games/fefw/fefw_menu.cpp` | Built. Unit tests pass. **Not re-tested in game.** |
-| The HP hold is released when the shared file says the switch is off, even when the engine wrote that file itself | `engine/fefw-recomp/runtime/src/units.cpp` | Built. Unit tests pass. **Not re-tested in game.** |
+| A click on a cheat action writes once, not once per frame | `engine/fefw-recomp/runtime/games/fefw/fefw_menu.cpp` | Built, unit tests pass, and **seen in game on 2026-12-10 (second run)**: six clicks, six `units: record` lines. |
+| The HP hold is released when the shared file says the switch is off, even when the engine wrote that file itself | `engine/fefw-recomp/runtime/src/units.cpp` | Built, unit tests pass, and **seen in game on 2026-12-10 (second run)**: `999 / 53` became `53 / 53`. |
 | The launcher reads unit names from every save slot | `apps/emblemweave/src/pages/cheats.rs` | Built earlier. **Proven in game on 2026-12-09/10** (see `docs/evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md`). |
 | A held 999 is never stored as a unit's maximum HP | `units.cpp` (`insert`, reused-address branch) | Built. **Proven in game** with the three named rows. |
 
