@@ -66,7 +66,7 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 18 | Save Editor | **Proven** on a copy: edit, save, `.orig` byte-identical, reopen, restore byte-identical. The game loading an edited slot is **not proven**. |
 | 19 | Updater | **Not tested.** |
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
-| 21 | E: drive installation | **Not updated.** `E:\EmblemWeave` still holds its previous build. |
+| 21 | E: drive installation | **Not updated, and it already reports 0.1.47.** `E:\EmblemWeave\EmblemWeave.exe` has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
 
 ## Third pass, 2026-12-10: native Linux build and shader-order validation
@@ -105,7 +105,10 @@ bash recomp/scripts/build_game.sh fefw    # exit 0, every step
 
 Last steps: `Linking CXX static library runtime/libnxrt_gfx.a`, `runtime/games/fefw/libnxrt_game_fefw.a`,
 `Linking CXX executable fefw`. The result is `work/build/fefw-linux/game/fefw`, a **194,621,168-byte ELF PIE**
-that links `nxrt_gfx` (Vulkan, SDL3, ImGui, VMA, volk) and the six natively lifted modules. The lift cache was reused
+that links `nxrt_gfx` (Vulkan, SDL3, ImGui, VMA, volk) and the six natively lifted modules. Run with `--list-gpus` it
+starts and prints `GPU 0  llvmpipe (LLVM 21.1.8, 256 bits)  cpu  16729174016`, so the executable loads the Vulkan loader
+and enumerates a device on Linux; `--help` is not an argument it knows. No RomFS is configured for it here, so it was not
+booted into the game. The lift cache was reused
 (0 instructions re-lifted), and nothing from the dump is copied into the build: the executable reads the user's own
 ExeFS and RomFS at run time. This host has no RomFS, so no gameplay run is claimed.
 
