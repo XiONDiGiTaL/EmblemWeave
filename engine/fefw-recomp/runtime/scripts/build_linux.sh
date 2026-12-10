@@ -18,6 +18,10 @@
 #   JOBS          parallel build jobs (default: online CPUs)
 #   BUILD_DIR     same as --build-dir
 #   BUILD_TYPE    same as --build-type
+#   CCACHE_DIR    where ccache keeps its objects (default: ccache's own)
+#
+# A compiler cache (ccache, then sccache) on PATH is used automatically: its objects are keyed by the source text and the
+# compiler flags, so a file that did not change is not compiled again, even in a new build folder. --no-cache turns it off.
 
 set -eu
 
@@ -27,15 +31,16 @@ build_dir=${BUILD_DIR:-"$root/build/linux-native"}
 build_type=${BUILD_TYPE:-Release}
 run_tests=1
 clean=0
+use_cache=1
 
 usage() {
     cat <<'EOF'
 Native Linux build of the portable nxrt runtime.
 
 Usage: scripts/build_linux.sh [--build-dir DIR] [--build-type Release|Debug]
-                              [--tests|--no-tests] [--clean] [--help]
+                              [--tests|--no-tests] [--clean] [--no-cache] [--help]
 
-Environment: CC, CXX, JOBS, BUILD_DIR, BUILD_TYPE
+Environment: CC, CXX, JOBS, BUILD_DIR, BUILD_TYPE, CCACHE_DIR
 EOF
 }
 
@@ -46,6 +51,7 @@ while [ "$#" -gt 0 ]; do
         --tests) run_tests=1; shift ;;
         --no-tests) run_tests=0; shift ;;
         --clean) clean=1; shift ;;
+        --no-cache) use_cache=0; shift ;;
         --help|-h) usage; exit 0 ;;
         *) echo "build_linux.sh: unknown argument $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -78,6 +84,25 @@ fi
 if [ "$clean" -eq 1 ]; then
     rm -rf "$build_dir"
 fi
+cache_tool=""
+if [ "$use_cache" -eq 1 ]; then
+    for tool in ccache sccache; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            cache_tool=$(command -v "$tool")
+            break
+        fi
+    done
+fi
+launcher_args=""
+if [ -n "$cache_tool" ]; then
+    # The absolute paths in the command line are rewritten to paths under the source tree, so the objects of a checkout at
+    # another place are the same objects; compressed, because the cache lives on the same disk as the build.
+    CCACHE_BASEDIR=${CCACHE_BASEDIR:-"$root"}
+    CCACHE_COMPRESS=${CCACHE_COMPRESS:-1}
+    export CCACHE_BASEDIR CCACHE_COMPRESS
+    launcher_args="-DCMAKE_C_COMPILER_LAUNCHER=$cache_tool -DCMAKE_CXX_COMPILER_LAUNCHER=$cache_tool"
+fi
+
 mkdir -p "$build_dir"
 
 echo "== native Linux runtime build =="
@@ -87,9 +112,11 @@ echo "compilers:  $CC / $CXX"
 echo "build type: $build_type"
 echo "jobs:       $JOBS"
 echo "tests:      $run_tests"
+if [ -n "$cache_tool" ]; then echo "cache:      $cache_tool"; else echo "cache:      none (ccache or sccache on PATH)"; fi
 echo
 
 cmake -S "$root" -B "$build_dir" -G Ninja \
+    $launcher_args \
     -DCMAKE_BUILD_TYPE="$build_type" \
     -DCMAKE_C_COMPILER="$CC" \
     -DCMAKE_CXX_COMPILER="$CXX" \

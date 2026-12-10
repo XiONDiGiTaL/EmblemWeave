@@ -196,18 +196,31 @@ void save_cache() {
         if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS) return;
     }
     // written to a temporary file and renamed, so a process that ends in the middle of it leaves the old cache intact
+    // A folder that cannot be written (a game folder under a read-only install, a full disk) would otherwise cost the session's
+    // pipelines again at every start with nothing in the log to say why: one warning per path, not one per save.
+    const auto save_failed = [](const char* what) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) NXLOG_W(kTag, "pipeline cache: %s %s; the pipelines of this session are compiled again at the next start", what, g_cache_path.c_str());
+    };
     const std::string tmp = g_cache_path + ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
+        if (!f) {
+            save_failed("cannot write");
+            return;
+        }
         f.write(data.data(), static_cast<std::streamsize>(n));
-        if (!f) return;
+        if (!f) {
+            save_failed("cannot write");
+            return;
+        }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, g_cache_path, ec);
     if (ec) {
         std::filesystem::remove(g_cache_path, ec);
         std::filesystem::rename(tmp, g_cache_path, ec);
+        if (ec) save_failed("cannot replace");
     }
 }
 

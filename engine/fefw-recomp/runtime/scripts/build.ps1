@@ -243,6 +243,9 @@ if ($sccache) {
     # one cache for every build folder, kept small (the disk is nearly full)
     if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = Join-Path $root "..\work\build\sccache" }
     if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '4G' }
+    # The paths in a command line are rewritten to paths under the source tree, so the objects of this checkout are the ones a
+    # build from another folder (a worktree, a second drive) makes.
+    if (-not $env:SCCACHE_BASEDIR) { $env:SCCACHE_BASEDIR = (Resolve-Path (Join-Path $root '..\..\..')).Path }
     $sccache = $sccache.Replace('\', '/')
     $configureArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$sccache"
     $configureArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=$sccache"
