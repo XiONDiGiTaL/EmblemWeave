@@ -155,7 +155,8 @@ bool scanning();
 bool rescan();
 
 /// Called by the F1 page on every frame it draws. It walks the heap once when the page opens (a gap since the last call) and again
-/// when the map changes (a kept record stopped validating). A page left open does not scan on a timer.
+/// when the map changes: the game's unit hook saw a new party list or a new list head/tail, or a kept record stopped validating. A
+/// page left open does not scan on a timer.
 bool rescan_if_stale();
 
 /// The unit cheats the F1 page runs on one kept record. Only fields the live block proved are written (HP, level, EXP);

@@ -78,6 +78,12 @@ std::atomic<int> g_dropped{0};
 /// The list header of the player's party on this map. The scan picks the list with the most save-known people; a hook offer may set
 /// it first. Rows outside it are other teams (enemies, story units) and are not kept.
 std::atomic<uint64_t> g_player_group{0};
+// A real map signal from the game's own unit hook: the party list a unit arrives in differs from the list the table was built from, or
+// the known list's head/tail changed. The page asks for a scan when this is set, so a new map with reused record addresses still
+// refreshes the table. `g_dropped` alone only fires when an old row stops validating.
+std::atomic<int> g_map_changed{0};
+std::atomic<uint64_t> g_party_head{0};
+std::atomic<uint64_t> g_party_tail{0};
 
 bool recently_noted(uint64_t p) {
     for (const std::atomic<uint64_t>& a : st().last)
@@ -325,14 +331,89 @@ void offer_log(const Offer& o, bool was_unit) {
             static_cast<unsigned long long>(o.offers), static_cast<unsigned long long>(kept), was_unit ? " (unit)" : "");
 }
 
+/// True when every row the hook kept is still a member of the party list. The game also copies a unit for the level-up screen; that copy
+/// is not a member, and the real units stay in the list, so this guard keeps such a copy from asking for a walk. Call it with the lock held.
+bool table_in_party_list_locked() {
+    const uint64_t g = g_player_group.load(std::memory_order_relaxed);
+    if (!g) return true;
+    uint64_t node = 0;
+    if (!raw_read(g, &node, 8)) return false;   // the list this table was built from is gone
+    uint64_t members[64] = {};
+    size_t n = 0;
+    for (int i = 0; node && i < 64; ++i) {
+        members[n++] = node + kRecordInObject;
+        uint64_t next = 0;
+        if (!raw_read(node + kNext, &next, 8)) break;
+        node = next;
+    }
+    for (size_t i = 0; i < st().n; ++i) {
+        const Row& row = st().rows[i];
+        if (row.source != 1 || row.group != g) continue;
+        bool found = false;
+        for (size_t j = 0; j < n; ++j)
+            if (members[j] == row.record) found = true;
+        if (!found) return false;
+    }
+    return true;
+}
+
+/// The same guard for a caller that holds no lock.
+bool table_in_party_list() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    return table_in_party_list_locked();
+}
+
 /// Keeps one checked record, or raises its max HP when the same record offers a higher HP. `offered` and `site` are for the log line.
 void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
     // The hook may see any unit the game copies (a forecast can name an enemy). Once the party's list is known, a row from another
     // list is not kept; the scan's named-list choice replaces it when names are available.
     const uint64_t known_group = g_player_group.load(std::memory_order_relaxed);
     if (r.group) {
-        if (known_group && r.group != known_group) return;
+        if (known_group && r.group != known_group) {
+            // A character the table already keeps arrives in another list: the game rebuilt its deployment. Enemies are never a kept
+            // character, so an enemy list does not raise this.
+            bool party_pid = false;
+            {
+                std::lock_guard<std::mutex> lk(st().mu);
+                for (size_t i = 0; i < st().n; ++i)
+                    if (r.pid && st().rows[i].pid == r.pid) party_pid = true;
+            }
+            if (party_pid && !table_in_party_list() && !g_map_changed.exchange(1, std::memory_order_relaxed))
+                NXLOG_I(kTag, "map change: party unit 0x%llx arrived in list 0x%llx, not 0x%llx",
+                        static_cast<unsigned long long>(offered), static_cast<unsigned long long>(r.group),
+                        static_cast<unsigned long long>(known_group));
+            return;
+        }
         if (!known_group) g_player_group.store(r.group, std::memory_order_relaxed);
+        uint64_t head = 0, tail = 0;
+        if (raw_read(r.group, &head, 8) && raw_read(r.group + 8, &tail, 8)) {
+            const uint64_t ph = g_party_head.load(std::memory_order_relaxed);
+            if (ph && (head != ph || tail != g_party_tail.load(std::memory_order_relaxed)) && !table_in_party_list() &&
+                !g_map_changed.exchange(1, std::memory_order_relaxed))
+                NXLOG_I(kTag, "map change: party list 0x%llx now runs 0x%llx..0x%llx", static_cast<unsigned long long>(r.group),
+                        static_cast<unsigned long long>(head), static_cast<unsigned long long>(tail));
+            g_party_head.store(head, std::memory_order_relaxed);
+            g_party_tail.store(tail, std::memory_order_relaxed);
+        }
+    }
+    // A person the table already keeps arriving at a new address means the game rebuilt the units (a new map, or a class change).
+    // This does not depend on the list address: a map can reuse the list and even the records.
+    if (r.pid) {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i) {
+            if (st().rows[i].pid != r.pid || st().rows[i].record == r.record) continue;
+            // A new object for a kept person is a map change only when the party list no longer holds the rows this table was built from.
+            // The level-up screen copies the unit but leaves the list alone, so it asks for nothing here.
+            if (!table_in_party_list_locked()) {
+                if (!g_map_changed.exchange(1, std::memory_order_relaxed))
+                    NXLOG_I(kTag, "map change: unit 0x%llx is a new object for pid 0x%x (was 0x%llx); the party list moved",
+                            static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(st().rows[i].record));
+            } else {
+                NXLOG_I(kTag, "unit 0x%llx is a copy for pid 0x%x (was 0x%llx); the party list still holds the table, no scan",
+                        static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(st().rows[i].record));
+            }
+            return;
+        }
     }
     bool dump_it = false;
     bool is_new = false;
@@ -1170,9 +1251,12 @@ bool rescan_if_stale() {
     // One walk at most every 20 s, whether it was asked for by an open or by a map change: a record that keeps dropping out must
     // not turn into a scan every frame.
     const bool quiet = now - g_done_ms.load(std::memory_order_relaxed) >= 20000;
-    if (g_dropped.exchange(0, std::memory_order_relaxed)) {   // a map change frees the old records: drop them and look again
-        if (!quiet) {
-            g_dropped.store(1, std::memory_order_relaxed);
+    // A map change reaches the page two ways: the game's unit hook saw a new party list or a new list head/tail (g_map_changed),
+    // or a kept record stopped validating and was dropped (g_dropped). Either one asks for a fresh walk.
+    const bool dropped = g_dropped.exchange(0, std::memory_order_relaxed) != 0;
+    if (g_map_changed.exchange(0, std::memory_order_relaxed) | dropped) {
+        if (!quiet) {   // too soon after the last walk: keep the signal for the next call
+            if (dropped) g_dropped.store(1, std::memory_order_relaxed);
             return false;
         }
         return rescan();
