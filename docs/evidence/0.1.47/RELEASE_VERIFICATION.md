@@ -47,7 +47,7 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | # | Category | Result |
 | --- | --- | --- |
 | 1 | Clean Windows build | **Partly.** The engine and the launcher test binaries build. A full release package was not produced. |
-| 2 | Clean Linux-native build | **Not done.** No Linux host was available. No Linux artifact exists. |
+| 2 | Clean Linux-native build | **Partly, and now on a real Linux kernel.** WSL2 Ubuntu 26.04.1, clang, CMake, Ninja, 16 cores: the native runtime base builds and **65/65 CTest groups pass** (2026-12-10). The native `fefw` executable is built by `recomp/scripts/build_game.sh` from the dump in this repository; its result is in the third-pass section below. No GPU, no real audio device and no Steam in this environment. |
 | 3 | Windows launcher startup | **Proven earlier** (launcher used interactively on 2026-12-10). |
 | 4 | Linux launcher startup | **Not done.** |
 | 5 | Engine startup and shutdown | **Proven** — the engine started and reached a battle several times today. |
@@ -68,6 +68,92 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
 | 21 | E: drive installation | **Not updated.** `E:\EmblemWeave` still holds its previous build. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
+
+## Third pass, 2026-12-10: native Linux build and shader-order validation
+
+Environment: WSL2 — a real Linux kernel, not Wine or Proton — Ubuntu 26.04.1 LTS, x86-64, 16 cores, clang,
+CMake and Ninja from the distribution, Rust through `~/.cargo`.
+
+### Native Linux runtime: build and tests
+
+```bash
+cd engine/fefw-recomp/runtime
+bash scripts/build_linux.sh --tests     # exit 0
+```
+
+Result: `libnxrt.a` and `nxrt_linux_link_check` built, the link check initialised ABI 3, and
+`100% tests passed, 0 tests failed out of 65` in 21.67 s. That covers the portable runtime, the platform layer,
+the SDL3 audio sink (fallback and ALSA-null paths) and the `fefw_sort` groups. It does **not** include `nxrt_gfx`
+(Vulkan) or any game code.
+
+### Native Linux launcher
+
+```bash
+cargo check -p emblemweave --target x86_64-unknown-linux-gnu     # exit 0
+cargo build -p emblemweave --release --target x86_64-unknown-linux-gnu   # exit 0
+```
+
+36,129,240-byte ELF at `target/x86_64-unknown-linux-gnu/release/EmblemWeave`. `--version` is not a launcher flag:
+the binary started its GUI, which has no display here, so the process was stopped and no version string was read.
+No Wine, no MSVC, no Windows SDK.
+
+### Native Linux engine
+
+```bash
+bash recomp/scripts/build_game.sh fefw    # exit 0, every step
+```
+
+Last steps: `Linking CXX static library runtime/libnxrt_gfx.a`, `runtime/games/fefw/libnxrt_game_fefw.a`,
+`Linking CXX executable fefw`. The result is `work/build/fefw-linux/game/fefw`, a **194,621,168-byte ELF PIE**
+that links `nxrt_gfx` (Vulkan, SDL3, ImGui, VMA, volk) and the six natively lifted modules. The lift cache was reused
+(0 instructions re-lifted), and nothing from the dump is copied into the build: the executable reads the user's own
+ExeFS and RomFS at run time. This host has no RomFS, so no gameplay run is claimed.
+
+### One Windows-only default, removed from the Linux path
+
+`runtime/CMakeLists.txt` defaulted `NXRT_UPSCALER_FSR`, `NXRT_UPSCALER_DLSS` and `NXRT_UPSCALER_XESS` to ON everywhere.
+Their sources include `<windows.h>`, so a plain Linux configure of the graphics shell stopped at
+`src/gfx/extras/ffx_files.cpp:5: fatal error: 'windows.h' file not found` and only a build that passed three
+`-D...=OFF` flags by hand linked. The three now default to OFF wherever the host is not Windows (`if(WIN32)` keeps the
+Windows build unchanged); an explicit `-DNXRT_UPSCALER_FSR=ON` still overrides it. Evidence: with no upscaler flag, the
+Linux build of `nxrt_gfx` now completes, and the Windows engine relinked cleanly (231 steps, exit 0) with the same default.
+
+### Graphics test executable: still Windows-only, and why
+
+With `-DSDL_X11_XSCRNSAVER=OFF` (that optional header is not installed here) and the upscaler defaults above, the graphics
+shell and the test executable configure and compile on Linux until the tests themselves: `nvn_app.h` creates its NVN memory
+with Win32 `VirtualAlloc`/`HANDLE`, `test_nvn_memory.cpp` calls `_aligned_malloc`, and `test_gfx_present.cpp` reads
+`PROCESS_MEMORY_COUNTERS`. Porting that memory mapping and those two oracles is the remaining work for a Linux gfx test run;
+the test executable is therefore not run on this host, and the new `gfx_nvn_shaders/order_file_keeps_only_hashes` test was
+added to a suite that only a Windows run (or that port) can execute. The game executable itself does build and link on Linux
+because it does not include the test harness.
+
+### Shader order file: what it is and what changed
+
+`engine/fefw-recomp/runtime/shader_order.txt` is **runtime output**, not a source file. One shader hash per line
+(16 lowercase hex digits, the name of its `.spv` file and of its `results.tsv` line). `ShaderCache::start_preload`
+reads it to preload those shaders at boot, and `order_writer` appends each hash the game loads, every 2 s. The same
+list seeds the `.preload.pack`.
+
+Findings with evidence:
+
+- The file held only **2 hashes**, so a boot preloaded almost nothing. It is written into the working directory of the
+  engine, and `.gitignore` named only the repository root copy, which is why this copy stayed untracked.
+- Nothing validated a line. Any non-empty text entered the preload list, and a stale hash (its `results.tsv` line gone)
+  was counted as a **missing pack entry on every start**, which could rebuild a several-hundred-MB pack at each boot for
+  entries the pack cannot contain.
+
+Changes:
+
+- `parse_shader_order` (new, in `nvn_shaders.{h,cpp}`): accepts only 16 hex digits (uppercase folded to lowercase),
+  skips blank lines and `#` comments, trims spaces and CRLF, keeps a repeat at its first position, and counts the
+  lines it rejected. `start_preload` logs the count.
+- The pack list now holds only order hashes this cache can actually read; the rest are logged as stale and left out.
+- `.gitignore` now names this runtime copy, so a generated order file cannot be committed by accident.
+- New test `gfx_nvn_shaders/order_file_keeps_only_hashes` covers comments, CRLF, spaces, uppercase, a repeat, a bad
+  line and an empty file.
+
+The file itself was left in place: a real game run rewrites it, and deleting it would only reset the preload list.
 
 ## Related GitHub Issues
 

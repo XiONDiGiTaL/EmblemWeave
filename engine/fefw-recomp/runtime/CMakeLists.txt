@@ -88,9 +88,17 @@ endif()
 
 # Optional upscaler backends (header-only SDKs, runtime DLLs loaded from upscalers/ folders).
 # Disabling removes the corresponding headers from the build and the mode from the UI.
-option(NXRT_UPSCALER_FSR "AMD FidelityFX FSR 1/3/4 via FFX API (temporal_ffx.cpp)" ON)
-option(NXRT_UPSCALER_DLSS "NVIDIA DLSS/DLAA via Streamline SDK (temporal_dlss.cpp)" ON)
-option(NXRT_UPSCALER_XESS "Intel XeSS via libxess.dll (temporal_xess.cpp)" ON)
+# FSR (FFX API), DLSS (Streamline) and XeSS ship Windows libraries, and their sources include <windows.h>, so they are off by
+# default anywhere else: with them on, a plain Linux configure of the graphics shell stopped at ffx_files.cpp, and only a build
+# that passed the three -D...=OFF flags by hand linked. An explicit -DNXRT_UPSCALER_FSR=ON still works, for a Windows target.
+if(WIN32)
+    set(_nxrt_upscaler_sdk_default ON)
+else()
+    set(_nxrt_upscaler_sdk_default OFF)
+endif()
+option(NXRT_UPSCALER_FSR "AMD FidelityFX FSR 1/3/4 via FFX API (temporal_ffx.cpp)" ${_nxrt_upscaler_sdk_default})
+option(NXRT_UPSCALER_DLSS "NVIDIA DLSS/DLAA via Streamline SDK (temporal_dlss.cpp)" ${_nxrt_upscaler_sdk_default})
+option(NXRT_UPSCALER_XESS "Intel XeSS via libxess.dll (temporal_xess.cpp)" ${_nxrt_upscaler_sdk_default})
 option(NXRT_UPSCALER_NIS "NVIDIA Image Scaling v1.0.3 spatial (nis_spatial.cpp)" ON)
 option(NXRT_UPSCALER_MAKO "MAKO spatial scaler (mako_spatial.cpp)" ON)
 

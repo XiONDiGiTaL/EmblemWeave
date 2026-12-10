@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-03 (native Linux shader translation and cache generation restored and stand-in tested)
+**Last updated:** 2026-12-10 (runtime base 65/65 groups, launcher and native engine re-built; shader order file validated)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -25,7 +25,7 @@ compilation and unit tests; it is not a runtime verification.
 | Linux `.tar.gz` packaging | Release verified | 213 files in 29 folders, 110 MB, `verify_archive.py` clean, `sha256sum -c` OK, two runs gave one digest; an engine-backed archive carries the required `tools/proton_validation.sh` |
 | Linux launcher on a desktop | Runtime verified (WSLg) | 1440x900 window, `WM_DELETE_WINDOW` close exits 0, `data/config.json` with 24 keys |
 | Linux CI job | Launcher, platform, runtime and native game link | `.github/workflows/linux.yml` builds/tests the release launcher and packages it, builds the full portable runtime and its tests, and now configures/links/runs the native `fefw` with stub module tables (no dump in public CI) |
-| Native Linux runtime base | Build, link and tests verified | clang 21.1.8, CMake 4.2.3, Ninja 1.13.2: runtime build, 6.3 MB `libnxrt.a`, 3.9 MB `nxrt_linux_link_check` that initialised ABI 3 and shut down cleanly; 61/61 CTest groups passed after the SDL3 audio group was added (59 before). [Pipeline map](LINUX_BUILD_PIPELINE.md) |
+| Native Linux runtime base | Build, link and tests verified | clang 21.1.8, CMake 4.2.3, Ninja 1.13.2: runtime build, 6.3 MB `libnxrt.a`, 3.9 MB `nxrt_linux_link_check` that initialised ABI 3 and shut down cleanly; 61/61 CTest groups passed after the SDL3 audio group was added (59 before); 65/65 on 2026-12-10. [Pipeline map](LINUX_BUILD_PIPELINE.md) |
 | Native lifted modules | Build and link verified | All six modules lifted natively with 0 untranslated instructions; six ELF static archives built by `build_game.sh`; `fefw_link_check` reports every `NxModule` table and ABI 3 `ok` |
 | Native Linux graphics | Build and start verified | `nxrt_gfx` and the ASTC-to-BC7 transcoder compile from source with Vulkan; `fefw --list-gpus` enumerates llvmpipe through lavapipe. No real-GPU presentation or frame test |
 | Native game executable | Build, link and headless start verified | `fefw` is a 186 MB unstripped ELF PIE; `ldd` has no unresolved library. A headless boot reaches ABI 3, registers 57 SVC handlers and stops at the missing RomFS (no dump on this host). Not a gameplay test |
@@ -34,6 +34,29 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Not verified | No Steam installation with Proton and a game dump was used; WSLg has no GPU and no Proton |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-10 — re-verified end to end, and the shader order file
+
+Re-run on the same host (WSL2, Ubuntu 26.04.1, clang 21.1.8, CMake, Ninja, 16 cores) to confirm the 0.1.47 tree still
+builds natively after the cheat and overlay work:
+
+* **Runtime base:** `bash runtime/scripts/build_linux.sh --tests` exited 0 and `100% tests passed, 0 tests failed out of 65`
+  in 21.67 s (61 before the SDL3 audio group and the sort groups were added). No Windows tool, SDK or Wine is involved.
+* **Launcher:** `cargo check` and `cargo build -p emblemweave --release --target x86_64-unknown-linux-gnu` both exited 0;
+  the binary is a 36 MB ELF in `target/x86_64-unknown-linux-gnu/release/EmblemWeave`. `--version` is not a launcher flag:
+  it started the GUI, which has no display here, so the process was stopped and no version string was observed.
+* **Engine:** `bash recomp/scripts/build_game.sh fefw` exited 0 and linked `work/build/fefw-linux/game/fefw`, a
+  194,621,168-byte ELF PIE. The six lifted modules were reused from the lift cache; nothing from the dump is copied into
+  the build. This is a build and link result, not a gameplay run: this host still has no RomFS.
+* **Graphics shell and test executable:** SDL's configure needs `-DSDL_X11_XSCRNSAVER=OFF` here (an optional header SDL
+  wants is absent), and the three Windows-SDK upscalers (`NXRT_UPSCALER_FSR/DLSS/XESS`) now default to OFF outside Windows,
+  so `nxrt_gfx` compiles on this host with no upscaler flag. The test executable still stops in its own sources: `nvn_app.h`
+  maps memory with `VirtualAlloc`/`HANDLE`, `test_nvn_memory.cpp` calls `_aligned_malloc`, `test_gfx_present.cpp` reads
+  `PROCESS_MEMORY_COUNTERS`. That port is the remaining work for a Linux gfx test run.
+* **Shader order file:** `runtime/shader_order.txt` is runtime output (one 16-hex hash per line, appended by the engine,
+  read at boot to preload the shaders and to seed the pack). It is now validated on read, stale hashes no longer enter
+  the pack list, and the runtime copy is ignored by git next to the root copy. See
+  [the 0.1.47 evidence](evidence/0.1.47/RELEASE_VERIFICATION.md).
 
 ## 2026-12-03 — native shader translation and cache generation
 
