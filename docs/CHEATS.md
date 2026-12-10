@@ -14,11 +14,11 @@ a running game.
 | Cheat | Entry point | Implementation | Required game state | Version dependency | Status |
 | --- | --- | --- | --- | --- | --- |
 | Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
-| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. Switching it off writes the real maximum back: the save's max HP, or the highest HP seen before the hold. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999/34 seen on a live panel; switch-off restore unit-tested, live check pending |
+| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. Switching it off writes the real maximum back: the save's max HP, or the highest HP seen before the hold. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999 seen on a live panel. **The live switch-off check on 2026-12-10 failed**: HP stayed 999. See [the verification record](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md) |
 | EXP +99 | Same, per-unit switch | `apply_unit` / `nxrt::units::add_exp_record` every 250 ms: EXP total + 99, capped at the end of the current level | Found record | EXP is the running total (level − 1) × 100 + 0..99; the cap keeps the record valid | Wired, synthetic. Never writes the level or synthesizes level-up stat gains |
 | Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)` / `nxrt::units::restore_hp`: validate the identity, take the save's maximum HP (or a higher HP the unit was seen at), write every copy of that person | Selected record with a known maximum | Record layout plus `cheats\units-meta.txt` from the save | Wired; in-game evidence below |
 | Level +1 | Same | `apply_unit_action(LevelUp)`: reads the u16 level, writes the next level and its EXP total | Selected record below level 99 | Record layout | Wired, synthetic |
-| Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic |
+| Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic. **The live check on 2026-12-10 failed**: one click re-fired about once per frame and took the unit to level 99. See [the verification record](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md) |
 | Reset level & EXP | Same, second click confirms | `apply_unit_action(ResetLevelAndExp)`: level 1, EXP 0 | Selected record | Record layout | Wired, synthetic. Base stats and stat gains are deliberately left alone |
 | Item pickup multiplier ×2–9 | Cheats page, Party & free time | `find_item_multiplier` (convoy pattern from the newest save) then `apply_item_multiplier` every tick | Game running **and** the save loaded in game; the newest save must hold a filled convoy row | Convoy row layout from the save; item tags 0x41/0x61; one-per-slot gear ids are excluded | Wired. Every tick re-checks the convoy marker and row count and refuses writes after a save load or map change; synthetic only |
 | Hold the free-time clock | Same | `find_clock_freeze` (AOB of the save's clock) then `apply_clock_freeze` every tick | A save with a clock; free time on screen | 7-byte exact match, else 6 bytes (to the minute) when the seconds byte lives elsewhere | Wired. Each tick checks the first four bytes (the date) still match before writing; synthetic only |
@@ -294,6 +294,30 @@ Fortune's Weave build offsets. The scan is limited to the current process and
 is re-run by the user; no Three Houses address or structure is used. The
 Windows build is the only one that can read or write the game process. Linux
 returns a disconnected result.
+
+## Related GitHub Issues and Verification
+
+This page and the two reports it answers:
+
+- **[Issue #151 — cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
+  Covers Find Units returning nothing, another cheat not working, repeated save edits
+  damaging a slot, and installed mods not working. The cheat fixes and the Save Editor work
+  below belong to this report.
+- **[Issue #76 — Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
+  Covers the scanner returning no units and the scan stuttering the game. The unit scan and
+  the name table in this page belong to this report.
+
+The screenshots and the exact checks are in
+[evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md).
+The two cheat screenshots are
+[the named party list](evidence/cheats/01-cheats-tab-named-party.png) and
+[999 HP on every row](evidence/cheats/02-infinite-hp-999.png).
+
+Seen in a running game: the named party list, Infinite HP at 999, the Save Editor round trip
+on a copy, and the byte-identical restore. Seen only in tests or a build: the other cheat
+paths. Still open: the Infinite HP switch-off, Set Level 10, a hit taken with Infinite HP
+on, the game loading an edited slot, and a frame-time measurement for the scan. None of the
+failed checks is claimed as fixed.
 
 ## Diagnostics
 
