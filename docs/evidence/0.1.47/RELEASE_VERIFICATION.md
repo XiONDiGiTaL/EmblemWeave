@@ -69,6 +69,45 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 21 | E: drive installation | **Not updated.** `E:\EmblemWeave` still holds its previous build. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
 
+## Related GitHub Issues
+
+These two reports asked for the work this page checks:
+
+- [Issue #151 — cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151)
+- [Issue #76 — Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76)
+
+### What each commit does
+
+- Commit **`fb3b9a53`** is the code change. It answers both reports where they meet the unit cheats:
+  - **Issue #151:** one click on a cheat action now writes once, not once per frame (`fefw_menu.cpp`).
+  - **Issue #76:** the engine now applies the shared switch file every time the launcher writes it, so
+    a switch turned off reaches the release path (`units.cpp`).
+  - It also commits the launcher's all-slot name table in `pages/cheats.rs`, which makes the unit list
+    show names for units that are not on the current map.
+- Commit **`bc87fc15`** is documentation only. It added the first version of this page and the changelog
+  entry for the two fixes.
+- Commit **`065cf6e3`** recorded the in-game re-check that this page now describes.
+
+### Implemented and committed, and seen in game
+
+- One click on **Set Level 10** writes exactly once. Seen in a live battle on 2026-12-10: six clicks,
+  six `units: record` lines (before the fix, one click wrote 56).
+- Turning **Infinite HP** off gives the real HP back. Seen in the same run: `999 / 53` became `53 / 53`,
+  and the log said `restored to 53 HP on 1 record(s)`.
+
+### Implemented and committed, not verified in game
+
+- The all-slot name table in `pages/cheats.rs` is built and unit-tested; this run did not open a map
+  where a party member is missing from the current map.
+- No hit taken while the HP hold was on was captured. The 999 came from the hold raising the unit, not
+  from damage the game dealt.
+- Restore HP and Reset Level and EXP were not re-run after the fix.
+- Nothing in this pass tests the Save Editor or the mods part of `#151`, and nothing tests the scan
+  stutter in `#76`.
+
+Neither issue is resolved by this page. The code builds, the unit tests pass, and two of the reported
+behaviours were seen working in game. The rest of what each report asks for is still open.
+
 ## Cheat fixes re-checked in the running game (2026-12-10, second run)
 
 Run: `play/fefw.exe` built from `engine/fefw-recomp/game-build/fefw/build/release` from the sources of commit
