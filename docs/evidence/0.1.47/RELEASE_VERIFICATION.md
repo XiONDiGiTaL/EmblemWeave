@@ -62,12 +62,53 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 14 | Source links | **Partly.** Each row and each installed mod with a GameBanana id has an "Open page" / "Page" button that calls the platform's browser opener with an address built from the id. **Not seen** to open a browser in this pass. |
 | 15 | Trinity and Trinity Core integration | **Not tested** in this pass. |
 | 16 | UNBURGER | **Not tested** in this pass. |
-| 17 | Cheats | **Partly.** Names, 999 hold and the 999-max fix proven in game. Switch-off and Set Level had failed and are fixed in source but not yet re-run. A hit taken was never captured. |
+| 17 | Cheats | **Proven in game on 2026-12-10 (second run, after the fixes).** One click on Set Level 10 writes once: six clicks, one `units: record` line each. Switching Infinite HP off gives the real HP back: 999/53 with the hold on, 53/53 after the switch, with `restored to 53 HP on 1 record(s)` in the log. A hit taken during the hold was still not captured. |
 | 18 | Save Editor | **Proven** on a copy: edit, save, `.orig` byte-identical, reopen, restore byte-identical. The game loading an edited slot is **not proven**. |
 | 19 | Updater | **Not tested.** |
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
 | 21 | E: drive installation | **Not updated.** `E:\EmblemWeave` still holds its previous build. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
+
+## Cheat fixes re-checked in the running game (2026-12-10, second run)
+
+Run: `play/fefw.exe` built from `engine/fefw-recomp/game-build/fefw/build/release` from the sources of commit
+`fb3b9a53`, windowed 1920x1080, a loaded battle, unit Eshtmel at record `0x7806fde1ec` (level 43 at the start). Input
+was a real mouse click on the menu; nothing wrote to the game's memory from outside.
+
+### One click on Set Level 10 writes once
+
+Before the fix, one click wrote 56 `units: record` lines and took the unit from level 43 to 99. This run, every click
+added exactly one line:
+
+```text
+[ 75.604430] units: record 0x7806fde1ec: level 44, HP 53, EXP total set   (this click landed on Level +1)
+[138.890399] units: record 0x7806fde1ec: level 10, HP 53, EXP total set   (one click on Set Level 10)
+[238.351327] units: record 0x7806fde1ec: level 10, HP 53, EXP total set   (one more click)
+[242.551396] units: record 0x7806fde1ec: level 10, HP 53, EXP total set   (one more click)
+```
+
+Count before the first click: 0. After each of the four clicks: 1, 2, 3, 4. The unit table showed `Lv 10` and the page
+note "Record updated". Screenshot: `cheats-set-level-10.png`.
+
+### Turning Infinite HP off gives the real HP back
+
+- Hold on: the table showed `999 / 53`, the box was checked (`cheats-infinite-hp-on.png`), and the log said
+  `units: record 0x7806fde1ec: infinite HP on`.
+- Hold off (one click on the same box): the table showed `53 / 53`, the box was clear (`cheats-infinite-hp-off.png`),
+  and the log said:
+
+```text
+[218.028996] units: infinite HP off: 0x7806fde1ec restored to 53 HP on 1 record(s)
+[218.030472] units: record 0x7806fde1ec: infinite HP off
+```
+
+Before the fix the log had no `infinite HP off` line and the record stayed at 999.
+
+### What this run did not show
+
+- A hit taken while the hold was on. The 999 came from the hold raising the unit to its target, not from damage the
+  game dealt and the hold corrected.
+- The other two buttons (Restore HP, Reset Level and EXP) were not checked in this run.
 
 ## The in-game Mods tab: where its pages come from
 
