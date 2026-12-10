@@ -2043,7 +2043,8 @@ void open_page(unsigned long long id) {
 
 /// The card a row shows on hover: the preview, the page's name, author, version and summary, and its address. It is a
 /// tooltip, so it cannot take a click; the row's own Page button opens the browser.
-void page_card(const nxrt::mod_info::Page* page, unsigned long long id, ImTextureID tex, const char* fallback_name) {
+void page_card(const nxrt::mod_info::Page* page, unsigned long long id, ImTextureID tex, const char* fallback_name,
+               const std::string& source = {}) {
     const float width = px(380);
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
@@ -2066,7 +2067,10 @@ void page_card(const nxrt::mod_info::Page* page, unsigned long long id, ImTextur
         ImGui::TextDisabled("%s", nxrt::mod_info::page_url(id).c_str());
     } else {
         ImGui::TextUnformatted(fallback_name ? fallback_name : "");
-        ImGui::TextDisabled("%s", tr("The launcher has not read this mod's page yet: its Mods page reads it once."));
+        if (source.empty())
+            ImGui::TextDisabled("%s", tr("The launcher has not read this mod's page yet: its Mods page reads it once."));
+        else
+            ImGui::TextDisabled("%s", source.c_str());
     }
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
@@ -2112,17 +2116,20 @@ void mods_page() {
             const unsigned long long page_id = page_for(r);
             const nxrt::mod_info::Page* page = nxrt::mod_info::find(pages, page_id);
             const ImTextureID tex = picture_for(page_id);
+            // Where this mod's own page is: its GameBanana page, the `source` in its own record (Trinity, Trinity Core), or
+            // UNBURGER's repository. Empty for a mod nothing names, and then no link is shown.
+            const std::string src = nxrt::mod_info::source_url(root + "/" + r.folder, page_id);
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             if (tex) {
                 mod_picture(page_id, px(120));
-                if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str());
+                if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str(), src);
             } else {
                 ImGui::TextDisabled("%s", tr("no preview"));
             }
             ImGui::TableSetColumnIndex(1);
             ImGui::TextUnformatted(display.c_str());
-            if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str());
+            if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str(), src);
             ImGui::TableSetColumnIndex(2);
             if (r.enabled)
                 ImGui::TextDisabled("%s%s%s", r.romfs.empty() ? "" : tr("RomFS"), r.romfs.empty() != r.has_exefs ? " + " : "",
@@ -2149,6 +2156,11 @@ void mods_page() {
             if (page_id != 0) {
                 ImGui::SameLine();
                 if (ImGui::SmallButton(tr("Page"))) open_page(page_id);
+            } else if (!src.empty()) {
+                // A mod with no GameBanana page still has an original source (Trinity, Trinity Core, UNBURGER).
+                ImGui::SameLine();
+                if (ImGui::SmallButton(tr("Source")) && !nxrt::platform::open_url(src.c_str()))
+                    NXLOG_W("menu", "no browser for %s", src.c_str());
             }
             ImGui::PopID();
         }
@@ -2179,6 +2191,13 @@ void mods_page() {
         if (r.has_exefs) ImGui::BulletText(tr("Code: %u file(s) (a DLL loads, an IPS patch is left out)"), files_in(r.exefs));
         ImGui::Spacing();
         ImGui::TextDisabled("%s", tr("The switch in the list turns the mod on or off. The game must restart for the change to apply."));
+        const std::string src = nxrt::mod_info::source_url(root + "/" + r.folder, page_for(r));
+        if (!src.empty()) {
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", src.c_str());
+            if (ImGui::SmallButton(tr("Open source")) && !nxrt::platform::open_url(src.c_str()))
+                NXLOG_W("menu", "no browser for %s", src.c_str());
+        }
         if (ImGui::Button(tr("Close"))) {
             detail = -1;
             ImGui::CloseCurrentPopup();

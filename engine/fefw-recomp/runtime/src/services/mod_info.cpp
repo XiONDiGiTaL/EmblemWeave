@@ -2,6 +2,7 @@
 // Reads the launcher's GameBanana cache for the F1 menu's Mods tab (include/nxrt/mod_info.h).
 #include "nxrt/mod_info.h"
 
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -161,6 +162,36 @@ unsigned long long installed_id(const std::string& folder) {
     const std::string text = read_text(fs::u8path(folder) / "emblemweave.json");
     if (text.empty()) return 0;
     return number_after(text, "\"gamebanana_id\":");
+}
+
+bool allowed_source_url(const std::string& url) {
+    static const char kHttps[] = "https://";
+    if (url.size() <= sizeof kHttps - 1 || url.compare(0, sizeof kHttps - 1, kHttps) != 0) return false;
+    std::string host;
+    for (size_t i = sizeof kHttps - 1; i < url.size() && url[i] != '/' && url[i] != '?' && url[i] != '#'; ++i)
+        host += static_cast<char>(std::tolower(static_cast<unsigned char>(url[i])));
+    const size_t at = host.rfind('@');   // `https://evil.example@github.com/` really is github.com; `github.com@evil/` is not
+    if (at != std::string::npos) host.erase(0, at + 1);
+    const size_t colon = host.find(':');
+    if (colon != std::string::npos) host.erase(colon);
+    return host == "github.com" || host == "gamebanana.com" || host == "www.gamebanana.com";
+}
+
+std::string source_url(const std::string& folder, unsigned long long gamebanana_id) {
+    if (gamebanana_id != 0) return page_url(gamebanana_id);
+    if (folder.empty()) return {};
+    const fs::path dir = fs::u8path(folder);
+    const std::string text = read_text(dir / "emblemweave.json");
+    if (!text.empty()) {
+        std::string url;
+        if (field(text, "source", &url) && allowed_source_url(url)) return url;
+    }
+    // UNBURGER is installed from its own repository and records no page: nothing in the install names it, so the
+    // project is named here by the folder the launcher gives it.
+    std::string leaf = dir.filename().string();
+    for (char& c : leaf) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (leaf.find("unburger") != std::string::npos) return "https://github.com/rsc-pl/Fire-Emblem-Fortune-Weave-Unburger";
+    return {};
 }
 
 bool thumbnail(unsigned long long id, std::vector<unsigned char>* rgba, int* w, int* h) {

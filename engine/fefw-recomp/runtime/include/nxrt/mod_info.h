@@ -44,6 +44,16 @@ const Page* find(const std::vector<Page>& pages, unsigned long long id);
 // that mod's folder on disk.
 unsigned long long installed_id(const std::string& folder);
 
+// True only for an https address on a host the menu may open: GameBanana and GitHub. A mod's own metadata is data the
+// menu does not control, so the address it names is checked before the browser is asked for it and anything else is
+// refused. The check is the whole host, not a prefix: `https://github.com.example/` is not GitHub.
+bool allowed_source_url(const std::string& url);
+
+// Where a mod's own page is. A GameBanana id gives its mod page. Otherwise the mod's `emblemweave.json` `source` is
+// used when it passes allowed_source_url (Trinity and Trinity Core ship one, pointing at their repository), and
+// UNBURGER, which has no page and no record, is named here. Empty when nothing is known: the menu then shows no link.
+std::string source_url(const std::string& folder, unsigned long long gamebanana_id);
+
 // The launcher's decoded preview of one page: RGBA8 rows from the top, `w` x `h` pixels. False when the launcher
 // has no preview for that id.
 bool thumbnail(unsigned long long id, std::vector<unsigned char>* rgba, int* w, int* h);
