@@ -816,22 +816,34 @@ fn start_meta_load(app: &mut App) {
     app.cheats_ui.meta_rx = Some(rx);
     std::thread::spawn(move || {
         let ids = crate::savefile::Ids::from_romfs(&romfs);
-        let auto = crate::saves::account_dir(&save_dir).join("000").join("Auto");
+        // The game resumes whichever slot the player last used, and a person id is the same in every slot: read them all, so the
+        // list is named the same whichever one is loaded. Reading only `Auto` left the party of a chapter slot unnamed.
+        let dir = crate::saves::account_dir(&save_dir).join("000");
         let mut table: HashMap<u32, cheats::meta::Entry> = HashMap::new();
-        if let Ok(slot) = crate::savefile::Slot::open(&auto) {
-            let mut rows: Vec<(u32, u16, String)> = Vec::new();
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .map(|it| it.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect())
+            .unwrap_or_default();
+        files.sort();
+        for path in files {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.ends_with(".bak") || name.ends_with(".orig") || name == "Global" {
+                continue;
+            }
+            let Ok(slot) = crate::savefile::Slot::open(&path) else { continue };
             for u in slot.units(&ids) {
                 let Some(bytes) = slot.payload.get(u.at..u.at + 4) else { continue };
                 let pid = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 if pid == 0 {
                     continue;
                 }
-                rows.push((pid, u.max_hp, u.name.clone()));
                 let e = table.entry(pid).or_insert(cheats::meta::Entry { name: u.name.clone(), max_hp: u.max_hp });
                 if u.max_hp > e.max_hp {
                     e.max_hp = u.max_hp;
                 }
             }
+        }
+        let rows: Vec<(u32, u16, String)> = table.iter().map(|(&pid, e)| (pid, e.max_hp, e.name.clone())).collect();
+        if !rows.is_empty() {
             let _ = cheats::meta::write(&rows);
         }
         let _ = tx.send(table);
@@ -951,7 +963,60 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(crate::i18n::text(&status).color(p.muted));
             } else {
                 if widgets::button(ui, &p, "Find units", game.is_some()).clicked() {
-                    if let Some(g) = game.clone() {
+                    // The engine keeps the party on screen in `cheats/units.txt`, written for this run of the game. Reading that
+                    // list is a few dozen bytes; the heap walk is about 11 GB, and that walk is what stalled the game's audio
+                    // during a scan (issue #76). A row that no longer checks is dropped, and an empty or foreign file falls
+                    // through to the scan, so this is a fast path, not the only path.
+                    let from_engine: Vec<u64> = game
+                        .as_ref()
+                        .and_then(|g| {
+                            cheats::shared::path().map(|path| {
+                                let mut rows: Vec<u64> = cheats::shared::load(&path, g.pid)
+                                    .into_iter()
+                                    .filter(|u| {
+                                        let mut b = [0u8; cheats::unit::LEN];
+                                        g.read(u.addr, &mut b) && cheats::looks_like_unit(&b)
+                                    })
+                                    .map(|u| u.addr)
+                                    .collect();
+                                rows.sort_unstable();
+                                rows.dedup();
+                                rows
+                            })
+                        })
+                        .unwrap_or_default();
+                    // A row the save cannot name is not a party member: the file can hold a list the game built for a scene (an
+                    // intro roster), and the people in it have no save maximum. When none of the rows is named, the engine is
+                    // asked to walk the heap again: its scan keeps the list with the most save-known people, which is the
+                    // party the player has on this map.
+                    let named = game.as_ref().is_some_and(|g| {
+                        let Some(meta) = app.cheats_ui.meta.as_ref() else { return false };
+                        from_engine.iter().any(|&a| cheats::unit_pid(g.as_ref(), a).is_some_and(|pid| pid != 0 && meta.contains_key(&pid)))
+                    });
+                    if !from_engine.is_empty() && named {
+                        app.cheats_ui.found_total = from_engine.len();
+                        app.cheats_ui.units = from_engine.into_iter().take(UNIT_ROWS).collect();
+                        // The refused-write count belongs to the records that were on screen; a new set starts it again.
+                        if let Some(r) = &app.cheats_ui.runner {
+                            r.lock().unwrap().rejected = 0;
+                        }
+                        app.cheats_ui.unit_cheats.retain(|k, _| app.cheats_ui.units.contains(k));
+                        app.cheats_ui.unit_max.retain(|k, _| app.cheats_ui.units.contains(k));
+                        if !app.cheats_ui.units.contains(&app.cheats_ui.selected_unit.unwrap_or(0)) {
+                            app.cheats_ui.selected_unit = None;
+                        }
+                        let n = app.cheats_ui.units.len();
+                        app.notify(format!("Found {n} unit(s) from the game's own unit list; no memory scan was needed"), Tone::Ok);
+                    } else if let Some(path) = cheats::shared::path() {
+                        // No party in the file: the game's own scanner is cheaper than this process reading 11 GB, and it runs
+                        // inside the game, where the pages are already mapped. Its result lands in the same file.
+                        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+                        let _ = std::fs::write(path.with_file_name("units-scan.txt"), b"scan\n");
+                        app.notify(
+                            "Asked the game's own scanner for the units on this map; the list fills in about ten seconds",
+                            Tone::Ok,
+                        );
+                    } else if let Some(g) = game.clone() {
                         let cancel = Arc::new(ScanCancelToken::new());
                         let progress = Arc::new(Mutex::new(ScanProgress {
                             total_pieces: 0,
@@ -1068,6 +1133,27 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 if !text.is_empty() && text != app.cheats_ui.shared_text {
                     let pid = g.pid;
                     let units = cheats::shared::parse(&text, pid);
+                    // When the file names party members, it is the player's list and replaces what the page held: a list from an
+                    // earlier scene must not stay on screen beside it. A file with no named person is left to the merge below.
+                    let names_party = !units.is_empty()
+                        && app.cheats_ui.meta.as_ref().is_some_and(|m| {
+                            units.iter().any(|u| {
+                                cheats::unit_pid(g, u.addr).is_some_and(|p| p != 0 && m.contains_key(&p))
+                            })
+                        });
+                    if names_party {
+                        let live: Vec<u64> = units
+                            .iter()
+                            .filter(|u| {
+                                let mut b = [0u8; cheats::unit::LEN];
+                                g.read(u.addr, &mut b) && cheats::looks_like_unit(&b)
+                            })
+                            .map(|u| u.addr)
+                            .take(UNIT_ROWS)
+                            .collect();
+                        app.cheats_ui.found_total = units.len();
+                        app.cheats_ui.units = live;
+                    }
                     for u in &units {
                         if !app.cheats_ui.units.contains(&u.addr) && app.cheats_ui.units.len() < UNIT_ROWS {
                             let mut b = [0u8; cheats::unit::LEN];

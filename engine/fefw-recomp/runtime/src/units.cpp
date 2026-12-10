@@ -84,6 +84,13 @@ std::atomic<uint64_t> g_player_group{0};
 std::atomic<int> g_map_changed{0};
 std::atomic<uint64_t> g_party_head{0};
 std::atomic<uint64_t> g_party_tail{0};
+/// When the game's own unit hook last offered a checked record (for the log), and whether the table holds at least one person the
+/// save names. A walk taken on the title screen keeps a roster the save does not name; the party is built later. While the table is
+/// unnamed the walk is repeated, and it stops as soon as a save-known person is in the table.
+std::atomic<int64_t> g_offer_ms{0};
+std::atomic<int> g_named{0};
+/// How many of those repeats this run has made; a scan request or a map change starts the count again.
+std::atomic<int> g_unnamed_tries{0};
 
 bool recently_noted(uint64_t p) {
     for (const std::atomic<uint64_t>& a : st().last)
@@ -280,6 +287,42 @@ bool read_block(uint64_t record, Row* out) {
     return true;
 }
 
+/// Re-reads every kept record once a second, so the shared file carries the HP, level and identity the game plays from right now even
+/// while no page is open. The game reuses a record's address when a new map deploys units (the roster kept on the title screen became
+/// the party of this map), and a reused address is a new person: its old maximum is dropped. A record that no longer checks is dropped
+/// here, which is the signal that asks for a fresh walk. Returns true when anything changed. Call it without the lock.
+bool refresh_rows() {
+    bool changed = false;
+    std::lock_guard<std::mutex> lk(st().mu);
+    size_t w = 0;
+    int named = 0;
+    for (size_t i = 0; i < st().n; ++i) {
+        Row& old = st().rows[i];
+        Row r;
+        if (!read_block(old.record, &r)) {
+            changed = true;
+            g_dropped.store(1, std::memory_order_relaxed);
+            continue;
+        }
+        if (r.pid != old.pid || r.hp != old.hp || r.level != old.level) changed = true;
+        const bool same_person = r.pid == old.pid || !r.pid || !old.pid;
+        old.hp = r.hp;
+        old.level = r.level;
+        old.pid = r.pid;
+        old.person = r.person;
+        // A held 999 is not a maximum, and a maximum seen under another person id belongs to nobody.
+        if (!same_person) old.max_hp = r.hp < kInfiniteHp ? r.hp : 0;
+        else if (r.hp < kInfiniteHp && r.hp > old.max_hp) old.max_hp = r.hp;
+        apply_names_locked(&old, 1);
+        if (old.save_max_hp) ++named;
+        st().rows[w++] = old;
+    }
+    st().n = w;
+    if (named) g_named.store(1, std::memory_order_relaxed);
+    else if (w == 0 || !g_named.load(std::memory_order_relaxed)) g_named.store(0, std::memory_order_relaxed);
+    return changed;
+}
+
 void dump(const Row& r) {
     uint8_t b[kSpan] = {};
     if (!peek(r.record, b, sizeof b)) return;
@@ -368,6 +411,28 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
     // The hook may see any unit the game copies (a forecast can name an enemy). Once the party's list is known, a row from another
     // list is not kept; the scan's named-list choice replaces it when names are available.
     const uint64_t known_group = g_player_group.load(std::memory_order_relaxed);
+    // Save-known people arriving together in a list the table is not on: the game has deployed the party there, and the rows the
+    // table holds came from an earlier scene (an intro roster, whose people the save does not name). Two of them ask for a rescan;
+    // that walk keeps the list with the most save-known people, so it lands on the deployed party instead of the old list.
+    if (r.group && r.pid && known_group && r.group != known_group) {
+        std::lock_guard<std::mutex> lk(st().mu);
+        meta_refresh_locked(steady_ms());
+        if (st().meta.count(r.pid)) {
+            static uint64_t cand_group = 0;
+            static size_t cand_known = 0;
+            static int64_t cand_ms = 0;
+            const int64_t now = steady_ms();
+            if (cand_group != r.group || now - cand_ms > 8000) {
+                cand_group = r.group;
+                cand_known = 0;
+            }
+            cand_ms = now;
+            ++cand_known;
+            if (cand_known >= 2 && !g_map_changed.exchange(1, std::memory_order_relaxed))
+                NXLOG_I(kTag, "map change: list 0x%llx holds %zu save-known unit(s); the deployed party is there",
+                        static_cast<unsigned long long>(r.group), cand_known);
+        }
+    }
     if (r.group) {
         if (known_group && r.group != known_group) {
             // A character the table already keeps arrives in another list: the game rebuilt its deployment. Enemies are never a kept
@@ -457,6 +522,9 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
 
 }  // namespace
 
+/// Defined with the scan: one more walk of the heap while the table names nobody.
+void retry_unnamed();
+
 void note_unit(uint64_t unit, uint64_t site) {
     const Offer o = offer_begin(site);
     if (!unit || (unit & 3)) return;
@@ -472,6 +540,7 @@ void note_unit(uint64_t unit, uint64_t site) {
     Row r;
     if (read_block(record, &r)) {
         unit_group(unit, &r.group);
+        g_offer_ms.store(steady_ms(), std::memory_order_relaxed);
         offer_log(o, true);
         return keep(unit, site, o, r);
     }
@@ -828,12 +897,18 @@ void release_hold_locked(uint64_t record, uint32_t pid);   // defined with set_s
 void shared_pull() {
     const fs::path path = shared_path();
     if (path.empty()) return;
+    // Four reads a second, not one per frame: the page calls this every frame, and the file is the only place a switch set in
+    // the launcher is visible. Skipping the read when the text matched what this engine last wrote hid a switch-off an engine
+    // path had written itself, so the HP hold was never released; the throttle keeps the cost bounded instead.
+    static int64_t last_read = 0;
+    const int64_t now = steady_ms();
+    if (now - last_read < 250) return;
+    last_read = now;
     std::ifstream f(path);
     if (!f) return;
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        if (text == st().shared_text) return;   // nothing new since this engine read or wrote it
         st().shared_text = text;
     }
     std::vector<Entry> ents;
@@ -944,6 +1019,26 @@ void release_hold_locked(uint64_t record, uint32_t pid) {
         NXLOG_I(kTag, "infinite HP off: 0x%llx restored to %u HP on %zu record(s)", static_cast<unsigned long long>(record), mx, n);
 }
 
+/// The launcher's request file: writing it asks this engine for a walk of the heap, so its Find units never needs a
+/// cross-process walk of its own (that walk is what stalled the game's audio, issue #76). Removed when read.
+fs::path scan_request_path() {
+    const std::string ini = config_file_path();
+    if (ini.empty()) return {};
+    return fs::path(ini).parent_path() / "cheats" / "units-scan.txt";
+}
+
+bool poll_scan_request() {
+    const fs::path p = scan_request_path();
+    if (p.empty()) return false;
+    std::error_code ec;
+    if (!fs::exists(p, ec) || ec) return false;
+    fs::remove(p, ec);
+    NXLOG_I(kTag, "scan request: the launcher asked for a walk of the heap");
+    g_unnamed_tries.store(0, std::memory_order_relaxed);
+    rescan();
+    return true;
+}
+
 bool set_switch(uint64_t record, Switch which, bool on) {
     {
         std::lock_guard<std::mutex> lk(st().mu);
@@ -989,6 +1084,12 @@ size_t shared_extra(SharedRow* out, size_t cap) {
 }
 
 void tick_switches() {
+    static int64_t last_refresh = 0;
+    const int64_t refreshed_at = steady_ms();
+    if (refreshed_at - last_refresh >= 1000) {
+        last_refresh = refreshed_at;   // the file the launcher reads carries live values, page open or closed
+        refresh_rows();
+    }
     Row rows[kMax];
     size_t n = 0;
     {
@@ -1008,6 +1109,27 @@ void tick_switches() {
         if (quick_due && rows[i].quick_level && add_exp_record(rows[i].record)) ++gained;
     }
     if (quick_due) last_quick = now;
+    // The launcher's Cheats page lists units from this file. Pushing it while the rows are known means its Find units can
+    // read the party list instead of walking the whole heap, which is what stalled the game's audio (issue #76).
+    static int64_t last_push = 0;
+    if (n && now - last_push >= 1000) {
+        last_push = now;
+        shared_push();
+    }
+    static int64_t last_poll = 0;
+    if (now - last_poll >= 500) {
+        last_poll = now;
+        poll_scan_request();
+    }
+    // A real map change asks for a fresh walk even with the page closed: the launcher lists units from the shared file, so the
+    // file has to name the party on this map before anyone opens the page. `rescan` returns at once while a walk is running, and
+    // the only thing that raises this signal is a real change (see `keep`), never a level-up copy.
+    if (g_map_changed.exchange(0, std::memory_order_relaxed)) {
+        g_unnamed_tries.store(0, std::memory_order_relaxed);
+        rescan();
+    }
+    // The table names nobody yet: this is the roster the title screen held, and the map's party was built after that walk.
+    if (!g_named.load(std::memory_order_relaxed)) retry_unnamed();
     static size_t said = 0;
     if ((held || gained) && held + gained != said) {
         said = held + gained;
@@ -1095,9 +1217,10 @@ void insert(const Row& r) {
     if (st().n == kMax) return;
     for (size_t i = 0; i < st().n; ++i) {
         if (st().rows[i].record != r.record) continue;
-        if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = r.hp;   // a reused address is a new character
+        if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = r.hp < kInfiniteHp ? r.hp : 0;   // a reused address is a new character
         st().rows[i].hp = r.hp;
-        if (r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
+        // 999 is the held value of the infinite HP switch, not the unit's maximum: the same rule refresh_rows keeps.
+        if (r.hp < kInfiniteHp && r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
         st().rows[i].pid = r.pid;
         st().rows[i].person = r.person;
         if (r.group) st().rows[i].group = r.group;   // a hook row kept before the list was readable gets its group here
@@ -1106,7 +1229,7 @@ void insert(const Row& r) {
         return;
     }
     st().rows[st().n] = r;
-    st().rows[st().n].max_hp = r.hp;
+    st().rows[st().n].max_hp = r.hp < kInfiniteHp ? r.hp : 0;
     st().rows[st().n].source = 2;
     apply_names_locked(st().rows + st().n, 1);
     ++st().n;
@@ -1190,12 +1313,22 @@ void scan_run() {
         }
     }
     const size_t now = count();
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        int named = 0;
+        for (size_t i = 0; i < st().n; ++i)
+            if (st().rows[i].save_max_hp) ++named;
+        g_named.store(named ? 1 : 0, std::memory_order_relaxed);
+        NXLOG_I(kTag, "heap scan: %d of %zu record(s) are people the save names", named, st().n);
+    }
     NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu shaped, %zu party record(s) now (was %zu), group 0x%llx",
             static_cast<unsigned long long>(pages), shaped, now, before, static_cast<unsigned long long>(chosen));
     Row rows[kMax];
     const size_t n = list(rows, kMax);
     for (size_t i = 0; i < n && i < 40; ++i)
         NXLOG_I(kTag, "scan record 0x%llx: level %u HP %u", static_cast<unsigned long long>(rows[i].record), rows[i].level, rows[i].hp);
+    // A scan that found rows writes them for the launcher at once, so its Find units needs no walk of its own.
+    shared_push();
 }
 
 }  // namespace
@@ -1221,6 +1354,31 @@ bool scan_heap_async() {
 }
 
 bool scanning() { return g_scan.load(std::memory_order_relaxed) == 1; }
+
+/// One more walk while the table names nobody: the party of a map is built after the walk the title screen caused, and only a walk
+/// sees it. The lull is the same 20 s every other walk keeps, the game must still be offering units, and the launcher must have
+/// written its name table, or nothing could be named at all. Six tries cover the title screen, the intro scene and the map load; a
+/// scene that never names its units does not keep walking the heap.
+void retry_unnamed() {
+    const int64_t now = now_ms();
+    if (g_named.load(std::memory_order_relaxed)) {
+        g_unnamed_tries.store(0, std::memory_order_relaxed);
+        return;
+    }
+    if (scanning() || count() == 0) return;   // `tick` owns the empty table
+    if (now - g_done_ms.load(std::memory_order_relaxed) < 20000) return;
+    // No gate on the unit hook: on the map this game copies no unit through it, so a table kept on the title screen never
+    // refreshed while a page was closed. The launcher's name table is the gate that matters, checked below.
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (st().meta.empty()) return;   // the launcher's name table is missing: no walk can name a row
+    }
+    const int tries = g_unnamed_tries.load(std::memory_order_relaxed);
+    if (tries >= 6) return;
+    g_unnamed_tries.store(tries + 1, std::memory_order_relaxed);
+    NXLOG_I(kTag, "heap scan: no save-known unit yet (try %d of 6); the party of this map is built after the title screen", tries + 1);
+    rescan();
+}
 
 bool rescan() {
     if (scanning()) return true;

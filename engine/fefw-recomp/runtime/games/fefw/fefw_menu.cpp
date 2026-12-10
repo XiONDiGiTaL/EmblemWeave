@@ -2228,7 +2228,10 @@ void cheats_page() {
             // now needs the pointer on the button.
             ImGui::Button(label);
             // Pointer-only: a gamepad's A cannot put the mouse over the button, so the pointer position is the test.
+            // One press must write once. The button reports pressed on the release frame, and a queue that repeats the release
+            // (or a held button across frames) used to apply the action every frame: one Set Level 10 click took a unit to 99.
             if (!pointer_on_item()) return;
+            if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
             action_err.clear();
             action_note.clear();
             if (!nxrt::units::apply(static_cast<size_t>(selected), what, &action_err)) return;
