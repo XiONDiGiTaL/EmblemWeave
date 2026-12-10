@@ -337,6 +337,20 @@ The game was started from the deployed engine and reached a battle scene with Th
 - `audio: sink xaudio2: queue avg 43.7 ms (35.0..45.0 ms), underruns +0 (0), dropped +0, written 48043 frames/s`.
 - `fefw: game clock: 1.000x real time over 10 s` and `nvn.pipe`: 1870 cached pipeline keys, 0 still to build.
 
+### Presentation state is logged at start
+
+An Engine.ini preset review (UET, Nexus mod 2349; [the review](../../research/UET_ENGINE_TWEAKS_REVIEW.md)) asked one
+question this log could not answer: which present mode, cap and refresh rate the engine actually ended up with. The
+engine now writes one `presentation:` line at start, after the renderer has chosen its mode:
+
+```
+presentation: <mode after fallback>, vsync on|off, N image(s), N frames in flight, pacing to X fps, display Y Hz
+```
+
+It adds no setting and changes no behaviour, so no frame-time or FPS claim is made for it. Linux: the runtime builds
+and `ctest` passes 66/66. Windows: the shell builds with clang-cl. The line has not been read back from a live run of
+this build yet; the historical run below is the earlier build.
+
 **Not verified in this run:** the new **Source** button. F1 did not open the overlay in this session. The game received
 Enter and mouse input (its log shows `mouse captured` and the attract changed scene), but no frame showed the panel.
 A control test ruled out a regression from this change: the engine build from before the change (`fefw.exe.pre-20261210-modsource`,

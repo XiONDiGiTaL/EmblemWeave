@@ -1535,7 +1535,19 @@ bool start(const StartOptions& opt) {
 
     if (st.renderer) {
         st.limiter.set_pre_frame_hook(&pre_frame, nullptr);
-        if (!st.renderer->headless()) st.renderer->set_present_mode(present_mode_for(st.settings.display));
+        if (!st.renderer->headless()) {
+            st.renderer->set_present_mode(present_mode_for(st.settings.display));
+            // One line that says how the picture reaches the display, so a report of tearing, judder or input lag can be checked against
+            // what the engine actually chose: the mode after any fallback, the images and frames the queue holds, and the rates the limiter paces to.
+            const float hz = cap_refresh_hz(st.window);
+            const double eff = st.limiter.effective_fps();
+            char pacing[32] = "no cap", refresh[32] = "refresh rate unknown";
+            if (eff > 0) std::snprintf(pacing, sizeof pacing, "%.1f fps", eff);
+            if (hz > 0) std::snprintf(refresh, sizeof refresh, "%.0f Hz", static_cast<double>(hz));
+            NXLOG_I(kTag, "presentation: %s, vsync %s, %u image(s), %u frames in flight, pacing to %s, display %s",
+                    gfx::present_mode_name(st.renderer->present_mode()), st.settings.display.vsync ? "on" : "off", st.renderer->image_count(),
+                    st.renderer->frames_in_flight(), pacing, refresh);
+        }
         // [applet] swkbd_prompt = force makes the overlay for the on-screen keyboard even where the host asked for none (headless test runs)
         const bool swkbd_force = config_get_str("applet", "swkbd_prompt", "true") == "force";
         if ((opt.overlay || swkbd_force) && opt.device) {
