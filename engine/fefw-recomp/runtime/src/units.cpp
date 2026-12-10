@@ -128,7 +128,9 @@ bool read_block(uint64_t record, Row* out) {
     uint32_t hp = 0, exp = 0;
     uint16_t level = 0;
     std::memcpy(&hp, b + kHp, 4);
-    std::memcpy(&level, b + kLevel, 2);
+    // The level is one byte at +6. The byte at +7 is not part of it: one live record held 0x0206 there while its level was 6 and
+    // its EXP total was 543, which only the byte read fits. A two-byte read turned that unit into level 518 and dropped it.
+    level = b[kLevel];
     std::memcpy(&exp, b + kExp, 4);
     // A record with level 1 and no HP was seen in the hundreds of zero-ish runs of the title screen's heap; every record of
     // the battle the launcher proved was level 2 or above with HP to spare.
@@ -340,10 +342,10 @@ bool apply(size_t index, UnitAction what, std::string* err) {
             level = 1;
             break;
     }
-    uint16_t lv = static_cast<uint16_t>(level);
+    const uint8_t lv = static_cast<uint8_t>(level);
     const uint32_t exp = (level - 1u) * 100u;
     bool ok = poke(cur.record + kHp, &hp, 4);
-    if (ok && write_exp) ok = poke(cur.record + kLevel, &lv, 2) && poke(cur.record + kExp, &exp, 4);
+    if (ok && write_exp) ok = poke(cur.record + kLevel, &lv, 1) && poke(cur.record + kExp, &exp, 4);
     if (!ok) {
         if (err) *err = "the write was refused: the block is outside the heap's writable pages";
         return false;
@@ -454,9 +456,10 @@ bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* ou
 bool level_up_record(uint64_t record) {
     Row cur;
     if (!read_block(record, &cur) || cur.level >= 99) return false;
-    const uint16_t lv = static_cast<uint16_t>(cur.level + 1);
+    const uint8_t lv = static_cast<uint8_t>(cur.level + 1);
     const uint32_t exp = static_cast<uint32_t>(lv - 1) * 100u;
-    return poke(record + kLevel, &lv, 2) && poke(record + kExp, &exp, 4);
+    // One byte: the byte at +7 is the game's, and a two-byte write would clear it.
+    return poke(record + kLevel, &lv, 1) && poke(record + kExp, &exp, 4);
 }
 
 }  // namespace
@@ -625,6 +628,36 @@ void tick_switches() {
     }
 }
 
+size_t list_live(Row* out, size_t cap) {
+    if (!out || !cap) return 0;
+    Row snap[kMax];
+    size_t n = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        n = st().n;
+        std::memcpy(snap, st().rows, n * sizeof *snap);
+    }
+    Row live[kMax];
+    size_t kept = 0;
+    for (size_t i = 0; i < n && kept < cap; ++i) {
+        Row r;
+        // The record behind the row is checked again here: a map change or a freed unit must not keep a stale row on screen.
+        // A row that no longer checks is dropped, and one that does shows the HP and level the game plays from right now.
+        if (!read_block(snap[i].record, &r)) continue;
+        r.max_hp = snap[i].max_hp > r.hp ? snap[i].max_hp : r.hp;
+        r.infinite_hp = snap[i].infinite_hp;
+        r.quick_level = snap[i].quick_level;
+        live[kept++] = r;
+    }
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        std::memcpy(st().rows, live, kept * sizeof *live);
+        st().n = kept;
+    }
+    std::memcpy(out, live, kept * sizeof *out);
+    return kept;
+}
+
 size_t count() {
     std::lock_guard<std::mutex> lk(st().mu);
     return st().n;
@@ -659,9 +692,13 @@ void insert(const Row& r) {
 /// One walk of the heap's primary view. Only pages the heap page table says are committed read-write are read, and every
 /// record is checked with the same padding, HP, level and EXP rules the hook path uses.
 void scan_run() {
-    // Each scan rebuilds the table: the blocks of a title screen or an earlier map are not units of the map now loaded.
+    // Each scan rebuilds the table: the blocks of a title screen or an earlier map are not units of the map now loaded. The
+    // highest HP seen for a record is carried over, though: a scan taken while a unit is damaged must not lower its max seen,
+    // or Restore HP would have only the damaged HP to write back.
+    std::vector<Row> prev;
     {
         std::lock_guard<std::mutex> lk(st().mu);
+        prev.assign(st().rows, st().rows + st().n);
         st().n = 0;
     }
     const uint64_t lo = mem::kHeapBase;
@@ -676,9 +713,9 @@ void scan_run() {
             const uint8_t* b = p + i;
             if (b[4] || b[5] || b[8] || b[9] || b[10] || b[11]) continue;
             uint32_t hp = 0, exp = 0;
-            uint16_t level = 0;
+            // One byte, as in `read_block`: a two-byte read here skipped every record whose +7 byte the game had set.
+            const uint16_t level = b[kLevel];
             std::memcpy(&hp, b + kHp, 4);
-            std::memcpy(&level, b + kLevel, 2);
             std::memcpy(&exp, b + kExp, 4);
             if (hp > 999 || level < 2 || level > 99) continue;
             const uint32_t base = (level - 1u) * 100u;
@@ -686,6 +723,12 @@ void scan_run() {
             Row r;
             if (read_block(page + i, &r)) insert(r);
         }
+    }
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i)
+            for (const Row& p : prev)
+                if (p.record == st().rows[i].record && p.max_hp > st().rows[i].max_hp) st().rows[i].max_hp = p.max_hp;
     }
     const size_t now = count();
     NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu record(s) now (was %zu)", static_cast<unsigned long long>(pages), now, before);

@@ -55,6 +55,9 @@ pub struct Ui {
     scan_start: Option<Instant>,
     /// Per unit: the switches in `QUICK` order (infinite HP, quick level-up).
     unit_cheats: HashMap<u64, [bool; cheats::QUICK_COUNT]>,
+    /// Per unit: the highest HP seen for its record in this session. The block has no max HP field, so this is the value a
+    /// restore writes, and the value the page shows after the slash. It is kept across scans and shared with the engine.
+    unit_max: HashMap<u64, u32>,
     /// The unit one-shot actions (Restore HP, Set Level 10, Reset) apply to.
     selected_unit: Option<u64>,
     /// The shared unit state file's text as this page last read or wrote it. A different text came from the engine's F1 tab, so
@@ -101,6 +104,7 @@ impl Ui {
         self.units.clear();
         self.found_total = 0;
         self.unit_cheats.clear();
+        self.unit_max.clear();
         self.selected_unit = None;
         self.pending_reset = None;
         self.searching = None;
@@ -926,6 +930,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         r.lock().unwrap().rejected = 0;
                     }
                     app.cheats_ui.unit_cheats.retain(|k, _| app.cheats_ui.units.contains(k));
+                    app.cheats_ui.unit_max.retain(|k, _| app.cheats_ui.units.contains(k));
                     if !app.cheats_ui.units.contains(&app.cheats_ui.selected_unit.unwrap_or(0)) {
                         app.cheats_ui.selected_unit = None;
                     }
@@ -963,6 +968,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                             }
                         }
                         app.cheats_ui.unit_cheats.insert(u.addr, [u.infinite_hp, u.quick_level]);
+                        if u.max_hp > 0 {
+                            let max = app.cheats_ui.unit_max.entry(u.addr).or_insert(u.max_hp);
+                            *max = (*max).max(u.max_hp);
+                        }
                     }
                     app.cheats_ui.shared_units = units;
                     app.cheats_ui.shared_text = text;
@@ -993,8 +1002,17 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     app.cheats_ui.selected_unit = Some(a);
                     app.cheats_ui.pending_reset = None;
                 }
+                // The record's HP is the game's current HP: it changes when the game plays damage or healing, so it is read again
+                // every frame rather than kept from the scan. The highest value seen is the closest thing to a maximum this build
+                // stores anywhere we have proved.
+                let max = app.cheats_ui.unit_max.entry(a).or_insert(hp);
+                *max = (*max).max(hp);
+                let max = *max;
                 ui.label(format!("{level}"));
-                ui.label(format!("{hp}"));
+                ui.label(format!("{hp} / {max}")).on_hover_text(match app.cheats_ui.unit_max.get(&a) {
+                    Some(m) if *m > 0 => format!("current HP, then the highest HP seen for this record ({m})"),
+                    _ => "current HP".to_string(),
+                });
                 ui.label(format!("{exp}")).on_hover_text(format!(
                     "running EXP total; {} into this level",
                     exp.saturating_sub(u32::from(level.saturating_sub(1)) * 100)
@@ -1022,7 +1040,9 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         if let Some(a) = app.cheats_ui.selected_unit {
             ui.horizontal(|ui| {
                 if widgets::button(ui, &p, "Restore HP", true).clicked() {
-                    match cheats::apply_unit_action(g, a, cheats::UnitAction::RestoreHp) {
+                    // Write the highest HP this record has been seen at, not a guessed maximum: the block has no max HP field.
+                    let max = app.cheats_ui.unit_max.get(&a).copied().unwrap_or(0);
+                    match cheats::restore_hp(g, a, max) {
                         Ok(text) => app.notify(text, Tone::Ok),
                         Err(text) => app.notify(text, Tone::Bad),
                     }
@@ -1085,9 +1105,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         continue;
                     }
                     let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
-                    let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+                    let level = u16::from(b[0x06]);
                     let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
-                    list.push(cheats::shared::Unit { addr: a, hp, max_hp: hp, level, exp, infinite_hp: on[0], quick_level: on[1] });
+                    let max_hp = app.cheats_ui.unit_max.get(&a).copied().unwrap_or(hp).max(hp);
+                    list.push(cheats::shared::Unit { addr: a, hp, max_hp, level, exp, infinite_hp: on[0], quick_level: on[1] });
                 }
                 match cheats::shared::save(path, pid, &list) {
                     Ok(()) => {

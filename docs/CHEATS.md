@@ -73,14 +73,52 @@ press re-reads the block first, refuses a level outside 1–99, and writes only
 HP (+0), level (+6) and the EXP total (+0xC); the updated row is stored and the
 write is logged.
 
+What each column means, and what the buttons change, in the record's own terms
+(proven on a live battle, Theodora's save):
+
+- **HP** is the current HP the game plays from: writing it changes the HP the
+  unit panel shows on the next frame. A damaged unit's row reads its damage.
+  The list used to show the value from the last scan, so a unit at 30 HP could
+  read 34 for up to thirty seconds; every row is now re-read before it is
+  drawn (`list_live`), and a row whose record no longer checks is dropped.
+- **Max seen** is the highest HP that record has held in this session. The
+  block has no max HP field and the object around it holds none either (a
+  search of the whole object found the current HP only), so the game computes
+  it. A unit first met at full HP gives the true value; one first met damaged
+  gives its damaged HP, which is why Restore HP writes this value and not 999.
+- **Level** is one byte at +6. The byte at +7 is the game's: one live record
+  held `06 02` there with level 6 and EXP 543. Reading the level as a u16 made
+  that unit level 518 and dropped it from the list; the level is now read, and
+  written, as one byte, and +7 is left alone.
+- A level change is in the record at once, and the F1 row shows it at once,
+  but the game's own unit panel keeps the level and stats it was built with:
+  on a live battle, a 7 → 8 write left the panel on Lv 7 until the cursor moved
+  off Theodora and back. The page says this after a level action instead of
+  implying the panel already changed.
+- One unit can have more than one block in memory. On the Theodora save the
+  page listed nine records for seven units, and two of them were the same
+  level-6 unit with the same HP. All of them pass the object check, so all of
+  them are real copies; only the copy the game plays from changes when the unit
+  takes damage. A write into a copy the panel does not use changes that copy and
+  nothing on screen, which is what "Restore HP does nothing" looked like. The
+  rows the engine's unit hook offers are the game's own copies (the log says
+  `1 unit hook(s)`); a scanned copy may be an older one. A row that shows the HP
+  the panel shows is the one the game is using for that unit.
+- The click rule: the buttons and switches on this page act only on a real
+  pointer click. The overlay turns on keyboard and gamepad navigation, and a
+  focused button fired on the pad's A while a player was only advancing
+  dialogue: a fresh run had `record 0x…: level 10, EXP total set` at 36 s with no
+  click on the page.
+
 Status: the walk also requires the block to sit inside a unit object: the
 record is 0x1EC bytes into an object whose first word is a pointer into the
 game's main module and whose second word points at the object itself. With that
 check, a run on the class intro kept three records at levels 43, 42 and 45 and
 no other; the 19 level-2/HP-128 runs and the four around `0x79d…` that the
-shape alone matched are gone. The list on a loaded battle map was not seen, so
-the page is wired and its writes are tested, but a battle-map list is still to
-be confirmed.
+shape alone matched are gone. On the Theodora save's battle map the walk keeps
+the party and the enemies: seven rows, Theodora's own among them at her real
+level and HP (the row for `0x7806d601ec` read level 7, HP 34 at load, and 30
+after a 30 was written into her record).
 
 ## One state with the launcher
 

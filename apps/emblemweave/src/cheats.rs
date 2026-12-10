@@ -466,14 +466,15 @@ pub fn aob_scan_parallel(mem: &(dyn Memory + Sync), lo: u64, hi: u64, pattern: &
 pub mod unit {
     /// Current HP, a u32.
     pub const HP: u64 = 0x00;
-    /// Level, a u16.
+    /// Level, a u8. The byte at +7 is not part of it (it held 2 on one live record while the level was 6), so it is read and
+    /// written on its own and the +7 byte is left as the game keeps it.
     pub const LEVEL: u64 = 0x06;
     /// Experience, a u32 running total: `(level - 1) * 100 + exp into the level`.
     pub const EXP: u64 = 0x0C;
     pub const LEN: usize = 0x20;
     /// The level the game stops raising at.
     pub const MAX_LEVEL: u16 = 99;
-    /// The highest HP a record can hold. The block has no max HP field, so a full heal writes this.
+    /// The highest HP a record can hold. Infinite HP holds a record here, because the block has no max HP field.
     pub const MAX_HP: u32 = 999;
     /// Where the block sits inside the unit object. The object starts with a vtable pointer into main and a self-pointer.
     pub const RECORD_IN_OBJECT: u64 = 0x1EC;
@@ -550,7 +551,7 @@ pub fn unit_reject_reason(b: &[u8]) -> Option<UnitReject> {
 /// own after its cheap HP gate, so the tally names the field that does not match.
 fn unit_value_reject_reason(b: &[u8]) -> Option<UnitReject> {
     let hp = u32::from_le_bytes(b[0x00..0x04].try_into().unwrap());
-    let level = u16::from_le_bytes(b[0x06..0x08].try_into().unwrap());
+    let level = u16::from(b[0x06]);
     let exp = u32::from_le_bytes(b[0x0C..0x10].try_into().unwrap());
     // The block has two padding runs: +4..+6 and +8..+0xC are zero in every copy found on a battle map. Without this check
     // the HP/level/EXP shape alone matched 24,998 runs in the heap, almost all of them zero-ish noise.
@@ -2023,10 +2024,11 @@ fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected
         }
     }
     if c.quick_level && level_due {
-        let level = u16::from_le_bytes(rec[0x06..0x08].try_into().unwrap());
+        let level = u16::from(rec[0x06]);
         if level < unit::MAX_LEVEL {
             let next = level + 1;
-            if !mem.write(a + unit::LEVEL, &next.to_le_bytes())
+            // One byte: the byte at +7 belongs to the game and a two-byte write would clear it.
+            if !mem.write(a + unit::LEVEL, &[next as u8])
                 || !mem.write(a + unit::EXP, &(u32::from(next - 1) * 100).to_le_bytes())
             {
                 *rejected += 1;
@@ -2055,21 +2057,15 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
         return Err("that unit record is no longer valid; find units again".into());
     }
     match action {
-        UnitAction::RestoreHp => {
-            // The block has no max HP field, so the highest HP the record can hold is the value written.
-            if !mem.write(a + unit::HP, &unit::MAX_HP.to_le_bytes()) {
-                return Err("the game refused the HP write".into());
-            }
-            Ok(format!("Restored the unit to {} HP", unit::MAX_HP))
-        }
+        UnitAction::RestoreHp => restore_hp(mem, a, unit::MAX_HP),
         UnitAction::LevelUp => {
-            let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+            let level = u16::from(b[0x06]);
             if level >= unit::MAX_LEVEL {
                 return Err(format!("the unit is already at level {}", unit::MAX_LEVEL));
             }
             let next = level + 1;
             let total = u32::from(level) * 100;
-            if !mem.write(a + unit::LEVEL, &next.to_le_bytes()) || !mem.write(a + unit::EXP, &total.to_le_bytes()) {
+            if !write_level(mem, a, next) || !mem.write(a + unit::EXP, &total.to_le_bytes()) {
                 return Err("the game refused the level write".into());
             }
             Ok(format!("Raised the unit to level {next} with EXP {total}"))
@@ -2080,20 +2076,49 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
                 return Err(format!("level must be between 1 and {}", unit::MAX_LEVEL));
             }
             let total = u32::from(level.saturating_sub(1)) * 100;
-            if !mem.write(a + unit::LEVEL, &level.to_le_bytes())
-                || !mem.write(a + unit::EXP, &total.to_le_bytes())
-            {
+            if !write_level(mem, a, level) || !mem.write(a + unit::EXP, &total.to_le_bytes()) {
                 return Err("the game refused the level write".into());
             }
             Ok(format!("Set the unit to level {level} with EXP {total} (0 EXP into the level)"))
         }
         UnitAction::ResetLevelAndExp => {
-            if !mem.write(a + unit::LEVEL, &1u16.to_le_bytes()) || !mem.write(a + unit::EXP, &0u32.to_le_bytes()) {
+            if !write_level(mem, a, 1) || !mem.write(a + unit::EXP, &0u32.to_le_bytes()) {
                 return Err("the game refused the reset write".into());
             }
             Ok("Reset level and EXP to level 1; stat gains were left untouched".into())
         }
     }
+}
+
+/// Writes the level as one byte: the record keeps a level in a u8 at +6, and the byte at +7 next to it belongs to the game.
+fn write_level(mem: &dyn Memory, a: u64, level: u16) -> bool {
+    mem.write(a + unit::LEVEL, &[(level.min(unit::MAX_LEVEL)) as u8])
+}
+
+/// Writes current HP to `max_hp`, the highest HP seen for this record. The record has no max HP field of its own, so this is
+/// the target both the launcher and the engine use. A record already at that HP is left alone, and a target below the current
+/// HP is refused: lowering HP is not a restore, and 0 or a guessed maximum would hurt the unit.
+///
+/// The game shows a changed HP as soon as it draws the panel again; the change itself is in the record the game plays from.
+pub fn restore_hp(mem: &dyn Memory, a: u64, max_hp: u32) -> Result<String, String> {
+    let mut b = [0u8; unit::LEN];
+    if !mem.read(a, &mut b) || !looks_like_unit(&b) {
+        return Err("that unit record is no longer valid; find units again".into());
+    }
+    let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
+    if max_hp == 0 || max_hp > unit::MAX_HP {
+        return Err("the highest HP seen for this unit is not known yet; let the game show it at full HP once".into());
+    }
+    if max_hp < hp {
+        return Err(format!("the unit already has {hp} HP, above the {max_hp} seen here; nothing was written"));
+    }
+    if max_hp == hp {
+        return Ok(format!("The unit is already at {hp} HP; nothing was written"));
+    }
+    if !mem.write(a + unit::HP, &max_hp.to_le_bytes()) {
+        return Err("the game refused the HP write".into());
+    }
+    Ok(format!("Restored the unit from {hp} to {max_hp} HP"))
 }
 
 // ------------------------------------------------------- party / free time
@@ -3378,6 +3403,50 @@ unregistersymbol(diet)
         assert_eq!(after, unit::MAX_HP, "Infinite HP holds the record at {after}");
     }
 
+    /// Live check, with the game running and the unit on screen: restore the record at `EW_UNIT` to `EW_MAX`, the highest HP it
+    /// has been seen at. This is the call the page's Restore HP button makes, and the same target the engine's button uses. Run
+    /// with `EW_UNIT=0x<record> EW_MAX=34 cargo test --bin EmblemWeave cheats::live_restore_hp -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_restore_hp() {
+        let read_env = |k: &str| -> u64 {
+            let v = std::env::var(k).unwrap_or_else(|_| panic!("set {k}, e.g. {k}=0x7806d601ec"));
+            u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("{k} is a hex number"))
+        };
+        let a = read_env("EW_UNIT");
+        let max = read_env("EW_MAX") as u32;
+        let g = game().expect("the game is not running");
+        let mut b = [0u8; unit::LEN];
+        assert!(g.read(a, &mut b), "the record at {a:#x} cannot be read");
+        let before = u32::from_le_bytes(b[0..4].try_into().unwrap());
+        println!("record {a:#x}: HP {before}, level {}, before the restore", b[6]);
+        let out = restore_hp(&*g, a, max);
+        println!("restore -> {out:?}");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(g.read(a, &mut b));
+        println!("record {a:#x}: HP {} after two seconds", u32::from_le_bytes(b[0..4].try_into().unwrap()));
+    }
+
+    /// Live check of Set Level through the same call the page makes: `EW_UNIT` and `EW_LEVEL`. Prints the level before and after,
+    /// so the record and the game's unit panel can be compared a second apart.
+    #[test]
+    #[ignore]
+    fn live_set_level() {
+        let read_env = |k: &str| -> u64 {
+            let v = std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+            u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("{k} is a hex number"))
+        };
+        let a = read_env("EW_UNIT");
+        let level = read_env("EW_LEVEL") as u8;
+        let g = game().expect("the game is not running");
+        let mut b = [0u8; unit::LEN];
+        assert!(g.read(a, &mut b));
+        println!("record {a:#x}: level {} before", b[6]);
+        println!("set level -> {:#?}", apply_unit_action(&*g, a, UnitAction::SetLevel(level)));
+        assert!(g.read(a, &mut b));
+        println!("record {a:#x}: level {}, byte +7 {}, EXP {}", b[6], b[7], u32::from_le_bytes(b[0xC..0x10].try_into().unwrap()));
+    }
+
     /// Level +1 reads the u16 level, writes the next one and the running EXP total that goes with it, and refuses at the cap.
     #[test]
     fn level_up_reads_the_u16_level_and_writes_the_running_total() {
@@ -3427,7 +3496,7 @@ unregistersymbol(diet)
         m.write(at, &rec);
         assert_eq!(
             apply_unit_action(&m, at, UnitAction::RestoreHp),
-            Ok(format!("Restored the unit to {} HP", unit::MAX_HP))
+            Ok(format!("Restored the unit from 0 to {} HP", unit::MAX_HP))
         );
         assert_eq!(rd(&m, at + unit::HP, 4), u64::from(unit::MAX_HP));
         assert_eq!(
@@ -3442,6 +3511,45 @@ unregistersymbol(diet)
         // A stale address is refused before any write.
         let stale = HEAP_BASE + 0xB00;
         assert!(apply_unit_action(&m, stale, UnitAction::SetLevel(10)).is_err());
+    }
+
+    /// A level is one byte at +6. The byte at +7 belongs to the game: one live record held 2 there while its level was 6, so a
+    /// two-byte read called it level 518 and a two-byte write would clear the game's byte.
+    #[test]
+    fn the_level_is_one_byte_and_the_byte_beside_it_is_kept() {
+        let m = fake();
+        let at = HEAP_BASE + 0xC00;
+        let mut rec = cai_record();
+        rec[0x06] = 6;
+        rec[0x07] = 2;
+        rec[0x0C..0x10].copy_from_slice(&543u32.to_le_bytes());
+        m.write(at, &rec);
+        assert!(looks_like_unit(&rec), "a set byte at +7 is not part of the level");
+        assert_eq!(apply_unit_action(&m, at, UnitAction::LevelUp), Ok("Raised the unit to level 7 with EXP 600".into()));
+        assert_eq!(rd(&m, at + unit::LEVEL, 1), 7);
+        assert_eq!(rd(&m, at + unit::LEVEL + 1, 1), 2, "the game's byte at +7 is left alone");
+        assert_eq!(rd(&m, at + unit::EXP, 4), 600);
+    }
+
+    /// Restore HP writes the highest HP seen, never a number above the record's own range, never lowers a unit, and does not
+    /// write at all when the unit already has that HP.
+    #[test]
+    fn restore_hp_uses_the_highest_hp_seen_and_leaves_a_full_unit_alone() {
+        let m = fake();
+        let at = HEAP_BASE + 0xD00;
+        let mut rec = cai_record();
+        rec[0x00..0x04].copy_from_slice(&30u32.to_le_bytes());
+        m.write(at, &rec);
+        assert_eq!(restore_hp(&m, at, 34), Ok("Restored the unit from 30 to 34 HP".into()));
+        assert_eq!(rd(&m, at + unit::HP, 4), 34);
+        // Already at 34: nothing is written and the answer says so.
+        assert_eq!(restore_hp(&m, at, 34), Ok("The unit is already at 34 HP; nothing was written".into()));
+        // A raise above the range, or a maximum below the current HP, is refused rather than written.
+        assert!(restore_hp(&m, at, unit::MAX_HP + 1).is_err());
+        m.write(at + unit::HP, &40u32.to_le_bytes());
+        assert!(restore_hp(&m, at, 34).is_err(), "a restore never lowers a unit");
+        assert_eq!(rd(&m, at + unit::HP, 4), 40);
+        assert!(restore_hp(&m, at, 0).is_err(), "an unknown maximum is refused");
     }
 
     #[test]

@@ -2057,6 +2057,18 @@ bool launcher_running() {
 #endif
 }
 
+/// A switch on the Cheats page changes only on a real click. The overlay turns on keyboard and gamepad navigation, and a focused
+/// switch fires on the pad's A: that is the button a player holds to advance dialogue, and while this page was being opened that
+/// fired the focused button with no click on the page at all (a Set Level 10 write landed in a unit at 36 s of a fresh run). Read
+/// back the value when the change did not come from the pointer.
+bool clicked_switch(const char* label, bool* v) {
+    const bool was = *v;
+    if (!ImGui::Checkbox(label, v)) return false;
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return true;
+    *v = was;
+    return false;
+}
+
 void cheats_page() {
     static bool loaded = false;
     static double checked_at = -1e9;
@@ -2100,7 +2112,7 @@ void cheats_page() {
             ImGui::PushID(i);
             bool on = c.on;
             ImGui::BeginDisabled(!c.unsupported.empty());
-            if (ImGui::Checkbox("##on", &on)) {
+            if (clicked_switch("##on", &on)) {
                 nxrt::cheats::set_code_on(static_cast<size_t>(i), on);
                 c.on = on;
             }
@@ -2125,7 +2137,8 @@ void cheats_page() {
     nxrt::units::shared_pull();         // a switch set in the launcher shows here, and a unit it found is listed too
     nxrt::units::rescan_if_stale(30);   // the rows follow the map the player is on, not the screen the page was opened on
     nxrt::units::Row rows[nxrt::units::kMax];
-    const size_t found = nxrt::units::list(rows, nxrt::units::kMax);
+    // Live: the HP and level the game has now, not what the last scan saw. It is a handful of reads per frame.
+    const size_t found = nxrt::units::list_live(rows, nxrt::units::kMax);
     nxrt::units::SharedRow extra[nxrt::units::kMax];
     const size_t nextra = nxrt::units::shared_extra(extra, nxrt::units::kMax);
     ImGui::TextDisabled(tr("%d unit(s) with a level, HP and EXP block (found without the launcher)."), static_cast<int>(found));
@@ -2145,7 +2158,7 @@ void cheats_page() {
                                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn(tr("Record"));
             ImGui::TableSetupColumn(tr("Level"));
-            ImGui::TableSetupColumn(tr("Max HP"));
+            ImGui::TableSetupColumn(tr("Max seen"));
             ImGui::TableSetupColumn(tr("HP"));
             ImGui::TableSetupColumn(tr("Infinite HP"));
             ImGui::TableSetupColumn(tr("Quick level"));
@@ -2165,10 +2178,10 @@ void cheats_page() {
                 ImGui::Text("%u", static_cast<unsigned>(rows[i].hp));
                 ImGui::TableNextColumn();
                 bool inf = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::InfiniteHp);
-                if (ImGui::Checkbox("##inf", &inf)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, inf);
+                if (clicked_switch("##inf", &inf)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, inf);
                 ImGui::TableNextColumn();
                 bool up = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::QuickLevel);
-                if (ImGui::Checkbox("##up", &up)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::QuickLevel, up);
+                if (clicked_switch("##up", &up)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::QuickLevel, up);
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -2176,12 +2189,23 @@ void cheats_page() {
         if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
         ImGui::SameLine();
         ImGui::TextDisabled("%s", tr("Click a record to pick the unit; the buttons below act on it. The two switches are the same state the "
-                                     "launcher's Cheats page shows."));
+                                     "launcher's Cheats page shows. The rows re-read the block every frame, so HP and level are live. "
+                                     "Max seen is the highest HP this record has held in this session: the block has no max HP field."));
         static std::string action_err;
+        static std::string action_note;
         auto act = [&](const char* label, nxrt::units::UnitAction what) {
-            if (!ImGui::Button(label)) return;
+            // A real click on the button, not keyboard or gamepad navigation: the overlay enables both, and a focused button fires
+            // on the pad's A. That once wrote level 10 into a unit while the player was only advancing dialogue, so a cheat write
+            // now needs the pointer on the button.
+            ImGui::Button(label);
+            if (!ImGui::IsItemHovered() || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
             action_err.clear();
+            action_note.clear();
             if (!nxrt::units::apply(static_cast<size_t>(selected), what, &action_err)) return;
+            if (what == nxrt::units::UnitAction::RestoreHp) return;   // HP is in the row on the next frame
+            // The record is the game's data, but the unit panel on the map keeps the level and stats it was built with.
+            action_note = tr("Record updated. The game's unit panel shows the new level after it redraws the unit: move the cursor off "
+                             "the unit and back, or wait for the next turn.");
         };
         act(tr("Restore HP"), nxrt::units::UnitAction::RestoreHp);
         ImGui::SameLine();
@@ -2191,6 +2215,7 @@ void cheats_page() {
         ImGui::SameLine();
         act(tr("Reset Level and EXP"), nxrt::units::UnitAction::ResetLevel);
         if (!action_err.empty()) ImGui::TextColored(kRed, "%s", action_err.c_str());
+        if (!action_note.empty()) ImGui::TextWrapped("%s", action_note.c_str());
     }
     if (nextra) {
         ImGui::Spacing();
@@ -2215,10 +2240,10 @@ void cheats_page() {
                 ImGui::Text("%u", static_cast<unsigned>(extra[i].hp));
                 ImGui::TableNextColumn();
                 bool inf = nxrt::units::shared_switch(extra[i].record, nxrt::units::Switch::InfiniteHp);
-                if (ImGui::Checkbox("##inf", &inf)) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::InfiniteHp, inf);
+                if (clicked_switch("##inf", &inf)) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::InfiniteHp, inf);
                 ImGui::TableNextColumn();
                 bool up = nxrt::units::shared_switch(extra[i].record, nxrt::units::Switch::QuickLevel);
-                if (ImGui::Checkbox("##up", &up)) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::QuickLevel, up);
+                if (clicked_switch("##up", &up)) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::QuickLevel, up);
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -2232,7 +2257,7 @@ void cheats_page() {
         if (!nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::InfiniteHp)) all_inf = false;
     for (size_t i = 0; i < nextra; ++i)
         if (!nxrt::units::shared_switch(extra[i].record, nxrt::units::Switch::InfiniteHp)) all_inf = false;
-    if (ImGui::Checkbox(tr("Infinite HP on every unit"), &all_inf)) {
+    if (clicked_switch(tr("Infinite HP on every unit"), &all_inf)) {
         for (size_t i = 0; i < found; ++i) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, all_inf);
         for (size_t i = 0; i < nextra; ++i) nxrt::units::set_switch(extra[i].record, nxrt::units::Switch::InfiniteHp, all_inf);
         nxrt::units::set_infinite_hp(all_inf);   // the frame tick fills the rows while this ini key is on

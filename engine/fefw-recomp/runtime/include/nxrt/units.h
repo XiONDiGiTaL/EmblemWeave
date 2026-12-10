@@ -80,8 +80,14 @@ void tick_switches();
 /// Called by the hooks with a pointer that is certainly a unit object. The block at +kRecord is read and kept when its fields agree.
 void note_unit(uint64_t unit, uint64_t site);
 
-/// The records found so far, newest last. Returns how many were written (at most `cap`).
+/// The records found so far, newest last, as they were when found. Returns how many were written (at most `cap`). A list drawn
+/// from this shows a unit's HP as it was at the last scan; use `list_live` for anything a person reads.
 size_t list(Row* out, size_t cap);
+
+/// The same list, but every record is read again first: each row carries the current HP and level, its max HP rises to the
+/// highest HP seen, and a row whose record no longer checks is dropped. Costs one small read per row, so a page calls it per
+/// frame and shows the game's real HP instead of the value the last scan saw.
+size_t list_live(Row* out, size_t cap);
 
 /// Reads a record again. False when the pointer no longer points at a unit record.
 bool read(uint64_t record, Row* out);
