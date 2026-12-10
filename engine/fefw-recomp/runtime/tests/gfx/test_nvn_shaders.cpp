@@ -489,3 +489,29 @@ NXTEST(reflect_storage_texel_buffer_atomic_write) {
     CHECK(binding->type == DescriptorType::StorageTexelBuffer);
     CHECK(binding->written);
 }
+
+// The boot-preload order file is written by the runtime but can also be edited by hand: only a 16-digit hash names a
+// shader. A comment, a blank line, a short or long line, an uppercase hash and a repeated hash must not become separate
+// preload entries, and a repeat keeps its first position (the order is what the preload follows).
+NXTEST(order_file_keeps_only_hashes) {
+    const std::string text =
+        "1b6981eef3640d89\n"          // first hash
+        "  93ae9f282f30d68b  \r\n"    // spaces and CRLF are trimmed
+        "\n"
+        "# preload order, written by nvn-order-write\n"
+        "93AE9F282F30D68B\n"          // uppercase: the same hash, already kept
+        "1b6981eef3640d89\n"          // a repeat keeps its first position
+        "not-a-hash\n"
+        "1234567890abcdef extra\n";
+    size_t skipped = 0;
+    const std::vector<std::string> hashes = parse_shader_order(text, &skipped);
+    CHECK_EQ(hashes.size(), 2u);
+    CHECK_EQ(hashes[0], std::string("1b6981eef3640d89"));
+    CHECK_EQ(hashes[1], std::string("93ae9f282f30d68b"));
+    CHECK_EQ(skipped, 2u);
+    // An empty file, and a file that is only comments: no entries, nothing counted as bad.
+    CHECK(parse_shader_order("", &skipped).empty());
+    CHECK_EQ(skipped, 0u);
+    CHECK(parse_shader_order("# only a note\n\n", &skipped).empty());
+    CHECK_EQ(skipped, 0u);
+}

@@ -52,6 +52,7 @@ shots/*.b64
 /fefw_fatal.txt
 /controls.ini
 /shader_order.txt
+engine/fefw-recomp/runtime/shader_order.txt
 /commit_message.txt
 /shot_*.png
 /build_test.cmd

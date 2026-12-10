@@ -1402,21 +1402,47 @@ bool ShaderCache::open(const std::string& dir) {
     return true;
 }
 
+std::vector<std::string> parse_shader_order(const std::string& text, size_t* skipped) {
+    std::vector<std::string> out;
+    size_t pos = 0, bad = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        std::string h = text.substr(pos, nl - pos);
+        pos = nl + 1;
+        while (!h.empty() && (h.back() == '\r' || h.back() == ' ' || h.back() == '\t')) h.pop_back();
+        size_t first = h.find_first_not_of(" \t");
+        if (first == std::string::npos || h[first] == '#') continue;   // blank or a comment
+        h.erase(0, first);
+        if (h.size() != 16) {
+            ++bad;
+            continue;
+        }
+        bool hex = true;
+        for (char& c : h) {
+            if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');   // the cache names its files in lowercase
+            else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) hex = false;
+        }
+        if (!hex) {
+            ++bad;
+            continue;
+        }
+        out.push_back(std::move(h));
+    }
+    if (skipped) *skipped = bad;
+    return out;
+}
+
 // Called from open() with lock_ held: reads the order file and starts the workers (they take lock_ only to read results_).
 void ShaderCache::start_preload() {
     order_path_ = nxrt::config_get_str("nvn", "shader_order", "shader_order.txt");
     if (order_path_.empty()) return;
     std::string text;
     if (read_file(order_path_, text)) {
-        size_t pos = 0;
-        while (pos < text.size()) {
-            size_t nl = text.find('\n', pos);
-            if (nl == std::string::npos) nl = text.size();
-            std::string h = text.substr(pos, nl - pos);
-            if (!h.empty() && h.back() == '\r') h.pop_back();
-            if (!h.empty() && order_known_.insert(h).second) pre_list_.push_back(std::move(h));
-            pos = nl + 1;
-        }
+        size_t skipped = 0;
+        for (std::string& h : parse_shader_order(text, &skipped))
+            if (order_known_.insert(h).second) pre_list_.push_back(std::move(h));
+        if (skipped) NXLOG_W("nvn", "shader order %s: %zu line(s) skipped (not a 16-digit hash)", order_path_.c_str(), skipped);
     }
     const int64_t threads = std::clamp<int64_t>(nxrt::config_get_int("nvn", "shader_preload_threads", 6), 0, 16);
     pre_budget_ = static_cast<size_t>(std::max<int64_t>(64, nxrt::config_get_int("nvn", "shader_preload_mb", 1024))) << 20;
@@ -1425,7 +1451,17 @@ void ShaderCache::start_preload() {
     order_thread_ = std::thread([this] { order_writer(); });
     // [nvn] shader_pack_all (default on): the pack also holds every other shader of results.tsv that has SPIR-V, after the order file's.
     static const bool pack_all = nxrt::config_get_bool("nvn", "shader_pack_all", true);
-    pack_list_ = pre_list_;
+    // The pack holds the order file's shaders that this cache can actually read. A hash whose results.tsv line is gone (its
+    // block was translated again, or the file came from another cache) used to count as "missing" on every start, which
+    // rebuilt the pack at each boot for entries it could never contain.
+    pack_list_.clear();
+    size_t stale_order = 0;
+    for (const std::string& h : pre_list_) {
+        if (lines_.count(h)) pack_list_.push_back(h);
+        else ++stale_order;
+    }
+    if (stale_order) NXLOG_W("nvn", "shader order %s: %zu entr(y/ies) are not in this cache (left out of the pack)",
+                            order_path_.c_str(), stale_order);
     if (pack_all) {
         std::unordered_set<std::string> unreadable;  // .spv files the last full build could not read (pack_build)
         {

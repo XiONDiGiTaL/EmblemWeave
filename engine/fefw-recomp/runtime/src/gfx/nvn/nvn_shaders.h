@@ -287,6 +287,13 @@ const char* source_name(NvnSource s);
 
 // ---- the runtime cache ----------------------------------------------------------------------------------------------
 
+// A boot-preload order file ([nvn] shader_order), line by line: one shader hash per line, 16 hex digits, which is the
+// name of its .spv file and the first column of its results.tsv line. Blank lines and lines that start with '#' are
+// skipped, a repeated hash is kept once (the first position wins), and a line that is not such a hash is counted in
+// `skipped` instead of entering the preload list: the writer appends hashes itself, so a stray line can only come from
+// an edit or a truncated write, and it used to be passed on as if it named a shader.
+std::vector<std::string> parse_shader_order(const std::string& text, size_t* skipped = nullptr);
+
 // A directory holding <hash>.spv files and results.tsv. Lookups are keyed by the hash of the code block.
 class ShaderCache {
 public:
