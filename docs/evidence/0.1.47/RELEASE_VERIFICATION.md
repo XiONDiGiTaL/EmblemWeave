@@ -121,15 +121,41 @@ Their sources include `<windows.h>`, so a plain Linux configure of the graphics 
 Windows build unchanged); an explicit `-DNXRT_UPSCALER_FSR=ON` still overrides it. Evidence: with no upscaler flag, the
 Linux build of `nxrt_gfx` now completes, and the Windows engine relinked cleanly (231 steps, exit 0) with the same default.
 
-### Graphics test executable: still Windows-only, and why
+### Graphics test executable: builds and runs on Linux
 
-With `-DSDL_X11_XSCRNSAVER=OFF` (that optional header is not installed here) and the upscaler defaults above, the graphics
-shell and the test executable configure and compile on Linux until the tests themselves: `nvn_app.h` creates its NVN memory
-with Win32 `VirtualAlloc`/`HANDLE`, `test_nvn_memory.cpp` calls `_aligned_malloc`, and `test_gfx_present.cpp` reads
-`PROCESS_MEMORY_COUNTERS`. Porting that memory mapping and those two oracles is the remaining work for a Linux gfx test run;
-the test executable is therefore not run on this host, and the new `gfx_nvn_shaders/order_file_keeps_only_hashes` test was
-added to a suite that only a Windows run (or that port) can execute. The game executable itself does build and link on Linux
-because it does not include the test harness.
+With `-DSDL_X11_XSCRNSAVER=OFF` (that optional header is not installed here) and the upscaler defaults above,
+`bash work/linux-gfx-tests.sh` configured, built and linked `nxrt_gfx_tests` (21,841,928 bytes) with clang 21.1.8 in WSL2.
+The three Windows-only pieces are ported through the existing `tests/test_win32.h` shim rather than new abstractions:
+
+* `nvn_app.h`: `HostMem` reserves, commits and releases through `nxrt::platform::reserve/commit/release` instead of
+  `VirtualAlloc`/`VirtualFree` (including `<sys/mman.h>` there was not possible: its `PROT_*` macros collide with
+  `nxrt::platform::PROT_*`). `VirtualAlloc`/`VirtualFree` stay as the Windows path.
+* `test_nvn_memory.cpp`: `_aligned_malloc`/`_aligned_free`/`_aligned_realloc` come from the shim (`posix_memalign`/`realloc`).
+* `test_gfx_present.cpp`: the private-memory oracle reads `VmRSS` from `/proc/self/status` instead of
+  `PROCESS_MEMORY_COUNTERS_EX`, `handle_count()` counts `/proc/self/fd`, and the external-child case forks and execs
+  instead of `CreateProcessA`.
+* `test_frame_limiter.cpp`: the priority boost (a no-op off Windows, a process cannot raise its own nice value) and the
+  `test_win_display.cpp` HDR case (a Windows-only module, excluded off Windows in `cmake/gfx.cmake`) are the only two
+  Windows paths left, both guarded.
+
+Run of the group this test was added to (WSL2, `llvmpipe`, cache = the repository's `work/shader_cache/spirv`):
+
+```
+SUMMARY gfx_nvn_shaders: 11 passed, 0 failed, 2 skipped (of 13)
+```
+
+The two skips are the pack tests: they need at least 40 `.spv` files in the cache and the repository cache holds 12. Gave
+them a 71-module cache (12 corpus modules plus 48 from the game cache) and they run, then fail, because the whole pack
+subsystem is still Windows-only on purpose: `ShaderCache::pack_open`, `pack_prefetch`, `pack_read_frame` and `pack_build`
+(`runtime/src/gfx/nvn/nvn_shaders.cpp`) begin with `#ifndef _WIN32 return;`. That is a runtime feature gap, not a test
+port gap, and it is the same on the Windows build only in reverse: this host writes no `preload.pack`.
+
+With the cache unset the same group reports 8 passed, 0 failed, 5 skipped (no corpus and no cache), which is the
+documented "data missing" path, not a failure.
+
+The first run also found a real defect in the new order-file parser: `parse_shader_order` returned repeated hashes, so a
+file with a hash twice gave 4 entries where the header promises the first position only. It now keeps the first occurrence
+and `order_file_keeps_only_hashes` passes.
 
 ### Shader order file: what it is and what changed
 

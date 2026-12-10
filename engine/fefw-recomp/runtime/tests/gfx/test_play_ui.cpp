@@ -3,8 +3,11 @@
 // at a time, against a fake host. No input is simulated: tabs are opened through ImGui's tab bar (TabBarQueueFocus).
 #include "play_test_game.h"
 #include "test_framework.h"
+#include "test_win32.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>

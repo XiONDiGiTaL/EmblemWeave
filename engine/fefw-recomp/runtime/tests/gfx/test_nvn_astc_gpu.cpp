@@ -36,6 +36,7 @@
 #include "nxrt/gfx.h"
 #include "tegra_tiling.h"
 #include "test_framework.h"
+#include "test_win32.h"
 #ifdef NXRT_HAVE_BC7_REF
 #include "bc7decomp.h"
 #endif

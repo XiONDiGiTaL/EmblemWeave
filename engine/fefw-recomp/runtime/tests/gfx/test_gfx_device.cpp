@@ -12,6 +12,7 @@
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "test_framework.h"
+#include "test_win32.h"   // _putenv_s, spelled with setenv off Windows
 NXTEST_GROUP(gfx_device)
 
 using namespace nxrt::gfx;

@@ -6,7 +6,9 @@
 // in the game's buffers. Expected pixels come from the CPU (texel positions, a reference sampler, a BC1/BC7/RGBA8 decoder, the
 // astc2bc7 ASTC decode and a PSNR bound for the compressed cases). Texture coordinates use the NVN convention: v = 0 is the first
 // texel row, and the top row of the frame (window row 0) shows the quad's top edge.
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>

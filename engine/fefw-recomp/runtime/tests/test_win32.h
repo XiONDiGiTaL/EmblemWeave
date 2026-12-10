@@ -31,6 +31,12 @@ inline void nxt_low_unmap(void* p, size_t) {
 #include <cstring>
 #include <string>
 
+#include <dirent.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <cstdio>
+
 #include "nxrt/platform.h"
 
 using DWORD = uint32_t;
@@ -139,6 +145,33 @@ inline DWORD GetTempPathA(DWORD cap, char* buf) {
     std::memcpy(buf, p.c_str(), p.size() + 1);
     return static_cast<DWORD>(p.size());
 }
+
+// The largest DWORD: tests use it as the "no sample yet" value of a counter.
+#define MAXDWORD 0xFFFFFFFFu
+
+// A leak oracle: what Windows counts as handles is the open descriptors of this process on Linux.
+inline HANDLE GetCurrentProcess() { return reinterpret_cast<HANDLE>(static_cast<intptr_t>(-1)); }
+inline BOOL GetProcessHandleCount(HANDLE, DWORD* out) {
+    if (!out) return 0;
+    unsigned long n = 0;
+    if (DIR* d = opendir("/proc/self/fd")) {
+        while (const dirent* e = readdir(d)) { (void)e; ++n; }
+        closedir(d);
+    }
+    *out = static_cast<DWORD>(n);
+    return 1;
+}
+
+// The path of this executable, as GetModuleFileNameA reports it on Windows.
+inline DWORD GetModuleFileNameA(void*, char* buf, DWORD cap) {
+    char path[4096] = {};
+    const ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+    if (n <= 0 || !buf || cap <= static_cast<DWORD>(n)) return 0;
+    std::memcpy(buf, path, static_cast<size_t>(n) + 1);
+    return static_cast<DWORD>(n);
+}
+// DeleteFileA answers TRUE when the file is gone, which is what unlink() gives.
+inline BOOL DeleteFileA(const char* path) { return std::remove(path) == 0 ? 1 : 0; }
 
 inline int _putenv_s(const char* name, const char* value) {
     if (!value || !*value) return unsetenv(name);

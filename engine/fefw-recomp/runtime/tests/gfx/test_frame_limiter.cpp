@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "test_framework.h"
+#include "test_win32.h"   // Sleep and DWORD: the Win32 spelling of the platform calls this test measures
 
-#include <windows.h>
 #include <immintrin.h>
 
 #include <algorithm>
@@ -49,6 +49,7 @@ double ns_to_ms(double ns) { return ns / 1e6; }
 
 // The limiter is meant for a game's render thread, which runs at high priority: the timing cases do too, so that other
 // processes on the machine (builds, other programs) do not preempt the measurement for tens of milliseconds.
+#ifdef _WIN32
 struct ScopedBoost {
     DWORD old_class;
     int old_prio;
@@ -63,6 +64,11 @@ struct ScopedBoost {
         SetPriorityClass(GetCurrentProcess(), old_class);
     }
 };
+#else
+// A POSIX process cannot raise its own nice value without privilege (and nxrt::platform::thread_set_priority keeps
+// SCHED_OTHER), so the timing cases run at normal priority here. The limiter's own waits are unchanged.
+struct ScopedBoost {};
+#endif
 
 struct RateResult {
     FrameLimiter::Stats st;

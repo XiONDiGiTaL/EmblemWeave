@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "test_framework.h"
+#include "test_win32.h"
 
 #include "extras/win_display.h"
 

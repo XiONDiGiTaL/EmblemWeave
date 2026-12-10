@@ -13,6 +13,10 @@
 #include "nxrt/diag.h"
 #include "nxrt/gauge.h"
 #include "gfx_test_util.h"
+#include "test_win32.h"
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 NXTEST_GROUP(gfx_present)
 
 using namespace gfxtest;
@@ -69,12 +73,24 @@ NXTEST(no_handle_or_memory_growth_over_hundreds_of_swapchain_recreations) {
     d.frames = 700;
     d.overlay = true;
     d.overlay_visible_from_frame = 5;
-    DWORD h_start = MAXDWORD, h_end = MAXDWORD;   // the lowest handle count in frames 100..199 and in 600..699
+    unsigned long h_start = MAXDWORD, h_end = MAXDWORD;   // the lowest handle count in frames 100..199 and in 600..699
     double mb_start = 0, mb_end = 0;
+    // Private bytes: the Windows counter on Windows, and on Linux the resident set of this process (VmRSS in
+    // /proc/self/status), which grows the same way when a per-frame allocation is kept.
     auto private_mb = [] {
+#ifdef _WIN32
         PROCESS_MEMORY_COUNTERS_EX pm = {sizeof pm};
         GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof pm);
         return static_cast<double>(pm.PrivateUsage) / (1024.0 * 1024.0);
+#else
+        std::ifstream status("/proc/self/status");
+        std::string line;
+        while (std::getline(status, line)) {
+            if (line.rfind("VmRSS:", 0) != 0) continue;
+            return static_cast<double>(std::strtoul(line.c_str() + 6, nullptr, 10)) / 1024.0;   // KiB -> MiB
+        }
+        return 0.0;
+#endif
     };
     d.per_frame = [&](uint64_t frame, Renderer& r) {
         if (frame >= 100 && frame < 200) h_start = (std::min)(h_start, handle_count());
@@ -193,10 +209,11 @@ std::string read_text(const std::string& path) {
     return ss.str();
 }
 
-// Starts this exe as `--child <mode> "<report>"` and waits up to 60 s.
+// Starts this exe as `--child <mode> "<report>"` and waits up to 60 s: CreateProcess on Windows, fork and execv elsewhere.
 bool run_child(const char* mode, const std::string& report, DWORD* exit_code) {
     char exe[MAX_PATH * 4] = {};
-    GetModuleFileNameA(nullptr, exe, sizeof exe);
+    if (GetModuleFileNameA(nullptr, exe, sizeof exe) == 0) return false;
+#ifdef _WIN32
     const std::string cmd = std::string("\"") + exe + "\" --child " + mode + " \"" + report + "\"";
     std::vector<char> cmdline(cmd.begin(), cmd.end());
     cmdline.push_back('\0');
@@ -210,6 +227,30 @@ bool run_child(const char* mode, const std::string& report, DWORD* exit_code) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return finished;
+#else
+    const std::string report_arg = report;
+    char* const argv[] = {exe, const_cast<char*>("--child"), const_cast<char*>(mode), const_cast<char*>(report_arg.c_str()),
+                          nullptr};
+    const pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        execv(exe, argv);
+        _exit(127);   // the child could not start the same executable
+    }
+    int status = 0;
+    for (int waited_ms = 0; waited_ms < 60000; waited_ms += 100) {
+        const pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) {
+            if (!WIFEXITED(status)) return false;
+            *exit_code = static_cast<DWORD>(WEXITSTATUS(status));
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
+    return false;
+#endif
 }
 
 }  // namespace

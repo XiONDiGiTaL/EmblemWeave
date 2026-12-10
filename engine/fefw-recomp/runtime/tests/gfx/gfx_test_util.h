@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shared helpers of the scene tests (gfx_scene, gfx_present, gfx_pacing).
 #pragma once
+// The Windows headers are for DWORD/Sleep and the process counters; test_win32.h spells those with POSIX calls on Linux, and
+// only the process-counters path below needs the Win32 API itself.
+#ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#else
+#include <dirent.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +22,7 @@
 #include "nxrt/platform.h"
 #include "nxrt/scene.h"
 #include "test_framework.h"
+#include "test_win32.h"   // DWORD, Sleep and the other Win32 names the scene tests use, spelled with POSIX calls off Windows
 
 namespace gfxtest {
 using namespace nxrt;
@@ -59,10 +66,21 @@ inline bool capture_scene(SceneRunDesc d, std::vector<uint8_t>* px, uint32_t* w,
     return load_png_rgba(tmp, px, w, h);
 }
 
-inline DWORD handle_count() {
+// Leak oracle of the presentation test: handles on Windows, and on Linux the descriptors open under /proc/self/fd, which are
+// the same kind of per-frame resource. The directory's own descriptor is counted in every sample.
+inline unsigned long handle_count() {
+#ifdef _WIN32
     DWORD n = 0;
     GetProcessHandleCount(GetCurrentProcess(), &n);
     return n;
+#else
+    unsigned long n = 0;
+    if (DIR* d = opendir("/proc/self/fd")) {
+        while (const dirent* e = readdir(d)) { (void)e; ++n; }
+        closedir(d);
+    }
+    return n;
+#endif
 }
 
 }  // namespace gfxtest

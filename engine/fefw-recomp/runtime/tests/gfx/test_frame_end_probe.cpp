@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "gfx_test_util.h"
+#include "test_win32.h"
 #include "nvn_app.h"
 NXTEST_GROUP(gfx_frame_end_probe)
 

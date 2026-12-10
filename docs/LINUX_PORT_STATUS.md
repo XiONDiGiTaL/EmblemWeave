@@ -50,9 +50,12 @@ builds natively after the cheat and overlay work:
   the build. This is a build and link result, not a gameplay run: this host still has no RomFS.
 * **Graphics shell and test executable:** SDL's configure needs `-DSDL_X11_XSCRNSAVER=OFF` here (an optional header SDL
   wants is absent), and the three Windows-SDK upscalers (`NXRT_UPSCALER_FSR/DLSS/XESS`) now default to OFF outside Windows,
-  so `nxrt_gfx` compiles on this host with no upscaler flag. The test executable still stops in its own sources: `nvn_app.h`
-  maps memory with `VirtualAlloc`/`HANDLE`, `test_nvn_memory.cpp` calls `_aligned_malloc`, `test_gfx_present.cpp` reads
-  `PROCESS_MEMORY_COUNTERS`. That port is the remaining work for a Linux gfx test run.
+  so `nxrt_gfx` compiles on this host with no upscaler flag. `nxrt_gfx_tests` now builds and links too: `nvn_app.h` maps its
+  NVN memory through `nxrt::platform::reserve/commit`, `_aligned_malloc` and the `PROCESS_MEMORY_COUNTERS`/
+  `CreateProcessA` oracles come from `tests/test_win32.h` and `/proc`, and only the Windows-only HDR test
+  (`test_win_display.cpp`) and the priority boost stay guarded. `gfx_nvn_shaders` runs here: 11 passed, 0 failed, 2 skipped
+  with the repository cache, the 2 pack tests being Windows-only because `ShaderCache::pack_build`/`pack_open` are still
+  `#ifndef _WIN32` no-ops.
 * **Shader order file:** `runtime/shader_order.txt` is runtime output (one 16-hex hash per line, appended by the engine,
   read at boot to preload the shaders and to seed the pack). It is now validated on read, stale hashes no longer enter
   the pack list, and the runtime copy is ignored by git next to the root copy. See

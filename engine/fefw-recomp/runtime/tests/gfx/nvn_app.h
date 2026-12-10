@@ -6,7 +6,9 @@
 // buffers. Scene tests build on it (tests/gfx/test_nvn_scene_*.cpp). Nothing here is game data: shaders and textures of the real
 // game are read at run time from work/ (shader_cache/corpus_code and survey/textures), never committed.
 #pragma once
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +29,7 @@
 #include "project_root.h"
 #include "nvn_shaders.h"
 #include "test_framework.h"
+#include "test_win32.h"
 
 namespace nvnapp {
 
@@ -67,8 +70,10 @@ inline bool real_data_available() {
     return a.good() && b.good();
 }
 
-// Host memory for pools: a pagefile-backed section viewed twice, like the runtime's heap (the back end imports the second view).
+// Host memory for pools: a pagefile-backed section on Windows, an anonymous mapping on POSIX, like the runtime's heap (the
+// back end imports its own view). Both are page granular, so a pool's base is 4096 aligned on either host.
 struct HostMem {
+#ifdef _WIN32
     HANDLE section = nullptr;
     uint8_t* view = nullptr;
     size_t size = 0;
@@ -85,6 +90,29 @@ struct HostMem {
         view = nullptr;
         section = nullptr;
     }
+#else
+    uint8_t* view = nullptr;
+    size_t size = 0;
+    // nxrt::platform's own reserve/commit pair, the way the runtime makes host memory: the page is zero filled, as a new
+    // section view is. (mmap() directly would pull <sys/mman.h> in here, and its PROT_* macros collide with the
+    // nxrt::platform::PROT_* names the same headers use.)
+    bool alloc(size_t n) {
+        size = (n + 0xfff) & ~size_t(0xfff);
+        void* p = nxrt::platform::reserve(size);
+        if (!p) return false;
+        if (!nxrt::platform::commit(p, size)) {
+            nxrt::platform::release(p, size);
+            return false;
+        }
+        view = static_cast<uint8_t*>(p);
+        std::memset(view, 0, size);
+        return true;
+    }
+    void release() {
+        if (view) nxrt::platform::release(view, size);
+        view = nullptr;
+    }
+#endif
 };
 
 struct Pool {

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "gfx_test_util.h"
+#include "test_win32.h"
 
 NXTEST_GROUP(gfx_grade)
 

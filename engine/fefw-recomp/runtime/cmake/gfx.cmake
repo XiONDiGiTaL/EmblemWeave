@@ -162,6 +162,11 @@ if(NXRT_BUILD_TESTS)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/games/mpr")   # the prompt icon test reads Metroid's paks through games/mpr's pak reader
         list(FILTER NXRT_GFX_TEST_SOURCES EXCLUDE REGEX "test_prompts[.]cpp$")
     endif()
+    if(NOT WIN32)
+        # The Windows HDR query it covers (src/gfx/extras/win_display.h) does not exist off Windows; every other test in this
+        # folder is portable now that nvn_app.h, test_nvn_memory.cpp and test_gfx_present.cpp use the test_win32.h names.
+        list(FILTER NXRT_GFX_TEST_SOURCES EXCLUDE REGEX "test_win_display[.]cpp$")
+    endif()
     # The tests of the registered test game's own code (games/<id>/tests) run in the same executable (docs/GAME_BOUNDARY.md).
     if(NXRT_TEST_GAME)
         file(GLOB NXRT_GAME_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/games/${NXRT_TEST_GAME}/tests/*.cpp")

@@ -18,6 +18,7 @@
 #include "nvn_texture_layout.h"
 #include "tegra_tiling.h"
 #include "test_framework.h"
+#include "test_win32.h"
 #include "astc_test_util.h"
 NXTEST_GROUP(gfx_nvn_tex_edit)
 

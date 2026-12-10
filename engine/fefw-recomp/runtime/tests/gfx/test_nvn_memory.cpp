@@ -2,7 +2,9 @@
 // NVNmemoryPool, NVNbuffer, NVNtexturePool and NVNsamplerPool through the typed thunks (the memory family, api_memory.cpp).
 // Every function is called through abi::proc, the way a game calls it. Pool storage is 4096 aligned host memory; textures are
 // host objects built by hand (no GPU: the unit test links nvn_gpu_stub.cpp).
+#ifdef _WIN32
 #include <malloc.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -11,6 +13,7 @@
 #include "nvn_core.h"
 #include "nvn_impl.h"
 #include "test_framework.h"
+#include "test_win32.h"   // _aligned_malloc and _aligned_free, spelled with aligned_alloc off Windows
 NXTEST_GROUP(gfx_nvn_memory)
 
 using namespace nxrt;

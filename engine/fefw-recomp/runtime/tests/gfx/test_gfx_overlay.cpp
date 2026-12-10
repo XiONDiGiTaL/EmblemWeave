@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include "gfx_test_util.h"
+#include "test_win32.h"
 #include "nxrt/mod_nxp.h"
 #include "nxrt/overlay.h"
 NXTEST_GROUP(gfx_overlay)

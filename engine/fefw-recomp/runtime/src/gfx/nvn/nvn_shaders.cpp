@@ -1427,6 +1427,9 @@ std::vector<std::string> parse_shader_order(const std::string& text, size_t* ski
             ++bad;
             continue;
         }
+        // The order is what the preload follows, so a repeat keeps its first position and adds nothing: the file is appended
+        // by the writer and can also be edited by hand. The lists are short, so a scan is cheaper than a set.
+        if (std::find(out.begin(), out.end(), h) != out.end()) continue;
         out.push_back(std::move(h));
     }
     if (skipped) *skipped = bad;
