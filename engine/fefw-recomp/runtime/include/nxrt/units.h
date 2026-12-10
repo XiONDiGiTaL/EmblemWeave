@@ -8,8 +8,17 @@
 //     (6), and the u32 EXP total at +0x1F8 (527 = 5 * 100 + 27). A scan of the whole heap found exactly these two copies and no
 //     other block with that level and EXP, so the fields are certain.
 // Max HP is not stored in the block or anywhere in the unit object: the game computes it (class base plus growth) and only the panel's
-// number shows it. So a record's max HP here is the highest HP seen since the record was found, which is full HP for a unit that is
-// first met at full health.
+// number shows it. The launcher writes `cheats\units-meta.txt` from the save, whose max HP the game itself wrote; this file takes that
+// value and raises it to the highest HP seen, so a unit met at full health has its real maximum and a level-up after the save never
+// lowers it. The highest HP seen can never be above the real maximum, so the larger of the two is still at most the real maximum.
+//
+// Identity: a unit object holds a pointer at +0x188 to the game's own identity record. Its +0x00 is the save's person id (u32), +0x08
+// points at the game's `PID_<name>` string, and +0x10 holds the person index. A name is shown only when both the pointer and that
+// string check; otherwise the row says `Unknown Unit`. HP, level, address proximity and scan order are never used to guess a name.
+//
+// Side: the object also holds a u32 at +0x568. In a live battle the player's three units read 1, two off-map story units read 0, and
+// the three wolves read 4. Only side 1 is kept: the table must show the units the player has on this map, not the roster, story
+// units or enemies. The record shape alone matches all of them, so the side is checked with every block read.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -23,16 +32,28 @@ constexpr uint64_t kHp = 0x00;           // u32 current HP
 constexpr uint64_t kLevel = 0x06;        // u16 level (1-99)
 constexpr uint64_t kExp = 0x0c;          // u32 running total, (level - 1) * 100 + exp into the level
 constexpr uint64_t kCopyBase = 0x7b0;    // the copy routine's argument is the unit + this
+constexpr uint64_t kIdentity = 0x188;    // unit object + this is a pointer to the identity record
+constexpr uint64_t kSide = 0x568;        // u32 map side: 1 = a player unit on this map, 0 = not deployed, 4 = enemy
+constexpr uint32_t kPlayerSide = 1;      // only units the player controls on the current map are listed or written
 constexpr size_t kMax = 128;             // records kept; a party and its copies are far fewer
+constexpr size_t kName = 40;             // display name, including the terminating zero
 
 struct Row {
     uint64_t record = 0;   // the stat block (unit object + kRecord)
     uint32_t hp = 0;
-    uint32_t max_hp = 0;   // the highest HP seen for this record
+    uint32_t max_hp = 0;   // the best known maximum: the save's max HP, raised to the highest HP seen
     uint32_t level = 0;
     // The two switches, as the shared state file holds them (see shared_pull).
     bool infinite_hp = false;
     bool quick_level = false;
+    // Identity, re-read with the block every time: a reused record cannot keep the old name.
+    uint32_t pid = 0;        // the save's person id; 0 when the identity record did not check
+    uint16_t person = 0;     // the game's person index from identity + 0x10
+    uint32_t save_max_hp = 0;  // the save's maximum HP for this person; 0 when the save does not list it
+    uint8_t source = 0;      // 1 = the game's own hook offered it, 2 = heap scan only
+    uint16_t copies = 0;     // how many listed rows share this pid (0 when the pid is unknown)
+    uint16_t copy_no = 0;    // this row's 1-based place among them
+    char name[kName] = {};   // display name, or "Unknown Unit"
 };
 
 // ---- the state the launcher's Cheats page shares --------------------------------------------------------------
@@ -73,12 +94,17 @@ struct SharedRow {
 /// The rows only the launcher found, newest last. Returns how many were written (at most `cap`).
 size_t shared_extra(SharedRow* out, size_t cap);
 
-/// Applies the per-unit switches to the rows this engine keeps: Infinite HP holds each flagged row at its max HP, and Quick
-/// level-up adds a level every 250 ms with the matching EXP total. Called every frame; the flags come from the shared file.
+/// Applies the per-unit switches to the rows this engine keeps: Infinite HP writes each flagged character's max HP back into the HP
+/// field after the game applies damage (it does not stop the damage calculation), and Quick level-up adds a level every 250 ms with
+/// the matching EXP total. Called every frame; the flags come from the shared file.
 void tick_switches();
 
 /// Called by the hooks with a pointer that is certainly a unit object. The block at +kRecord is read and kept when its fields agree.
 void note_unit(uint64_t unit, uint64_t site);
+
+/// Diagnostic only, for `[test] damage_log = 1`: dumps the first few arguments the game's damage code receives, with the candidate
+/// unit fields at each plausible base, so the damage path can be measured before any protection is claimed. Writes nothing.
+void note_damage(uint64_t candidate, uint64_t site);
 
 /// The records found so far, newest last, as they were when found. Returns how many were written (at most `cap`). A list drawn
 /// from this shows a unit's HP as it was at the last scan; use `list_live` for anything a person reads.
@@ -92,13 +118,14 @@ size_t list_live(Row* out, size_t cap);
 /// Reads a record again. False when the pointer no longer points at a unit record.
 bool read(uint64_t record, Row* out);
 
-/// Infinite HP: every kept record stays at its max HP (the highest HP seen). The switch is [cheats] infinite_hp in fefw.ini, set from
-/// the F1 Cheats page; the frame tick calls fill_hp() while it is on.
+/// Infinite HP: every kept record stays at its max HP. The switch is [cheats] infinite_hp in fefw.ini, set from the F1 Cheats page;
+/// the frame tick calls fill_hp() while it is on. This is damage correction, not damage prevention; see docs/CHEATS.md.
 bool infinite_hp();
 void set_infinite_hp(bool on);
 
-/// Writes each record's max HP into its HP field. Returns how many records were written; a record already at its max is left alone,
-/// and one that no longer reads as a unit is skipped, so a stale pointer cannot write anywhere.
+/// Writes each protected character's max HP into its HP field. Protection follows the person id when the identity is known, so every
+/// copy of that character is held and no other unit is touched. Returns how many records were written; a record already at its max is
+/// left alone, and one that no longer reads as a unit is skipped, so a stale pointer cannot write anywhere.
 size_t fill_hp();
 
 /// How many records are kept and how many offers arrived in total (the ratio shows the hooks are running).
@@ -137,6 +164,11 @@ enum class UnitAction {
 /// Applies `what` to record `index` (as `list` returned it). The block is re-read and re-checked first, so a stale pointer is
 /// refused instead of written. False with `err` set when the record is gone, the level would leave 1-99, or a write is refused.
 bool apply(size_t index, UnitAction what, std::string* err);
+
+/// Restores HP to the best known maximum for the character of record `record`. Every kept row with the same person id is written, so a
+/// duplicate copy cannot leave the visible unit at its old HP. Refused when the character has no reliable maximum. Returns how many
+/// records were written, or 0 with `err` set.
+size_t restore_hp(uint64_t record, std::string* err);
 
 /// Forgets every record: the game was left, or the pointers of an earlier session are stale.
 void clear();

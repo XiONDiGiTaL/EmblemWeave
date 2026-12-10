@@ -2061,10 +2061,18 @@ bool launcher_running() {
 /// switch fires on the pad's A: that is the button a player holds to advance dialogue, and while this page was being opened that
 /// fired the focused button with no click on the page at all (a Set Level 10 write landed in a unit at 36 s of a fresh run). Read
 /// back the value when the change did not come from the pointer.
+/// Whether the mouse position is inside the last item. This does not use ImGui's hover state: a gamepad's A activates a focused
+/// widget with no mouse over it, and that is exactly what a cheat write must refuse. A real click always has the pointer there.
+bool pointer_on_item() {
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    return m.x >= a.x && m.x <= b.x && m.y >= a.y && m.y <= b.y;
+}
+
 bool clicked_switch(const char* label, bool* v) {
     const bool was = *v;
     if (!ImGui::Checkbox(label, v)) return false;
-    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return true;
+    if (pointer_on_item()) return true;
     *v = was;
     return false;
 }
@@ -2141,7 +2149,8 @@ void cheats_page() {
     const size_t found = nxrt::units::list_live(rows, nxrt::units::kMax);
     nxrt::units::SharedRow extra[nxrt::units::kMax];
     const size_t nextra = nxrt::units::shared_extra(extra, nxrt::units::kMax);
-    ImGui::TextDisabled(tr("%d unit(s) with a level, HP and EXP block (found without the launcher)."), static_cast<int>(found));
+    ImGui::TextDisabled(tr("%d player unit(s) on this map with a level, HP and EXP block (found without the launcher)."),
+                         static_cast<int>(found));
     if (found == 0 && nextra == 0) {
         // A loaded battle does not call the record copy the engine's hook watches, so the list starts empty. One walk of the
         // heap finds the same blocks the launcher's Find Units proved; it runs on its own thread and fills this list.
@@ -2154,43 +2163,7 @@ void cheats_page() {
     } else {
         static int selected = 0;
         if (selected >= static_cast<int>(found)) selected = 0;
-        if (found && ImGui::BeginTable("##units", 6,
-                                       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn(tr("Record"));
-            ImGui::TableSetupColumn(tr("Level"));
-            ImGui::TableSetupColumn(tr("Max seen"));
-            ImGui::TableSetupColumn(tr("HP"));
-            ImGui::TableSetupColumn(tr("Infinite HP"));
-            ImGui::TableSetupColumn(tr("Quick level"));
-            ImGui::TableHeadersRow();
-            for (size_t i = 0; i < found; ++i) {
-                ImGui::PushID(static_cast<int>(i));
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                char label[32];
-                std::snprintf(label, sizeof label, "0x%012llx", static_cast<unsigned long long>(rows[i].record));
-                if (ImGui::Selectable(label, selected == static_cast<int>(i))) selected = static_cast<int>(i);
-                ImGui::TableNextColumn();
-                ImGui::Text("%u", static_cast<unsigned>(rows[i].level));
-                ImGui::TableNextColumn();
-                ImGui::Text("%u", static_cast<unsigned>(rows[i].max_hp));
-                ImGui::TableNextColumn();
-                ImGui::Text("%u", static_cast<unsigned>(rows[i].hp));
-                ImGui::TableNextColumn();
-                bool inf = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::InfiniteHp);
-                if (clicked_switch("##inf", &inf)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, inf);
-                ImGui::TableNextColumn();
-                bool up = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::QuickLevel);
-                if (clicked_switch("##up", &up)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::QuickLevel, up);
-                ImGui::PopID();
-            }
-            ImGui::EndTable();
-        }
-        if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr("Click a record to pick the unit; the buttons below act on it. The two switches are the same state the "
-                                     "launcher's Cheats page shows. The rows re-read the block every frame, so HP and level are live. "
-                                     "Max seen is the highest HP this record has held in this session: the block has no max HP field."));
+        // The buttons sit above the table, so a long list (a character with several copies) never pushes them out of the panel.
         static std::string action_err;
         static std::string action_note;
         auto act = [&](const char* label, nxrt::units::UnitAction what) {
@@ -2198,12 +2171,15 @@ void cheats_page() {
             // on the pad's A. That once wrote level 10 into a unit while the player was only advancing dialogue, so a cheat write
             // now needs the pointer on the button.
             ImGui::Button(label);
-            if (!ImGui::IsItemHovered() || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+            // Pointer-only: a gamepad's A cannot put the mouse over the button, so the pointer position is the test.
+            if (!pointer_on_item()) return;
             action_err.clear();
             action_note.clear();
             if (!nxrt::units::apply(static_cast<size_t>(selected), what, &action_err)) return;
-            if (what == nxrt::units::UnitAction::RestoreHp) return;   // HP is in the row on the next frame
-            // The record is the game's data, but the unit panel on the map keeps the level and stats it was built with.
+            if (what == nxrt::units::UnitAction::RestoreHp) {
+                action_note = tr("HP restored on every record of this character. The unit panel shows it when the game next draws the unit.");
+                return;
+            }
             action_note = tr("Record updated. The game's unit panel shows the new level after it redraws the unit: move the cursor off "
                              "the unit and back, or wait for the next turn.");
         };
@@ -2216,6 +2192,60 @@ void cheats_page() {
         act(tr("Reset Level and EXP"), nxrt::units::UnitAction::ResetLevel);
         if (!action_err.empty()) ImGui::TextColored(kRed, "%s", action_err.c_str());
         if (!action_note.empty()) ImGui::TextWrapped("%s", action_note.c_str());
+        ImGui::BeginChild("##unitscroll", ImVec2(0, 230), true);
+        if (found && ImGui::BeginTable("##units", 7,
+                                       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn(tr("Unit"));
+            ImGui::TableSetupColumn(tr("HP"));
+            ImGui::TableSetupColumn(tr("Lv"));
+            ImGui::TableSetupColumn(tr("Source"));
+            ImGui::TableSetupColumn(tr("Record"));
+            ImGui::TableSetupColumn(tr("Infinite HP"));
+            ImGui::TableSetupColumn(tr("Quick level"));
+            ImGui::TableHeadersRow();
+            for (size_t i = 0; i < found; ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                char label[96];
+                if (rows[i].copies > 1)
+                    std::snprintf(label, sizeof label, "%s (copy %u/%u)##sel", rows[i].name, static_cast<unsigned>(rows[i].copy_no),
+                                  static_cast<unsigned>(rows[i].copies));
+                else
+                    std::snprintf(label, sizeof label, "%s##sel", rows[i].name);
+                if (ImGui::Selectable(label, selected == static_cast<int>(i))) selected = static_cast<int>(i);
+                // The address stays as secondary diagnostic information; the name is what a player reads.
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s\nperson id 0x%08x, person %u\nrecord 0x%012llx",
+                                      rows[i].name, rows[i].pid, static_cast<unsigned>(rows[i].person),
+                                      static_cast<unsigned long long>(rows[i].record));
+                ImGui::TableNextColumn();
+                ImGui::Text("%u / %u", static_cast<unsigned>(rows[i].hp), static_cast<unsigned>(rows[i].max_hp));
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", static_cast<unsigned>(rows[i].level));
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", rows[i].source == 1 ? tr("game") : tr("scan"));
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("0x%012llx", static_cast<unsigned long long>(rows[i].record));
+                ImGui::TableNextColumn();
+                bool inf = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::InfiniteHp);
+                if (clicked_switch("##inf", &inf)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::InfiniteHp, inf);
+                ImGui::TableNextColumn();
+                bool up = nxrt::units::shared_switch(rows[i].record, nxrt::units::Switch::QuickLevel);
+                if (clicked_switch("##up", &up)) nxrt::units::set_switch(rows[i].record, nxrt::units::Switch::QuickLevel, up);
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::EndChild();
+        if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("Only the player's units on the current map are listed: enemies, off-map story units and the "
+                                     "roster are skipped. Click a unit to pick it; the buttons above act on it. The name comes from the "
+                                     "game's own person id, read live; a record whose identity does not check says Unknown Unit. Copies of one "
+                                     "character share a name and are numbered, and Restore HP writes all of them. Max is the save's maximum "
+                                     "HP, raised to the highest HP seen; game means the game's own hook offered the record, scan means only a "
+                                     "heap scan found it."));
     }
     if (nextra) {
         ImGui::Spacing();
@@ -2263,8 +2293,9 @@ void cheats_page() {
         nxrt::units::set_infinite_hp(all_inf);   // the frame tick fills the rows while this ini key is on
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr("Writes each record's max HP into its HP every frame. The per-unit switches above are the same state "
-                                 "the launcher's Cheats page shows, and each side reads the other's changes within a quarter second."));
+    ImGui::TextDisabled("%s", tr("Damage correction, not damage prevention: the game still calculates the hit, then this writes the "
+                                 "character's maximum HP back before the frame is drawn. Every record of the same person id is held, so a "
+                                 "duplicate copy cannot keep the damage. The per-unit switches are the same state the launcher shows."));
     if (all_inf && found == 0 && nextra == 0)
         ImGui::TextWrapped("%s", tr("No record yet: the HP stays full once a record is found."));
 

@@ -19,6 +19,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "nxrt/config.h"
@@ -36,6 +37,7 @@ constexpr size_t kLogFirst = 6;     // records dumped in full; later ones only c
 constexpr size_t kRecent = 16;      // pointers remembered without the lock; the same unit is offered over and over
 constexpr size_t kSites = 8;        // call sites tracked
 constexpr size_t kDumpPerSite = 2;  // offers dumped byte for byte at each site
+namespace fs = std::filesystem;
 
 struct SiteStat {
     uint64_t site = 0;
@@ -59,12 +61,20 @@ struct State {
     size_t nsites = 0;
     std::atomic<uint64_t> last[kRecent] = {};
     std::atomic<uint32_t> next_last{0};
+    // The launcher's name and maximum HP table, keyed by person id, and when it was last read. Guarded by `mu` like the rows, so a
+    // row and its name always come from one consistent read of the table; the file is tiny and read at most once a second.
+    std::unordered_map<uint32_t, std::pair<std::string, uint32_t>> meta;
+    int64_t meta_ms = 0;
 };
 
 State& st() {
     static State s;
     return s;
 }
+
+/// Set by `list_live` when it dropped a record. The page then walks the heap once, so a transition that invalidated some rows
+/// and left others rebuilds the whole list instead of showing a partial one.
+std::atomic<int> g_dropped{0};
 
 bool recently_noted(uint64_t p) {
     for (const std::atomic<uint64_t>& a : st().last)
@@ -98,6 +108,84 @@ bool poke(uint64_t addr, const void* in, size_t n) {
     return true;
 }
 
+int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/// Reads the game's identity record for a unit object. The pointer at +0x188 must be readable, its person id nonzero, and the pointer
+/// at +0x08 must name a `PID_` string: that string is the game's own, so a random heap pointer cannot pass. Nothing is guessed from HP,
+/// level, address or scan order.
+bool read_identity(uint64_t object, uint32_t* pid, uint16_t* person) {
+    uint64_t id = 0, text = 0;
+    if (!peek(object + kIdentity, &id, 8) || id < 0x1000) return false;
+    uint32_t p = 0;
+    if (!peek(id, &p, 4) || !p) return false;
+    if (!peek(id + 8, &text, 8) || text < 0x1000) return false;
+    char tag[4] = {};
+    if (!peek(text, tag, 4) || std::memcmp(tag, "PID_", 4) != 0) return false;
+    uint16_t idx = 0;
+    if (!peek(id + 0x10, &idx, 2)) return false;
+    *pid = p;
+    *person = idx;
+    return true;
+}
+
+/// `cheats\units-meta.txt` beside the ini: the launcher writes it from the save, whose max HP the game itself wrote, with the
+/// person id and display name it read from the same save and game data.
+fs::path meta_path() {
+    const std::string ini = config_file_path();
+    if (ini.empty()) return {};
+    return fs::path(ini).parent_path() / "cheats" / "units-meta.txt";
+}
+
+/// Re-reads the launcher's table at most once a second. Called with the row lock held; the file is small, and a missing file simply
+/// leaves every row as `Unknown Unit` (an explicit fallback, never a guess).
+void meta_refresh_locked(int64_t now) {
+    if (now - st().meta_ms < 1000) return;
+    st().meta_ms = now;
+    st().meta.clear();
+    const fs::path p = meta_path();
+    if (p.empty()) return;
+    std::ifstream f(p);
+    if (!f) return;
+    std::string line;
+    while (std::getline(f, line)) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        if (b == std::string::npos || line[b] == '#') continue;
+        std::istringstream ls(line.substr(b));
+        std::string id_text;
+        unsigned max_hp = 0;
+        if (!(ls >> id_text >> max_hp)) continue;
+        char* end = nullptr;
+        const unsigned long pid = std::strtoul(id_text.c_str(), &end, 0);
+        if (!pid || pid > 0xFFFFFFFFul || (end && *end) || max_hp < 1 || max_hp > 999) continue;
+        std::string name;
+        std::getline(ls, name);
+        const size_t nb = name.find_first_not_of(" \t");
+        name = nb == std::string::npos ? "Unknown Unit" : name.substr(nb);
+        if (name.size() > kName - 1) name.resize(kName - 1);
+        st().meta[static_cast<uint32_t>(pid)] = {name, max_hp};
+    }
+}
+
+/// Names and raises the maximum of `n` rows from the table. Called with the row lock held. A row whose identity did not check says
+/// `Unknown Unit` and keeps only the highest HP seen.
+void apply_names_locked(Row* rows, size_t n) {
+    meta_refresh_locked(steady_ms());
+    for (size_t i = 0; i < n; ++i) {
+        Row& r = rows[i];
+        const auto it = r.pid ? st().meta.find(r.pid) : st().meta.end();
+        if (it == st().meta.end()) {
+            r.save_max_hp = 0;
+            std::snprintf(r.name, sizeof r.name, "Unknown Unit");
+            continue;
+        }
+        std::snprintf(r.name, sizeof r.name, "%s", it->second.first.c_str());
+        r.save_max_hp = it->second.second;
+        if (it->second.second > r.max_hp) r.max_hp = it->second.second;
+    }
+}
+
 void dump_hex(const char* what, uint64_t addr) {
     uint8_t b[kSpan] = {};
     if (!peek(addr, b, sizeof b)) {
@@ -122,6 +210,10 @@ bool read_block(uint64_t record, Row* out) {
     uint64_t first = 0, self = 0;
     if (!peek(object, &first, 8) || !peek(object + 8, &self, 8)) return false;
     if (first < 0x7100000000ull || first >= 0x7200000000ull || self != object) return false;
+    // Only the player's units on this map are kept. The same record shape is used by off-map story units (side 0) and enemies
+    // (side 4); showing those in the cheats table made the list look like a roster instead of the battle.
+    uint32_t side = 0;
+    if (!peek(object + kSide, &side, 4) || side != kPlayerSide) return false;
     // The block has two padding runs: +4..+6 and +8..+0xC are zero in every copy found on a battle map. Without this check the
     // HP/level/EXP shape alone matches tens of thousands of zero-ish heap runs.
     if (b[4] || b[5] || b[8] || b[9] || b[10] || b[11]) return false;
@@ -141,6 +233,12 @@ bool read_block(uint64_t record, Row* out) {
     out->record = record;
     out->hp = hp;
     out->level = level;
+    // The identity is read with the block every time, so a reused record cannot show the name of the unit it replaced.
+    out->pid = 0;
+    out->person = 0;
+    read_identity(object, &out->pid, &out->person);
+    out->source = 0;
+    std::snprintf(out->name, sizeof out->name, "Unknown Unit");
     return true;
 }
 
@@ -205,15 +303,23 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
         if (o.slot < st().nsites) ++st().sites[o.slot].kept;
         for (size_t i = 0; i < st().n; ++i) {
             if (st().rows[i].record != r.record) continue;
+            // The address can be reused by another unit (a class intro becomes a battle): a highest HP seen for the previous
+            // person is not this person's maximum. Only the same person id may raise the stored maximum.
+            if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = r.hp;
             if (r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
             st().rows[i].hp = r.hp;
             st().rows[i].level = r.level;
+            st().rows[i].pid = r.pid;
+            st().rows[i].person = r.person;
+            st().rows[i].source = 1;
             return;
         }
         if (st().n == kMax) return;
         st().rows[st().n] = r;
         st().rows[st().n].max_hp = r.hp;
+        st().rows[st().n].source = 1;
         ++st().n;
+        apply_names_locked(st().rows + st().n - 1, 1);
         is_new = true;
         if (st().logged < kLogFirst) {
             ++st().logged;
@@ -251,6 +357,29 @@ void note_unit(uint64_t unit, uint64_t site) {
     offer_log(o, false);
 }
 
+void note_damage(uint64_t candidate, uint64_t site) {
+    static std::atomic<int> calls{0};
+    const int n = calls.fetch_add(1, std::memory_order_relaxed);
+    if (n >= 24) return;
+    NXLOG_I(kTag, "damage probe %d: main + 0x%llx x0=0x%llx", n, static_cast<unsigned long long>(site),
+            static_cast<unsigned long long>(candidate));
+    // The same pointer is checked as a unit object, as a record, and 0x5D0 below the record (the HP field the damage code's own
+    // disassembly names at +0x7BC). One of these bases will show a known person id and HP; nothing here writes.
+    const uint64_t bases[3] = {candidate, candidate >= kRecordInObject ? candidate - kRecordInObject : 0, candidate >= 0x5D0 ? candidate - 0x5D0 : 0};
+    for (uint64_t object : bases) {
+        if (!object) continue;
+        Row r;
+        if (!read_block(object + kRecordInObject, &r)) continue;
+        NXLOG_I(kTag, "  object 0x%llx: pid 0x%x person %u HP %u level %u record 0x%llx", static_cast<unsigned long long>(object), r.pid,
+                static_cast<unsigned>(r.person), r.hp, r.level, static_cast<unsigned long long>(r.record));
+    }
+    uint32_t at7bc = 0, at1ec = 0;
+    uint64_t id = 0;
+    if (peek(candidate + 0x7BC, &at7bc, 4)) NXLOG_I(kTag, "  [x0+0x7BC] = %u", at7bc);
+    if (peek(candidate + 0x1EC, &at1ec, 4)) NXLOG_I(kTag, "  [x0+0x1EC] = %u", at1ec);
+    if (peek(candidate + kIdentity, &id, 8)) NXLOG_I(kTag, "  [x0+0x188] = 0x%llx", static_cast<unsigned long long>(id));
+}
+
 size_t list(Row* out, size_t cap) {
     if (!out || !cap) return 0;
     std::lock_guard<std::mutex> lk(st().mu);
@@ -276,6 +405,54 @@ void set_infinite_hp(bool on) {
     NXLOG_I(kTag, "infinite HP %s", on ? "on: every kept record is held at its max HP" : "off");
 }
 
+/// Holds one character at its best known maximum: every kept row with the same person id (or, when the identity is unknown, this
+/// record alone) is written when the game has lowered it. Never lowers a unit that is above the known maximum. Returns how many rows
+/// are at the maximum after the call.
+size_t hold_character(const Row* rows, size_t n, const Row& who) {
+    uint64_t targets[kMax];
+    size_t nt = 0;
+    uint32_t want = who.save_max_hp ? who.save_max_hp : who.max_hp;
+    bool save_known = who.save_max_hp != 0;
+    for (size_t j = 0; j < n; ++j) {
+        const bool same = rows[j].record == who.record || (who.pid && rows[j].pid == who.pid);
+        if (!same) continue;
+        // The save's maximum wins over a highest HP seen, which may belong to a unit that used this address before.
+        if (rows[j].save_max_hp) {
+            if (!save_known || rows[j].save_max_hp > want) want = rows[j].save_max_hp;
+            save_known = true;
+        } else if (!save_known && rows[j].max_hp > want) {
+            want = rows[j].max_hp;
+        }
+        bool seen = false;
+        for (size_t k = 0; k < nt; ++k)
+            if (targets[k] == rows[j].record) seen = true;
+        if (!seen && nt < kMax) targets[nt++] = rows[j].record;
+    }
+    size_t held = 0;
+    for (size_t k = 0; k < nt; ++k) {
+        uint8_t b[kSpan] = {};
+        if (!peek(targets[k], b, sizeof b)) continue;
+        uint32_t hp = 0;
+        std::memcpy(&hp, b + kHp, 4);
+        if (hp >= want) {
+            ++held;   // never lower a unit that is above the known maximum
+            continue;
+        }
+        if (poke(targets[k] + kHp, &want, 4)) ++held;
+    }
+    return held;
+}
+
+/// True when an earlier flagged row already covers this character, so a duplicate copy is not written twice per frame.
+bool first_protected(const Row* rows, size_t n, size_t i) {
+    for (size_t k = 0; k < i; ++k) {
+        if (!rows[k].infinite_hp) continue;
+        if (rows[k].record == rows[i].record) return false;
+        if (rows[i].pid && rows[k].pid == rows[i].pid) return false;
+    }
+    return true;
+}
+
 size_t fill_hp() {
     Row rows[kMax];
     size_t n = 0;
@@ -286,16 +463,8 @@ size_t fill_hp() {
     }
     size_t written = 0;
     for (size_t i = 0; i < n; ++i) {
-        uint8_t b[kSpan] = {};
-        if (!peek(rows[i].record, b, sizeof b)) continue;
-        uint32_t hp = 0;
-        std::memcpy(&hp, b + kHp, 4);
-        const uint32_t want = rows[i].max_hp > hp ? rows[i].max_hp : hp;   // never lower a unit that is above the max seen
-        if (hp == want) {
-            ++written;
-            continue;
-        }
-        if (poke(rows[i].record + kHp, &want, 4)) ++written;
+        if (!rows[i].infinite_hp || !first_protected(rows, n, i)) continue;
+        written += hold_character(rows, n, rows[i]);
     }
     static size_t logged = 0;
     if (written && logged != written) {
@@ -325,9 +494,8 @@ bool apply(size_t index, UnitAction what, std::string* err) {
     bool write_exp = true;
     switch (what) {
         case UnitAction::RestoreHp:
-            hp = row.max_hp > cur.hp ? row.max_hp : cur.hp;
-            write_exp = false;
-            break;
+            // Restore HP is identity-based: it writes every kept copy of this character, never a look-alike.
+            return restore_hp(row.record, err) != 0;
         case UnitAction::LevelUp:
             if (level >= 99) {
                 if (err) *err = "the unit is already at level 99";
@@ -365,21 +533,93 @@ bool apply(size_t index, UnitAction what, std::string* err) {
     return true;
 }
 
+size_t restore_hp(uint64_t record, std::string* err) {
+    Row cur;
+    if (!read_block(record, &cur)) {
+        if (err) *err = "the record is no longer a unit; look for units again";
+        return 0;
+    }
+    uint32_t want = 0;
+    bool from_save = false;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        meta_refresh_locked(steady_ms());
+        // The save's maximum is authoritative. A highest HP seen is only a fallback for a unit the save does not list: a record's
+        // address can be reused by another character, and its old "seen" value must never become this character's maximum.
+        if (cur.pid) {
+            const auto it = st().meta.find(cur.pid);
+            if (it != st().meta.end()) {
+                from_save = true;
+                want = it->second.second;
+            }
+        }
+        if (!from_save) {
+            want = cur.max_hp;
+            for (size_t i = 0; i < st().n; ++i) {
+                if (st().rows[i].record != record && !(cur.pid && st().rows[i].pid == cur.pid)) continue;
+                if (st().rows[i].max_hp > want) want = st().rows[i].max_hp;
+            }
+        }
+    }
+    if (!want || want > 999) {
+        if (err) *err = "the maximum HP of this unit is not known; it is not in the save and the game has not shown it at full HP";
+        return 0;
+    }
+    if (want < cur.hp) want = cur.hp;   // never lower a character that is above its saved maximum (a level-up after the save)
+    if (!from_save && want <= cur.hp) {
+        if (err) *err = "the maximum HP of this unit is not known: only " + std::to_string(cur.hp) + " HP has been seen, which is not a maximum";
+        return 0;
+    }
+    uint64_t targets[kMax];
+    size_t nt = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i) {
+            const bool same = st().rows[i].record == record || (cur.pid && st().rows[i].pid == cur.pid);
+            if (same && nt < kMax) targets[nt++] = st().rows[i].record;
+        }
+    }
+    if (!nt) targets[nt++] = record;
+    size_t done = 0;
+    for (size_t i = 0; i < nt; ++i) {
+        Row r;
+        if (!read_block(targets[i], &r)) continue;   // a stale duplicate is skipped, not written
+        if (cur.pid && r.pid && r.pid != cur.pid) continue;   // the record was reused for another character
+        if (r.hp == want) {
+            ++done;
+            continue;
+        }
+        if (poke(targets[i] + kHp, &want, 4)) ++done;
+    }
+    if (!done) {
+        if (err) *err = "the write was refused: the record is outside the heap's writable pages";
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i) {
+            bool hit = false;
+            for (size_t k = 0; k < nt; ++k)
+                if (st().rows[i].record == targets[k]) hit = true;
+            if (!hit) continue;
+            st().rows[i].hp = want;
+            if (want > st().rows[i].max_hp) st().rows[i].max_hp = want;
+        }
+    }
+    NXLOG_I(kTag, "restore HP: record 0x%llx (pid 0x%x, %s) from %u to %u on %zu record(s)",
+            static_cast<unsigned long long>(record), cur.pid, cur.name, cur.hp, want, done);
+    return done;
+}
+
 // ---- the state the launcher's Cheats page shares -------------------------------------------------------------------
 
 namespace {
-
-namespace fs = std::filesystem;
 
 /// `cheats\units.txt` beside the ini: the launcher builds the same path from the game's run folder.
 fs::path shared_path() {
     const std::string ini = config_file_path();
     if (ini.empty()) return {};
     return fs::path(ini).parent_path() / "cheats" / "units.txt";
-}
-
-int64_t steady_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 uint32_t exp_of(uint64_t record) {
@@ -502,7 +742,12 @@ void shared_pull() {
             r.max_hp = r.hp;
             r.infinite_hp = e.infinite_hp;
             r.quick_level = e.quick_level;
-            if (st().n < kMax) st().rows[st().n++] = r;
+            r.source = 2;
+            if (st().n < kMax) {
+                st().rows[st().n] = r;
+                apply_names_locked(st().rows + st().n, 1);
+                ++st().n;
+            }
             continue;
         }
         if (st().nx < kMax) {
@@ -604,15 +849,7 @@ void tick_switches() {
     const bool quick_due = quick_any && now - last_quick >= 250;
     size_t held = 0, levelled = 0;
     for (size_t i = 0; i < n; ++i) {
-        if (rows[i].infinite_hp) {
-            uint8_t b[kSpan] = {};
-            if (peek(rows[i].record, b, sizeof b)) {
-                uint32_t hp = 0;
-                std::memcpy(&hp, b + kHp, 4);
-                const uint32_t want = rows[i].max_hp > hp ? rows[i].max_hp : hp;
-                if (hp == want || poke(rows[i].record + kHp, &want, 4)) ++held;
-            }
-        }
+        if (rows[i].infinite_hp && first_protected(rows, n, i)) held += hold_character(rows, n, rows[i]);
         if (quick_due && rows[i].quick_level && level_up_record(rows[i].record)) {
             ++levelled;
             std::lock_guard<std::mutex> lk(st().mu);
@@ -643,14 +880,36 @@ size_t list_live(Row* out, size_t cap) {
         Row r;
         // The record behind the row is checked again here: a map change or a freed unit must not keep a stale row on screen.
         // A row that no longer checks is dropped, and one that does shows the HP and level the game plays from right now.
-        if (!read_block(snap[i].record, &r)) continue;
-        r.max_hp = snap[i].max_hp > r.hp ? snap[i].max_hp : r.hp;
+        if (!read_block(snap[i].record, &r)) {
+            g_dropped.store(1, std::memory_order_relaxed);
+            continue;
+        }
+        // A record's address can be reused by another character. A maximum seen under another person id is not this one's, so only
+        // a row with the same identity (or one where both identities are unknown) carries its maximum forward.
+        const bool same_person = r.pid == snap[i].pid || !r.pid || !snap[i].pid;
+        r.max_hp = same_person ? (snap[i].max_hp > r.hp ? snap[i].max_hp : r.hp) : r.hp;
         r.infinite_hp = snap[i].infinite_hp;
         r.quick_level = snap[i].quick_level;
+        r.source = snap[i].source ? snap[i].source : 2;
         live[kept++] = r;
     }
     {
         std::lock_guard<std::mutex> lk(st().mu);
+        // The name comes from the identity just read, never from the row's previous owner; the table's max HP raises the seen one.
+        apply_names_locked(live, kept);
+        // Duplicates are the same person id, not the same HP or a nearby address.
+        for (size_t i = 0; i < kept; ++i) live[i].copies = 0, live[i].copy_no = 0;
+        for (size_t i = 0; i < kept; ++i) {
+            if (!live[i].pid) continue;
+            uint16_t count = 0, index = 0;
+            for (size_t j = 0; j < kept; ++j) {
+                if (live[j].pid != live[i].pid) continue;
+                if (j <= i) ++index;
+                ++count;
+            }
+            live[i].copies = count;
+            live[i].copy_no = index;
+        }
         std::memcpy(st().rows, live, kept * sizeof *live);
         st().n = kept;
     }
@@ -680,12 +939,19 @@ void insert(const Row& r) {
     if (st().n == kMax) return;
     for (size_t i = 0; i < st().n; ++i) {
         if (st().rows[i].record != r.record) continue;
+        if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = r.hp;   // a reused address is a new character
         st().rows[i].hp = r.hp;
         if (r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
+        st().rows[i].pid = r.pid;
+        st().rows[i].person = r.person;
+        if (!st().rows[i].source) st().rows[i].source = 2;
+        apply_names_locked(st().rows + i, 1);
         return;
     }
     st().rows[st().n] = r;
     st().rows[st().n].max_hp = r.hp;
+    st().rows[st().n].source = 2;
+    apply_names_locked(st().rows + st().n, 1);
     ++st().n;
 }
 
@@ -704,6 +970,7 @@ void scan_run() {
     const uint64_t lo = mem::kHeapBase;
     const uint64_t hi = lo + mem::heap_reserved();
     uint64_t pages = 0;
+    size_t other_side = 0;   // same record shape, but not a player unit on this map: counted for the log, never kept
     const size_t before = count();
     for (uint64_t page = lo; page < hi; page += 0x1000) {
         if (mem::heap_rw_pages(page, 0x1000) != 1) continue;
@@ -720,6 +987,10 @@ void scan_run() {
             if (hp > 999 || level < 2 || level > 99) continue;
             const uint32_t base = (level - 1u) * 100u;
             if (exp < base || exp > base + 99u) continue;
+            if (page + i >= kRecordInObject) {
+                uint32_t side = 0;
+                if (peek(page + i - kRecordInObject + kSide, &side, 4) && side != kPlayerSide) ++other_side;
+            }
             Row r;
             if (read_block(page + i, &r)) insert(r);
         }
@@ -728,10 +999,13 @@ void scan_run() {
         std::lock_guard<std::mutex> lk(st().mu);
         for (size_t i = 0; i < st().n; ++i)
             for (const Row& p : prev)
-                if (p.record == st().rows[i].record && p.max_hp > st().rows[i].max_hp) st().rows[i].max_hp = p.max_hp;
+                if (p.record == st().rows[i].record && (p.pid == st().rows[i].pid || !p.pid || !st().rows[i].pid) &&
+                    p.max_hp > st().rows[i].max_hp)
+                    st().rows[i].max_hp = p.max_hp;
     }
     const size_t now = count();
-    NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu record(s) now (was %zu)", static_cast<unsigned long long>(pages), now, before);
+    NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu player record(s) now (was %zu), %zu other-side record(s) skipped",
+            static_cast<unsigned long long>(pages), now, before, other_side);
     Row rows[kMax];
     const size_t n = list(rows, kMax);
     for (size_t i = 0; i < n && i < 40; ++i)
@@ -773,12 +1047,21 @@ bool rescan() {
 }
 
 void tick() {
+    if (count() != 0) return;   // rows are known: never throw them away and re-walk the heap on a timer
     if (scanning()) return;
     if (now_ms() - g_done_ms.load(std::memory_order_relaxed) < 15000) return;
     rescan();
 }
 
 bool rescan_if_stale(int seconds) {
+    if (g_dropped.exchange(0, std::memory_order_relaxed)) {
+        if (scanning()) {
+            g_dropped.store(1, std::memory_order_relaxed);
+            return false;
+        }
+        return rescan();
+    }
+    if (count() != 0) return false;   // nothing was dropped: the rows are current, and the heap is not walked on a timer
     if (scanning()) return false;
     if (now_ms() - g_done_ms.load(std::memory_order_relaxed) < static_cast<int64_t>(seconds) * 1000) return false;
     return rescan();

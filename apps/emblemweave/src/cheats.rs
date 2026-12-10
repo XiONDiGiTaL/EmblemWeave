@@ -2095,9 +2095,9 @@ fn write_level(mem: &dyn Memory, a: u64, level: u16) -> bool {
     mem.write(a + unit::LEVEL, &[(level.min(unit::MAX_LEVEL)) as u8])
 }
 
-/// Writes current HP to `max_hp`, the highest HP seen for this record. The record has no max HP field of its own, so this is
-/// the target both the launcher and the engine use. A record already at that HP is left alone, and a target below the current
-/// HP is refused: lowering HP is not a restore, and 0 or a guessed maximum would hurt the unit.
+/// Writes current HP to `max_hp`: the save's maximum HP for the character (see [`meta`]), or the highest HP seen for a record
+/// that is not in the save. A record already at that HP is left alone, and a target below the current HP is refused: lowering HP
+/// is not a restore, and 0 or a guessed maximum would hurt the unit.
 ///
 /// The game shows a changed HP as soon as it draws the panel again; the change itself is in the record the game plays from.
 pub fn restore_hp(mem: &dyn Memory, a: u64, max_hp: u32) -> Result<String, String> {
@@ -2487,6 +2487,159 @@ pub fn start() -> Handle {
 /// Where cheats are kept: Atmosphere `.txt` files and Cheat Engine `.CT` tables.
 pub fn dir() -> Option<std::path::PathBuf> {
     crate::engine::run_dir().map(|d| d.join("cheats"))
+}
+
+/// The person id and maximum HP table the launcher writes and the engine's F1 Cheats tab reads.
+///
+/// A runtime unit record holds a pointer to the game's identity record: its first word is the save's person id and its +0x08 is the
+/// game's own `PID_` string. The launcher resolves that id to the game's English name and the save's maximum HP (the value the game
+/// itself wrote) and writes both here. The engine never guesses a name from HP, level, an address or scan order: an entry missing here
+/// is shown as `Unknown Unit`.
+pub mod meta {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Entry {
+        pub name: String,
+        pub max_hp: u16,
+    }
+
+    pub const NAME: &str = "units-meta.txt";
+
+    pub fn path() -> Option<PathBuf> {
+        super::dir().map(|d| d.join(NAME))
+    }
+
+    /// One line per person: the id in hex, the save's maximum HP, then the display name (which may hold spaces). Copies of a person
+    /// collapse to one line with the highest maximum, so a duplicate record cannot change the name a player sees.
+    pub fn encode(units: &[(u32, u16, String)]) -> String {
+        let mut by_pid: HashMap<u32, (u16, String)> = HashMap::new();
+        for (pid, max, name) in units {
+            if *pid == 0 || *max == 0 || name.trim().is_empty() {
+                continue;
+            }
+            let e = by_pid.entry(*pid).or_insert((*max, name.trim().to_string()));
+            if *max > e.0 {
+                e.0 = *max;
+            }
+        }
+        let mut rows: Vec<_> = by_pid.into_iter().collect();
+        rows.sort_by_key(|(pid, _)| *pid);
+        let mut out = String::from("# EmblemWeave unit names and maximum HP, written from the save and the game data.\n# person-id max-hp name\n");
+        for (pid, (max, name)) in rows {
+            out.push_str(&format!("0x{pid:08x} {max} {name}\n"));
+        }
+        out
+    }
+
+    /// Reads the table. A malformed line costs one entry, never the file; an unknown id is absent, not guessed.
+    pub fn parse(text: &str) -> HashMap<u32, Entry> {
+        let mut out = HashMap::new();
+        for line in text.lines() {
+            let line = line.trim_start();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut parts = line.splitn(3, char::is_whitespace);
+            let Some(id_text) = parts.next() else { continue };
+            let Some(max_text) = parts.next() else { continue };
+            let Some(name) = parts.next() else { continue };
+            let id_text = id_text.trim_start_matches("0x");
+            let Ok(pid) = u32::from_str_radix(id_text, 16) else { continue };
+            let Ok(max_hp) = max_text.parse::<u16>() else { continue };
+            let name = name.trim();
+            if pid == 0 || max_hp == 0 || max_hp > 999 || name.is_empty() {
+                continue;
+            }
+            out.insert(pid, Entry { name: name.to_string(), max_hp });
+        }
+        out
+    }
+
+    pub fn load(path: &Path) -> HashMap<u32, Entry> {
+        std::fs::read_to_string(path).map(|t| parse(&t)).unwrap_or_default()
+    }
+
+    /// Writes the table in one step (temp file, then rename) and returns how many people it holds.
+    pub fn write(units: &[(u32, u16, String)]) -> Result<usize, String> {
+        let path = path().ok_or("the game's run folder is not known")?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        }
+        let text = encode(units);
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, &text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
+        Ok(parse(&text).len())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_name_with_spaces_and_a_hex_id_round_trip() {
+            let text = encode(&[(0xF1CD_D1A8, 34, "Theodora".into()), (0x4A4E_5DCB, 25, "Lilian".into())]);
+            let map = parse(&text);
+            assert_eq!(map[&0xF1CD_D1A8], Entry { name: "Theodora".into(), max_hp: 34 });
+            assert_eq!(map[&0x4A4E_5DCB].max_hp, 25);
+        }
+
+        #[test]
+        fn copies_collapse_and_a_zero_id_is_not_written() {
+            let text = encode(&[(7, 20, "Cai".into()), (7, 30, "Cai".into()), (0, 99, "nobody".into())]);
+            let map = parse(&text);
+            assert_eq!(map.len(), 1);
+            assert_eq!(map[&7].max_hp, 30);
+        }
+
+        #[test]
+        fn a_broken_line_costs_only_that_line() {
+            let map = parse("# c\n0xzz 34 Theodora\n0xf1cdd1a8 34 Theodora\n0x4a4e5dcb 0 Lilian\n");
+            assert_eq!(map.len(), 1);
+            assert_eq!(map[&0xF1CD_D1A8].name, "Theodora");
+        }
+    }
+}
+
+/// The offset from a unit record back to its object, and the object field that holds the identity record.
+pub const RECORD_IN_OBJECT: u64 = 0x1EC;
+pub const IDENTITY_IN_OBJECT: u64 = 0x188;
+
+/// The game's person id for a record, read the way the engine reads it: the object's +0x188 pointer, the id at +0x00 and the `PID_`
+/// string at +0x08. `None` when any step does not check, which is why a name is never guessed.
+pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
+    let object = record.checked_sub(RECORD_IN_OBJECT)?;
+    let mut p = [0u8; 8];
+    if !mem.read(object + IDENTITY_IN_OBJECT, &mut p) {
+        return None;
+    }
+    let id = u64::from_le_bytes(p);
+    if id < 0x1000 {
+        return None;
+    }
+    let mut pid = [0u8; 4];
+    if !mem.read(id, &mut pid) {
+        return None;
+    }
+    let pid = u32::from_le_bytes(pid);
+    if pid == 0 {
+        return None;
+    }
+    let mut text = [0u8; 8];
+    if !mem.read(id + 8, &mut text) {
+        return None;
+    }
+    let text = u64::from_le_bytes(text);
+    if text < 0x1000 {
+        return None;
+    }
+    let mut tag = [0u8; 4];
+    if !mem.read(text, &mut tag) || &tag != b"PID_" {
+        return None;
+    }
+    Some(pid)
 }
 
 /// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.

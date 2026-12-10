@@ -14,9 +14,9 @@ a running game.
 | Cheat | Entry point | Implementation | Required game state | Version dependency | Status |
 | --- | --- | --- | --- | --- | --- |
 | Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
-| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread: re-reads the record, writes current HP = 999 each tick | A found record that still validates; any combat state, including 0 HP | Record layout only | Wired, synthetic |
+| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is written back to its maximum HP after damage. This is damage correction, not damage prevention. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer | Wired; see the in-game evidence below |
 | Quick level-up | Same, per-unit switch | `apply_unit` every 250 ms: level + 1, EXP = level × 100, stops at 99 | Found record below level 99 | `unit::MAX_LEVEL` = 99; EXP is the running total the game uses, not a bar | Wired, synthetic. Does **not** synthesize level-up stat gains |
-| Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)`: validate, write current HP = 999 | Selected record | Record layout | Wired, synthetic |
+| Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)` / `nxrt::units::restore_hp`: validate the identity, take the save's maximum HP (or a higher HP the unit was seen at), write every copy of that person | Selected record with a known maximum | Record layout plus `cheats\units-meta.txt` from the save | Wired; in-game evidence below |
 | Level +1 | Same | `apply_unit_action(LevelUp)`: reads the u16 level, writes the next level and its EXP total | Selected record below level 99 | Record layout | Wired, synthetic |
 | Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic |
 | Reset level & EXP | Same, second click confirms | `apply_unit_action(ResetLevelAndExp)`: level 1, EXP 0 | Selected record | Record layout | Wired, synthetic. Base stats and stat gains are deliberately left alone |
@@ -57,21 +57,40 @@ zero, current HP no greater than 999, level 1–99, and an EXP total in
 and EXP, and a finished scan names the pass it
 ended in plus how many candidates each check rejected: a scan that finds
 nothing says which field of the layout did not match instead of only "0
-records". The live record does not contain a name
-or class id, so those are not invented; use the Save Editor for names and
-classes. Records can move when a map loads, so press **Find units** again after
-a transition.
+records". The record has no name of its own, but the unit object around it holds a
+pointer at +0x188 to the game's identity record: +0x00 is the save's person id,
++0x08 the game's `PID_<name>` string and +0x10 the person index. The launcher
+reads that id from each found record, resolves the English name from the save
+and the game data, and writes `cheats\units-meta.txt` with the person's maximum
+HP. The list shows the name; a record whose identity does not check says
+`Unknown Unit`, and a name is never taken from HP, level, address or scan order.
+The class is still not resolved at runtime. Records can move when a map loads;
+the F1 list walks the heap again when a row stops checking, and **Find units**
+(or **Look for units again**) forces a walk.
 
 ## The in-game unit list (F1 → Cheats)
 
 The F1 Cheats page reads units without the launcher: `nxrt::units` walks the
-committed heap in a background thread, once when the page opens and again when
-the last walk ended 30 seconds ago, so the rows follow the map on screen. The
-rows are selectable, and four buttons act on the selected row inside the engine:
-**Restore HP**, **Level +1**, **Set Level 10** and **Reset Level and EXP**. Each
-press re-reads the block first, refuses a level outside 1–99, and writes only
-HP (+0), level (+6) and the EXP total (+0xC); the updated row is stored and the
-write is logged.
+committed heap in a background thread when the list is empty and again when a
+row stops checking (a map or unit transition), so the rows follow the map on
+screen without walking the heap on a timer. The rows are selectable, and four
+buttons act on the selected row inside the engine: **Restore HP**, **Level +1**,
+**Set Level 10** and **Reset Level and EXP**. Each press re-reads the block and
+its identity first, refuses a level outside 1–99, and writes only HP (+0), level
+(+6) and the EXP total (+0xC); the updated row is stored and the write is logged.
+
+Only the player's units on the current map are listed. The unit object holds a
+u32 side at +0x568: in a live battle the player's three units read 1, two
+off-map story units read 0 and the three wolves read 4. The record shape alone
+matches all of them, so the side is checked with every block read, and enemies,
+off-map story units and the roster are skipped. A scan that finds no side-1
+record shows no rows; it never falls back to the other sides.
+
+The columns are **Unit**, **HP**, **Lv**, **Source**, **Record** and the two
+switches. The unit's name is the primary label, with a copy number while more
+than one record carries the same person id (`Theodora (copy 2/2)`). The address
+stays as secondary diagnostic information. **Source** is `game` when the game's
+own record copy offered the row and `scan` when only the heap walk found it.
 
 What each column means, and what the buttons change, in the record's own terms
 (proven on a live battle, Theodora's save):
@@ -81,11 +100,13 @@ What each column means, and what the buttons change, in the record's own terms
   The list used to show the value from the last scan, so a unit at 30 HP could
   read 34 for up to thirty seconds; every row is now re-read before it is
   drawn (`list_live`), and a row whose record no longer checks is dropped.
-- **Max seen** is the highest HP that record has held in this session. The
-  block has no max HP field and the object around it holds none either (a
-  search of the whole object found the current HP only), so the game computes
-  it. A unit first met at full HP gives the true value; one first met damaged
-  gives its damaged HP, which is why Restore HP writes this value and not 999.
+- **Max** is the save's maximum HP for that person, raised to the highest HP
+  the record has held in this session. The block has no max HP field and the
+  object around it holds none either (a search of the whole object found the
+  current HP only), so the game computes it; the save is the only place the
+  game records the value. A higher HP actually observed is also valid, because
+  the game caps current HP at the real maximum. Restore HP refuses when neither
+  source exists: it never writes 999 or the damaged value as a substitute.
 - **Level** is one byte at +6. The byte at +7 is the game's: one live record
   held `06 02` there with level 6 and EXP 543. Reading the level as a u16 made
   that unit level 518 and dropped it from the list; the level is now read, and
@@ -100,10 +121,12 @@ What each column means, and what the buttons change, in the record's own terms
   level-6 unit with the same HP. All of them pass the object check, so all of
   them are real copies; only the copy the game plays from changes when the unit
   takes damage. A write into a copy the panel does not use changes that copy and
-  nothing on screen, which is what "Restore HP does nothing" looked like. The
-  rows the engine's unit hook offers are the game's own copies (the log says
-  `1 unit hook(s)`); a scanned copy may be an older one. A row that shows the HP
-  the panel shows is the one the game is using for that unit.
+  nothing on screen, which is what "Restore HP does nothing" looked like.
+  Copies are now found by the person id in the identity record, not by HP or a
+  nearby address: they share the name and are numbered. Restore HP and Infinite
+  HP act on every record with that person id, so the copy the game plays from is
+  always included. A record whose identity does not check is never treated as a
+  copy of a named character.
 - The click rule: the buttons and switches on this page act only on a real
   pointer click. The overlay turns on keyboard and gamepad navigation, and a
   focused button fired on the pad's A while a player was only advancing
@@ -148,10 +171,10 @@ beyond the first 40 are not listed, and a cheat cannot be switched on for them.
 
 | Cheat | Behaviour | Verified |
 | --- | --- | --- |
-| Infinite HP | Holds current HP at 999 every 8 ms while active; works from 0 HP. The record has no max HP field, so 999 is the highest HP a record can hold. | Synthetic memory tests only; no game session in this change. |
+| Infinite HP | After the game applies damage, writes the person's maximum HP back into every copy of its record (every 8 ms in the launcher, every frame in the engine). It does not stop the damage calculation and does not claim immunity; it also holds a unit at 0 HP alive by restoring the maximum. | Wired; in-game verification described below. |
 | Quick level-up | Adds one level every 250 ms and writes the matching running EXP total, stopping at level 99. | Synthetic memory tests only. It does **not** synthesize level-up stat gains; the game's own level-up routine remains the authority. |
 
-A third switch, "max stats", is gone: the record has no stat or max HP field, so it could only write HP once, which Infinite HP already does every tick.
+A third switch, "max stats", is gone: the record has no stat field, so it could only write HP once, which Infinite HP already does every tick. Infinite HP is not damage prevention: a hit is still calculated, logged and animated, and the HP is corrected before the next draw. Damage types that kill through a path that does not write HP (a scripted removal, for example) are not covered by this mechanism; none has been observed, and none is claimed to be prevented.
 
 The cheat thread stops writing when the game changes process, when a record is no longer valid, or when the toggle is switched off. Each tick re-reads the
 record and refuses a stale one (counting it as a refused write) before any field is changed. It does not keep a worker
@@ -171,11 +194,11 @@ per later save, listed and restorable on the Saves page.
 
 ## Selected-unit actions
 
-Select a unit with the **Unit N** button, then use:
+Select a unit by its name in the list, then use:
 
 | Action | Behaviour |
 | --- | --- |
-| Restore HP | Reads the record, validates it, and writes current HP = 999, the highest HP the field can hold. |
+| Restore HP | Reads the record and its identity, takes the save's maximum HP (or a higher HP the unit was seen at), and writes it to every copy of that person. Refuses when no maximum is known. |
 | Level +1 | Reads the u16 level, refuses a record already at 99, then writes the next level and its running EXP total. |
 | Set Level 10 | Validates the record, then writes level 10 and EXP 900 (the running total for 0 EXP into level 10). |
 | Reset level & EXP | Requires a second **Confirm reset** click, then writes level 1 and EXP 0. It deliberately leaves current HP and stat gains alone. |

@@ -60,6 +60,14 @@ pub struct Ui {
     unit_max: HashMap<u64, u32>,
     /// The unit one-shot actions (Restore HP, Set Level 10, Reset) apply to.
     selected_unit: Option<u64>,
+    /// The person id last read at each record address. A record's address can be reused by another character (the class intro's
+    /// level-43 objects became the battle's party), and the old maximum or switches must not follow the address to the new unit.
+    unit_pids: HashMap<u64, u32>,
+    /// Person id to display name and the save's maximum HP, read from `cheats\units-meta.txt` (written from the save).
+    meta: Option<HashMap<u32, cheats::meta::Entry>>,
+    meta_rx: Option<std::sync::mpsc::Receiver<HashMap<u32, cheats::meta::Entry>>>,
+    meta_loading: bool,
+    meta_tried: bool,
     /// The shared unit state file's text as this page last read or wrote it. A different text came from the engine's F1 tab, so
     /// its switches are taken; equal text needs no read and no write.
     shared_text: String,
@@ -105,7 +113,12 @@ impl Ui {
         self.found_total = 0;
         self.unit_cheats.clear();
         self.unit_max.clear();
+        self.unit_pids.clear();
         self.selected_unit = None;
+        self.meta = None;
+        self.meta_rx = None;
+        self.meta_loading = false;
+        self.meta_tried = false;
         self.pending_reset = None;
         self.searching = None;
         self.scan_cancel = None;
@@ -746,11 +759,106 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// What the unit list shows for one record: the game's own person id, the display name the launcher resolved from the save and game
+/// data, and this record's place among copies of that character. A record whose identity does not check is `Unknown Unit`: no name is
+/// taken from HP, level, an address or scan order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UnitLabel {
+    pid: u32,
+    name: String,
+    copies: u16,
+    copy_no: u16,
+    max_hp: u32,
+}
+
+fn unit_labels(ids: &[(u64, u32)], meta: &HashMap<u32, cheats::meta::Entry>, seen: &HashMap<u64, u32>) -> Vec<UnitLabel> {
+    let mut out: Vec<UnitLabel> = ids
+        .iter()
+        .map(|&(addr, pid)| {
+            let entry = if pid != 0 { meta.get(&pid) } else { None };
+            let name = entry.map(|e| e.name.clone()).unwrap_or_else(|| "Unknown Unit".to_string());
+            let max_hp = entry.map(|e| u32::from(e.max_hp)).unwrap_or(0).max(seen.get(&addr).copied().unwrap_or(0));
+            UnitLabel { pid, name, copies: 0, copy_no: 0, max_hp }
+        })
+        .collect();
+    for i in 0..out.len() {
+        if out[i].pid == 0 {
+            continue;
+        }
+        let mut count = 0u16;
+        let mut index = 0u16;
+        for j in 0..out.len() {
+            if out[j].pid != out[i].pid {
+                continue;
+            }
+            if j <= i {
+                index += 1;
+            }
+            count += 1;
+        }
+        out[i].copies = count;
+        out[i].copy_no = index;
+    }
+    out
+}
+
+/// Reads the save once (on a worker thread) and writes `units-meta.txt` for the F1 tab: the English name of every person the save
+/// holds, with the maximum HP the game wrote. No game data or save means no table, and the engine then says `Unknown Unit`.
+fn start_meta_load(app: &mut App) {
+    if app.cheats_ui.meta.is_some() || app.cheats_ui.meta_loading || app.cheats_ui.meta_tried {
+        return;
+    }
+    app.cheats_ui.meta_tried = true;
+    let Some(romfs) = crate::pages::saves::romfs_dir(app) else { return };
+    let Some(save_dir) = crate::config::Config::save_dir() else { return };
+    app.cheats_ui.meta_loading = true;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.cheats_ui.meta_rx = Some(rx);
+    std::thread::spawn(move || {
+        let ids = crate::savefile::Ids::from_romfs(&romfs);
+        let auto = crate::saves::account_dir(&save_dir).join("000").join("Auto");
+        let mut table: HashMap<u32, cheats::meta::Entry> = HashMap::new();
+        if let Ok(slot) = crate::savefile::Slot::open(&auto) {
+            let mut rows: Vec<(u32, u16, String)> = Vec::new();
+            for u in slot.units(&ids) {
+                let Some(bytes) = slot.payload.get(u.at..u.at + 4) else { continue };
+                let pid = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if pid == 0 {
+                    continue;
+                }
+                rows.push((pid, u.max_hp, u.name.clone()));
+                let e = table.entry(pid).or_insert(cheats::meta::Entry { name: u.name.clone(), max_hp: u.max_hp });
+                if u.max_hp > e.max_hp {
+                    e.max_hp = u.max_hp;
+                }
+            }
+            let _ = cheats::meta::write(&rows);
+        }
+        let _ = tx.send(table);
+    });
+}
+
+fn poll_meta_load(app: &mut App) {
+    let Some(rx) = app.cheats_ui.meta_rx.take() else { return };
+    match rx.try_recv() {
+        Ok(table) => {
+            app.cheats_ui.meta = Some(table);
+            app.cheats_ui.meta_loading = false;
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => app.cheats_ui.meta_rx = Some(rx),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => app.cheats_ui.meta_loading = false,
+    }
+}
+
 /// Quick cheats: per-unit switches for the units found in the game's memory.
 pub fn quick(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     if app.cheats_ui.runner.is_none() {
         app.cheats_ui.runner = Some(cheats::start());
+    }
+    if cheats::game().is_some() {
+        start_meta_load(app);
+        poll_meta_load(app);
     }
     toolbox(app, ui);
     let game = cheats::game();
@@ -764,7 +872,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.muted),
         );
         ui.label(
-            crate::i18n::text("Each unit has two switches: Infinite HP (current HP held at 999, even from 0) and Quick level-up (one level every quarter second, with the EXP total that goes with it, to 99). The record holds current HP, level and EXP, and nothing else. Select a unit for the one-shot Restore HP, Level +1, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
+                            crate::i18n::text("Each unit has two switches: Infinite HP (every record of that character is written back to its maximum HP after the game applies damage; it is damage correction, not damage prevention) and Quick level-up (one level every quarter second, with the EXP total that goes with it, to 99). The record holds current HP, level and EXP, and nothing else. Select a unit for the one-shot Restore HP, Level +1, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
                 .size(12.5)
                 .color(p.body),
         );
@@ -978,9 +1086,23 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         }
+        // The name comes from the person id inside each record, read live. Copies of one character share the name and are numbered;
+        // a record whose identity does not check is `Unknown Unit`, never a guess.
+        let pairs: Vec<(u64, u32)> = app.cheats_ui.units.iter().map(|&a| (a, cheats::unit_pid(g, a).unwrap_or(0))).collect();
+        for &(addr, pid) in &pairs {
+            if let Some(old) = app.cheats_ui.unit_pids.insert(addr, pid) {
+                if old != pid && pid != 0 {
+                    // Another character at the same address: its maximum and switches belong to the old one.
+                    app.cheats_ui.unit_max.remove(&addr);
+                    app.cheats_ui.unit_cheats.remove(&addr);
+                }
+            }
+        }
+        let empty = HashMap::new();
+        let labels = unit_labels(&pairs, app.cheats_ui.meta.as_ref().unwrap_or(&empty), &app.cheats_ui.unit_max);
         egui::Grid::new("quick-units").num_columns(6).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             if !app.cheats_ui.units.is_empty() {
-                for h in ["Select", "Lv", "HP", "EXP", QUICK[0].0, QUICK[1].0] {
+                for h in ["Unit", "Lv", "HP", "EXP", QUICK[0].0, QUICK[1].0] {
                     ui.label(crate::i18n::text(h).font(theme::semibold(12.0)).color(p.muted));
                 }
                 ui.end_row();
@@ -991,27 +1113,37 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     continue;
                 }
                 let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
-                let level = u16::from_le_bytes([b[0x06], b[0x07]]);
+                // One byte: the byte at +7 belongs to the game, and a two-byte read turned a level 6 unit into level 518.
+                let level = u16::from(b[0x06]);
                 let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
                 let selected = app.cheats_ui.selected_unit == Some(a);
+                let label = &labels[n];
+                let text = if label.copies > 1 {
+                    format!("{} ({}/{})", label.name, label.copy_no, label.copies)
+                } else {
+                    label.name.clone()
+                };
                 if ui
-                    .selectable_label(selected, format!("Unit {}", n + 1))
-                    .on_hover_text(format!("record at {a:#x}"))
+                    .selectable_label(selected, text)
+                    .on_hover_text(format!(
+                        "person id {:#010x}{}\nrecord at {a:#x}",
+                        label.pid,
+                        if label.pid == 0 { " (identity did not check)" } else { "" }
+                    ))
                     .clicked()
                 {
                     app.cheats_ui.selected_unit = Some(a);
                     app.cheats_ui.pending_reset = None;
                 }
-                // The record's HP is the game's current HP: it changes when the game plays damage or healing, so it is read again
-                // every frame rather than kept from the scan. The highest value seen is the closest thing to a maximum this build
-                // stores anywhere we have proved.
+                // The record's HP is the game's current HP, read again every frame. The maximum is the save's max HP (written by the
+                // game), raised to the highest HP seen; a record with neither has no maximum and Restore HP is refused.
                 let max = app.cheats_ui.unit_max.entry(a).or_insert(hp);
-                *max = (*max).max(hp);
+                *max = (*max).max(hp).max(label.max_hp);
                 let max = *max;
                 ui.label(format!("{level}"));
-                ui.label(format!("{hp} / {max}")).on_hover_text(match app.cheats_ui.unit_max.get(&a) {
-                    Some(m) if *m > 0 => format!("current HP, then the highest HP seen for this record ({m})"),
-                    _ => "current HP".to_string(),
+                ui.label(format!("{hp} / {max}")).on_hover_text(match app.cheats_ui.meta.as_ref().and_then(|m| m.get(&label.pid)) {
+                    Some(e) => format!("current HP, then the save's maximum HP ({})", e.max_hp),
+                    None => format!("current HP, then the highest HP seen ({}); the save has no maximum for this person", max),
                 });
                 ui.label(format!("{exp}")).on_hover_text(format!(
                     "running EXP total; {} into this level",
@@ -1038,13 +1170,33 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             );
         }
         if let Some(a) = app.cheats_ui.selected_unit {
+            let selected_index = app.cheats_ui.units.iter().position(|&x| x == a);
+            let selected_pid = selected_index.map(|i| labels[i].pid).unwrap_or(0);
+            let selected_max = selected_index.map(|i| labels[i].max_hp).unwrap_or(0);
             ui.horizontal(|ui| {
                 if widgets::button(ui, &p, "Restore HP", true).clicked() {
-                    // Write the highest HP this record has been seen at, not a guessed maximum: the block has no max HP field.
-                    let max = app.cheats_ui.unit_max.get(&a).copied().unwrap_or(0);
-                    match cheats::restore_hp(g, a, max) {
-                        Ok(text) => app.notify(text, Tone::Ok),
-                        Err(text) => app.notify(text, Tone::Bad),
+                    // Every record of this character is written, so a duplicate copy cannot leave the visible unit at its old HP. The
+                    // maximum is the save's max HP or a HP this unit was seen at; with neither, the restore is refused.
+                    if selected_max == 0 {
+                        app.notify("The maximum HP of this unit is not known: it is not in the save and has not been seen at full HP.", Tone::Bad);
+                    } else {
+                        let targets: Vec<u64> = if selected_pid != 0 {
+                            pairs.iter().filter(|(_, pid)| *pid == selected_pid).map(|(addr, _)| *addr).collect()
+                        } else {
+                            vec![a]
+                        };
+                        let (mut done, mut last) = (0usize, None);
+                        for t in targets {
+                            match cheats::restore_hp(g, t, selected_max) {
+                                Ok(_) => done += 1,
+                                Err(e) => last = Some(e),
+                            }
+                        }
+                        if done > 0 {
+                            app.notify(format!("Restored HP to {selected_max} on {done} record(s) of this unit"), Tone::Ok);
+                        } else {
+                            app.notify(last.unwrap_or_else(|| "the restore wrote nothing".into()), Tone::Bad);
+                        }
                     }
                 }
                 if widgets::button(ui, &p, "Level +1", true).clicked() {
@@ -1217,5 +1369,29 @@ mod tests {
         assert!(ui.selected_unit.is_none());
         assert!(!ui.item_status.is_empty(), "the status says what to do next instead of looking switched on");
         assert!(!ui.forget_stopped_game(), "nothing live is left to clear");
+    }
+
+    /// Two records of one person share a name and are numbered; a record with no identity checks is `Unknown Unit`, never a guess.
+    #[test]
+    fn unit_names_come_from_the_person_id_and_copies_are_numbered() {
+        let mut meta = HashMap::new();
+        meta.insert(0xF1CD_D1A8, cheats::meta::Entry { name: "Theodora".into(), max_hp: 34 });
+        let ids = [(0x1000, 0xF1CD_D1A8), (0x2000, 0xF1CD_D1A8), (0x3000, 0)];
+        let labels = unit_labels(&ids, &meta, &HashMap::new());
+        assert_eq!(labels[0].name, "Theodora");
+        assert_eq!((labels[0].copies, labels[0].copy_no), (2, 1));
+        assert_eq!((labels[1].copies, labels[1].copy_no), (2, 2));
+        assert_eq!(labels[0].max_hp, 34, "the save's maximum is used");
+        assert_eq!(labels[2].name, "Unknown Unit");
+        assert_eq!(labels[2].max_hp, 0, "no identity and no HP seen: no guessed maximum");
+    }
+
+    /// A person absent from the save keeps the highest HP actually seen; the two are never mixed up between people.
+    #[test]
+    fn a_person_outside_the_save_uses_only_a_seen_hp() {
+        let seen = HashMap::from([(0x4000u64, 12u32)]);
+        let labels = unit_labels(&[(0x4000, 0x1234_5678)], &HashMap::new(), &seen);
+        assert_eq!(labels[0].max_hp, 12);
+        assert_eq!(labels[0].name, "Unknown Unit");
     }
 }
