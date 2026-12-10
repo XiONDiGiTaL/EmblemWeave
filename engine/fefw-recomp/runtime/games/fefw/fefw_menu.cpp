@@ -1967,33 +1967,75 @@ unsigned files_in(const std::string& dir) {
     return n;
 }
 
+bool clicked_switch(const char* label, bool* v);   // defined in the cheats section below
+
+/// Starts this executable again, so the game reloads with the mod switches as they are now. False when the process cannot be created.
+bool relaunch_game() {
+#if defined(_WIN32)
+    wchar_t exe[MAX_PATH]{};
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe, nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void mods_page() {
-    static const std::vector<nxrt::InstalledMod> mods = nxrt::installed_mods();
     static int detail = -1;
     static bool open_detail = false;
+    static bool restart_needed = false;
+    static std::string mod_err;
     const std::string root = nxrt::mods_root();
+    // Read every frame: a switch renames the folder, and the list must show that at once.
+    const std::vector<nxrt::InstalledMod> mods = nxrt::all_mods();
 
     section("Installed mods");
-    ImGui::TextDisabled(tr("%d mod(s) below %s. The launcher installs and removes them; a change applies when the game starts."), static_cast<int>(mods.size()),
-                        root.c_str());
+    ImGui::TextDisabled(tr("%d mod(s) below %s. The launcher installs and removes them; a switch here needs a restart."),
+                        static_cast<int>(mods.size()), root.c_str());
     ImGui::Spacing();
     if (mods.empty()) {
         ImGui::TextDisabled("%s", tr("No mod is installed. Add one on the launcher's Mods page."));
-    } else if (ImGui::BeginTable("##mods", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn(tr("Mod"), ImGuiTableColumnFlags_WidthStretch, 0.6f);
-        ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch, 0.3f);
+    } else if (ImGui::BeginTable("##mods", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn(tr("Mod"), ImGuiTableColumnFlags_WidthStretch, 0.55f);
+        ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch, 0.25f);
+        ImGui::TableSetupColumn(tr("On (requires restart)"), ImGuiTableColumnFlags_WidthFixed, px(150));
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, px(80));
         ImGui::TableHeadersRow();
         for (int i = 0; i < static_cast<int>(mods.size()); ++i) {
             const nxrt::InstalledMod& r = mods[i];
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(r.name.c_str());
+            // A switched-off mod keeps the '-' or '_' the loader refuses; the list shows the name without it.
+            std::string display = r.name;
+            const size_t slash = display.rfind('/');
+            const size_t leaf = slash == std::string::npos ? 0 : slash + 1;
+            if (!r.enabled && leaf < display.size() && (display[leaf] == '-' || display[leaf] == '_')) display.erase(leaf, 1);
+            ImGui::TextUnformatted(display.c_str());
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextDisabled("%s%s%s", r.romfs.empty() ? "" : tr("RomFS"), r.romfs.empty() != r.has_exefs ? " + " : "",
-                                r.has_exefs ? tr("code") : "");
+            if (r.enabled)
+                ImGui::TextDisabled("%s%s%s", r.romfs.empty() ? "" : tr("RomFS"), r.romfs.empty() != r.has_exefs ? " + " : "",
+                                    r.has_exefs ? tr("code") : "");
+            else
+                ImGui::TextDisabled("%s", tr("off"));
             ImGui::TableSetColumnIndex(2);
             ImGui::PushID(i);
+            bool on = r.enabled;
+            if (clicked_switch("##on", &on)) {
+                mod_err.clear();
+                if (nxrt::set_mod_enabled(r.folder, on, &mod_err))
+                    restart_needed = true;
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", on ? tr("on") : tr("off"));
+            ImGui::PopID();
+            ImGui::TableSetColumnIndex(3);
+            ImGui::PushID(1000 + i);
             if (ImGui::SmallButton(tr("Details"))) {
                 detail = i;
                 open_detail = true;
@@ -2001,6 +2043,17 @@ void mods_page() {
             ImGui::PopID();
         }
         ImGui::EndTable();
+    }
+    if (!mod_err.empty()) ImGui::TextColored(kRed, "%s", mod_err.c_str());
+    if (restart_needed) {
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "%s",
+                           tr("A mod switch changed. The game loads mods only at start, so it must restart to apply them."));
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Reload game"))) {
+            if (relaunch_game()) play::exit_process(0, "pass", "reload from the F1 menu for the mod switches");
+            mod_err = tr("the game process could not be started again");
+        }
     }
 
     if (open_detail) {
@@ -2015,7 +2068,7 @@ void mods_page() {
         if (!r.romfs.empty()) ImGui::BulletText(tr("RomFS overlay: %u file(s)"), files_in(r.romfs));
         if (r.has_exefs) ImGui::BulletText(tr("Code: %u file(s) (a DLL loads, an IPS patch is left out)"), files_in(r.exefs));
         ImGui::Spacing();
-        ImGui::TextDisabled("%s", tr("Turn a mod off by starting its folder name with - or _."));
+        ImGui::TextDisabled("%s", tr("The switch in the list turns the mod on or off. The game must restart for the change to apply."));
         if (ImGui::Button(tr("Close"))) {
             detail = -1;
             ImGui::CloseCurrentPopup();
@@ -2146,7 +2199,7 @@ void cheats_page() {
     // ---- the unit records, with the switches the launcher's Cheats page shares ----
     section(tr("Units found"));
     nxrt::units::shared_pull();         // a switch set in the launcher shows here, and a unit it found is listed too
-    nxrt::units::rescan_if_stale(30);   // the rows follow the map the player is on, not the screen the page was opened on
+    nxrt::units::rescan_if_stale();   // one walk when the page opens, and again after a map change
     nxrt::units::Row rows[nxrt::units::kMax];
     // Live: the HP and level the game has now, not what the last scan saw. It is a handful of reads per frame.
     const size_t found = nxrt::units::list_live(rows, nxrt::units::kMax);
@@ -2204,7 +2257,7 @@ void cheats_page() {
             ImGui::TableSetupColumn(tr("Source"));
             ImGui::TableSetupColumn(tr("Record"));
             ImGui::TableSetupColumn(tr("Infinite HP"));
-            ImGui::TableSetupColumn(tr("Quick level"));
+            ImGui::TableSetupColumn(tr("EXP +99"));
             ImGui::TableHeadersRow();
             for (size_t i = 0; i < found; ++i) {
                 ImGui::PushID(static_cast<int>(i));
@@ -2260,7 +2313,7 @@ void cheats_page() {
             ImGui::TableSetupColumn(tr("Level"));
             ImGui::TableSetupColumn(tr("HP"));
             ImGui::TableSetupColumn(tr("Infinite HP"));
-            ImGui::TableSetupColumn(tr("Quick level"));
+            ImGui::TableSetupColumn(tr("EXP +99"));
             ImGui::TableHeadersRow();
             for (size_t i = 0; i < nextra; ++i) {
                 ImGui::PushID(static_cast<int>(1000 + i));
@@ -2310,6 +2363,8 @@ void cheats_page() {
     } else {
         ImGui::TextColored(kRed, "%s", tr("Launcher Not Open, Required to use this cheat"));
     }
+    ImGui::TextDisabled("%s", tr("EXP +99 adds 99 EXP every quarter second, up to the end of the current level. It does not write the "
+                                                  "level: the game moves that."));
     ImGui::TextWrapped("%s", tr("Infinite HP, Restore HP, Level +1, Set Level 10 and Reset Level and EXP run in the engine now, on the "
                                  "fields the live block proved: HP, level and the EXP total. The unit list and its two switches are one "
                                  "state shared with the launcher's Cheats page through cheats\\units.txt, so a switch set in either place "

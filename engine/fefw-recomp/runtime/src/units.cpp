@@ -200,13 +200,23 @@ void dump_hex(const char* what, uint64_t addr) {
     NXLOG_I(kTag, "  %s 0x%llx: %s", what, static_cast<unsigned long long>(addr), hex);
 }
 
+/// A read of a page the heap table may not list as a committed read-write page. The list header is readable but the fast page table
+/// refused it, so these reads ask the mapping itself. Only the scan and the hook use this, not the per-frame row refresh.
+bool raw_read(uint64_t addr, void* out, size_t n) {
+    if (!addr || !n || addr + n < addr || !mem::is_mapped(addr, n)) return false;
+    std::memcpy(out, reinterpret_cast<const void*>(addr), n);
+    return true;
+}
+
 /// True when `object` is a member of the list whose header is at `object + kGroup`. The header holds the head and tail, and every
 /// member's +kNext points at the next member. A save copy has the record shape but no such list, so it is refused here.
 bool unit_group(uint64_t object, uint64_t* out) {
     uint64_t group = 0;
-    if (!peek(object + kGroup, &group, 8) || group < 0x7800000000ull || group >= 0x7c0000000ull) return false;
+    // The heap view is 0x7800000000 and up; the upper bound used to be written with one zero less, so every real list header was
+    // refused and the party list was never found. Keep both bounds at the full width.
+    if (!raw_read(object + kGroup, &group, 8) || group < 0x7800000000ull || group >= 0x7c00000000ull) return false;
     uint64_t head = 0;
-    if (!peek(group, &head, 8) || head < 0x7800000000ull || head >= 0x7c0000000ull) return false;
+    if (!raw_read(group, &head, 8) || head < 0x7800000000ull || head >= 0x7c00000000ull) return false;
     uint64_t o = head;
     for (size_t i = 0; i < kGroupMax && o; ++i) {
         if (o == object) {
@@ -214,8 +224,8 @@ bool unit_group(uint64_t object, uint64_t* out) {
             return true;
         }
         uint64_t next = 0;
-        if (!peek(o + kNext, &next, 8)) return false;
-        o = (next >= 0x7800000000ull && next < 0x7c0000000ull) ? next : 0;
+        if (!raw_read(o + kNext, &next, 8)) return false;
+        o = (next >= 0x7800000000ull && next < 0x7c00000000ull) ? next : 0;
     }
     return false;
 }
@@ -233,11 +243,8 @@ bool read_block(uint64_t record, Row* out) {
     uint64_t first = 0, self = 0;
     if (!peek(object, &first, 8) || !peek(object + 8, &self, 8)) return false;
     if (first < 0x7100000000ull || first >= 0x7200000000ull || self != object) return false;
-    // The player's units on a map share one list; a save copy with the same record shape has no list. The side at +0x568 is per
-    // unit, not per team, so it is not used to pick the party. A record whose list cannot be read is still kept with group 0:
-    // a map that hides the list must not empty the table, and the scan's group choice still prefers a readable party list.
-    uint64_t group = 0;
-    unit_group(object, &group);
+    // The group is filled by the scan and the hook (unit_group), not here: this runs for every row every frame, and the list walk
+    // asks the mapping. A record whose list cannot be read keeps group 0.
     // The block has two padding runs: +4..+6 and +8..+0xC are zero in every copy found on a battle map. Without this check the
     // HP/level/EXP shape alone matches tens of thousands of zero-ish heap runs.
     if (b[4] || b[5] || b[8] || b[9] || b[10] || b[11]) return false;
@@ -255,7 +262,7 @@ bool read_block(uint64_t record, Row* out) {
     const uint32_t base = (level - 1u) * 100u;
     if (exp < base || exp > base + 99u) return false;
     out->record = record;
-    out->group = group;
+    out->group = 0;
     out->hp = hp;
     out->level = level;
     // The identity is read with the block every time, so a reused record cannot show the name of the unit it replaced.
@@ -383,6 +390,7 @@ void note_unit(uint64_t unit, uint64_t site) {
     if (recently_noted(record)) return offer_log(o, false);
     Row r;
     if (read_block(record, &r)) {
+        unit_group(unit, &r.group);
         offer_log(o, true);
         return keep(unit, site, o, r);
     }
@@ -719,17 +727,22 @@ bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* ou
     return have_pid;
 }
 
-/// Adds a level with the EXP total that goes with it. False at level 99 or when the block cannot be read or written.
-bool level_up_record(uint64_t record) {
+/// Adds 99 EXP, up to the end of the current level. The level is never written: the game moves it. The cap keeps the level/EXP
+/// relation that every other check relies on, so a full bar stays a valid record instead of an invented level.
+bool add_exp_record(uint64_t record) {
     Row cur;
-    if (!read_block(record, &cur) || cur.level >= 99) return false;
-    const uint8_t lv = static_cast<uint8_t>(cur.level + 1);
-    const uint32_t exp = static_cast<uint32_t>(lv - 1) * 100u;
-    // One byte: the byte at +7 is the game's, and a two-byte write would clear it.
-    return poke(record + kLevel, &lv, 1) && poke(record + kExp, &exp, 4);
+    if (!read_block(record, &cur)) return false;
+    const uint32_t base = (cur.level - 1u) * 100u;
+    uint32_t exp = 0;
+    if (!peek(record + kExp, &exp, 4)) return false;
+    const uint32_t next = exp + 99u > base + 99u ? base + 99u : exp + 99u;
+    if (next == exp) return false;
+    return poke(record + kExp, &next, 4);
 }
 
 }  // namespace
+
+void release_hold_locked(uint64_t record, uint32_t pid);   // defined with set_switch; shared_pull needs it for a switch turned off there
 
 void shared_pull() {
     const fs::path path = shared_path();
@@ -754,8 +767,11 @@ void shared_pull() {
     // The file is the truth for its own units; a record the file does not list has both switches off.
     for (size_t i = 0; i < st().n; ++i) {
         const Entry* e = find(st().rows[i].record);
+        const bool was_held = st().rows[i].infinite_hp;
         st().rows[i].infinite_hp = e && e->infinite_hp;
         st().rows[i].quick_level = e && e->quick_level;
+        // The switch can be turned off from the launcher; the engine must give the HP back here, not wait for a click in its own menu.
+        if (was_held && !st().rows[i].infinite_hp) release_hold_locked(st().rows[i].record, st().rows[i].pid);
     }
     st().nx = 0;
     for (const Entry& e : ents) {
@@ -765,8 +781,9 @@ void shared_pull() {
         if (local) continue;
         Row r;
         if (read_block(e.record, &r)) {
-            // A record this engine had not seen: its HP now is the highest HP seen, or infinite HP would have nothing to hold.
-            r.max_hp = r.hp;
+            // A record this engine had not seen: its HP now is the highest HP seen, or infinite HP would have nothing to hold. A held
+            // 999 is not a maximum.
+            r.max_hp = r.hp < kInfiniteHp ? r.hp : 0;
             r.infinite_hp = e.infinite_hp;
             r.quick_level = e.quick_level;
             r.source = 2;
@@ -821,10 +838,32 @@ bool shared_push() {
     return true;
 }
 
+/// Gives every record of this character its real maximum HP back after the hold is turned off: the save's maximum when the save
+/// knows it, otherwise the best maximum seen while the hold was not writing. 999 is never restored: it is the held value, not a
+/// maximum. Called with the lock held.
+void release_hold_locked(uint64_t record, uint32_t pid) {
+    uint32_t mx = 0;
+    for (size_t i = 0; i < st().n; ++i) {
+        const Row& r = st().rows[i];
+        if (r.record != record && !(pid && r.pid == pid)) continue;
+        if (r.save_max_hp > mx) mx = r.save_max_hp;
+        else if (r.max_hp > mx && r.max_hp < kInfiniteHp) mx = r.max_hp;
+    }
+    if (!mx || mx >= kInfiniteHp) return;
+    size_t n = 0;
+    for (size_t i = 0; i < st().n; ++i) {
+        Row& r = st().rows[i];
+        if (r.record != record && !(pid && r.pid == pid)) continue;
+        if (poke(r.record + kHp, &mx, 4)) {
+            r.hp = mx;
+            ++n;
+        }
+    }
+    if (n)
+        NXLOG_I(kTag, "infinite HP off: 0x%llx restored to %u HP on %zu record(s)", static_cast<unsigned long long>(record), mx, n);
+}
+
 bool set_switch(uint64_t record, Switch which, bool on) {
-    uint64_t restore[kMax];
-    size_t nr = 0;
-    uint32_t restore_hp = 0;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         bool found = false;
@@ -843,22 +882,11 @@ bool set_switch(uint64_t record, Switch which, bool on) {
         if (!found) return false;
         // Turning the hold off gives the character its real maximum back; leaving 999 in place would keep the extra HP for the
         // rest of the battle while the switch says off. The save's maximum is the authority when it is known.
-        if (which == Switch::InfiniteHp && !on) {
-            uint32_t save_mx = 0, seen_mx = 0;
-            for (size_t i = 0; i < st().n; ++i) {
-                if (st().rows[i].record != record && !(pid && st().rows[i].pid == pid)) continue;
-                if (st().rows[i].save_max_hp > save_mx) save_mx = st().rows[i].save_max_hp;
-                if (st().rows[i].max_hp > seen_mx) seen_mx = st().rows[i].max_hp;
-                if (st().rows[i].record && nr < kMax) restore[nr++] = st().rows[i].record;
-            }
-            restore_hp = save_mx ? save_mx : seen_mx;
-        }
+        if (which == Switch::InfiniteHp && !on) release_hold_locked(record, pid);
     }
-    if (restore_hp)
-        for (size_t i = 0; i < nr; ++i) poke(restore[i] + kHp, &restore_hp, 4);
     shared_push();
     NXLOG_I(kTag, "record 0x%llx: %s %s", static_cast<unsigned long long>(record),
-            which == Switch::InfiniteHp ? "infinite HP" : "quick level-up", on ? "on" : "off");
+            which == Switch::InfiniteHp ? "infinite HP" : "quick EXP", on ? "on" : "off");
     return true;
 }
 
@@ -893,21 +921,16 @@ void tick_switches() {
     for (size_t i = 0; i < n; ++i)
         if (rows[i].quick_level) quick_any = true;
     const bool quick_due = quick_any && now - last_quick >= 250;
-    size_t held = 0, levelled = 0;
+    size_t held = 0, gained = 0;
     for (size_t i = 0; i < n; ++i) {
         if (rows[i].infinite_hp && first_protected(rows, n, i)) held += hold_character(rows, n, rows[i]);
-        if (quick_due && rows[i].quick_level && level_up_record(rows[i].record)) {
-            ++levelled;
-            std::lock_guard<std::mutex> lk(st().mu);
-            for (size_t k = 0; k < st().n; ++k)
-                if (st().rows[k].record == rows[i].record && st().rows[k].level < 99) ++st().rows[k].level;
-        }
+        if (quick_due && rows[i].quick_level && add_exp_record(rows[i].record)) ++gained;
     }
     if (quick_due) last_quick = now;
     static size_t said = 0;
-    if ((held || levelled) && held + levelled != said) {
-        said = held + levelled;
-        NXLOG_I(kTag, "shared switches: %zu record(s) held at full HP, %zu levelled this tick", held, levelled);
+    if ((held || gained) && held + gained != said) {
+        said = held + gained;
+        NXLOG_I(kTag, "shared switches: %zu record(s) held at full HP, %zu given EXP this tick", held, gained);
     }
 }
 
@@ -933,10 +956,16 @@ size_t list_live(Row* out, size_t cap) {
         // A record's address can be reused by another character. A maximum seen under another person id is not this one's, so only
         // a row with the same identity (or one where both identities are unknown) carries its maximum forward.
         const bool same_person = r.pid == snap[i].pid || !r.pid || !snap[i].pid;
-        r.max_hp = same_person ? (snap[i].max_hp > r.hp ? snap[i].max_hp : r.hp) : r.hp;
+        // A held 999 is not a maximum: the remembered maximum must stay the unit's real HP, or turning the switch off would put 999 back.
+        const uint32_t seen = r.hp < kInfiniteHp ? r.hp : 0;
+        r.max_hp = same_person ? (snap[i].max_hp > seen ? snap[i].max_hp : seen) : seen;
         r.infinite_hp = snap[i].infinite_hp;
         r.quick_level = snap[i].quick_level;
         r.source = snap[i].source ? snap[i].source : 2;
+        // The group and the save's maximum come from the kept row: read_block knows neither, and this refresh used to wipe the group
+        // on every frame, which left the scan's party choice at 0 while the page was open.
+        r.group = snap[i].group;
+        r.save_max_hp = snap[i].save_max_hp;
         live[kept++] = r;
     }
     {
@@ -990,6 +1019,7 @@ void insert(const Row& r) {
         if (r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
         st().rows[i].pid = r.pid;
         st().rows[i].person = r.person;
+        if (r.group) st().rows[i].group = r.group;   // a hook row kept before the list was readable gets its group here
         if (!st().rows[i].source) st().rows[i].source = 2;
         apply_names_locked(st().rows + i, 1);
         return;
@@ -1016,6 +1046,7 @@ void scan_run() {
     const uint64_t lo = mem::kHeapBase;
     const uint64_t hi = lo + mem::heap_reserved();
     uint64_t pages = 0;
+    size_t shaped = 0;   // candidates that passed the cheap HP/level/EXP gate and reached the full record check
     const size_t before = count();
     for (uint64_t page = lo; page < hi; page += 0x1000) {
         if (mem::heap_rw_pages(page, 0x1000) != 1) continue;
@@ -1032,8 +1063,12 @@ void scan_run() {
             if (hp > 999 || level < 2 || level > 99) continue;
             const uint32_t base = (level - 1u) * 100u;
             if (exp < base || exp > base + 99u) continue;
+            ++shaped;
             Row r;
-            if (read_block(page + i, &r)) insert(r);
+            if (read_block(page + i, &r)) {
+                unit_group(page + i - kRecordInObject, &r.group);
+                insert(r);
+            }
         }
     }
     {
@@ -1074,8 +1109,8 @@ void scan_run() {
         }
     }
     const size_t now = count();
-    NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu party record(s) now (was %zu), group 0x%llx",
-            static_cast<unsigned long long>(pages), now, before, static_cast<unsigned long long>(chosen));
+    NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu shaped, %zu party record(s) now (was %zu), group 0x%llx",
+            static_cast<unsigned long long>(pages), shaped, now, before, static_cast<unsigned long long>(chosen));
     Row rows[kMax];
     const size_t n = list(rows, kMax);
     for (size_t i = 0; i < n && i < 40; ++i)
@@ -1123,17 +1158,26 @@ void tick() {
     rescan();
 }
 
-bool rescan_if_stale(int seconds) {
-    if (g_dropped.exchange(0, std::memory_order_relaxed)) {
-        if (scanning()) {
+bool rescan_if_stale() {
+    // The page calls this on every frame it draws. A long gap since the last call means the page was closed and has opened again:
+    // that is the one time to walk the heap. The gap is seconds, not frames, because the game can hitch (and a walk can stall the
+    // page) without the page ever closing; a short gap must not start another multi-second walk.
+    static int64_t last_call = 0;
+    const int64_t now = now_ms();
+    const bool opened = last_call == 0 || now - last_call > 5000;
+    last_call = now;
+    if (scanning()) return false;
+    // One walk at most every 20 s, whether it was asked for by an open or by a map change: a record that keeps dropping out must
+    // not turn into a scan every frame.
+    const bool quiet = now - g_done_ms.load(std::memory_order_relaxed) >= 20000;
+    if (g_dropped.exchange(0, std::memory_order_relaxed)) {   // a map change frees the old records: drop them and look again
+        if (!quiet) {
             g_dropped.store(1, std::memory_order_relaxed);
             return false;
         }
         return rescan();
     }
-    if (count() != 0) return false;   // nothing was dropped: the rows are current, and the heap is not walked on a timer
-    if (scanning()) return false;
-    if (now_ms() - g_done_ms.load(std::memory_order_relaxed) < static_cast<int64_t>(seconds) * 1000) return false;
+    if (!opened || !quiet) return false;
     return rescan();
 }
 

@@ -19,6 +19,8 @@ struct InstalledMod {
     std::string romfs;   // host folder of romfs/, empty when the mod has none
     bool has_exefs = false;
     std::string exefs;   // host folder of exefs/, empty when the mod has none
+    std::string folder;  // this mod's own folder, relative to the mods root; empty for a listing without one
+    bool enabled = true;  // false when the folder name starts with - or _ (the loader leaves it out)
 };
 
 /// [fs] mods, the folder installed_mods() reads (default "mods"; a relative path is taken from the exe's folder).
@@ -26,5 +28,14 @@ std::string mods_root();
 
 /// The mods the runtime loaded, in the order they are applied.
 std::vector<InstalledMod> installed_mods();
+
+/// Every mod under the mods folder, enabled or not, so the menu can show a switch for each. A disabled mod keeps its name and
+/// content but has no romfs/exefs paths: the loader never looks inside it.
+std::vector<InstalledMod> all_mods();
+
+/// Switches a mod on or off by renaming its folder: off adds a '-' before the folder name, on removes that prefix (or a '_' the
+/// player put there). Applies to the next start of the game. False with `err` set when the folder cannot be renamed, for example
+/// when a code mod's DLL is locked by the running game.
+bool set_mod_enabled(const std::string& folder, bool on, std::string* err);
 
 }  // namespace nxrt

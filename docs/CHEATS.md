@@ -14,8 +14,8 @@ a running game.
 | Cheat | Entry point | Implementation | Required game state | Version dependency | Status |
 | --- | --- | --- | --- | --- | --- |
 | Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
-| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999/34 seen on a live panel, combat test pending |
-| Quick level-up | Same, per-unit switch | `apply_unit` every 250 ms: level + 1, EXP = level × 100, stops at 99 | Found record below level 99 | `unit::MAX_LEVEL` = 99; EXP is the running total the game uses, not a bar | Wired, synthetic. Does **not** synthesize level-up stat gains |
+| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. Switching it off writes the real maximum back: the save's max HP, or the highest HP seen before the hold. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999/34 seen on a live panel; switch-off restore unit-tested, live check pending |
+| EXP +99 | Same, per-unit switch | `apply_unit` / `nxrt::units::add_exp_record` every 250 ms: EXP total + 99, capped at the end of the current level | Found record | EXP is the running total (level − 1) × 100 + 0..99; the cap keeps the record valid | Wired, synthetic. Never writes the level or synthesizes level-up stat gains |
 | Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)` / `nxrt::units::restore_hp`: validate the identity, take the save's maximum HP (or a higher HP the unit was seen at), write every copy of that person | Selected record with a known maximum | Record layout plus `cheats\units-meta.txt` from the save | Wired; in-game evidence below |
 | Level +1 | Same | `apply_unit_action(LevelUp)`: reads the u16 level, writes the next level and its EXP total | Selected record below level 99 | Record layout | Wired, synthetic |
 | Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic |
@@ -174,7 +174,7 @@ beyond the first 40 are not listed, and a cheat cannot be switched on for them.
 | Cheat | Behaviour | Verified |
 | --- | --- | --- |
 | Infinite HP | After the game applies damage, writes the person's maximum HP back into every copy of its record (every 8 ms in the launcher, every frame in the engine). It does not stop the damage calculation and does not claim immunity; it also holds a unit at 0 HP alive by restoring the maximum. | Wired; in-game verification described below. |
-| Quick level-up | Adds one level every 250 ms and writes the matching running EXP total, stopping at level 99. | Synthetic memory tests only. It does **not** synthesize level-up stat gains; the game's own level-up routine remains the authority. |
+| EXP +99 | Adds 99 EXP every 250 ms, capped at the end of the current level. It never writes the level. | Synthetic memory tests only. It does **not** synthesize level-up stat gains; the game's own level-up routine remains the authority. |
 
 A third switch, "max stats", is gone: the record has no stat field, so it could only write HP once, which Infinite HP already does every tick. Infinite HP is not damage prevention: a hit is still calculated, logged and animated, and the HP is corrected before the next draw. Damage types that kill through a path that does not write HP (a scripted removal, for example) are not covered by this mechanism; none has been observed, and none is claimed to be prevented.
 
@@ -224,7 +224,7 @@ Confirmed by that thread and by the game's own data:
   `personal growth + class growth + mount growth`; the table step advances on a level or a certification exam, and the game
   forces at least two stat gains on a step that would otherwise give none. This is a gameplay mechanic; no cheat changes it.
 - The save holds each character's maximum HP, and `cheats\units-meta.txt` carries it to the runtime. The launcher's stat checks
-  accept current HP and the save's maximum in 1–999 and a level in 1–99; Quick level-up stops at 99.
+  accept current HP and the save's maximum in 1–999 and a level in 1–99; EXP +99 stops at the level's end.
 
 HP findings from a live battle (Theodora, 30/34):
 

@@ -2024,15 +2024,14 @@ fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected
         }
     }
     if c.quick_level && level_due {
+        // 99 EXP per tick, never past the end of the current level. The level is not written: the game moves it. The cap keeps
+        // the level/EXP relation that `looks_like_unit` checks, so a full bar stays a valid record.
         let level = u16::from(rec[0x06]);
-        if level < unit::MAX_LEVEL {
-            let next = level + 1;
-            // One byte: the byte at +7 belongs to the game and a two-byte write would clear it.
-            if !mem.write(a + unit::LEVEL, &[next as u8])
-                || !mem.write(a + unit::EXP, &(u32::from(next - 1) * 100).to_le_bytes())
-            {
-                *rejected += 1;
-            }
+        let base = u32::from(level.saturating_sub(1)) * 100;
+        let exp = u32::from_le_bytes(rec[0x0C..0x10].try_into().unwrap());
+        let next = (exp + 99).min(base + 99);
+        if next != exp && !mem.write(a + unit::EXP, &next.to_le_bytes()) {
+            *rejected += 1;
         }
     }
 }
@@ -2093,6 +2092,22 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
 /// Writes the level as one byte: the record keeps a level in a u8 at +6, and the byte at +7 next to it belongs to the game.
 fn write_level(mem: &dyn Memory, a: u64, level: u16) -> bool {
     mem.write(a + unit::LEVEL, &[(level.min(unit::MAX_LEVEL)) as u8])
+}
+
+/// Writes a unit's real maximum HP back after Infinite HP is switched off. Lowering is the point here: the hold left the record at
+/// MAX_HP, so the usual Restore HP rule (never lower a unit) does not apply. The record must still look like a unit.
+pub fn release_hp(mem: &dyn Memory, a: u64, max_hp: u32) -> Result<(), String> {
+    let mut b = [0u8; unit::LEN];
+    if !mem.read(a, &mut b) || !looks_like_unit(&b) {
+        return Err("that unit record is no longer valid; find units again".into());
+    }
+    if max_hp == 0 || max_hp > unit::MAX_HP {
+        return Err("the unit's maximum HP is not known yet; let the game show it at full HP once".into());
+    }
+    if !mem.write(a + unit::HP, &max_hp.to_le_bytes()) {
+        return Err("the game refused the HP write".into());
+    }
+    Ok(())
 }
 
 /// Writes current HP to `max_hp`: the save's maximum HP for the character (see [`meta`]), or the highest HP seen for a record
@@ -3170,9 +3185,26 @@ mod tests {
         assert!(looks_like_unit(&after), "the next tick must still accept the record: {after:?}");
     }
 
-    /// Quick level-up writes the next level and its running EXP total, stops at the cap, and leaves a valid record behind.
+    /// Switching Infinite HP off lowers a held record to its real maximum, and an unknown maximum is refused.
     #[test]
-    fn quick_level_up_writes_the_next_level_and_its_running_total() {
+    fn release_hp_lowers_a_held_record_to_its_maximum() {
+        let m = fake();
+        let mut r = unit_record_with(30, 5);
+        r[0x00..0x04].copy_from_slice(&unit::MAX_HP.to_le_bytes());
+        m.write(HEAP_BASE + 0x100, &r);
+        assert!(release_hp(&m, HEAP_BASE + 0x100, 34).is_ok());
+        assert_eq!(rd(&m, HEAP_BASE + 0x100 + unit::HP, 4), 34, "the held 999 is replaced by the real maximum");
+        assert!(looks_like_unit(&{
+            let mut b = [0u8; unit::LEN];
+            m.read(HEAP_BASE + 0x100, &mut b);
+            b
+        }));
+        assert!(release_hp(&m, HEAP_BASE + 0x100, 0).is_err(), "an unknown maximum is refused");
+    }
+
+    /// Quick EXP adds 99 EXP, leaves the level alone, stops at the end of the level, and leaves a valid record behind.
+    #[test]
+    fn quick_exp_adds_99_without_moving_the_level() {
         let m = fake();
         m.write(HEAP_BASE + 0x100, &unit_record_with(30, 98));
 
@@ -3180,8 +3212,8 @@ mod tests {
         apply_unit(&m, HEAP_BASE + 0x100, UnitCheats { quick_level: true, ..Default::default() }, true, &mut rejected);
         let mut after = [0u8; unit::LEN];
         assert!(m.read(HEAP_BASE + 0x100, &mut after));
-        assert_eq!(u16::from_le_bytes([after[0x06], after[0x07]]), 99);
-        assert_eq!(u32::from_le_bytes(after[0x0C..0x10].try_into().unwrap()), 9800);
+        assert_eq!(u16::from_le_bytes([after[0x06], after[0x07]]), 98);
+        assert_eq!(u32::from_le_bytes(after[0x0C..0x10].try_into().unwrap()), 9799);
         assert!(looks_like_unit(&after));
 
         // At the cap a due tick writes nothing and is not a refusal.
@@ -3516,8 +3548,8 @@ unregistersymbol(diet)
         let c = UnitCheats { infinite_hp: true, quick_level: true };
         apply_unit(&m, at, c, true, &mut rejected);
         assert_eq!(rd(&m, at + unit::HP, 4), u64::from(unit::MAX_HP));
-        assert_eq!(rd(&m, at + unit::LEVEL, 2), 18);
-        assert_eq!(rd(&m, at + unit::EXP, 4), 1700, "a level-up keeps the running EXP total valid");
+        assert_eq!(rd(&m, at + unit::LEVEL, 2), 17, "quick EXP never writes the level");
+        assert_eq!(rd(&m, at + unit::EXP, 4), 1699, "99 EXP, capped at the end of the level");
         assert_eq!(rejected, 0, "the fake accepts every write");
 
         // Maxed out, the level stops at the cap rather than running away.

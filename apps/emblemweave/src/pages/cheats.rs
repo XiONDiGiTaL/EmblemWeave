@@ -558,8 +558,8 @@ const QUICK: [(&str, &str); cheats::QUICK_COUNT] = [
         "current HP is held at 999 every tick, including from 0 HP; the record has no max HP field, the game computes it",
     ),
     (
-        "Quick level-up",
-        "+1 level every quarter second, with the running EXP total the game expects for the new level, up to 99",
+        "EXP +99",
+        "adds 99 EXP every quarter second, up to the end of the current level; it never writes the level",
     ),
 ];
 
@@ -872,7 +872,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.muted),
         );
         ui.label(
-                            crate::i18n::text("Each unit has two switches: Infinite HP (every record of that character is written back to its maximum HP after the game applies damage; it is damage correction, not damage prevention) and Quick level-up (one level every quarter second, with the EXP total that goes with it, to 99). The record holds current HP, level and EXP, and nothing else. Select a unit for the one-shot Restore HP, Level +1, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
+                            crate::i18n::text("Each unit has two switches: Infinite HP (every record of that character is written back to its maximum HP after the game applies damage; it is damage correction, not damage prevention) and EXP +99 (99 EXP every quarter second, up to the end of the current level; the level is never written). The record holds current HP, level and EXP, and nothing else. Select a unit for the one-shot Restore HP, Level +1, Set Level 10 and Reset buttons. The in-game menu's Quick tab (F10) uses this same state.")
                 .size(12.5)
                 .color(p.body),
         );
@@ -1100,6 +1100,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         }
         let empty = HashMap::new();
         let labels = unit_labels(&pairs, app.cheats_ui.meta.as_ref().unwrap_or(&empty), &app.cheats_ui.unit_max);
+        let mut release: Option<(u64, u32)> = None;
         egui::Grid::new("quick-units").num_columns(6).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             if !app.cheats_ui.units.is_empty() {
                 for h in ["Unit", "Lv", "HP", "EXP", QUICK[0].0, QUICK[1].0] {
@@ -1136,9 +1137,13 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     app.cheats_ui.pending_reset = None;
                 }
                 // The record's HP is the game's current HP, read again every frame. The maximum is the save's max HP (written by the
-                // game), raised to the highest HP seen; a record with neither has no maximum and Restore HP is refused.
-                let max = app.cheats_ui.unit_max.entry(a).or_insert(hp);
-                *max = (*max).max(hp).max(label.max_hp);
+                // game), raised to the highest HP seen; a record with neither has no maximum and Restore HP is refused. A held 999 is
+                // not a maximum: letting it into this value would make turning the hold off write 999 straight back.
+                let max = app.cheats_ui.unit_max.entry(a).or_insert(0);
+                if hp < cheats::unit::MAX_HP {
+                    *max = (*max).max(hp);
+                }
+                *max = (*max).max(label.max_hp);
                 let max = *max;
                 ui.label(format!("{level}"));
                 ui.label(format!("{hp} / {max}")).on_hover_text(match app.cheats_ui.meta.as_ref().and_then(|m| m.get(&label.pid)) {
@@ -1153,11 +1158,38 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 for (i, (_, help)) in QUICK.iter().enumerate() {
                     if widgets::toggle(ui, &p, &mut on[i]).on_hover_text(*help).changed() {
                         app.cheats_ui.shared_dirty = true;
+                        // The hold left this record at 999; switching it off gives the character its real HP back now, not at the
+                        // next Restore HP click. The maximum is the save's, or the highest HP seen before the hold.
+                        if i == 0 && !on[0] {
+                            release = Some((a, max));
+                        }
                     }
                 }
                 ui.end_row();
             }
         });
+        if let Some((a, max)) = release {
+            let pid = app.cheats_ui.unit_pids.get(&a).copied().unwrap_or(0);
+            let targets: Vec<u64> = app
+                .cheats_ui
+                .units
+                .iter()
+                .copied()
+                .filter(|&t| t == a || (pid != 0 && app.cheats_ui.unit_pids.get(&t) == Some(&pid)))
+                .collect();
+            let (mut done, mut last) = (0usize, None);
+            for t in targets {
+                match cheats::release_hp(g, t, max) {
+                    Ok(()) => done += 1,
+                    Err(e) => last = Some(e),
+                }
+            }
+            if done > 0 {
+                app.notify(format!("Infinite HP off: HP set back to {max} on {done} record(s)"), Tone::Ok);
+            } else if let Some(e) = last {
+                app.notify(e, Tone::Warn);
+            }
+        }
         if app.cheats_ui.found_total > app.cheats_ui.units.len() {
             ui.label(
                 crate::i18n::text(format!(

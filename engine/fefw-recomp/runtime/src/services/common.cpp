@@ -509,6 +509,85 @@ std::vector<RomfsMod> installed_mods() {
     return out;
 }
 
+namespace {
+void find_all_mods(const std::filesystem::path& dir, const std::string& name, int depth, std::vector<RomfsMod>& out) {
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    if (depth >= 4) return;
+    for (const stdfs::directory_entry& e : stdfs::directory_iterator(dir, ec)) {
+        if (!e.is_directory(ec)) continue;
+        const std::string sub = u8str(e.path().filename());
+        if (sub.empty() || sub[0] == '.') continue;
+        const bool off = sub[0] == '-' || sub[0] == '_';
+        if (!off && is_hex_id(sub) && std::strtoull(sub.c_str(), nullptr, 16) != profile().program_id) continue;   // another title's mods
+        const stdfs::path own = e.path();
+        const bool romfs = stdfs::is_directory(own / "romfs", ec), exefs = stdfs::is_directory(own / "exefs", ec);
+        const std::string rel = name.empty() ? sub : name + "/" + sub;
+        if (romfs || exefs) {
+            RomfsMod m;
+            m.name = rel;
+            m.folder = rel;
+            m.enabled = !off;
+            if (!off) {   // a disabled folder is never opened: its content is not this run's
+                m.romfs = romfs ? u8str(own / "romfs") : std::string();
+                m.has_exefs = exefs;
+                m.exefs = exefs ? u8str(own / "exefs") : std::string();
+            }
+            out.push_back(m);
+            if (off) continue;   // everything below a disabled folder is off with it
+        }
+        find_all_mods(own, rel, depth + 1, out);
+    }
+}
+}  // namespace
+
+std::vector<RomfsMod> all_mods() {
+    std::vector<RomfsMod> out;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::u8path(mods_dir());
+    if (mods_dir().empty() || !std::filesystem::is_directory(root, ec)) return out;
+    try {
+        find_all_mods(root, "", 0, out);
+    } catch (const std::exception& e) {
+        NXLOG_W("mods", "reading %s stopped: %s", mods_dir().c_str(), e.what());
+    }
+    std::sort(out.begin(), out.end(), [](const RomfsMod& a, const RomfsMod& b) {
+        return std::lexicographical_compare(a.name.begin(), a.name.end(), b.name.begin(), b.name.end(),
+                                            [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
+    });
+    return out;
+}
+
+bool set_mod_enabled(const std::string& folder, bool on, std::string* err) {
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    const stdfs::path root = stdfs::u8path(mods_dir());
+    const stdfs::path p = root / stdfs::u8path(folder);
+    if (!stdfs::is_directory(p, ec)) {
+        if (err) *err = "the mod's folder is not there any more; look for mods again";
+        return false;
+    }
+    const std::string leaf = u8str(p.filename());
+    const bool off = !leaf.empty() && (leaf[0] == '-' || leaf[0] == '_');
+    if (off == !on) return true;   // already in the wanted state
+    if (on && leaf.size() < 2) {
+        if (err) *err = "the folder name has no name after the prefix to restore";
+        return false;
+    }
+    const stdfs::path q = p.parent_path() / stdfs::u8path(on ? leaf.substr(1) : "-" + leaf);
+    if (stdfs::exists(q, ec)) {
+        if (err) *err = "a folder with the other name already exists beside this one";
+        return false;
+    }
+    stdfs::rename(p, q, ec);
+    if (ec) {
+        if (err) *err = "the folder could not be renamed: " + ec.message() + " (a code mod's DLL may be locked by the running game)";
+        return false;
+    }
+    NXLOG_I("mods", "%s is now %s; it applies at the next start", folder.c_str(), on ? "on" : "off");
+    return true;
+}
+
 std::string aoc_dir() { return config_get_str("aoc", "dir", "game/dlc"); }
 
 std::vector<AddOnContent> installed_aoc() {
@@ -561,5 +640,9 @@ std::string mods_root() {
 }
 
 std::vector<InstalledMod> installed_mods() { return services::installed_mods(); }
+
+std::vector<InstalledMod> all_mods() { return services::all_mods(); }
+
+bool set_mod_enabled(const std::string& folder, bool on, std::string* err) { return services::set_mod_enabled(folder, on, err); }
 
 }  // namespace nxrt

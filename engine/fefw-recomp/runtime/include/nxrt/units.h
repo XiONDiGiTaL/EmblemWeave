@@ -101,8 +101,8 @@ struct SharedRow {
 size_t shared_extra(SharedRow* out, size_t cap);
 
 /// Applies the per-unit switches to the rows this engine keeps: Infinite HP holds each flagged character at 999 HP (the game still
-/// applies the damage, and a hit of 999 or more can defeat the unit), and Quick level-up adds a level every 250 ms with the matching
-/// EXP total. Called every frame; the flags come from the shared file.
+/// applies the damage, and a hit of 999 or more can defeat the unit), and Quick EXP adds 99 EXP every 250 ms, up to the end of the
+/// current level, without writing the level. Called every frame; the flags come from the shared file.
 void tick_switches();
 
 /// Called by the hooks with a pointer that is certainly a unit object. The block at +kRecord is read and kept when its fields agree.
@@ -154,9 +154,9 @@ bool scanning();
 /// scan is running.
 bool rescan();
 
-/// The same, when the last scan ended at least `seconds` ago. The F1 page calls it while it is open, so the rows follow the
-/// map the player is on instead of the screen the page was first opened on.
-bool rescan_if_stale(int seconds);
+/// Called by the F1 page on every frame it draws. It walks the heap once when the page opens (a gap since the last call) and again
+/// when the map changes (a kept record stopped validating). A page left open does not scan on a timer.
+bool rescan_if_stale();
 
 /// The unit cheats the F1 page runs on one kept record. Only fields the live block proved are written (HP, level, EXP);
 /// max stats are not offered because the stat fields are not verified in this block.

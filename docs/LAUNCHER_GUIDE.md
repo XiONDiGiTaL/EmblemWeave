@@ -67,7 +67,8 @@ Mods are made and hosted by their authors. EmblemWeave does not review or host t
 
 ## Cheats
 
-- **Quick cheats** are per-unit switches for the units found in memory: infinite HP, quick level-up and max stats. Search again after a map loads.
+- **Quick cheats** are per-unit switches for the units found in memory: infinite HP, EXP +99 and max stats. Search again after a map loads.
+- **Mod switches in the game**: the F1 menu's Mods tab lists every installed mod, off ones included, with an on/off switch. A switch renames the mod's folder (a leading `-` means off) and takes effect at the next start; the tab then offers **Reload game**, which starts the game again for you.
 - **Atmosphere codes** can be pasted or imported as `.txt`; each is switched on or off and applied while the game runs. Data writes, pointer chains, conditionals, loops and button tests work; instruction patches do not.
 - **Cheat Engine tables** (`.CT`) support `aobscan`/`aobscanregion`; their values are live, editable and freezable.
 
