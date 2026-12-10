@@ -66,7 +66,7 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 18 | Save Editor | **Proven** on a copy: edit, save, `.orig` byte-identical, reopen, restore byte-identical. The game loading an edited slot is **not proven**. |
 | 19 | Updater | **Not tested.** |
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
-| 21 | E: drive installation | **Not updated, and it already reports 0.1.47.** `E:\EmblemWeave\EmblemWeave.exe` has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
+| 21 | E: drive installation | **Updated on 2026-12-10 with a backup** — see "Fourth pass" below. It reports 0.1.47. `E:\EmblemWeave\EmblemWeave.exe` has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
 
 ## Third pass, 2026-12-10: native Linux build and shader-order validation
@@ -268,3 +268,53 @@ side and the launcher's writer were both built; only the launcher's writer did n
 - **E: update, tag and release:** these follow the acceptance pass, which did not pass.
 
 No test result on this page is inferred. Where a check did not run, the table says so.
+
+## Fourth pass, 2026-12-10: mod source links, release build, E: drive update, live run
+
+### Source links for mods that have no GameBanana page
+
+`nxrt::mod_info::source_url()` and `allowed_source_url()` are new; the F1 Mods tab now shows a **Source** button for
+Trinity, Trinity Core and UNBURGER, and the hover card and Details window show the address. Only `https` on
+`github.com`, `gamebanana.com` or `www.gamebanana.com` is accepted, and the whole host is compared, so a record that
+names any other host gives no link. New group `svc_mod_info` covers both rules.
+
+```bash
+# Linux base, WSL2 Ubuntu 26.04.1, clang 21.1.8
+bash engine/fefw-recomp/runtime/scripts/build_linux.sh --tests
+# 100% tests passed, 0 tests failed out of 66   (svc_mod_info among them)
+```
+
+### Windows build and deployment
+
+| Item | Command | Result |
+|---|---|---|
+| Engine | `cmake --build build/release --target fefw -j 10` | `[120/120] Linking CXX executable fefw.exe`, exit 0 |
+| Launcher | `cargo build --release -p emblemweave` | `Finished release profile in 7m 54s`, 27,618,816-byte `EmblemWeave.exe` |
+
+Deployment, each target backed up first:
+
+| Target | Backup | Check |
+|---|---|---|
+| `C:\Users\xiond\AppData\Roaming\EmblemWeave\play\fefw.exe` | `fefw.exe.pre-20261210-shaderorder`, `fefw.exe.pre-20261210-modsource` | SHA-256 of the deployed file equals the built one (`6dd1d0c0…`) |
+| `E:\EmblemWeave\EmblemWeave.exe` | `EmblemWeave.exe.pre-20261210-modsource` | FileVersion 0.1.47, ProductVersion 0.1.47 |
+
+User data was not touched: saves stay in `C:\Users\xiond\AppData\Roaming\EmblemWeave\save`, mods in
+`...\play\mods`, and the 45 earlier `EmblemWeave.exe.pre-*` backups are still in place.
+
+### Live run of the deployed build (Windows, this machine)
+
+The game was started from the deployed engine and reached a battle scene with Theodora. From its own `fefw.log`:
+
+- `hitch: 596 frames in 10.0 s: mean 59.5 fps, 1% low 39.5 fps, worst 65.7 ms, 4 over 2x the median (16.7 ms)`.
+- `budget`: render thread work p50 4.3 ms, p99 8.2 ms, max 21.5 ms; game thread frame p99 33.1 ms; GPU/swapchain waits
+  p99 0.3 ms; 8 slow frames = 5 waiting for the game, 3 render-thread work, 0 GPU.
+- `audio: sink xaudio2: queue avg 43.7 ms (35.0..45.0 ms), underruns +0 (0), dropped +0, written 48043 frames/s`.
+- `fefw: game clock: 1.000x real time over 10 s` and `nvn.pipe`: 1870 cached pipeline keys, 0 still to build.
+
+**Not verified in this run:** the new **Source** button. F1 did not open the overlay in this session. The game received
+Enter and mouse input (its log shows `mouse captured` and the attract changed scene), but no frame showed the panel.
+A control test ruled out a regression from this change: the engine build from before the change (`fefw.exe.pre-20261210-modsource`,
+SHA-256 `7b731eb5…`) was put back and pressed the same way, and it also stayed on the attract and story scenes. Those
+states are the difference, not the build: the earlier menu screenshots were taken in a playable battle. To confirm the
+button on screen, open the F1 menu in a battle (not the attract loop or a cutscene) and look at the TrinityCore or
+UNBURGER row. Screenshots `ingame-*.png` and `old-1.png` in the work folder record this run.

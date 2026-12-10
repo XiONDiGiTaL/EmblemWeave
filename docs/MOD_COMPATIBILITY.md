@@ -8,6 +8,22 @@ Last tested: **2026-12-06** · EmblemWeave **0.1.47** · bundled Trinity **0.3.0
 (`apps/emblemweave/src/trinity_bundle.rs:13`) · game update **131072**, main build ID
 `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`.
 
+## Links in the F1 menu
+
+The Mods tab opens a source link for a mod that has one. GameBanana installs link to their mod page; the mods that do not
+come from that page link to their own project, and the menu checks the address first (https on github.com or
+gamebanana.com only):
+
+| Mod | Link |
+|---|---|
+| Trinity Core (installed as `TrinityCore`) | https://github.com/XiONDiGiTaL/Trinity, from the `source` in its own `emblemweave.json` |
+| Trinity | the same repository, its authoritative source |
+| UNBURGER (`_FEFW-UNBURGER-Honorifics`, `_FEFW-UNBURGER-No-Honorifics`) | https://github.com/rsc-pl/Fire-Emblem-Fortune-Weave-Unburger, named in the engine because the install records an empty source |
+| Any mod whose record names another host | no link: the address is refused rather than opened |
+
+Runtime test group `svc_mod_info` covers these rules; whether the button is on screen was not observed yet (the F1 menu
+did not open in the attract/story states used on 2026-12-10).
+
 ## Status vocabulary
 
 | Status | Meaning here |
