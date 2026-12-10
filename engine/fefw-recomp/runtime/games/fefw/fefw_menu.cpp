@@ -2243,8 +2243,8 @@ void cheats_page() {
         ImGui::EndChild();
         if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr("Only the player's units on the current map are listed: enemies, off-map story units and the "
-                                     "roster are skipped. Click a unit to pick it; the buttons above act on it. The name comes from the "
+        ImGui::TextDisabled("%s", tr("The player's party list on the current map is listed when the game exposes it: enemies, off-map "
+                                     "story units and save copies are then skipped. Click a unit to pick it; the buttons above act on it. The name comes from the "
                                      "game's own person id, read live; a record whose identity does not check says Unknown Unit. Copies of one "
                                      "character share a name and are numbered, and Restore HP writes all of them. Max is the save's maximum "
                                      "HP, raised to the highest HP seen; game means the game's own hook offered the record, scan means only a "
@@ -2296,9 +2296,10 @@ void cheats_page() {
         nxrt::units::set_infinite_hp(all_inf);   // the frame tick fills the rows while this ini key is on
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr("Damage correction, not damage prevention: the game still calculates the hit, then this writes the "
-                                 "character's maximum HP back before the frame is drawn. Every record of the same person id is held, so a "
-                                 "duplicate copy cannot keep the damage. The per-unit switches are the same state the launcher shows."));
+            ImGui::TextDisabled("%s", tr("Holds current HP at 999 for every record of the same person id. The panel shows 999/34 because "
+                                     "max HP is computed by the game and is not stored in the unit object; the game keeps and draws the "
+                                     "u32 current HP above the maximum. This is extra HP, not immunity: a hit of 999 or more can still defeat "
+                                     "the unit. A 90-damage critical hit leaves 909. Turning the switch off writes the real maximum HP back."));
     if (all_inf && found == 0 && nextra == 0)
         ImGui::TextWrapped("%s", tr("No record yet: the HP stays full once a record is found."));
 

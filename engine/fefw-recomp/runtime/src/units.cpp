@@ -75,6 +75,9 @@ State& st() {
 /// Set by `list_live` when it dropped a record. The page then walks the heap once, so a transition that invalidated some rows
 /// and left others rebuilds the whole list instead of showing a partial one.
 std::atomic<int> g_dropped{0};
+/// The list header of the player's party on this map. The scan picks the list with the most save-known people; a hook offer may set
+/// it first. Rows outside it are other teams (enemies, story units) and are not kept.
+std::atomic<uint64_t> g_player_group{0};
 
 bool recently_noted(uint64_t p) {
     for (const std::atomic<uint64_t>& a : st().last)
@@ -197,6 +200,26 @@ void dump_hex(const char* what, uint64_t addr) {
     NXLOG_I(kTag, "  %s 0x%llx: %s", what, static_cast<unsigned long long>(addr), hex);
 }
 
+/// True when `object` is a member of the list whose header is at `object + kGroup`. The header holds the head and tail, and every
+/// member's +kNext points at the next member. A save copy has the record shape but no such list, so it is refused here.
+bool unit_group(uint64_t object, uint64_t* out) {
+    uint64_t group = 0;
+    if (!peek(object + kGroup, &group, 8) || group < 0x7800000000ull || group >= 0x7c0000000ull) return false;
+    uint64_t head = 0;
+    if (!peek(group, &head, 8) || head < 0x7800000000ull || head >= 0x7c0000000ull) return false;
+    uint64_t o = head;
+    for (size_t i = 0; i < kGroupMax && o; ++i) {
+        if (o == object) {
+            if (out) *out = group;
+            return true;
+        }
+        uint64_t next = 0;
+        if (!peek(o + kNext, &next, 8)) return false;
+        o = (next >= 0x7800000000ull && next < 0x7c0000000ull) ? next : 0;
+    }
+    return false;
+}
+
 /// Checks the block at `record` and fills `out`. False when the page is not readable or the values cannot be a unit's.
 bool read_block(uint64_t record, Row* out) {
     if (!record || (record & 3)) return false;
@@ -210,10 +233,11 @@ bool read_block(uint64_t record, Row* out) {
     uint64_t first = 0, self = 0;
     if (!peek(object, &first, 8) || !peek(object + 8, &self, 8)) return false;
     if (first < 0x7100000000ull || first >= 0x7200000000ull || self != object) return false;
-    // Only the player's units on this map are kept. The same record shape is used by off-map story units (side 0) and enemies
-    // (side 4); showing those in the cheats table made the list look like a roster instead of the battle.
-    uint32_t side = 0;
-    if (!peek(object + kSide, &side, 4) || side != kPlayerSide) return false;
+    // The player's units on a map share one list; a save copy with the same record shape has no list. The side at +0x568 is per
+    // unit, not per team, so it is not used to pick the party. A record whose list cannot be read is still kept with group 0:
+    // a map that hides the list must not empty the table, and the scan's group choice still prefers a readable party list.
+    uint64_t group = 0;
+    unit_group(object, &group);
     // The block has two padding runs: +4..+6 and +8..+0xC are zero in every copy found on a battle map. Without this check the
     // HP/level/EXP shape alone matches tens of thousands of zero-ish heap runs.
     if (b[4] || b[5] || b[8] || b[9] || b[10] || b[11]) return false;
@@ -231,6 +255,7 @@ bool read_block(uint64_t record, Row* out) {
     const uint32_t base = (level - 1u) * 100u;
     if (exp < base || exp > base + 99u) return false;
     out->record = record;
+    out->group = group;
     out->hp = hp;
     out->level = level;
     // The identity is read with the block every time, so a reused record cannot show the name of the unit it replaced.
@@ -295,6 +320,13 @@ void offer_log(const Offer& o, bool was_unit) {
 
 /// Keeps one checked record, or raises its max HP when the same record offers a higher HP. `offered` and `site` are for the log line.
 void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
+    // The hook may see any unit the game copies (a forecast can name an enemy). Once the party's list is known, a row from another
+    // list is not kept; the scan's named-list choice replaces it when names are available.
+    const uint64_t known_group = g_player_group.load(std::memory_order_relaxed);
+    if (r.group) {
+        if (known_group && r.group != known_group) return;
+        if (!known_group) g_player_group.store(r.group, std::memory_order_relaxed);
+    }
     bool dump_it = false;
     bool is_new = false;
     {
@@ -402,27 +434,22 @@ void set_infinite_hp(bool on) {
     std::string err;
     if (!config_write("cheats", "infinite_hp", on ? "1" : "0", &err))
         NXLOG_W(kTag, "could not save the infinite HP switch: %s", err.c_str());
-    NXLOG_I(kTag, "infinite HP %s", on ? "on: every kept record is held at its max HP" : "off");
+    NXLOG_I(kTag, "infinite HP %s", on ? "on: every kept record is held at 999 HP" : "off");
 }
 
-/// Holds one character at its best known maximum: every kept row with the same person id (or, when the identity is unknown, this
-/// record alone) is written when the game has lowered it. Never lowers a unit that is above the known maximum. Returns how many rows
-/// are at the maximum after the call.
+/// Holds one character at the high HP target: every kept row with the same person id (or, when the identity is unknown, this record
+/// alone) is written when the game has lowered it. Never lowers a unit that is above the target. Returns how many rows are at the
+/// target after the call.
 size_t hold_character(const Row* rows, size_t n, const Row& who) {
     uint64_t targets[kMax];
     size_t nt = 0;
-    uint32_t want = who.save_max_hp ? who.save_max_hp : who.max_hp;
-    bool save_known = who.save_max_hp != 0;
+    // The target is the held HP, not the save's maximum: a critical hit can exceed a small maximum, and the game keeps and draws a
+    // u32 current HP above the maximum (a live panel showed 999/34). Max HP is computed by the game and is not in the unit object,
+    // so only current HP can be raised. A hit of 999 or more can still defeat the unit; this is extra HP, not immunity.
+    const uint32_t want = kInfiniteHp;
     for (size_t j = 0; j < n; ++j) {
         const bool same = rows[j].record == who.record || (who.pid && rows[j].pid == who.pid);
         if (!same) continue;
-        // The save's maximum wins over a highest HP seen, which may belong to a unit that used this address before.
-        if (rows[j].save_max_hp) {
-            if (!save_known || rows[j].save_max_hp > want) want = rows[j].save_max_hp;
-            save_known = true;
-        } else if (!save_known && rows[j].max_hp > want) {
-            want = rows[j].max_hp;
-        }
         bool seen = false;
         for (size_t k = 0; k < nt; ++k)
             if (targets[k] == rows[j].record) seen = true;
@@ -469,7 +496,7 @@ size_t fill_hp() {
     static size_t logged = 0;
     if (written && logged != written) {
         logged = written;
-        NXLOG_I(kTag, "infinite HP: %zu record(s) held at full HP", written);
+        NXLOG_I(kTag, "infinite HP: %zu record(s) held at %u HP", written, kInfiniteHp);
     }
     return written;
 }
@@ -795,11 +822,16 @@ bool shared_push() {
 }
 
 bool set_switch(uint64_t record, Switch which, bool on) {
+    uint64_t restore[kMax];
+    size_t nr = 0;
+    uint32_t restore_hp = 0;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         bool found = false;
+        uint32_t pid = 0;
         for (size_t i = 0; i < st().n; ++i) {
             if (st().rows[i].record != record) continue;
+            pid = st().rows[i].pid;
             (which == Switch::InfiniteHp ? st().rows[i].infinite_hp : st().rows[i].quick_level) = on;
             found = true;
         }
@@ -809,7 +841,21 @@ bool set_switch(uint64_t record, Switch which, bool on) {
             found = true;
         }
         if (!found) return false;
+        // Turning the hold off gives the character its real maximum back; leaving 999 in place would keep the extra HP for the
+        // rest of the battle while the switch says off. The save's maximum is the authority when it is known.
+        if (which == Switch::InfiniteHp && !on) {
+            uint32_t save_mx = 0, seen_mx = 0;
+            for (size_t i = 0; i < st().n; ++i) {
+                if (st().rows[i].record != record && !(pid && st().rows[i].pid == pid)) continue;
+                if (st().rows[i].save_max_hp > save_mx) save_mx = st().rows[i].save_max_hp;
+                if (st().rows[i].max_hp > seen_mx) seen_mx = st().rows[i].max_hp;
+                if (st().rows[i].record && nr < kMax) restore[nr++] = st().rows[i].record;
+            }
+            restore_hp = save_mx ? save_mx : seen_mx;
+        }
     }
+    if (restore_hp)
+        for (size_t i = 0; i < nr; ++i) poke(restore[i] + kHp, &restore_hp, 4);
     shared_push();
     NXLOG_I(kTag, "record 0x%llx: %s %s", static_cast<unsigned long long>(record),
             which == Switch::InfiniteHp ? "infinite HP" : "quick level-up", on ? "on" : "off");
@@ -970,7 +1016,6 @@ void scan_run() {
     const uint64_t lo = mem::kHeapBase;
     const uint64_t hi = lo + mem::heap_reserved();
     uint64_t pages = 0;
-    size_t other_side = 0;   // same record shape, but not a player unit on this map: counted for the log, never kept
     const size_t before = count();
     for (uint64_t page = lo; page < hi; page += 0x1000) {
         if (mem::heap_rw_pages(page, 0x1000) != 1) continue;
@@ -987,10 +1032,6 @@ void scan_run() {
             if (hp > 999 || level < 2 || level > 99) continue;
             const uint32_t base = (level - 1u) * 100u;
             if (exp < base || exp > base + 99u) continue;
-            if (page + i >= kRecordInObject) {
-                uint32_t side = 0;
-                if (peek(page + i - kRecordInObject + kSide, &side, 4) && side != kPlayerSide) ++other_side;
-            }
             Row r;
             if (read_block(page + i, &r)) insert(r);
         }
@@ -1003,9 +1044,38 @@ void scan_run() {
                     p.max_hp > st().rows[i].max_hp)
                     st().rows[i].max_hp = p.max_hp;
     }
+    // The player's party is the list with the most save-known people; then the longest list. Enemies and story units form other lists,
+    // and a save copy belongs to none, so this keeps the table on the units the player has on this map.
+    uint64_t chosen = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        size_t best_known = 0, best_n = 0;
+        for (size_t i = 0; i < st().n; ++i) {
+            const uint64_t g = st().rows[i].group;
+            if (!g) continue;
+            size_t known = 0, cnt = 0;
+            for (size_t j = 0; j < st().n; ++j)
+                if (st().rows[j].group == g) {
+                    ++cnt;
+                    if (st().rows[j].save_max_hp) ++known;
+                }
+            if (known > best_known || (known == best_known && cnt > best_n)) {
+                best_known = known;
+                best_n = cnt;
+                chosen = g;
+            }
+        }
+        if (chosen) {
+            size_t w = 0;
+            for (size_t i = 0; i < st().n; ++i)
+                if (st().rows[i].group == chosen) st().rows[w++] = st().rows[i];
+            st().n = w;
+            g_player_group.store(chosen, std::memory_order_relaxed);
+        }
+    }
     const size_t now = count();
-    NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu player record(s) now (was %zu), %zu other-side record(s) skipped",
-            static_cast<unsigned long long>(pages), now, before, other_side);
+    NXLOG_I(kTag, "heap scan: %llu committed page(s), %zu party record(s) now (was %zu), group 0x%llx",
+            static_cast<unsigned long long>(pages), now, before, static_cast<unsigned long long>(chosen));
     Row rows[kMax];
     const size_t n = list(rows, kMax);
     for (size_t i = 0; i < n && i < 40; ++i)

@@ -14,7 +14,7 @@ a running game.
 | Cheat | Entry point | Implementation | Required game state | Version dependency | Status |
 | --- | --- | --- | --- | --- | --- |
 | Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
-| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is written back to its maximum HP after damage. This is damage correction, not damage prevention. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer | Wired; see the in-game evidence below |
+| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999/34 seen on a live panel, combat test pending |
 | Quick level-up | Same, per-unit switch | `apply_unit` every 250 ms: level + 1, EXP = level × 100, stops at 99 | Found record below level 99 | `unit::MAX_LEVEL` = 99; EXP is the running total the game uses, not a bar | Wired, synthetic. Does **not** synthesize level-up stat gains |
 | Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)` / `nxrt::units::restore_hp`: validate the identity, take the save's maximum HP (or a higher HP the unit was seen at), write every copy of that person | Selected record with a known maximum | Record layout plus `cheats\units-meta.txt` from the save | Wired; in-game evidence below |
 | Level +1 | Same | `apply_unit_action(LevelUp)`: reads the u16 level, writes the next level and its EXP total | Selected record below level 99 | Record layout | Wired, synthetic |
@@ -79,12 +79,14 @@ buttons act on the selected row inside the engine: **Restore HP**, **Level +1**,
 its identity first, refuses a level outside 1–99, and writes only HP (+0), level
 (+6) and the EXP total (+0xC); the updated row is stored and the write is logged.
 
-Only the player's units on the current map are listed. The unit object holds a
-u32 side at +0x568: in a live battle the player's three units read 1, two
-off-map story units read 0 and the three wolves read 4. The record shape alone
-matches all of them, so the side is checked with every block read, and enemies,
-off-map story units and the roster are skipped. A scan that finds no side-1
-record shows no rows; it never falls back to the other sides.
+Only the player's party on the current map is listed. The party's units share
+one list: object + 0x1b8 points at the list header (head, tail) and each
+member's + 0x1b0 points at the next member. On a live battle the party list
+held Theodora, Lilian and Lysander; the wolves were in another list. A save
+copy can have the same record shape but has no such list, so it is rejected.
+The scan keeps the list with the most save-known people, then the longest list.
+The u32 at + 0x568 is per unit, not per team (the selected lord read 2 while
+his allies read 1 and enemies read 4), so it does not select the party.
 
 The columns are **Unit**, **HP**, **Lv**, **Source**, **Record** and the two
 switches. The unit's name is the primary label, with a copy number while more
@@ -208,7 +210,34 @@ carry the character's base-stat table or a replayable level-up history, and
 subtracting estimated growths would corrupt a legitimate character. A true
 stat reset needs the game's base-stat data and has not been implemented.
 
-## Cheat Engine tables
+### Stat model and HP limits
+
+A GameFAQs thread (board 559193, topic 81204307, "Maxing character stats to 99") was read in full. It is about level-up RNG and
+stat maxing, not about critical hits or a damage formula.
+
+Confirmed by that thread and by the game's own data:
+
+- Nine stats: HP, Strength, Magic, Speed, Dexterity, Defense, Resistance, Luck, Charm. The game's own stat labels and the save
+  layout use the same order.
+- Trained stats top out at 99 (the thread writes 99★). The runtime level is 1–99 and the engine's level writes refuse outside it.
+- A level-up rolls one number per stat from a fixed per-character table. A stat gains +1 when the roll is below
+  `personal growth + class growth + mount growth`; the table step advances on a level or a certification exam, and the game
+  forces at least two stat gains on a step that would otherwise give none. This is a gameplay mechanic; no cheat changes it.
+- The save holds each character's maximum HP, and `cheats\units-meta.txt` carries it to the runtime. The launcher's stat checks
+  accept current HP and the save's maximum in 1–999 and a level in 1–99; Quick level-up stops at 99.
+
+HP findings from a live battle (Theodora, 30/34):
+
+- Current HP is a u32 at record + 0. Writing 99 and then 999 kept the value, and the unit panel drew **999 / 34** with no
+  truncation or clipping. The current HP is therefore not limited to the maximum and is not clamped while the game is paused.
+- Maximum HP is not stored in the unit object. A search of the whole object found no field equal to 34; the panel computes it.
+  A runtime write can raise current HP but not the displayed maximum, so 999/34 is the honest result.
+- A 90-damage critical hit against 999 HP leaves 909 and cannot defeat the unit. A single hit of 999 or more can still defeat it;
+  true damage prevention needs the damage path and is not implemented. The damage site at main + 0x165b1f0 is only probed today,
+  and it is not proven to be the only place that lowers HP.
+- Infinite HP holds 999 instead of the maximum, and writes the real maximum back when the switch is turned off.
+
+# Cheat Engine tables
 
 `aobscan*` scripts find their symbols in the game's memory; `registersymbol` is accepted and code injection is not.
 An entry whose script uses commands EmblemWeave cannot run shows the warning and has no switch, rather than a switch

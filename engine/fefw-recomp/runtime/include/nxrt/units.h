@@ -16,9 +16,10 @@
 // points at the game's `PID_<name>` string, and +0x10 holds the person index. A name is shown only when both the pointer and that
 // string check; otherwise the row says `Unknown Unit`. HP, level, address proximity and scan order are never used to guess a name.
 //
-// Side: the object also holds a u32 at +0x568. In a live battle the player's three units read 1, two off-map story units read 0, and
-// the three wolves read 4. Only side 1 is kept: the table must show the units the player has on this map, not the roster, story
-// units or enemies. The record shape alone matches all of them, so the side is checked with every block read.
+// Group: the player's units on a map share one list. Object + 0x1b8 points at the list header (head, tail), and every member's
+// +0x1b0 is the next member. On a live battle the party list held Theodora, Lilian and Lysander; the wolves were in another list.
+// The side u32 at +0x568 is per unit, not per team (the selected lord read 2 while his allies read 1), so it cannot select the
+// party. A save copy with a valid record shape sits outside a list and is rejected by the list walk.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -33,13 +34,18 @@ constexpr uint64_t kLevel = 0x06;        // u16 level (1-99)
 constexpr uint64_t kExp = 0x0c;          // u32 running total, (level - 1) * 100 + exp into the level
 constexpr uint64_t kCopyBase = 0x7b0;    // the copy routine's argument is the unit + this
 constexpr uint64_t kIdentity = 0x188;    // unit object + this is a pointer to the identity record
-constexpr uint64_t kSide = 0x568;        // u32 map side: 1 = a player unit on this map, 0 = not deployed, 4 = enemy
-constexpr uint32_t kPlayerSide = 1;      // only units the player controls on the current map are listed or written
+constexpr uint32_t kInfiniteHp = 999;     // held current HP; the u32 field and the panel take 999 (shown as 999/34) without truncation
+constexpr uint64_t kGroup = 0x1b8;       // unit object + this is its list header: +0 head, +8 tail, members linked at +0x1b0
+constexpr uint64_t kNext = 0x1b0;        // unit object + this is the next member of the same list
+constexpr size_t kGroupMax = 32;         // a deployment is far smaller; a longer walk means the header is not a unit list
+// The u32 at +0x568 is a per-unit marker, not a team: a selected lord read 2 while his allies read 1, and enemies read 4. It is not
+// used to pick the party; the list is.
 constexpr size_t kMax = 128;             // records kept; a party and its copies are far fewer
 constexpr size_t kName = 40;             // display name, including the terminating zero
 
 struct Row {
     uint64_t record = 0;   // the stat block (unit object + kRecord)
+    uint64_t group = 0;    // the unit list header this object belongs to (object + kGroup)
     uint32_t hp = 0;
     uint32_t max_hp = 0;   // the best known maximum: the save's max HP, raised to the highest HP seen
     uint32_t level = 0;
@@ -94,9 +100,9 @@ struct SharedRow {
 /// The rows only the launcher found, newest last. Returns how many were written (at most `cap`).
 size_t shared_extra(SharedRow* out, size_t cap);
 
-/// Applies the per-unit switches to the rows this engine keeps: Infinite HP writes each flagged character's max HP back into the HP
-/// field after the game applies damage (it does not stop the damage calculation), and Quick level-up adds a level every 250 ms with
-/// the matching EXP total. Called every frame; the flags come from the shared file.
+/// Applies the per-unit switches to the rows this engine keeps: Infinite HP holds each flagged character at 999 HP (the game still
+/// applies the damage, and a hit of 999 or more can defeat the unit), and Quick level-up adds a level every 250 ms with the matching
+/// EXP total. Called every frame; the flags come from the shared file.
 void tick_switches();
 
 /// Called by the hooks with a pointer that is certainly a unit object. The block at +kRecord is read and kept when its fields agree.
@@ -123,9 +129,9 @@ bool read(uint64_t record, Row* out);
 bool infinite_hp();
 void set_infinite_hp(bool on);
 
-/// Writes each protected character's max HP into its HP field. Protection follows the person id when the identity is known, so every
-/// copy of that character is held and no other unit is touched. Returns how many records were written; a record already at its max is
-/// left alone, and one that no longer reads as a unit is skipped, so a stale pointer cannot write anywhere.
+/// Writes 999 into each protected character's HP field. Protection follows the person id when the identity is known, so every copy of
+/// that character is held and no other unit is touched. Returns how many records are at the target; a record already at 999 is left
+/// alone, and one that no longer reads as a unit is skipped, so a stale pointer cannot write anywhere. This is extra HP, not immunity.
 size_t fill_hp();
 
 /// How many records are kept and how many offers arrived in total (the ratio shows the hooks are running).
