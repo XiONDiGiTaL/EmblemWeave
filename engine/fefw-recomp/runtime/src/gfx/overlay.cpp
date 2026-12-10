@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -51,6 +52,20 @@
 namespace nxrt::gfx {
 namespace {
 constexpr const char* kTag = "overlay";
+
+// ---- menu pictures (ui_image_rgba) ---------------------------------------------------------------------------------
+// Textures the menu uploads for itself, the Mods tab's previews: the device they were made on, and the list freed with
+// the overlay. Defined at the end of this file.
+struct MenuImage {
+    Image image;
+    VkSampler sampler = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+};
+std::mutex g_menu_image_mu;
+std::vector<MenuImage> g_menu_images;
+Device* g_menu_device = nullptr;
+void menu_image_device_set(Device* device);
+void menu_image_release_all();
 
 ImGuiKey map_key(int sc) {
     if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return static_cast<ImGuiKey>(ImGuiKey_A + (sc - SDL_SCANCODE_A));
@@ -694,6 +709,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
         return nullptr;
     }
     s.backend_ready = true;
+    menu_image_device_set(ctx.device);
     NXLOG_I(kTag, "overlay ready (toggle key %s)", SDL_GetScancodeName(static_cast<SDL_Scancode>(s.toggle_sc)));
     return o;
 }
@@ -702,6 +718,7 @@ Overlay::~Overlay() {
     if (!impl_) return;
     if (impl_->ctx.device) impl_->ctx.device->wait_idle();
     impl_->composite.shutdown();
+    menu_image_release_all();
     if (impl_->backend_ready) ImGui_ImplVulkan_Shutdown();
     if (impl_->imgui) ImGui::DestroyContext(impl_->imgui);
     delete impl_;
@@ -1481,6 +1498,115 @@ void Overlay::draw(const FrameInfo& f) {
 
 void Overlay::install_on_renderer() {
     impl_->ctx.renderer->set_overlay_hook([this](const FrameInfo& f) { draw(f); });
+}
+
+// ---- menu pictures ------------------------------------------------------------------------------------------------
+// A picture for the menu: an image the device owns, a sampler, and the descriptor set ImGui draws it with. The menu
+// asks once per mod page; the registry frees them with the overlay, so a page that scrolls away does not leak.
+namespace {
+void menu_image_device_set(Device* device) {
+    std::lock_guard<std::mutex> lk(g_menu_image_mu);
+    g_menu_device = device;
+}
+
+void menu_image_release_all() {
+    std::vector<MenuImage> images;
+    Device* device = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_menu_image_mu);
+        images.swap(g_menu_images);
+        device = g_menu_device;
+        g_menu_device = nullptr;
+    }
+    for (MenuImage& i : images) {
+        // The descriptor set belongs to ImGui's pool: removed while its backend is still up (the caller frees these
+        // before ImGui_ImplVulkan_Shutdown).
+        if (i.set) ImGui_ImplVulkan_RemoveTexture(i.set);
+        if (i.image && device) {
+            if (i.sampler) vkDestroySampler(device->device(), i.sampler, nullptr);
+            device->destroy_image(i.image);
+        }
+    }
+}
+}  // namespace
+
+unsigned long long ui_image_rgba(const unsigned char* rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0 || w > 8192 || h > 8192) return 0;
+    Device* device = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_menu_image_mu);
+        device = g_menu_device;
+    }
+    if (!device) return 0;
+    ImageDesc desc;
+    desc.format = VK_FORMAT_R8G8B8A8_UNORM;
+    desc.width = static_cast<uint32_t>(w);
+    desc.height = static_cast<uint32_t>(h);
+    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    desc.name = "menu picture";
+    MenuImage made;
+    std::string why;
+    if (device->create_image(desc, &made.image, &why) != VK_SUCCESS) {
+        NXLOG_W(kTag, "menu picture %dx%d: %s", w, h, why.c_str());
+        return 0;
+    }
+    Buffer staging;
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4;
+    if (device->create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Upload, &staging, "menu picture staging") != VK_SUCCESS) {
+        device->destroy_image(made.image);
+        return 0;
+    }
+    std::memcpy(staging.mapped, rgba, static_cast<std::size_t>(bytes));
+    const bool copied = device->submit_once([&](VkCommandBuffer cb) {
+        VkImageMemoryBarrier to_copy = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        to_copy.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        to_copy.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_copy.srcQueueFamilyIndex = to_copy.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_copy.image = made.image.image;
+        to_copy.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        to_copy.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_copy);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+        vkCmdCopyBufferToImage(cb, staging.buffer, made.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        VkImageMemoryBarrier to_sample = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        to_sample.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_sample.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        to_sample.srcQueueFamilyIndex = to_sample.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_sample.image = made.image.image;
+        to_sample.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        to_sample.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        to_sample.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_sample);
+    });
+    device->destroy_buffer(staging);
+    if (!copied) {
+        device->destroy_image(made.image);
+        NXLOG_W(kTag, "menu picture %dx%d: the copy did not run", w, h);
+        return 0;
+    }
+    VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    si.maxLod = 1.0f;
+    if (vkCreateSampler(device->device(), &si, nullptr, &made.sampler) != VK_SUCCESS) {
+        device->destroy_image(made.image);
+        return 0;
+    }
+    made.set = ImGui_ImplVulkan_AddTexture(made.sampler, made.image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!made.set) {
+        vkDestroySampler(device->device(), made.sampler, nullptr);
+        device->destroy_image(made.image);
+        return 0;
+    }
+    const unsigned long long id = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(made.set));
+    {
+        std::lock_guard<std::mutex> lk(g_menu_image_mu);
+        g_menu_images.push_back(made);
+    }
+    return id;
 }
 
 }  // namespace nxrt::gfx

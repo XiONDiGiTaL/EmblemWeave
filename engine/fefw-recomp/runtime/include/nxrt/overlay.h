@@ -110,4 +110,9 @@ private:
 // Call only while building the overlay's UI.
 void draw_mod_panels();
 
+// A picture for the menu (the Mods tab's previews): RGBA8 rows from the top, `w` x `h` pixels, uploaded to the
+// overlay's device. Returns the ImGui texture id as an integer, or 0 when it cannot be made. Call only while the
+// overlay is up and building its UI (an ImGui context must be current). The textures are freed with the overlay.
+unsigned long long ui_image_rgba(const unsigned char* rgba, int w, int h);
+
 }  // namespace nxrt::gfx

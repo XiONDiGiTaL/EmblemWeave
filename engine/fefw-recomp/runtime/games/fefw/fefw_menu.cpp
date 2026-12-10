@@ -30,8 +30,13 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "nxrt/log.h"
+#include "nxrt/mod_info.h"
+#include "nxrt/platform.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -1986,11 +1991,99 @@ bool relaunch_game() {
 #endif
 }
 
+// ---- the launcher's mod pages: previews, summaries and source links ------------------------------------------------------
+// The engine makes no requests of its own. The launcher downloads a mod's page and its preview image once and keeps
+// them in its data folder; services/mod_info.cpp reads what it kept. A preview is uploaded the first time a row that
+// has one is drawn, and lives until the overlay closes.
+struct MenuPicture {
+    ImTextureID texture = 0;
+    float aspect = 16.0f / 9.0f;   // width / height of the file
+};
+std::map<unsigned long long, MenuPicture> g_mod_pictures;
+std::set<unsigned long long> g_mod_pictures_asked;
+
+/// The preview of one GameBanana mod, uploading it on the first ask. 0 when the launcher has none.
+ImTextureID picture_for(unsigned long long id) {
+    if (id == 0) return 0;
+    const auto found = g_mod_pictures.find(id);
+    if (found != g_mod_pictures.end()) return found->second.texture;
+    if (!g_mod_pictures_asked.insert(id).second) return 0;   // asked once: a missing preview is not a retry every frame
+    std::vector<unsigned char> rgba;
+    int w = 0, h = 0;
+    MenuPicture pic;
+    if (nxrt::mod_info::thumbnail(id, &rgba, &w, &h)) {
+        pic.texture = static_cast<ImTextureID>(nxrt::gfx::ui_image_rgba(rgba.data(), w, h));
+        if (w > 0 && h > 0) pic.aspect = static_cast<float>(w) / static_cast<float>(h);
+    }
+    g_mod_pictures[id] = pic;
+    return pic.texture;
+}
+
+/// One preview at `width` pixels wide, keeping the page's own shape.
+void mod_picture(unsigned long long id, float width) {
+    const ImTextureID tex = picture_for(id);
+    if (!tex) return;
+    const auto found = g_mod_pictures.find(id);
+    const float aspect = found == g_mod_pictures.end() || found->second.aspect <= 0.f ? 16.0f / 9.0f : found->second.aspect;
+    ImGui::Image(tex, ImVec2(width, width / aspect));
+}
+
+/// The GameBanana id an installed mod records (0 when the install recorded none).
+unsigned long long page_for(const nxrt::InstalledMod& r) {
+    if (r.folder.empty()) return 0;
+    return nxrt::mod_info::installed_id(nxrt::mods_root() + "/" + r.folder);
+}
+
+/// A GameBanana page in the browser. The address is built from the id, so this can only open a mod page.
+void open_page(unsigned long long id) {
+    if (id == 0) return;
+    const std::string url = nxrt::mod_info::page_url(id);
+    if (!nxrt::platform::open_url(url.c_str())) NXLOG_W("menu", "no browser for %s", url.c_str());
+}
+
+/// The card a row shows on hover: the preview, the page's name, author, version and summary, and its address. It is a
+/// tooltip, so it cannot take a click; the row's own Page button opens the browser.
+void page_card(const nxrt::mod_info::Page* page, unsigned long long id, ImTextureID tex, const char* fallback_name) {
+    const float width = px(380);
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    if (page) {
+        if (tex) {
+            const auto found = g_mod_pictures.find(id);
+            const float aspect = found == g_mod_pictures.end() || found->second.aspect <= 0.f ? 16.0f / 9.0f : found->second.aspect;
+            ImGui::Image(tex, ImVec2(width, width / aspect));
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
+        ImGui::TextUnformatted(page->name.c_str());
+        ImGui::PopStyleColor();
+        if (!page->author.empty() || !page->version.empty())
+            ImGui::TextDisabled("%s%s%s", page->author.c_str(), page->version.empty() ? "" : "  v", page->version.c_str());
+        if (!page->description.empty()) {
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", page->description.c_str());
+        }
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", nxrt::mod_info::page_url(id).c_str());
+    } else {
+        ImGui::TextUnformatted(fallback_name ? fallback_name : "");
+        ImGui::TextDisabled("%s", tr("The launcher has not read this mod's page yet: its Mods page reads it once."));
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+
 void mods_page() {
     static int detail = -1;
     static bool open_detail = false;
     static bool restart_needed = false;
     static std::string mod_err;
+    // The launcher's pages: read once, and again after Reload (the button in the pages section).
+    static bool pages_loaded = false;
+    static std::vector<nxrt::mod_info::Page> pages;
+    if (!pages_loaded) {
+        pages = nxrt::mod_info::launcher_pages();
+        pages_loaded = true;
+    }
     const std::string root = nxrt::mods_root();
     // Read every frame: a switch renames the folder, and the list must show that at once.
     const std::vector<nxrt::InstalledMod> mods = nxrt::all_mods();
@@ -2001,29 +2094,42 @@ void mods_page() {
     ImGui::Spacing();
     if (mods.empty()) {
         ImGui::TextDisabled("%s", tr("No mod is installed. Add one on the launcher's Mods page."));
-    } else if (ImGui::BeginTable("##mods", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn(tr("Mod"), ImGuiTableColumnFlags_WidthStretch, 0.55f);
-        ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch, 0.25f);
+    } else if (ImGui::BeginTable("##mods", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn(tr("Preview"), ImGuiTableColumnFlags_WidthFixed, px(150));
+        ImGui::TableSetupColumn(tr("Mod"), ImGuiTableColumnFlags_WidthStretch, 0.5f);
+        ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch, 0.22f);
         ImGui::TableSetupColumn(tr("On (requires restart)"), ImGuiTableColumnFlags_WidthFixed, px(150));
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, px(80));
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, px(150));
         ImGui::TableHeadersRow();
         for (int i = 0; i < static_cast<int>(mods.size()); ++i) {
             const nxrt::InstalledMod& r = mods[i];
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
             // A switched-off mod keeps the '-' or '_' the loader refuses; the list shows the name without it.
             std::string display = r.name;
             const size_t slash = display.rfind('/');
             const size_t leaf = slash == std::string::npos ? 0 : slash + 1;
             if (!r.enabled && leaf < display.size() && (display[leaf] == '-' || display[leaf] == '_')) display.erase(leaf, 1);
-            ImGui::TextUnformatted(display.c_str());
+            // The launcher's GameBanana page for this mod, when it installed it: its preview and its page link.
+            const unsigned long long page_id = page_for(r);
+            const nxrt::mod_info::Page* page = nxrt::mod_info::find(pages, page_id);
+            const ImTextureID tex = picture_for(page_id);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            if (tex) {
+                mod_picture(page_id, px(120));
+                if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str());
+            } else {
+                ImGui::TextDisabled("%s", tr("no preview"));
+            }
             ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(display.c_str());
+            if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str());
+            ImGui::TableSetColumnIndex(2);
             if (r.enabled)
                 ImGui::TextDisabled("%s%s%s", r.romfs.empty() ? "" : tr("RomFS"), r.romfs.empty() != r.has_exefs ? " + " : "",
                                     r.has_exefs ? tr("code") : "");
             else
                 ImGui::TextDisabled("%s", tr("off"));
-            ImGui::TableSetColumnIndex(2);
+            ImGui::TableSetColumnIndex(3);
             ImGui::PushID(i);
             bool on = r.enabled;
             if (clicked_switch("##on", &on)) {
@@ -2034,11 +2140,15 @@ void mods_page() {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", on ? tr("on") : tr("off"));
             ImGui::PopID();
-            ImGui::TableSetColumnIndex(3);
+            ImGui::TableSetColumnIndex(4);
             ImGui::PushID(1000 + i);
             if (ImGui::SmallButton(tr("Details"))) {
                 detail = i;
                 open_detail = true;
+            }
+            if (page_id != 0) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(tr("Page"))) open_page(page_id);
             }
             ImGui::PopID();
         }
@@ -2074,6 +2184,36 @@ void mods_page() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    }
+
+    section(tr("Pages the launcher has read"));
+    ImGui::TextDisabled(tr("%d GameBanana page(s) with a preview, read by the launcher. Hover a row for its summary; "
+                           "a link opens the page in the browser."),
+                        static_cast<int>(pages.size()));
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("Reload"))) pages_loaded = false;
+    ImGui::Spacing();
+    if (pages.empty()) {
+        ImGui::TextDisabled("%s", tr("The launcher has read no mod page yet. Open its Mods page once, then Reload."));
+    } else {
+        for (const nxrt::mod_info::Page& p : pages) {
+            ImGui::PushID(static_cast<int>(p.id));
+            const ImTextureID tex = picture_for(p.id);
+            if (tex) {
+                mod_picture(p.id, px(96));
+                if (ImGui::IsItemHovered()) page_card(&p, p.id, tex, p.name.c_str());
+                ImGui::SameLine();
+            }
+            ImGui::BeginGroup();
+            ImGui::TextUnformatted(p.name.c_str());
+            if (ImGui::IsItemHovered()) page_card(&p, p.id, tex, p.name.c_str());
+            ImGui::TextDisabled("%s%s%s", p.author.c_str(), p.version.empty() ? "" : "  v", p.version.c_str());
+            ImGui::EndGroup();
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.5f);
+            if (ImGui::SmallButton(tr("Open page"))) open_page(p.id);
+            ImGui::Spacing();
+            ImGui::PopID();
+        }
     }
 
     section("Code mods' panels");

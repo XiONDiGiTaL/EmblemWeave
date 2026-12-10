@@ -2937,6 +2937,35 @@ pub fn remember_info(m: &GbMod) {
     }
 }
 
+/// The decoded previews the engine's own Mods tab draws, one file per GameBanana mod id.
+pub fn thumbs_dir() -> Option<PathBuf> {
+    crate::config::Config::dir().map(|dir| dir.join("mod-thumbs"))
+}
+
+/// Keep a decoded preview for the engine, which has no image decoder of its own:
+/// raw RGBA8 rows from the top after a 12-byte header (`EWTH`, width, height,
+/// little-endian). The engine reads exactly what this page already draws, so a
+/// preview is downloaded and decoded once, here. A failed write is not fatal.
+pub fn remember_thumb(id: u64, width: u32, height: u32, rgba: &[u8]) {
+    if id == 0 || width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+        return;
+    }
+    let Some(dir) = thumbs_dir() else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut out = Vec::with_capacity(12 + rgba.len());
+    out.extend_from_slice(b"EWTH");
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
+    out.extend_from_slice(rgba);
+    let path = dir.join(format!("{id}.ewthumb"));
+    let tmp = dir.join(format!("{id}.ewthumb.tmp"));
+    if std::fs::write(&tmp, &out).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 /// Download one of a mod's files and unpack it, ready for `finish`.
 pub fn gb_prepare(m: &GbMod, file: &GbFile) -> Result<Prepared, String> {
     if !file.url.starts_with("https://gamebanana.com/") {

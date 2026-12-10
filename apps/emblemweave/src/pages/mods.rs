@@ -676,6 +676,8 @@ fn poll_thumbs(app: &mut App, ctx: &egui::Context) {
         let Ok(decoded) = image::load_from_memory(&bytes) else { continue };
         let decoded = decoded.to_rgba8();
         let size = [decoded.width() as usize, decoded.height() as usize];
+        // The engine's Mods tab draws the same preview (raw RGBA, see `mods::remember_thumb`).
+        mods::remember_thumb(id, decoded.width(), decoded.height(), decoded.as_raw());
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
         let texture = ctx.load_texture(format!("mod-preview-{id}"), pixels, egui::TextureOptions::LINEAR);
         app.mods_ui.textures.insert(id, texture);

@@ -58,8 +58,8 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 10 | Hang and freeze regression | **Partly.** The live-script runner still freezes the frame thread when its step list runs out; that is a test-harness limit, not the game. |
 | 11 | GameBanana mod compatibility | **Inventory complete, live runs not done.** See `docs/MOD_COMPATIBILITY.md`: 14 mods, 12 installed through the launcher, none verified in game. |
 | 12 | Install, activate, disable, remove | **Install proven** for 12 packages (automated, temporary folders). Disable and remove were not exercised in this pass. |
-| 13 | In-game Mods menu thumbnails and tooltips | **Not done.** The launcher has them; the in-game menu does not. |
-| 14 | Source links | **Launcher only.** The in-game menu has no source link. |
+| 13 | In-game Mods menu thumbnails and tooltips | **Partly.** The F1 Mods tab now has a Preview column and a "Pages the launcher has read" list with the launcher's own preview images. **Seen in game:** six real previews for six GameBanana mods (`mods-menu-ingame.png`). **Not seen:** the hover card, because scripted pointer motion does not reach the overlay's ImGui layer; the card's code is in the page but no screenshot shows it. |
+| 14 | Source links | **Partly.** Each row and each installed mod with a GameBanana id has an "Open page" / "Page" button that calls the platform's browser opener with an address built from the id. **Not seen** to open a browser in this pass. |
 | 15 | Trinity and Trinity Core integration | **Not tested** in this pass. |
 | 16 | UNBURGER | **Not tested** in this pass. |
 | 17 | Cheats | **Partly.** Names, 999 hold and the 999-max fix proven in game. Switch-off and Set Level had failed and are fixed in source but not yet re-run. A hit taken was never captured. |
@@ -68,6 +68,19 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
 | 21 | E: drive installation | **Not updated.** `E:\EmblemWeave` still holds its previous build. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
+
+## The in-game Mods tab: where its pages come from
+
+The engine has no HTTP client and no image decoder. The launcher reads a mod page once and keeps it, so the Mods tab
+reads what the launcher already has:
+
+- `%APPDATA%\EmblemWeave\mod-info-cache.json` (the launcher's page cache): name, author, version, summary.
+- `%APPDATA%\EmblemWeave\mod-thumbs\<id>.ewthumb`: the launcher's decoded preview. The launcher writes this file
+  each time it decodes a preview (raw RGBA behind a 12-byte `EWTH` header), and the engine reads it as it is.
+
+For the screenshot in `mods-menu-ingame.png` the cache was filled by `work/save-verify/fill-mod-cache.py` from the
+real GameBanana pages, because driving the launcher's hover cards with scripted clicks did not open them. The engine
+side and the launcher's writer were both built; only the launcher's writer did not run in this pass.
 
 ## Documentation changes made with this pass
 
