@@ -2061,12 +2061,15 @@ bool launcher_running() {
 /// switch fires on the pad's A: that is the button a player holds to advance dialogue, and while this page was being opened that
 /// fired the focused button with no click on the page at all (a Set Level 10 write landed in a unit at 36 s of a fresh run). Read
 /// back the value when the change did not come from the pointer.
-/// Whether the mouse position is inside the last item. This does not use ImGui's hover state: a gamepad's A activates a focused
-/// widget with no mouse over it, and that is exactly what a cheat write must refuse. A real click always has the pointer there.
+/// Whether the pointer was used on the last item. A gamepad's A activates a focused widget with no mouse over it, and that is what
+/// a cheat write must refuse. The plain hover test is false while the item is active (the held button), so the active-item flag is
+/// asked for, and the press position is a second proof: a mouse click records where the button went down, a pad press does not.
+/// Comparing the live mouse position alone failed on the release frame and every switch turned itself off again.
 bool pointer_on_item() {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return true;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    const ImVec2 m = ImGui::GetIO().MousePos;
-    return m.x >= a.x && m.x <= b.x && m.y >= a.y && m.y <= b.y;
+    const ImVec2 p = ImGui::GetIO().MouseClickedPos[0];
+    return p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y;
 }
 
 bool clicked_switch(const char* label, bool* v) {
