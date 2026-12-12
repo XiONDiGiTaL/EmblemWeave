@@ -526,6 +526,11 @@ mod edge_resize {
                     if grip.drag_started() {
                         ui.ctx()
                             .send_viewport_cmd(ViewportCommand::BeginResize(direction));
+                        // The compositor takes the pointer for the resize and the button release never
+                        // comes back, so egui would still believe this grip is being dragged and would
+                        // ignore the next press on any grip until an unrelated click cleared it. End
+                        // the drag here; nothing in the app expects one to survive a compositor move.
+                        ui.ctx().stop_dragging();
                     }
                 }
             });

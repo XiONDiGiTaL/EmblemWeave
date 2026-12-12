@@ -208,6 +208,10 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 );
                 if caption.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    // The compositor holds the pointer for the move and the release may never come
+                    // back, so egui would keep this strip as the dragged widget and ignore the next
+                    // press on the caption or the window buttons.
+                    ctx.stop_dragging();
                 }
                 // A native caption maximizes on a double click; a frameless one has to say so.
                 if caption.double_clicked() {
