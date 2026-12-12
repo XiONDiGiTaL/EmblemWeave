@@ -247,3 +247,63 @@ NXTEST(l_and_r_walk_every_tab) {
     }
     CHECK(tab == first);
 }
+
+// The header's mark is the official EmblemWeave logo, drawn as an image from bytes compiled into the executable. A
+// headless frame proves the texture was made and the header drew it: the letter fallback leaves no image command behind,
+// so a build that lost the logo fails here instead of only looking wrong on screen.
+NXTEST(header_draws_the_logo_image) {
+    DeviceDesc dd;
+    dd.validation = 1;
+    dd.headless = 1;
+    const auto dev = Device::create(dd);
+    REQUIRE(dev != nullptr);
+    RendererDesc rd;
+    rd.headless_width = 1280;
+    rd.headless_height = 720;
+    const auto rend = Renderer::create(*dev, rd);
+    REQUIRE(rend != nullptr);
+    Overlay::Context oc;
+    oc.device = dev.get();
+    oc.renderer = rend.get();
+    const auto overlay = Overlay::create(oc);
+    REQUIRE(overlay != nullptr);
+    overlay->install_on_renderer();
+
+    FakeHost host;
+    Overlay& o = *overlay;
+    int header_images = 0;   // image commands the header drew, outside the font atlas
+    ImVec4 image_clip{};
+    o.set_menu([&] {
+        nxrt::games::fefw::settings_menu(host, o);
+        header_images = 0;
+        ImGuiWindow* w = ImGui::FindWindowByName("##fefw_menu");
+        if (!w) return;
+        // The header is the top band of the menu window, and the logo is the only picture drawn there.
+        const float band = w->Pos.y + 110.0f;
+        ImTextureID atlas = 0;
+        for (int i = 0; i < w->DrawList->CmdBuffer.Size; ++i) {
+            const ImDrawCmd& cmd = w->DrawList->CmdBuffer[i];
+            const ImTextureID tex = cmd.GetTexID();
+            if (atlas == 0) atlas = tex;   // the first command is a filled rectangle: the font atlas
+            if (tex == 0 || tex == atlas) continue;
+            if (cmd.ClipRect.y > band) continue;
+            ++header_images;
+            image_clip = cmd.ClipRect;
+        }
+    });
+    const auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            FrameInfo fi;
+            if (rend->begin_frame(&fi)) rend->end_frame();
+        }
+    };
+    o.set_visible(true);
+    frames(4);
+    CHECK_MSG(header_images >= 1,
+              "the header drew no image, so the letter fallback is showing: the logo texture was not made");
+    if (header_images >= 1) {
+        ImGuiWindow* w = ImGui::FindWindowByName("##fefw_menu");
+        REQUIRE(w != nullptr);
+        CHECK_MSG(image_clip.y <= w->Pos.y + 110.0f, "the logo image was drawn outside the header band");
+    }
+}

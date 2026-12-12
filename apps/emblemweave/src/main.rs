@@ -18,6 +18,7 @@ mod cpu;
 mod crash;
 mod crash_report;
 mod deps;
+mod desktop_entry;
 mod discord;
 mod dlc;
 mod engine;
@@ -2812,10 +2813,17 @@ fn main() -> eframe::Result<()> {
         .with_min_inner_size([1120.0 * scale, 720.0 * scale])
         .with_decorations(false)
         .with_resizable(true)
+        // The Wayland app id, which is what KDE and GNOME match against a
+        // `.desktop` file: it has to be the same string as the entry's
+        // `StartupWMClass`, or the taskbar and the switcher draw a generic icon.
+        .with_app_id("EmblemWeave")
         .with_title("EmblemWeave");
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
     }
+    // A folder install has no package manager to place a menu entry, so the launcher writes its own
+    // entry and icons for this user before the window opens. It is a no-op when they are current.
+    desktop_entry::ensure_installed();
     eframe::run_native(
         "EmblemWeave",
         eframe::NativeOptions {

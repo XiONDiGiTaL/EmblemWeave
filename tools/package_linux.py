@@ -65,8 +65,12 @@ First run
 ---------
 1. Extract this archive anywhere you can write (for example ~/EmblemWeave).
 2. Run ./EmblemWeave.
-3. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
-4. Press Play. The launcher writes the run configuration with Z: paths and
+3. The launcher installs its own icon and menu entry for this user on first
+   run, so the application menu, the taskbar and the switcher show the
+   EmblemWeave icon. To do it without opening the window, run
+   python3 tools/install_linux_desktop.py --exec ./EmblemWeave
+4. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
+5. Press Play. The launcher writes the run configuration with Z: paths and
    starts fefw.exe through the detected compatibility runner.
 
 Add to Steam
@@ -195,6 +199,24 @@ def main(argv: list[str] | None = None) -> int:
 
     stage_file(launcher, stage / "EmblemWeave", 0o755)
 
+    # The desktop identity: the hicolor icon set and the `.desktop` entry, plus the
+    # installer that puts them in ~/.local/share with this folder's absolute path.
+    # Without them a folder install shows a generic icon in the taskbar and the
+    # window switcher, because the running window's app id matches no entry.
+    icons = ROOT / "packaging" / "linux" / "icons"
+    if not icons.is_dir():
+        fail(f"{icons} is missing: run tools/make_linux_icons.py first")
+    copy_tree(icons, stage / "share" / "icons")
+    stage_file(
+        ROOT / "packaging" / "linux" / "emblemweave.desktop",
+        stage / "share" / "applications" / "emblemweave.desktop",
+    )
+    stage_file(
+        ROOT / "tools" / "install_linux_desktop.py",
+        stage / "tools" / "install_linux_desktop.py",
+        0o755,
+    )
+
     engine_note = (
         "The Windows engine is not in this archive. It cannot be compiled on\n"
         "Linux, so build it on a Windows machine with `Build the game`, then copy\n"
@@ -260,7 +282,13 @@ def main(argv: list[str] | None = None) -> int:
     archive = out_dir / f"EmblemWeave-v{args.version}-linux-x64-launcher.tar.gz"
     pack(stage, args.version, archive)
     top = f"EmblemWeave-v{args.version}-linux-x64"
-    required = [f"{top}/EmblemWeave", f"{top}/README-LINUX.txt", f"{top}/LICENSE"]
+    required = [
+        f"{top}/EmblemWeave",
+        f"{top}/README-LINUX.txt",
+        f"{top}/LICENSE",
+        f"{top}/share/applications/emblemweave.desktop",
+        f"{top}/share/icons/hicolor/256x256/apps/emblemweave.png",
+    ]
     if engine is not None:
         required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/fefw.exe")
         required.append(f"{top}/tools/proton_validation.sh")

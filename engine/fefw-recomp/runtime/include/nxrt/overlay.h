@@ -115,4 +115,9 @@ void draw_mod_panels();
 // overlay is up and building its UI (an ImGui context must be current). The textures are freed with the overlay.
 unsigned long long ui_image_rgba(const unsigned char* rgba, int w, int h);
 
+// The same picture under a name, for a picture the menu draws on every frame (its header mark): the upload happens once
+// and the name is looked up in the overlay's menu pictures afterwards. Because the registry still frees them with the
+// overlay, a returned id never outlives the device that made it, which a cache outside the overlay cannot promise.
+unsigned long long ui_image_rgba_cached(const char* key, const unsigned char* rgba, int w, int h);
+
 }  // namespace nxrt::gfx

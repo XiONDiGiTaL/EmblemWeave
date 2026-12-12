@@ -17,6 +17,7 @@
 // frame generation are set up once, the frame-rate hooks are installed at start) says "restart", and the row shows the value in force until
 // then; nothing pretends to be live. A key set by an environment variable (NXRT_...) wins over the file: the row says so and is locked.
 #include "fefw_game.h"
+#include "fefw_logo_rgba.h"   // the title mark: the official logo as RGBA (tools/make_menu_logo.py)
 #include "fefw_presets.h"
 
 #include <algorithm>
@@ -311,10 +312,21 @@ void draw_header(const play::LiveStatus& live) {
     const ImVec2 mark_at(p.x + px(16), p.y + (height - mark) * 0.5f);
     dl->AddRectFilled(mark_at, ImVec2(mark_at.x + mark, mark_at.y + mark), ImGui::GetColorU32(ui_theme::accent_soft), px(10));
     dl->AddRect(mark_at, ImVec2(mark_at.x + mark, mark_at.y + mark), ImGui::GetColorU32(ui_theme::accent_hi), px(10), 0, 1.0f);
-    const char* logo = "X";
-    const ImVec2 logo_size = ImGui::GetFont()->CalcTextSizeA(px(17), FLT_MAX, 0.0f, logo);
-    dl->AddText(ImGui::GetFont(), px(17), ImVec2(mark_at.x + (mark - logo_size.x) * 0.5f, mark_at.y + (mark - logo_size.y) * 0.5f),
-                ImGui::GetColorU32(kAccentHi), logo);
+    // The official EmblemWeave logo, the same artwork as the application icon, in place of the old letter mark. The bytes
+    // are part of the executable (fefw_logo_rgba.h): the runtime has no PNG decoder, and a packaged build must not need a
+    // file beside it. The runtime keeps the upload under a name and frees it with the overlay, so this is one upload and
+    // the id always belongs to the live device; the letter mark stays as the fallback when it cannot be made.
+    const ImTextureID logo_tex = static_cast<ImTextureID>(nxrt::gfx::ui_image_rgba_cached(
+        "fefw-logo", reinterpret_cast<const unsigned char*>(kLogoRgba), kLogoPx, kLogoPx));
+    if (logo_tex) {
+        const float inset = px(2);
+        dl->AddImage(logo_tex, ImVec2(mark_at.x + inset, mark_at.y + inset), ImVec2(mark_at.x + mark - inset, mark_at.y + mark - inset));
+    } else {
+        const char* logo = "X";
+        const ImVec2 logo_size = ImGui::GetFont()->CalcTextSizeA(px(17), FLT_MAX, 0.0f, logo);
+        dl->AddText(ImGui::GetFont(), px(17), ImVec2(mark_at.x + (mark - logo_size.x) * 0.5f, mark_at.y + (mark - logo_size.y) * 0.5f),
+                    ImGui::GetColorU32(kAccentHi), logo);
+    }
 
     const float title_x = p.x + px(64);
     dl->AddText(ImGui::GetFont(), px(16), ImVec2(title_x, p.y + px(10)), ImGui::GetColorU32(kInk), "EMBLEMWEAVE");

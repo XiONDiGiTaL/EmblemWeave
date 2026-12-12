@@ -60,6 +60,7 @@ struct MenuImage {
     Image image;
     VkSampler sampler = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
+    std::string key;   // set for a picture the menu asks for by name (ui_image_rgba_cached)
 };
 std::mutex g_menu_image_mu;
 std::vector<MenuImage> g_menu_images;
@@ -1605,6 +1606,21 @@ unsigned long long ui_image_rgba(const unsigned char* rgba, int w, int h) {
     {
         std::lock_guard<std::mutex> lk(g_menu_image_mu);
         g_menu_images.push_back(made);
+    }
+    return id;
+}
+
+unsigned long long ui_image_rgba_cached(const char* key, const unsigned char* rgba, int w, int h) {
+    if (key && *key) {
+        std::lock_guard<std::mutex> lk(g_menu_image_mu);
+        for (const MenuImage& i : g_menu_images)
+            if (i.key == key) return static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(i.set));
+    }
+    const unsigned long long id = ui_image_rgba(rgba, w, h);
+    if (id && key && *key) {
+        std::lock_guard<std::mutex> lk(g_menu_image_mu);
+        // The upload pushed its own entry last; name it so the next frame finds it instead of uploading again.
+        if (!g_menu_images.empty()) g_menu_images.back().key = key;
     }
     return id;
 }
