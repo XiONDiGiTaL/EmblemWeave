@@ -6476,7 +6476,7 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
     // enumeration order (which often lists integrated first). This fixes issue #66.
     let gpu_value = if g.gpu.eq_ignore_ascii_case("Automatic") {
         // Use cached GPU list to find the discrete GPU with the most VRAM
-        let devices = crate::gpu::cached().unwrap_or(&[]);
+        let devices = crate::gpu::cached().unwrap_or_default();
         devices
             .iter()
             .filter(|d| d.kind.eq_ignore_ascii_case("Discrete"))
@@ -7734,7 +7734,7 @@ fn launch_problem(exe: &Path) -> Option<String> {
 /// to present these to the user.
 pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<String>, Vec<String>) {
     let sdk = sdk();
-    let devices = crate::gpu::cached().unwrap_or(&[]);
+    let devices = crate::gpu::cached().unwrap_or_default();
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
 
@@ -7873,7 +7873,7 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
             ));
         } else if graphics.video_hwaccel {
             // Check if the selected GPU supports AV1 decode
-            if let Some(device) = video_hw::selected_device(&graphics.gpu, devices) {
+            if let Some(device) = video_hw::selected_device(&graphics.gpu, devices.as_ref()) {
                 if !device.av1_decode {
                     warnings.push(crate::i18n::tr_args(
                         "GPU '{gpu}' does not report AV1 hardware decode; D3D11VA will fall back to dav1d",

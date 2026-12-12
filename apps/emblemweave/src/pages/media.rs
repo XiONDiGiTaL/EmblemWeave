@@ -576,7 +576,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                     ui.set_width(width);
                     if let Some(devices) = crate::gpu::cached() {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            gpu_combo(ui, &mut g.gpu, devices);
+                            gpu_combo(ui, &mut g.gpu, &devices);
                         });
                         if devices.is_empty() {
                             ui.label(
@@ -906,7 +906,7 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
 fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk) {
     let p = app.config.theme.palette();
     let installed = sdk.ffmpeg.is_some();
-    let check = crate::video_hw::check(&app.config.graphics.gpu, crate::gpu::cached());
+    let check = crate::video_hw::check(&app.config.graphics.gpu, crate::gpu::cached().as_deref());
     let enabled = app.config.graphics.video_decoder == "FFmpeg (libavcodec)"
         && app.config.graphics.video_hwaccel;
     let progress = app.running(crate::jobs::JobKind::VideoRuntime).map(|job| {

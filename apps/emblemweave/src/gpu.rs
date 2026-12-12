@@ -87,7 +87,9 @@ use std::time::{Duration, Instant};
 /// run on a background thread after GPU_SCAN_TTL to avoid blocking the UI thread
 /// (loading NVIDIA's ICD on the UI thread crashed AMD's OpenGL driver on hybrid laptops).
 struct GpuCache {
-    devices: Option<Vec<Device>>,
+    /// An owned snapshot, not a plain `Vec`: a caller keeps its list alive
+    /// when a background rescan replaces the cache entry.
+    devices: Option<Arc<[Device]>>,
     scan_started: bool,
     last_scan: Option<Instant>,
 }
@@ -116,9 +118,12 @@ const GPU_SCAN_TTL: Duration = Duration::from_secs(30);
 /// The list for this launcher run, or `None` while the scan has not completed yet.
 /// First call does a synchronous scan (like the Mods page). Subsequent calls return
 /// cached result immediately; background rescan triggered after GPU_SCAN_TTL.
-pub fn cached() -> Option<&'static [Device]> {
+///
+/// The returned `Arc` keeps the list alive when a rescan replaces the cache
+/// entry, so a snapshot held across frames stays valid.
+pub fn cached() -> Option<Arc<[Device]>> {
     let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    // Check TTL and trigger background rescan BEFORE borrowing devices
+    // Check TTL and trigger background rescan BEFORE cloning the snapshot
     let should_rescan = cache.devices.is_some()
         && cache.last_scan.is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
         && !cache.scan_started;
@@ -126,17 +131,13 @@ pub fn cached() -> Option<&'static [Device]> {
         start_background_scan(&mut cache);
     }
     if let Some(devices) = cache.devices.as_ref() {
-        // SAFETY: We're returning a reference to a static cache that lives for the
-        // program duration. The cache is only ever appended to, never replaced.
-        return Some(unsafe { std::mem::transmute::<&[Device], &'static [Device]>(devices.as_slice()) });
+        return Some(Arc::clone(devices));
     }
     // First call: do synchronous scan (like Mods page), then return result
-    let devices = devices();
-    cache.devices = Some(devices);
+    let devices: Arc<[Device]> = devices().into();
+    cache.devices = Some(Arc::clone(&devices));
     cache.last_scan = Some(Instant::now());
-    // SAFETY: We're returning a reference to a static cache that lives for the
-    // program duration. The cache is only ever appended to, never replaced.
-    Some(unsafe { std::mem::transmute::<&[Device], &'static [Device]>(cache.devices.as_ref().unwrap().as_slice()) })
+    Some(devices)
 }
 
 /// The detailed list for the Lab, or `None` while the first scan is still
@@ -168,7 +169,7 @@ pub fn cached_profiles() -> Option<Arc<[Profile]>> {
 fn start_background_scan(cache: &mut GpuCache) {
     cache.scan_started = true;
     std::thread::spawn(|| {
-        let devices = devices();
+        let devices: Arc<[Device]> = devices().into();
         let mut guard = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         guard.devices = Some(devices);
         guard.scan_started = false;
@@ -192,7 +193,7 @@ fn start_background_profile_scan(cache: &mut GpuProfileCache) {
 /// scan already owns the answer.
 pub fn set_for_capture(devices: Vec<Device>) -> bool {
     let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.devices = Some(devices);
+    cache.devices = Some(devices.into());
     cache.last_scan = Some(Instant::now());
     true
 }
@@ -623,5 +624,150 @@ mod profile_cache_tests {
                 .name,
             "New Adapter"
         );
+    }
+}
+
+/// The device cache's snapshot contract: a list handed to a caller stays valid
+/// when the cache entry is replaced, and a caller that asks after the
+/// replacement sees the new list. The tests replace the cache entry directly,
+/// so they depend on neither a Vulkan scan nor the 30-second rescan timer.
+#[cfg(test)]
+mod device_cache_tests {
+    use super::{cached, set_for_capture, Device, GPU_CACHE};
+    use std::sync::{Arc, Barrier, Mutex, MutexGuard};
+    use std::time::Instant;
+
+    /// There is one static cache, so these tests take turns.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// Puts the cache entry and the test turn back when the test ends, so a
+    /// snapshot taken by another test is never left pointing at test data.
+    struct CacheGuard {
+        devices: Option<Arc<[Device]>>,
+        scan_started: bool,
+        last_scan: Option<Instant>,
+        _serial: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for CacheGuard {
+        fn drop(&mut self) {
+            let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.devices = self.devices.take();
+            cache.scan_started = self.scan_started;
+            cache.last_scan = self.last_scan;
+        }
+    }
+
+    fn guarded() -> CacheGuard {
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        CacheGuard {
+            devices: cache.devices.take(),
+            scan_started: cache.scan_started,
+            last_scan: cache.last_scan,
+            _serial: serial,
+        }
+    }
+
+    fn device(name: &str) -> Device {
+        Device {
+            name: name.into(),
+            kind: "Discrete",
+            vram_mb: 8192,
+            av1_decode: true,
+        }
+    }
+
+    /// Replace the cache entry the way a rescan or `set_for_capture` does.
+    fn store(names: &[&str]) {
+        let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        cache.devices = Some(names.iter().map(|n| device(n)).collect::<Vec<_>>().into());
+        cache.scan_started = false;
+        cache.last_scan = Some(Instant::now());
+    }
+
+    fn names(snapshot: &[Device]) -> Vec<String> {
+        snapshot.iter().map(|d| d.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_cached_device_snapshot_survives_a_rescan() {
+        let _guard = guarded();
+        store(&["Old Adapter"]);
+        let snapshot = cached().expect("devices were just cached");
+
+        store(&["New Adapter"]);
+
+        assert_eq!(names(snapshot.as_ref()), ["Old Adapter"]);
+        assert_eq!(
+            names(cached().expect("the replacement was cached").as_ref()),
+            ["New Adapter"]
+        );
+    }
+
+    #[test]
+    fn a_cached_device_snapshot_survives_set_for_capture() {
+        let _guard = guarded();
+        store(&["Installed Adapter"]);
+        let snapshot = cached().expect("devices were just cached");
+
+        assert!(set_for_capture(vec![device("Capture Adapter")]));
+
+        assert_eq!(names(snapshot.as_ref()), ["Installed Adapter"]);
+        assert_eq!(
+            names(cached().expect("the capture list was cached").as_ref()),
+            ["Capture Adapter"]
+        );
+    }
+
+    #[test]
+    fn new_callers_see_the_replaced_device_list() {
+        let _guard = guarded();
+        store(&["First Adapter"]);
+        let first = cached().expect("devices were just cached");
+
+        store(&["Second Adapter", "Third Adapter"]);
+        let second = cached().expect("the replacement was cached");
+
+        assert_eq!(names(first.as_ref()), ["First Adapter"]);
+        assert_eq!(names(second.as_ref()), ["Second Adapter", "Third Adapter"]);
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "the caller kept the stale list"
+        );
+    }
+
+    #[test]
+    fn concurrent_snapshots_keep_their_own_list() {
+        let _guard = guarded();
+        store(&["First"]);
+
+        // Two barriers order the test without sleeps: the threads take their
+        // snapshot, the test replaces the cache entry, then the threads check
+        // both the list they hold and the list a new caller gets.
+        let threads = 8;
+        let snapshotted = Arc::new(Barrier::new(threads + 1));
+        let replaced = Arc::new(Barrier::new(threads + 1));
+        let mut handles = Vec::new();
+        for _ in 0..threads {
+            let snapshotted = Arc::clone(&snapshotted);
+            let replaced = Arc::clone(&replaced);
+            handles.push(std::thread::spawn(move || {
+                let held = cached().expect("devices were cached");
+                snapshotted.wait();
+                replaced.wait();
+                assert_eq!(names(held.as_ref()), ["First"]);
+                assert_eq!(
+                    names(cached().expect("the replacement was cached").as_ref()),
+                    ["Second"]
+                );
+            }));
+        }
+        snapshotted.wait();
+        store(&["Second"]);
+        replaced.wait();
+        for handle in handles {
+            handle.join().expect("a snapshot thread panicked");
+        }
     }
 }
