@@ -1,0 +1,7 @@
+# Commits that only reformat code, so `git blame` and `git log -S` skip them.
+# GitHub honours this file on its own; locally run
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# once per clone to get the same result.
+
+# Reformat every crate once with rustfmt 1.9.0
+5ca3be241621a668cc6171291236722ca01ffe49

@@ -1,11 +1,10 @@
 name: Lint
 
-# Two checks that hold new code to a standard without rewriting the tree.
-# Most files are not rustfmt-clean yet and the crates carry many style lints,
-# so a plain `cargo fmt --check` or `-D warnings` would fail today:
-#   - fmt checks only the lines a change adds;
+# Two checks that hold new code to a standard:
+#   - the whole tree is rustfmt-clean, so `cargo fmt --all -- --check` passes;
 #   - clippy denies the `suspicious` and `perf` groups, which are clean.
-# The lockfile audit has its own weekly workflow in audit.yml.
+# The ~650 style and complexity warnings are left as they are, so `-D warnings`
+# would fail today. The lockfile audit has its own weekly workflow in audit.yml.
 on:
   push:
     branches: [main]
@@ -13,16 +12,12 @@ on:
       - '**/*.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'tools/check_fmt_added.py'
-      - 'tools/tests/test_fmt_gate.py'
       - '.github/workflows/lint.yml'
   pull_request:
     paths:
       - '**/*.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'tools/check_fmt_added.py'
-      - 'tools/tests/test_fmt_gate.py'
       - '.github/workflows/lint.yml'
   workflow_dispatch:
 
@@ -34,30 +29,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fmt-changed-lines:
-    name: rustfmt on added lines
+  fmt:
+    name: rustfmt
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
         with:
           components: rustfmt
-      - name: Check the lines this change adds
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          base="${BASE:-}"
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            base=origin/main
-          fi
-          # Compare from the common ancestor, so commits from another branch
-          # never count as lines this change adds.
-          base=$(git merge-base "$base" HEAD 2>/dev/null || echo "$base")
-          echo "comparing with $base"
-          python3 tools/check_fmt_added.py "$base"
+      # The tree was formatted once (5ca3be24, listed in .git-blame-ignore-revs),
+      # so every line must now stay clean.
+      - name: Check the whole tree
+        run: cargo fmt --all -- --check
 
   clippy:
     name: clippy suspicious and perf
@@ -69,21 +53,6 @@ jobs:
         with:
           components: clippy
       # `correctness` is denied by clippy itself. The `suspicious` and `perf`
-      # groups are clean, so both are denied. The ~650 style and complexity
-      # warnings are left as they are; a `-D warnings` job would fail today.
+      # groups are clean, so both are denied.
       - name: Deny the two lint groups that are clean
         run: cargo clippy --workspace --all-targets --locked -- -D clippy::suspicious -D clippy::perf
-
-  fmt-gate-tests:
-    name: fmt gate tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
-        with:
-          components: rustfmt
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Test the changed-lines gate
-        run: python -m unittest discover -s tools/tests -p "test_fmt_gate.py" -v
