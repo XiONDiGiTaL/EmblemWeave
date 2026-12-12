@@ -22,16 +22,16 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Two tests compare the embedded Trinity manifests with Trinity/shared.
       # Keep that checkout beside this repo and point TRINITY_ROOT at it; the
       # commit is the one the embedded copies were synced from.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: XiONDiGiTaL/Trinity
           ref: 4c1cf1937e31de7103baddf234ef00a83fe6c810
           path: Trinity
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Run the launcher test suite
         env:
