@@ -53,12 +53,24 @@ pub fn prologue_constants(text: &[u8], start: u64, max_insns: usize) -> Known {
             Op::Adr { rd, target } => {
                 known.insert(rd, target);
             }
-            Op::AddSubImm { rd, rn, imm, sub: false, .. } if rd == rn => {
+            Op::AddSubImm {
+                rd,
+                rn,
+                imm,
+                sub: false,
+                ..
+            } if rd == rn => {
                 if let Some(v) = known.get(&rn).copied() {
                     known.insert(rd, v.wrapping_add(imm as u64));
                 }
             }
-            Op::MoveWide { rd, imm, shift, kind: 0, is64 } => {
+            Op::MoveWide {
+                rd,
+                imm,
+                shift,
+                kind: 0,
+                is64,
+            } => {
                 let v = if is64 {
                     (imm as u64) << shift
                 } else {
@@ -109,14 +121,27 @@ fn resolve_register(insns: &[Insn], reg: u8, known: &Known) -> Option<u64> {
             Op::Adr { rd, target } if rd == tracked => {
                 return Some((target as i64).wrapping_add(addend) as u64);
             }
-            Op::AddSubImm { rd, rn, imm, sub: false, set_flags: false, .. } if rd == tracked => {
+            Op::AddSubImm {
+                rd,
+                rn,
+                imm,
+                sub: false,
+                set_flags: false,
+                ..
+            } if rd == tracked => {
                 if rn == 31 {
                     return None;
                 }
                 addend = addend.wrapping_add(imm as i64);
                 tracked = rn;
             }
-            Op::MoveWide { rd, imm, shift, kind: 0, .. } if rd == tracked => {
+            Op::MoveWide {
+                rd,
+                imm,
+                shift,
+                kind: 0,
+                ..
+            } if rd == tracked => {
                 return Some(((imm as i64) << shift).wrapping_add(addend) as u64);
             }
             Op::AddSubImm { rd, .. }
@@ -143,7 +168,14 @@ fn resolve_register(insns: &[Insn], reg: u8, known: &Known) -> Option<u64> {
     }
     known.get(&reg).copied().or_else(|| {
         // A base recorded by the prologue scan resolves directly.
-        if tracked == reg { None } else { known.get(&tracked).copied().map(|v| (v as i64).wrapping_add(addend) as u64) }
+        if tracked == reg {
+            None
+        } else {
+            known
+                .get(&tracked)
+                .copied()
+                .map(|v| (v as i64).wrapping_add(addend) as u64)
+        }
     })
 }
 
@@ -179,12 +211,7 @@ fn read_entry(text: &[u8], segments: Segments, at: u64, bytes: u8) -> Option<u64
 }
 
 /// Recognise a jump table whose `br` is the last instruction of `insns`.
-pub fn detect(
-    text: &[u8],
-    segments: Segments,
-    known: &Known,
-    insns: &[Insn],
-) -> Option<JumpTable> {
+pub fn detect(text: &[u8], segments: Segments, known: &Known, insns: &[Insn]) -> Option<JumpTable> {
     detect_with_reason(text, segments, known, insns).ok()
 }
 
@@ -239,13 +266,21 @@ pub fn detect_with_reason(
     // Two shapes are accepted: `add x9, x9, w10, lsl #2`, where the base is the
     // branch register itself, and `add x9, x8, w10, lsl #2`, where the base is a
     // separate register and the branch register is only the sum.
-    let (add_idx, index_reg, base_reg, shift, signed) =
-        insns.iter().enumerate().rev().find_map(|(i, insn)| match insn.op {
-            Op::AddSubExt { rd, rn, rm, option, shift, sub: false, set_flags: false, .. }
-                if rd == br_reg && rn != 31 =>
-            {
-                Some((i, rm, rn, shift as u32, option.is_signed()))
-            }
+    let (add_idx, index_reg, base_reg, shift, signed) = insns
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, insn)| match insn.op {
+            Op::AddSubExt {
+                rd,
+                rn,
+                rm,
+                option,
+                shift,
+                sub: false,
+                set_flags: false,
+                ..
+            } if rd == br_reg && rn != 31 => Some((i, rm, rn, shift as u32, option.is_signed())),
             Op::AddSubReg {
                 rd,
                 rn,
@@ -260,34 +295,57 @@ pub fn detect_with_reason(
         })
         .ok_or(Unresolved::NoIndexAdd)?;
 
-    let base = resolve_register(&insns[..add_idx], base_reg, known).ok_or(Unresolved::BaseUnknown)?;
+    let base =
+        resolve_register(&insns[..add_idx], base_reg, known).ok_or(Unresolved::BaseUnknown)?;
 
     // The table load: `ldrb wI, [xTable, xIndex, extend]`.
-    let (load_idx, table_reg, index_src, entry_bytes) =
-        insns[..add_idx].iter().enumerate().rev().find_map(|(i, insn)| match insn.op {
-            Op::LoadStoreReg { rt, rn, rm, bytes, load: true, .. } if rt == index_reg => {
-                Some((i, rn, rm, bytes))
-            }
+    let (load_idx, table_reg, index_src, entry_bytes) = insns[..add_idx]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, insn)| match insn.op {
+            Op::LoadStoreReg {
+                rt,
+                rn,
+                rm,
+                bytes,
+                load: true,
+                ..
+            } if rt == index_reg => Some((i, rn, rm, bytes)),
             _ => None,
         })
         .ok_or(Unresolved::NoTableLoad)?;
 
-    let table = resolve_register(&insns[..load_idx], table_reg, known)
-        .ok_or(Unresolved::TableUnknown)?;
+    let table =
+        resolve_register(&insns[..load_idx], table_reg, known).ok_or(Unresolved::TableUnknown)?;
 
     // The index is usually copied into a scratch register first
     // (`mov w8, w0`), and the range check is then emitted against the original
     // argument. Follow that copy, or the bound looks absent when it is right
     // there.
     let mut bound_regs = vec![index_src];
-    if let Some(source) = insns[..load_idx].iter().rev().find_map(|insn| match insn.op {
-        Op::LogicalReg { rd, rn: 31, rm, shift: Shift::Lsl, amount: 0, op: crate::aarch64::LogicalOp::Orr, set_flags: false, is64, invert: false } if rd == index_src => {
-            let _ = is64;
-            Some(rm)
-        }
-        Op::LogicalReg { rd, .. } if rd == index_src => None,
-        _ => None,
-    }) {
+    if let Some(source) = insns[..load_idx]
+        .iter()
+        .rev()
+        .find_map(|insn| match insn.op {
+            Op::LogicalReg {
+                rd,
+                rn: 31,
+                rm,
+                shift: Shift::Lsl,
+                amount: 0,
+                op: crate::aarch64::LogicalOp::Orr,
+                set_flags: false,
+                is64,
+                invert: false,
+            } if rd == index_src => {
+                let _ = is64;
+                Some(rm)
+            }
+            Op::LogicalReg { rd, .. } if rd == index_src => None,
+            _ => None,
+        })
+    {
         if source != 31 {
             bound_regs.push(source);
         }
@@ -296,16 +354,23 @@ pub fn detect_with_reason(
     // `cmp wIndex, #bound` plus the branch that excludes larger values.
     let mut entries = None;
     let mut default = None;
-    if let Some((cmp_idx, bound)) = insns[..load_idx].iter().enumerate().rev().find_map(|(i, insn)| {
-        match insn.op {
-            Op::AddSubImm { rd: 31, rn, imm, sub: true, set_flags: true, .. }
-                if bound_regs.contains(&rn) =>
-            {
-                Some((i, imm as u64))
-            }
-            _ => None,
-        }
-    }) {
+    if let Some((cmp_idx, bound)) =
+        insns[..load_idx]
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, insn)| match insn.op {
+                Op::AddSubImm {
+                    rd: 31,
+                    rn,
+                    imm,
+                    sub: true,
+                    set_flags: true,
+                    ..
+                } if bound_regs.contains(&rn) => Some((i, imm as u64)),
+                _ => None,
+            })
+    {
         if let Some(Op::BCond { cond, target }) = insns.get(cmp_idx + 1).map(|i| i.op) {
             match cond {
                 Cond::Hi => entries = Some(bound + 1),
@@ -373,7 +438,6 @@ pub fn detect_with_reason(
     })
 }
 
-
 /// How far back a jump-table search may look for the code that built the table
 /// base. Compilers put that in the function prologue, so the window has to reach
 /// past the block that ends in `br`.
@@ -387,7 +451,11 @@ pub fn context_window(text: &[u8], addr: u64, end: u64) -> Vec<Insn> {
     let mut at = start;
     while at <= end {
         if let Some(word) = word_at(text, at) {
-            insns.push(Insn { addr: at, word, op: decode(word, at) });
+            insns.push(Insn {
+                addr: at,
+                word,
+                op: decode(word, at),
+            });
         }
         at += 4;
     }
@@ -447,7 +515,11 @@ mod tests {
         let insns: Vec<Insn> = (0..6u64)
             .filter_map(|i| {
                 let addr = i * 4;
-                word_at(&text, addr).map(|word| Insn { addr, word, op: decode(word, addr) })
+                word_at(&text, addr).map(|word| Insn {
+                    addr,
+                    word,
+                    op: decode(word, addr),
+                })
             })
             .collect();
         let table = detect(&text, &[], &Known::new(), &insns).expect("table must resolve");
@@ -469,7 +541,11 @@ mod tests {
         let insns: Vec<Insn> = (0..6u64)
             .filter_map(|i| {
                 let addr = i * 4;
-                word_at(&text, addr).map(|word| Insn { addr, word, op: decode(word, addr) })
+                word_at(&text, addr).map(|word| Insn {
+                    addr,
+                    word,
+                    op: decode(word, addr),
+                })
             })
             .collect();
         assert!(detect(&text, &[], &Known::new(), &insns).is_none());
@@ -481,7 +557,11 @@ mod tests {
         let insns: Vec<Insn> = (5..6u64)
             .filter_map(|i| {
                 let addr = i * 4;
-                word_at(&text, addr).map(|word| Insn { addr, word, op: decode(word, addr) })
+                word_at(&text, addr).map(|word| Insn {
+                    addr,
+                    word,
+                    op: decode(word, addr),
+                })
             })
             .collect();
         assert!(detect(&text, &[], &Known::new(), &insns).is_none());

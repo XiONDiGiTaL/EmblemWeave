@@ -125,7 +125,9 @@ pub fn cached() -> Option<Arc<[Device]>> {
     let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot
     let should_rescan = cache.devices.is_some()
-        && cache.last_scan.is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
+        && cache
+            .last_scan
+            .is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
         && !cache.scan_started;
     if should_rescan {
         start_background_scan(&mut cache);
@@ -152,7 +154,9 @@ pub fn cached_profiles() -> Option<Arc<[Profile]>> {
     let mut cache = GPU_PROFILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot.
     let should_rescan = cache.profiles.is_some()
-        && cache.last_scan.is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
+        && cache
+            .last_scan
+            .is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
         && !cache.scan_started;
     if should_rescan {
         start_background_profile_scan(&mut cache);
@@ -310,10 +314,8 @@ mod platform {
         unsafe extern "system" fn(VkPhysicalDevice, *mut VkPhysicalDeviceProperties);
     type GetPhysicalDeviceMemoryProperties =
         unsafe extern "system" fn(VkPhysicalDevice, *mut VkPhysicalDeviceMemoryProperties);
-    type GetPhysicalDeviceMemoryProperties2 = unsafe extern "system" fn(
-        VkPhysicalDevice,
-        *mut VkPhysicalDeviceMemoryProperties2,
-    );
+    type GetPhysicalDeviceMemoryProperties2 =
+        unsafe extern "system" fn(VkPhysicalDevice, *mut VkPhysicalDeviceMemoryProperties2);
     type EnumerateDeviceExtensionProperties = unsafe extern "system" fn(
         VkPhysicalDevice,
         *const u8,
@@ -342,7 +344,11 @@ mod platform {
             return Vec::new();
         }
         props.truncate(count as usize);
-        let mut out: Vec<String> = props.iter().map(|p| c_name(&p.extension_name)).filter(|n| !n.is_empty()).collect();
+        let mut out: Vec<String> = props
+            .iter()
+            .map(|p| c_name(&p.extension_name))
+            .filter(|n| !n.is_empty())
+            .collect();
         out.sort();
         out.dedup();
         out
@@ -379,7 +385,13 @@ mod platform {
     /// kept when the packing is not known so the Lab never invents a version.
     fn driver_version(vendor_id: u32, v: u32) -> String {
         match vendor_id {
-            0x10DE => format!("{}.{}.{}.{}", (v >> 22) & 0x3ff, (v >> 14) & 0xff, (v >> 6) & 0xff, v & 0x3f),
+            0x10DE => format!(
+                "{}.{}.{}.{}",
+                (v >> 22) & 0x3ff,
+                (v >> 14) & 0xff,
+                (v >> 6) & 0xff,
+                v & 0x3f
+            ),
             0x8086 => format!("{}.{}.{}", (v >> 14) & 0x3ffff, (v >> 6) & 0xff, v & 0x3f),
             0x1002 => {
                 // AMD drivers use the Windows display-driver version in the
@@ -478,12 +490,15 @@ mod platform {
                     let mut mem: VkPhysicalDeviceMemoryProperties = std::mem::zeroed();
                     memory(dev, &mut mem);
                     let ext = extensions(dev, extension_fn);
-                    let budget_capable = ext.iter().any(|e| e.eq_ignore_ascii_case("VK_EXT_memory_budget"));
+                    let budget_capable = ext
+                        .iter()
+                        .any(|e| e.eq_ignore_ascii_case("VK_EXT_memory_budget"));
                     let mut budget: VkPhysicalDeviceMemoryBudgetProperties = std::mem::zeroed();
                     let mut budget_ok = false;
                     if budget_capable {
                         if let Some(query) = query_memory {
-                            budget.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+                            budget.s_type =
+                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
                             let mut mp: VkPhysicalDeviceMemoryProperties2 = std::mem::zeroed();
                             mp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
                             mp.p_next = &mut budget as *mut _ as *mut c_void;
@@ -507,7 +522,9 @@ mod platform {
                         .map(|h| h.size_mb)
                         .max()
                         .unwrap_or(0);
-                    let av1_decode = ext.iter().any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
+                    let av1_decode = ext
+                        .iter()
+                        .any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
                     let vendor_id = props.vendor_id;
                     out.push(Profile {
                         device: Device {
@@ -562,7 +579,10 @@ mod tests {
     #[ignore]
     fn lists_vulkan_profile_detail() {
         for p in profiles() {
-            println!("{} / {} / {} / driver {}", p.device.name, p.vendor, p.api_version, p.driver);
+            println!(
+                "{} / {} / {} / driver {}",
+                p.device.name, p.vendor, p.api_version, p.driver
+            );
             println!("  {} extensions", p.extensions.len());
             for h in &p.heaps {
                 println!(

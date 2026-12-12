@@ -17,7 +17,7 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-use crate::build_versioning::{BuildVersionManager, BuildIdentity};
+use crate::build_versioning::{BuildIdentity, BuildVersionManager};
 
 /// Pipeline cache entry in the inventory
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,8 +109,14 @@ impl PipelineCacheManager {
             match serde_json::from_str::<PipelineCacheInventory>(&content) {
                 Ok(inv) => inv,
                 Err(e) => {
-                    eprintln!("Warning: Failed to parse pipeline cache inventory: {}. Starting fresh.", e);
-                    let _ = fs::rename(&inventory_path, inventory_path.with_extension("json.corrupted"));
+                    eprintln!(
+                        "Warning: Failed to parse pipeline cache inventory: {}. Starting fresh.",
+                        e
+                    );
+                    let _ = fs::rename(
+                        &inventory_path,
+                        inventory_path.with_extension("json.corrupted"),
+                    );
                     PipelineCacheInventory {
                         version: 1,
                         updated_unix: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
@@ -147,7 +153,9 @@ impl PipelineCacheManager {
                 let entry = entry?;
                 let path = entry.path();
 
-                if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some("pipeline_cache.bin") {
+                if path.is_file()
+                    && path.file_name().and_then(|n| n.to_str()) == Some("pipeline_cache.bin")
+                {
                     self.add_cache_from_file(&path)?;
                     found += 1;
                 } else if path.is_dir() {
@@ -174,7 +182,9 @@ impl PipelineCacheManager {
             let entry = entry?;
             let path = entry.path();
 
-            if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some("pipeline_cache.bin") {
+            if path.is_file()
+                && path.file_name().and_then(|n| n.to_str()) == Some("pipeline_cache.bin")
+            {
                 self.add_cache_from_file(&path)?;
             } else if path.is_dir() {
                 self.scan_directory(&path, depth + 1, max_depth)?;
@@ -204,7 +214,8 @@ impl PipelineCacheManager {
         let format_version = self.read_cache_header(&content).unwrap_or(1);
 
         // Create relative path
-        let relative_path = path.strip_prefix(&self.config.cache_root)
+        let relative_path = path
+            .strip_prefix(&self.config.cache_root)
             .unwrap_or(path)
             .to_string_lossy()
             .to_string();
@@ -248,17 +259,28 @@ impl PipelineCacheManager {
 
     /// Migrate a pipeline cache to the versioned build directory
     pub fn migrate_to_build(&mut self, sha256: &str, build: &BuildIdentity) -> Result<PathBuf> {
-        let entry = self.inventory.entries.get(sha256)
+        let entry = self
+            .inventory
+            .entries
+            .get(sha256)
             .ok_or_else(|| anyhow!("Cache not found in inventory: {}", sha256))?;
 
         let source_path = self.config.cache_root.join(&entry.relative_path);
         if !source_path.exists() {
-            return Err(anyhow!("Source cache file not found: {}", source_path.display()));
+            return Err(anyhow!(
+                "Source cache file not found: {}",
+                source_path.display()
+            ));
         }
 
         // Create destination in build's staging directory
         let build_cache_dir = PathBuf::from("build/versions")
-            .join(format!("{}-{}-{}", build.timestamp_unix, build.config.to_lowercase(), build.git_commit_short))
+            .join(format!(
+                "{}-{}-{}",
+                build.timestamp_unix,
+                build.config.to_lowercase(),
+                build.git_commit_short
+            ))
             .join("pipeline_cache");
 
         fs::create_dir_all(&build_cache_dir)?;
@@ -287,7 +309,8 @@ impl PipelineCacheManager {
 
     /// Get cache entries for a specific build
     pub fn get_caches_for_build(&self, build_timestamp: u64) -> Vec<&PipelineCacheEntry> {
-        self.inventory.entries
+        self.inventory
+            .entries
             .values()
             .filter(|e| e.build_timestamp == Some(build_timestamp))
             .collect()
@@ -295,7 +318,8 @@ impl PipelineCacheManager {
 
     /// Get the best cache for a GPU (most recent, largest)
     pub fn get_best_cache_for_gpu(&self, device_uuid: &str) -> Option<&PipelineCacheEntry> {
-        self.inventory.entries
+        self.inventory
+            .entries
             .values()
             .filter(|e| e.device_uuid.as_deref() == Some(device_uuid))
             .max_by_key(|e| (e.last_accessed_unix, e.size_bytes))
@@ -313,7 +337,10 @@ impl PipelineCacheManager {
         // Group by GPU UUID to ensure min_per_gpu
         let mut by_gpu: HashMap<String, Vec<PipelineCacheEntry>> = HashMap::new();
         for entry in &entries {
-            let gpu_key = entry.device_uuid.clone().unwrap_or_else(|| "unknown".to_string());
+            let gpu_key = entry
+                .device_uuid
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string());
             by_gpu.entry(gpu_key).or_default().push(entry.clone());
         }
 
@@ -375,11 +402,19 @@ impl PipelineCacheManager {
     /// Get inventory statistics
     pub fn get_stats(&self) -> PipelineCacheStats {
         let total_size: u64 = self.inventory.entries.values().map(|e| e.size_bytes).sum();
-        let active_count = self.inventory.entries.values().filter(|e| e.is_active).count();
+        let active_count = self
+            .inventory
+            .entries
+            .values()
+            .filter(|e| e.is_active)
+            .count();
 
         let mut by_gpu: HashMap<String, usize> = HashMap::new();
         for entry in self.inventory.entries.values() {
-            let key = entry.device_uuid.clone().unwrap_or_else(|| "unknown".to_string());
+            let key = entry
+                .device_uuid
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string());
             *by_gpu.entry(key).or_insert(0) += 1;
         }
 
@@ -428,7 +463,8 @@ pub fn migrate_cache_on_promote(
     build_timestamp: u64,
 ) -> Result<Option<PathBuf>> {
     // Find the build identity
-    let build = version_manager.list_versions()
+    let build = version_manager
+        .list_versions()
         .into_iter()
         .find(|v| v.timestamp_unix == build_timestamp);
 
@@ -489,10 +525,10 @@ mod tests {
         // Create a fake pipeline cache with valid header
         let mut data = vec![0u8; 32];
         data[0..4].copy_from_slice(&32u32.to_le_bytes()); // headerSize
-        data[4..8].copy_from_slice(&1u32.to_le_bytes());  // headerVersion
+        data[4..8].copy_from_slice(&1u32.to_le_bytes()); // headerVersion
         data[8..12].copy_from_slice(&0x10DEu32.to_le_bytes()); // vendorID (NVIDIA)
         data[12..16].copy_from_slice(&0x1234u32.to_le_bytes()); // deviceID
-        data[16..32].copy_from_slice(&[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]); // UUID
+        data[16..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]); // UUID
 
         fs::write(&cache_file, &data).unwrap();
 
@@ -518,7 +554,7 @@ mod tests {
         data[4..8].copy_from_slice(&1u32.to_le_bytes());
         data[8..12].copy_from_slice(&0x10DEu32.to_le_bytes());
         data[12..16].copy_from_slice(&0x1234u32.to_le_bytes());
-        data[16..32].copy_from_slice(&[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+        data[16..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
         fs::write(&cache_file, &data).unwrap();
 
@@ -542,7 +578,7 @@ mod tests {
         data[4..8].copy_from_slice(&1u32.to_le_bytes());
         data[8..12].copy_from_slice(&0x10DEu32.to_le_bytes());
         data[12..16].copy_from_slice(&0x1234u32.to_le_bytes());
-        data[16..32].copy_from_slice(&[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+        data[16..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
         fs::write(&cache_file, &data).unwrap();
 
@@ -580,7 +616,7 @@ mod phase_d_tests {
         if let Some(uuid) = device_uuid {
             data[16..32].copy_from_slice(uuid);
         } else {
-            data[16..32].copy_from_slice(&[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+            data[16..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
         }
         data[32..48].copy_from_slice(&[0xAA; 16]);
         data[40] = unique_suffix; // Make each cache unique
@@ -630,7 +666,7 @@ mod phase_d_tests {
 
         // Simulate driver update - new cache with different driver version
         let mut data2 = create_test_cache_data(None, 1);
-        data2[16..32].copy_from_slice(&[2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]); // Different UUID
+        data2[16..32].copy_from_slice(&[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]); // Different UUID
         fs::write(&cache_file, &data2).unwrap();
         manager.scan_caches(&[dir.path().to_path_buf()]).unwrap();
 
@@ -650,8 +686,8 @@ mod phase_d_tests {
         let dir = tempdir().unwrap();
 
         // Create caches for two different GPUs - use subdirectories with pipeline_cache.bin
-        let gpu1_uuid = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
-        let gpu2_uuid = [2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17];
+        let gpu1_uuid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let gpu2_uuid = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
         for i in 0..3 {
             let subdir = dir.path().join(format!("gpu1_cache_{}", i));
@@ -834,7 +870,7 @@ mod phase_d_tests {
             data[4..8].copy_from_slice(&1u32.to_le_bytes());
             data[8..12].copy_from_slice(&0x10DEu32.to_le_bytes());
             data[12..16].copy_from_slice(&(0x1234u32 + i).to_le_bytes());
-            data[16..32].copy_from_slice(&[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+            data[16..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
             data[32] = i as u8; // Make each unique
             fs::write(&cache_file, &data).unwrap();
         }
@@ -846,7 +882,12 @@ mod phase_d_tests {
         let removed = manager.cleanup().unwrap();
 
         // Should remove enough to get under 1024 bytes
-        let remaining_size: u64 = manager.inventory.entries.values().map(|e| e.size_bytes).sum();
+        let remaining_size: u64 = manager
+            .inventory
+            .entries
+            .values()
+            .map(|e| e.size_bytes)
+            .sum();
         assert!(remaining_size <= 1024);
         assert!(removed > 0);
     }

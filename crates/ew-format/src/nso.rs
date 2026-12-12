@@ -180,7 +180,9 @@ fn u32_at(bytes: &[u8], off: usize) -> Result<u32> {
     if end > bytes.len() {
         bail!("NSO header truncated at 0x{off:x}");
     }
-    Ok(u32::from_le_bytes(bytes[off..end].try_into().expect("4 bytes")))
+    Ok(u32::from_le_bytes(
+        bytes[off..end].try_into().expect("4 bytes"),
+    ))
 }
 
 impl<'a> Nso<'a> {
@@ -194,7 +196,11 @@ impl<'a> Nso<'a> {
 
         let version = u32_at(bytes, 0x04)?;
         let flags = u32_at(bytes, 0x0C)?;
-        let mut segments = [Segment { file_offset: 0, mem_offset: 0, size: 0 }; 3];
+        let mut segments = [Segment {
+            file_offset: 0,
+            mem_offset: 0,
+            size: 0,
+        }; 3];
         for (i, _kind) in SegmentKind::ALL.iter().enumerate() {
             // Segment entries sit at 0x10 (text), 0x20 (rodata) and 0x30
             // (data); the words at 0x1C, 0x2C and 0x3C hold header_size,
@@ -263,10 +269,16 @@ impl<'a> Nso<'a> {
             let seg = self.header.segment(kind);
             let start = seg.file_offset as usize;
             if start < prev_end {
-                bail!("{} segment starts before the previous segment ends", kind.as_str());
+                bail!(
+                    "{} segment starts before the previous segment ends",
+                    kind.as_str()
+                );
             }
             if start > file_len {
-                bail!("{} segment offset 0x{start:x} is past end of file", kind.as_str());
+                bail!(
+                    "{} segment offset 0x{start:x} is past end of file",
+                    kind.as_str()
+                );
             }
             prev_end = start;
         }
@@ -286,7 +298,10 @@ impl<'a> Nso<'a> {
             SegmentKind::Data => self.bytes.len(),
         };
         if start > end || end > self.bytes.len() {
-            bail!("{} segment range 0x{start:x}..0x{end:x} is invalid", kind.as_str());
+            bail!(
+                "{} segment range 0x{start:x}..0x{end:x} is invalid",
+                kind.as_str()
+            );
         }
         Ok((start, end))
     }
@@ -310,9 +325,8 @@ impl<'a> Nso<'a> {
                 Ok(stored[..size].to_vec())
             }
             Compression::Lz4 => {
-                let out = lz4_flex::block::decompress(stored, size).with_context(|| {
-                    format!("LZ4 decode of {} segment failed", kind.as_str())
-                })?;
+                let out = lz4_flex::block::decompress(stored, size)
+                    .with_context(|| format!("LZ4 decode of {} segment failed", kind.as_str()))?;
                 if out.len() != size {
                     bail!(
                         "{} segment decoded to {} bytes, header declares {}",

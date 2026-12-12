@@ -33,12 +33,18 @@ pub struct Site {
 
 /// The engine's own site list.
 pub fn base_list(root: &Path) -> PathBuf {
-    root.join("recomp").join("games").join("fefw").join("main.sites")
+    root.join("recomp")
+        .join("games")
+        .join("fefw")
+        .join("main.sites")
 }
 
 /// Where the merged list goes (a fixed path, so the engine's cache keeps pointing at it).
 pub fn merged_path(root: &Path) -> PathBuf {
-    root.join("work").join("build").join("fefw-mod-sites").join("main.sites")
+    root.join("work")
+        .join("build")
+        .join("fefw-mod-sites")
+        .join("main.sites")
 }
 
 /// The list the built game was lifted with (`fefw.sites` next to `fefw.exe`).
@@ -58,7 +64,8 @@ pub fn stamp(root: &Path, list: &Path) -> Result<(), String> {
         return Ok(());
     }
     if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
     std::fs::write(&to, &text).map_err(|e| format!("{}: {e}", to.display()))
 }
@@ -101,7 +108,12 @@ pub fn parse(text: &str, from: &str) -> Result<(Option<String>, Vec<Site>), Stri
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let ln = n + 1;
-        let t: Vec<&str> = line.split('#').next().unwrap_or("").split_whitespace().collect();
+        let t: Vec<&str> = line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
         if t.is_empty() {
             continue;
         }
@@ -113,16 +125,26 @@ pub fn parse(text: &str, from: &str) -> Result<(Option<String>, Vec<Site>), Stri
             continue;
         }
         if !KINDS.contains(&t[0]) {
-            return Err(format!("{from}:{ln}: \"{}\" is not a site a mod can add ({})", t[0], KINDS.join(", ")));
+            return Err(format!(
+                "{from}:{ln}: \"{}\" is not a site a mod can add ({})",
+                t[0],
+                KINDS.join(", ")
+            ));
         }
         let addr = (t.len() == 2)
-            .then(|| u64::from_str_radix(t[1].trim_start_matches("0x").trim_start_matches("0X"), 16).ok())
+            .then(|| {
+                u64::from_str_radix(t[1].trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
+            })
             .flatten()
             .ok_or_else(|| format!("{from}:{ln}: expected \"<kind> <guest address in hex>\""))?;
         if addr % 4 != 0 || !(MAIN_BASE..NEXT_MODULE).contains(&addr) {
             return Err(format!("{from}:{ln}: 0x{addr:x} is not an instruction address in main (main is at 0x{MAIN_BASE:x})"));
         }
-        out.push(Site { from: format!("{from}:{ln}"), kind: t[0].to_string(), addr });
+        out.push(Site {
+            from: format!("{from}:{ln}"),
+            kind: t[0].to_string(),
+            addr,
+        });
     }
     Ok((bid, out))
 }
@@ -140,14 +162,27 @@ pub fn collect_from(installed: &[crate::mods::Mod], build_id: &str) -> Result<Ve
     for m in installed {
         for exefs in crate::mods::exefs_dirs(&m.path) {
             let mut files: Vec<PathBuf> = std::fs::read_dir(&exefs)
-                .map(|d| d.flatten().map(|e| e.path()).filter(|p| has_ext(p, "sites")).collect())
+                .map(|d| {
+                    d.flatten()
+                        .map(|e| e.path())
+                        .filter(|p| has_ext(p, "sites"))
+                        .collect()
+                })
                 .unwrap_or_default();
             files.sort();
             for f in files {
-                let from = format!("{}/exefs/{}", m.name, f.file_name().unwrap_or_default().to_string_lossy());
+                let from = format!(
+                    "{}/exefs/{}",
+                    m.name,
+                    f.file_name().unwrap_or_default().to_string_lossy()
+                );
                 let text = std::fs::read_to_string(&f).map_err(|e| format!("{from}: {e}"))?;
                 let (bid, sites) = parse(&text, &from)?;
-                let bid = bid.ok_or_else(|| format!("{from} has no @nsobid line (the build ID of the main its sites are for)"))?;
+                let bid = bid.ok_or_else(|| {
+                    format!(
+                        "{from} has no @nsobid line (the build ID of the main its sites are for)"
+                    )
+                })?;
                 if bid_matches(&bid, build_id) {
                     out.extend(sites);
                 }
@@ -158,7 +193,9 @@ pub fn collect_from(installed: &[crate::mods::Mod], build_id: &str) -> Result<Ve
 }
 
 fn has_ext(p: &Path, ext: &str) -> bool {
-    p.is_file() && p.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(ext))
+    p.is_file()
+        && p.extension()
+            .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(ext))
 }
 
 /// Every `.sites` file directly in an `exefs` folder, by name.
@@ -195,9 +232,17 @@ pub fn wrong_build_for(installed: &[crate::mods::Mod], build_id: &str) -> Vec<Wr
         let mut others = Vec::new();
         for exefs in crate::mods::exefs_dirs(&m.path) {
             for f in sites_files(&exefs) {
-                let from = format!("{}/exefs/{}", m.name, f.file_name().unwrap_or_default().to_string_lossy());
-                let Ok(text) = std::fs::read_to_string(&f) else { continue };
-                let Ok((Some(bid), _)) = parse(&text, &from) else { continue };
+                let from = format!(
+                    "{}/exefs/{}",
+                    m.name,
+                    f.file_name().unwrap_or_default().to_string_lossy()
+                );
+                let Ok(text) = std::fs::read_to_string(&f) else {
+                    continue;
+                };
+                let Ok((Some(bid), _)) = parse(&text, &from) else {
+                    continue;
+                };
                 if bid_matches(&bid, build_id) {
                     matched = true;
                 } else {
@@ -223,7 +268,10 @@ pub fn wrong_build_note(root: &Path, installed: &[crate::mods::Mod]) -> Option<S
         first.from, first.build, bid
     );
     if wrong.len() > 1 {
-        out.push_str(&format!(" ({} more site list(s) name another build.)", wrong.len() - 1));
+        out.push_str(&format!(
+            " ({} more site list(s) name another build.)",
+            wrong.len() - 1
+        ));
     }
     Some(out)
 }
@@ -231,19 +279,34 @@ pub fn wrong_build_note(root: &Path, installed: &[crate::mods::Mod]) -> Option<S
 /// main.sites, plus the mods' sites that are not in it already (each checked to lie in main's code, from the prepared
 /// ExeFS's NSO header when it is there). With no mod sites this is main.sites unchanged.
 pub fn merged(root: &Path, sites: &[Site]) -> Result<String, String> {
-    let base = std::fs::read_to_string(base_list(root)).map_err(|e| format!("{}: {e}", base_list(root).display()))?;
+    let base = std::fs::read_to_string(base_list(root))
+        .map_err(|e| format!("{}: {e}", base_list(root).display()))?;
     if sites.is_empty() {
         return Ok(base);
     }
     let text = main_header(root).and_then(|d| {
-        let u = |o: usize| d.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64);
+        let u = |o: usize| {
+            d.get(o..o + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64)
+        };
         Some((u(0x14)?, u(0x18)?))
     });
     let mut have: std::collections::BTreeSet<(String, u64)> = base
         .lines()
         .filter_map(|l| {
-            let t: Vec<&str> = l.split('#').next().unwrap_or("").split_whitespace().collect();
-            (t.len() >= 2).then(|| u64::from_str_radix(t[1].trim_start_matches("0x"), 16).ok().map(|a| (t[0].to_string(), a))).flatten()
+            let t: Vec<&str> = l
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            (t.len() >= 2)
+                .then(|| {
+                    u64::from_str_radix(t[1].trim_start_matches("0x"), 16)
+                        .ok()
+                        .map(|a| (t[0].to_string(), a))
+                })
+                .flatten()
         })
         .collect();
     let mut lines = Vec::new();
@@ -258,7 +321,11 @@ pub fn merged(root: &Path, sites: &[Site]) -> Result<String, String> {
             lines.push(format!("{} 0x{:x}   # {}", s.kind, s.addr, s.from));
         }
     }
-    Ok(format!("{}\n\n# ---- added by mods (exefs/*.sites)\n{}\n", base.trim_end_matches(['\r', '\n']), lines.join("\n")))
+    Ok(format!(
+        "{}\n\n# ---- added by mods (exefs/*.sites)\n{}\n",
+        base.trim_end_matches(['\r', '\n']),
+        lines.join("\n")
+    ))
 }
 
 /// The site list for this build and whether mods add to it: writes the merged list (only when it changed, so the engine
@@ -271,14 +338,16 @@ pub fn prepare(root: &Path, mods: &Path) -> Result<(PathBuf, Vec<Site>), String>
 /// [`prepare`] writing the merged list to `path`, so a launcher-managed build can
 /// put it beside its redirected build tree instead of in the engine checkout.
 pub fn prepare_at(root: &Path, mods: &Path, path: &Path) -> Result<(PathBuf, Vec<Site>), String> {
-    let bid = main_build_id(root).ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
+    let bid =
+        main_build_id(root).ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
     let sites = collect(mods, &bid)?;
     if sites.is_empty() {
         return Ok((base_list(root), sites));
     }
     let text = merged(root, &sites)?;
     if std::fs::read_to_string(path).ok().as_deref() != Some(text.as_str()) {
-        std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
+            .map_err(|e| e.to_string())?;
         std::fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok((path.to_path_buf(), sites))
@@ -293,7 +362,9 @@ pub fn problem(root: &Path, mods: &Path) -> Option<String> {
 /// [`problem`] for a caller that already has the installed list.
 pub fn problem_for(root: &Path, installed: &[crate::mods::Mod]) -> Option<String> {
     let bid = main_build_id(root)?;
-    collect_from(installed, &bid).and_then(|sites| merged(root, &sites)).err()
+    collect_from(installed, &bid)
+        .and_then(|sites| merged(root, &sites))
+        .err()
 }
 
 /// Whether the built game lacks hook sites the installed mods need: `Some(true)` when the game should be built again,
@@ -316,11 +387,26 @@ pub fn stale_for(root: &Path, installed: &[crate::mods::Mod]) -> Option<bool> {
     let have: std::collections::BTreeSet<(String, u64)> = built
         .lines()
         .filter_map(|l| {
-            let t: Vec<&str> = l.split('#').next().unwrap_or("").split_whitespace().collect();
-            (t.len() >= 2).then(|| u64::from_str_radix(t[1].trim_start_matches("0x"), 16).ok().map(|a| (t[0].to_string(), a))).flatten()
+            let t: Vec<&str> = l
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            (t.len() >= 2)
+                .then(|| {
+                    u64::from_str_radix(t[1].trim_start_matches("0x"), 16)
+                        .ok()
+                        .map(|a| (t[0].to_string(), a))
+                })
+                .flatten()
         })
         .collect();
-    Some(sites.iter().any(|s| !have.contains(&(s.kind.clone(), s.addr))))
+    Some(
+        sites
+            .iter()
+            .any(|s| !have.contains(&(s.kind.clone(), s.addr))),
+    )
 }
 
 /// Whether one mod's sites are missing from the built game (for the Mods page).
@@ -331,12 +417,28 @@ pub fn mod_missing(root: &Path, mod_path: &Path) -> bool {
 /// The sites one mod brings that the built game does not carry, so the Mods page can say what a build would add rather than
 /// only that one is needed. Empty when nothing is missing, or when the built list or main's build ID cannot be read.
 pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
-    let (Some(built), Some(bid)) = (std::fs::read_to_string(built_list(root)).ok(), main_build_id(root)) else { return Vec::new() };
+    let (Some(built), Some(bid)) = (
+        std::fs::read_to_string(built_list(root)).ok(),
+        main_build_id(root),
+    ) else {
+        return Vec::new();
+    };
     let have: std::collections::BTreeSet<(String, u64)> = built
         .lines()
         .filter_map(|l| {
-            let t: Vec<&str> = l.split('#').next().unwrap_or("").split_whitespace().collect();
-            (t.len() >= 2).then(|| u64::from_str_radix(t[1].trim_start_matches("0x"), 16).ok().map(|a| (t[0].to_string(), a))).flatten()
+            let t: Vec<&str> = l
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            (t.len() >= 2)
+                .then(|| {
+                    u64::from_str_radix(t[1].trim_start_matches("0x"), 16)
+                        .ok()
+                        .map(|a| (t[0].to_string(), a))
+                })
+                .flatten()
         })
         .collect();
     let mut out = Vec::new();
@@ -350,8 +452,12 @@ pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
             .collect();
         files.sort();
         for f in files {
-            let Ok(text) = std::fs::read_to_string(&f) else { continue };
-            let Ok((Some(b), sites)) = parse(&text, "") else { continue };
+            let Ok(text) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            let Ok((Some(b), sites)) = parse(&text, "") else {
+                continue;
+            };
             if !bid_matches(&b, &bid) {
                 continue;
             }
@@ -409,7 +515,10 @@ mod tests {
         let exefs = root.join("game").join("dump").join("exefs");
         std::fs::create_dir_all(&exefs).unwrap();
         let mut nso = vec![0u8; 0x200];
-        nso[0x40..0x54].copy_from_slice(&[0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77]);
+        nso[0x40..0x54].copy_from_slice(&[
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01,
+            0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77,
+        ]);
         std::fs::write(exefs.join("main"), &nso).unwrap();
         assert_eq!(main_build_id(&root).as_deref(), Some(BID));
         assert_eq!(main_header(&root).map(|h| h.len()), Some(0x100));
@@ -421,9 +530,15 @@ mod tests {
         let base = base_list(&root);
         std::fs::create_dir_all(base.parent().unwrap()).unwrap();
         std::fs::write(&base, "inline 0x7100000200\n").unwrap();
-        let site = |addr| Site { from: "m/exefs/m.sites:1".into(), kind: "midhook".into(), addr };
+        let site = |addr| Site {
+            from: "m/exefs/m.sites:1".into(),
+            kind: "midhook".into(),
+            addr,
+        };
         assert!(merged(&root, &[site(MAIN_BASE + 0x104)]).is_ok());
-        assert!(merged(&root, &[site(MAIN_BASE + 0x1100)]).unwrap_err().contains("outside main's code"));
+        assert!(merged(&root, &[site(MAIN_BASE + 0x1100)])
+            .unwrap_err()
+            .contains("outside main's code"));
         std::fs::write(exefs.join("main"), &nso[..0x50]).unwrap();
         assert_eq!(main_build_id(&root), None);
         let _ = std::fs::remove_dir_all(&root);
@@ -441,8 +556,8 @@ mod tests {
         nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes()); // .text file offset
         nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes()); // .text size
         nso[0x40..0x54].copy_from_slice(&[
-            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
-            0xFE, 0x77,
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01,
+            0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77,
         ]);
         std::fs::write(exefs.join("main"), &nso).unwrap();
         let base = base_list(&root);
@@ -461,24 +576,39 @@ mod tests {
 
         let installed = crate::mods::list(&mods);
         assert!(installed[0].has_code, "the DLL makes it a code mod");
-        assert_eq!(problem_for(&root, &installed), None, "the mod's .sites parses and lies in main's code");
+        assert_eq!(
+            problem_for(&root, &installed),
+            None,
+            "the mod's .sites parses and lies in main's code"
+        );
         let (list, sites) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
         assert_eq!(sites.len(), 1, "one site, for this build ID");
         let text = std::fs::read_to_string(&list).unwrap();
-        assert!(text.contains("entryhook 0x71010a2280"), "the build is handed the mod's site: {text}");
+        assert!(
+            text.contains("entryhook 0x71010a2280"),
+            "the build is handed the mod's site: {text}"
+        );
 
         // The build puts the list it lifted with next to the exe; that file is what the pages compare against.
         let built = built_list(&root);
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::fs::write(&built, "inline 0x7100000200\n").unwrap();
-        assert_eq!(stale_for(&root, &installed), Some(true), "a build without the site asks for one");
+        assert_eq!(
+            stale_for(&root, &installed),
+            Some(true),
+            "a build without the site asks for one"
+        );
         assert!(mod_missing(&root, &installed[0].path));
 
         // Rebuilding with the merged list clears the ask, and it stays clear while the inputs do not change.
         std::fs::write(&built, &text).unwrap();
         assert_eq!(stale_for(&root, &installed), Some(false));
         assert!(!mod_missing(&root, &installed[0].path));
-        assert_eq!(stale_for(&root, &installed), Some(false), "a later scan (a launcher restart) still asks nothing");
+        assert_eq!(
+            stale_for(&root, &installed),
+            Some(false),
+            "a later scan (a launcher restart) still asks nothing"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -494,8 +624,8 @@ mod tests {
         nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes());
         nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes());
         nso[0x40..0x54].copy_from_slice(&[
-            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
-            0xFE, 0x77,
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01,
+            0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77,
         ]);
         std::fs::write(exefs.join("main"), &nso).unwrap();
         let base = base_list(&root);
@@ -518,14 +648,26 @@ mod tests {
         let built = built_list(&root);
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::fs::write(&built, "inline 0x7100000200\n").unwrap();
-        assert_eq!(stale_for(&root, &installed), Some(true), "the old marker asks for a build");
+        assert_eq!(
+            stale_for(&root, &installed),
+            Some(true),
+            "the old marker asks for a build"
+        );
 
         stamp(&root, &list).unwrap();
-        assert_eq!(stale_for(&root, &installed), Some(false), "the build just made carries the site");
+        assert_eq!(
+            stale_for(&root, &installed),
+            Some(false),
+            "the build just made carries the site"
+        );
         assert!(!mod_missing(&root, &installed[0].path));
         let first = std::fs::read_to_string(&built).unwrap();
         stamp(&root, &list).unwrap();
-        assert_eq!(std::fs::read_to_string(&built).unwrap(), first, "stamping twice changes nothing");
+        assert_eq!(
+            std::fs::read_to_string(&built).unwrap(),
+            first,
+            "stamping twice changes nothing"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -541,13 +683,17 @@ mod tests {
         nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes());
         nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes());
         nso[0x40..0x54].copy_from_slice(&[
-            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
-            0xFE, 0x77,
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01,
+            0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77,
         ]);
         std::fs::write(exefs.join("main"), &nso).unwrap();
         std::fs::create_dir_all(base_list(&root).parent().unwrap()).unwrap();
-        std::fs::write(base_list(&root), "inline 0x7100000200
-").unwrap();
+        std::fs::write(
+            base_list(&root),
+            "inline 0x7100000200
+",
+        )
+        .unwrap();
 
         let mods = root.join("mods");
         let ex = mods.join("BustScaler").join("exefs");
@@ -563,23 +709,38 @@ entryhook 0x71010a2280",
         let installed = crate::mods::list(&mods);
         let built = built_list(&root);
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
-        std::fs::write(&built, "inline 0x7100000200
-").unwrap();
+        std::fs::write(
+            &built,
+            "inline 0x7100000200
+",
+        )
+        .unwrap();
         let missing = missing_for(&root, &installed[0].path);
         assert_eq!(missing.len(), 1, "one site, named: {missing:?}");
-        assert_eq!((missing[0].kind.as_str(), missing[0].addr), ("entryhook", 0x71010a2280));
+        assert_eq!(
+            (missing[0].kind.as_str(), missing[0].addr),
+            ("entryhook", 0x71010a2280)
+        );
         assert!(mod_missing(&root, &installed[0].path));
 
         let (list, _) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
         let text = std::fs::read_to_string(&list).unwrap();
         std::fs::write(&built, &text).unwrap();
-        assert!(missing_for(&root, &installed[0].path).is_empty(), "the marker now carries it");
+        assert!(
+            missing_for(&root, &installed[0].path).is_empty(),
+            "the marker now carries it"
+        );
         assert!(!mod_missing(&root, &installed[0].path));
         let _ = std::fs::remove_dir_all(root);
     }
 
     /// A root whose prepared ExeFS carries `bid`, plus one installed code mod with the given `exefs` files.
-    fn sites_fixture(tag: &str, mod_name: &str, files: &[(&str, &str)], bid: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    fn sites_fixture(
+        tag: &str,
+        mod_name: &str,
+        files: &[(&str, &str)],
+        bid: &str,
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!("ew-sites-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let exefs = root.join("game").join("dump").join("exefs");
@@ -610,18 +771,31 @@ entryhook 0x71010a2280",
         let (root, mods) = sites_fixture(
             "wrong-build",
             "Firebird",
-            &[("firebird.sites", &format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n"))],
+            &[(
+                "firebird.sites",
+                &format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n"),
+            )],
             BID,
         );
         let installed = crate::mods::list(&mods);
         assert!(installed[0].has_code, "the DLL makes it a code mod");
         let wrong = wrong_build_for(&installed, BID);
-        assert_eq!(wrong.len(), 1, "the list for another build is reported: {wrong:?}");
+        assert_eq!(
+            wrong.len(),
+            1,
+            "the list for another build is reported: {wrong:?}"
+        );
         assert!(wrong[0].from.contains("Firebird"), "{}", wrong[0].from);
         assert_eq!(wrong[0].build, OTHER);
-        assert!(collect_from(&installed, BID).unwrap().is_empty(), "and still not used");
+        assert!(
+            collect_from(&installed, BID).unwrap().is_empty(),
+            "and still not used"
+        );
         let note = wrong_build_note(&root, &installed).expect("a note for the pages");
-        assert!(note.contains("Firebird") && note.contains(OTHER) && note.contains(BID), "{note}");
+        assert!(
+            note.contains("Firebird") && note.contains(OTHER) && note.contains(BID),
+            "{note}"
+        );
 
         // The same list for this build is not reported at all.
         std::fs::write(
@@ -642,14 +816,24 @@ entryhook 0x71010a2280",
             "mixed-build",
             "Mixed",
             &[
-                ("a.sites", &format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n")),
-                ("b.sites", &format!("@nsobid {BID}\nentryhook 0x71010a2284\n")),
+                (
+                    "a.sites",
+                    &format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n"),
+                ),
+                (
+                    "b.sites",
+                    &format!("@nsobid {BID}\nentryhook 0x71010a2284\n"),
+                ),
             ],
             BID,
         );
         let installed = crate::mods::list(&mods);
         assert!(wrong_build_for(&installed, BID).is_empty());
-        assert_eq!(collect_from(&installed, BID).unwrap().len(), 1, "the matching list is used");
+        assert_eq!(
+            collect_from(&installed, BID).unwrap().len(),
+            1,
+            "the matching list is used"
+        );
         assert!(wrong_build_note(&root, &installed).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -684,24 +868,40 @@ entryhook 0x71010a2280",
 
         std::fs::write(&f, "@nsobid DB93B0125F485060\nmidhook 0x71016f21f4\n").unwrap();
         let installed = crate::mods::list(&mods);
-        assert_eq!(collect_from(&installed, BID).unwrap(), collect(&mods, BID).unwrap());
+        assert_eq!(
+            collect_from(&installed, BID).unwrap(),
+            collect(&mods, BID).unwrap()
+        );
         assert_eq!(problem_for(&root, &installed), problem(&root, &mods));
         assert_eq!(problem(&root, &mods), None);
         std::fs::write(&f, "midhook 0x71016f21f4\n").unwrap();
-        assert!(problem(&root, &mods).unwrap().contains("Some_Mod/exefs/a.sites has no @nsobid line"));
+        assert!(problem(&root, &mods)
+            .unwrap()
+            .contains("Some_Mod/exefs/a.sites has no @nsobid line"));
         std::fs::write(&f, "@nsobid DB93B0125F485060\npatch 0x71016f21f4\n").unwrap();
-        assert!(problem(&root, &mods).unwrap().contains("a.sites:2: \"patch\" is not a site a mod can add"));
+        assert!(problem(&root, &mods)
+            .unwrap()
+            .contains("a.sites:2: \"patch\" is not a site a mod can add"));
         std::fs::write(&f, "@nsobid DB93B0125F485060\nmidhook 0x7104000000\n").unwrap();
-        assert!(problem(&root, &mods).unwrap().contains("0x7104000000 is outside main's code"));
+        assert!(problem(&root, &mods)
+            .unwrap()
+            .contains("0x7104000000 is outside main's code"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn parses_and_checks_sites() {
-        let (bid, s) = parse(&format!("# x\n@nsobid {BID}\nmidhook 0x7100e1d03c # gate\nentryhook 7100DB9700\n"), "m/exefs/a.sites").unwrap();
+        let (bid, s) = parse(
+            &format!("# x\n@nsobid {BID}\nmidhook 0x7100e1d03c # gate\nentryhook 7100DB9700\n"),
+            "m/exefs/a.sites",
+        )
+        .unwrap();
         assert_eq!(bid.as_deref(), Some(BID));
         assert_eq!(s.len(), 2);
-        assert_eq!((s[0].kind.as_str(), s[0].addr, s[0].from.as_str()), ("midhook", 0x7100e1d03c, "m/exefs/a.sites:3"));
+        assert_eq!(
+            (s[0].kind.as_str(), s[0].addr, s[0].from.as_str()),
+            ("midhook", 0x7100e1d03c, "m/exefs/a.sites:3")
+        );
         assert_eq!(s[1].addr, 0x7100db9700);
         for (bad, why) in [
             ("patch 0x7100e1d03c 1 2", "not a site"),

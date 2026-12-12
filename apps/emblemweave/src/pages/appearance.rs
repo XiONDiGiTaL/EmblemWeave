@@ -27,7 +27,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .show_ui(ui, |ui| {
                 for language in crate::i18n::Language::ALL {
                     if ui
-                        .selectable_label(app.config.ui_language == language, language.native_label())
+                        .selectable_label(
+                            app.config.ui_language == language,
+                            language.native_label(),
+                        )
                         .clicked()
                     {
                         chosen_language = Some(language);
@@ -40,7 +43,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         crate::i18n::set_language(language);
         crate::theme::configure_fonts(ui.ctx(), language);
         app.note(
-            format!("{} {}", crate::i18n::tr("Language set to"), language.native_label()),
+            format!(
+                "{} {}",
+                crate::i18n::tr("Language set to"),
+                language.native_label()
+            ),
             Tone::Neutral,
         );
         ui.ctx().request_repaint();
@@ -63,7 +70,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.add_space(4.0);
-        ui.label(crate::i18n::text(app.config.interface_mode.detail()).size(11.0).color(p.muted));
+        ui.label(
+            crate::i18n::text(app.config.interface_mode.detail())
+                .size(11.0)
+                .color(p.muted),
+        );
         ui.label(
             crate::i18n::text("Advanced pages are hidden in Standard mode, not removed. Switch back at any time; no setting or installation data changes.")
                 .size(10.5)
@@ -74,7 +85,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut chosen = None;
 
     let available = ui.available_width();
-    let cols = if available >= 880.0 { 3 } else if available >= 560.0 { 2 } else { 1 };
+    let cols = if available >= 880.0 {
+        3
+    } else if available >= 560.0 {
+        2
+    } else {
+        1
+    };
     let gap = 10.0;
     let cell = ((available - gap * (cols - 1) as f32) / cols as f32).max(240.0);
     for row_schemes in Scheme::ALL.chunks(cols) {
@@ -84,58 +101,97 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let sp = scheme.palette();
                 let active = app.config.theme == *scheme;
                 let mut clicked = false;
-                ui.allocate_ui_with_layout(Vec2::new(cell, 226.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(cell);
-                    let response = egui::Frame::new()
-                        .fill(sp.bg)
-                        .stroke(egui::Stroke::new(if active { 1.5_f32 } else { 1.0_f32 }, if active { sp.electric } else { sp.line }))
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(14))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.set_min_height(196.0);
-                            ui.horizontal(|ui| {
-                                ui.label(crate::i18n::text(scheme.label()).font(theme::display(16.0)).color(sp.ink));
-                                if active {
-                                    widgets::pill(ui, &sp, "Active", Tone::Accent);
-                                }
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    for c in [sp.accent, sp.electric, sp.gold] {
-                                        let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
-                                        ui.painter().circle_filled(r.center(), 4.0, c);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(cell, 226.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(cell);
+                        let response = egui::Frame::new()
+                            .fill(sp.bg)
+                            .stroke(egui::Stroke::new(
+                                if active { 1.5_f32 } else { 1.0_f32 },
+                                if active { sp.electric } else { sp.line },
+                            ))
+                            .corner_radius(egui::CornerRadius::same(12))
+                            .inner_margin(egui::Margin::same(14))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.set_min_height(196.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        crate::i18n::text(scheme.label())
+                                            .font(theme::display(16.0))
+                                            .color(sp.ink),
+                                    );
+                                    if active {
+                                        widgets::pill(ui, &sp, "Active", Tone::Accent);
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            for c in [sp.accent, sp.electric, sp.gold] {
+                                                let (r, _) = ui.allocate_exact_size(
+                                                    Vec2::new(10.0, 10.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(r.center(), 4.0, c);
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(3.0);
+                                logo::show_lockup(ui, &sp, (cell - 28.0).min(154.0));
+                                ui.add_space(5.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        crate::i18n::text(scheme.detail())
+                                            .size(10.5)
+                                            .color(sp.body),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    for (name, c) in [
+                                        ("Background", sp.bg),
+                                        ("Surface", sp.surface),
+                                        ("Text", sp.ink),
+                                        ("Accent", sp.accent),
+                                        ("Highlight", sp.electric),
+                                    ] {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(18.0, 12.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(rect, 3, c);
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            3,
+                                            egui::Stroke::new(1.0_f32, sp.line),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        resp.on_hover_text(format!(
+                                            "{name}  #{:02X}{:02X}{:02X}",
+                                            c.r(),
+                                            c.g(),
+                                            c.b()
+                                        ));
                                     }
                                 });
-                            });
-                            ui.add_space(3.0);
-                            logo::show_lockup(ui, &sp, (cell - 28.0).min(154.0));
-                            ui.add_space(5.0);
-                            ui.add(egui::Label::new(crate::i18n::text(scheme.detail()).size(10.5).color(sp.body)).wrap());
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                for (name, c) in [
-                                    ("Background", sp.bg),
-                                    ("Surface", sp.surface),
-                                    ("Text", sp.ink),
-                                    ("Accent", sp.accent),
-                                    ("Highlight", sp.electric),
-                                ] {
-                                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(18.0, 12.0), egui::Sense::hover());
-                                    ui.painter().rect_filled(rect, 3, c);
-                                    ui.painter().rect_stroke(rect, 3, egui::Stroke::new(1.0_f32, sp.line), egui::StrokeKind::Inside);
-                                    resp.on_hover_text(format!("{name}  #{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()));
+                                if !active
+                                    && widgets::button(ui, &sp, "Use this scheme", true).clicked()
+                                {
+                                    chosen = Some(*scheme);
                                 }
                             });
-                            if !active && widgets::button(ui, &sp, "Use this scheme", true).clicked() {
-                                chosen = Some(*scheme);
-                            }
-                        });
-                    if response.response.interact(egui::Sense::click()).clicked() && !active {
-                        clicked = true;
-                    }
-                    if clicked {
-                        chosen = Some(*scheme);
-                    }
-                });
+                        if response.response.interact(egui::Sense::click()).clicked() && !active {
+                            clicked = true;
+                        }
+                        if clicked {
+                            chosen = Some(*scheme);
+                        }
+                    },
+                );
             }
         });
         ui.add_space(gap);
@@ -194,12 +250,22 @@ mod tests {
 
         assert!(switch_mode(&mut config, &mut page, InterfaceMode::Standard));
         assert_eq!(config.interface_mode, InterfaceMode::Standard);
-        assert_eq!(page, Page::Graphics, "both modes show Graphics, so it stays selected");
-        assert_eq!(config.graphics, graphics, "switching to Standard must not rewrite an Advanced setting");
+        assert_eq!(
+            page,
+            Page::Graphics,
+            "both modes show Graphics, so it stays selected"
+        );
+        assert_eq!(
+            config.graphics, graphics,
+            "switching to Standard must not rewrite an Advanced setting"
+        );
 
         assert!(switch_mode(&mut config, &mut page, InterfaceMode::Advanced));
         assert_eq!(config.interface_mode, InterfaceMode::Advanced);
-        assert_eq!(config.graphics, graphics, "and switching back changes nothing either");
+        assert_eq!(
+            config.graphics, graphics,
+            "and switching back changes nothing either"
+        );
     }
 
     #[test]
@@ -210,7 +276,10 @@ mod tests {
 
         assert!(switch_mode(&mut config, &mut page, InterfaceMode::Standard));
         assert_eq!(page, Page::Overview, "Diagnostics is hidden in Standard");
-        assert_eq!(config.graphics, graphics, "the setting behind the hidden page is kept");
+        assert_eq!(
+            config.graphics, graphics,
+            "the setting behind the hidden page is kept"
+        );
     }
 
     #[test]
@@ -219,8 +288,16 @@ mod tests {
         let graphics = config.graphics.clone();
         let mut page = Page::Log;
 
-        assert!(!switch_mode(&mut config, &mut page, InterfaceMode::Advanced));
-        assert_eq!(page, Page::Log, "an advanced page stays selected in Advanced mode");
+        assert!(!switch_mode(
+            &mut config,
+            &mut page,
+            InterfaceMode::Advanced
+        ));
+        assert_eq!(
+            page,
+            Page::Log,
+            "an advanced page stays selected in Advanced mode"
+        );
         assert_eq!(config.graphics, graphics);
     }
 }

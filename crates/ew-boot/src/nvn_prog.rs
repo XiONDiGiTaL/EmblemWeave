@@ -35,7 +35,10 @@ fn progs<R>(state: &State, f: impl FnOnce(&mut Programs) -> R) -> R {
 }
 
 fn recorded_args(state: &State, obj: u64, setter: &str) -> Option<Vec<u64>> {
-    state.host.ext.with::<crate::nvn::Nvn, _>(|n| n.state.get(&obj).and_then(|m| m.get(setter)).cloned())
+    state
+        .host
+        .ext
+        .with::<crate::nvn::Nvn, _>(|n| n.state.get(&obj).and_then(|m| m.get(setter)).cloned())
 }
 
 /// `nvnSamplerInitialize(NVNsampler*, const NVNsamplerBuilder*)`: the sampler
@@ -81,7 +84,12 @@ fn program_set_shaders(state: &mut State) -> HostResult {
     };
     let stages: Vec<(u64, u64)> = raw
         .chunks(16)
-        .map(|c| (u64::from_le_bytes(c[0..8].try_into().unwrap()), u64::from_le_bytes(c[8..16].try_into().unwrap())))
+        .map(|c| {
+            (
+                u64::from_le_bytes(c[0..8].try_into().unwrap()),
+                u64::from_le_bytes(c[8..16].try_into().unwrap()),
+            )
+        })
         .collect();
     let first = progs(state, |x| {
         x.shader_sets += 1;
@@ -89,7 +97,9 @@ fn program_set_shaders(state: &mut State) -> HostResult {
         x.shader_sets == 1
     });
     if first {
-        state.host.log.push(format!("gfx: first shader program 0x{p:x} set with {count} stage(s)"));
+        state.host.log.push(format!(
+            "gfx: first shader program 0x{p:x} set with {count} stage(s)"
+        ));
     }
     HostResult::Returned(NVN_TRUE)
 }
@@ -108,7 +118,12 @@ fn program_set_shaders_ext(state: &mut State) -> HostResult {
     };
     let stages: Vec<(u64, u64)> = raw
         .chunks(24)
-        .map(|c| (u64::from_le_bytes(c[0..8].try_into().unwrap()), u64::from_le_bytes(c[8..16].try_into().unwrap())))
+        .map(|c| {
+            (
+                u64::from_le_bytes(c[0..8].try_into().unwrap()),
+                u64::from_le_bytes(c[8..16].try_into().unwrap()),
+            )
+        })
         .collect();
     let first = progs(state, |x| {
         x.shader_sets += 1;
@@ -116,7 +131,9 @@ fn program_set_shaders_ext(state: &mut State) -> HostResult {
         x.shader_sets == 1
     });
     if first {
-        state.host.log.push(format!("gfx: first shader program 0x{p:x} set with {count} stage(s)"));
+        state.host.log.push(format!(
+            "gfx: first shader program 0x{p:x} set with {count} stage(s)"
+        ));
     }
     HostResult::Returned(NVN_TRUE)
 }
@@ -130,10 +147,15 @@ fn event_initialize(state: &mut State) -> HostResult {
     };
     let (pool, offset) = (st[0], st[1]);
     let at = state.host.ext.with::<crate::nvn_mem::Memory, _>(|m| {
-        m.pools.get(&pool).filter(|p| p.storage != 0).map(|p| p.storage + offset)
+        m.pools
+            .get(&pool)
+            .filter(|p| p.storage != 0)
+            .map(|p| p.storage + offset)
     });
     let Some(at) = at else {
-        return HostResult::Unavailable(format!("nvnEventInitialize on pool 0x{pool:x}, which has no CPU storage"));
+        return HostResult::Unavailable(format!(
+            "nvnEventInitialize on pool 0x{pool:x}, which has no CPU storage"
+        ));
     };
     progs(state, |x| x.events.insert(e, at));
     HostResult::Returned(NVN_TRUE)
@@ -146,7 +168,9 @@ fn event_addr(state: &State, e: u64) -> Option<u64> {
 fn event_get_value(state: &mut State) -> HostResult {
     let e = state.x[0];
     let Some(at) = event_addr(state, e) else {
-        return HostResult::Unavailable(format!("nvnEventGetValue on event 0x{e:x}, which was never initialized"));
+        return HostResult::Unavailable(format!(
+            "nvnEventGetValue on event 0x{e:x}, which was never initialized"
+        ));
     };
     match read_bytes(state, at, 4) {
         Ok(b) => HostResult::Returned(u32::from_le_bytes(b.try_into().unwrap()) as u64),
@@ -160,10 +184,16 @@ const SIGNAL_ADD: u64 = 1;
 /// Signal an event from the CPU or from an executed command.
 pub fn signal(state: &mut State, e: u64, mode: u64, value: u32) -> Result<(), HostResult> {
     let Some(at) = event_addr(state, e) else {
-        return Err(HostResult::Unavailable(format!("signal of event 0x{e:x}, which was never initialized")));
+        return Err(HostResult::Unavailable(format!(
+            "signal of event 0x{e:x}, which was never initialized"
+        )));
     };
     let old = u32::from_le_bytes(read_bytes(state, at, 4)?.try_into().unwrap());
-    let new = if mode == SIGNAL_ADD { old.wrapping_add(value) } else { value };
+    let new = if mode == SIGNAL_ADD {
+        old.wrapping_add(value)
+    } else {
+        value
+    };
     write_bytes(state, at, &new.to_le_bytes())
 }
 
@@ -197,13 +227,48 @@ const ONE_F32: u64 = 0x3F80_0000;
 const LOD_MAX_F32: u64 = 0x447A_0000; // 1000.0
 
 const SAMPLER_GETTERS: &[Getter] = &[
-    Getter { name: "MinMagFilter", setter: "MinMagFilter", outs: &[(0, 0), (1, 0)], ret: None },
-    Getter { name: "WrapMode", setter: "WrapMode", outs: &[(0, 0), (1, 0), (2, 0)], ret: None },
-    Getter { name: "LodClamp", setter: "LodClamp", outs: &[(7, 0), (8, LOD_MAX_F32)], ret: None },
-    Getter { name: "Compare", setter: "Compare", outs: &[(0, 0), (1, 0)], ret: None },
-    Getter { name: "LodBias", setter: "LodBias", outs: &[], ret: Some((7, 0, true)) },
-    Getter { name: "MaxAnisotropy", setter: "MaxAnisotropy", outs: &[], ret: Some((7, ONE_F32, true)) },
-    Getter { name: "ReductionFilter", setter: "ReductionFilter", outs: &[], ret: Some((0, 0, false)) },
+    Getter {
+        name: "MinMagFilter",
+        setter: "MinMagFilter",
+        outs: &[(0, 0), (1, 0)],
+        ret: None,
+    },
+    Getter {
+        name: "WrapMode",
+        setter: "WrapMode",
+        outs: &[(0, 0), (1, 0), (2, 0)],
+        ret: None,
+    },
+    Getter {
+        name: "LodClamp",
+        setter: "LodClamp",
+        outs: &[(7, 0), (8, LOD_MAX_F32)],
+        ret: None,
+    },
+    Getter {
+        name: "Compare",
+        setter: "Compare",
+        outs: &[(0, 0), (1, 0)],
+        ret: None,
+    },
+    Getter {
+        name: "LodBias",
+        setter: "LodBias",
+        outs: &[],
+        ret: Some((7, 0, true)),
+    },
+    Getter {
+        name: "MaxAnisotropy",
+        setter: "MaxAnisotropy",
+        outs: &[],
+        ret: Some((7, ONE_F32, true)),
+    },
+    Getter {
+        name: "ReductionFilter",
+        setter: "ReductionFilter",
+        outs: &[],
+        ret: Some((0, 0, false)),
+    },
 ];
 
 /// `nvnSamplerGet*`: the value its builder set, or the default.
@@ -261,8 +326,16 @@ fn sampler_key(state: &State, smp: u64) -> Vec<u64> {
             key.push(rec.as_ref().map(|a| a[i]).unwrap_or(d) & 0xFFFF_FFFF);
         }
     }
-    let border = recorded_args(state, smp, "nvnSamplerBuilderSetBorderColor").map(|a| a[0]).filter(|p| *p != 0);
-    key.extend(border.and_then(|p| read_bytes(state, p, 16).ok()).unwrap_or_default().iter().map(|b| *b as u64));
+    let border = recorded_args(state, smp, "nvnSamplerBuilderSetBorderColor")
+        .map(|a| a[0])
+        .filter(|p| *p != 0);
+    key.extend(
+        border
+            .and_then(|p| read_bytes(state, p, 16).ok())
+            .unwrap_or_default()
+            .iter()
+            .map(|b| *b as u64),
+    );
     key
 }
 
@@ -273,19 +346,63 @@ fn sampler_compare(state: &mut State) -> HostResult {
 }
 
 pub fn register(s: &mut HostServices) {
-    s.register("nvn:nvnSamplerCompare", sampler_compare, "equal when every getter would report the same state");
-    s.register_prefix("nvn:nvnSamplerGet", sampler_get, "the value the sampler's builder set, or its default");
+    s.register(
+        "nvn:nvnSamplerCompare",
+        sampler_compare,
+        "equal when every getter would report the same state",
+    );
+    s.register_prefix(
+        "nvn:nvnSamplerGet",
+        sampler_get,
+        "the value the sampler's builder set, or its default",
+    );
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("nvnSamplerInitialize", sampler_initialize, "a sampler with its builder's state"),
-        ("nvnSamplerFinalize", sampler_finalize, "forgets the sampler"),
-        ("nvnProgramInitialize", program_initialize, "a program record on the host"),
-        ("nvnProgramFinalize", program_finalize, "forgets the program"),
-        ("nvnProgramSetShaders", program_set_shaders, "stage code addresses and control sections recorded for translation"),
-        ("nvnProgramSetShadersExt", program_set_shaders_ext, "stage code addresses and control sections recorded for translation"),
-        ("nvnEventInitialize", event_initialize, "a 32-bit value in the game's pool memory"),
+        (
+            "nvnSamplerInitialize",
+            sampler_initialize,
+            "a sampler with its builder's state",
+        ),
+        (
+            "nvnSamplerFinalize",
+            sampler_finalize,
+            "forgets the sampler",
+        ),
+        (
+            "nvnProgramInitialize",
+            program_initialize,
+            "a program record on the host",
+        ),
+        (
+            "nvnProgramFinalize",
+            program_finalize,
+            "forgets the program",
+        ),
+        (
+            "nvnProgramSetShaders",
+            program_set_shaders,
+            "stage code addresses and control sections recorded for translation",
+        ),
+        (
+            "nvnProgramSetShadersExt",
+            program_set_shaders_ext,
+            "stage code addresses and control sections recorded for translation",
+        ),
+        (
+            "nvnEventInitialize",
+            event_initialize,
+            "a 32-bit value in the game's pool memory",
+        ),
         ("nvnEventFinalize", event_finalize, "forgets the event"),
-        ("nvnEventGetValue", event_get_value, "reads the value from guest memory"),
-        ("nvnEventSignal", event_signal, "writes or adds to the value in guest memory"),
+        (
+            "nvnEventGetValue",
+            event_get_value,
+            "reads the value from guest memory",
+        ),
+        (
+            "nvnEventSignal",
+            event_signal,
+            "writes or adds to the value in guest memory",
+        ),
     ];
     for (name, handler, claim) in table {
         s.register(&format!("nvn:{name}"), *handler, claim);

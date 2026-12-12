@@ -68,15 +68,23 @@ impl Presenter {
     }
 
     unsafe fn build(window: platform::Window) -> Result<Presenter, String> {
-        let entry = ash::Entry::load().map_err(|e| format!("the Vulkan loader could not be opened: {e}"))?;
+        let entry = ash::Entry::load()
+            .map_err(|e| format!("the Vulkan loader could not be opened: {e}"))?;
         let app = vk::ApplicationInfo::default()
             .application_name(c"EmblemWeave")
             .application_version(vk::make_api_version(0, 0, 1, 0))
             .engine_name(c"EmblemWeave NVN")
             .api_version(vk::API_VERSION_1_3);
-        let extensions = [vk::KHR_SURFACE_NAME.as_ptr(), vk::KHR_WIN32_SURFACE_NAME.as_ptr()];
-        let create = vk::InstanceCreateInfo::default().application_info(&app).enabled_extension_names(&extensions);
-        let instance = entry.create_instance(&create, None).map_err(|e| format!("the window's Vulkan instance failed: {e}"))?;
+        let extensions = [
+            vk::KHR_SURFACE_NAME.as_ptr(),
+            vk::KHR_WIN32_SURFACE_NAME.as_ptr(),
+        ];
+        let create = vk::InstanceCreateInfo::default()
+            .application_info(&app)
+            .enabled_extension_names(&extensions);
+        let instance = entry
+            .create_instance(&create, None)
+            .map_err(|e| format!("the window's Vulkan instance failed: {e}"))?;
 
         let win32 = ash::khr::win32_surface::Instance::new(&entry, &instance);
         let info = vk::Win32SurfaceCreateInfoKHR::default()
@@ -89,7 +97,10 @@ impl Presenter {
 
         // A device that can present to this window and has a graphics queue.
         let mut chosen = None;
-        for pd in instance.enumerate_physical_devices().map_err(|e| e.to_string())? {
+        for pd in instance
+            .enumerate_physical_devices()
+            .map_err(|e| e.to_string())?
+        {
             if instance.get_physical_device_properties(pd).api_version < vk::API_VERSION_1_3 {
                 continue;
             }
@@ -98,7 +109,10 @@ impl Presenter {
                 if !f.queue_flags.contains(vk::QueueFlags::GRAPHICS) {
                     continue;
                 }
-                if surface_fn.get_physical_device_surface_support(pd, i as u32, surface).unwrap_or(false) {
+                if surface_fn
+                    .get_physical_device_surface_support(pd, i as u32, surface)
+                    .unwrap_or(false)
+                {
                     chosen = Some((pd, i as u32));
                     break;
                 }
@@ -107,29 +121,49 @@ impl Presenter {
                 break;
             }
         }
-        let (physical, queue_family) = chosen.ok_or("no Vulkan device can present to the game's window")?;
+        let (physical, queue_family) =
+            chosen.ok_or("no Vulkan device can present to the game's window")?;
 
         let priorities = [1.0f32];
-        let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];
+        let queues = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(queue_family)
+            .queue_priorities(&priorities)];
         let names = [vk::KHR_SWAPCHAIN_NAME.as_ptr()];
-        let device_create = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&names);
-        let device = instance.create_device(physical, &device_create, None).map_err(|e| format!("the window's Vulkan device failed: {e}"))?;
+        let device_create = vk::DeviceCreateInfo::default()
+            .queue_create_infos(&queues)
+            .enabled_extension_names(&names);
+        let device = instance
+            .create_device(physical, &device_create, None)
+            .map_err(|e| format!("the window's Vulkan device failed: {e}"))?;
         let queue = device.get_device_queue(queue_family, 0);
         let swapchain_fn = ash::khr::swapchain::Device::new(&instance, &device);
 
-        let pool = vk::CommandPoolCreateInfo::default().queue_family_index(queue_family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
-        let command_pool = device.create_command_pool(&pool, None).map_err(|e| e.to_string())?;
+        let pool = vk::CommandPoolCreateInfo::default()
+            .queue_family_index(queue_family)
+            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+        let command_pool = device
+            .create_command_pool(&pool, None)
+            .map_err(|e| e.to_string())?;
         let alloc = vk::CommandBufferAllocateInfo::default()
             .command_pool(command_pool)
             .level(vk::CommandBufferLevel::PRIMARY)
             .command_buffer_count(1);
-        let command = device.allocate_command_buffers(&alloc).map_err(|e| e.to_string())?[0];
+        let command = device
+            .allocate_command_buffers(&alloc)
+            .map_err(|e| e.to_string())?[0];
         let fence = device
-            .create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)
+            .create_fence(
+                &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
+                None,
+            )
             .map_err(|e| e.to_string())?;
         let sem = vk::SemaphoreCreateInfo::default();
-        let image_available = device.create_semaphore(&sem, None).map_err(|e| e.to_string())?;
-        let render_done = device.create_semaphore(&sem, None).map_err(|e| e.to_string())?;
+        let image_available = device
+            .create_semaphore(&sem, None)
+            .map_err(|e| e.to_string())?;
+        let render_done = device
+            .create_semaphore(&sem, None)
+            .map_err(|e| e.to_string())?;
 
         let caps = surface_fn
             .get_physical_device_surface_capabilities(physical, surface)
@@ -180,10 +214,19 @@ impl Presenter {
             .get_physical_device_surface_present_modes(self.physical, self.surface)
             .map_err(|e| format!("the window's surface reports no present modes: {e}"))?;
         self.extent = swap_extent(&caps, self.window.client_size());
-        let present = if modes.contains(&vk::PresentModeKHR::MAILBOX) { vk::PresentModeKHR::MAILBOX } else { vk::PresentModeKHR::FIFO };
+        let present = if modes.contains(&vk::PresentModeKHR::MAILBOX) {
+            vk::PresentModeKHR::MAILBOX
+        } else {
+            vk::PresentModeKHR::FIFO
+        };
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(self.surface)
-            .min_image_count(caps.min_image_count.saturating_add(1).max(IMAGES).min(caps.max_image_count.max(1)))
+            .min_image_count(
+                caps.min_image_count
+                    .saturating_add(1)
+                    .max(IMAGES)
+                    .min(caps.max_image_count.max(1)),
+            )
             .image_format(self.format)
             .image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
             .image_extent(self.extent)
@@ -199,7 +242,10 @@ impl Presenter {
             .swapchain_fn
             .create_swapchain(&info, None)
             .map_err(|e| format!("the window's swap chain failed: {e}"))?;
-        self.images = self.swapchain_fn.get_swapchain_images(self.swapchain).map_err(|e| e.to_string())?;
+        self.images = self
+            .swapchain_fn
+            .get_swapchain_images(self.swapchain)
+            .map_err(|e| e.to_string())?;
         for v in self.views.drain(..) {
             self.device.destroy_image_view(v, None);
         }
@@ -208,8 +254,17 @@ impl Presenter {
                 .image(*image)
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(self.format)
-                .subresource_range(vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1));
-            self.views.push(self.device.create_image_view(&view, None).map_err(|e| e.to_string())?);
+                .subresource_range(
+                    vk::ImageSubresourceRange::default()
+                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                        .level_count(1)
+                        .layer_count(1),
+                );
+            self.views.push(
+                self.device
+                    .create_image_view(&view, None)
+                    .map_err(|e| e.to_string())?,
+            );
         }
         Ok(())
     }
@@ -225,21 +280,37 @@ impl Presenter {
             self.staging = vk::Buffer::null();
             self.mapped = std::ptr::null_mut();
         }
-        let buffer = vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::TRANSFER_SRC).sharing_mode(vk::SharingMode::EXCLUSIVE);
-        self.staging = self.device.create_buffer(&buffer, None).map_err(|e| format!("the frame buffer could not be created: {e}"))?;
+        let buffer = vk::BufferCreateInfo::default()
+            .size(size)
+            .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        self.staging = self
+            .device
+            .create_buffer(&buffer, None)
+            .map_err(|e| format!("the frame buffer could not be created: {e}"))?;
         let needs = self.device.get_buffer_memory_requirements(self.staging);
-        let props = self.instance.get_physical_device_memory_properties(self.physical);
+        let props = self
+            .instance
+            .get_physical_device_memory_properties(self.physical);
         let kind = (0..props.memory_type_count)
             .find(|i| {
                 needs.memory_type_bits & (1 << i) != 0
-                    && props.memory_types[*i as usize]
-                        .property_flags
-                        .contains(vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
+                    && props.memory_types[*i as usize].property_flags.contains(
+                        vk::MemoryPropertyFlags::HOST_VISIBLE
+                            | vk::MemoryPropertyFlags::HOST_COHERENT,
+                    )
             })
             .ok_or("no host-visible memory for the frame buffer")?;
-        let alloc = vk::MemoryAllocateInfo::default().allocation_size(needs.size).memory_type_index(kind);
-        self.memory = self.device.allocate_memory(&alloc, None).map_err(|e| e.to_string())?;
-        self.device.bind_buffer_memory(self.staging, self.memory, 0).map_err(|e| e.to_string())?;
+        let alloc = vk::MemoryAllocateInfo::default()
+            .allocation_size(needs.size)
+            .memory_type_index(kind);
+        self.memory = self
+            .device
+            .allocate_memory(&alloc, None)
+            .map_err(|e| e.to_string())?;
+        self.device
+            .bind_buffer_memory(self.staging, self.memory, 0)
+            .map_err(|e| e.to_string())?;
         self.mapped = self
             .device
             .map_memory(self.memory, 0, needs.size, vk::MemoryMapFlags::empty())
@@ -266,12 +337,19 @@ impl Presenter {
         // The swap chain belongs to the window, so a frame of another size is
         // scaled to it: the game's swap texture is 4K whatever the window is.
         let scaled;
-        let pixels: &[u8] = if frame.width == self.extent.width && frame.height == self.extent.height {
-            &frame.bgra[..given]
-        } else {
-            scaled = scale_nearest(&frame.bgra[..given], frame.width, frame.height, self.extent.width, self.extent.height);
-            &scaled
-        };
+        let pixels: &[u8] =
+            if frame.width == self.extent.width && frame.height == self.extent.height {
+                &frame.bgra[..given]
+            } else {
+                scaled = scale_nearest(
+                    &frame.bgra[..given],
+                    frame.width,
+                    frame.height,
+                    self.extent.width,
+                    self.extent.height,
+                );
+                &scaled
+            };
         let bytes = pixels.len() as u64;
         unsafe {
             self.create_staging(bytes)?;
@@ -298,26 +376,51 @@ impl Presenter {
     }
 
     unsafe fn present_mapped(&mut self) -> Result<(), String> {
-        self.device.wait_for_fences(&[self.fence], true, u64::MAX).map_err(|e| e.to_string())?;
-        self.device.reset_fences(&[self.fence]).map_err(|e| e.to_string())?;
-        let index = match self.swapchain_fn.acquire_next_image(self.swapchain, u64::MAX, self.image_available, vk::Fence::null()) {
+        self.device
+            .wait_for_fences(&[self.fence], true, u64::MAX)
+            .map_err(|e| e.to_string())?;
+        self.device
+            .reset_fences(&[self.fence])
+            .map_err(|e| e.to_string())?;
+        let index = match self.swapchain_fn.acquire_next_image(
+            self.swapchain,
+            u64::MAX,
+            self.image_available,
+            vk::Fence::null(),
+        ) {
             Ok((i, _)) => i,
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                 self.recreate()?;
                 self.swapchain_fn
-                    .acquire_next_image(self.swapchain, u64::MAX, self.image_available, vk::Fence::null())
+                    .acquire_next_image(
+                        self.swapchain,
+                        u64::MAX,
+                        self.image_available,
+                        vk::Fence::null(),
+                    )
                     .map_err(|e| e.to_string())?
                     .0
             }
             Err(e) => return Err(format!("the window could not hand over a frame: {e}")),
         };
 
-        self.device.reset_command_buffer(self.command, vk::CommandBufferResetFlags::empty()).map_err(|e| e.to_string())?;
-        let begin = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        self.device.begin_command_buffer(self.command, &begin).map_err(|e| e.to_string())?;
-        let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+        self.device
+            .reset_command_buffer(self.command, vk::CommandBufferResetFlags::empty())
+            .map_err(|e| e.to_string())?;
+        let begin = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        self.device
+            .begin_command_buffer(self.command, &begin)
+            .map_err(|e| e.to_string())?;
+        let range = vk::ImageSubresourceRange::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .level_count(1)
+            .layer_count(1);
         let image = self.images[index as usize];
-        let barrier = |old: vk::ImageLayout, new: vk::ImageLayout, src: vk::AccessFlags, dst: vk::AccessFlags| {
+        let barrier = |old: vk::ImageLayout,
+                       new: vk::ImageLayout,
+                       src: vk::AccessFlags,
+                       dst: vk::AccessFlags| {
             vk::ImageMemoryBarrier::default()
                 .old_layout(old)
                 .new_layout(new)
@@ -330,7 +433,12 @@ impl Presenter {
         };
         // A presented image goes back to UNDEFINED when it is acquired again,
         // so the frame starts from a fresh layout every time.
-        let to_transfer = barrier(vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::AccessFlags::empty(), vk::AccessFlags::TRANSFER_WRITE);
+        let to_transfer = barrier(
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            vk::AccessFlags::empty(),
+            vk::AccessFlags::TRANSFER_WRITE,
+        );
         self.device.cmd_pipeline_barrier(
             self.command,
             vk::PipelineStageFlags::TOP_OF_PIPE,
@@ -341,10 +449,23 @@ impl Presenter {
             &[to_transfer],
         );
         let region = vk::BufferImageCopy::default()
-            .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
-            .image_extent(vk::Extent3D { width: self.extent.width, height: self.extent.height, depth: 1 });
-        self.device
-            .cmd_copy_buffer_to_image(self.command, self.staging, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region]);
+            .image_subresource(
+                vk::ImageSubresourceLayers::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .layer_count(1),
+            )
+            .image_extent(vk::Extent3D {
+                width: self.extent.width,
+                height: self.extent.height,
+                depth: 1,
+            });
+        self.device.cmd_copy_buffer_to_image(
+            self.command,
+            self.staging,
+            image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            &[region],
+        );
         let to_present = barrier(
             vk::ImageLayout::TRANSFER_DST_OPTIMAL,
             vk::ImageLayout::PRESENT_SRC_KHR,
@@ -360,7 +481,9 @@ impl Presenter {
             &[],
             &[to_present],
         );
-        self.device.end_command_buffer(self.command).map_err(|e| e.to_string())?;
+        self.device
+            .end_command_buffer(self.command)
+            .map_err(|e| e.to_string())?;
 
         let wait = [self.image_available];
         let stages = [vk::PipelineStageFlags::TRANSFER];
@@ -371,12 +494,19 @@ impl Presenter {
             .wait_dst_stage_mask(&stages)
             .command_buffers(&commands)
             .signal_semaphores(&signal);
-        self.device.queue_submit(self.queue, &[submit], self.fence).map_err(|e| e.to_string())?;
-        self.device.wait_for_fences(&[self.fence], true, u64::MAX).map_err(|e| e.to_string())?;
+        self.device
+            .queue_submit(self.queue, &[submit], self.fence)
+            .map_err(|e| e.to_string())?;
+        self.device
+            .wait_for_fences(&[self.fence], true, u64::MAX)
+            .map_err(|e| e.to_string())?;
 
         let chains = [self.swapchain];
         let indices = [index];
-        let present = vk::PresentInfoKHR::default().wait_semaphores(&signal).swapchains(&chains).image_indices(&indices);
+        let present = vk::PresentInfoKHR::default()
+            .wait_semaphores(&signal)
+            .swapchains(&chains)
+            .image_indices(&indices);
         match self.swapchain_fn.queue_present(self.queue, &present) {
             Ok(_) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR) | Err(vk::Result::SUBOPTIMAL_KHR) => {}
             Err(e) => return Err(format!("the frame could not be presented: {e}")),
@@ -423,11 +553,16 @@ unsafe fn pick_format(
         (vk::Format::R8G8B8A8_UNORM, true),
     ];
     for (format, swap) in wanted {
-        if formats.iter().any(|f| f.format == format && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR) {
+        if formats
+            .iter()
+            .any(|f| f.format == format && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR)
+        {
             return Ok((format, swap));
         }
     }
-    let first = formats.first().ok_or("the window's surface offers no image format")?;
+    let first = formats
+        .first()
+        .ok_or("the window's surface offers no image format")?;
     if first.format == vk::Format::UNDEFINED {
         return Ok((vk::Format::B8G8R8A8_SRGB, false));
     }
@@ -458,8 +593,14 @@ fn swap_extent(caps: &vk::SurfaceCapabilitiesKHR, client: (u32, u32)) -> vk::Ext
         return caps.current_extent;
     }
     vk::Extent2D {
-        width: client.0.clamp(caps.min_image_extent.width, caps.max_image_extent.width).max(1),
-        height: client.1.clamp(caps.min_image_extent.height, caps.max_image_extent.height).max(1),
+        width: client
+            .0
+            .clamp(caps.min_image_extent.width, caps.max_image_extent.width)
+            .max(1),
+        height: client
+            .1
+            .clamp(caps.min_image_extent.height, caps.max_image_extent.height)
+            .max(1),
     }
 }
 
@@ -502,7 +643,14 @@ mod tests {
         let src = [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255];
         let out = scale_nearest(&src, 2, 2, 4, 4);
         assert_eq!(out.len(), 64);
-        for (at, want) in [(0, [1, 2, 3, 255]), (4, [1, 2, 3, 255]), (16, [1, 2, 3, 255]), (24, [4, 5, 6, 255]), (48, [7, 8, 9, 255]), (56, [10, 11, 12, 255])] {
+        for (at, want) in [
+            (0, [1, 2, 3, 255]),
+            (4, [1, 2, 3, 255]),
+            (16, [1, 2, 3, 255]),
+            (24, [4, 5, 6, 255]),
+            (48, [7, 8, 9, 255]),
+            (56, [10, 11, 12, 255]),
+        ] {
             assert_eq!(&out[at..at + 4], &want, "at {at}");
         }
     }
@@ -525,9 +673,10 @@ mod platform {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, LoadCursorW, PeekMessageW,
-        PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
-        IDC_ARROW, MSG, PM_REMOVE, SW_SHOW, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+        LoadCursorW, PeekMessageW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage,
+        CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, IDC_ARROW, MSG, PM_REMOVE, SW_SHOW, WM_CLOSE,
+        WM_DESTROY, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     /// The window's handles, kept as the pointer values Vulkan's surface
@@ -571,7 +720,10 @@ mod platform {
                     ..std::mem::zeroed()
                 };
                 if RegisterClassW(&class) == 0 {
-                    return Err(format!("the window class could not be registered: {}", std::io::Error::last_os_error()));
+                    return Err(format!(
+                        "the window class could not be registered: {}",
+                        std::io::Error::last_os_error()
+                    ));
                 }
                 let hwnd = CreateWindowExW(
                     0,
@@ -588,10 +740,16 @@ mod platform {
                     std::ptr::null(),
                 );
                 if hwnd.is_null() {
-                    return Err(format!("the game's window could not be created: {}", std::io::Error::last_os_error()));
+                    return Err(format!(
+                        "the game's window could not be created: {}",
+                        std::io::Error::last_os_error()
+                    ));
                 }
                 ShowWindow(hwnd, SW_SHOW);
-                Ok(Window { instance: instance as isize, hwnd: hwnd as isize })
+                Ok(Window {
+                    instance: instance as isize,
+                    hwnd: hwnd as isize,
+                })
             }
         }
 
@@ -618,7 +776,10 @@ mod platform {
                 if GetClientRect(self.hwnd as HWND, &mut r) == 0 {
                     return (1280, 720);
                 }
-                ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
+                (
+                    (r.right - r.left).max(1) as u32,
+                    (r.bottom - r.top).max(1) as u32,
+                )
             }
         }
     }

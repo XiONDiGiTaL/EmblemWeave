@@ -32,7 +32,11 @@ const NEW_ALIGN: u64 = 16;
 /// Lay out the `new_delete_resource` object and its vtable, given the stub
 /// address of each entry of [`SYNTHETIC`]. Records the addresses the handlers
 /// need in `state.host.named`.
-pub fn install(state: &mut State, stubs: &[u64], exports: &[(&str, Option<u64>)]) -> Result<(), String> {
+pub fn install(
+    state: &mut State,
+    stubs: &[u64],
+    exports: &[(&str, Option<u64>)],
+) -> Result<(), String> {
     // offset-to-top, typeinfo, then the five virtual functions; the object is
     // one vtable pointer. typeinfo is null: nothing in this host emits a
     // `dynamic_cast` against it, and a guest that tried would fault visibly.
@@ -62,11 +66,16 @@ pub fn install(state: &mut State, stubs: &[u64], exports: &[(&str, Option<u64>)]
 }
 
 fn export(state: &State, name: &str) -> Result<u64, HostResult> {
-    state.host.named.get(&format!("export.{name}")).copied().ok_or_else(|| {
-        HostResult::Unavailable(format!(
-            "new_delete_resource needs `{name}`, which this module does not export"
-        ))
-    })
+    state
+        .host
+        .named
+        .get(&format!("export.{name}"))
+        .copied()
+        .ok_or_else(|| {
+            HostResult::Unavailable(format!(
+                "new_delete_resource needs `{name}`, which this module does not export"
+            ))
+        })
 }
 
 fn dtor(_state: &mut State) -> HostResult {
@@ -84,7 +93,11 @@ fn deleting_dtor(state: &mut State) -> HostResult {
 /// `do_allocate(this, bytes, alignment)`.
 fn do_allocate(state: &mut State) -> HostResult {
     let (bytes, align) = (state.x[1], state.x[2]);
-    let name = if align > NEW_ALIGN { "_ZnwmSt11align_val_t" } else { "_Znwm" };
+    let name = if align > NEW_ALIGN {
+        "_ZnwmSt11align_val_t"
+    } else {
+        "_Znwm"
+    };
     match export(state, name) {
         Ok(target) => {
             state.x[0] = bytes;
@@ -98,7 +111,11 @@ fn do_allocate(state: &mut State) -> HostResult {
 /// `do_deallocate(this, p, bytes, alignment)`.
 fn do_deallocate(state: &mut State) -> HostResult {
     let (p, align) = (state.x[1], state.x[3]);
-    let name = if align > NEW_ALIGN { "_ZdlPvSt11align_val_t" } else { "_ZdlPv" };
+    let name = if align > NEW_ALIGN {
+        "_ZdlPvSt11align_val_t"
+    } else {
+        "_ZdlPv"
+    };
     match export(state, name) {
         Ok(target) => {
             state.x[0] = p;
@@ -120,8 +137,16 @@ fn set_default(state: &mut State) -> HostResult {
     let Some(&new_delete) = state.host.named.get("pmr.new_delete") else {
         return HostResult::Unavailable("the pmr resources were not installed".into());
     };
-    let next = if state.x[0] == 0 { new_delete } else { state.x[0] };
-    let prev = state.host.named.insert("pmr.default".into(), next).unwrap_or(new_delete);
+    let next = if state.x[0] == 0 {
+        new_delete
+    } else {
+        state.x[0]
+    };
+    let prev = state
+        .host
+        .named
+        .insert("pmr.default".into(), next)
+        .unwrap_or(new_delete);
     HostResult::Returned(prev)
 }
 
@@ -141,7 +166,11 @@ pub fn register(services: &mut HostServices) {
     let handlers: [fn(&mut State) -> HostResult; 5] =
         [dtor, deleting_dtor, do_allocate, do_deallocate, do_is_equal];
     for (name, handler) in SYNTHETIC.iter().zip(handlers) {
-        services.register(name, handler, "libc++ new_delete_resource, forwarding to the game's own operator new/delete");
+        services.register(
+            name,
+            handler,
+            "libc++ new_delete_resource, forwarding to the game's own operator new/delete",
+        );
     }
     services.register(
         "_ZNSt3__13pmr20set_default_resourceEPNS0_15memory_resourceE",
@@ -171,7 +200,11 @@ mod tests {
         install(
             &mut s,
             &[0xA0, 0xB0, 0xC0, 0xD0, 0xE0],
-            &[("_Znwm", Some(0x1000)), ("_ZnwmSt11align_val_t", Some(0x2000)), ("_ZdlPv", Some(0x3000))],
+            &[
+                ("_Znwm", Some(0x1000)),
+                ("_ZnwmSt11align_val_t", Some(0x2000)),
+                ("_ZdlPv", Some(0x3000)),
+            ],
         )
         .unwrap();
         s

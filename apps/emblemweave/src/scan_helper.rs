@@ -134,7 +134,9 @@ pub fn scan_units_supervised(
     prog.total_pieces = prog.total_pieces.max(prog.completed_pieces);
     prog.units_found = units.len();
     prog.elapsed_secs = start.elapsed().as_secs_f64();
-    prog.remaining_secs = deadline.saturating_duration_since(Instant::now()).as_secs_f64();
+    prog.remaining_secs = deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs_f64();
     // A killed helper never reports its own last state; the caller's request wins.
     prog.cancelled = cancelled || prog.cancelled;
     prog.timed_out = prog.timed_out || (timed_out && !prog.cancelled);
@@ -210,11 +212,13 @@ mod win {
     use std::process::{Child, Command, Stdio};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, TerminateJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JobObjectExtendedLimitInformation,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    };
 
     /// A helper process and the Job Object that owns it.
     pub struct Run {
@@ -424,7 +428,10 @@ mod win {
         let progress = v.get("progress").and_then(parse_progress);
         if let Some(units) = v.get("units").and_then(|u| u.as_array()) {
             let list: Vec<u64> = units.iter().filter_map(|u| u.as_u64()).collect();
-            return Some(Event::Done(list, progress.unwrap_or_else(|| super::zero_progress(0.0))));
+            return Some(Event::Done(
+                list,
+                progress.unwrap_or_else(|| super::zero_progress(0.0)),
+            ));
         }
         progress.map(Event::Progress)
     }
@@ -461,7 +468,8 @@ mod tests {
         assert_eq!(back.rejects[cheats::UnitReject::Level.index()], 7);
         assert_eq!(back.total_pieces, p.total_pieces);
 
-        let old = serde_json::json!({ "progress": { "units_found": 2, "elapsed_secs": 1.5 } }).to_string();
+        let old = serde_json::json!({ "progress": { "units_found": 2, "elapsed_secs": 1.5 } })
+            .to_string();
         let back = match win::parse(&old) {
             Some(win::Event::Progress(q)) => q,
             _ => panic!("a line without the new keys must still parse"),
@@ -498,8 +506,14 @@ mod tests {
             units.len()
         );
         assert!(!prog.device_lost && !prog.timed_out && !prog.cancelled);
-        assert_eq!(units, direct, "the helper returns the same addresses as the in-process scan");
-        assert!(took < 20.0, "the capped scan finishes well inside the deadline");
+        assert_eq!(
+            units, direct,
+            "the helper returns the same addresses as the in-process scan"
+        );
+        assert!(
+            took < 20.0,
+            "the capped scan finishes well inside the deadline"
+        );
         // The helper is reaped inside the call; a second scan must be able to start immediately.
         let (again, again_prog) = scan_units_supervised(pid, cfg, None, None);
         assert_eq!(again, direct);
@@ -513,7 +527,10 @@ mod tests {
         // 64 GiB cap: the scan reaches the same 30 GB the 0.1.42 build read, where a single read blocks for ~20 s.
         let cancel = Arc::new(ScanCancelToken::new());
         let c = cancel.clone();
-        let after: f64 = std::env::var("EW_CANCEL_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        let after: f64 = std::env::var("EW_CANCEL_AFTER")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs_f64(after));
             c.cancel();
@@ -521,9 +538,15 @@ mod tests {
         let start = Instant::now();
         let (units, prog) = scan_units_supervised(pid, config(30.0, 64 << 30), Some(&cancel), None);
         let took = start.elapsed().as_secs_f64();
-        eprintln!("cancelled units={} taken={took:.2}s progress={prog:?}", units.len());
+        eprintln!(
+            "cancelled units={} taken={took:.2}s progress={prog:?}",
+            units.len()
+        );
         assert!(prog.cancelled, "the scan reports the cancellation");
-        assert!(took < 6.0, "a cancel must not wait for a blocked read (took {took:.2}s)");
+        assert!(
+            took < 6.0,
+            "a cancel must not wait for a blocked read (took {took:.2}s)"
+        );
     }
 
     #[test]
@@ -533,9 +556,15 @@ mod tests {
         let start = Instant::now();
         let (units, prog) = scan_units_supervised(pid, config(0.5, 64 << 30), None, None);
         let took = start.elapsed().as_secs_f64();
-        eprintln!("timed_out units={} taken={took:.2}s progress={prog:?}", units.len());
+        eprintln!(
+            "timed_out units={} taken={took:.2}s progress={prog:?}",
+            units.len()
+        );
         assert!(prog.timed_out, "the scan reports the deadline");
-        assert!(took < 4.0, "the deadline plus grace must return even from a blocked read (took {took:.2}s)");
+        assert!(
+            took < 4.0,
+            "the deadline plus grace must return even from a blocked read (took {took:.2}s)"
+        );
     }
 
     #[test]
@@ -544,7 +573,9 @@ mod tests {
         let Some(pid) = game_pid() else { return };
         std::thread::spawn(move || {
             use windows_sys::Win32::Foundation::CloseHandle;
-            use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+            use windows_sys::Win32::System::Threading::{
+                OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+            };
             std::thread::sleep(Duration::from_secs(1));
             unsafe {
                 let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
@@ -557,8 +588,14 @@ mod tests {
         let start = Instant::now();
         let (units, prog) = scan_units_supervised(pid, config(30.0, 64 << 30), None, None);
         let took = start.elapsed().as_secs_f64();
-        eprintln!("device_lost units={} taken={took:.2}s progress={prog:?}", units.len());
+        eprintln!(
+            "device_lost units={} taken={took:.2}s progress={prog:?}",
+            units.len()
+        );
         assert!(prog.device_lost, "the scan reports the game is gone");
-        assert!(took < 8.0, "a lost game must not hold the launcher (took {took:.2}s)");
+        assert!(
+            took < 8.0,
+            "a lost game must not hold the launcher (took {took:.2}s)"
+        );
     }
 }

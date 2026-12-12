@@ -2,8 +2,8 @@
 //! task strip and the expandable activity panel. Page content never draws its
 //! own chrome.
 
-use crate::pages::{NavGroup, Page};
 use crate::pages::overview::Popup;
+use crate::pages::{NavGroup, Page};
 use crate::widgets::{self, Tone};
 use crate::{logo, theme, App};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -60,20 +60,34 @@ fn header_action(ui: &mut egui::Ui, p: &theme::Palette, text: &str, tip: &str) -
     let tip = crate::i18n::tr(tip);
     let font = theme::semibold(9.5);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.body);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 28.0), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 28.0), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hover = ui.ctx().animate_bool(response.id.with("h"), response.hovered());
+        let hover = ui
+            .ctx()
+            .animate_bool(response.id.with("h"), response.hovered());
         let painter = ui.painter();
         if hover > 0.0 {
-            painter.rect_filled(rect, CornerRadius::same(8), alpha(Color32::WHITE, (7.0 * hover) as u8));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(8),
+                alpha(Color32::WHITE, (7.0 * hover) as u8),
+            );
         }
         let ink = lerp(p.body, p.ink, hover);
         painter.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
         if response.has_focus() {
-            painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, p.electric), StrokeKind::Inside);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, p.electric),
+                StrokeKind::Inside,
+            );
         }
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
 }
 
 fn alpha(c: Color32, a: u8) -> Color32 {
@@ -89,25 +103,47 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hover = ui.ctx().animate_bool(response.id.with("h"), response.hovered());
+        let hover = ui
+            .ctx()
+            .animate_bool(response.id.with("h"), response.hovered());
         let painter = ui.painter();
         if hover > 0.0 {
-            painter.rect_filled(rect, CornerRadius::same(7), alpha(Color32::WHITE, (8.0 * hover) as u8));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(7),
+                alpha(Color32::WHITE, (8.0 * hover) as u8),
+            );
         }
         let ink = lerp(p.muted, p.ink, hover);
         let s = Stroke::new(1.25_f32, ink);
         let c = rect.center();
         if compact {
-            painter.line_segment([Pos2::new(c.x - 3.0, c.y - 4.0), Pos2::new(c.x + 1.0, c.y)], s);
-            painter.line_segment([Pos2::new(c.x + 1.0, c.y), Pos2::new(c.x - 3.0, c.y + 4.0)], s);
+            painter.line_segment(
+                [Pos2::new(c.x - 3.0, c.y - 4.0), Pos2::new(c.x + 1.0, c.y)],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + 1.0, c.y), Pos2::new(c.x - 3.0, c.y + 4.0)],
+                s,
+            );
         } else {
-            painter.line_segment([Pos2::new(c.x + 3.0, c.y - 4.0), Pos2::new(c.x - 1.0, c.y)], s);
-            painter.line_segment([Pos2::new(c.x - 1.0, c.y), Pos2::new(c.x + 3.0, c.y + 4.0)], s);
+            painter.line_segment(
+                [Pos2::new(c.x + 3.0, c.y - 4.0), Pos2::new(c.x - 1.0, c.y)],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - 1.0, c.y), Pos2::new(c.x + 3.0, c.y + 4.0)],
+                s,
+            );
         }
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(crate::i18n::tr(if compact { "Show navigation labels" } else { "Collapse navigation to icons" }))
+        .on_hover_text(crate::i18n::tr(if compact {
+            "Show navigation labels"
+        } else {
+            "Collapse navigation to icons"
+        }))
 }
 
 /// The application header: identity, page context, live game/build/tool state,
@@ -118,11 +154,20 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
     let width = ctx.content_rect().width();
     egui::Panel::top("topbar")
         .exact_size(theme::TOPBAR_HEIGHT)
-        .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 8, right: 6, top: 4, bottom: 3 }))
+        .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin {
+            left: 8,
+            right: 6,
+            top: 4,
+            bottom: 3,
+        }))
         .show(ui, |ui| {
             let strip = ui.available_rect_before_wrap();
             if ui.is_rect_visible(strip) {
-                ui.painter().hline(strip.x_range(), strip.bottom(), Stroke::new(1.0_f32, p.line));
+                ui.painter().hline(
+                    strip.x_range(),
+                    strip.bottom(),
+                    Stroke::new(1.0_f32, p.line),
+                );
                 // A soft crown across the header: the accent is strongest at
                 // the horizontal centre, fades to both ends, and dissolves
                 // downward. Drawing it as columns keeps that falloff smooth
@@ -176,9 +221,19 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 );
                 ui.add_space(3.0);
                 let (div, _) = ui.allocate_exact_size(Vec2::new(1.0, 14.0), Sense::hover());
-                ui.painter().vline(div.center().x, div.y_range(), Stroke::new(1.0_f32, p.line_strong));
+                ui.painter().vline(
+                    div.center().x,
+                    div.y_range(),
+                    Stroke::new(1.0_f32, p.line_strong),
+                );
                 ui.add_space(4.0);
-                widgets::tracked(ui, &crate::i18n::tr(app.page.label()).to_uppercase(), 8.5, p.accent_hi, theme::TRACK_MID);
+                widgets::tracked(
+                    ui,
+                    &crate::i18n::tr(app.page.label()).to_uppercase(),
+                    8.5,
+                    p.accent_hi,
+                    theme::TRACK_MID,
+                );
                 let brand_right = ui.min_rect().right() + 3.0;
 
                 ui.add_space(10.0);
@@ -186,121 +241,174 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 // the chips are the first thing to go, not the window buttons
                 // or Settings.
                 if width >= 980.0
-                    && widgets::header_chip(ui, &p, "Game", data_text, data_tone).on_hover_text(crate::i18n::tr("Game data status · open Game Setup")).clicked()
+                    && widgets::header_chip(ui, &p, "Game", data_text, data_tone)
+                        .on_hover_text(crate::i18n::tr("Game data status · open Game Setup"))
+                        .clicked()
                 {
                     goto = Some(Page::Setup);
                 }
                 if width >= 1080.0
-                    && widgets::header_chip(ui, &p, "Build", build_text, build_tone).on_hover_text(crate::i18n::tr("Compiled game status · open Recompilation")).clicked()
+                    && widgets::header_chip(ui, &p, "Build", build_text, build_tone)
+                        .on_hover_text(crate::i18n::tr("Compiled game status · open Recompilation"))
+                        .clicked()
                 {
                     goto = Some(Page::Recompile);
                 }
                 if width >= 1250.0
                     && widgets::header_chip(ui, &p, "Tools", &tools.0, tools.1)
-                        .on_hover_text(crate::i18n::tr("Build dependency status · open Requirements"))
+                        .on_hover_text(crate::i18n::tr(
+                            "Build dependency status · open Requirements",
+                        ))
                         .clicked()
                 {
                     goto = Some(Page::Requirements);
                 }
 
                 let left_inset = ui.min_rect().right() + 8.0;
-                let right_group = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    ui.add_space(super::SHELL_CONTROL_INSET);
-                    if super::shell_control(ui, &p, super::ShellControl::Close, "Close").clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    ui.add_space(super::SHELL_BUTTON_GAP);
-                    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                    if super::shell_control(ui, &p, super::ShellControl::Maximize { restore: maximized }, if maximized { "Restore" } else { "Maximize" }).clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                    }
-                    ui.add_space(super::SHELL_BUTTON_GAP);
-                    if super::shell_control(ui, &p, super::ShellControl::Minimize, "Minimize").clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                    }
-                    ui.add_space(8.0);
-                    if width >= 1040.0 {
-                        ui.label(crate::i18n::text(concat!("v", env!("CARGO_PKG_VERSION"), " · ", env!("EW_GIT_REV"))).font(theme::mono(9.5)).color(p.muted));
-                        ui.add_space(6.0);
-                    }
-                    if width >= 1000.0 {
-                        // The update control is also the update status: it
-                        // checks GitHub when there is nothing ready and opens
-                        // the Overview card once a release has been found.
-                        let (value, tip, target, tone) = match &app.update.state {
-                            crate::UpdateState::Ready(rel) => (
-                                rel.tag.clone(),
-                                "Open the update card on Overview",
-                                Some(Page::Overview),
-                                Tone::Accent,
-                            ),
-                            crate::UpdateState::Checking => (
-                                "checking".to_string(),
-                                "The update check is running",
-                                None,
-                                Tone::Neutral,
-                            ),
-                            crate::UpdateState::Downloading => (
-                                "updating".to_string(),
-                                "The update is downloading and installing",
-                                None,
-                                Tone::Accent,
-                            ),
-                            crate::UpdateState::UpToDate(_) => (
-                                "latest".to_string(),
-                                "You are on the newest release; check again",
-                                None,
-                                Tone::Ok,
-                            ),
-                            crate::UpdateState::Failed(_) => (
-                                "retry".to_string(),
-                                "The update check failed; try again",
-                                None,
-                                Tone::Bad,
-                            ),
-                            crate::UpdateState::InstallFailed(_) => (
-                                "retry".to_string(),
-                                "The update did not finish; try again",
-                                None,
-                                Tone::Bad,
-                            ),
-                            crate::UpdateState::Idle => (
-                                "check".to_string(),
-                                "Check GitHub for a newer release",
-                                None,
-                                Tone::Neutral,
-                            ),
-                        };
-                        if widgets::header_chip(ui, &p, "UPDATE", &value, tone)
-                            .on_hover_text(crate::i18n::tr(tip))
+                let right_group =
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        ui.add_space(super::SHELL_CONTROL_INSET);
+                        if super::shell_control(ui, &p, super::ShellControl::Close, "Close")
                             .clicked()
                         {
-                            match target {
-                                Some(page) => goto = Some(page),
-                                None => app.check_updates(),
-                            }
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        ui.add_space(4.0);
-                    }
-                    if width >= 900.0 && header_action(ui, &p, "SETTINGS", "Appearance and interface options").clicked() {
-                        goto = Some(Page::Appearance);
-                    }
-                    if width >= 950.0 && header_action(ui, &p, "HELP", "Quick help, logs and troubleshooting").clicked() {
-                        app.overview_popup = if app.overview_popup == Some(Popup::QuickHelp) { None } else { Some(Popup::QuickHelp) };
-                    }
-                    if width >= 1080.0 && header_action(ui, &p, "WHAT'S NEW", "What changed in this build").clicked() {
-                        app.overview_popup = if app.overview_popup == Some(Popup::WhatsNew) { None } else { Some(Popup::WhatsNew) };
-                    }
-                    if width >= 1400.0 && header_action(ui, &p, "REQUIREMENTS", "Build tools and dependency checks").clicked() {
-                        goto = Some(Page::Requirements);
-                    }
-                });
+                        ui.add_space(super::SHELL_BUTTON_GAP);
+                        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                        if super::shell_control(
+                            ui,
+                            &p,
+                            super::ShellControl::Maximize { restore: maximized },
+                            if maximized { "Restore" } else { "Maximize" },
+                        )
+                        .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                        }
+                        ui.add_space(super::SHELL_BUTTON_GAP);
+                        if super::shell_control(ui, &p, super::ShellControl::Minimize, "Minimize")
+                            .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                        ui.add_space(8.0);
+                        if width >= 1040.0 {
+                            ui.label(
+                                crate::i18n::text(concat!(
+                                    "v",
+                                    env!("CARGO_PKG_VERSION"),
+                                    " · ",
+                                    env!("EW_GIT_REV")
+                                ))
+                                .font(theme::mono(9.5))
+                                .color(p.muted),
+                            );
+                            ui.add_space(6.0);
+                        }
+                        if width >= 1000.0 {
+                            // The update control is also the update status: it
+                            // checks GitHub when there is nothing ready and opens
+                            // the Overview card once a release has been found.
+                            let (value, tip, target, tone) = match &app.update.state {
+                                crate::UpdateState::Ready(rel) => (
+                                    rel.tag.clone(),
+                                    "Open the update card on Overview",
+                                    Some(Page::Overview),
+                                    Tone::Accent,
+                                ),
+                                crate::UpdateState::Checking => (
+                                    "checking".to_string(),
+                                    "The update check is running",
+                                    None,
+                                    Tone::Neutral,
+                                ),
+                                crate::UpdateState::Downloading => (
+                                    "updating".to_string(),
+                                    "The update is downloading and installing",
+                                    None,
+                                    Tone::Accent,
+                                ),
+                                crate::UpdateState::UpToDate(_) => (
+                                    "latest".to_string(),
+                                    "You are on the newest release; check again",
+                                    None,
+                                    Tone::Ok,
+                                ),
+                                crate::UpdateState::Failed(_) => (
+                                    "retry".to_string(),
+                                    "The update check failed; try again",
+                                    None,
+                                    Tone::Bad,
+                                ),
+                                crate::UpdateState::InstallFailed(_) => (
+                                    "retry".to_string(),
+                                    "The update did not finish; try again",
+                                    None,
+                                    Tone::Bad,
+                                ),
+                                crate::UpdateState::Idle => (
+                                    "check".to_string(),
+                                    "Check GitHub for a newer release",
+                                    None,
+                                    Tone::Neutral,
+                                ),
+                            };
+                            if widgets::header_chip(ui, &p, "UPDATE", &value, tone)
+                                .on_hover_text(crate::i18n::tr(tip))
+                                .clicked()
+                            {
+                                match target {
+                                    Some(page) => goto = Some(page),
+                                    None => app.check_updates(),
+                                }
+                            }
+                            ui.add_space(4.0);
+                        }
+                        if width >= 900.0
+                            && header_action(ui, &p, "SETTINGS", "Appearance and interface options")
+                                .clicked()
+                        {
+                            goto = Some(Page::Appearance);
+                        }
+                        if width >= 950.0
+                            && header_action(ui, &p, "HELP", "Quick help, logs and troubleshooting")
+                                .clicked()
+                        {
+                            app.overview_popup = if app.overview_popup == Some(Popup::QuickHelp) {
+                                None
+                            } else {
+                                Some(Popup::QuickHelp)
+                            };
+                        }
+                        if width >= 1080.0
+                            && header_action(ui, &p, "WHAT'S NEW", "What changed in this build")
+                                .clicked()
+                        {
+                            app.overview_popup = if app.overview_popup == Some(Popup::WhatsNew) {
+                                None
+                            } else {
+                                Some(Popup::WhatsNew)
+                            };
+                        }
+                        if width >= 1400.0
+                            && header_action(
+                                ui,
+                                &p,
+                                "REQUIREMENTS",
+                                "Build tools and dependency checks",
+                            )
+                            .clicked()
+                        {
+                            goto = Some(Page::Requirements);
+                        }
+                    });
                 // The native caption is the brand strip and the empty strip
                 // between the chips and the right-hand actions. Reporting the
                 // actual bounds keeps a press on either group in egui instead
                 // of starting a move.
-                let right_inset = (ctx.content_rect().right() - right_group.response.rect.left() + 8.0).max(0.0);
+                let right_inset =
+                    (ctx.content_rect().right() - right_group.response.rect.left() + 8.0).max(0.0);
                 crate::platform::set_brand_caption_bounds(brand_left, brand_right);
                 crate::platform::set_caption_bounds(left_inset, right_inset);
             });
@@ -321,7 +429,11 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
     let mode = app.config.interface_mode;
     let auto_compact = ui.ctx().content_rect().width() < 1200.0;
     let compact = app.config.nav.rail || auto_compact;
-    let width = if compact { theme::NAV_RAIL_WIDTH } else { theme::NAV_WIDTH };
+    let width = if compact {
+        theme::NAV_RAIL_WIDTH
+    } else {
+        theme::NAV_WIDTH
+    };
     if app.nav_last != Some(app.page) {
         app.nav_last = Some(app.page);
         let key = app.page.group().key().to_string();
@@ -330,7 +442,12 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
     egui::Panel::left("nav")
         .exact_size(width)
         .resizable(false)
-        .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 6, right: 3, top: 4, bottom: 4 }))
+        .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
+            left: 6,
+            right: 3,
+            top: 4,
+            bottom: 4,
+        }))
         .show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             widgets::glass_panel(ui, full, &p, CornerRadius::same(12));
@@ -367,9 +484,9 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
                             ui.set_width(centre_w);
-                        logo::show_lockup(ui, &p, centre_w.min(100.0));
-                        ui.add_space(1.0);
-                        widgets::tracked(ui, "RECOMPILATION LAUNCHER", 6.8, p.muted, 0.8);
+                            logo::show_lockup(ui, &p, centre_w.min(100.0));
+                            ui.add_space(1.0);
+                            widgets::tracked(ui, "RECOMPILATION LAUNCHER", 6.8, p.muted, 0.8);
                         },
                     );
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
@@ -381,57 +498,91 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
                 });
                 ui.add_space(5.0);
                 let line = ui.available_rect_before_wrap();
-                ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, alpha(p.line, 150)));
+                ui.painter().hline(
+                    line.x_range(),
+                    line.top(),
+                    Stroke::new(1.0_f32, alpha(p.line, 150)),
+                );
                 ui.add_space(3.0);
             }
             ui.spacing_mut().item_spacing.y = 1.0;
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for group in NavGroup::ALL {
-                    let pages = group.pages_for(mode);
-                    if pages.is_empty() {
-                        continue;
-                    }
-                    let open = !app.config.nav.collapsed.iter().any(|k| k == group.key());
-                    if compact {
-                        ui.add_space(5.0);
-                        let _ = widgets::nav_group_header(ui, &p, group.label(), false, true, false);
-                        for page in &pages {
-                            if widgets::nav_item_page(ui, &p, *page, app.page == *page, true).clicked() {
-                                app.open(*page);
-                            }
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for group in NavGroup::ALL {
+                        let pages = group.pages_for(mode);
+                        if pages.is_empty() {
+                            continue;
                         }
-                    } else {
-                        let active = pages.contains(&app.page);
-                        if widgets::nav_group_header(ui, &p, group.label(), open, false, active).clicked() {
-                            if open {
-                                app.config.nav.collapsed.push(group.key().to_string());
-                            } else {
-                                app.config.nav.collapsed.retain(|k| k != group.key());
-                            }
-                        }
-                        if open {
+                        let open = !app.config.nav.collapsed.iter().any(|k| k == group.key());
+                        if compact {
+                            ui.add_space(5.0);
+                            let _ = widgets::nav_group_header(
+                                ui,
+                                &p,
+                                group.label(),
+                                false,
+                                true,
+                                false,
+                            );
                             for page in &pages {
-                                let i = Page::ALL.iter().position(|q| q == page).unwrap_or(0);
-                                let label = crate::i18n::tr(page.label());
-                                let tip = if i < 9 { format!("{label}  (Ctrl+{})", i + 1) } else { label };
-                                if widgets::nav_item_page(ui, &p, *page, app.page == *page, false).on_hover_text(tip).clicked() {
+                                if widgets::nav_item_page(ui, &p, *page, app.page == *page, true)
+                                    .clicked()
+                                {
                                     app.open(*page);
+                                }
+                            }
+                        } else {
+                            let active = pages.contains(&app.page);
+                            if widgets::nav_group_header(ui, &p, group.label(), open, false, active)
+                                .clicked()
+                            {
+                                if open {
+                                    app.config.nav.collapsed.push(group.key().to_string());
+                                } else {
+                                    app.config.nav.collapsed.retain(|k| k != group.key());
+                                }
+                            }
+                            if open {
+                                for page in &pages {
+                                    let i = Page::ALL.iter().position(|q| q == page).unwrap_or(0);
+                                    let label = crate::i18n::tr(page.label());
+                                    let tip = if i < 9 {
+                                        format!("{label}  (Ctrl+{})", i + 1)
+                                    } else {
+                                        label
+                                    };
+                                    if widgets::nav_item_page(
+                                        ui,
+                                        &p,
+                                        *page,
+                                        app.page == *page,
+                                        false,
+                                    )
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                    {
+                                        app.open(*page);
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                ui.add_space(8.0);
-                if !compact {
-                    ui.horizontal(|ui| {
-                        ui.add_space(14.0);
-                        let (ready, tone) = crate::pages::overview::readiness(app);
-                        widgets::status_dot(ui, &p, tone);
-                        ui.label(crate::i18n::text(ready).font(theme::semibold(10.0)).color(tone.colour(&p)));
-                    });
-                }
-            });
+                    ui.add_space(8.0);
+                    if !compact {
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            let (ready, tone) = crate::pages::overview::readiness(app);
+                            widgets::status_dot(ui, &p, tone);
+                            ui.label(
+                                crate::i18n::text(ready)
+                                    .font(theme::semibold(10.0))
+                                    .color(tone.colour(&p)),
+                            );
+                        });
+                    }
+                });
         });
 }
 
@@ -442,16 +593,57 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     egui::Panel::bottom("status")
         .exact_size(theme::STATUSBAR_HEIGHT)
-        .frame(egui::Frame::new().fill(p.bg_deep).inner_margin(egui::Margin { left: 12, right: 10, top: 2, bottom: 2 }))
+        .frame(
+            egui::Frame::new()
+                .fill(p.bg_deep)
+                .inner_margin(egui::Margin {
+                    left: 12,
+                    right: 10,
+                    top: 2,
+                    bottom: 2,
+                }),
+        )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 9.0;
-                let active = app.jobs.iter().find(|j| !j.finished() && j.kind != crate::jobs::JobKind::Detect);
+                let active = app
+                    .jobs
+                    .iter()
+                    .find(|j| !j.finished() && j.kind != crate::jobs::JobKind::Detect);
                 if let Some(job) = active {
                     let kind = job.kind;
-                    let (message, copied, total, stages_done, stages_total, stage_fraction, elapsed, eta) = job.snapshot(|pr| {
-                        let done = pr.stages.iter().filter(|s| matches!(s.status, crate::jobs::StageStatus::Done | crate::jobs::StageStatus::Skipped | crate::jobs::StageStatus::Failed)).count();
-                        (pr.message.clone(), pr.copied, pr.total, done, pr.stages.len(), pr.fraction, job.started.elapsed(), crate::jobs::eta(&pr.stages, pr.fraction))
+                    let (
+                        message,
+                        copied,
+                        total,
+                        stages_done,
+                        stages_total,
+                        stage_fraction,
+                        elapsed,
+                        eta,
+                    ) = job.snapshot(|pr| {
+                        let done = pr
+                            .stages
+                            .iter()
+                            .filter(|s| {
+                                matches!(
+                                    s.status,
+                                    crate::jobs::StageStatus::Done
+                                        | crate::jobs::StageStatus::Skipped
+                                        | crate::jobs::StageStatus::Failed
+                                )
+                            })
+                            .count();
+                        (
+                            pr.message.clone(),
+                            pr.copied,
+                            pr.total,
+                            done,
+                            pr.stages.len(),
+                            pr.fraction,
+                            job.started.elapsed(),
+                            crate::jobs::eta(&pr.stages, pr.fraction),
+                        )
                     });
                     // A stage that reports its own counter (`[123/206]`) moves the bar between stage boundaries,
                     // instead of leaving it still for the minutes the compiler takes.
@@ -463,19 +655,49 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                         None
                     };
                     ui.add(egui::Spinner::new().size(12.0).color(p.accent));
-                    ui.label(crate::i18n::text(kind.title().to_uppercase()).font(theme::semibold(9.0)).color(p.accent));
+                    ui.label(
+                        crate::i18n::text(kind.title().to_uppercase())
+                            .font(theme::semibold(9.0))
+                            .color(p.accent),
+                    );
                     let clean = message.split('[').next().unwrap_or(&message).trim();
-                    let limit = if ctx.content_rect().width() < 1000.0 { 30 } else if ctx.content_rect().width() < 1300.0 { 46 } else { 72 };
-                    let clean = if clean.chars().count() > limit { format!("{}…", clean.chars().take(limit).collect::<String>()) } else { clean.to_string() };
+                    let limit = if ctx.content_rect().width() < 1000.0 {
+                        30
+                    } else if ctx.content_rect().width() < 1300.0 {
+                        46
+                    } else {
+                        72
+                    };
+                    let clean = if clean.chars().count() > limit {
+                        format!("{}…", clean.chars().take(limit).collect::<String>())
+                    } else {
+                        clean.to_string()
+                    };
                     ui.label(crate::i18n::text(clean).size(10.5).color(p.body));
                     let frac = fraction.unwrap_or(0.0);
                     if fraction.is_some() {
                         let (bar, _) = ui.allocate_exact_size(Vec2::new(80.0, 5.0), Sense::hover());
-                        ui.painter().rect_filled(bar, CornerRadius::same(2), p.panel_hi);
-                        ui.painter().rect_filled(Rect::from_min_max(bar.min, Pos2::new(bar.left() + bar.width() * frac, bar.max.y)), CornerRadius::same(2), p.accent);
-                        ui.label(crate::i18n::text(format!("{:.0}%", frac * 100.0)).font(theme::mono(9.5)).color(p.muted));
+                        ui.painter()
+                            .rect_filled(bar, CornerRadius::same(2), p.panel_hi);
+                        ui.painter().rect_filled(
+                            Rect::from_min_max(
+                                bar.min,
+                                Pos2::new(bar.left() + bar.width() * frac, bar.max.y),
+                            ),
+                            CornerRadius::same(2),
+                            p.accent,
+                        );
+                        ui.label(
+                            crate::i18n::text(format!("{:.0}%", frac * 100.0))
+                                .font(theme::mono(9.5))
+                                .color(p.muted),
+                        );
                     }
-                    ui.label(crate::i18n::text(crate::jobs::clock(elapsed)).font(theme::mono(9.5)).color(p.muted));
+                    ui.label(
+                        crate::i18n::text(crate::jobs::clock(elapsed))
+                            .font(theme::mono(9.5))
+                            .color(p.muted),
+                    );
                     if ctx.content_rect().width() > 1000.0 {
                         let left = eta
                             .map(|d| format!("· {} left", crate::jobs::short_eta(d)))
@@ -489,7 +711,11 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     let (text, tone) = crate::pages::overview::readiness(app);
                     widgets::status_dot(ui, &p, tone);
-                    ui.label(crate::i18n::text(text.to_uppercase()).font(theme::semibold(9.0)).color(tone.colour(&p)));
+                    ui.label(
+                        crate::i18n::text(text.to_uppercase())
+                            .font(theme::semibold(9.0))
+                            .color(tone.colour(&p)),
+                    );
                     // The readiness line is the one thing the strip must always say. The data state is the first to go
                     // when the window is too narrow to hold it beside the buttons on the right, instead of the two
                     // running into each other.
@@ -516,33 +742,60 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                     if ui.available_width() >= 104.0 {
                         // A zero-height slot left the clock hanging below the strip's centre; give it the row's height.
                         let clock_h = ui.available_height();
-                        ui.allocate_ui_with_layout(Vec2::new(80.0, clock_h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(crate::i18n::text(super::clock()).font(theme::mono(9.5)).color(p.muted));
-                        });
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(80.0, clock_h),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    crate::i18n::text(super::clock())
+                                        .font(theme::mono(9.5))
+                                        .color(p.muted),
+                                );
+                            },
+                        );
                     }
-                    if ui.available_width() >= 54.0 && header_action(ui, &p, "LOG", "Open the game log").clicked() {
+                    if ui.available_width() >= 54.0
+                        && header_action(ui, &p, "LOG", "Open the game log").clicked()
+                    {
                         app.open(Page::Log);
                     }
                     if ui.available_width() >= 70.0 && app.jobs.iter().any(|j| !j.finished()) {
-                        let (done, all) = app.jobs.iter().filter(|j| !j.finished()).fold((0, 0), |(d, a), j| {
-                            let d = d + j.snapshot(|pr| pr.stages.iter().filter(|s| matches!(s.status, crate::jobs::StageStatus::Done)).count());
-                            let a = a + j.snapshot(|pr| pr.stages.len());
-                            (d, a)
-                        });
+                        let (done, all) =
+                            app.jobs
+                                .iter()
+                                .filter(|j| !j.finished())
+                                .fold((0, 0), |(d, a), j| {
+                                    let d = d + j.snapshot(|pr| {
+                                        pr.stages
+                                            .iter()
+                                            .filter(|s| {
+                                                matches!(s.status, crate::jobs::StageStatus::Done)
+                                            })
+                                            .count()
+                                    });
+                                    let a = a + j.snapshot(|pr| pr.stages.len());
+                                    (d, a)
+                                });
                         if all > 0 {
-                            ui.label(crate::i18n::text(format!("{done}/{all} stages")).font(theme::mono(9.5)).color(p.accent_hi));
+                            ui.label(
+                                crate::i18n::text(format!("{done}/{all} stages"))
+                                    .font(theme::mono(9.5))
+                                    .color(p.accent_hi),
+                            );
                         }
                     }
                     let hub = activity_hub(ui, &p, &app.jobs, app.show_activity);
                     if hub.hovered() {
                         // A short grace period lets the pointer cross from the
                         // hub into the panel without it disappearing under it.
-                        app.activity_hover_until = Some(std::time::Instant::now() + Duration::from_millis(450));
+                        app.activity_hover_until =
+                            Some(std::time::Instant::now() + Duration::from_millis(450));
                         ctx.request_repaint_after(Duration::from_millis(150));
                     }
                     if hub.clicked() {
                         app.show_activity = !app.show_activity;
-                        app.activity_hover_until = Some(std::time::Instant::now() + Duration::from_millis(450));
+                        app.activity_hover_until =
+                            Some(std::time::Instant::now() + Duration::from_millis(450));
                     }
                 });
             });
@@ -552,38 +805,90 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
 /// The compact activity hub in the bottom strip. It is the only persistent
 /// chrome for background work: a progress ring, a task count, and a hover/click
 /// target for the translucent panel above it.
-pub fn activity_hub(ui: &mut egui::Ui, p: &theme::Palette, jobs: &[crate::jobs::Job], pinned: bool) -> egui::Response {
-    let (count, fraction, running) = jobs.iter().filter(|j| !j.finished()).fold((0usize, 0.0f32, false), |(n, f, _), j| {
-        let (done, all) = j.snapshot(|pr| {
-            let done = pr.stages.iter().filter(|s| matches!(s.status, crate::jobs::StageStatus::Done | crate::jobs::StageStatus::Skipped | crate::jobs::StageStatus::Failed)).count();
-            (done, pr.stages.len())
-        });
-        let share = if all > 0 { done as f32 / all as f32 } else { 0.0 };
-        (n + 1, f + share, true)
-    });
-    let fraction = if count > 0 { fraction / count as f32 } else { 0.0 };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(if running { 104.0 } else { 88.0 }, 18.0), Sense::click());
+pub fn activity_hub(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    jobs: &[crate::jobs::Job],
+    pinned: bool,
+) -> egui::Response {
+    let (count, fraction, running) =
+        jobs.iter()
+            .filter(|j| !j.finished())
+            .fold((0usize, 0.0f32, false), |(n, f, _), j| {
+                let (done, all) = j.snapshot(|pr| {
+                    let done = pr
+                        .stages
+                        .iter()
+                        .filter(|s| {
+                            matches!(
+                                s.status,
+                                crate::jobs::StageStatus::Done
+                                    | crate::jobs::StageStatus::Skipped
+                                    | crate::jobs::StageStatus::Failed
+                            )
+                        })
+                        .count();
+                    (done, pr.stages.len())
+                });
+                let share = if all > 0 {
+                    done as f32 / all as f32
+                } else {
+                    0.0
+                };
+                (n + 1, f + share, true)
+            });
+    let fraction = if count > 0 {
+        fraction / count as f32
+    } else {
+        0.0
+    };
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(if running { 104.0 } else { 88.0 }, 18.0),
+        Sense::click(),
+    );
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hub-hover"), response.hovered(), 0.12);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hub-hover"), response.hovered(), 0.12);
     let painter = ui.painter();
-    let face = if pinned { theme::alpha(p.accent, 26) } else { theme::alpha(p.panel_hi, 185) };
-    painter.rect_filled(rect, CornerRadius::same(9), lerp(face, p.surface, hover * 0.4));
+    let face = if pinned {
+        theme::alpha(p.accent, 26)
+    } else {
+        theme::alpha(p.panel_hi, 185)
+    };
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(9),
+        lerp(face, p.surface, hover * 0.4),
+    );
     painter.rect_stroke(
         rect,
         CornerRadius::same(9),
-        Stroke::new(1.0_f32, if pinned { theme::alpha(p.accent, 150) } else { p.line_strong }),
+        Stroke::new(
+            1.0_f32,
+            if pinned {
+                theme::alpha(p.accent, 150)
+            } else {
+                p.line_strong
+            },
+        ),
         StrokeKind::Inside,
     );
     let c = Pos2::new(rect.left() + 9.0, rect.center().y);
-    painter.circle_filled(c, 5.0, theme::alpha(if running { p.accent } else { p.muted }, 28));
+    painter.circle_filled(
+        c,
+        5.0,
+        theme::alpha(if running { p.accent } else { p.muted }, 28),
+    );
     let ring = if running { p.accent } else { p.muted };
     painter.circle_stroke(c, 4.0, Stroke::new(1.0_f32, theme::alpha(ring, 90)));
     if running && fraction > 0.0 {
         let mut last = c + Vec2::new(0.0, -4.0);
         for i in 1..=20 {
-            let a = -std::f32::consts::FRAC_PI_2 + fraction * std::f32::consts::TAU * (i as f32 / 20.0);
+            let a =
+                -std::f32::consts::FRAC_PI_2 + fraction * std::f32::consts::TAU * (i as f32 / 20.0);
             let next = c + Vec2::new(a.cos() * 4.0, a.sin() * 4.0);
             painter.line_segment([last, next], Stroke::new(1.5_f32, p.accent_hi));
             last = next;
@@ -591,11 +896,25 @@ pub fn activity_hub(ui: &mut egui::Ui, p: &theme::Palette, jobs: &[crate::jobs::
     } else {
         painter.circle_filled(c, 1.8, ring);
     }
-    let label = if running { format!("{} {count}", crate::i18n::tr("ACTIVITY")) } else { crate::i18n::tr("ACTIVITY") };
-    painter.text(Pos2::new(rect.left() + 18.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::semibold(8.5), if pinned || hover > 0.0 { p.ink } else { p.body });
+    let label = if running {
+        format!("{} {count}", crate::i18n::tr("ACTIVITY"))
+    } else {
+        crate::i18n::tr("ACTIVITY")
+    };
+    painter.text(
+        Pos2::new(rect.left() + 18.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        theme::semibold(8.5),
+        if pinned || hover > 0.0 { p.ink } else { p.body },
+    );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(crate::i18n::tr(if pinned { "Activity is pinned · click to hide" } else { "Background tasks and recent activity · click to pin" }))
+        .on_hover_text(crate::i18n::tr(if pinned {
+            "Activity is pinned · click to hide"
+        } else {
+            "Background tasks and recent activity · click to pin"
+        }))
 }
 
 /// The expandable global activity panel. It lists live tasks with their stage
@@ -618,7 +937,10 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
     let mut keep = false;
     let mut cancel = None;
     let area = egui::Area::new(egui::Id::new("activity-panel"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-14.0, -theme::STATUSBAR_HEIGHT - 8.0))
+        .anchor(
+            egui::Align2::RIGHT_BOTTOM,
+            Vec2::new(-14.0, -theme::STATUSBAR_HEIGHT - 8.0),
+        )
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_opacity(fade);
@@ -626,7 +948,12 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
                 .fill(theme::alpha(p.surface, 214))
                 .stroke(Stroke::new(1.0_f32, p.line_strong))
                 .corner_radius(CornerRadius::same(14))
-                .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(150) })
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 10],
+                    blur: 28,
+                    spread: 0,
+                    color: Color32::from_black_alpha(150),
+                })
                 .inner_margin(egui::Margin::symmetric(15, 12))
                 .show(ui, |ui| {
                     ui.set_width(348.0);
@@ -636,7 +963,14 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
                             if header_action(ui, &p, "CLOSE", "Hide the preview").clicked() {
                                 close = true;
                             }
-                            if header_action(ui, &p, if app.show_activity { "UNPIN" } else { "PIN" }, "Keep the activity panel open").clicked() {
+                            if header_action(
+                                ui,
+                                &p,
+                                if app.show_activity { "UNPIN" } else { "PIN" },
+                                "Keep the activity panel open",
+                            )
+                            .clicked()
+                            {
                                 app.show_activity = !app.show_activity;
                                 if !app.show_activity {
                                     app.activity_hover_until = None;
@@ -645,62 +979,146 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
                         });
                     });
                     let line = ui.available_rect_before_wrap();
-                    ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, p.line));
+                    ui.painter()
+                        .hline(line.x_range(), line.top(), Stroke::new(1.0_f32, p.line));
                     ui.add_space(7.0);
-                    ui.label(crate::i18n::text("Background operations").font(theme::semibold(11.0)).color(p.ink));
+                    ui.label(
+                        crate::i18n::text("Background operations")
+                            .font(theme::semibold(11.0))
+                            .color(p.ink),
+                    );
                     if app.jobs.iter().all(|j| j.finished()) {
-                        ui.label(crate::i18n::text("Nothing is running right now.").size(10.0).color(p.muted));
+                        ui.label(
+                            crate::i18n::text("Nothing is running right now.")
+                                .size(10.0)
+                                .color(p.muted),
+                        );
                     }
                     let list_h = (ctx.content_rect().height() - 250.0).clamp(120.0, 350.0);
-                    egui::ScrollArea::vertical().id_salt("activity-jobs").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
-                        for job in app.jobs.iter().filter(|j| !j.finished()) {
-                            let (stages, stage_fraction, elapsed, eta) = job.snapshot(|pr| {
-                                (pr.stages.clone(), pr.fraction, job.started.elapsed(), crate::jobs::eta(&pr.stages, pr.fraction))
-                            });
-                            ui.add_space(5.0);
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Spinner::new().size(12.0).color(p.accent));
-                                ui.label(crate::i18n::text(job.kind.title()).font(theme::semibold(11.0)).color(p.ink));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(crate::i18n::text(crate::jobs::clock(elapsed)).font(theme::mono(9.5)).color(p.muted));
-                                    if widgets::button(ui, &p, "Stop", true).clicked() {
-                                        cancel = Some(job.kind);
-                                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("activity-jobs")
+                        .max_height(list_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for job in app.jobs.iter().filter(|j| !j.finished()) {
+                                let (stages, stage_fraction, elapsed, eta) = job.snapshot(|pr| {
+                                    (
+                                        pr.stages.clone(),
+                                        pr.fraction,
+                                        job.started.elapsed(),
+                                        crate::jobs::eta(&pr.stages, pr.fraction),
+                                    )
                                 });
-                            });
-                            if !stages.is_empty() {
-                                let done = stages.iter().filter(|s| matches!(s.status, crate::jobs::StageStatus::Done | crate::jobs::StageStatus::Skipped)).count();
-                                widgets::progress_bar(ui, &p, Some(((done as f32 + stage_fraction) / stages.len() as f32).min(1.0)));
-                                let elapsed_text = crate::jobs::clock(elapsed);
-                                let text = if let Some(d) = eta {
-                                    format!("{} elapsed · {} left", elapsed_text, crate::jobs::short_eta(d))
-                                } else {
-                                    format!("{} elapsed", elapsed_text)
-                                };
-                                ui.label(
-                                    crate::i18n::text(text).size(10.0).color(p.muted),
-                                );
-                                for s in stages.iter().filter(|s| matches!(s.status, crate::jobs::StageStatus::Active | crate::jobs::StageStatus::Failed)) {
-                                    let running = s.started.map(|t| crate::jobs::clock(t.elapsed())).unwrap_or_default();
-                                    ui.label(crate::i18n::text(format!("{} · {} · {}", s.name, running, s.detail)).size(10.0).color(p.body));
+                                ui.add_space(5.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::Spinner::new().size(12.0).color(p.accent));
+                                    ui.label(
+                                        crate::i18n::text(job.kind.title())
+                                            .font(theme::semibold(11.0))
+                                            .color(p.ink),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                crate::i18n::text(crate::jobs::clock(elapsed))
+                                                    .font(theme::mono(9.5))
+                                                    .color(p.muted),
+                                            );
+                                            if widgets::button(ui, &p, "Stop", true).clicked() {
+                                                cancel = Some(job.kind);
+                                            }
+                                        },
+                                    );
+                                });
+                                if !stages.is_empty() {
+                                    let done = stages
+                                        .iter()
+                                        .filter(|s| {
+                                            matches!(
+                                                s.status,
+                                                crate::jobs::StageStatus::Done
+                                                    | crate::jobs::StageStatus::Skipped
+                                            )
+                                        })
+                                        .count();
+                                    widgets::progress_bar(
+                                        ui,
+                                        &p,
+                                        Some(
+                                            ((done as f32 + stage_fraction) / stages.len() as f32)
+                                                .min(1.0),
+                                        ),
+                                    );
+                                    let elapsed_text = crate::jobs::clock(elapsed);
+                                    let text = if let Some(d) = eta {
+                                        format!(
+                                            "{} elapsed · {} left",
+                                            elapsed_text,
+                                            crate::jobs::short_eta(d)
+                                        )
+                                    } else {
+                                        format!("{} elapsed", elapsed_text)
+                                    };
+                                    ui.label(crate::i18n::text(text).size(10.0).color(p.muted));
+                                    for s in stages.iter().filter(|s| {
+                                        matches!(
+                                            s.status,
+                                            crate::jobs::StageStatus::Active
+                                                | crate::jobs::StageStatus::Failed
+                                        )
+                                    }) {
+                                        let running = s
+                                            .started
+                                            .map(|t| crate::jobs::clock(t.elapsed()))
+                                            .unwrap_or_default();
+                                        ui.label(
+                                            crate::i18n::text(format!(
+                                                "{} · {} · {}",
+                                                s.name, running, s.detail
+                                            ))
+                                            .size(10.0)
+                                            .color(p.body),
+                                        );
+                                    }
                                 }
                             }
-                        }
-                    });
+                        });
                     ui.add_space(7.0);
-                    ui.label(crate::i18n::text("Recent launcher activity").font(theme::semibold(11.0)).color(p.ink));
-                    egui::ScrollArea::vertical().id_salt("activity-log").max_height((list_h * 0.55).max(80.0)).auto_shrink([false, true]).show(ui, |ui| {
-                        if app.activity.is_empty() {
-                            ui.label(crate::i18n::text("Nothing yet.").size(10.0).color(p.muted));
-                        }
-                        for a in app.activity.iter().rev().take(14) {
-                            ui.horizontal_top(|ui| {
-                                ui.label(crate::i18n::text(&a.at).font(theme::mono(9.0)).color(p.muted));
-                                ui.add(egui::Label::new(crate::i18n::text(&a.text).size(10.0).color(a.tone.colour(&p))).wrap());
-                            });
-                            ui.add_space(2.0);
-                        }
-                    });
+                    ui.label(
+                        crate::i18n::text("Recent launcher activity")
+                            .font(theme::semibold(11.0))
+                            .color(p.ink),
+                    );
+                    egui::ScrollArea::vertical()
+                        .id_salt("activity-log")
+                        .max_height((list_h * 0.55).max(80.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if app.activity.is_empty() {
+                                ui.label(
+                                    crate::i18n::text("Nothing yet.").size(10.0).color(p.muted),
+                                );
+                            }
+                            for a in app.activity.iter().rev().take(14) {
+                                ui.horizontal_top(|ui| {
+                                    ui.label(
+                                        crate::i18n::text(&a.at)
+                                            .font(theme::mono(9.0))
+                                            .color(p.muted),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            crate::i18n::text(&a.text)
+                                                .size(10.0)
+                                                .color(a.tone.colour(&p)),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                                ui.add_space(2.0);
+                            }
+                        });
                     ui.add_space(5.0);
                     if widgets::button(ui, &p, "Open game log", true).clicked() {
                         app.open(Page::Log);
@@ -730,7 +1148,15 @@ mod tests {
     fn the_compact_rail_mark_fits_the_rail() {
         // exit frame margins: 6 px left + 3 px right (see nav()).
         let inner = crate::theme::NAV_RAIL_WIDTH - 9.0;
-        assert!(super::RAIL_MARK <= inner, "the rail mark {} does not fit {inner} px", super::RAIL_MARK);
-        assert!(super::RAIL_MARK >= 24.0, "the rail mark {} is too small to read", super::RAIL_MARK);
+        assert!(
+            super::RAIL_MARK <= inner,
+            "the rail mark {} does not fit {inner} px",
+            super::RAIL_MARK
+        );
+        assert!(
+            super::RAIL_MARK >= 24.0,
+            "the rail mark {} is too small to read",
+            super::RAIL_MARK
+        );
     }
 }

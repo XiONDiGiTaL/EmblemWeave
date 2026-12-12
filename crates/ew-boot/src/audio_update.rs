@@ -201,7 +201,13 @@ pub fn parse_voice(b: &[u8]) -> VoiceIn {
     let mut buffers = [WaveBuffer::default(); 4];
     for (i, w) in buffers.iter_mut().enumerate() {
         let o = VOICE_WAVE_BUFFERS + i * 0x38;
-        *w = WaveBuffer { address: u64::from_le_bytes(b[o..o + 8].try_into().unwrap()), start: u32_at(o + 0x10), end: u32_at(o + 0x14), looping: b[o + 0x18] != 0, sent: b[o + 0x1A] != 0 };
+        *w = WaveBuffer {
+            address: u64::from_le_bytes(b[o..o + 8].try_into().unwrap()),
+            start: u32_at(o + 0x10),
+            end: u32_at(o + 0x14),
+            looping: b[o + 0x18] != 0,
+            sent: b[o + 0x1A] != 0,
+        };
     }
     VoiceIn {
         id: u32_at(0),
@@ -227,11 +233,15 @@ struct Server {
 struct Servers(HashMap<u64, Server>);
 
 fn r32(state: &State, a: u64) -> Result<u32, HostResult> {
-    Ok(u32::from_le_bytes(read_bytes(state, a, 4)?.try_into().unwrap()))
+    Ok(u32::from_le_bytes(
+        read_bytes(state, a, 4)?.try_into().unwrap(),
+    ))
 }
 
 fn r64(state: &State, a: u64) -> Result<u64, HostResult> {
-    Ok(u64::from_le_bytes(read_bytes(state, a, 8)?.try_into().unwrap()))
+    Ok(u64::from_le_bytes(
+        read_bytes(state, a, 8)?.try_into().unwrap(),
+    ))
 }
 
 fn put32(out: &mut [u8], at: usize, v: u32) {
@@ -252,10 +262,25 @@ fn update(state: &mut State, renderer: u64, out_span: u64, in_span: u64) -> Resu
     let (out, out_size) = (r64(state, out_span)?, r64(state, out_span + 8)?);
     let (inp, in_size) = (r64(state, in_span)?, r64(state, in_span + 8)?);
     let size = |field: u64| r32(state, inp + field).map(|v| v as u64);
-    let (behavior, pools, resources, voices) = (size(input::BEHAVIOR)?, size(input::MEMORY_POOLS)?, size(input::VOICE_RESOURCES)?, size(input::VOICES)?);
-    let (effects, splitters, mixes, sinks) = (size(input::EFFECTS)?, size(input::SPLITTERS)?, size(input::MIXES)?, size(input::SINKS)?);
+    let (behavior, pools, resources, voices) = (
+        size(input::BEHAVIOR)?,
+        size(input::MEMORY_POOLS)?,
+        size(input::VOICE_RESOURCES)?,
+        size(input::VOICES)?,
+    );
+    let (effects, splitters, mixes, sinks) = (
+        size(input::EFFECTS)?,
+        size(input::SPLITTERS)?,
+        size(input::MIXES)?,
+        size(input::SINKS)?,
+    );
     let _performance = size(input::PERFORMANCE)?;
-    for (name, bytes, entry) in [("memory pool", pools, POOL_IN), ("voice", voices, VOICE_IN), ("effect", effects, EFFECT_IN), ("sink", sinks, SINK_IN)] {
+    for (name, bytes, entry) in [
+        ("memory pool", pools, POOL_IN),
+        ("voice", voices, VOICE_IN),
+        ("effect", effects, EFFECT_IN),
+        ("sink", sinks, SINK_IN),
+    ] {
         if bytes % entry != 0 {
             return Err(HostResult::Unavailable(format!(
                 "audio update: {name} section of {bytes} bytes is not a whole number of 0x{entry:x}-byte entries"
@@ -267,15 +292,31 @@ fn update(state: &mut State, renderer: u64, out_span: u64, in_span: u64) -> Resu
     let effect_at = voice_at + voices;
     let sink_at = effect_at + effects + splitters + mixes;
     if sink_at + sinks > inp + in_size {
-        return Err(HostResult::Unavailable(format!("audio update: sections run past the {in_size}-byte input")));
+        return Err(HostResult::Unavailable(format!(
+            "audio update: sections run past the {in_size}-byte input"
+        )));
     }
 
-    let (n_pools, n_voices, n_effects, n_sinks) =
-        ((pools / POOL_IN) as usize, (voices / VOICE_IN) as usize, (effects / EFFECT_IN) as usize, (sinks / SINK_IN) as usize);
-    let sizes = [n_pools * POOL_OUT, n_voices * VOICE_OUT, n_effects * EFFECT_OUT, n_sinks * SINK_OUT, PERFORMANCE_OUT, BEHAVIOR_OUT, RENDER_INFO_OUT];
+    let (n_pools, n_voices, n_effects, n_sinks) = (
+        (pools / POOL_IN) as usize,
+        (voices / VOICE_IN) as usize,
+        (effects / EFFECT_IN) as usize,
+        (sinks / SINK_IN) as usize,
+    );
+    let sizes = [
+        n_pools * POOL_OUT,
+        n_voices * VOICE_OUT,
+        n_effects * EFFECT_OUT,
+        n_sinks * SINK_OUT,
+        PERFORMANCE_OUT,
+        BEHAVIOR_OUT,
+        RENDER_INFO_OUT,
+    ];
     let total = HEADER as usize + sizes.iter().sum::<usize>();
     if total as u64 > out_size {
-        return Err(HostResult::Unavailable(format!("audio update: {total} bytes of output do not fit the {out_size}-byte buffer")));
+        return Err(HostResult::Unavailable(format!(
+            "audio update: {total} bytes of output do not fit the {out_size}-byte buffer"
+        )));
     }
     let mut o = vec![0u8; total];
     o[0..4].copy_from_slice(&read_bytes(state, inp, 4)?);
@@ -304,11 +345,16 @@ fn update(state: &mut State, renderer: u64, out_span: u64, in_span: u64) -> Resu
     // Voices: advance by the time since this renderer's last update.
     let now = crate::threads::now_ticks();
     let parsed: Vec<VoiceIn> = (0..n_voices)
-        .map(|i| read_bytes(state, voice_at + i as u64 * VOICE_IN, VOICE_IN).map(|b| parse_voice(&b)))
+        .map(|i| {
+            read_bytes(state, voice_at + i as u64 * VOICE_IN, VOICE_IN).map(|b| parse_voice(&b))
+        })
         .collect::<Result<_, _>>()?;
     let statuses = state.host.ext.with::<Servers, _>(|s| {
         let server = s.0.entry(renderer).or_default();
-        let seconds = server.last_tick.map(|t| now.saturating_sub(t) as f64 / crate::threads::TICK_FREQ as f64).unwrap_or(0.0);
+        let seconds = server
+            .last_tick
+            .map(|t| now.saturating_sub(t) as f64 / crate::threads::TICK_FREQ as f64)
+            .unwrap_or(0.0);
         server.last_tick = Some(now);
         server.frames += 1;
         let statuses: Vec<(u64, u32)> = parsed
@@ -348,9 +394,22 @@ mod tests {
     use super::*;
 
     fn voice(state: u8, buffers: &[(u32, u32, bool)]) -> VoiceIn {
-        let mut v = VoiceIn { id: 1, in_use: true, play_state: state, sample_rate: 48_000, pitch: 1.0, ..Default::default() };
+        let mut v = VoiceIn {
+            id: 1,
+            in_use: true,
+            play_state: state,
+            sample_rate: 48_000,
+            pitch: 1.0,
+            ..Default::default()
+        };
         for (i, (start, end, sent)) in buffers.iter().enumerate() {
-            v.buffers[i] = WaveBuffer { address: 0x1000 * (i as u64 + 1), start: *start, end: *end, looping: false, sent: *sent };
+            v.buffers[i] = WaveBuffer {
+                address: 0x1000 * (i as u64 + 1),
+                start: *start,
+                end: *end,
+                looping: false,
+                sent: *sent,
+            };
         }
         v
     }
@@ -375,8 +434,20 @@ mod tests {
     #[test]
     fn a_stopped_voice_releases_everything() {
         let mut v = Voice::default();
-        v.update(&voice(PLAY_STARTED, &[(0, 48_000, false), (0, 48_000, false), (0, 48_000, false)]), 0.01);
-        v.update(&voice(PLAY_STOPPED, &[(0, 48_000, true), (0, 48_000, true), (0, 48_000, true)]), 0.01);
+        v.update(
+            &voice(
+                PLAY_STARTED,
+                &[(0, 48_000, false), (0, 48_000, false), (0, 48_000, false)],
+            ),
+            0.01,
+        );
+        v.update(
+            &voice(
+                PLAY_STOPPED,
+                &[(0, 48_000, true), (0, 48_000, true), (0, 48_000, true)],
+            ),
+            0.01,
+        );
         assert_eq!(v.consumed, 3);
     }
 

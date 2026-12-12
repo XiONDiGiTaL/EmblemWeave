@@ -69,7 +69,12 @@ fn op_index(state: &State) -> u32 {
 }
 
 pub fn op_name(state: &State, op: u32) -> String {
-    state.host.dyn_stubs.get(op as usize).map(|n| n.trim_start_matches("nvn:").to_string()).unwrap_or_default()
+    state
+        .host
+        .dyn_stubs
+        .get(op as usize)
+        .map(|n| n.trim_start_matches("nvn:").to_string())
+        .unwrap_or_default()
 }
 
 /// Guest memory a command's arguments point at: (pointer argument, count
@@ -77,11 +82,18 @@ pub fn op_name(state: &State, op: u32) -> String {
 fn pointer_args(name: &str) -> &'static [(usize, Option<usize>, u64)] {
     match name.trim_start_matches("nvnCommandBuffer") {
         "BindVertexBuffers" | "BindTransformFeedbackBuffers" => &[(3, Some(2), 16)],
-        "BindUniformBuffers" | "BindStorageBuffers" | "BindUniformBuffersDeferred" | "BindStorageBuffersDeferred" => {
-            &[(4, Some(3), 16)]
-        }
-        "BindTextures" | "BindImages" | "BindSeparateTextures" | "BindSeparateSamplers" | "BindTexturesDeferred"
-        | "BindImagesDeferred" | "BindSeparateTexturesDeferred" | "BindSeparateSamplersDeferred" => &[(4, Some(3), 8)],
+        "BindUniformBuffers"
+        | "BindStorageBuffers"
+        | "BindUniformBuffersDeferred"
+        | "BindStorageBuffersDeferred" => &[(4, Some(3), 16)],
+        "BindTextures"
+        | "BindImages"
+        | "BindSeparateTextures"
+        | "BindSeparateSamplers"
+        | "BindTexturesDeferred"
+        | "BindImagesDeferred"
+        | "BindSeparateTexturesDeferred"
+        | "BindSeparateSamplersDeferred" => &[(4, Some(3), 8)],
         "SetViewports" | "SetScissors" => &[(3, Some(2), 16)],
         "SetDepthRanges" => &[(3, Some(2), 8)],
         "ClearColor" | "ClearColori" | "ClearColorui" => &[(2, None, 16)],
@@ -121,18 +133,27 @@ fn record(state: &mut State) -> HostResult {
     let mut x = [0u64; 7];
     x.copy_from_slice(&state.x[1..8]);
     let v = [state.v[0][0], state.v[1][0], state.v[2][0], state.v[3][0]];
-    let cmd = Cmd { op: op_index(state), x, v, data };
-    let ok = cmds(state, |c| match c.buffers.get_mut(&cb).and_then(|b| b.recording.as_mut()) {
-        Some(list) => {
-            list.push(cmd);
-            true
+    let cmd = Cmd {
+        op: op_index(state),
+        x,
+        v,
+        data,
+    };
+    let ok = cmds(state, |c| {
+        match c.buffers.get_mut(&cb).and_then(|b| b.recording.as_mut()) {
+            Some(list) => {
+                list.push(cmd);
+                true
+            }
+            None => false,
         }
-        None => false,
     });
     if ok {
         HostResult::Returned(0)
     } else {
-        HostResult::Unavailable(format!("{name} on command buffer 0x{cb:x}, which is not recording"))
+        HostResult::Unavailable(format!(
+            "{name} on command buffer 0x{cb:x}, which is not recording"
+        ))
     }
 }
 
@@ -153,7 +174,10 @@ fn with_cb(state: &mut State, f: impl FnOnce(&mut CommandBuffer, &[u64]) -> u64)
     let args = state.x[1..8].to_vec();
     match cmds(state, |c| c.buffers.get_mut(&cb).map(|b| f(b, &args))) {
         Some(v) => HostResult::Returned(v),
-        None => HostResult::Unavailable(format!("{} on command buffer 0x{cb:x}, which was never initialized", called(state))),
+        None => HostResult::Unavailable(format!(
+            "{} on command buffer 0x{cb:x}, which was never initialized",
+            called(state)
+        )),
     }
 }
 
@@ -238,7 +262,9 @@ fn end_recording(state: &mut State) -> HostResult {
     });
     match handle {
         Some(h) => HostResult::Returned(h),
-        None => HostResult::Unavailable(format!("nvnCommandBufferEndRecording on 0x{cb:x}, which is not recording")),
+        None => HostResult::Unavailable(format!(
+            "nvnCommandBufferEndRecording on 0x{cb:x}, which is not recording"
+        )),
     }
 }
 
@@ -258,7 +284,8 @@ fn finalize_command_handle(state: &mut State) -> HostResult {
 fn guest_of(state: &State, gpu: u64, len: u64) -> Option<u64> {
     state.host.ext.with::<crate::nvn_mem::Memory, _>(|m| {
         m.pools.values().find_map(|p| {
-            (p.storage != 0 && gpu >= p.gpu && gpu + len <= p.gpu + p.size).then(|| p.storage + (gpu - p.gpu))
+            (p.storage != 0 && gpu >= p.gpu && gpu + len <= p.gpu + p.size)
+                .then(|| p.storage + (gpu - p.gpu))
         })
     })
 }
@@ -278,7 +305,10 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
             // record time only as a pointer, so read them now.
             let (n, p) = (x[0] & 0xFFFF_FFFF, x[1]);
             let raw = read_bytes(state, p, n * 8)?;
-            for h in raw.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())) {
+            for h in raw
+                .chunks(8)
+                .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            {
                 run_handle(state, h, depth + 1)?;
             }
         }
@@ -294,7 +324,13 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
             // (cb, dst, size, value)
             let (dst, size, value) = (x[0], x[1], x[2] as u32);
             if let Some(d) = guest_of(state, dst, size) {
-                let bytes: Vec<u8> = value.to_le_bytes().iter().copied().cycle().take(size as usize).collect();
+                let bytes: Vec<u8> = value
+                    .to_le_bytes()
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .take(size as usize)
+                    .collect();
                 write_bytes(state, d, &bytes)?;
             }
         }
@@ -330,8 +366,15 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
             let (texture, view) = (x[0], x[1]);
             let region = cmd.data.first().map(|d| d.as_slice()).unwrap_or(&[]);
             let value = cmd.data.get(1).map(|d| d.as_slice()).unwrap_or(&[]);
-            crate::nvn_tex::clear_texture(state, texture, view, region, value, short == "ClearTexture")
-                .map_err(HostResult::Unavailable)?;
+            crate::nvn_tex::clear_texture(
+                state,
+                texture,
+                view,
+                region,
+                value,
+                short == "ClearTexture",
+            )
+            .map_err(HostResult::Unavailable)?;
         }
         "CopyTextureToTexture" => {
             // (cb, dst, dstView, dstRegion, src, srcView, srcRegion)
@@ -339,7 +382,8 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
             let (src, src_view) = (x[3], x[4]);
             let d = cmd.data.first().map(|v| v.as_slice()).unwrap_or(&[]);
             let s = cmd.data.get(1).map(|v| v.as_slice()).unwrap_or(&[]);
-            crate::nvn_tex::copy_texture(state, dst, dst_view, d, src, src_view, s).map_err(HostResult::Unavailable)?;
+            crate::nvn_tex::copy_texture(state, dst, dst_view, d, src, src_view, s)
+                .map_err(HostResult::Unavailable)?;
         }
         "SignalEvent" => {
             // (cb, event, mode, location, flags, value)
@@ -347,7 +391,10 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
         }
         "FenceSync" => {
             let sync = x[0];
-            state.host.ext.with::<crate::nvn_mem::Memory, _>(|m| m.signalled.insert(sync, true));
+            state
+                .host
+                .ext
+                .with::<crate::nvn_mem::Memory, _>(|m| m.signalled.insert(sync, true));
         }
         _ => {}
     }
@@ -357,10 +404,14 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
 
 fn run_handle(state: &mut State, handle: u64, depth: u32) -> Result<(), HostResult> {
     if depth > 8 {
-        return Err(HostResult::Unavailable("command handles nest deeper than 8".into()));
+        return Err(HostResult::Unavailable(
+            "command handles nest deeper than 8".into(),
+        ));
     }
     let Some(list) = cmds(state, |c| c.handles.get(&handle).cloned()) else {
-        return Err(HostResult::Unavailable(format!("submitted command handle 0x{handle:x} does not exist")));
+        return Err(HostResult::Unavailable(format!(
+            "submitted command handle 0x{handle:x} does not exist"
+        )));
     };
     for cmd in &list {
         execute(state, cmd, depth)?;
@@ -375,7 +426,10 @@ fn queue_submit_commands(state: &mut State) -> HostResult {
         Ok(b) => b,
         Err(e) => return e,
     };
-    for h in raw.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())) {
+    for h in raw
+        .chunks(8)
+        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+    {
         if let Err(e) = run_handle(state, h, 0) {
             return e;
         }
@@ -385,30 +439,122 @@ fn queue_submit_commands(state: &mut State) -> HostResult {
 }
 
 pub fn register(s: &mut HostServices) {
-    s.register_prefix("nvn:nvnCommandBuffer", record, "recorded on the host with the memory its arguments point at");
+    s.register_prefix(
+        "nvn:nvnCommandBuffer",
+        record,
+        "recorded on the host with the memory its arguments point at",
+    );
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("nvnCommandBufferInitialize", cb_initialize, "a host command list"),
-        ("nvnCommandBufferFinalize", cb_finalize, "forgets the command buffer"),
-        ("nvnCommandBufferAddCommandMemory", add_command_memory, "accounted; commands are stored on the host"),
-        ("nvnCommandBufferAddControlMemory", add_control_memory, "accounted; commands are stored on the host"),
-        ("nvnCommandBufferGetCommandMemorySize", command_memory_size, "memory the game has given"),
-        ("nvnCommandBufferGetControlMemorySize", control_memory_size, "memory the game has given"),
-        ("nvnCommandBufferGetCommandMemoryUsed", memory_used, "host recording consumes none of it"),
-        ("nvnCommandBufferGetControlMemoryUsed", memory_used, "host recording consumes none of it"),
-        ("nvnCommandBufferGetCommandMemoryFree", command_memory_size, "all of it stays free"),
-        ("nvnCommandBufferGetControlMemoryFree", control_memory_size, "all of it stays free"),
-        ("nvnCommandBufferSetMemoryCallback", set_memory_callback, "kept; never called, memory never runs out"),
-        ("nvnCommandBufferSetMemoryCallbackData", set_memory_callback_data, "kept for GetMemoryCallbackData"),
-        ("nvnCommandBufferGetMemoryCallback", get_memory_callback, "what the game set"),
-        ("nvnCommandBufferGetMemoryCallbackData", get_memory_callback_data, "what the game set"),
-        ("nvnCommandBufferSetCommandMemoryCallbackEnabled", ignore_setting, "the callback never fires"),
-        ("nvnCommandBufferSetControlMemoryCallbackEnabled", ignore_setting, "the callback never fires"),
-        ("nvnCommandBufferSetRecordingMode", ignore_setting, "host recording has one mode"),
-        ("nvnCommandBufferBeginRecording", begin_recording, "starts a host command list"),
-        ("nvnCommandBufferEndRecording", end_recording, "returns a handle to the host command list"),
-        ("nvnCommandBufferIsRecording", is_recording, "whether recording is open"),
-        ("nvnDeviceFinalizeCommandHandle", finalize_command_handle, "drops the host command list"),
-        ("nvnQueueSubmitCommands", queue_submit_commands, "executes memory and texel effects; draws are counted, not rendered"),
+        (
+            "nvnCommandBufferInitialize",
+            cb_initialize,
+            "a host command list",
+        ),
+        (
+            "nvnCommandBufferFinalize",
+            cb_finalize,
+            "forgets the command buffer",
+        ),
+        (
+            "nvnCommandBufferAddCommandMemory",
+            add_command_memory,
+            "accounted; commands are stored on the host",
+        ),
+        (
+            "nvnCommandBufferAddControlMemory",
+            add_control_memory,
+            "accounted; commands are stored on the host",
+        ),
+        (
+            "nvnCommandBufferGetCommandMemorySize",
+            command_memory_size,
+            "memory the game has given",
+        ),
+        (
+            "nvnCommandBufferGetControlMemorySize",
+            control_memory_size,
+            "memory the game has given",
+        ),
+        (
+            "nvnCommandBufferGetCommandMemoryUsed",
+            memory_used,
+            "host recording consumes none of it",
+        ),
+        (
+            "nvnCommandBufferGetControlMemoryUsed",
+            memory_used,
+            "host recording consumes none of it",
+        ),
+        (
+            "nvnCommandBufferGetCommandMemoryFree",
+            command_memory_size,
+            "all of it stays free",
+        ),
+        (
+            "nvnCommandBufferGetControlMemoryFree",
+            control_memory_size,
+            "all of it stays free",
+        ),
+        (
+            "nvnCommandBufferSetMemoryCallback",
+            set_memory_callback,
+            "kept; never called, memory never runs out",
+        ),
+        (
+            "nvnCommandBufferSetMemoryCallbackData",
+            set_memory_callback_data,
+            "kept for GetMemoryCallbackData",
+        ),
+        (
+            "nvnCommandBufferGetMemoryCallback",
+            get_memory_callback,
+            "what the game set",
+        ),
+        (
+            "nvnCommandBufferGetMemoryCallbackData",
+            get_memory_callback_data,
+            "what the game set",
+        ),
+        (
+            "nvnCommandBufferSetCommandMemoryCallbackEnabled",
+            ignore_setting,
+            "the callback never fires",
+        ),
+        (
+            "nvnCommandBufferSetControlMemoryCallbackEnabled",
+            ignore_setting,
+            "the callback never fires",
+        ),
+        (
+            "nvnCommandBufferSetRecordingMode",
+            ignore_setting,
+            "host recording has one mode",
+        ),
+        (
+            "nvnCommandBufferBeginRecording",
+            begin_recording,
+            "starts a host command list",
+        ),
+        (
+            "nvnCommandBufferEndRecording",
+            end_recording,
+            "returns a handle to the host command list",
+        ),
+        (
+            "nvnCommandBufferIsRecording",
+            is_recording,
+            "whether recording is open",
+        ),
+        (
+            "nvnDeviceFinalizeCommandHandle",
+            finalize_command_handle,
+            "drops the host command list",
+        ),
+        (
+            "nvnQueueSubmitCommands",
+            queue_submit_commands,
+            "executes memory and texel effects; draws are counted, not rendered",
+        ),
     ];
     for (name, handler, claim) in table {
         s.register(&format!("nvn:{name}"), *handler, claim);

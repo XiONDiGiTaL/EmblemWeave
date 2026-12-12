@@ -85,7 +85,9 @@ impl Texts {
         jp.dedup_by(|a, b| a.0 == b.0);
         let mut out = Texts::default();
         for (stem, jp) in jp {
-            let Some(en) = en_by_stem.remove(&stem) else { continue };
+            let Some(en) = en_by_stem.remove(&stem) else {
+                continue;
+            };
             let pairs = pair_maps(jp, en);
             match stem.as_str() {
                 "Person" => out.person = pairs.clone(),
@@ -332,10 +334,7 @@ fn stem_priority(stem: &str) -> u8 {
     }
 }
 
-fn pair_maps(
-    jp: HashMap<String, String>,
-    en: HashMap<String, String>,
-) -> HashMap<String, String> {
+fn pair_maps(jp: HashMap<String, String>, en: HashMap<String, String>) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for (label, jp_text) in jp {
         if label.contains("_H_") {
@@ -386,7 +385,8 @@ fn read_msbt(path: &Path) -> Result<HashMap<String, String>, String> {
 pub fn message_text(raw: &[u8]) -> HashMap<String, String> {
     let owned = if raw.starts_with(&ZSTD_MAGIC) {
         let mut out = Vec::new();
-        let Ok(mut decoder) = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(raw)) else {
+        let Ok(mut decoder) = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(raw))
+        else {
             return HashMap::new();
         };
         if decoder.read_to_end(&mut out).is_err() {

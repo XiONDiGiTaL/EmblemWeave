@@ -200,7 +200,10 @@ impl Tuning {
         let num = |key: &str| value(text, "pad", key).and_then(|v| v.parse::<f32>().ok());
         let num_u32 = |key: &str| value(text, "pad", key).and_then(|v| v.parse::<u32>().ok());
         let flag_val = |key: &str| value(text, "pad", key).and_then(flag);
-        let mut t = Tuning { left_deadzone: seed.clamp(0.0, 0.5), ..Tuning::default() };
+        let mut t = Tuning {
+            left_deadzone: seed.clamp(0.0, 0.5),
+            ..Tuning::default()
+        };
         if let Some(v) = num("deadzone").filter(|v| (0.0..=0.5).contains(v)) {
             t.left_deadzone = v;
         }
@@ -221,7 +224,9 @@ impl Tuning {
         // this page wrote before the engine had a haptics module, are still read so an existing file keeps
         // its setting.
         match value(text, "pad", "haptic").map(|v| v.trim().to_ascii_lowercase()) {
-            Some(m) if !m.is_empty() => t.rumble = !matches!(m.as_str(), "off" | "none" | "0" | "false"),
+            Some(m) if !m.is_empty() => {
+                t.rumble = !matches!(m.as_str(), "off" | "none" | "0" | "false")
+            }
             _ => {
                 if let Some(v) = value(text, "pad", "rumble").and_then(flag) {
                     t.rumble = v;
@@ -238,15 +243,33 @@ impl Tuning {
             t.rumble_scale = v;
         }
         // Advanced haptics settings (RenHDrum 0.6.0+)
-        if let Some(v) = flag_val("haptic_advanced") { t.haptic_advanced = v; }
-        if let Some(v) = flag_val("haptic_xbox_direct") { t.haptic_xbox_direct = v; }
-        if let Some(v) = flag_val("haptic_dualsense_bt36") { t.haptic_dualsense_bt36 = v; }
-        if let Some(v) = flag_val("haptic_adaptive_triggers") { t.haptic_adaptive_triggers = v; }
-        if let Some(v) = flag_val("haptic_steam_grips") { t.haptic_steam_grips = v; }
-        if let Some(v) = flag_val("haptic_switch2_pro") { t.haptic_switch2_pro = v; }
-        if let Some(v) = flag_val("haptic_crisp_notes") { t.haptic_crisp_notes = v; }
-        if let Some(v) = flag_val("haptic_envelope_5ms") { t.haptic_envelope_5ms = v; }
-        if let Some(v) = num_u32("dualsense_haptics_volume").filter(|v| *v <= 100) { t.dualsense_haptics_volume = v; }
+        if let Some(v) = flag_val("haptic_advanced") {
+            t.haptic_advanced = v;
+        }
+        if let Some(v) = flag_val("haptic_xbox_direct") {
+            t.haptic_xbox_direct = v;
+        }
+        if let Some(v) = flag_val("haptic_dualsense_bt36") {
+            t.haptic_dualsense_bt36 = v;
+        }
+        if let Some(v) = flag_val("haptic_adaptive_triggers") {
+            t.haptic_adaptive_triggers = v;
+        }
+        if let Some(v) = flag_val("haptic_steam_grips") {
+            t.haptic_steam_grips = v;
+        }
+        if let Some(v) = flag_val("haptic_switch2_pro") {
+            t.haptic_switch2_pro = v;
+        }
+        if let Some(v) = flag_val("haptic_crisp_notes") {
+            t.haptic_crisp_notes = v;
+        }
+        if let Some(v) = flag_val("haptic_envelope_5ms") {
+            t.haptic_envelope_5ms = v;
+        }
+        if let Some(v) = num_u32("dualsense_haptics_volume").filter(|v| *v <= 100) {
+            t.dualsense_haptics_volume = v;
+        }
         t
     }
 
@@ -254,7 +277,9 @@ impl Tuning {
     /// player who set it before the game ever wrote a `controls.ini` keeps their setting.
     pub fn from_ini_seeded(text: &str, deadzone: f32, vibration: f32) -> Tuning {
         let mut t = Tuning::from_ini(text, deadzone);
-        if value(text, "pad", "haptic_strength").is_none() && value(text, "pad", "rumble_scale").is_none() {
+        if value(text, "pad", "haptic_strength").is_none()
+            && value(text, "pad", "rumble_scale").is_none()
+        {
             t.rumble_scale = vibration.clamp(0.0, 1.0);
         }
         t
@@ -265,7 +290,10 @@ impl Tuning {
     pub fn load(path: &Path, seed: f32) -> Tuning {
         match std::fs::read_to_string(path) {
             Ok(text) => Tuning::from_ini(&text, seed),
-            Err(_) => Tuning { left_deadzone: seed.clamp(0.0, 0.5), ..Tuning::default() },
+            Err(_) => Tuning {
+                left_deadzone: seed.clamp(0.0, 0.5),
+                ..Tuning::default()
+            },
         }
     }
 }
@@ -294,8 +322,17 @@ pub fn write_flag(path: &Path, key: &str, on: bool) -> Result<(), String> {
 pub fn haptic_mode(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     match value(&text, "pad", "haptic").map(|v| v.trim().to_ascii_lowercase()) {
-        Some(m) if matches!(m.as_str(), "off" | "auto" | "rumble" | "standard" | "dualsense") => {
-            if m == "standard" { "rumble".into() } else { m }
+        Some(m)
+            if matches!(
+                m.as_str(),
+                "off" | "auto" | "rumble" | "standard" | "dualsense"
+            ) =>
+        {
+            if m == "standard" {
+                "rumble".into()
+            } else {
+                m
+            }
         }
         _ => "auto".into(),
     }
@@ -316,9 +353,20 @@ pub fn write_haptic_mode(path: &Path, mode: &str) -> Result<(), String> {
 /// chosen in the in-game menu survives a trip through this page.
 pub fn write_haptic(path: &Path, on: bool) -> Result<(), String> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mode = value(&text, "pad", "haptic").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
-    let keep = matches!(mode.as_str(), "auto" | "rumble" | "standard" | "dualsense" | "haptics");
-    let value = if !on { "off" } else if keep { mode.as_str() } else { "auto" };
+    let mode = value(&text, "pad", "haptic")
+        .map(|v| v.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let keep = matches!(
+        mode.as_str(),
+        "auto" | "rumble" | "standard" | "dualsense" | "haptics"
+    );
+    let value = if !on {
+        "off"
+    } else if keep {
+        mode.as_str()
+    } else {
+        "auto"
+    };
     write_text(path, "haptic", value)
 }
 
@@ -335,7 +383,11 @@ pub fn write_haptic_flag(path: &Path, key: &str, on: bool) -> Result<(), String>
 
 /// Write the DualSense haptics volume (0-100).
 pub fn write_dualsense_volume(path: &Path, volume: u32) -> Result<(), String> {
-    write_text(path, "dualsense_haptics_volume", &volume.clamp(0, 100).to_string())
+    write_text(
+        path,
+        "dualsense_haptics_volume",
+        &volume.clamp(0, 100).to_string(),
+    )
 }
 
 fn write_text(path: &Path, key: &str, value: &str) -> Result<(), String> {
@@ -357,12 +409,18 @@ mod tests {
 
     #[test]
     fn keys_are_read_and_clamped_like_the_engine() {
-        let t = Tuning::from_ini("[pad]\ndeadzone = 0.25\nstick_max = 0.85\ntrigger_threshold = 0.50\n", 0.10);
+        let t = Tuning::from_ini(
+            "[pad]\ndeadzone = 0.25\nstick_max = 0.85\ntrigger_threshold = 0.50\n",
+            0.10,
+        );
         assert_eq!(t.left_deadzone, 0.25);
         assert_eq!(t.stick_max, 0.85);
         assert_eq!(t.trigger, 0.50);
         // Out of range and unreadable values keep the default.
-        let bad = Tuning::from_ini("[pad]\ndeadzone = 0.7\nstick_max = x\ntrigger_threshold = 0\n", 0.10);
+        let bad = Tuning::from_ini(
+            "[pad]\ndeadzone = 0.7\nstick_max = x\ntrigger_threshold = 0\n",
+            0.10,
+        );
         assert_eq!(bad, Tuning::default());
     }
 
@@ -384,18 +442,31 @@ mod tests {
 
     #[test]
     fn rumble_is_read_and_written_where_the_game_reads_it() {
-        let t = Tuning::from_ini("[pad]
+        let t = Tuning::from_ini(
+            "[pad]
 rumble = 0
 rumble_scale = 0.40
-", 0.10);
+",
+            0.10,
+        );
         assert!(!t.rumble);
         assert!((t.rumble_scale - 0.40).abs() < 1e-6);
         assert_eq!(Tuning::from_ini("", 0.10), Tuning::default());
         // The launcher's own saved vibration seeds the scale only when the file has none.
         assert!((Tuning::from_ini_seeded("", 0.10, 0.55).rumble_scale - 0.55).abs() < 1e-6);
-        assert!((Tuning::from_ini_seeded("[pad]
+        assert!(
+            (Tuning::from_ini_seeded(
+                "[pad]
 rumble_scale = 0.20
-", 0.10, 0.55).rumble_scale - 0.20).abs() < 1e-6);
+",
+                0.10,
+                0.55
+            )
+            .rumble_scale
+                - 0.20)
+                .abs()
+                < 1e-6
+        );
         let path = std::env::temp_dir().join(format!("ew-pad-rumble-{}.ini", std::process::id()));
         let _ = std::fs::remove_file(&path);
         write_haptic(&path, false).unwrap();
@@ -410,10 +481,16 @@ rumble_scale = 0.20
         // and a file that was off gets `auto` back, which is the mode the game starts with.
         write_text(&path, "haptic", "dualsense").unwrap();
         write_haptic(&path, true).unwrap();
-        assert_eq!(value(&std::fs::read_to_string(&path).unwrap(), "pad", "haptic"), Some("dualsense"));
+        assert_eq!(
+            value(&std::fs::read_to_string(&path).unwrap(), "pad", "haptic"),
+            Some("dualsense")
+        );
         write_haptic(&path, false).unwrap();
         write_haptic(&path, true).unwrap();
-        assert_eq!(value(&std::fs::read_to_string(&path).unwrap(), "pad", "haptic"), Some("auto"));
+        assert_eq!(
+            value(&std::fs::read_to_string(&path).unwrap(), "pad", "haptic"),
+            Some("auto")
+        );
         write_haptic_mode(&path, "rumble").unwrap();
         assert_eq!(haptic_mode(&path), "rumble");
         let _ = std::fs::remove_file(&path);
@@ -422,7 +499,11 @@ rumble_scale = 0.20
     #[test]
     fn writing_lands_where_the_game_reads_it() {
         let path = std::env::temp_dir().join(format!("ew-pad-{}.ini", std::process::id()));
-        std::fs::write(&path, "[display]\nwindow_mode = windowed\n\n[pad]\ndeadzone = 0.10\n").unwrap();
+        std::fs::write(
+            &path,
+            "[display]\nwindow_mode = windowed\n\n[pad]\ndeadzone = 0.10\n",
+        )
+        .unwrap();
         write(&path, "stick_max", 0.90).unwrap();
         write(&path, "trigger_threshold", 0.50).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -435,7 +516,10 @@ rumble_scale = 0.20
         let fresh = std::env::temp_dir().join(format!("ew-pad-new-{}.ini", std::process::id()));
         let _ = std::fs::remove_file(&fresh);
         write(&fresh, "deadzone", 0.20).unwrap();
-        assert_eq!(value(&std::fs::read_to_string(&fresh).unwrap(), "pad", "deadzone"), Some("0.20"));
+        assert_eq!(
+            value(&std::fs::read_to_string(&fresh).unwrap(), "pad", "deadzone"),
+            Some("0.20")
+        );
         let _ = std::fs::remove_file(&fresh);
         let _ = std::fs::remove_file(&path);
     }

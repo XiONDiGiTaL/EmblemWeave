@@ -48,10 +48,24 @@ enum Ask {
     /// installed by its own job into its own folder. `installed` marks the
     /// files whose family is installed already. For an update (`update`)
     /// exactly one, the upload that replaces the installed copy.
-    File { m: GbMod, files: Vec<GbFile>, all: bool, picked: Vec<bool>, installed: Vec<bool>, update: Option<Mod> },
+    File {
+        m: GbMod,
+        files: Vec<GbFile>,
+        all: bool,
+        picked: Vec<bool>,
+        installed: Vec<bool>,
+        update: Option<Mod>,
+    },
     /// Which variants of a download to install; `then` waits for the install.
     /// `title` is the name the mod is installed under, which the user can change.
-    Variant { name: String, title: String, p: Prepared, picked: Vec<bool>, update: Option<Mod>, then: Later },
+    Variant {
+        name: String,
+        title: String,
+        p: Prepared,
+        picked: Vec<bool>,
+        update: Option<Mod>,
+        then: Later,
+    },
 }
 
 impl Ask {
@@ -199,7 +213,9 @@ impl HoverCard {
     /// card open this frame.
     fn held(&self, ctx: &egui::Context, pointer: Option<egui::Pos2>) -> bool {
         pointer.is_some_and(|pos| self.anchor.contains(pos))
-            || pointer.zip(self.area).is_some_and(|(pos, area)| area.contains(pos))
+            || pointer
+                .zip(self.area)
+                .is_some_and(|(pos, area)| area.contains(pos))
             || ctx.memory(|m| m.has_focus(self.title))
     }
 
@@ -259,7 +275,11 @@ struct Deep {
     /// Each mod folder with its own and its `exefs` folder's modification
     /// times, sorted: a mod added, removed, switched, replaced or given a new
     /// file there changes it.
-    key: Vec<(PathBuf, Option<std::time::SystemTime>, Option<std::time::SystemTime>)>,
+    key: Vec<(
+        PathBuf,
+        Option<std::time::SystemTime>,
+        Option<std::time::SystemTime>,
+    )>,
     code_clashes: Vec<mods::Conflict>,
     settings: HashMap<PathBuf, Vec<String>>,
 }
@@ -277,7 +297,9 @@ impl Ui {
 
     /// Something is running or waiting for this GameBanana mod.
     fn working_on(&self, id: u64) -> bool {
-        self.fetching.iter().any(|(i, _)| *i == id) || self.jobs.iter().any(|j| j.gb == Some(id)) || self.asks.iter().any(|a| a.gb() == Some(id))
+        self.fetching.iter().any(|(i, _)| *i == id)
+            || self.jobs.iter().any(|j| j.gb == Some(id))
+            || self.asks.iter().any(|a| a.gb() == Some(id))
     }
 
     /// The update check's result: what was checked is replaced, so a mod that
@@ -301,7 +323,10 @@ impl Ui {
     fn forget_again(&mut self, pass: u64, started: u64, installed: &[Mod]) {
         let left = pass > self.drawn + 1;
         self.drawn = pass;
-        if self.again.is_some_and(|a| left || a.started != started || !installed.iter().any(|m| m.info.gamebanana_id == Some(a.id))) {
+        if self.again.is_some_and(|a| {
+            left || a.started != started
+                || !installed.iter().any(|m| m.info.gamebanana_id == Some(a.id))
+        }) {
             self.again = None;
         }
     }
@@ -309,17 +334,30 @@ impl Ui {
     /// An update of this mod is running or waiting for an answer. Matched by
     /// name: switching the mod on or off renames its folder.
     fn updating(&self, m: &Mod) -> bool {
-        self.jobs.iter().any(|j| j.update.as_ref().is_some_and(|u| u.name.eq_ignore_ascii_case(&m.name)))
-            || self.queued.iter().any(|(u, _, _)| u.name.eq_ignore_ascii_case(&m.name))
+        self.jobs.iter().any(|j| {
+            j.update
+                .as_ref()
+                .is_some_and(|u| u.name.eq_ignore_ascii_case(&m.name))
+        }) || self
+            .queued
+            .iter()
+            .any(|(u, _, _)| u.name.eq_ignore_ascii_case(&m.name))
             || self.asks.iter().any(|a| match a {
-                Ask::Variant { update: Some(u), .. } | Ask::File { update: Some(u), .. } => u.name.eq_ignore_ascii_case(&m.name),
+                Ask::Variant {
+                    update: Some(u), ..
+                }
+                | Ask::File {
+                    update: Some(u), ..
+                } => u.name.eq_ignore_ascii_case(&m.name),
                 _ => false,
             })
     }
 
     /// This mod is being moved to mods-removed.
     fn removing(&self, m: &Mod) -> bool {
-        self.removing.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&m.name))
+        self.removing
+            .iter()
+            .any(|(n, _, _)| n.eq_ignore_ascii_case(&m.name))
     }
 
     /// Keep the scan fresh. The first scan, the one after an action on the
@@ -360,14 +398,19 @@ impl Ui {
                 self.deep = Some(deep);
                 self.rescan_failed = false;
             }
-            Some(s) if s.at.elapsed() >= SCAN_TTL && self.rescan.is_none() && !self.rescan_failed => {
+            Some(s)
+                if s.at.elapsed() >= SCAN_TTL && self.rescan.is_none() && !self.rescan_failed =>
+            {
                 // Not `spawn`: that counts as work started (`STARTED`), which
                 // would drop a pending Install again every second.
                 let slot: Slot<(Scan, Deep)> = Arc::new(Mutex::new(None));
                 let out = slot.clone();
                 let (dir, deep, ctx) = (dir.to_path_buf(), self.deep.take(), ctx.clone());
                 std::thread::spawn(move || {
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute_scan(&dir, deep))).map_err(|_| "the scan panicked".to_string());
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        compute_scan(&dir, deep)
+                    }))
+                    .map_err(|_| "the scan panicked".to_string());
                     *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
                     ctx.request_repaint();
                 });
@@ -391,7 +434,16 @@ fn compute_scan(dir: &std::path::Path, deep: Option<Deep>) -> (Scan, Deep) {
     let installed = mods::list(dir);
     let conflicts = mods::conflicts(&installed);
     let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut key: Vec<_> = installed.iter().map(|m| (m.path.clone(), modified(&m.path), modified(&m.path.join("exefs")))).collect();
+    let mut key: Vec<_> = installed
+        .iter()
+        .map(|m| {
+            (
+                m.path.clone(),
+                modified(&m.path),
+                modified(&m.path.join("exefs")),
+            )
+        })
+        .collect();
     key.sort();
     let deep = match deep {
         Some(d) if d.key == key => d,
@@ -402,14 +454,22 @@ fn compute_scan(dir: &std::path::Path, deep: Option<Deep>) -> (Scan, Deep) {
                 .map(|m| (m.path.clone(), mods::settings_of(&m.path)))
                 .filter(|(_, files)| !files.is_empty())
                 .collect();
-            Deep { key, code_clashes, settings }
+            Deep {
+                key,
+                code_clashes,
+                settings,
+            }
         }
     };
     let (code_clashes, settings) = (deep.code_clashes.clone(), deep.settings.clone());
     let engine = crate::engine::root();
     let code = installed.iter().any(|m| m.has_code);
     let site_problem = code
-        .then(|| engine.as_deref().and_then(|root| crate::sites::problem_for(root, &installed)))
+        .then(|| {
+            engine
+                .as_deref()
+                .and_then(|root| crate::sites::problem_for(root, &installed))
+        })
         .flatten();
     let site_stale = code
         && engine
@@ -450,7 +510,9 @@ fn spawn<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'stat
     let s = slot.clone();
     std::thread::spawn(move || {
         // A panic still ends the job, so its mod's buttons do not wait forever.
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("internal error; a crash report was saved, and the launcher keeps running".into()));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+            Err("internal error; a crash report was saved, and the launcher keeps running".into())
+        });
         *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
     });
     slot
@@ -462,7 +524,9 @@ const MOD_ARCHIVES: [&str; 6] = ["zip", "7z", "rar", "tar", "gz", "tgz"];
 
 /// What the file pickers offer: the archives above, plus the patch formats a
 /// single file may be, so browsing accepts what a drop accepts.
-const MOD_FILES: [&str; 9] = ["zip", "7z", "rar", "tar", "gz", "tgz", "ips", "ips32", "pchtxt"];
+const MOD_FILES: [&str; 9] = [
+    "zip", "7z", "rar", "tar", "gz", "tgz", "ips", "ips32", "pchtxt",
+];
 
 /// Whether a path dropped on the page is something `mods::prepare` can look at: one of [`MOD_ARCHIVES`] (`.tar.gz`
 /// ends in `.gz`), or a folder, which is a mod unzipped by hand.
@@ -522,11 +586,25 @@ fn visible<'a>(list: &'a [Mod], query: &str, kind: &str, sort: Sort) -> Vec<&'a 
         .iter()
         .filter(|m| (kind == "All" || kind_group(m.kind) == kind) && matches(m, query))
         .collect();
-    let by_title = |a: &Mod, b: &Mod| a.info.title.to_lowercase().cmp(&b.info.title.to_lowercase()).then_with(|| a.name.cmp(&b.name));
+    let by_title = |a: &Mod, b: &Mod| {
+        a.info
+            .title
+            .to_lowercase()
+            .cmp(&b.info.title.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    };
     match sort {
         Sort::Name => out.sort_by(|a, b| by_title(a, b)),
-        Sort::Newest => out.sort_by(|a, b| b.installed_at.cmp(&a.installed_at).then_with(|| by_title(a, b))),
-        Sort::Oldest => out.sort_by(|a, b| a.installed_at.cmp(&b.installed_at).then_with(|| by_title(a, b))),
+        Sort::Newest => out.sort_by(|a, b| {
+            b.installed_at
+                .cmp(&a.installed_at)
+                .then_with(|| by_title(a, b))
+        }),
+        Sort::Oldest => out.sort_by(|a, b| {
+            a.installed_at
+                .cmp(&b.installed_at)
+                .then_with(|| by_title(a, b))
+        }),
     }
     out
 }
@@ -548,9 +626,14 @@ fn installable(path: &std::path::Path) -> bool {
     if path.is_dir() {
         return true;
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    MOD_ARCHIVES.iter().any(|e| name.ends_with(&format!(".{e}")))
+    MOD_ARCHIVES
+        .iter()
+        .any(|e| name.ends_with(&format!(".{e}")))
         || crate::modclass::PATCH_EXTENSIONS.contains(&ext)
 }
 
@@ -568,7 +651,14 @@ pub(crate) fn install_from_path(app: &mut App, path: PathBuf) {
         let p = mods::prepare(&path, mods::Info::default())?;
         Ok(Step::Choose(p))
     });
-    app.mods_ui.jobs.push(Job { name, gb: None, update: None, file: None, slot, then: Vec::new() });
+    app.mods_ui.jobs.push(Job {
+        name,
+        gb: None,
+        update: None,
+        file: None,
+        slot,
+        then: Vec::new(),
+    });
 }
 
 /// A file whose being installed asks for a build: hook sites, or ExeFS patches.
@@ -589,7 +679,8 @@ fn trinity_info() -> GbMod {
         author: "XiØN".into(),
         author_url: "https://github.com/XiONDiGiTaL".into(),
         version: String::new(),
-        description: "A unified code-mod plugin for EmblemWeave, fefw-recomp, and ObeliskChamber.".into(),
+        description: "A unified code-mod plugin for EmblemWeave, fefw-recomp, and ObeliskChamber."
+            .into(),
         thumbnail: String::new(),
         images: Vec::new(),
         likes: 0,
@@ -598,7 +689,12 @@ fn trinity_info() -> GbMod {
 }
 
 fn ensure_info(app: &mut App, id: u64) {
-    if app.mods_ui.info_loading.iter().any(|(loading, _)| *loading == id) {
+    if app
+        .mods_ui
+        .info_loading
+        .iter()
+        .any(|(loading, _)| *loading == id)
+    {
         return;
     }
     let fresh = mods::cached_info(id, false);
@@ -607,7 +703,10 @@ fn ensure_info(app: &mut App, id: u64) {
         ensure_thumb(app, &cached);
         app.mods_ui.info.entry(id).or_insert(cached);
     }
-    if fresh.is_some() || app.mods_ui.info_attempted.contains(&id) || app.mods_ui.info_failed.contains_key(&id) {
+    if fresh.is_some()
+        || app.mods_ui.info_attempted.contains(&id)
+        || app.mods_ui.info_failed.contains_key(&id)
+    {
         return;
     }
     if app.mods_ui.info_loading.len() >= INFO_LOADS_AT_ONCE {
@@ -616,15 +715,22 @@ fn ensure_info(app: &mut App, id: u64) {
         return;
     }
     app.mods_ui.info_attempted.insert(id);
-    app.mods_ui.info_loading.push((id, spawn(move || mods::gb_info(id))));
+    app.mods_ui
+        .info_loading
+        .push((id, spawn(move || mods::gb_info(id))));
 }
 
 fn ensure_thumb(app: &mut App, m: &GbMod) {
-    if m.thumbnail.is_empty() || app.mods_ui.thumbs.contains_key(&m.id) || app.mods_ui.textures.contains_key(&m.id) {
+    if m.thumbnail.is_empty()
+        || app.mods_ui.thumbs.contains_key(&m.id)
+        || app.mods_ui.textures.contains_key(&m.id)
+    {
         return;
     }
     let url = m.thumbnail.clone();
-    app.mods_ui.thumbs.insert(m.id, spawn(move || mods::fetch_image(&url)));
+    app.mods_ui
+        .thumbs
+        .insert(m.id, spawn(move || mods::fetch_image(&url)));
 }
 
 fn poll_info(app: &mut App) {
@@ -662,24 +768,30 @@ fn poll_info(app: &mut App) {
 
 fn poll_thumbs(app: &mut App, ctx: &egui::Context) {
     let mut ready = Vec::new();
-    app.mods_ui.thumbs.retain(|id, slot| {
-        match slot.lock().ok().and_then(|mut slot| slot.take()) {
+    app.mods_ui.thumbs.retain(
+        |id, slot| match slot.lock().ok().and_then(|mut slot| slot.take()) {
             Some(result) => {
                 ready.push((*id, result));
                 false
             }
             None => true,
-        }
-    });
+        },
+    );
     for (id, result) in ready {
         let Ok(bytes) = result else { continue };
-        let Ok(decoded) = image::load_from_memory(&bytes) else { continue };
+        let Ok(decoded) = image::load_from_memory(&bytes) else {
+            continue;
+        };
         let decoded = decoded.to_rgba8();
         let size = [decoded.width() as usize, decoded.height() as usize];
         // The engine's Mods tab draws the same preview (raw RGBA, see `mods::remember_thumb`).
         mods::remember_thumb(id, decoded.width(), decoded.height(), decoded.as_raw());
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
-        let texture = ctx.load_texture(format!("mod-preview-{id}"), pixels, egui::TextureOptions::LINEAR);
+        let texture = ctx.load_texture(
+            format!("mod-preview-{id}"),
+            pixels,
+            egui::TextureOptions::LINEAR,
+        );
         app.mods_ui.textures.insert(id, texture);
     }
 }
@@ -724,7 +836,14 @@ fn installed_seed(m: &Mod, id: u64) -> GbMod {
 /// Point the shared preview panel at `id`, anchored on the row's title. The
 /// card keeps its start time, measured height and own rectangle while the same
 /// row holds it, so it neither flickers nor re-clamps as it redraws.
-fn aim_card(app: &mut App, id: u64, anchor: egui::Rect, title: egui::Id, seed: Option<GbMod>, beside: Option<Beside>) {
+fn aim_card(
+    app: &mut App,
+    id: u64,
+    anchor: egui::Rect,
+    title: egui::Id,
+    seed: Option<GbMod>,
+    beside: Option<Beside>,
+) {
     let now = std::time::Instant::now();
     let (since, area, height) = app
         .mods_ui
@@ -736,7 +855,16 @@ fn aim_card(app: &mut App, id: u64, anchor: egui::Rect, title: egui::Id, seed: O
     if let Some(seed) = seed {
         app.mods_ui.fallback.entry(id).or_insert(seed);
     }
-    app.mods_ui.hover = Some(HoverCard { id, anchor, since, seen: now, area, height, title, beside });
+    app.mods_ui.hover = Some(HoverCard {
+        id,
+        anchor,
+        since,
+        seen: now,
+        area,
+        height,
+        title,
+        beside,
+    });
 }
 
 /// A mod's title, focusable so its information card can be opened from the
@@ -761,7 +889,11 @@ fn summary(text: &str) -> String {
     // back up to the space before it. Text with no spaces keeps the plain cut,
     // and so does one unbroken run whose only space sits far behind the cut (a
     // bare URL): backing up to it would leave just “…” instead of a summary.
-    if text.chars().nth(LIMIT - 1).is_some_and(|c| !c.is_whitespace()) {
+    if text
+        .chars()
+        .nth(LIMIT - 1)
+        .is_some_and(|c| !c.is_whitespace())
+    {
         if let Some(at) = head.rfind(char::is_whitespace) {
             if head[at..].chars().count() <= WORD {
                 head.truncate(at);
@@ -784,11 +916,17 @@ fn version_line(version: &str) -> String {
     let own_v = v.len() > 1
         && matches!(v.as_bytes()[0], b'v' | b'V')
         && v[1..].starts_with(|c: char| c.is_ascii_digit());
-    if own_v { v.to_string() } else { format!("Version {v}") }
+    if own_v {
+        v.to_string()
+    } else {
+        format!("Version {v}")
+    }
 }
 
 fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
-    let Some(mut hover) = app.mods_ui.hover.take() else { return };
+    let Some(mut hover) = app.mods_ui.hover.take() else {
+        return;
+    };
     let now = std::time::Instant::now();
     if hover.held(ctx, ctx.pointer_hover_pos()) {
         hover.seen = now;
@@ -812,7 +950,11 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
         && !app.mods_ui.info.contains_key(&hover.id)
         && !app.mods_ui.info_attempted.contains(&hover.id)
         && !app.mods_ui.info_failed.contains_key(&hover.id)
-        && !app.mods_ui.info_loading.iter().any(|(loading, _)| *loading == hover.id)
+        && !app
+            .mods_ui
+            .info_loading
+            .iter()
+            .any(|(loading, _)| *loading == hover.id)
     {
         ensure_info(app, hover.id);
     }
@@ -824,7 +966,10 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
     // label: the row's controls can be taller than its text.
     let row_top = hover.beside.map(|b| b.top).unwrap_or(hover.anchor.top());
     let mut pos = egui::pos2(
-        hover.beside.map(|b| b.x).unwrap_or(hover.anchor.right() + 10.0),
+        hover
+            .beside
+            .map(|b| b.x)
+            .unwrap_or(hover.anchor.right() + 10.0),
         row_top,
     );
     if pos.x + 330.0 > screen.right() - 8.0 {
@@ -877,67 +1022,104 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
         }
     }
     let texture = app.mods_ui.textures.get(&hover.id).cloned();
-    let trinity_logo = if trinity { crate::pages::trinity::logo_texture(ctx) } else { None };
+    let trinity_logo = if trinity {
+        crate::pages::trinity::logo_texture(ctx)
+    } else {
+        None
+    };
     let frame = egui::Frame::new()
         .fill(p.surface)
         .stroke(egui::Stroke::new(1.0_f32, p.line_strong))
         .corner_radius(theme::CARD)
         .inner_margin(egui::Margin::same(12))
-        .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: egui::Color32::from_black_alpha(170) });
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 10],
+            blur: 28,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(170),
+        });
     let shown = egui::Area::new(egui::Id::new(("mod-info-card", hover.id)))
         .fixed_pos(pos)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             frame.show(ui, |ui| {
-            ui.set_width(306.0);
-            if trinity {
-                if let Some(logo) = &trinity_logo {
-                    let width = 180.0_f32.min(ui.available_width());
-                    let height = width * logo.size()[1] as f32 / logo.size()[0].max(1) as f32;
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-                    ui.painter().image(logo.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                ui.set_width(306.0);
+                if trinity {
+                    if let Some(logo) = &trinity_logo {
+                        let width = 180.0_f32.min(ui.available_width());
+                        let height = width * logo.size()[1] as f32 / logo.size()[0].max(1) as f32;
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                        ui.painter().image(
+                            logo.id(),
+                            rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                } else if let Some(texture) = &texture {
+                    let iw = texture.size()[0].max(1) as f32;
+                    let ih = texture.size()[1].max(1) as f32;
+                    let height = (306.0 * ih / iw).min(172.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(306.0, height), egui::Sense::hover());
+                    ui.painter().image(
+                        texture.id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
                 }
-            } else if let Some(texture) = &texture {
-                let iw = texture.size()[0].max(1) as f32;
-                let ih = texture.size()[1].max(1) as f32;
-                let height = (306.0 * ih / iw).min(172.0);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(306.0, height), egui::Sense::hover());
-                ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-            }
-            ui.add_space(6.0);
-            ui.label(RichText::new(&m.name).font(theme::semibold(14.5)).color(p.ink));
-            if !m.author.is_empty() {
-                if m.author_url.starts_with("https://") {
-                    ui.hyperlink_to(format!("by {}", m.author), &m.author_url);
-                } else {
-                    ui.label(RichText::new(format!("by {}", m.author)).size(12.0).color(p.muted));
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(&m.name)
+                        .font(theme::semibold(14.5))
+                        .color(p.ink),
+                );
+                if !m.author.is_empty() {
+                    if m.author_url.starts_with("https://") {
+                        ui.hyperlink_to(format!("by {}", m.author), &m.author_url);
+                    } else {
+                        ui.label(
+                            RichText::new(format!("by {}", m.author))
+                                .size(12.0)
+                                .color(p.muted),
+                        );
+                    }
                 }
-            }
-            if !m.version.is_empty() {
-                ui.label(RichText::new(version_line(&m.version)).size(11.5).color(p.muted));
-            }
-            let mut bits = Vec::new();
-            if !m.kind.is_empty() && m.kind != "Mod" {
-                bits.push(m.kind.clone());
-            }
-            if m.likes > 0 {
-                bits.push(format!("♥ {}", m.likes));
-            }
-            if !bits.is_empty() {
-                ui.label(RichText::new(bits.join(" · ")).size(11.5).color(p.muted));
-            }
-            if !m.description.is_empty() {
-                ui.add_space(3.0);
-                ui.label(RichText::new(summary(&m.description)).size(12.0).color(p.body));
-            }
-            if !trinity && m.url.starts_with("https://") {
-                ui.add_space(4.0);
-                ui.hyperlink_to("View on GameBanana", &m.url);
-            }
-            if trinity {
-                ui.add_space(4.0);
-                ui.hyperlink_to("Trinity on GitHub", &m.url);
-            }
+                if !m.version.is_empty() {
+                    ui.label(
+                        RichText::new(version_line(&m.version))
+                            .size(11.5)
+                            .color(p.muted),
+                    );
+                }
+                let mut bits = Vec::new();
+                if !m.kind.is_empty() && m.kind != "Mod" {
+                    bits.push(m.kind.clone());
+                }
+                if m.likes > 0 {
+                    bits.push(format!("♥ {}", m.likes));
+                }
+                if !bits.is_empty() {
+                    ui.label(RichText::new(bits.join(" · ")).size(11.5).color(p.muted));
+                }
+                if !m.description.is_empty() {
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new(summary(&m.description))
+                            .size(12.0)
+                            .color(p.body),
+                    );
+                }
+                if !trinity && m.url.starts_with("https://") {
+                    ui.add_space(4.0);
+                    ui.hyperlink_to("View on GameBanana", &m.url);
+                }
+                if trinity {
+                    ui.add_space(4.0);
+                    ui.hyperlink_to("Trinity on GitHub", &m.url);
+                }
             });
         });
     hover.area = Some(shown.response.rect);
@@ -1008,7 +1190,10 @@ fn installed_message(what: &str, r: Result<Installed, String>) -> (String, Tone)
 /// The shared files the page lists one by one. A file two translation
 /// variants both replace is not one of them: the warning and its switch answer
 /// it once, for all of them.
-fn listed_conflicts<'a>(shared: &'a [mods::Conflict], variants: &[(String, String)]) -> Vec<&'a mods::Conflict> {
+fn listed_conflicts<'a>(
+    shared: &'a [mods::Conflict],
+    variants: &[(String, String)],
+) -> Vec<&'a mods::Conflict> {
     shared
         .iter()
         .filter(|c| !crate::retranslation::variant_shared(c, variants))
@@ -1045,7 +1230,10 @@ fn weave_shared(
                 );
                 continue;
             }
-            match romfs.as_deref().and_then(|romfs| start_weave(c, installed, romfs)) {
+            match romfs
+                .as_deref()
+                .and_then(|romfs| start_weave(c, installed, romfs))
+            {
                 Some(run) => app.mods_ui.weaving.push(run),
                 // A file nothing can be composed from is answered now, with the
                 // reason, instead of leaving the page saying it is composing.
@@ -1054,23 +1242,27 @@ fn weave_shared(
                         None => "the game's own copy could not be found: point the launcher at the game data on the Game data page".to_string(),
                         Some(_) => format!("a switched-on mod's copy of {} could not be found", c.file),
                     };
-                    app.mods_ui.woven.insert(c.file.clone(), crate::modweave::Outcome::Unavailable(why));
+                    app.mods_ui
+                        .woven
+                        .insert(c.file.clone(), crate::modweave::Outcome::Unavailable(why));
                 }
             }
         }
     }
     let mut done = Vec::new();
-    app.mods_ui.weaving.retain(|(file, slot)| match slot.lock().ok().and_then(|mut s| s.take()) {
-        Some(Ok(outcome)) => {
-            done.push((file.clone(), outcome));
-            false
-        }
-        Some(Err(why)) => {
-            done.push((file.clone(), crate::modweave::Outcome::Unavailable(why)));
-            false
-        }
-        None => true,
-    });
+    app.mods_ui.weaving.retain(
+        |(file, slot)| match slot.lock().ok().and_then(|mut s| s.take()) {
+            Some(Ok(outcome)) => {
+                done.push((file.clone(), outcome));
+                false
+            }
+            Some(Err(why)) => {
+                done.push((file.clone(), crate::modweave::Outcome::Unavailable(why)));
+                false
+            }
+            None => true,
+        },
+    );
     for (file, outcome) in done {
         app.mods_ui.woven.insert(file, outcome);
     }
@@ -1079,24 +1271,43 @@ fn weave_shared(
 /// One file's composition: the game's own copy as the baseline, and every
 /// switched-on mod's copy of it. A copy that cannot be found leaves the file to
 /// the old warning: composing a subset would answer a different question.
-fn start_weave(c: &mods::Conflict, installed: &[Mod], romfs: &Path) -> Option<(String, Slot<crate::modweave::Outcome>)> {
+fn start_weave(
+    c: &mods::Conflict,
+    installed: &[Mod],
+    romfs: &Path,
+) -> Option<(String, Slot<crate::modweave::Outcome>)> {
     let base = crate::modweave::resolve_ci(romfs, &c.file)?;
     let mut inputs = Vec::new();
     for name in &c.mods {
-        let root = installed.iter().find(|m| m.info.title == *name).and_then(mods::romfs_root)?;
+        let root = installed
+            .iter()
+            .find(|m| m.info.title == *name)
+            .and_then(mods::romfs_root)?;
         let file = crate::modweave::resolve_ci(&root, &c.file)?;
         inputs.push((name.clone(), file));
     }
     let cache = crate::modweave::cache_dir();
     let asset = c.file.clone();
-    let slot = spawn(move || Ok(crate::modweave::compose(&base, &asset, &inputs, cache.as_deref())));
+    let slot = spawn(move || {
+        Ok(crate::modweave::compose(
+            &base,
+            &asset,
+            &inputs,
+            cache.as_deref(),
+        ))
+    });
     Some((c.file.clone(), slot))
 }
 
 /// The set the compositions belong to: each shared file with the baseline's and
 /// every mod's copy of it as size and modification time. The same bytes compose
 /// to the same answer, so the page only runs when this changes.
-fn weave_key(shared: &[mods::Conflict], installed: &[Mod], romfs: Option<&Path>, variants: &[(String, String)]) -> String {
+fn weave_key(
+    shared: &[mods::Conflict],
+    installed: &[Mod],
+    romfs: Option<&Path>,
+    variants: &[(String, String)],
+) -> String {
     let mut key = String::new();
     for c in shared {
         key.push_str(&c.file);
@@ -1121,7 +1332,12 @@ fn weave_key(shared: &[mods::Conflict], installed: &[Mod], romfs: Option<&Path>,
             key.push('|');
             key.push_str(name);
             key.push('=');
-            key.push_str(&file.as_deref().map(stamp).unwrap_or_else(|| "missing".to_string()));
+            key.push_str(
+                &file
+                    .as_deref()
+                    .map(stamp)
+                    .unwrap_or_else(|| "missing".to_string()),
+            );
         }
         key.push('\n');
     }
@@ -1194,7 +1410,10 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         );
         return;
     };
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("the last run");
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("the last run");
     widgets::status_line(
         ui,
         p,
@@ -1202,7 +1421,11 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         "Last run",
         &format!(
             "{name}{}",
-            if report.phase == "loaded" { ": nxmod_init had not run yet" } else { "" }
+            if report.phase == "loaded" {
+                ": nxmod_init had not run yet"
+            } else {
+                ""
+            }
         ),
     );
     if !report.dll_mods {
@@ -1242,7 +1465,11 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             m.hooks.entryhook
         );
         if m.panels > 0 {
-            detail += &format!(" · {} panel{}", m.panels, if m.panels == 1 { "" } else { "s" });
+            detail += &format!(
+                " · {} panel{}",
+                m.panels,
+                if m.panels == 1 { "" } else { "s" }
+            );
         }
         widgets::status_line(ui, p, tone, &m.folder, &detail);
         if m.missing_sites > 0 {
@@ -1260,28 +1487,37 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     }
     if report.sites_known {
         ui.label(
-            RichText::new(format!("This build was lifted with {} hook sites.", report.sites))
-                .size(12.0)
-                .color(p.muted),
+            RichText::new(format!(
+                "This build was lifted with {} hook sites.",
+                report.sites
+            ))
+            .size(12.0)
+            .color(p.muted),
         );
     } else {
         ui.label(
-            RichText::new("This build has no site list beside fefw.exe: hook sites were not checked.")
-                .size(12.0)
-                .color(p.muted),
+            RichText::new(
+                "This build has no site list beside fefw.exe: hook sites were not checked.",
+            )
+            .size(12.0)
+            .color(p.muted),
         );
     }
 }
 
 fn settings_button(ui: &mut egui::Ui, p: &theme::Palette, m: &Mod, files: &[String]) {
     if let [only] = files {
-        if widgets::button(ui, p, "Settings", true).on_hover_text(format!("Opens {only} in the app Windows uses for it")).clicked() {
+        if widgets::button(ui, p, "Settings", true)
+            .on_hover_text(format!("Opens {only} in the app Windows uses for it"))
+            .clicked()
+        {
             let _ = explorer(&mod_file(m, only)).spawn();
         }
         return;
     }
     let id = ui.make_persistent_id(("mod-settings", &m.path));
-    let b = widgets::button(ui, p, "Settings", true).on_hover_text(crate::i18n::tr("This mod's settings files"));
+    let b = widgets::button(ui, p, "Settings", true)
+        .on_hover_text(crate::i18n::tr("This mod's settings files"));
     egui::Popup::from_toggle_button_response(&b)
         .id(id)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
@@ -1323,7 +1559,11 @@ fn hover(b: egui::Response, enabled: bool, on: &str, off: &str) -> egui::Respons
 
 fn day(ts: u64) -> String {
     chrono::DateTime::from_timestamp(ts as i64, 0)
-        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -1335,7 +1575,11 @@ pub fn load_gamebanana(app: &mut App) {
 
 /// Read the GameBanana page of every installed mod that came from there.
 fn check_updates(ui: &mut Ui, installed: &[Mod]) {
-    let mut ids: Vec<(u64, String)> = installed.iter().filter(|m| !m.info.no_updates).filter_map(|m| Some((m.info.gamebanana_id?, m.info.title.clone()))).collect();
+    let mut ids: Vec<(u64, String)> = installed
+        .iter()
+        .filter(|m| !m.info.no_updates)
+        .filter_map(|m| Some((m.info.gamebanana_id?, m.info.title.clone())))
+        .collect();
     ids.sort();
     ids.dedup_by_key(|x| x.0);
     let checked: Vec<u64> = ids.iter().map(|x| x.0).collect();
@@ -1347,7 +1591,8 @@ fn check_updates(ui: &mut Ui, installed: &[Mod]) {
                 for (id, title) in chunk {
                     let found = &found;
                     s.spawn(move || {
-                        let r = std::panic::catch_unwind(|| mods::gb_mod(*id)).unwrap_or_else(|_| Err("internal error".into()));
+                        let r = std::panic::catch_unwind(|| mods::gb_mod(*id))
+                            .unwrap_or_else(|_| Err("internal error".into()));
                         let mut f = found.lock().unwrap_or_else(|e| e.into_inner());
                         match r {
                             Ok(x) => {
@@ -1364,7 +1609,10 @@ fn check_updates(ui: &mut Ui, installed: &[Mod]) {
         let failed: Vec<String> = if !failed.is_empty() && remote.is_empty() {
             vec!["GameBanana could not be reached".to_string()]
         } else {
-            failed.into_iter().map(|(t, e)| format!("{t}: {e}")).collect()
+            failed
+                .into_iter()
+                .map(|(t, e)| format!("{t}: {e}"))
+                .collect()
         };
         Ok((checked, remote, failed))
     }));
@@ -1377,7 +1625,11 @@ fn update_of<'a>(remote: &'a Remote, m: &Mod) -> Option<(&'a GbMod, GbFile)> {
 }
 
 fn update_label(m: &Mod, gm: &GbMod, f: &GbFile) -> String {
-    let to = if !f.version.is_empty() { f.version.clone() } else { gm.version.clone() };
+    let to = if !f.version.is_empty() {
+        f.version.clone()
+    } else {
+        gm.version.clone()
+    };
     let from = &m.info.version;
     if !to.is_empty() && !from.is_empty() && !to.eq_ignore_ascii_case(from) {
         format!("Update: {from} → {to}")
@@ -1400,7 +1652,14 @@ fn start_install(ui: &mut Ui, name: String, m: GbMod, f: GbFile, dir: PathBuf, t
         p.discard();
         r.map(Step::Done)
     });
-    ui.jobs.push(Job { name, gb: Some(id), update: None, file: None, slot, then });
+    ui.jobs.push(Job {
+        name,
+        gb: Some(id),
+        update: None,
+        file: None,
+        slot,
+        then,
+    });
 }
 
 /// Start the first of the files that waited for an install of the same mod,
@@ -1417,11 +1676,22 @@ fn start_next(ui: &mut Ui, mut then: Later, dir: &std::path::Path) {
 /// Update an installed mod: straight to the new file, or ask which file when
 /// the page holds more than one mod and the installed file is unknown.
 fn request_update(ui: &mut Ui, old: Mod, m: GbMod, f: GbFile) {
-    let files = ui.remote.get(&m.id).map(|(_, f)| f.clone()).unwrap_or_default();
+    let files = ui
+        .remote
+        .get(&m.id)
+        .map(|(_, f)| f.clone())
+        .unwrap_or_default();
     if mods::update_needs_choice(&old, &files) {
         // One file: an update replaces one copy, so nothing is ticked and nothing marked.
         let n = files.len();
-        ui.asks.push_back(Ask::File { m, files, all: false, picked: vec![false; n], installed: vec![false; n], update: Some(old) });
+        ui.asks.push_back(Ask::File {
+            m,
+            files,
+            all: false,
+            picked: vec![false; n],
+            installed: vec![false; n],
+            update: Some(old),
+        });
     } else {
         start_update(ui, old, m, f);
     }
@@ -1468,14 +1738,26 @@ fn pump_updates(ui: &mut Ui) {
                 None => Ok(Step::Choose(p)),
             }
         });
-        ui.jobs.push(Job { name, gb: Some(id), update: Some(old), file: Some(file), slot, then: Vec::new() });
+        ui.jobs.push(Job {
+            name,
+            gb: Some(id),
+            update: Some(old),
+            file: Some(file),
+            slot,
+            then: Vec::new(),
+        });
     }
 }
 
 /// The families (`mods::family`) of a GameBanana page's files installed
 /// already. A copy whose file is not recorded tells nothing.
 fn installed_families(installed: &[Mod], id: u64) -> Vec<String> {
-    let mut fams: Vec<String> = installed.iter().filter(|m| m.info.gamebanana_id == Some(id)).map(|m| mods::family(&m.info.file_name)).filter(|f| !f.is_empty()).collect();
+    let mut fams: Vec<String> = installed
+        .iter()
+        .filter(|m| m.info.gamebanana_id == Some(id))
+        .map(|m| mods::family(&m.info.file_name))
+        .filter(|f| !f.is_empty())
+        .collect();
     fams.sort();
     fams.dedup();
     fams
@@ -1486,8 +1768,13 @@ fn installed_families(installed: &[Mod], id: u64) -> Vec<String> {
 /// together, the one that fits this PC build best (`mods::pick` within the
 /// family) first.
 fn install_order(files: &[GbFile], picked: &[bool]) -> Vec<usize> {
-    let ticked: Vec<usize> = (0..files.len()).filter(|&i| picked.get(i).copied().unwrap_or(false)).collect();
-    let fams: Vec<String> = ticked.iter().map(|&i| mods::family(&files[i].name)).collect();
+    let ticked: Vec<usize> = (0..files.len())
+        .filter(|&i| picked.get(i).copied().unwrap_or(false))
+        .collect();
+    let fams: Vec<String> = ticked
+        .iter()
+        .map(|&i| mods::family(&files[i].name))
+        .collect();
     let mut order: Vec<(usize, bool, usize)> = ticked
         .iter()
         .enumerate()
@@ -1505,11 +1792,23 @@ fn install_order(files: &[GbFile], picked: &[bool]) -> Vec<usize> {
 /// and left unticked (picking one installs a second copy).
 fn file_ask(m: GbMod, files: Vec<GbFile>, installed: &[Mod]) -> Ask {
     let fams = installed_families(installed, m.id);
-    let marks: Vec<bool> = files.iter().map(|f| fams.contains(&mods::family(&f.name))).collect();
+    let marks: Vec<bool> = files
+        .iter()
+        .map(|f| fams.contains(&mods::family(&f.name)))
+        .collect();
     let rec = mods::pick(&files, "");
-    let picked = (0..files.len()).map(|i| Some(i) == rec && !marks[i]).collect();
+    let picked = (0..files.len())
+        .map(|i| Some(i) == rec && !marks[i])
+        .collect();
     let all = !files.iter().any(|f| f.playable());
-    Ask::File { m, files, all, picked, installed: marks, update: None }
+    Ask::File {
+        m,
+        files,
+        all,
+        picked,
+        installed: marks,
+        update: None,
+    }
 }
 
 /// The ticked files in `install_order`, by family: each family is one job
@@ -1529,7 +1828,11 @@ fn picked_files(m: &GbMod, files: &[GbFile], picked: &[bool], installed: &[Strin
     for i in order {
         let f = &files[i];
         let fam = mods::family(&f.name);
-        let name = if several { format!("{} ({})", m.name, f.name) } else { m.name.clone() };
+        let name = if several {
+            format!("{} ({})", m.name, f.name)
+        } else {
+            m.name.clone()
+        };
         let item = (name, titled(m, f, &fams), f.clone());
         match groups.last_mut() {
             Some(g) if last.as_deref() == Some(fam.as_str()) => g.push(item),
@@ -1546,13 +1849,21 @@ fn picked_files(m: &GbMod, files: &[GbFile], picked: &[bool], installed: &[Strin
 /// tell them apart; one family keeps the plain title.
 fn titled(m: &GbMod, f: &GbFile, families: &[String]) -> GbMod {
     let fam = mods::family(&f.name);
-    let mut all: Vec<&str> = families.iter().map(String::as_str).filter(|x| !x.is_empty()).collect();
+    let mut all: Vec<&str> = families
+        .iter()
+        .map(String::as_str)
+        .filter(|x| !x.is_empty())
+        .collect();
     all.push(&fam);
     all.sort();
     all.dedup();
     let mut m = m.clone();
     if all.len() > 1 && !fam.is_empty() {
-        let short = fam.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        let short = fam
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         m.name = format!("{} - {short}", m.name);
     }
     m
@@ -1566,14 +1877,26 @@ fn same_mod_warning(files: &[GbFile], picked: &[bool], installed: &[bool]) -> Ve
     let mut at = 0;
     while at < order.len() {
         let fam = mods::family(&files[order[at]].name);
-        let end = (at..order.len()).find(|&k| mods::family(&files[order[k]].name) != fam).unwrap_or(order.len());
+        let end = (at..order.len())
+            .find(|&k| mods::family(&files[order[k]].name) != fam)
+            .unwrap_or(order.len());
         if end - at > 1 {
-            let names: Vec<&str> = order[at..end].iter().map(|&i| files[i].name.as_str()).collect();
+            let names: Vec<&str> = order[at..end]
+                .iter()
+                .map(|&i| files[i].name.as_str())
+                .collect();
             let (last, head) = names.split_last().expect("two or more");
-            if order[at..end].iter().any(|&i| installed.get(i).copied().unwrap_or(false)) {
+            if order[at..end]
+                .iter()
+                .any(|&i| installed.get(i).copied().unwrap_or(false))
+            {
                 out.push(format!("{} and {last} are the same mod as one you have: each comes in as a second copy, switched off while that one is on.", head.join(", ")));
             } else {
-                let rest = if names.len() > 2 { "the others come in as second copies" } else { "the other comes in as a second copy" };
+                let rest = if names.len() > 2 {
+                    "the others come in as second copies"
+                } else {
+                    "the other comes in as a second copy"
+                };
                 out.push(format!("{} and {last} are the same mod: only one comes in switched on, {}; {rest}, switched off.", head.join(", "), names[0]));
             }
         }
@@ -1614,7 +1937,11 @@ fn file_meta(f: &GbFile) -> String {
     if !f.version.is_empty() {
         bits.push(f.version.clone());
     }
-    bits.push(if f.size >= 1_000_000 { format!("{:.1} MB", f.size as f64 / 1e6) } else { format!("{} KB", (f.size + 999) / 1000) });
+    bits.push(if f.size >= 1_000_000 {
+        format!("{:.1} MB", f.size as f64 / 1e6)
+    } else {
+        format!("{} KB", (f.size + 999) / 1000)
+    });
     if f.date > 0 {
         bits.push(format!("uploaded {}", day(f.date)));
     }
@@ -1628,16 +1955,41 @@ fn file_meta(f: &GbFile) -> String {
 fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Option<(String, Tone)> {
     let p = app.config.theme.palette();
     let waiting = app.mods_ui.asks.len().saturating_sub(1);
-    let more = if waiting == 0 { String::new() } else { format!("{waiting} more question{} after this one.", if waiting == 1 { "" } else { "s" }) };
+    let more = if waiting == 0 {
+        String::new()
+    } else {
+        format!(
+            "{waiting} more question{} after this one.",
+            if waiting == 1 { "" } else { "s" }
+        )
+    };
     let mut message = None;
     let mut done = false;
     let mut after: Later = Vec::new();
     // The installed list, for the review's duplicate and conflict lines.
-    let installed = app.mods_ui.scan.as_ref().map(|s| s.installed.clone()).unwrap_or_default();
+    let installed = app
+        .mods_ui
+        .scan
+        .as_ref()
+        .map(|s| s.installed.clone())
+        .unwrap_or_default();
     match app.mods_ui.asks.front_mut()? {
-        Ask::File { m, files, all, picked, installed, update } => {
+        Ask::File {
+            m,
+            files,
+            all,
+            picked,
+            installed,
+            update,
+        } => {
             // An update recommends the file that follows the installed one.
-            let rec = mods::pick(files, update.as_ref().map(|u| u.info.file_name.as_str()).unwrap_or(""));
+            let rec = mods::pick(
+                files,
+                update
+                    .as_ref()
+                    .map(|u| u.info.file_name.as_str())
+                    .unwrap_or(""),
+            );
             let hidden = files.iter().filter(|f| !f.playable()).count();
             let n_picked = picked.iter().filter(|x| **x).count();
             let mut go = false;
@@ -1646,7 +1998,11 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 ctx,
                 &p,
                 "mods-pick-file",
-                &if update.is_some() { format!("Which file updates {}?", m.name) } else { format!("Which files of {}?", m.name) },
+                &if update.is_some() {
+                    format!("Which file updates {}?", m.name)
+                } else {
+                    format!("Which files of {}?", m.name)
+                },
                 if update.is_some() {
                     "The mod's page offers several downloads. Old versions and source code are hidden; the recommended one fits this PC build."
                 } else {
@@ -1668,9 +2024,15 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                     ui.set_width((ui.available_width() - 110.0).max(200.0));
                                 }
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new(&f.name).font(theme::mono(13.0)).color(if f.playable() { p.ink } else { p.muted }));
+                                    ui.label(
+                                        RichText::new(&f.name)
+                                            .font(theme::mono(13.0))
+                                            .color(if f.playable() { p.ink } else { p.muted }),
+                                    );
                                     if installed[i] && update.is_none() {
-                                        ui.label(RichText::new("(installed)").size(12.5).color(p.muted));
+                                        ui.label(
+                                            RichText::new("(installed)").size(12.5).color(p.muted),
+                                        );
                                     }
                                     if Some(i) == rec {
                                         widgets::pill(ui, &p, "Recommended", Tone::Accent);
@@ -1688,23 +2050,41 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                             });
                             // An update replaces one copy: one file, by its own button.
                             if update.is_some() {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let b = if Some(i) == rec { widgets::primary_button(ui, &p, "Update", true) } else { widgets::button(ui, &p, "Update", true) };
-                                    if b.clicked() {
-                                        chosen = Some(f.clone());
-                                    }
-                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let b = if Some(i) == rec {
+                                            widgets::primary_button(ui, &p, "Update", true)
+                                        } else {
+                                            widgets::button(ui, &p, "Update", true)
+                                        };
+                                        if b.clicked() {
+                                            chosen = Some(f.clone());
+                                        }
+                                    },
+                                );
                             }
                         });
                         ui.add_space(6.0);
                     }
                     if hidden > 0 && hidden < files.len() {
-                        let label = if *all { "Hide old versions and source code".to_string() } else { format!("Show {hidden} old version{} and source code", if hidden == 1 { "" } else { "s" }) };
+                        let label = if *all {
+                            "Hide old versions and source code".to_string()
+                        } else {
+                            format!(
+                                "Show {hidden} old version{} and source code",
+                                if hidden == 1 { "" } else { "s" }
+                            )
+                        };
                         if ui.link(RichText::new(label).size(12.5)).clicked() {
                             *all = !*all;
                         }
                     }
-                    for w in if update.is_none() { same_mod_warning(files, picked, installed) } else { Vec::new() } {
+                    for w in if update.is_none() {
+                        same_mod_warning(files, picked, installed)
+                    } else {
+                        Vec::new()
+                    } {
                         ui.label(RichText::new(w).size(12.0).color(p.warn));
                     }
                     if update.is_none() && (0..files.len()).any(|i| picked[i] && installed[i]) {
@@ -1717,8 +2097,14 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 },
                 |ui| {
                     ui.horizontal(|ui| {
-                        let label = if n_picked > 1 { format!("Install {n_picked}") } else { "Install".to_string() };
-                        if update.is_none() && widgets::primary_button(ui, &p, &label, n_picked > 0).clicked() {
+                        let label = if n_picked > 1 {
+                            format!("Install {n_picked}")
+                        } else {
+                            "Install".to_string()
+                        };
+                        if update.is_none()
+                            && widgets::primary_button(ui, &p, &label, n_picked > 0).clicked()
+                        {
                             go = true;
                         }
                         if widgets::button(ui, &p, "Cancel", true).clicked() {
@@ -1745,7 +2131,12 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
             } else if go && n_picked > 0 && update.is_none() {
                 done = true;
                 // Each family is its own job, side by side; the front is still this question, it goes below.
-                let have = app.mods_ui.scan.as_ref().map(|s| installed_families(&s.installed, m.id)).unwrap_or_default();
+                let have = app
+                    .mods_ui
+                    .scan
+                    .as_ref()
+                    .map(|s| installed_families(&s.installed, m.id))
+                    .unwrap_or_default();
                 for group in picked_files(m, files, picked, &have) {
                     start_next(&mut app.mods_ui, group, dir);
                 }
@@ -1753,10 +2144,21 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 done = true;
             }
         }
-        Ask::Variant { name, title: mod_title, p: prep, picked, update, then } => {
+        Ask::Variant {
+            name,
+            title: mod_title,
+            p: prep,
+            picked,
+            update,
+            then,
+        } => {
             let single = update.is_some();
             let mut go = false;
-            let heading = if single { format!("Which version of {name} to update to?") } else { format!("What to install from {name}?") };
+            let heading = if single {
+                format!("Which version of {name} to update to?")
+            } else {
+                format!("What to install from {name}?")
+            };
             let builds = prep.platform_builds();
             let sub = if single {
                 "The new download holds several versions; pick the one that replaces your copy."
@@ -1791,7 +2193,11 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                         ui.label(RichText::new("Name").size(12.0).color(p.muted));
                         ui.add(egui::TextEdit::singleline(mod_title).desired_width(320.0));
                     });
-                    ui.label(RichText::new(format!("Installs into {}", dir.display())).font(theme::mono(11.5)).color(p.muted));
+                    ui.label(
+                        RichText::new(format!("Installs into {}", dir.display()))
+                            .font(theme::mono(11.5))
+                            .color(p.muted),
+                    );
                     ui.add_space(theme::SPACE_S);
                     for (i, c) in prep.choices.iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -1845,7 +2251,11 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                     // A package installed under the name of an installed mod replaces
                     // that copy: a re-import updates it instead of adding a second one.
                     // The name is the one in the field, which the user can change.
-                    let dup = if single { None } else { mods::existing_by_name(mod_title.as_str(), &installed) };
+                    let dup = if single {
+                        None
+                    } else {
+                        mods::existing_by_name(mod_title.as_str(), &installed)
+                    };
                     if let Some(m) = &dup {
                         ui.label(
                             RichText::new(format!(
@@ -1860,9 +2270,23 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                     let ticked: Vec<usize> = (0..picked.len()).filter(|&i| picked[i]).collect();
                     if !single && n > 1 && prep.exclusive(&ticked) {
                         // As `mods::finish` decides: the recommended one when picked, else the first picked.
-                        let on = if picked[rec] { rec } else { picked.iter().position(|x| *x).unwrap_or(0) };
-                        let why = if on != rec { ", the first picked," } else if prep.choices[rec].fit > 0 { ", the recommended one," } else { "" };
-                        let what = if builds { "Several picked" } else { "Several picked replace the same files" };
+                        let on = if picked[rec] {
+                            rec
+                        } else {
+                            picked.iter().position(|x| *x).unwrap_or(0)
+                        };
+                        let why = if on != rec {
+                            ", the first picked,"
+                        } else if prep.choices[rec].fit > 0 {
+                            ", the recommended one,"
+                        } else {
+                            ""
+                        };
+                        let what = if builds {
+                            "Several picked"
+                        } else {
+                            "Several picked replace the same files"
+                        };
                         let text = format!("{what}: {}{why} is switched on; the others are installed switched off.", prep.choices[on].label);
                         ui.label(RichText::new(text).size(12.0).color(p.warn));
                     } else if n > 1 {
@@ -1872,7 +2296,13 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 |ui| {
                     ui.horizontal(|ui| {
                         let n = n_picked;
-                        let label = if single { "Update".to_string() } else if n > 1 { format!("Install {n}") } else { "Install".to_string() };
+                        let label = if single {
+                            "Update".to_string()
+                        } else if n > 1 {
+                            format!("Install {n}")
+                        } else {
+                            "Install".to_string()
+                        };
                         if widgets::primary_button(ui, &p, &label, n > 0).clicked() {
                             go = true;
                         }
@@ -1911,7 +2341,14 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                     prep.discard();
                     r.map(Step::Done)
                 });
-                app.mods_ui.jobs.push(Job { name, gb, update: update.clone(), file: None, slot, then });
+                app.mods_ui.jobs.push(Job {
+                    name,
+                    gb,
+                    update: update.clone(),
+                    file: None,
+                    slot,
+                    then,
+                });
                 // The job owns the unpacked copy now: drop the question without discarding it.
                 app.mods_ui.asks.pop_front();
                 return None;
@@ -1922,7 +2359,11 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                 done = true;
                 // Nothing of it installed: the files of the same mod waiting for it go ahead.
                 after = std::mem::take(then);
-                message = Some(if single { (format!("{name} was not updated"), Tone::Neutral) } else { (format!("Nothing installed from {name}"), Tone::Neutral) });
+                message = Some(if single {
+                    (format!("{name} was not updated"), Tone::Neutral)
+                } else {
+                    (format!("Nothing installed from {name}"), Tone::Neutral)
+                });
             }
         }
     }
@@ -1938,7 +2379,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     widgets::page_header(ui, &p, "Mods", "RomFS and code mods for the game, from an archive, a folder or GameBanana, kept up to date from GameBanana.");
     let Some(dir) = mods::dir() else { return };
     let mut messages: Vec<(String, Tone)> = Vec::new();
-    app.mods_ui.refresh_scan(&dir, ui.ctx(), ui.ctx().cumulative_pass_nr());
+    app.mods_ui
+        .refresh_scan(&dir, ui.ctx(), ui.ctx().cumulative_pass_nr());
     let installed = app
         .mods_ui
         .scan
@@ -1947,7 +2389,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_default();
     poll_info(app);
     poll_thumbs(app, ui.ctx());
-    let info_ids: Vec<u64> = installed.iter().filter_map(|m| m.info.gamebanana_id).collect();
+    let info_ids: Vec<u64> = installed
+        .iter()
+        .filter_map(|m| m.info.gamebanana_id)
+        .collect();
     for id in info_ids {
         ensure_info(app, id);
     }
@@ -1990,7 +2435,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .as_ref()
         .map(|scan| scan.missing_code.clone())
         .unwrap_or_default();
-    app.mods_ui.forget_again(ui.ctx().cumulative_pass_nr(), STARTED.load(std::sync::atomic::Ordering::Relaxed), &installed);
+    app.mods_ui.forget_again(
+        ui.ctx().cumulative_pass_nr(),
+        STARTED.load(std::sync::atomic::Ordering::Relaxed),
+        &installed,
+    );
     if !app.mods_ui.started {
         app.mods_ui.started = true;
         // It walks folders: never on the UI thread.
@@ -2016,7 +2465,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         || !app.mods_ui.weaving.is_empty()
         || !app.mods_ui.thumbs.is_empty();
     if busy {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
     }
 
     // Results from background work.
@@ -2037,25 +2487,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let mut fetched = Vec::new();
-    app.mods_ui.fetching.retain(|(_, slot)| match slot.lock().unwrap().take() {
-        Some(r) => {
-            fetched.push(r);
-            false
-        }
-        None => true,
-    });
+    app.mods_ui
+        .fetching
+        .retain(|(_, slot)| match slot.lock().unwrap().take() {
+            Some(r) => {
+                fetched.push(r);
+                false
+            }
+            None => true,
+        });
     for r in fetched {
         if let Ok((m, files)) = &r {
             app.mods_ui.pages.insert(m.id, (m.clone(), files.clone()));
         }
         match r {
-            Ok((m, files)) if files.is_empty() => messages.push((format!("{} has no files to download", m.name), Tone::Warn)),
+            Ok((m, files)) if files.is_empty() => {
+                messages.push((format!("{} has no files to download", m.name), Tone::Warn))
+            }
             Ok((m, files)) => {
                 let playable: Vec<&GbFile> = files.iter().filter(|f| f.playable()).collect();
                 if playable.len() == 1 && playable[0].fit() >= 0 {
                     let f = playable[0].clone();
                     let mm = titled(&m, &f, &installed_families(&installed, m.id));
-                    start_install(&mut app.mods_ui, m.name.clone(), mm, f, dir.clone(), Vec::new());
+                    start_install(
+                        &mut app.mods_ui,
+                        m.name.clone(),
+                        mm,
+                        f,
+                        dir.clone(),
+                        Vec::new(),
+                    );
                 } else {
                     app.mods_ui.asks.push_back(file_ask(m, files, &installed));
                 }
@@ -2064,25 +2525,34 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let mut finished = Vec::new();
-    app.mods_ui.jobs.retain_mut(|j| match j.slot.lock().unwrap().take() {
-        Some(r) => {
-            finished.push((j.name.clone(), j.update.clone(), r, std::mem::take(&mut j.then)));
-            false
-        }
-        None => true,
-    });
+    app.mods_ui
+        .jobs
+        .retain_mut(|j| match j.slot.lock().unwrap().take() {
+            Some(r) => {
+                finished.push((
+                    j.name.clone(),
+                    j.update.clone(),
+                    r,
+                    std::mem::take(&mut j.then),
+                ));
+                false
+            }
+            None => true,
+        });
     if !finished.is_empty() {
         // An install or update changed the mods folder, even one that failed partway.
         app.mods_ui.invalidate_scan();
     }
     let mut removed = Vec::new();
-    app.mods_ui.removing.retain(|(_, title, slot)| match slot.lock().unwrap().take() {
-        Some(r) => {
-            removed.push((title.clone(), r));
-            false
-        }
-        None => true,
-    });
+    app.mods_ui
+        .removing
+        .retain(|(_, title, slot)| match slot.lock().unwrap().take() {
+            Some(r) => {
+                removed.push((title.clone(), r));
+                false
+            }
+            None => true,
+        });
     if !removed.is_empty() {
         app.mods_ui.invalidate_scan();
     }
@@ -2104,9 +2574,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 mods::keep_stage(&prep);
                 // The files waiting for it wait for the variant question too.
                 let title = prep.info.title.clone();
-                app.mods_ui.asks.push_back(Ask::Variant { name, title, p: prep, picked, update, then });
+                app.mods_ui.asks.push_back(Ask::Variant {
+                    name,
+                    title,
+                    p: prep,
+                    picked,
+                    update,
+                    then,
+                });
             }
-            Err(e) if update.is_some() => messages.push((format!("Could not update {name}: {e}"), Tone::Bad)),
+            Err(e) if update.is_some() => {
+                messages.push((format!("Could not update {name}: {e}"), Tone::Bad))
+            }
             Err(e) => {
                 messages.push(installed_message(&name, Err(e)));
                 start_next(&mut app.mods_ui, then, &dir);
@@ -2137,11 +2616,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let query_id = egui::Id::new("mods-query");
         let kind_id = egui::Id::new("mods-kind");
         let sort_id = egui::Id::new("mods-sort");
-        let mut query = ui.ctx().data(|d| d.get_temp::<String>(query_id).unwrap_or_default());
-        let mut kind = ui.ctx().data(|d| d.get_temp::<String>(kind_id).unwrap_or_else(|| "All".to_string()));
-        let mut sort_label = ui.ctx().data(|d| d.get_temp::<String>(sort_id).unwrap_or_else(|| SORTS[0].0.to_string()));
+        let mut query = ui
+            .ctx()
+            .data(|d| d.get_temp::<String>(query_id).unwrap_or_default());
+        let mut kind = ui.ctx().data(|d| {
+            d.get_temp::<String>(kind_id)
+                .unwrap_or_else(|| "All".to_string())
+        });
+        let mut sort_label = ui.ctx().data(|d| {
+            d.get_temp::<String>(sort_id)
+                .unwrap_or_else(|| SORTS[0].0.to_string())
+        });
         if list.len() > 1 || !query.is_empty() || kind != "All" {
-            let sort = SORTS.iter().find(|(label, _)| *label == sort_label).map(|(_, s)| *s).unwrap_or(Sort::Name);
+            let sort = SORTS
+                .iter()
+                .find(|(label, _)| *label == sort_label)
+                .map(|(_, s)| *s)
+                .unwrap_or(Sort::Name);
             let shown = visible(list, &query, &kind, sort).len();
             ui.horizontal_wrapped(|ui| {
                 ui.add(
@@ -2152,7 +2643,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 pick(ui, "mods-kind", &mut kind, INSTALLED_KINDS);
                 let labels: Vec<&str> = SORTS.iter().map(|(l, _)| *l).collect();
                 pick(ui, "mods-sort", &mut sort_label, &labels);
-                ui.label(RichText::new(format!("{shown} of {}", list.len())).size(12.0).color(p.muted));
+                ui.label(
+                    RichText::new(format!("{shown} of {}", list.len()))
+                        .size(12.0)
+                        .color(p.muted),
+                );
             });
             ui.ctx().data_mut(|d| {
                 d.insert_temp(query_id, query.clone());
@@ -2165,9 +2660,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let updates: Vec<(Mod, GbMod, GbFile)> = list
             .iter()
             .filter(|m| !app.mods_ui.updating(m))
-            .filter_map(|m| update_of(&app.mods_ui.remote, m).map(|(g, f)| (m.clone(), g.clone(), f)))
+            .filter_map(|m| {
+                update_of(&app.mods_ui.remote, m).map(|(g, f)| (m.clone(), g.clone(), f))
+            })
             .collect();
-        let from_gb = list.iter().filter(|m| m.info.gamebanana_id.is_some() && !m.info.no_updates).count();
+        let from_gb = list
+            .iter()
+            .filter(|m| m.info.gamebanana_id.is_some() && !m.info.no_updates)
+            .count();
         if from_gb > 0 {
             ui.horizontal(|ui| {
                 if app.mods_ui.checking.is_some() {
@@ -2218,14 +2718,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Check automatically when this page opens (asks GameBanana once per launcher start)").size(12.5).color(p.muted));
             });
             if !app.mods_ui.check_failed.is_empty() && app.mods_ui.checking.is_none() {
-                ui.label(RichText::new(format!("Could not read: {}", app.mods_ui.check_failed.join("; "))).size(12.0).color(p.warn));
+                ui.label(
+                    RichText::new(format!(
+                        "Could not read: {}",
+                        app.mods_ui.check_failed.join("; ")
+                    ))
+                    .size(12.0)
+                    .color(p.warn),
+                );
             }
             ui.add_space(theme::SPACE_S);
         }
         // Code mods whose hook sites the built game lacks (installed or updated since the last build).
         // A problem in a .sites file stops the build: say which file and line before it is pressed.
         if let Some(e) = site_problem.as_deref() {
-            ui.label(RichText::new(format!("A code mod's hook sites cannot be used: {e}")).size(12.5).color(p.bad));
+            ui.label(
+                RichText::new(format!("A code mod's hook sites cannot be used: {e}"))
+                    .size(12.5)
+                    .color(p.bad),
+            );
         }
         let stale = site_stale;
         if stale {
@@ -2242,7 +2753,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let mut do_update: Option<(Mod, GbMod, GbFile)> = None;
         let mut skip: Option<(Mod, u64)> = None;
-        let sort = SORTS.iter().find(|(label, _)| *label == sort_label).map(|(_, s)| *s).unwrap_or(Sort::Name);
+        let sort = SORTS
+            .iter()
+            .find(|(label, _)| *label == sort_label)
+            .map(|(_, s)| *s)
+            .unwrap_or(Sort::Name);
         for m in visible(list, &query, &kind, sort) {
             let update = updates.iter().find(|(u, _, _)| u.path == m.path);
             let updating = app.mods_ui.updating(m);
@@ -2461,7 +2976,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let (label, detail) = f.message();
             widgets::status_line(ui, &p, Tone::Warn, &label, &detail);
         }
-        if retranslation.iter().any(|f| matches!(f, crate::retranslation::Finding::BothVariants { .. })) {
+        if retranslation
+            .iter()
+            .any(|f| matches!(f, crate::retranslation::Finding::BothVariants { .. }))
+        {
             // Switching is a rename of each copy's own folder, so the version
             // that is off contributes no file and no code patch.
             let mut pick = None;
@@ -2477,7 +2995,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 match crate::retranslation::switch(&installed, to) {
                     Ok(_) => {
                         app.mods_ui.invalidate_scan();
-                        messages.push((format!("The translation now uses the {} version.", to.label()), Tone::Ok));
+                        messages.push((
+                            format!("The translation now uses the {} version.", to.label()),
+                            Tone::Ok,
+                        ));
                     }
                     Err(e) => messages.push((e, Tone::Bad)),
                 }
@@ -2494,13 +3015,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &format!("{} code DLL{} loaded twice", clashes.len(), if clashes.len() == 1 { "" } else { "s" }),
                 "These switched-on code mods ship a DLL of the same name, most likely two copies of one mod, and both load. Switch one off.",
             );
-            egui::Grid::new("code-clash-grid").num_columns(2).spacing([20.0, 6.0]).striped(true).show(ui, |ui| {
-                for c in &clashes {
-                    ui.label(RichText::new(&c.file).font(theme::mono(11.5)).color(p.body));
-                    ui.label(RichText::new(c.mods.join("  ·  ")).size(12.0).color(p.warn));
-                    ui.end_row();
-                }
-            });
+            egui::Grid::new("code-clash-grid")
+                .num_columns(2)
+                .spacing([20.0, 6.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for c in &clashes {
+                        ui.label(RichText::new(&c.file).font(theme::mono(11.5)).color(p.body));
+                        ui.label(RichText::new(c.mods.join("  ·  ")).size(12.0).color(p.warn));
+                        ui.end_row();
+                    }
+                });
             ui.add_space(theme::SPACE_S);
         }
         // A pair of translation variants shares hundreds of files. The warning
@@ -2512,7 +3037,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             return;
         }
         if shared.is_empty() {
-            widgets::status_line(ui, &p, Tone::Ok, "No file is replaced twice", &format!("{on} mods are on and none of them ships a file another one ships."));
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Ok,
+                "No file is replaced twice",
+                &format!("{on} mods are on and none of them ships a file another one ships."),
+            );
             return;
         }
         // What the shared files come to, instead of only that name order
@@ -2527,15 +3058,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 _ => {}
             }
         }
-        let files = format!("{} shared file{}", listed.len(), if listed.len() == 1 { "" } else { "s" });
+        let files = format!(
+            "{} shared file{}",
+            listed.len(),
+            if listed.len() == 1 { "" } else { "s" }
+        );
         if composed + refused == 0 {
             // No composition ran: the tool, the game's own copy or a mod's copy
             // is missing. The page says which, and keeps the warning it can
             // stand behind until there is a result.
-            let why = listed.iter().find_map(|c| match app.mods_ui.woven.get(&c.file) {
-                Some(crate::modweave::Outcome::Unavailable(why)) => Some(why.clone()),
-                _ => None,
-            });
+            let why = listed
+                .iter()
+                .find_map(|c| match app.mods_ui.woven.get(&c.file) {
+                    Some(crate::modweave::Outcome::Unavailable(why)) => Some(why.clone()),
+                    _ => None,
+                });
             let detail = match why {
                 Some(why) => format!("The game loads its mods in name order, so for these files the last mod wins. The launcher did not compose them: {why}."),
                 None => "The game loads its mods in name order, so for these files the last mod wins. Composing them with Trinity's ModWeave now…".to_string(),
@@ -2637,10 +3174,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let mut overwrite = None;
         let mut delete = None;
         for (i, prof) in app.config.profiles.iter().enumerate() {
-            let on = prof.enabled.iter().filter(|n| installed.iter().any(|m| m.name.eq_ignore_ascii_case(n) && m.enabled)).count();
+            let on = prof
+                .enabled
+                .iter()
+                .filter(|n| {
+                    installed
+                        .iter()
+                        .any(|m| m.name.eq_ignore_ascii_case(n) && m.enabled)
+                })
+                .count();
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&prof.name).font(theme::semibold(13.5)).color(p.ink));
-                ui.label(RichText::new(format!("{on} of {} mods on", installed.len())).size(12.0).color(p.muted));
+                ui.label(
+                    RichText::new(&prof.name)
+                        .font(theme::semibold(13.5))
+                        .color(p.ink),
+                );
+                ui.label(
+                    RichText::new(format!("{on} of {} mods on", installed.len()))
+                        .size(12.0)
+                        .color(p.muted),
+                );
                 if app.config.profile.eq_ignore_ascii_case(&prof.name) {
                     widgets::pill(ui, &p, "applied", Tone::Accent);
                 }
@@ -2649,7 +3202,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         delete = Some(i);
                     }
                     if widgets::button(ui, &p, "Update", true)
-                        .on_hover_text(crate::i18n::tr("Save the mods that are on now into this profile"))
+                        .on_hover_text(crate::i18n::tr(
+                            "Save the mods that are on now into this profile",
+                        ))
                         .clicked()
                     {
                         overwrite = Some(i);
@@ -2666,7 +3221,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(theme::SPACE_S);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut app.mods_ui.profile_name).hint_text(crate::i18n::tr("Profile name")).desired_width(220.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.mods_ui.profile_name)
+                    .hint_text(crate::i18n::tr("Profile name"))
+                    .desired_width(220.0),
+            );
             let named = !app.mods_ui.profile_name.trim().is_empty();
             if widgets::button(ui, &p, "Save the mods that are on", named).clicked() {
                 let name = app.mods_ui.profile_name.trim().to_string();
@@ -2677,9 +3236,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .filter(|m| m.enabled && m.kind != mods::Kind::Runtime)
                     .map(|m| m.name.clone())
                     .collect();
-                match app.config.profiles.iter_mut().find(|x| x.name.eq_ignore_ascii_case(&name)) {
+                match app
+                    .config
+                    .profiles
+                    .iter_mut()
+                    .find(|x| x.name.eq_ignore_ascii_case(&name))
+                {
                     Some(existing) => existing.enabled = enabled,
-                    None => app.config.profiles.push(crate::config::ModProfile { name: name.clone(), enabled }),
+                    None => app.config.profiles.push(crate::config::ModProfile {
+                        name: name.clone(),
+                        enabled,
+                    }),
                 }
                 app.config.profile = name.clone();
                 app.mods_ui.profile_name.clear();
@@ -2694,9 +3261,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // game runs no code mod is switched: it holds a switched-on one's DLL, and one
             // switched on would only load when the game starts again.
             let busy = |m: &Mod| app.mods_ui.updating(m) || app.mods_ui.removing(m);
-            let updating = installed.iter().filter(|m| busy(m) && wanted(m) != m.enabled).count();
-            let held = installed.iter().filter(|m| !busy(m) && running && m.has_code && wanted(m) != m.enabled).count();
-            let free: Vec<Mod> = installed.iter().filter(|m| !busy(m) && !(running && m.has_code)).cloned().collect();
+            let updating = installed
+                .iter()
+                .filter(|m| busy(m) && wanted(m) != m.enabled)
+                .count();
+            let held = installed
+                .iter()
+                .filter(|m| !busy(m) && running && m.has_code && wanted(m) != m.enabled)
+                .count();
+            let free: Vec<Mod> = installed
+                .iter()
+                .filter(|m| !busy(m) && !(running && m.has_code))
+                .cloned()
+                .collect();
             let (n, failed) = mods::apply_profile(&free, &want);
             app.mods_ui.invalidate_scan();
             let mut left = Vec::new();
@@ -2704,22 +3281,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 left.push(format!("{updating} being updated or removed"));
             }
             if held > 0 {
-                left.push(format!("{held} code mod{} (close the game first)", if held == 1 { "" } else { "s" }));
+                left.push(format!(
+                    "{held} code mod{} (close the game first)",
+                    if held == 1 { "" } else { "s" }
+                ));
             }
             let partial = !left.is_empty() || !failed.is_empty();
-            let left = if left.is_empty() { String::new() } else { format!(" ({} left as they are)", left.join(", ")) };
+            let left = if left.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} left as they are)", left.join(", "))
+            };
             let name = app.config.profiles[i].name.clone();
             if !partial {
                 app.config.profile = name.clone();
                 messages.push((format!("Applied {name}: {n} mods changed"), Tone::Ok));
             } else {
                 // Only a profile that is wholly on is shown as applied.
-                let failed = if failed.is_empty() { String::new() } else { format!("; could not switch: {}", failed.join("; ")) };
+                let failed = if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!("; could not switch: {}", failed.join("; "))
+                };
                 messages.push((format!("{name} applied in part, so it is not marked as applied: {n} mods changed{left}{failed}"), Tone::Warn));
             }
         }
         if let Some(i) = overwrite {
-            let enabled: Vec<String> = installed.iter().filter(|m| m.enabled).map(|m| m.name.clone()).collect();
+            let enabled: Vec<String> = installed
+                .iter()
+                .filter(|m| m.enabled)
+                .map(|m| m.name.clone())
+                .collect();
             app.config.profiles[i].enabled = enabled;
             messages.push((format!("Updated {}", app.config.profiles[i].name), Tone::Ok));
         }
@@ -2737,7 +3329,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // so this page is the target: a file dragged from Explorer lands here. The drop is read once, in this closure.
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let mut dropped: Vec<PathBuf> = std::mem::take(&mut app.mods_ui.pending_drop);
-        dropped.extend(ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>()));
+        dropped.extend(ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect::<Vec<_>>()
+        }));
         let mut browse = false;
         let target = egui::Frame::new()
             .fill(if hovering { theme::alpha(p.accent, 20) } else { p.panel_hi })
@@ -2774,7 +3372,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             browse = true;
         }
         if browse {
-            if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive or patch", &MOD_FILES).pick_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("Mod archive or patch", &MOD_FILES)
+                .pick_file()
+            {
                 install_from_path(app, f);
             }
         }
@@ -2795,7 +3396,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal(|ui| {
             if widgets::button(ui, &p, "From archive…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Mod archive or patch", &MOD_FILES).pick_file() {
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("Mod archive or patch", &MOD_FILES)
+                    .pick_file()
+                {
                     install_from_path(app, f);
                 }
             }
@@ -2812,11 +3416,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             // While a question is open, keys go to the dialog, not to this field behind it.
-            ui.add_enabled(!app.mods_ui.asking(), egui::TextEdit::singleline(&mut app.mods_ui.link).hint_text(crate::i18n::tr("https://gamebanana.com/mods/…")).desired_width(320.0));
+            ui.add_enabled(
+                !app.mods_ui.asking(),
+                egui::TextEdit::singleline(&mut app.mods_ui.link)
+                    .hint_text(crate::i18n::tr("https://gamebanana.com/mods/…"))
+                    .desired_width(320.0),
+            );
             let id = mods::gb_id(&app.mods_ui.link);
-            if widgets::button(ui, &p, "Install from GameBanana", id.is_some_and(|i| !app.mods_ui.working_on(i))).clicked() {
+            if widgets::button(
+                ui,
+                &p,
+                "Install from GameBanana",
+                id.is_some_and(|i| !app.mods_ui.working_on(i)),
+            )
+            .clicked()
+            {
                 let id = id.unwrap();
-                app.mods_ui.fetching.push((id, spawn(move || mods::gb_mod(id))));
+                app.mods_ui
+                    .fetching
+                    .push((id, spawn(move || mods::gb_mod(id))));
                 app.mods_ui.link.clear();
             }
         });
@@ -2824,23 +3442,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if fetching > 0 {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(format!("Reading {fetching} mod page{} on GameBanana…", if fetching == 1 { "" } else { "s" }));
+                ui.label(format!(
+                    "Reading {fetching} mod page{} on GameBanana…",
+                    if fetching == 1 { "" } else { "s" }
+                ));
             });
         }
         for j in &app.mods_ui.jobs {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(if j.update.is_some() { format!("Updating {}…", j.name) } else { format!("Installing {}…", j.name) });
+                ui.label(if j.update.is_some() {
+                    format!("Updating {}…", j.name)
+                } else {
+                    format!("Installing {}…", j.name)
+                });
             });
         }
         for (m, _, _) in &app.mods_ui.queued {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(format!("Waiting to update {}…", m.info.title)).color(p.muted));
+                ui.label(
+                    RichText::new(format!("Waiting to update {}…", m.info.title)).color(p.muted),
+                );
             });
         }
         if !app.mods_ui.asks.is_empty() {
-            ui.label(RichText::new(format!("{} waiting for your choice.", app.mods_ui.asks.len())).size(12.5).color(p.warn));
+            ui.label(
+                RichText::new(format!(
+                    "{} waiting for your choice.",
+                    app.mods_ui.asks.len()
+                ))
+                .size(12.5)
+                .color(p.warn),
+            );
         }
     });
 
@@ -2848,14 +3482,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         crate::pages::reweaver::install_row(ui, &p, &mut app.reweaver_ui);
         ui.add_space(theme::SPACE_S);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Fire Emblem: Fortune's Weave mods, newest first.").color(p.body));
-            if widgets::button(ui, &p, if app.mods_ui.browse.is_empty() { "Load list" } else { "Refresh" }, app.mods_ui.listing.is_none()).clicked() {
+            ui.label(
+                RichText::new("Fire Emblem: Fortune's Weave mods, newest first.").color(p.body),
+            );
+            if widgets::button(
+                ui,
+                &p,
+                if app.mods_ui.browse.is_empty() {
+                    "Load list"
+                } else {
+                    "Refresh"
+                },
+                app.mods_ui.listing.is_none(),
+            )
+            .clicked()
+            {
                 app.mods_ui.page = 1;
                 // The file lists read before may be out of date: read them again when needed.
                 app.mods_ui.pages.clear();
                 app.mods_ui.listing = Some(spawn(|| mods::gb_list(1)));
             }
-            ui.hyperlink_to("Open on gamebanana.com", format!("https://gamebanana.com/mods/games/{}", mods::GAMEBANANA_GAME));
+            ui.hyperlink_to(
+                "Open on gamebanana.com",
+                format!(
+                    "https://gamebanana.com/mods/games/{}",
+                    mods::GAMEBANANA_GAME
+                ),
+            );
         });
         if app.mods_ui.listing.is_some() {
             ui.spinner();
@@ -3001,18 +3654,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if let Some((m, anchor, title)) = card {
             let x = card_x.unwrap_or_else(|| anchor.right() + 10.0);
             let top = card_top.unwrap_or(anchor.top());
-            aim_card(app, m.id, anchor, title, Some(m), Some(Beside { x, top, rows }));
+            aim_card(
+                app,
+                m.id,
+                anchor,
+                title,
+                Some(m),
+                Some(Beside { x, top, rows }),
+            );
         }
         if let Some((m, files)) = another.and_then(|id| app.mods_ui.pages.get(&id).cloned()) {
             app.mods_ui.asks.push_back(file_ask(m, files, &installed));
         }
         if let Some(id) = fetch {
-            app.mods_ui.fetching.push((id, spawn(move || mods::gb_mod(id))));
+            app.mods_ui
+                .fetching
+                .push((id, spawn(move || mods::gb_mod(id))));
         }
         if let Some((m, g, f)) = update {
             request_update(&mut app.mods_ui, m, g, f);
         }
-        if app.mods_ui.more && widgets::button(ui, &p, "More", app.mods_ui.listing.is_none()).clicked() {
+        if app.mods_ui.more
+            && widgets::button(ui, &p, "More", app.mods_ui.listing.is_none()).clicked()
+        {
             app.mods_ui.page += 1;
             let n = app.mods_ui.page;
             app.mods_ui.listing = Some(spawn(move || mods::gb_list(n)));
@@ -3040,7 +3704,11 @@ mod tests {
             path: PathBuf::from("x"),
             name: "x".into(),
             enabled: true,
-            info: mods::Info { title: "x".into(), gamebanana_id: Some(id), ..mods::Info::default() },
+            info: mods::Info {
+                title: "x".into(),
+                gamebanana_id: Some(id),
+                ..mods::Info::default()
+            },
             files: 1,
             has_romfs: true,
             has_exefs: false,
@@ -3059,9 +3727,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn explorer_gets_the_path_quoted() {
-        let c = explorer(std::path::Path::new(r"C:\Mods\Turn Control, v2\exefs\settings.ini"));
+        let c = explorer(std::path::Path::new(
+            r"C:\Mods\Turn Control, v2\exefs\settings.ini",
+        ));
         let args: Vec<_> = c.get_args().collect();
-        assert_eq!(args, vec![std::ffi::OsStr::new(r#""C:\Mods\Turn Control, v2\exefs\settings.ini""#)]);
+        assert_eq!(
+            args,
+            vec![std::ffi::OsStr::new(
+                r#""C:\Mods\Turn Control, v2\exefs\settings.ini""#
+            )]
+        );
     }
 
     /// A row built for the list tests: its title, what the scan found and when it was installed are what the
@@ -3101,16 +3776,30 @@ mod tests {
         ];
         assert_eq!(visible(&list, "", "All", Sort::Name).len(), 5);
         let code = visible(&list, "", "Code", Sort::Name);
-        assert_eq!(code.iter().map(|m| m.info.title.as_str()).collect::<Vec<_>>(), vec!["Bust Slider", "Skill Limit"]);
+        assert_eq!(
+            code.iter()
+                .map(|m| m.info.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Bust Slider", "Skill Limit"]
+        );
         assert_eq!(visible(&list, "", "RomFS", Sort::Name).len(), 1);
         assert_eq!(visible(&list, "", "Patches", Sort::Name).len(), 1);
         assert_eq!(visible(&list, "", "Other", Sort::Name).len(), 1);
         let newest = visible(&list, "", "All", Sort::Newest);
         assert_eq!(newest.first().map(|m| m.installed_at), Some(40));
         assert_eq!(newest.last().map(|m| m.installed_at), Some(1));
-        assert_eq!(visible(&list, "", "All", Sort::Oldest).first().map(|m| m.installed_at), Some(1));
+        assert_eq!(
+            visible(&list, "", "All", Sort::Oldest)
+                .first()
+                .map(|m| m.installed_at),
+            Some(1)
+        );
         // A search and a filter narrow together.
-        assert_eq!(visible(&list, "mikel", "All", Sort::Name).len(), 0, "no author by that name here");
+        assert_eq!(
+            visible(&list, "mikel", "All", Sort::Name).len(),
+            0,
+            "no author by that name here"
+        );
         assert_eq!(visible(&list, "skill", "Code", Sort::Name).len(), 1);
         assert_eq!(visible(&list, "skill", "RomFS", Sort::Name).len(), 0);
     }
@@ -3119,10 +3808,17 @@ mod tests {
     #[test]
     fn install_again_is_forgotten_when_things_change() {
         let mine = vec![installed(7)];
-        let mut ui = Ui { drawn: 10, ..Ui::default() };
+        let mut ui = Ui {
+            drawn: 10,
+            ..Ui::default()
+        };
         ui.again = Some(Again { id: 7, started: 3 });
         ui.forget_again(11, 3, &mine);
-        assert_eq!(ui.again, Some(Again { id: 7, started: 3 }), "drawn again, nothing changed");
+        assert_eq!(
+            ui.again,
+            Some(Again { id: 7, started: 3 }),
+            "drawn again, nothing changed"
+        );
         // Something started in the background.
         ui.forget_again(12, 4, &mine);
         assert_eq!(ui.again, None);
@@ -3146,7 +3842,10 @@ mod tests {
             needs_build: false,
             parts: false,
             replaced: Some((PathBuf::from("bin/Turn Control (before update)"), 2)),
-            merged: vec![("exefs/settings.ini".into(), vec!["Controls/hold_key".into(), "Ui/scale".into()])],
+            merged: vec![(
+                "exefs/settings.ini".into(),
+                vec!["Controls/hold_key".into(), "Ui/scale".into()],
+            )],
             new_beside: vec!["exefs/config.json".into()],
             dropped: Vec::new(),
             off_for: None,
@@ -3154,17 +3853,41 @@ mod tests {
         };
         let (text, tone) = installed_message("Turn Control", Ok(i));
         assert!(matches!(tone, Tone::Ok));
-        assert!(text.starts_with("Updated Turn Control. Your settings were kept (2 files)."), "{text}");
-        assert!(text.contains(" exefs/settings.ini: 2 new entries added (Controls/hold_key, Ui/scale)."), "{text}");
-        assert!(text.contains(" exefs/config.json: the new version's default is beside it as config.json.new."), "{text}");
+        assert!(
+            text.starts_with("Updated Turn Control. Your settings were kept (2 files)."),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                " exefs/settings.ini: 2 new entries added (Controls/hold_key, Ui/scale)."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                " exefs/config.json: the new version's default is beside it as config.json.new."
+            ),
+            "{text}"
+        );
     }
 
     fn gfile(id: u64, name: &str, desc: &str, date: u64) -> GbFile {
-        GbFile { id, name: name.into(), description: desc.into(), date, ..GbFile::default() }
+        GbFile {
+            id,
+            name: name.into(),
+            description: desc.into(),
+            date,
+            ..GbFile::default()
+        }
     }
 
     fn gbmod(id: u64, name: &str) -> GbMod {
-        GbMod { id, kind: "Mod".into(), name: name.into(), ..GbMod::default() }
+        GbMod {
+            id,
+            kind: "Mod".into(),
+            name: name.into(),
+            ..GbMod::default()
+        }
     }
 
     fn with_file(id: u64, file: &str) -> Mod {
@@ -3182,13 +3905,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ew-drop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["mod.zip", "Mod.ZIP", "mod.7z", "mod.rar", "mod.tar", "mod.tar.gz", "mod.tgz"] {
+        for name in [
+            "mod.zip",
+            "Mod.ZIP",
+            "mod.7z",
+            "mod.rar",
+            "mod.tar",
+            "mod.tar.gz",
+            "mod.tgz",
+        ] {
             assert!(super::installable(&dir.join(name)), "{name} is an archive");
         }
         for name in ["mod.exe", "mod.txt", "mod", "mod.zip.txt", "mod.001"] {
             assert!(!super::installable(&dir.join(name)), "{name} is not");
         }
-        assert!(super::installable(&dir), "a folder is a mod unzipped by hand");
+        assert!(
+            super::installable(&dir),
+            "a folder is a mod unzipped by hand"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3196,36 +3930,96 @@ mod tests {
     #[test]
     fn the_file_picker_defaults_and_its_picks() {
         let m = gbmod(9, "Two Mods");
-        let files = vec![gfile(1, "pleasenomoreclicking-v210-main-mod.zip", "MAIN MOD", 500), gfile(2, "manualstacking-v120-main-mod.zip", "MAIN MOD", 600), gfile(3, "manualstacking-v100.zip", "old", 100)];
-        let Ask::File { picked, installed: marks, .. } = file_ask(m.clone(), files.clone(), &[]) else { panic!() };
-        assert_eq!(picked, vec![false, true, false], "the recommended (newest) file is ticked");
+        let files = vec![
+            gfile(1, "pleasenomoreclicking-v210-main-mod.zip", "MAIN MOD", 500),
+            gfile(2, "manualstacking-v120-main-mod.zip", "MAIN MOD", 600),
+            gfile(3, "manualstacking-v100.zip", "old", 100),
+        ];
+        let Ask::File {
+            picked,
+            installed: marks,
+            ..
+        } = file_ask(m.clone(), files.clone(), &[])
+        else {
+            panic!()
+        };
+        assert_eq!(
+            picked,
+            vec![false, true, false],
+            "the recommended (newest) file is ticked"
+        );
         assert_eq!(marks, vec![false, false, false]);
         // Its family is installed: marked, not ticked. Another page's copy changes nothing.
-        let have = [with_file(9, "manualstacking-v110-main-mod.zip"), with_file(4, "pleasenomoreclicking-v200-main-mod.zip")];
-        let Ask::File { picked, installed: marks, .. } = file_ask(m.clone(), files.clone(), &have) else { panic!() };
+        let have = [
+            with_file(9, "manualstacking-v110-main-mod.zip"),
+            with_file(4, "pleasenomoreclicking-v200-main-mod.zip"),
+        ];
+        let Ask::File {
+            picked,
+            installed: marks,
+            ..
+        } = file_ask(m.clone(), files.clone(), &have)
+        else {
+            panic!()
+        };
         assert_eq!(marks, vec![false, true, true]);
         assert_eq!(picked, vec![false, false, false]);
         // A copy whose file is not recorded marks nothing.
-        let Ask::File { picked, installed: marks, .. } = file_ask(m.clone(), files.clone(), &[installed(9)]) else { panic!() };
+        let Ask::File {
+            picked,
+            installed: marks,
+            ..
+        } = file_ask(m.clone(), files.clone(), &[installed(9)])
+        else {
+            panic!()
+        };
         assert_eq!((picked, marks), (vec![false, true, false], vec![false; 3]));
         let groups = picked_files(&m, &files, &[true, true, false], &[]);
-        let names: Vec<(String, String, u64)> = groups.iter().flatten().map(|(n, mm, f)| (n.clone(), mm.name.clone(), f.id)).collect();
+        let names: Vec<(String, String, u64)> = groups
+            .iter()
+            .flatten()
+            .map(|(n, mm, f)| (n.clone(), mm.name.clone(), f.id))
+            .collect();
         assert_eq!(
             names,
             vec![
-                ("Two Mods (pleasenomoreclicking-v210-main-mod.zip)".to_string(), "Two Mods - pleasenomoreclicking".to_string(), 1),
-                ("Two Mods (manualstacking-v120-main-mod.zip)".to_string(), "Two Mods - manualstacking".to_string(), 2)
+                (
+                    "Two Mods (pleasenomoreclicking-v210-main-mod.zip)".to_string(),
+                    "Two Mods - pleasenomoreclicking".to_string(),
+                    1
+                ),
+                (
+                    "Two Mods (manualstacking-v120-main-mod.zip)".to_string(),
+                    "Two Mods - manualstacking".to_string(),
+                    2
+                )
             ],
             "two families: two jobs, each folder named by its family"
         );
         assert_eq!(groups.len(), 2);
-        assert!(same_mod_warning(&files, &[true, true, false], &[false; 3]).is_empty(), "different mods: no warning");
+        assert!(
+            same_mod_warning(&files, &[true, true, false], &[false; 3]).is_empty(),
+            "different mods: no warning"
+        );
         let one = picked_files(&m, &files, &[false, true, false], &[]);
-        assert_eq!((one[0][0].0.as_str(), one[0][0].1.name.as_str()), ("Two Mods", "Two Mods"), "one family: the plain title");
+        assert_eq!(
+            (one[0][0].0.as_str(), one[0][0].1.name.as_str()),
+            ("Two Mods", "Two Mods"),
+            "one family: the plain title"
+        );
         // Another family of the page installed already: the folder names this one's.
-        let one = picked_files(&m, &files, &[false, true, false], &["pleasenomoreclicking".to_string()]);
+        let one = picked_files(
+            &m,
+            &files,
+            &[false, true, false],
+            &["pleasenomoreclicking".to_string()],
+        );
         assert_eq!(one[0][0].1.name, "Two Mods - manualstacking");
-        assert_eq!(titled(&m, &files[1], &["manualstacking".to_string()]).name, "Two Mods", "its own family only");
+        assert_eq!(
+            titled(&m, &files[1], &["manualstacking".to_string()]).name,
+            "Two Mods",
+            "its own family only"
+        );
     }
 
     /// Two ticked files of one mod (one family): the one that fits this PC
@@ -3236,7 +4030,15 @@ mod tests {
     fn files_of_one_mod_wait_for_the_recommended_one() {
         let m = gbmod(742827, "Turn Control");
         // The emulator build first on the page: started side by side it could finish first.
-        let files = vec![gfile(2, "turncontrol-030-emulator.zip", "atmosphere for emus", 200), gfile(1, "turncontrol-030-emblemweave.zip", "for recomps", 200)];
+        let files = vec![
+            gfile(
+                2,
+                "turncontrol-030-emulator.zip",
+                "atmosphere for emus",
+                200,
+            ),
+            gfile(1, "turncontrol-030-emblemweave.zip", "for recomps", 200),
+        ];
         let warn = same_mod_warning(&files, &[true, true], &[false, false]);
         assert_eq!(warn, vec!["turncontrol-030-emblemweave.zip and turncontrol-030-emulator.zip are the same mod: only one comes in switched on, turncontrol-030-emblemweave.zip; the other comes in as a second copy, switched off.".to_string()]);
         assert!(same_mod_warning(&files, &[true, false], &[false, false]).is_empty());
@@ -3244,9 +4046,19 @@ mod tests {
         let warn = same_mod_warning(&files, &[true, true], &[true, true]);
         assert_eq!(warn, vec!["turncontrol-030-emblemweave.zip and turncontrol-030-emulator.zip are the same mod as one you have: each comes in as a second copy, switched off while that one is on.".to_string()]);
         let groups = picked_files(&m, &files, &[true, true], &[]);
-        assert_eq!(groups.len(), 1, "one family: one job, the other file waits for it");
-        assert_eq!(groups[0].iter().map(|(_, _, f)| f.id).collect::<Vec<_>>(), vec![1, 2]);
-        assert_eq!(groups[0][1].1.name, "Turn Control", "one family: the plain title");
+        assert_eq!(
+            groups.len(),
+            1,
+            "one family: one job, the other file waits for it"
+        );
+        assert_eq!(
+            groups[0].iter().map(|(_, _, f)| f.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            groups[0][1].1.name, "Turn Control",
+            "one family: the plain title"
+        );
         // Started: one job, the other file waiting in it.
         let root = std::env::temp_dir().join(format!("ew-pages-wait-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -3254,23 +4066,48 @@ mod tests {
         let mut ui = Ui::default();
         start_next(&mut ui, groups[0].clone(), &mods_dir);
         assert_eq!(ui.jobs.len(), 1);
-        assert_eq!(ui.jobs[0].then.iter().map(|(_, _, f)| f.id).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(
+            ui.jobs[0]
+                .then
+                .iter()
+                .map(|(_, _, f)| f.id)
+                .collect::<Vec<_>>(),
+            vec![2]
+        );
         // Installed in that order: the recommended one on, the other off.
         for (n, (_, mm, f)) in groups[0].iter().enumerate() {
             let d = root.join(format!("dl{n}"));
-            let dll = d.join("TurnControl/exefs").join(format!("turn_control_{n}.dll"));
+            let dll = d
+                .join("TurnControl/exefs")
+                .join(format!("turn_control_{n}.dll"));
             std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
             std::fs::write(&dll, b"MZ\0\0nxp_get_plugin\0\0").unwrap();
-            let info = mods::Info { title: mm.name.clone(), gamebanana_id: Some(m.id), file_name: f.name.clone(), ..mods::Info::default() };
+            let info = mods::Info {
+                title: mm.name.clone(),
+                gamebanana_id: Some(m.id),
+                file_name: f.name.clone(),
+                ..mods::Info::default()
+            };
             mods::finish(&mods::prepare(&d, info).unwrap(), &[0], &mods_dir).unwrap();
         }
-        let mut l: Vec<(String, bool, String)> = mods::list(&mods_dir).into_iter().map(|x| (x.name, x.enabled, x.info.file_name)).collect();
+        let mut l: Vec<(String, bool, String)> = mods::list(&mods_dir)
+            .into_iter()
+            .map(|x| (x.name, x.enabled, x.info.file_name))
+            .collect();
         l.sort();
         assert_eq!(
             l,
             vec![
-                ("Turn Control".to_string(), true, "turncontrol-030-emblemweave.zip".to_string()),
-                ("Turn Control (2)".to_string(), false, "turncontrol-030-emulator.zip".to_string())
+                (
+                    "Turn Control".to_string(),
+                    true,
+                    "turncontrol-030-emblemweave.zip".to_string()
+                ),
+                (
+                    "Turn Control (2)".to_string(),
+                    false,
+                    "turncontrol-030-emulator.zip".to_string()
+                )
             ]
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -3283,20 +4120,43 @@ mod tests {
     fn the_update_file_picker_stays_single() {
         let mut old = with_file(9, "mymod-v1-main-mod.zip");
         old.info.file_date = 100;
-        let files = vec![gfile(1, "mymod-v2-main-mod.zip", "", 200), gfile(2, "mymod-v2-optional-addon.zip", "", 200)];
+        let files = vec![
+            gfile(1, "mymod-v2-main-mod.zip", "", 200),
+            gfile(2, "mymod-v2-optional-addon.zip", "", 200),
+        ];
         let gm = gbmod(9, "My Mod");
         let mut ui = Ui::default();
         ui.remote.insert(9, (gm.clone(), files.clone()));
         request_update(&mut ui, old, gm.clone(), files[0].clone());
-        assert_eq!(ui.asks.len(), 1, "the launcher can't tell main mod from add-on: it asks");
-        let Some(Ask::File { picked, installed: marks, update, .. }) = ui.asks.front() else { panic!() };
+        assert_eq!(
+            ui.asks.len(),
+            1,
+            "the launcher can't tell main mod from add-on: it asks"
+        );
+        let Some(Ask::File {
+            picked,
+            installed: marks,
+            update,
+            ..
+        }) = ui.asks.front()
+        else {
+            panic!()
+        };
         assert!(update.is_some());
         assert!(!picked.contains(&true) && !marks.contains(&true));
         // The installed page's files are known from the check: the row offers Install another file.
         let mut ui = Ui::default();
         ui.pages.insert(9, (gm.clone(), vec![files[0].clone()]));
-        ui.take_check(&[9], Remote::from([(9, (gm.clone(), files.clone()))]), Vec::new());
-        assert_eq!(Row::of(ui.pages.get(&9).map(|(_, f)| f.as_slice())), Row::Another, "the check's newer list replaces the page read before");
+        ui.take_check(
+            &[9],
+            Remote::from([(9, (gm.clone(), files.clone()))]),
+            Vec::new(),
+        );
+        assert_eq!(
+            Row::of(ui.pages.get(&9).map(|(_, f)| f.as_slice())),
+            Row::Another,
+            "the check's newer list replaces the page read before"
+        );
         assert_eq!(ui.remote.get(&9).map(|(_, f)| f.len()), Some(2));
     }
 
@@ -3304,13 +4164,26 @@ mod tests {
     /// current files; old versions and source code do not count.
     #[test]
     fn install_another_file_needs_several_current_files() {
-        assert_eq!(Row::of(None), Row::Again, "the list carries no files: decided in the picker");
-        assert_eq!((Row::Again.label(), Row::Another.label()), ("Install again", "Install another file"));
-        let mut one = vec![gfile(1, "turncontrol-030.zip", "", 2), gfile(2, "turncontrol-010.zip", "", 1)];
+        assert_eq!(
+            Row::of(None),
+            Row::Again,
+            "the list carries no files: decided in the picker"
+        );
+        assert_eq!(
+            (Row::Again.label(), Row::Another.label()),
+            ("Install again", "Install another file")
+        );
+        let mut one = vec![
+            gfile(1, "turncontrol-030.zip", "", 2),
+            gfile(2, "turncontrol-010.zip", "", 1),
+        ];
         one[1].archived = true;
         one.push(gfile(3, "turncontrol-030-source-only.zip", "", 3));
         assert_eq!(Row::of(Some(&one)), Row::Again);
-        let two = vec![gfile(1, "turncontrol-030-emblemweave.zip", "", 2), gfile(2, "turncontrol-030-emulator.zip", "", 2)];
+        let two = vec![
+            gfile(1, "turncontrol-030-emblemweave.zip", "", 2),
+            gfile(2, "turncontrol-030-emulator.zip", "", 2),
+        ];
         assert_eq!(Row::of(Some(&two)), Row::Another);
     }
 
@@ -3322,7 +4195,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut ids = Vec::new();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
         let mut output = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 for text in ["Turn Control", "Another Mod"] {
@@ -3349,11 +4225,20 @@ mod tests {
         ctx.memory_mut(|m| m.request_focus(first));
         assert!(card.held(&ctx, None), "the focused title holds the card");
         ctx.memory_mut(|m| m.request_focus(second));
-        assert!(!card.held(&ctx, None), "focus moved on: the card closes after the grace period");
+        assert!(
+            !card.held(&ctx, None),
+            "focus moved on: the card closes after the grace period"
+        );
         // The pointer still holds it while it rests on the title.
         ctx.memory_mut(|m| m.surrender_focus(second));
-        assert!(card.held(&ctx, Some(egui::pos2(5.0, 5.0))), "the pointer holds the card");
-        assert!(!card.held(&ctx, Some(egui::pos2(500.0, 500.0))), "away from the card: it closes");
+        assert!(
+            card.held(&ctx, Some(egui::pos2(5.0, 5.0))),
+            "the pointer holds the card"
+        );
+        assert!(
+            !card.held(&ctx, Some(egui::pos2(500.0, 500.0))),
+            "away from the card: it closes"
+        );
     }
 
     /// The card waits 320 ms on the title, then stays 220 ms after the pointer
@@ -3397,10 +4282,19 @@ mod tests {
         assert_eq!(seed.version, "1.00.05");
         assert_eq!(seed.likes, 42);
         assert_eq!(seed.url, "https://gamebanana.com/mods/738457");
-        assert!(seed.description.is_empty() && seed.thumbnail.is_empty(), "the page read fills these in");
+        assert!(
+            seed.description.is_empty() && seed.thumbnail.is_empty(),
+            "the page read fills these in"
+        );
         // A URL the feed did give is kept as it is.
-        let given = GbMod { url: "https://gamebanana.com/mods/42#downloads".into(), ..row };
-        assert_eq!(card_seed(&given).url, "https://gamebanana.com/mods/42#downloads");
+        let given = GbMod {
+            url: "https://gamebanana.com/mods/42#downloads".into(),
+            ..row
+        };
+        assert_eq!(
+            card_seed(&given).url,
+            "https://gamebanana.com/mods/42#downloads"
+        );
     }
 
     /// An install records the page it came from, so its card opens without a
@@ -3413,7 +4307,10 @@ mod tests {
         assert_eq!(seed.name, m.info.title);
         assert_eq!(seed.author, "wicsm");
         assert_eq!(seed.url, "https://gamebanana.com/mods/738457");
-        assert!(seed.description.is_empty(), "only the page read adds a summary");
+        assert!(
+            seed.description.is_empty(),
+            "only the page read adds a summary"
+        );
     }
 
     /// A long description ends with an ellipsis instead of mid-word, and stays
@@ -3442,9 +4339,15 @@ mod tests {
         let url = format!("See https://gamebanana.com/mods/{}", "a".repeat(600));
         let cut = summary(&url);
         assert_eq!(cut.chars().count(), 420, "{cut}");
-        assert!(cut.starts_with("See https://gamebanana.com/mods/aaa"), "{cut}");
+        assert!(
+            cut.starts_with("See https://gamebanana.com/mods/aaa"),
+            "{cut}"
+        );
         assert!(cut.ends_with('…'), "{cut}");
-        assert!(cut.chars().count() > 100, "the summary is not emptied: {cut}");
+        assert!(
+            cut.chars().count() > 100,
+            "the summary is not emptied: {cut}"
+        );
     }
 
     /// A version that carries its own v is not prefixed again.
@@ -3468,7 +4371,10 @@ mod tests {
             file: "msg/usen/chapter.msbt.zst".into(),
             mods: vec!["Honorifics".into(), "No Honorifics".into()],
         };
-        let other = mods::Conflict { file: "msg/usen/menu.msbt.zst".into(), mods: vec!["A".into(), "B".into()] };
+        let other = mods::Conflict {
+            file: "msg/usen/menu.msbt.zst".into(),
+            mods: vec!["A".into(), "B".into()],
+        };
         let shared = vec![variant_pair.clone(), other];
         let listed = listed_conflicts(&shared, &pairs);
         assert_eq!(listed.len(), 1, "only the other shared file is listed");

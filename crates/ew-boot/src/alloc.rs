@@ -47,12 +47,21 @@ impl Heap {
     pub fn new(base: u64, size: u64) -> Heap {
         let mut free = BTreeMap::new();
         free.insert(base, size);
-        Heap { base, end: base + size, live: BTreeMap::new(), free, granule: DEFAULT_ALIGN }
+        Heap {
+            base,
+            end: base + size,
+            live: BTreeMap::new(),
+            free,
+            granule: DEFAULT_ALIGN,
+        }
     }
 
     /// An empty number line with unit granularity; ranges join with `add_range`.
     pub fn number_line() -> Heap {
-        Heap { granule: 1, ..Heap::default() }
+        Heap {
+            granule: 1,
+            ..Heap::default()
+        }
     }
 
     /// Make `[start, start + len)` available. Overlap with a live block or an
@@ -65,7 +74,11 @@ impl Heap {
             return false;
         }
         self.free.insert(start, len);
-        self.base = if self.end == 0 { start } else { self.base.min(start) };
+        self.base = if self.end == 0 {
+            start
+        } else {
+            self.base.min(start)
+        };
         self.end = self.end.max(end);
         true
     }
@@ -93,7 +106,9 @@ impl Heap {
     }
 
     pub fn release(&mut self, ptr: u64) -> bool {
-        let Some((_, mut start, mut end)) = self.live.remove(&ptr) else { return false };
+        let Some((_, mut start, mut end)) = self.live.remove(&ptr) else {
+            return false;
+        };
         if let Some((&prev, &len)) = self.free.range(..start).next_back() {
             if prev + len == start {
                 self.free.remove(&prev);
@@ -139,20 +154,28 @@ fn initialize(state: &mut State) -> HostResult {
             "StandardAllocator::Initialize got base 0x{base:x} and size 0x{size:x}"
         ));
     }
-    state.host.log.push(format!("heap: StandardAllocator 0x{this:x} given 0x{size:x} bytes at 0x{base:x}"));
+    state.host.log.push(format!(
+        "heap: StandardAllocator 0x{this:x} given 0x{size:x} bytes at 0x{base:x}"
+    ));
     heaps(state, |h| h.by_object.insert(this, Heap::new(base, size)));
     HostResult::Returned(0)
 }
 
 fn allocate(state: &mut State) -> HostResult {
     let (this, size) = (state.x[0], state.x[1]);
-    let align = if state.x[2] == 0 { DEFAULT_ALIGN } else { state.x[2] };
+    let align = if state.x[2] == 0 {
+        DEFAULT_ALIGN
+    } else {
+        state.x[2]
+    };
     if size == 0 {
         return HostResult::Returned(0);
     }
     let align = align.max(DEFAULT_ALIGN).next_power_of_two();
     let served = heaps(state, |h| {
-        h.by_object.get_mut(&this).map(|heap| (heap.allocate(size, align), heap.largest_free()))
+        h.by_object
+            .get_mut(&this)
+            .map(|heap| (heap.allocate(size, align), heap.largest_free()))
     });
     match served {
         Some((Some(ptr), _)) => HostResult::Returned(ptr),
@@ -177,7 +200,10 @@ fn allocate(state: &mut State) -> HostResult {
 fn free(state: &mut State) -> HostResult {
     let (this, ptr) = (state.x[0], state.x[1]);
     heaps(state, |h| {
-        let released = h.by_object.get_mut(&this).is_some_and(|heap| heap.release(ptr));
+        let released = h
+            .by_object
+            .get_mut(&this)
+            .is_some_and(|heap| heap.release(ptr));
         if !released {
             h.static_blocks.remove(&ptr);
         }
@@ -200,13 +226,17 @@ fn size_of(state: &mut State) -> HostResult {
 fn allocatable_size(state: &mut State) -> HostResult {
     let this = state.x[0];
     let reserved = state.host.alloc_end.saturating_sub(state.host.alloc_next);
-    HostResult::Returned(heaps(state, |h| h.by_object.get(&this).map(Heap::largest_free)).unwrap_or(reserved))
+    HostResult::Returned(
+        heaps(state, |h| h.by_object.get(&this).map(Heap::largest_free)).unwrap_or(reserved),
+    )
 }
 
 fn total_free_size(state: &mut State) -> HostResult {
     let this = state.x[0];
     let reserved = state.host.alloc_end.saturating_sub(state.host.alloc_next);
-    HostResult::Returned(heaps(state, |h| h.by_object.get(&this).map(Heap::total_free)).unwrap_or(reserved))
+    HostResult::Returned(
+        heaps(state, |h| h.by_object.get(&this).map(Heap::total_free)).unwrap_or(reserved),
+    )
 }
 
 fn finalize(state: &mut State) -> HostResult {
@@ -243,10 +273,18 @@ fn nl_set_mode(_state: &mut State) -> HostResult {
 
 /// `AddRange(int begin, int size)`.
 fn nl_add_range(state: &mut State) -> HostResult {
-    let (this, begin, size) = (state.x[0], state.x[1] as u32 as u64, state.x[2] as u32 as u64);
-    match lines(state, |l| l.get_mut(&this).map(|h| h.add_range(begin, size))) {
+    let (this, begin, size) = (
+        state.x[0],
+        state.x[1] as u32 as u64,
+        state.x[2] as u32 as u64,
+    );
+    match lines(state, |l| {
+        l.get_mut(&this).map(|h| h.add_range(begin, size))
+    }) {
         Some(ok) => HostResult::Returned(ok as u64),
-        None => HostResult::Unavailable(format!("NumberLineAllocator 0x{this:x} used before Initialize")),
+        None => HostResult::Unavailable(format!(
+            "NumberLineAllocator 0x{this:x} used before Initialize"
+        )),
     }
 }
 
@@ -255,9 +293,13 @@ fn nl_allocate_impl(state: &mut State, align: u64) -> HostResult {
     if size == 0 {
         return HostResult::Returned(0);
     }
-    let got = lines(state, |l| l.get_mut(&this).map(|h| h.allocate(size, align.max(1))));
+    let got = lines(state, |l| {
+        l.get_mut(&this).map(|h| h.allocate(size, align.max(1)))
+    });
     match got {
-        None => HostResult::Unavailable(format!("NumberLineAllocator 0x{this:x} used before Initialize")),
+        None => HostResult::Unavailable(format!(
+            "NumberLineAllocator 0x{this:x} used before Initialize"
+        )),
         Some(None) => HostResult::Returned(0),
         Some(Some(at)) => match crate::hle::write_bytes(state, out, &(at as u32).to_le_bytes()) {
             Ok(()) => HostResult::Returned(1),
@@ -297,13 +339,41 @@ fn clear_thread_cache(_state: &mut State) -> HostResult {
 
 pub fn register(services: &mut HostServices) {
     let nl: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("_ZN2nn3mem19NumberLineAllocator10InitializeEPFPvmS2_ES2_PFvS2_S2_ES2_b", nl_initialize, "an empty number line held on the host"),
-        ("_ZN2nn3mem19NumberLineAllocator8FinalizeEv", nl_finalize, "forgets the number line"),
-        ("_ZN2nn3mem19NumberLineAllocator17SetAllocationModeENS1_14AllocationModeE", nl_set_mode, "first fit serves every mode's contract"),
-        ("_ZN2nn3mem19NumberLineAllocator8AddRangeEii", nl_add_range, "adds a free range, refusing overlap"),
-        ("_ZN2nn3mem19NumberLineAllocator8AllocateEPii", nl_allocate, "first-fit range allocation"),
-        ("_ZN2nn3mem19NumberLineAllocator8AllocateEPiii", nl_allocate_aligned, "aligned first-fit range allocation"),
-        ("_ZN2nn3mem19NumberLineAllocator4FreeEi", nl_free, "returns the range, coalescing neighbours"),
+        (
+            "_ZN2nn3mem19NumberLineAllocator10InitializeEPFPvmS2_ES2_PFvS2_S2_ES2_b",
+            nl_initialize,
+            "an empty number line held on the host",
+        ),
+        (
+            "_ZN2nn3mem19NumberLineAllocator8FinalizeEv",
+            nl_finalize,
+            "forgets the number line",
+        ),
+        (
+            "_ZN2nn3mem19NumberLineAllocator17SetAllocationModeENS1_14AllocationModeE",
+            nl_set_mode,
+            "first fit serves every mode's contract",
+        ),
+        (
+            "_ZN2nn3mem19NumberLineAllocator8AddRangeEii",
+            nl_add_range,
+            "adds a free range, refusing overlap",
+        ),
+        (
+            "_ZN2nn3mem19NumberLineAllocator8AllocateEPii",
+            nl_allocate,
+            "first-fit range allocation",
+        ),
+        (
+            "_ZN2nn3mem19NumberLineAllocator8AllocateEPiii",
+            nl_allocate_aligned,
+            "aligned first-fit range allocation",
+        ),
+        (
+            "_ZN2nn3mem19NumberLineAllocator4FreeEi",
+            nl_free,
+            "returns the range, coalescing neighbours",
+        ),
     ];
     for (name, handler, claim) in nl {
         services.register(name, *handler, claim);
@@ -392,7 +462,10 @@ mod tests {
             assert_eq!(ptr % align.max(DEFAULT_ALIGN), 0);
             assert!(ptr >= 0x1000 && ptr + size <= 0x1100);
             for (other, other_size) in &seen {
-                assert!(ptr + size <= *other || *other + other_size <= ptr, "blocks overlap");
+                assert!(
+                    ptr + size <= *other || *other + other_size <= ptr,
+                    "blocks overlap"
+                );
             }
             seen.push((ptr, size));
         }
@@ -440,7 +513,10 @@ mod tests {
             HostResult::Returned(p) => p,
             other => panic!("expected the reserved heap to serve the call, got {other:?}"),
         };
-        assert!(ptr >= 0x10000 && ptr + 48 <= 0x20000, "0x{ptr:x} is outside the guest heap");
+        assert!(
+            ptr >= 0x10000 && ptr + 48 <= 0x20000,
+            "0x{ptr:x} is outside the guest heap"
+        );
         assert_eq!(ptr % 16, 0);
         s.x[1] = ptr;
         assert_eq!(size_of(&mut s), HostResult::Returned(48));
@@ -481,7 +557,10 @@ mod tests {
         let a = alloc(&mut s, 0x10, 0x400);
         let b = alloc(&mut s, 0x20, 0x40);
         assert!((0x1000..0x2000).contains(&a));
-        assert!((0x8000..0x8100).contains(&b), "second heap served from the first: 0x{b:x}");
+        assert!(
+            (0x8000..0x8100).contains(&b),
+            "second heap served from the first: 0x{b:x}"
+        );
         let c = alloc(&mut s, 0x10, 0x400);
         s.x[0] = 0x10;
         s.x[1] = a;

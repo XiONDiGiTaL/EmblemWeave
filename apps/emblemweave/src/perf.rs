@@ -18,7 +18,11 @@ pub struct Frames {
 
 impl Default for Frames {
     fn default() -> Self {
-        Frames { times: VecDeque::with_capacity(Self::CAP), last: None, warm: 0 }
+        Frames {
+            times: VecDeque::with_capacity(Self::CAP),
+            last: None,
+            warm: 0,
+        }
     }
 }
 
@@ -63,7 +67,9 @@ impl Frames {
         let sum: f32 = times.iter().sum();
         // A frame time at rank `p` of the sorted ones, in milliseconds.
         let pct = |p: f32| {
-            let i = ((n as f32 * p).ceil() as usize).saturating_sub(1).min(n - 1);
+            let i = ((n as f32 * p).ceil() as usize)
+                .saturating_sub(1)
+                .min(n - 1);
             times[i] * 1000.0
         };
         // The rate of the slowest `1 - p` of the frames: the 1 % low is the worst
@@ -125,7 +131,11 @@ mod tests {
         assert!((s.avg_fps - 100.0 / 1.75).abs() < 0.05, "avg {}", s.avg_fps);
         // The single hitch is both the 1 % and the 0.1 % worst frame.
         assert!((s.low1_fps - 10.0).abs() < 0.01, "1% low {}", s.low1_fps);
-        assert!((s.low01_fps - 10.0).abs() < 0.01, "0.1% low {}", s.low01_fps);
+        assert!(
+            (s.low01_fps - 10.0).abs() < 0.01,
+            "0.1% low {}",
+            s.low01_fps
+        );
         assert!((s.max_ms - 100.0).abs() < 0.01);
         // The rank-based 99th percentile is still a normal frame.
         assert!((s.p99_ms - 1000.0 / 60.0).abs() < 0.5, "p99 {}", s.p99_ms);

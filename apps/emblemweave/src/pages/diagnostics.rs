@@ -22,9 +22,16 @@ pub(crate) fn frame_times(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Pa
             ui.label(crate::i18n::text("No frames measured yet.").color(p.muted));
             return;
         }
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(860.0), 130.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().min(860.0), 130.0),
+            egui::Sense::hover(),
+        );
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, egui::CornerRadius::same(6), crate::theme::alpha(p.panel_hi, 90));
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            crate::theme::alpha(p.panel_hi, 90),
+        );
         // The scale follows the 99th percentile: one start-up hitch would
         // otherwise flatten every other frame against the floor.
         let ceil = (s.p99_ms * 1.5).clamp(20.0, 100.0);
@@ -32,15 +39,34 @@ pub(crate) fn frame_times(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Pa
         let y = |ms: f32| rect.bottom() - (ms / ceil).clamp(0.0, 1.0) * rect.height();
         for (ms, label) in [(span, "60 fps"), (2.0 * span, "30 fps")] {
             if ms < ceil {
-                painter.line_segment([egui::pos2(rect.left(), y(ms)), egui::pos2(rect.right(), y(ms))], egui::Stroke::new(1.0_f32, crate::theme::alpha(p.muted, 60)));
-                painter.text(egui::pos2(rect.right() - 4.0, y(ms) - 7.0), egui::Align2::RIGHT_BOTTOM, label, egui::FontId::new(9.5, egui::FontFamily::Proportional), crate::theme::alpha(p.muted, 160));
+                painter.line_segment(
+                    [
+                        egui::pos2(rect.left(), y(ms)),
+                        egui::pos2(rect.right(), y(ms)),
+                    ],
+                    egui::Stroke::new(1.0_f32, crate::theme::alpha(p.muted, 60)),
+                );
+                painter.text(
+                    egui::pos2(rect.right() - 4.0, y(ms) - 7.0),
+                    egui::Align2::RIGHT_BOTTOM,
+                    label,
+                    egui::FontId::new(9.5, egui::FontFamily::Proportional),
+                    crate::theme::alpha(p.muted, 160),
+                );
             }
         }
         let step = rect.width() / samples.len().max(1) as f32;
         for (i, t) in samples.iter().enumerate() {
             let x = rect.left() + i as f32 * step;
             let h = (t * 1000.0 / ceil).clamp(0.0, 1.0) * rect.height();
-            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x, rect.bottom() - h), egui::pos2(x + step.max(1.0), rect.bottom())), 0, crate::theme::alpha(p.accent, 150));
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(x, rect.bottom() - h),
+                    egui::pos2(x + step.max(1.0), rect.bottom()),
+                ),
+                0,
+                crate::theme::alpha(p.accent, 150),
+            );
         }
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
@@ -48,7 +74,10 @@ pub(crate) fn frame_times(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Pa
             // after the lookup: a composed string would never match an entry.
             for (template, value) in [
                 ("Frames  {value}", format!("{}", s.frames)),
-                ("Average  {value}", format!("{:.1} fps  ({:.1} ms)", s.avg_fps, s.avg_ms)),
+                (
+                    "Average  {value}",
+                    format!("{:.1} fps  ({:.1} ms)", s.avg_fps, s.avg_ms),
+                ),
                 ("1 % low  {value}", format!("{:.0} fps", s.low1_fps)),
                 ("0.1 % low  {value}", format!("{:.0} fps", s.low01_fps)),
                 ("Worst frame  {value}", format!("{:.1} ms", s.max_ms)),
@@ -69,11 +98,20 @@ fn snapshots(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         ui.horizontal(|ui| {
             if widgets::button(ui, p, "Snap settings now", true).clicked() {
                 match crate::snapshots::take("manual") {
-                    Some(dir) => app.notify(format!("Settings saved to {}", dir.display()), Tone::Ok),
+                    Some(dir) => {
+                        app.notify(format!("Settings saved to {}", dir.display()), Tone::Ok)
+                    }
                     None => app.notify("There are no settings files to copy yet", Tone::Warn),
                 }
             }
-            ui.label(crate::i18n::text(format!("{}, newest first, taken before the launcher changes a game setting.", list.len())).size(12.5).color(p.muted));
+            ui.label(
+                crate::i18n::text(format!(
+                    "{}, newest first, taken before the launcher changes a game setting.",
+                    list.len()
+                ))
+                .size(12.5)
+                .color(p.muted),
+            );
         });
         if list.is_empty() {
             ui.label(crate::i18n::text("None yet.").size(12.5).color(p.muted));
@@ -81,13 +119,23 @@ fn snapshots(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         }
         for s in list.iter().take(6) {
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::text(crate::snapshots::when(&s.name)).font(theme::mono(12.0)).color(p.muted));
+                ui.label(
+                    crate::i18n::text(crate::snapshots::when(&s.name))
+                        .font(theme::mono(12.0))
+                        .color(p.muted),
+                );
                 ui.label(crate::i18n::text(crate::snapshots::reason(&s.name)).color(p.body));
-                ui.label(crate::i18n::text(s.files.join(", ")).size(11.5).color(p.muted));
+                ui.label(
+                    crate::i18n::text(s.files.join(", "))
+                        .size(11.5)
+                        .color(p.muted),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::button(ui, p, "Restore", true).clicked() {
                         match crate::snapshots::restore(s) {
-                            Ok(files) => app.notify(format!("Restored {}", files.join(", ")), Tone::Ok),
+                            Ok(files) => {
+                                app.notify(format!("Restored {}", files.join(", ")), Tone::Ok)
+                            }
                             Err(e) => app.notify(e, Tone::Bad),
                         }
                     }
@@ -129,7 +177,11 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         if let Some(latest) = reports.first() {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(crate::i18n::text("Newest automatic report:").size(11.5).color(p.body));
+                ui.label(
+                    crate::i18n::text("Newest automatic report:")
+                        .size(11.5)
+                        .color(p.body),
+                );
                 ui.label(
                     egui::RichText::new(
                         latest
@@ -146,7 +198,10 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                             ui.ctx().copy_text(text);
                             app.notify("The crash report was copied to the clipboard", Tone::Ok);
                         }
-                        Err(e) => app.notify(format!("The crash report could not be read: {e}"), Tone::Bad),
+                        Err(e) => app.notify(
+                            format!("The crash report could not be read: {e}"),
+                            Tone::Bad,
+                        ),
                     }
                 }
                 if widgets::button(ui, p, "Open", true).clicked() {
@@ -159,7 +214,10 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         ui.label(
             egui::RichText::new(crate::i18n::tr_args(
                 "{reports} automatic game crash report(s); {bundles} launcher crash bundle(s).",
-                &[("reports", reports.len().to_string()), ("bundles", bundles.len().to_string())],
+                &[
+                    ("reports", reports.len().to_string()),
+                    ("bundles", bundles.len().to_string()),
+                ],
             ))
             .size(12.0)
             .color(p.muted),
@@ -214,11 +272,26 @@ fn matches(filter: &str, text: &str) -> bool {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
-    widgets::page_header(ui, &p, "Diagnostics", "Measurements from the runtime and the recompiler, for troubleshooting and bug reports.");
+    widgets::page_header(
+        ui,
+        &p,
+        "Diagnostics",
+        "Measurements from the runtime and the recompiler, for troubleshooting and bug reports.",
+    );
 
     ui.horizontal(|ui| {
-        for (tab, label) in [(Tab::Runtime, "Runtime"), (Tab::Recompilation, "Recompilation"), (Tab::Log, "Activity log")] {
-            if ui.selectable_label(app.diag_tab == tab, crate::i18n::text(label).font(theme::semibold(14.0))).clicked() {
+        for (tab, label) in [
+            (Tab::Runtime, "Runtime"),
+            (Tab::Recompilation, "Recompilation"),
+            (Tab::Log, "Activity log"),
+        ] {
+            if ui
+                .selectable_label(
+                    app.diag_tab == tab,
+                    crate::i18n::text(label).font(theme::semibold(14.0)),
+                )
+                .clicked()
+            {
                 app.diag_tab = tab;
             }
         }
@@ -226,7 +299,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if widgets::button(ui, &p, "Export report…", true).clicked() {
                 export(app);
             }
-            ui.add(egui::TextEdit::singleline(&mut app.diag_filter).hint_text(crate::i18n::tr("🔍 Filter")).desired_width(220.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.diag_filter)
+                    .hint_text(crate::i18n::tr("🔍 Filter"))
+                    .desired_width(220.0),
+            );
         });
     });
     ui.add_space(theme::SPACE_M);
@@ -238,7 +315,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::section(ui, &p, "This PC", |ui| {
                 let f = crate::cpu::probe();
                 let chosen = crate::cpu::choose(&f);
-                widgets::kv(ui, &p, "Processor", if f.brand.is_empty() { "unknown" } else { f.brand.as_str() });
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Processor",
+                    if f.brand.is_empty() {
+                        "unknown"
+                    } else {
+                        f.brand.as_str()
+                    },
+                );
                 widgets::kv(
                     ui,
                     &p,
@@ -255,7 +341,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ),
                 );
                 match &chosen {
-                    Ok(v) => widgets::kv(ui, &p, "Build for this CPU", &format!("{} ({})", v.key(), v.label())),
+                    Ok(v) => widgets::kv(
+                        ui,
+                        &p,
+                        "Build for this CPU",
+                        &format!("{} ({})", v.key(), v.label()),
+                    ),
                     Err(why) => widgets::mono_line(ui, &widgets::demangle_line(why), p.warn),
                 }
             });
@@ -264,7 +355,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             crashes(app, ui, &p);
             let Some((r, ms)) = &app.last_boot else {
                 widgets::section(ui, &p, "", |ui| {
-                    ui.label(crate::i18n::text("No boot test has run this session. Run one from the Overview.").color(p.body));
+                    ui.label(
+                        crate::i18n::text(
+                            "No boot test has run this session. Run one from the Overview.",
+                        )
+                        .color(p.body),
+                    );
                 });
                 return;
             };
@@ -274,16 +370,52 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 widgets::kv(ui, &p, "Phase", &r.phase);
                 widgets::kv(ui, &p, "Completed phases", &r.phases.join(" → "));
                 widgets::kv(ui, &p, "Instructions", &crate::fmt_count(r.steps));
-                widgets::kv(ui, &p, "Distinct functions", &crate::fmt_count(r.distinct_functions as u64));
-                widgets::kv(ui, &p, "Host calls", &format!("{} ({} services available)", crate::fmt_count(r.host_calls), r.host_implemented));
-                widgets::kv(ui, &p, "Threads / switches", &format!("{} / {}", r.threads, crate::fmt_count(r.switches)));
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Distinct functions",
+                    &crate::fmt_count(r.distinct_functions as u64),
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Host calls",
+                    &format!(
+                        "{} ({} services available)",
+                        crate::fmt_count(r.host_calls),
+                        r.host_implemented
+                    ),
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Threads / switches",
+                    &format!("{} / {}", r.threads, crate::fmt_count(r.switches)),
+                );
                 widgets::kv(ui, &p, "Wall time", &format!("{:.2}s", *ms as f32 / 1000.0));
             });
             widgets::section(ui, &p, "Guest threads", |ui| {
                 for t in r.thread_states.iter().filter(|t| matches(&filter, t)) {
-                    let tone = if t.contains("running") { Tone::Accent } else if t.contains("waiting") { Tone::Neutral } else { Tone::Warn };
+                    let tone = if t.contains("running") {
+                        Tone::Accent
+                    } else if t.contains("waiting") {
+                        Tone::Neutral
+                    } else {
+                        Tone::Warn
+                    };
                     ui.horizontal(|ui| {
-                        widgets::pill(ui, &p, if t.contains("running") { "running" } else if t.contains("waiting") { "waiting" } else { "ready" }, tone);
+                        widgets::pill(
+                            ui,
+                            &p,
+                            if t.contains("running") {
+                                "running"
+                            } else if t.contains("waiting") {
+                                "waiting"
+                            } else {
+                                "ready"
+                            },
+                            tone,
+                        );
                         widgets::mono_line(ui, &widgets::demangle_line(t), p.body);
                     });
                 }
@@ -294,40 +426,76 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             widgets::section(ui, &p, "Imports reached", |ui| {
-                egui::ScrollArea::vertical().id_salt("imports").max_height(crate::widgets::list_height(ui, 0.26)).show(ui, |ui| {
-                    for i in r.import_calls.iter().filter(|i| matches(&filter, &i.name) || matches(&filter, &widgets::demangle(&i.name))) {
-                        ui.horizontal(|ui| {
-                            ui.add_sized([70.0, 16.0], egui::Label::new(crate::i18n::text(crate::fmt_count(i.calls)).font(theme::mono(12.0)).color(p.accent_hi)));
-                            ui.label(crate::i18n::text(widgets::demangle(&i.name)).font(theme::mono(12.0)).color(p.body))
+                egui::ScrollArea::vertical()
+                    .id_salt("imports")
+                    .max_height(crate::widgets::list_height(ui, 0.26))
+                    .show(ui, |ui| {
+                        for i in r.import_calls.iter().filter(|i| {
+                            matches(&filter, &i.name)
+                                || matches(&filter, &widgets::demangle(&i.name))
+                        }) {
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    [70.0, 16.0],
+                                    egui::Label::new(
+                                        crate::i18n::text(crate::fmt_count(i.calls))
+                                            .font(theme::mono(12.0))
+                                            .color(p.accent_hi),
+                                    ),
+                                );
+                                ui.label(
+                                    crate::i18n::text(widgets::demangle(&i.name))
+                                        .font(theme::mono(12.0))
+                                        .color(p.body),
+                                )
                                 .on_hover_text(&i.name);
-                        });
-                    }
-                });
+                            });
+                        }
+                    });
             });
             widgets::section(ui, &p, "Last events before the stop", |ui| {
-                egui::ScrollArea::vertical().id_salt("recent").max_height(crate::widgets::list_height(ui, 0.30)).stick_to_bottom(true).show(ui, |ui| {
-                    for e in r.recent.iter().filter(|e| matches(&filter, e)) {
-                        widgets::mono_line(ui, &widgets::demangle_line(e), p.body);
-                    }
-                });
+                egui::ScrollArea::vertical()
+                    .id_salt("recent")
+                    .max_height(crate::widgets::list_height(ui, 0.30))
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for e in r.recent.iter().filter(|e| matches(&filter, e)) {
+                            widgets::mono_line(ui, &widgets::demangle_line(e), p.body);
+                        }
+                    });
             });
             widgets::section(ui, &p, "Hottest functions", |ui| {
                 for h in &r.hot {
-                    widgets::kv(ui, &p, &format!("0x{:x}", h.addr), &format!("{} entries, {} instructions", crate::fmt_count(h.entries), crate::fmt_count(h.instructions)));
+                    widgets::kv(
+                        ui,
+                        &p,
+                        &format!("0x{:x}", h.addr),
+                        &format!(
+                            "{} entries, {} instructions",
+                            crate::fmt_count(h.entries),
+                            crate::fmt_count(h.instructions)
+                        ),
+                    );
                 }
             });
         }
         Tab::Recompilation => match app.last_pipeline.as_ref().and_then(|s| s.report.as_ref()) {
             None => {
                 widgets::section(ui, &p, "", |ui| {
-                    ui.label(crate::i18n::text("The pipeline has not run this session.").color(p.body));
+                    ui.label(
+                        crate::i18n::text("The pipeline has not run this session.").color(p.body),
+                    );
                 });
             }
             Some(r) => {
                 widgets::section(ui, &p, "Lift report", |ui| {
                     let json = serde_json::to_string_pretty(r).unwrap_or_default();
                     for line in json.lines().filter(|l| matches(&filter, l)) {
-                        ui.label(crate::i18n::text(line).font(theme::mono(12.0)).color(p.body));
+                        ui.label(
+                            crate::i18n::text(line)
+                                .font(theme::mono(12.0))
+                                .color(p.body),
+                        );
                     }
                 });
             }
@@ -335,7 +503,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Tab::Log => {
             widgets::section(ui, &p, "Log files", |ui| {
                 let dir = crate::jobs::log_dir();
-                let folder = dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| crate::platform::NO_DATA_DIR.into());
+                let folder = dir
+                    .as_ref()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_else(|| crate::platform::NO_DATA_DIR.into());
                 widgets::kv(ui, &p, "Folder", &folder);
                 if let Some(path) = &app.last_job_log_path {
                     widgets::kv(ui, &p, "Last task", &path.display().to_string());
@@ -352,9 +523,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 );
             });
             widgets::section(ui, &p, "Activity", |ui| {
-                for a in app.activity.iter().rev().filter(|a| matches(&filter, &a.text)) {
+                for a in app
+                    .activity
+                    .iter()
+                    .rev()
+                    .filter(|a| matches(&filter, &a.text))
+                {
                     ui.horizontal(|ui| {
-                        ui.label(crate::i18n::text(&a.at).font(theme::mono(11.5)).color(p.muted));
+                        ui.label(
+                            crate::i18n::text(&a.at)
+                                .font(theme::mono(11.5))
+                                .color(p.muted),
+                        );
                         ui.label(crate::i18n::text(&a.text).color(a.tone.colour(&p)));
                     });
                 }
@@ -370,11 +550,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 /// Write everything this page shows to a text file the user chooses.
 fn export(app: &mut App) {
-    let Some(path) = rfd::FileDialog::new().set_file_name("emblemweave-diagnostics.txt").save_file() else {
+    let Some(path) = rfd::FileDialog::new()
+        .set_file_name("emblemweave-diagnostics.txt")
+        .save_file()
+    else {
         return;
     };
     let mut out = String::new();
-    out.push_str(&format!("EmblemWeave {} ({})\n\n", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV")));
+    out.push_str(&format!(
+        "EmblemWeave {} ({})\n\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("EW_GIT_REV")
+    ));
     out.push_str("== game data ==\n");
     for c in &app.game.checks {
         out.push_str(&format!("{:?} {}: {}\n", c.severity, c.label, c.detail));
@@ -395,7 +582,10 @@ fn export(app: &mut App) {
         }
     }
     if let Some(r) = app.last_pipeline.as_ref().and_then(|s| s.report.as_ref()) {
-        out.push_str(&format!("\n== lift ==\n{}\n", serde_json::to_string_pretty(r).unwrap_or_default()));
+        out.push_str(&format!(
+            "\n== lift ==\n{}\n",
+            serde_json::to_string_pretty(r).unwrap_or_default()
+        ));
     }
     out.push_str("\n== activity ==\n");
     for a in &app.activity {
@@ -405,7 +595,10 @@ fn export(app: &mut App) {
     // the report a user attaches has to carry the reason, not just the stage.
     out.push_str(&crate::crash::environment_text());
     match std::fs::write(&path, out) {
-        Ok(()) => app.notify(format!("Diagnostics written to {}", path.display()), Tone::Ok),
+        Ok(()) => app.notify(
+            format!("Diagnostics written to {}", path.display()),
+            Tone::Ok,
+        ),
         Err(e) => app.notify(format!("Could not write the report: {e}"), Tone::Bad),
     }
 }

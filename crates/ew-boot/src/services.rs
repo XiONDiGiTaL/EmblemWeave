@@ -511,7 +511,8 @@ fn free_address_region(_state: &mut State) -> HostResult {
 /// instead of being acknowledged with memory that does not exist.
 fn set_heap_size(state: &mut State) -> HostResult {
     let size = state.x[0];
-    let capacity = state.host.alloc_end.saturating_sub(state.host.alloc_next) + state.host.heap_size;
+    let capacity =
+        state.host.alloc_end.saturating_sub(state.host.alloc_next) + state.host.heap_size;
     if size > capacity {
         return HostResult::Unavailable(format!(
             "SetMemoryHeapSize(0x{size:x}) asks for {} MiB, but the guest heap arena holds {} MiB",
@@ -583,7 +584,11 @@ fn thread_priority(state: &mut State) -> HostResult {
     let threaded = u64_at(state, object + 0x10).unwrap_or(MAIN_PRIORITY);
     // Objects this host did not create carry zero, which is not a valid
     // priority, so the module default is the honest answer.
-    HostResult::Returned(if threaded == 0 { MAIN_PRIORITY } else { threaded })
+    HostResult::Returned(if threaded == 0 {
+        MAIN_PRIORITY
+    } else {
+        threaded
+    })
 }
 
 fn core_mask(_state: &mut State) -> HostResult {
@@ -1016,7 +1021,9 @@ mod tests {
         assert_eq!(mutex_init(&mut s), HostResult::Returned(0));
         assert_eq!(mutex_lock(&mut s), HostResult::Returned(0));
         match mutex_lock(&mut s) {
-            HostResult::Unavailable(message) => assert!(message.contains("self-deadlock"), "{message}"),
+            HostResult::Unavailable(message) => {
+                assert!(message.contains("self-deadlock"), "{message}")
+            }
             other => panic!("expected a reported deadlock, got {other:?}"),
         }
         assert_eq!(mutex_unlock(&mut s), HostResult::Returned(0));
@@ -1077,7 +1084,10 @@ mod tests {
         s.x[0] = 0;
         s.x[1] = 0x1234;
         assert_eq!(allocate_pages(&mut s), HostResult::Returned(0));
-        assert_eq!(s.host.alloc_next, 0xa000, "0x1234 rounds up to two pages at the arena base");
+        assert_eq!(
+            s.host.alloc_next, 0xa000,
+            "0x1234 rounds up to two pages at the arena base"
+        );
         s.x[1] = 0x8000;
         match allocate_pages(&mut s) {
             HostResult::Unavailable(m) => assert!(m.contains("exhausted"), "{m}"),
@@ -1092,7 +1102,9 @@ mod tests {
         s.x[0] = 0x1000;
         s.x[1] = 0x1000;
         match allocate_pages(&mut s) {
-            HostResult::Unavailable(m) => assert!(m.contains("outside the guest page arena"), "{m}"),
+            HostResult::Unavailable(m) => {
+                assert!(m.contains("outside the guest page arena"), "{m}")
+            }
             other => panic!("expected a refusal, got {other:?}"),
         }
     }
@@ -1144,6 +1156,8 @@ mod tests {
         }
         // Thread creation is the wall this model cannot pass, and it must stay
         // unregistered so a run stops on its name.
-        assert!(services.get("_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi").is_none());
+        assert!(services
+            .get("_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi")
+            .is_none());
     }
 }

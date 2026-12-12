@@ -90,10 +90,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(egui::vec2(1920.0, 1080.0));
-    let position = egui::pos2(
-        (monitor.x - WIDTH) * 0.5,
-        (monitor.y - HEIGHT) * 0.5,
-    );
+    let position = egui::pos2((monitor.x - WIDTH) * 0.5, (monitor.y - HEIGHT) * 0.5);
     let vp = egui::ViewportId::from_hash_of("emblemweave-startup");
     let builder = egui::ViewportBuilder::default()
         .with_title("EmblemWeave — loading")
@@ -112,7 +109,10 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
         let p = app.config.theme.palette();
         let frame = egui::Frame::new()
             .fill(crate::theme::alpha(p.bg, 232))
-            .stroke(egui::Stroke::new(1.0_f32, crate::theme::alpha(p.accent, 120)))
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                crate::theme::alpha(p.accent, 120),
+            ))
             .corner_radius(egui::CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(22, 18));
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
@@ -126,9 +126,11 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
                             .color(p.ink),
                     );
                     ui.label(
-                        egui::RichText::new("The first frame can take a little while on a cold start.")
-                            .size(12.0)
-                            .color(p.muted),
+                        egui::RichText::new(
+                            "The first frame can take a little while on a cold start.",
+                        )
+                        .size(12.0)
+                        .color(p.muted),
                     );
                 });
             });

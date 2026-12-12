@@ -284,7 +284,11 @@ mod tests {
             assert!(!language.native_label().is_empty());
             assert!(!language.code().is_empty());
             if language != Language::English {
-                assert!(!source(language).trim().is_empty(), "{} has no catalog", language.code());
+                assert!(
+                    !source(language).trim().is_empty(),
+                    "{} has no catalog",
+                    language.code()
+                );
             }
         }
     }
@@ -293,7 +297,12 @@ mod tests {
     fn every_shipped_catalog_covers_the_shared_ui() {
         for language in Language::ALL.iter().skip(1) {
             let catalog = language.catalog().expect("shipped catalog");
-            assert!(catalog.len() > 1000, "{} has only {} entries", language.code(), catalog.len());
+            assert!(
+                catalog.len() > 1000,
+                "{} has only {} entries",
+                language.code(),
+                catalog.len()
+            );
             for key in [
                 "Overview",
                 "Settings",
@@ -303,14 +312,20 @@ mod tests {
                 "Next start",
                 "Game ready",
             ] {
-                assert!(catalog.contains_key(key), "{} is missing {key}", language.code());
+                assert!(
+                    catalog.contains_key(key),
+                    "{} is missing {key}",
+                    language.code()
+                );
             }
         }
     }
 
     #[test]
     fn english_returns_the_source_and_unknown_strings_fall_back() {
-        let _guard = LANGUAGE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = LANGUAGE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_language(Language::English);
         assert_eq!(tr("At a glance"), "At a glance");
         assert_eq!(tr("A string no catalog has"), "A string no catalog has");
@@ -318,7 +333,9 @@ mod tests {
 
     #[test]
     fn uppercase_labels_use_curated_entries_or_the_sentence_case_fallback() {
-        let _guard = LANGUAGE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = LANGUAGE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_language(Language::French);
         assert_eq!(tr("PLAY"), "JOUER");
         assert_eq!(tr("BUILD"), "Compilation");
@@ -328,7 +345,9 @@ mod tests {
 
     #[test]
     fn named_placeholders_are_filled_after_translation() {
-        let _guard = LANGUAGE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = LANGUAGE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_language(Language::English);
         let text = tr_args(
             "{gpu} has {vram} of reported video memory.",
@@ -346,9 +365,14 @@ mod tests {
 
     #[test]
     fn a_translated_string_is_used_and_switching_back_is_clean() {
-        let _guard = LANGUAGE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = LANGUAGE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let german = Language::German.catalog().expect("German catalog");
-        assert_eq!(german.get("Settings").map(String::as_str), Some("Einstellungen"));
+        assert_eq!(
+            german.get("Settings").map(String::as_str),
+            Some("Einstellungen")
+        );
         assert_eq!(german.get("A string no catalog has"), None);
         set_language(Language::German);
         assert_eq!(tr("Settings"), "Einstellungen");
@@ -384,7 +408,10 @@ mod tests {
         assert_eq!(placeholders("{} and {name}").len(), 2);
         assert_eq!(placeholders("{a}{a}").len(), 2);
         assert_ne!(placeholders("{} {}"), placeholders("{}"));
-        assert_ne!(placeholders("{} of {} readable"), placeholders("{} of {} {}"));
+        assert_ne!(
+            placeholders("{} of {} readable"),
+            placeholders("{} of {} {}")
+        );
         assert!(placeholders("no fields here").is_empty());
     }
 

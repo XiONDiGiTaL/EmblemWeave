@@ -82,14 +82,29 @@ impl HleRegistry {
                 "nn::os::CreateThread",
                 "the host runs one guest thread, so starting another one needs a scheduler",
             ),
-            ("nn::mem::StandardAllocator", "allocator semantics must match nnSdk exactly"),
+            (
+                "nn::mem::StandardAllocator",
+                "allocator semantics must match nnSdk exactly",
+            ),
             ("nn::nvn::Device", "NVN2 graphics device is not implemented"),
-            ("nn::nvn::MemoryPool", "NVN2 memory pools are not implemented"),
-            ("nn::nvn::Window", "NVN2 window/swapchain is not implemented"),
+            (
+                "nn::nvn::MemoryPool",
+                "NVN2 memory pools are not implemented",
+            ),
+            (
+                "nn::nvn::Window",
+                "NVN2 window/swapchain is not implemented",
+            ),
             ("nn::vi::Display", "display service is not implemented"),
             ("nn::audio::AudioOut", "audio output is not implemented"),
-            ("nn::hid::AppletResource", "input service is not implemented"),
-            ("nn::fs::FileSystem", "romfs/save filesystem service is not implemented"),
+            (
+                "nn::hid::AppletResource",
+                "input service is not implemented",
+            ),
+            (
+                "nn::fs::FileSystem",
+                "romfs/save filesystem service is not implemented",
+            ),
         ] {
             r.register(name, HleResult::Unimplemented(reason.to_string()));
         }
@@ -113,7 +128,10 @@ impl HleRegistry {
     }
 
     pub fn unimplemented_count(&self) -> usize {
-        self.entries.values().filter(|v| !v.is_implemented()).count()
+        self.entries
+            .values()
+            .filter(|v| !v.is_implemented())
+            .count()
     }
 }
 
@@ -124,7 +142,10 @@ mod tests {
     #[test]
     fn defaults_separate_what_runs_from_what_does_not() {
         let r = HleRegistry::with_defaults();
-        assert!(r.implemented_count() >= 5, "the single-threaded os services run");
+        assert!(
+            r.implemented_count() >= 5,
+            "the single-threaded os services run"
+        );
         assert!(r.unimplemented_count() >= 9);
         let nvn = r.status("nn::nvn::Device").unwrap();
         assert!(!nvn.is_implemented());
@@ -133,7 +154,10 @@ mod tests {
         assert!(pages.is_implemented());
         assert!(pages.reason().contains("arena"));
         let create = r.status("nn::os::CreateThread").unwrap();
-        assert!(!create.is_implemented(), "a second thread still needs a scheduler");
+        assert!(
+            !create.is_implemented(),
+            "a second thread still needs a scheduler"
+        );
     }
 
     #[test]

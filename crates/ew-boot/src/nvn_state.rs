@@ -50,7 +50,11 @@ struct Kind {
 }
 
 const fn m(name: &'static str, fields: &'static [F]) -> Method {
-    Method { name, fields, indexed: None }
+    Method {
+        name,
+        fields,
+        indexed: None,
+    }
 }
 
 const KINDS: &[Kind] = &[
@@ -72,7 +76,11 @@ const KINDS: &[Kind] = &[
         // blending off, logic op copy, alpha test always
         defaults: (3 << 8) | (8 << 12),
         methods: &[
-            Method { name: "BlendEnable", fields: &[f(2, 0, 1)], indexed: Some((1, 1, Indexing::Target)) },
+            Method {
+                name: "BlendEnable",
+                fields: &[f(2, 0, 1)],
+                indexed: Some((1, 1, Indexing::Target)),
+            },
             m("LogicOp", &[f(1, 8, 4)]),
             m("AlphaTest", &[f(1, 12, 4)]),
         ],
@@ -97,7 +105,11 @@ const KINDS: &[Kind] = &[
             m("DepthWriteEnable", &[f(1, 1, 1)]),
             m("DepthFunc", &[f(1, 2, 4)]),
             m("StencilTestEnable", &[f(1, 6, 1)]),
-            Method { name: "StencilFunc", fields: &[f(2, 7, 4)], indexed: Some((1, 4, Indexing::Face)) },
+            Method {
+                name: "StencilFunc",
+                fields: &[f(2, 7, 4)],
+                indexed: Some((1, 4, Indexing::Face)),
+            },
             Method {
                 name: "StencilOp",
                 fields: &[f(2, 15, 4), f(3, 19, 4), f(4, 23, 4)],
@@ -112,7 +124,10 @@ const KINDS: &[Kind] = &[
         defaults: (2 << 3) | (1 << 8) | (2 << 13) | (1 << 18) | (1 << 23) | (1 << 26),
         methods: &[
             m("BlendTarget", &[f(1, 0, 3)]),
-            m("BlendFunc", &[f(1, 3, 5), f(2, 8, 5), f(3, 13, 5), f(4, 18, 5)]),
+            m(
+                "BlendFunc",
+                &[f(1, 3, 5), f(2, 8, 5), f(3, 13, 5), f(4, 18, 5)],
+            ),
             m("BlendEquation", &[f(1, 23, 3), f(2, 26, 3)]),
             m("AdvancedMode", &[f(1, 29, 7)]),
             m("AdvancedOverlap", &[f(1, 36, 2)]),
@@ -143,7 +158,10 @@ const KINDS: &[Kind] = &[
         prefix: "nvnVertexAttribState",
         size: 4,
         defaults: 0,
-        methods: &[m("Format", &[f(1, 0, 10), f(2, 10, 14)]), m("StreamIndex", &[f(1, 24, 5)])],
+        methods: &[
+            m("Format", &[f(1, 0, 10), f(2, 10, 14)]),
+            m("StreamIndex", &[f(1, 24, 5)]),
+        ],
     },
     Kind {
         prefix: "nvnVertexStreamState",
@@ -180,7 +198,11 @@ fn shifts(method: &Method, args: &[u64]) -> Vec<u32> {
         Some((arg, stride, Indexing::Target)) => vec![(args[arg] as u32 & 7) * stride],
         Some((arg, stride, Indexing::Face)) => {
             let faces = args[arg] as u32;
-            [(1u32, 0u32), (2, 1)].iter().filter(|(bit, _)| faces & bit != 0).map(|(_, i)| i * stride).collect()
+            [(1u32, 0u32), (2, 1)]
+                .iter()
+                .filter(|(bit, _)| faces & bit != 0)
+                .map(|(_, i)| i * stride)
+                .collect()
         }
     }
 }
@@ -191,8 +213,15 @@ fn lookup(name: &str) -> Option<(&'static Kind, Option<&'static Method>, bool)> 
     if rest == "SetDefaults" {
         return Some((kind, None, true));
     }
-    let (set, field) = if let Some(f) = rest.strip_prefix("Set") { (true, f) } else { (false, rest.strip_prefix("Get")?) };
-    kind.methods.iter().find(|m| m.name == field).map(|m| (kind, Some(m), set))
+    let (set, field) = if let Some(f) = rest.strip_prefix("Set") {
+        (true, f)
+    } else {
+        (false, rest.strip_prefix("Get")?)
+    };
+    kind.methods
+        .iter()
+        .find(|m| m.name == field)
+        .map(|m| (kind, Some(m), set))
 }
 
 fn handle(state: &mut State) -> HostResult {
@@ -252,12 +281,19 @@ fn handle(state: &mut State) -> HostResult {
 #[allow(dead_code)]
 pub fn bind_size(bind: &str) -> Option<u64> {
     let kind = bind.trim_start_matches("nvnCommandBufferBind");
-    KINDS.iter().find(|k| k.prefix.trim_start_matches("nvn") == kind).map(|k| k.size)
+    KINDS
+        .iter()
+        .find(|k| k.prefix.trim_start_matches("nvn") == kind)
+        .map(|k| k.size)
 }
 
 pub fn register(s: &mut HostServices) {
     for k in KINDS {
-        s.register_prefix(&format!("nvn:{}", k.prefix), handle, "state packed into the structure's own bytes");
+        s.register_prefix(
+            &format!("nvn:{}", k.prefix),
+            handle,
+            "state packed into the structure's own bytes",
+        );
     }
 }
 
@@ -277,30 +313,64 @@ mod tests {
 
     #[test]
     fn setters_pack_and_getters_unpack() {
-        let mut s = State { mem: vec![0; 0x2000], ..State::default() };
-        assert_eq!(call(&mut s, "nvnDepthStencilStateSetDefaults", &[0x100]), HostResult::Returned(0));
-        assert_eq!(call(&mut s, "nvnDepthStencilStateGetDepthFunc", &[0x100]), HostResult::Returned(2));
+        let mut s = State {
+            mem: vec![0; 0x2000],
+            ..State::default()
+        };
+        assert_eq!(
+            call(&mut s, "nvnDepthStencilStateSetDefaults", &[0x100]),
+            HostResult::Returned(0)
+        );
+        assert_eq!(
+            call(&mut s, "nvnDepthStencilStateGetDepthFunc", &[0x100]),
+            HostResult::Returned(2)
+        );
         call(&mut s, "nvnDepthStencilStateSetDepthFunc", &[0x100, 4]);
-        assert_eq!(call(&mut s, "nvnDepthStencilStateGetDepthFunc", &[0x100]), HostResult::Returned(4));
+        assert_eq!(
+            call(&mut s, "nvnDepthStencilStateGetDepthFunc", &[0x100]),
+            HostResult::Returned(4)
+        );
         // Back face only: the front face keeps its default.
         call(&mut s, "nvnDepthStencilStateSetStencilFunc", &[0x100, 2, 3]);
-        assert_eq!(call(&mut s, "nvnDepthStencilStateGetStencilFunc", &[0x100, 1]), HostResult::Returned(8));
-        assert_eq!(call(&mut s, "nvnDepthStencilStateGetStencilFunc", &[0x100, 2]), HostResult::Returned(3));
+        assert_eq!(
+            call(&mut s, "nvnDepthStencilStateGetStencilFunc", &[0x100, 1]),
+            HostResult::Returned(8)
+        );
+        assert_eq!(
+            call(&mut s, "nvnDepthStencilStateGetStencilFunc", &[0x100, 2]),
+            HostResult::Returned(3)
+        );
         // Out-pointer getter.
         call(&mut s, "nvnBlendStateSetDefaults", &[0x200]);
         call(&mut s, "nvnBlendStateSetBlendFunc", &[0x200, 5, 6, 2, 1]);
-        call(&mut s, "nvnBlendStateGetBlendFunc", &[0x200, 0x300, 0x304, 0x308, 0x30c]);
-        assert_eq!(&s.mem[0x300..0x310], &[5, 0, 0, 0, 6, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]);
+        call(
+            &mut s,
+            "nvnBlendStateGetBlendFunc",
+            &[0x200, 0x300, 0x304, 0x308, 0x30c],
+        );
+        assert_eq!(
+            &s.mem[0x300..0x310],
+            &[5, 0, 0, 0, 6, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]
+        );
     }
 
     #[test]
     fn a_copied_structure_keeps_its_state() {
-        let mut s = State { mem: vec![0; 0x2000], ..State::default() };
+        let mut s = State {
+            mem: vec![0; 0x2000],
+            ..State::default()
+        };
         call(&mut s, "nvnPolygonStateSetDefaults", &[0x100]);
         call(&mut s, "nvnPolygonStateSetCullFace", &[0x100, 2]);
         let bytes = s.mem[0x100..0x104].to_vec();
         s.mem[0x500..0x504].copy_from_slice(&bytes);
-        assert_eq!(call(&mut s, "nvnPolygonStateGetCullFace", &[0x500]), HostResult::Returned(2));
-        assert_eq!(call(&mut s, "nvnPolygonStateGetPolygonMode", &[0x500]), HostResult::Returned(2));
+        assert_eq!(
+            call(&mut s, "nvnPolygonStateGetCullFace", &[0x500]),
+            HostResult::Returned(2)
+        );
+        assert_eq!(
+            call(&mut s, "nvnPolygonStateGetPolygonMode", &[0x500]),
+            HostResult::Returned(2)
+        );
     }
 }

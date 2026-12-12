@@ -23,7 +23,10 @@ fn main() {
 #[cfg(windows)]
 fn run() -> Result<(), String> {
     use ew_gfx::present::{Frame, Presenter};
-    let frames: u64 = std::env::args().nth(1).and_then(|v| v.parse().ok()).unwrap_or(120);
+    let frames: u64 = std::env::args()
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120);
     let (width, height) = (960u32, 540u32);
     let mut presenter = Presenter::open("EmblemWeave — presenter check", width, height)?;
     println!("window and swap chain ready: {}x{}", width, height);
@@ -39,7 +42,11 @@ fn run() -> Result<(), String> {
                 pixels[i + 3] = 255;
             }
         }
-        if !presenter.show(Frame { width, height, bgra: &pixels })? {
+        if !presenter.show(Frame {
+            width,
+            height,
+            bgra: &pixels,
+        })? {
             println!("the window was closed after {} frames", presenter.frames);
             return Ok(());
         }

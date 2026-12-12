@@ -6,9 +6,7 @@
 //! tautology. It is not the product runtime: lifted C is.
 
 use crate::aarch64::sysreg;
-use crate::aarch64::{
-    Cond, DataOp2, Extend, FpBinop, FpRound, FpUnop, LogicalOp, Op, Shift,
-};
+use crate::aarch64::{Cond, DataOp2, Extend, FpBinop, FpRound, FpUnop, LogicalOp, Op, Shift};
 
 /// Guest memory used by the reference interpreter. Flat, little-endian and
 /// zero-filled, matching the C harness byte for byte so a differential run
@@ -97,7 +95,11 @@ pub struct HostArena {
 /// `HostArena` shares it, which is what a snapshot of a running guest wants.
 #[derive(Clone, Default)]
 pub struct Extensions(
-    pub std::sync::Arc<std::sync::Mutex<std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any + Send>>>>,
+    pub  std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any + Send>>,
+        >,
+    >,
 );
 
 impl std::fmt::Debug for Extensions {
@@ -110,8 +112,12 @@ impl Extensions {
     /// Run `f` on this run's value of type `T`, created on first use.
     pub fn with<T: Default + Send + 'static, R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = map.entry(std::any::TypeId::of::<T>()).or_insert_with(|| Box::new(T::default()));
-        f(slot.downcast_mut::<T>().expect("extension slot holds its own type"))
+        let slot = map
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()));
+        f(slot
+            .downcast_mut::<T>()
+            .expect("extension slot holds its own type"))
     }
 }
 
@@ -320,7 +326,11 @@ impl State {
 
     fn vwrite(&mut self, r: u8, bytes: u8, value: u64) {
         let idx = (r & 31) as usize;
-        self.v[idx][0] = if bytes >= 8 { value } else { value & ((1u64 << (bytes * 8)) - 1) };
+        self.v[idx][0] = if bytes >= 8 {
+            value
+        } else {
+            value & ((1u64 << (bytes * 8)) - 1)
+        };
         self.v[idx][1] = 0;
     }
 
@@ -443,7 +453,13 @@ impl State {
         if r.is_ok() {
             if let Some(log) = self.step_log.as_mut() {
                 if log.len() < self.step_log_limit {
-                    log.push(StepRecord { pc: here, x: self.x, sp: self.sp, nzcv: self.nzcv, v: self.v });
+                    log.push(StepRecord {
+                        pc: here,
+                        x: self.x,
+                        sp: self.sp,
+                        nzcv: self.nzcv,
+                        v: self.v,
+                    });
                 }
             }
         }
@@ -469,7 +485,11 @@ impl State {
             sysreg::CTR_EL0 => 0x8444_C004,
             // `dc zva` zeroes 64 bytes.
             sysreg::DCZID_EL0 => 4,
-            _ => return Err(format!("mrs from system register 0x{reg:x} is not modelled")),
+            _ => {
+                return Err(format!(
+                    "mrs from system register 0x{reg:x} is not modelled"
+                ))
+            }
         })
     }
 
@@ -488,13 +508,23 @@ impl State {
                     self.pc = target;
                 }
             }
-            Op::CompareBranchZero { rt, target, nonzero, is64 } => {
+            Op::CompareBranchZero {
+                rt,
+                target,
+                nonzero,
+                is64,
+            } => {
                 let v = mask(is64, self.read(rt, false));
                 if (v != 0) == nonzero {
                     self.pc = target;
                 }
             }
-            Op::TestBitBranch { rt, bit, target, nonzero } => {
+            Op::TestBitBranch {
+                rt,
+                bit,
+                target,
+                nonzero,
+            } => {
                 let set = (self.read(rt, false) >> bit) & 1 == 1;
                 if set == nonzero {
                     self.pc = target;
@@ -508,7 +538,13 @@ impl State {
             }
             Op::Ret { rn } => self.pc = self.read(rn, false),
             Op::Adr { rd, target } => self.write(rd, false, target),
-            Op::MoveWide { rd, imm, shift, kind, is64 } => {
+            Op::MoveWide {
+                rd,
+                imm,
+                shift,
+                kind,
+                is64,
+            } => {
                 let v = match kind {
                     0 => (imm as u64) << shift,
                     1 => !((imm as u64) << shift),
@@ -520,10 +556,21 @@ impl State {
                 };
                 self.write(rd, false, mask(is64, v));
             }
-            Op::AddSubImm { rd, rn, imm, sub, set_flags, is64 } => {
+            Op::AddSubImm {
+                rd,
+                rn,
+                imm,
+                sub,
+                set_flags,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, !set_flags));
                 let b = imm as u64;
-                let r = if sub { a.wrapping_sub(b) } else { a.wrapping_add(b) };
+                let r = if sub {
+                    a.wrapping_sub(b)
+                } else {
+                    a.wrapping_add(b)
+                };
                 let r = mask(is64, r);
                 if set_flags {
                     if sub {
@@ -534,11 +581,24 @@ impl State {
                 }
                 self.write(rd, !set_flags, r);
             }
-            Op::AddSubReg { rd, rn, rm, shift, amount, sub, set_flags, is64 } => {
+            Op::AddSubReg {
+                rd,
+                rn,
+                rm,
+                shift,
+                amount,
+                sub,
+                set_flags,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b0 = mask(is64, self.read(rm, false));
                 let b = apply_shift(b0, shift, amount, is64);
-                let r = if sub { a.wrapping_sub(b) } else { a.wrapping_add(b) };
+                let r = if sub {
+                    a.wrapping_sub(b)
+                } else {
+                    a.wrapping_add(b)
+                };
                 let r = mask(is64, r);
                 if set_flags {
                     if sub {
@@ -549,7 +609,14 @@ impl State {
                 }
                 self.write(rd, false, r);
             }
-            Op::LogicalImm { rd, rn, imm, op, set_flags, is64 } => {
+            Op::LogicalImm {
+                rd,
+                rn,
+                imm,
+                op,
+                set_flags,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let r = match op {
                     LogicalOp::And => a & imm,
@@ -563,7 +630,17 @@ impl State {
                 }
                 self.write(rd, false, r);
             }
-            Op::LogicalReg { rd, rn, rm, shift, amount, op, set_flags, is64, invert } => {
+            Op::LogicalReg {
+                rd,
+                rn,
+                rm,
+                shift,
+                amount,
+                op,
+                set_flags,
+                is64,
+                invert,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b = apply_shift(mask(is64, self.read(rm, false)), shift, amount, is64);
                 let b = if invert { mask(is64, !b) } else { b };
@@ -579,14 +656,32 @@ impl State {
                 }
                 self.write(rd, false, r);
             }
-            Op::MultiplyAdd { rd, rn, rm, ra, sub, is64 } => {
+            Op::MultiplyAdd {
+                rd,
+                rn,
+                rm,
+                ra,
+                sub,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b = mask(is64, self.read(rm, false));
                 let acc = mask(is64, self.read(ra, false));
-                let r = if sub { acc.wrapping_sub(a.wrapping_mul(b)) } else { acc.wrapping_add(a.wrapping_mul(b)) };
+                let r = if sub {
+                    acc.wrapping_sub(a.wrapping_mul(b))
+                } else {
+                    acc.wrapping_add(a.wrapping_mul(b))
+                };
                 self.write(rd, false, mask(is64, r));
             }
-            Op::CondSelect { rd, rn, rm, cond, kind, is64 } => {
+            Op::CondSelect {
+                rd,
+                rn,
+                rm,
+                cond,
+                kind,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b = mask(is64, self.read(rm, false));
                 let r = if self.cond_holds(cond) {
@@ -601,10 +696,23 @@ impl State {
                 };
                 self.write(rd, false, mask(is64, r));
             }
-            Op::AddSubExt { rd, rn, rm, option, shift, sub, set_flags, is64 } => {
+            Op::AddSubExt {
+                rd,
+                rn,
+                rm,
+                option,
+                shift,
+                sub,
+                set_flags,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b = mask(is64, extend_operand(self.read(rm, false), option) << shift);
-                let r = if sub { a.wrapping_sub(b) } else { a.wrapping_add(b) };
+                let r = if sub {
+                    a.wrapping_sub(b)
+                } else {
+                    a.wrapping_add(b)
+                };
                 let r = mask(is64, r);
                 if set_flags {
                     if sub {
@@ -615,13 +723,27 @@ impl State {
                 }
                 self.write(rd, false, r);
             }
-            Op::Bitfield { rd, rn, immr, imms, opc, is64 } => {
+            Op::Bitfield {
+                rd,
+                rn,
+                immr,
+                imms,
+                opc,
+                is64,
+            } => {
                 let src = mask(is64, self.read(rn, false));
                 let dst = mask(is64, self.read(rd, false));
                 let r = bitfield(src, dst, immr, imms, opc, is64);
                 self.write(rd, false, r);
             }
-            Op::MulLong { rd, rn, rm, ra, sub, unsigned } => {
+            Op::MulLong {
+                rd,
+                rn,
+                rm,
+                ra,
+                sub,
+                unsigned,
+            } => {
                 let a = (self.read(rn, false) & 0xFFFF_FFFF) as u32;
                 let b = (self.read(rm, false) & 0xFFFF_FFFF) as u32;
                 let product = if unsigned {
@@ -637,7 +759,13 @@ impl State {
                 };
                 self.write(rd, false, r);
             }
-            Op::DataProc2 { rd, rn, rm, op, is64 } => {
+            Op::DataProc2 {
+                rd,
+                rn,
+                rm,
+                op,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b = mask(is64, self.read(rm, false));
                 let r = match op {
@@ -667,7 +795,16 @@ impl State {
                 };
                 self.write(rd, false, mask(is64, r));
             }
-            Op::LoadStore { rt, rn, offset, bytes, load, signed, mode, is64 } => {
+            Op::LoadStore {
+                rt,
+                rn,
+                offset,
+                bytes,
+                load,
+                signed,
+                mode,
+                is64,
+            } => {
                 let base = self.read(rn, true);
                 let ea = if mode == crate::aarch64::MemMode::PostIndex {
                     base
@@ -691,7 +828,15 @@ impl State {
                     self.write(rn, true, base.wrapping_add(offset as u64));
                 }
             }
-            Op::LoadStorePair { rt, rt2, rn, offset, load, mode, is64 } => {
+            Op::LoadStorePair {
+                rt,
+                rt2,
+                rn,
+                offset,
+                load,
+                mode,
+                is64,
+            } => {
                 let base = self.read(rn, true);
                 let width = if is64 { 8u8 } else { 4u8 };
                 let ea = if mode == crate::aarch64::MemMode::PostIndex {
@@ -714,9 +859,19 @@ impl State {
                     self.write(rn, true, base.wrapping_add(offset as u64));
                 }
             }
-            Op::LoadPairSigned { rt, rt2, rn, offset, mode } => {
+            Op::LoadPairSigned {
+                rt,
+                rt2,
+                rn,
+                offset,
+                mode,
+            } => {
                 let base = self.read(rn, true);
-                let ea = if mode == crate::aarch64::MemMode::PostIndex { base } else { base.wrapping_add(offset as u64) };
+                let ea = if mode == crate::aarch64::MemMode::PostIndex {
+                    base
+                } else {
+                    base.wrapping_add(offset as u64)
+                };
                 let v1 = self.load(ea, 4)? as u32 as i32 as i64 as u64;
                 let v2 = self.load(ea.wrapping_add(4), 4)? as u32 as i32 as i64 as u64;
                 self.write(rt, false, v1);
@@ -730,7 +885,17 @@ impl State {
                 let v = mask(is64, self.load(target, bytes)?);
                 self.write(rt, false, v);
             }
-            Op::LoadStoreReg { rt, rn, rm, option, shift, bytes, load, signed, is64 } => {
+            Op::LoadStoreReg {
+                rt,
+                rn,
+                rm,
+                option,
+                shift,
+                bytes,
+                load,
+                signed,
+                is64,
+            } => {
                 let base = self.read(rn, true);
                 let extended = extend_operand(self.read(rm, false), option) << shift;
                 let ea = base.wrapping_add(extended);
@@ -749,7 +914,11 @@ impl State {
                 }
             }
             Op::BitScan { rd, rn, op, is64 } => {
-                let src = if is64 { self.read(rn, false) } else { self.read(rn, false) & 0xFFFF_FFFF };
+                let src = if is64 {
+                    self.read(rn, false)
+                } else {
+                    self.read(rn, false) & 0xFFFF_FFFF
+                };
                 let r = match op {
                     crate::aarch64::BitScan::Rbit => {
                         if is64 {
@@ -780,13 +949,23 @@ impl State {
                         } else {
                             ((src as u32) ^ (((src as u32 as i32) >> 1) as u32)) as u64
                         };
-                        let zeros = if is64 { x.leading_zeros() } else { (x as u32).leading_zeros() };
+                        let zeros = if is64 {
+                            x.leading_zeros()
+                        } else {
+                            (x as u32).leading_zeros()
+                        };
                         zeros.saturating_sub(1) as u64
                     }
                 };
                 self.write(rd, false, mask(is64, r));
             }
-            Op::Crc32 { rd, rn, rm, bytes, castagnoli } => {
+            Op::Crc32 {
+                rd,
+                rn,
+                rm,
+                bytes,
+                castagnoli,
+            } => {
                 // The 64-bit operand form is the only one that reads a wide
                 // register; every form returns a 32-bit checksum.
                 let crc = self.read(rn, false) as u32;
@@ -794,7 +973,16 @@ impl State {
                 let poly = if castagnoli { 0x82F6_3B78 } else { 0xEDB8_8320 };
                 self.write(rd, false, u64::from(crc32(crc, data, bytes, poly)));
             }
-            Op::CondCompare { rn, rm, imm5, immediate, cond, nzcv, sub, is64 } => {
+            Op::CondCompare {
+                rn,
+                rm,
+                imm5,
+                immediate,
+                cond,
+                nzcv,
+                sub,
+                is64,
+            } => {
                 let a = mask(is64, self.read(rn, false));
                 let b = if immediate {
                     imm5 as u64
@@ -802,7 +990,14 @@ impl State {
                     mask(is64, self.read(rm, false))
                 };
                 if self.cond_holds(cond) {
-                    let r = mask(is64, if sub { a.wrapping_sub(b) } else { a.wrapping_add(b) });
+                    let r = mask(
+                        is64,
+                        if sub {
+                            a.wrapping_sub(b)
+                        } else {
+                            a.wrapping_add(b)
+                        },
+                    );
                     if sub {
                         self.set_sub_flags(a, b, r, is64);
                     } else {
@@ -812,7 +1007,14 @@ impl State {
                     self.nzcv = (nzcv & 0xF) as u32;
                 }
             }
-            Op::AtomicRmw { rs, rt, rn, op, order: _, bytes } => {
+            Op::AtomicRmw {
+                rs,
+                rt,
+                rn,
+                op,
+                order: _,
+                bytes,
+            } => {
                 let ea = self.read(rn, true);
                 let old = self.load(ea, bytes)?;
                 let operand = self.read(rs, false);
@@ -834,23 +1036,46 @@ impl State {
                     crate::aarch64::AtomicOp::Eor => keep(old ^ operand),
                     crate::aarch64::AtomicOp::Set => keep(old | operand),
                     crate::aarch64::AtomicOp::SMax => {
-                        if signed(old) > signed(operand) { keep(old) } else { keep(operand) }
+                        if signed(old) > signed(operand) {
+                            keep(old)
+                        } else {
+                            keep(operand)
+                        }
                     }
                     crate::aarch64::AtomicOp::SMin => {
-                        if signed(old) < signed(operand) { keep(old) } else { keep(operand) }
+                        if signed(old) < signed(operand) {
+                            keep(old)
+                        } else {
+                            keep(operand)
+                        }
                     }
                     crate::aarch64::AtomicOp::UMax => {
-                        if keep(old) > keep(operand) { keep(old) } else { keep(operand) }
+                        if keep(old) > keep(operand) {
+                            keep(old)
+                        } else {
+                            keep(operand)
+                        }
                     }
                     crate::aarch64::AtomicOp::UMin => {
-                        if keep(old) < keep(operand) { keep(old) } else { keep(operand) }
+                        if keep(old) < keep(operand) {
+                            keep(old)
+                        } else {
+                            keep(operand)
+                        }
                     }
                     crate::aarch64::AtomicOp::Swap => keep(operand),
                 };
                 self.store(ea, new, bytes)?;
                 self.write(rt, false, keep(old));
             }
-            Op::VectorLoadStore { rt, rn, offset, bytes, load, mode } => {
+            Op::VectorLoadStore {
+                rt,
+                rn,
+                offset,
+                bytes,
+                load,
+                mode,
+            } => {
                 let base = self.read(rn, true);
                 let ea = if mode == crate::aarch64::MemMode::PostIndex {
                     base
@@ -879,7 +1104,15 @@ impl State {
                     self.write(rn, true, base.wrapping_add(offset as u64));
                 }
             }
-            Op::VectorLoadStoreReg { rt, rn, rm, option, shift, bytes, load } => {
+            Op::VectorLoadStoreReg {
+                rt,
+                rn,
+                rm,
+                option,
+                shift,
+                bytes,
+                load,
+            } => {
                 let base = self.read(rn, true);
                 let ea = base.wrapping_add(extend_operand(self.read(rm, false), option) << shift);
                 if load {
@@ -901,7 +1134,15 @@ impl State {
                     self.store(ea, v, bytes)?;
                 }
             }
-            Op::VectorLoadStorePair { rt, rt2, rn, offset, bytes, load, mode } => {
+            Op::VectorLoadStorePair {
+                rt,
+                rt2,
+                rn,
+                offset,
+                bytes,
+                load,
+                mode,
+            } => {
                 let base = self.read(rn, true);
                 let ea = if mode == crate::aarch64::MemMode::PostIndex {
                     base
@@ -936,7 +1177,12 @@ impl State {
             Op::VectorZero { rd, full: _ } => {
                 self.vwrite128(rd, 0, 0);
             }
-            Op::FpMoveGp { fp, gp, to_fp, is64 } => {
+            Op::FpMoveGp {
+                fp,
+                gp,
+                to_fp,
+                is64,
+            } => {
                 let bytes = if is64 { 8 } else { 4 };
                 if to_fp {
                     let v = self.read(gp, false);
@@ -951,7 +1197,13 @@ impl State {
                 let v = self.vread(rn, bytes);
                 self.vwrite(rd, bytes, v);
             }
-            Op::FpBinary { rd, rn, rm, op, is64 } => {
+            Op::FpBinary {
+                rd,
+                rn,
+                rm,
+                op,
+                is64,
+            } => {
                 let env = self.fp_env();
                 let v = if is64 {
                     let a = self.dread(rn);
@@ -979,7 +1231,14 @@ impl State {
                         self.swrite(rd, v);
                     } else {
                         let v = env.in32(self.sread(rn));
-                        self.dwrite(rd, if v.is_nan() { env.nan64(v as f64) } else { v as f64 });
+                        self.dwrite(
+                            rd,
+                            if v.is_nan() {
+                                env.nan64(v as f64)
+                            } else {
+                                v as f64
+                            },
+                        );
                     }
                 } else if is64 {
                     let v = fp_unary64(op, self.dread(rn), env);
@@ -989,7 +1248,12 @@ impl State {
                     self.swrite(rd, v);
                 }
             }
-            Op::FpCompare { rn, rm, is64, signal: _ } => {
+            Op::FpCompare {
+                rn,
+                rm,
+                is64,
+                signal: _,
+            } => {
                 let env = self.fp_env();
                 if is64 {
                     let (a, b) = (env.in64(self.dread(rn)), env.in64(self.dread(rm)));
@@ -999,7 +1263,11 @@ impl State {
                     self.set_fp_flags(a as f64, b as f64);
                 }
             }
-            Op::FpCompareZero { rn, is64, signal: _ } => {
+            Op::FpCompareZero {
+                rn,
+                is64,
+                signal: _,
+            } => {
                 let env = self.fp_env();
                 if is64 {
                     let a = env.in64(self.dread(rn));
@@ -1009,7 +1277,13 @@ impl State {
                     self.set_fp_flags(a as f64, 0.0);
                 }
             }
-            Op::FpCondCompare { rn, rm, cond, nzcv, is64 } => {
+            Op::FpCondCompare {
+                rn,
+                rm,
+                cond,
+                nzcv,
+                is64,
+            } => {
                 if self.cond_holds(cond) {
                     let env = self.fp_env();
                     if is64 {
@@ -1023,7 +1297,13 @@ impl State {
                     self.nzcv = nzcv as u32;
                 }
             }
-            Op::FpCondSelect { rd, rn, rm, cond, is64 } => {
+            Op::FpCondSelect {
+                rd,
+                rn,
+                rm,
+                cond,
+                is64,
+            } => {
                 let src = if self.cond_holds(cond) { rn } else { rm };
                 if is64 {
                     let v = self.dread(src);
@@ -1033,21 +1313,40 @@ impl State {
                     self.swrite(rd, v);
                 }
             }
-            Op::FpRoundFp { rd, rn, round, is64 } => {
+            Op::FpRoundFp {
+                rd,
+                rn,
+                round,
+                is64,
+            } => {
                 // frintn / frinta / frintp / frintm / frintz name their own
                 // rounding, so FPCR only contributes flush-to-zero and the
                 // default NaN here. (frintx and frinti, which do follow the
                 // mode, are not decoded: they set the inexact flag as well.)
                 let env = self.fp_env();
                 if is64 {
-                    let v = finish64(env, fp_round_to_integral(env.in64(self.dread(rn)), round), 0.0);
+                    let v = finish64(
+                        env,
+                        fp_round_to_integral(env.in64(self.dread(rn)), round),
+                        0.0,
+                    );
                     self.dwrite(rd, v);
                 } else {
-                    let v = round_f32(env, fp_round_to_integral(env.in32(self.sread(rn)) as f64, round));
+                    let v = round_f32(
+                        env,
+                        fp_round_to_integral(env.in32(self.sread(rn)) as f64, round),
+                    );
                     self.swrite(rd, v);
                 }
             }
-            Op::FpToInt { rd, rn, round, unsigned, src_is64, dest_is64 } => {
+            Op::FpToInt {
+                rd,
+                rn,
+                round,
+                unsigned,
+                src_is64,
+                dest_is64,
+            } => {
                 let env = self.fp_env();
                 let v = if src_is64 {
                     env.in64(self.dread(rn))
@@ -1057,7 +1356,13 @@ impl State {
                 let r = fp_to_int(v, round, unsigned, dest_is64);
                 self.write(rd, false, r);
             }
-            Op::IntToFp { rd, rn, unsigned, src_is64, dest_is64 } => {
+            Op::IntToFp {
+                rd,
+                rn,
+                unsigned,
+                src_is64,
+                dest_is64,
+            } => {
                 let env = self.fp_env();
                 let raw = self.read(rn, false);
                 if dest_is64 {
@@ -1066,7 +1371,14 @@ impl State {
                     self.swrite(rd, int_to_fp32(raw, unsigned, src_is64, env));
                 }
             }
-            Op::IntToFpFixed { rd, rn, unsigned, src_is64, dest_is64, fbits } => {
+            Op::IntToFpFixed {
+                rd,
+                rn,
+                unsigned,
+                src_is64,
+                dest_is64,
+                fbits,
+            } => {
                 // The scale is a power of two, so it is exact: round once, at the
                 // destination width, from the integer's nearest double. A 64-bit
                 // integer beyond 2^53 has already lost its low bits there, which
@@ -1080,14 +1392,26 @@ impl State {
                     self.swrite(rd, round_f32(env, scaled));
                 }
             }
-            Op::FpToIntFixed { rd, rn, unsigned, src_is64, dest_is64, fbits } => {
+            Op::FpToIntFixed {
+                rd,
+                rn,
+                unsigned,
+                src_is64,
+                dest_is64,
+                fbits,
+            } => {
                 let env = self.fp_env();
                 let v = if src_is64 {
                     env.in64(self.dread(rn))
                 } else {
                     env.in32(self.sread(rn)) as f64
                 };
-                let r = fp_to_int(v * 2f64.powi(fbits as i32), FpRound::Zero, unsigned, dest_is64);
+                let r = fp_to_int(
+                    v * 2f64.powi(fbits as i32),
+                    FpRound::Zero,
+                    unsigned,
+                    dest_is64,
+                );
                 self.write(rd, false, r);
             }
             Op::FpMovImm { rd, imm8, is64 } => {
@@ -1098,13 +1422,24 @@ impl State {
                     self.swrite(rd, v as f32);
                 }
             }
-            Op::FpMulAdd { rd, rn, rm, ra, negate_product, negate_addend, is64 } => {
+            Op::FpMulAdd {
+                rd,
+                rn,
+                rm,
+                ra,
+                negate_product,
+                negate_addend,
+                is64,
+            } => {
                 let env = self.fp_env();
                 if is64 {
                     let a = env.in64(self.dread(rn));
                     let b = env.in64(self.dread(rm));
                     let c = env.in64(self.dread(ra));
-                    let (a, c) = (if negate_product { -a } else { a }, if negate_addend { -c } else { c });
+                    let (a, c) = (
+                        if negate_product { -a } else { a },
+                        if negate_addend { -c } else { c },
+                    );
                     // One rounding, as the instruction does, plus the exact
                     // residual a directed mode needs to step the right way.
                     let r = a.mul_add(b, c);
@@ -1112,19 +1447,31 @@ impl State {
                     let product_err = a.mul_add(b, -product);
                     let (sum, sum_err) = two_sum(product, c);
                     let (diff, diff_err) = two_sum(sum, -r);
-                    self.dwrite(rd, finish64(env, r, diff + diff_err + sum_err + product_err));
+                    self.dwrite(
+                        rd,
+                        finish64(env, r, diff + diff_err + sum_err + product_err),
+                    );
                 } else {
                     let a = env.in32(self.sread(rn)) as f64;
                     let b = env.in32(self.sread(rm)) as f64;
                     let c = env.in32(self.sread(ra)) as f64;
-                    let (a, c) = (if negate_product { -a } else { a }, if negate_addend { -c } else { c });
+                    let (a, c) = (
+                        if negate_product { -a } else { a },
+                        if negate_addend { -c } else { c },
+                    );
                     // Both operand products are exact in double, and one rounding
                     // to single after a correctly rounded double result cannot move
                     // the answer: 53 bits is twice 24 plus more than two.
                     self.swrite(rd, round_f32(env, a.mul_add(b, c)));
                 }
             }
-            Op::Extr { rd, rn, rm, lsb, is64 } => {
+            Op::Extr {
+                rd,
+                rn,
+                rm,
+                lsb,
+                is64,
+            } => {
                 let (hi, lo) = (self.read(rn, false), self.read(rm, false));
                 let v = if is64 {
                     if lsb == 0 {
@@ -1138,7 +1485,12 @@ impl State {
                 };
                 self.write(rd, false, v);
             }
-            Op::MulHigh { rd, rn, rm, unsigned } => {
+            Op::MulHigh {
+                rd,
+                rn,
+                rm,
+                unsigned,
+            } => {
                 let (a, b) = (self.read(rn, false), self.read(rm, false));
                 let v = if unsigned {
                     ((a as u128 * b as u128) >> 64) as u64
@@ -1147,7 +1499,15 @@ impl State {
                 };
                 self.write(rd, false, v);
             }
-            Op::Exclusive { rs, rt, rt2, rn, bytes, load, pair } => {
+            Op::Exclusive {
+                rs,
+                rt,
+                rt2,
+                rn,
+                bytes,
+                load,
+                pair,
+            } => {
                 let ea = self.read(rn, true);
                 let is64 = bytes == 8;
                 if load {
@@ -1172,9 +1532,21 @@ impl State {
                     self.exclusive = None;
                 }
             }
-            Op::Cas { rs, rt, rn, bytes, pair } => {
+            Op::Cas {
+                rs,
+                rt,
+                rn,
+                bytes,
+                pair,
+            } => {
                 let ea = self.read(rn, true);
-                let m = |v: u64| if bytes >= 8 { v } else { v & ((1u64 << (bytes * 8)) - 1) };
+                let m = |v: u64| {
+                    if bytes >= 8 {
+                        v
+                    } else {
+                        v & ((1u64 << (bytes * 8)) - 1)
+                    }
+                };
                 let old = self.load(ea, bytes)?;
                 if pair {
                     let old2 = self.load(ea + bytes as u64, bytes)?;
@@ -1613,7 +1985,13 @@ fn int_to_fp32(raw: u64, unsigned: bool, src_is64: bool, env: FpEnv) -> f32 {
     // is the case for integers above 2^53 the double rounded away from.
     let exact = exact_int(raw, unsigned, src_is64);
     let v = int_to_fp(raw, unsigned, src_is64);
-    let near = round_f32(FpEnv { round: FpRMode::Nearest, ..env }, v);
+    let near = round_f32(
+        FpEnv {
+            round: FpRMode::Nearest,
+            ..env
+        },
+        v,
+    );
     if env.round == FpRMode::Nearest {
         return near;
     }
@@ -1906,17 +2284,28 @@ pub struct Compiled {
 
 impl Compiled {
     pub fn new(func: &crate::scan::LiftedFunction) -> Compiled {
-        let addrs = func.blocks.iter().flat_map(|b| b.insns.iter().map(|i| i.addr));
+        let addrs = func
+            .blocks
+            .iter()
+            .flat_map(|b| b.insns.iter().map(|i| i.addr));
         let (lo, hi) = addrs.fold((u64::MAX, 0u64), |(lo, hi), a| (lo.min(a), hi.max(a)));
         let base = if lo == u64::MAX { func.addr } else { lo };
-        let len = if lo == u64::MAX { 0 } else { ((hi - lo) / 4 + 1) as usize };
+        let len = if lo == u64::MAX {
+            0
+        } else {
+            ((hi - lo) / 4 + 1) as usize
+        };
         let mut ops = vec![None; len];
         for block in &func.blocks {
             for insn in &block.insns {
                 ops[((insn.addr - base) / 4) as usize] = Some(insn.op);
             }
         }
-        Compiled { entry: func.addr, base, ops }
+        Compiled {
+            entry: func.addr,
+            base,
+            ops,
+        }
     }
 
     #[inline]
@@ -1924,26 +2313,43 @@ impl Compiled {
         if addr < self.base || !addr.is_multiple_of(4) {
             return None;
         }
-        self.ops.get(((addr - self.base) / 4) as usize).and_then(|o| o.as_ref())
+        self.ops
+            .get(((addr - self.base) / 4) as usize)
+            .and_then(|o| o.as_ref())
     }
 
     /// As [`Program::run_traced`].
-    pub fn run_traced(&self, state: &mut State, max_steps: usize) -> Result<Option<Transfer>, String> {
+    pub fn run_traced(
+        &self,
+        state: &mut State,
+        max_steps: usize,
+    ) -> Result<Option<Transfer>, String> {
         state.pc = self.entry;
         for _ in 0..max_steps {
             let op = match self.op_at(state.pc) {
                 Some(op) => op,
-                None => return Ok(Some(Transfer { from: state.pc, to: state.pc })),
+                None => {
+                    return Ok(Some(Transfer {
+                        from: state.pc,
+                        to: state.pc,
+                    }))
+                }
             };
             let here = state.pc;
             state.step(op)?;
             let next = if state.pc == here { here + 4 } else { state.pc };
             if self.op_at(next).is_none() {
-                return Ok(Some(Transfer { from: here, to: next }));
+                return Ok(Some(Transfer {
+                    from: here,
+                    to: next,
+                }));
             }
             state.pc = next;
         }
-        Err(format!("step budget {max_steps} exhausted in function 0x{:x}", self.entry))
+        Err(format!(
+            "step budget {max_steps} exhausted in function 0x{:x}",
+            self.entry
+        ))
     }
 }
 
@@ -1992,13 +2398,21 @@ impl<'a> Program<'a> {
         for _ in 0..max_steps {
             let op = match self.index.get(&state.pc) {
                 Some(op) => *op,
-                None => return Ok(Some(Transfer { from: state.pc, to: state.pc })),
+                None => {
+                    return Ok(Some(Transfer {
+                        from: state.pc,
+                        to: state.pc,
+                    }))
+                }
             };
             let here = state.pc;
             state.step(op)?;
             let next = if state.pc == here { here + 4 } else { state.pc };
             if !self.index.contains_key(&next) {
-                return Ok(Some(Transfer { from: here, to: next }));
+                return Ok(Some(Transfer {
+                    from: here,
+                    to: next,
+                }));
             }
             state.pc = next;
         }
@@ -2098,7 +2512,11 @@ mod tests {
         run_function(&mut st, &f, 1000).unwrap();
 
         assert_eq!(st.v[0], [0, 0], "movi clears the whole register");
-        assert_eq!(&st.mem[0x1040..0x1050], &[0u8; 16], "str q writes sixteen bytes");
+        assert_eq!(
+            &st.mem[0x1040..0x1050],
+            &[0u8; 16],
+            "str q writes sixteen bytes"
+        );
         assert_eq!(st.v[1][0], 0x1100, "fmov s1, w8 copies the low word");
         assert_eq!(st.v[1][1], 0, "and clears the upper half");
         assert_eq!(st.x[9], 51, "clz of 0x1120");
@@ -2150,7 +2568,11 @@ mod tests {
     }
 
     fn env(round: FpRMode) -> FpEnv {
-        FpEnv { round, flush: false, default_nan: false }
+        FpEnv {
+            round,
+            flush: false,
+            default_nan: false,
+        }
     }
 
     #[test]
@@ -2158,19 +2580,31 @@ mod tests {
         // 1 + 2^-53 needs 54 bits, so nearest keeps 1.0 and only the upward mode
         // steps to the next double.
         let half_ulp = f64::from_bits(970u64 << 52);
-        assert_eq!(fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Nearest)), 1.0);
+        assert_eq!(
+            fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Nearest)),
+            1.0
+        );
         assert_eq!(
             fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::PlusInf)),
             1.0 + f64::EPSILON
         );
-        assert_eq!(fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::MinusInf)), 1.0);
-        assert_eq!(fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Zero)), 1.0);
+        assert_eq!(
+            fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::MinusInf)),
+            1.0
+        );
+        assert_eq!(
+            fp_binary64(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Zero)),
+            1.0
+        );
         // The mirror case on the negative side: -1 - 2^-53 only moves down.
         assert_eq!(
             fp_binary64(FpBinop::Sub, -1.0, half_ulp, env(FpRMode::MinusInf)),
             -1.0 - f64::EPSILON
         );
-        assert_eq!(fp_binary64(FpBinop::Sub, -1.0, half_ulp, env(FpRMode::PlusInf)), -1.0);
+        assert_eq!(
+            fp_binary64(FpBinop::Sub, -1.0, half_ulp, env(FpRMode::PlusInf)),
+            -1.0
+        );
         // A quotient whose nearest value sits above the exact one is cut by the
         // two modes that round downward.
         let tenth = 1.0f64 / 10.0;
@@ -2182,7 +2616,10 @@ mod tests {
             fp_binary64(FpBinop::Div, 1.0, 10.0, env(FpRMode::MinusInf)),
             f64::from_bits(tenth.to_bits() - 1)
         );
-        assert_eq!(fp_binary64(FpBinop::Div, 1.0, 10.0, env(FpRMode::PlusInf)), tenth);
+        assert_eq!(
+            fp_binary64(FpBinop::Div, 1.0, 10.0, env(FpRMode::PlusInf)),
+            tenth
+        );
         // A product and a square root follow the same rule.
         let third = 1.0f64 / 3.0;
         assert_eq!(
@@ -2198,18 +2635,27 @@ mod tests {
     #[test]
     fn fpcr_rounding_modes_change_single_arithmetic() {
         let half_ulp = f32::from_bits(103u32 << 23); // 2^-24
-        assert_eq!(fp_binary32(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Nearest)), 1.0);
+        assert_eq!(
+            fp_binary32(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Nearest)),
+            1.0
+        );
         assert_eq!(
             fp_binary32(FpBinop::Add, 1.0, half_ulp, env(FpRMode::PlusInf)),
             1.0 + f32::EPSILON
         );
-        assert_eq!(fp_binary32(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Zero)), 1.0);
+        assert_eq!(
+            fp_binary32(FpBinop::Add, 1.0, half_ulp, env(FpRMode::Zero)),
+            1.0
+        );
         let tenth = 1.0f32 / 10.0;
         assert_eq!(
             fp_binary32(FpBinop::Div, 1.0, 10.0, env(FpRMode::MinusInf)),
             f32::from_bits(tenth.to_bits() - 1)
         );
-        assert_eq!(fp_binary32(FpBinop::Div, 1.0, 10.0, env(FpRMode::PlusInf)), tenth);
+        assert_eq!(
+            fp_binary32(FpBinop::Div, 1.0, 10.0, env(FpRMode::PlusInf)),
+            tenth
+        );
         // fcvt d0, s1 style widening is exact; fcvt s0, d1 narrows in the mode.
         let third = 1.0f64 / 3.0;
         assert_eq!(
@@ -2221,21 +2667,44 @@ mod tests {
 
     #[test]
     fn default_nan_mode_canonicalises_every_nan() {
-        let on = FpEnv { round: FpRMode::Nearest, flush: false, default_nan: true };
-        let off = FpEnv { default_nan: false, ..on };
+        let on = FpEnv {
+            round: FpRMode::Nearest,
+            flush: false,
+            default_nan: true,
+        };
+        let off = FpEnv {
+            default_nan: false,
+            ..on
+        };
         let quiet = f64::from_bits(0xFFF8_0000_0000_1234);
-        assert_eq!(fp_binary64(FpBinop::Add, quiet, quiet, on).to_bits(), DEFAULT_NAN64);
-        assert_eq!(fp_binary64(FpBinop::Div, 0.0, 0.0, on).to_bits(), DEFAULT_NAN64);
+        assert_eq!(
+            fp_binary64(FpBinop::Add, quiet, quiet, on).to_bits(),
+            DEFAULT_NAN64
+        );
+        assert_eq!(
+            fp_binary64(FpBinop::Div, 0.0, 0.0, on).to_bits(),
+            DEFAULT_NAN64
+        );
         assert_eq!(fp_unary64(FpUnop::Sqrt, -1.0, on).to_bits(), DEFAULT_NAN64);
-        assert_eq!(fp_binary32(FpBinop::Mul, f32::NAN, 0.0, on).to_bits(), DEFAULT_NAN32);
+        assert_eq!(
+            fp_binary32(FpBinop::Mul, f32::NAN, 0.0, on).to_bits(),
+            DEFAULT_NAN32
+        );
         // Without the mode the payload survives, which is how the two differ.
         assert!(fp_binary64(FpBinop::Add, quiet, quiet, off).is_nan());
-        assert_ne!(fp_binary64(FpBinop::Add, quiet, quiet, off).to_bits(), DEFAULT_NAN64);
+        assert_ne!(
+            fp_binary64(FpBinop::Add, quiet, quiet, off).to_bits(),
+            DEFAULT_NAN64
+        );
     }
 
     #[test]
     fn flush_to_zero_mode_removes_denormals() {
-        let on = FpEnv { round: FpRMode::Nearest, flush: true, default_nan: false };
+        let on = FpEnv {
+            round: FpRMode::Nearest,
+            flush: true,
+            default_nan: false,
+        };
         let off = FpEnv { flush: false, ..on };
         let sub = f64::from_bits(1);
         assert_eq!(fp_binary64(FpBinop::Add, sub, 0.0, on), 0.0);
@@ -2262,7 +2731,10 @@ mod tests {
         let raw = i64::MAX as u64;
         let down = int_to_fp64(raw, false, true, env(FpRMode::Zero));
         assert!(down < i64::MAX as f64);
-        assert_eq!(int_to_fp64(raw, false, true, env(FpRMode::PlusInf)), i64::MAX as f64);
+        assert_eq!(
+            int_to_fp64(raw, false, true, env(FpRMode::PlusInf)),
+            i64::MAX as f64
+        );
         // Single precision goes through the same mode.
         assert_eq!(
             int_to_fp32(u64::MAX, true, true, env(FpRMode::Zero)),
@@ -2274,7 +2746,7 @@ mod tests {
     fn an_fpcr_write_reaches_the_next_instruction() {
         let mut s = State::patterned();
         s.x[0] = 1 << 22; // FPCR.RMode = 01, toward +inf
-        // msr fpcr, x0
+                          // msr fpcr, x0
         s.step(&decode(0xD51B_4400, 0)).unwrap();
         assert_eq!(s.fpcr, 1 << 22);
         s.dwrite(1, 1.0);

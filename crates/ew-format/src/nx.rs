@@ -133,7 +133,11 @@ fn crc32c_table() -> &'static [u32; 256] {
         for (i, slot) in t.iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0x82f6_3b78 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0x82f6_3b78 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
             *slot = c;
         }
@@ -209,7 +213,10 @@ fn array32(b: &[u8], off: usize) -> [u8; 32] {
 /// absent tables (count zero) must use offset zero, as the specification says.
 fn table_range(c: &[u8], off: u64, count: usize, row: usize, name: &str) -> Result<()> {
     if count == 0 {
-        ensure!(off == 0, "the catalog has a nonempty {name} table offset with no rows");
+        ensure!(
+            off == 0,
+            "the catalog has a nonempty {name} table offset with no rows"
+        );
         return Ok(());
     }
     ensure!(
@@ -273,12 +280,20 @@ impl Nx {
     pub fn open(path: &Path) -> Result<Nx> {
         let mut f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let len = f.metadata()?.len();
-        ensure!(len >= HEADER_PAGE * 2, "{} is too short to be an NX archive", path.display());
+        ensure!(
+            len >= HEADER_PAGE * 2,
+            "{} is too short to be an NX archive",
+            path.display()
+        );
         let mut pages = vec![0u8; (HEADER_PAGE * 2) as usize];
         f.read_exact(&mut pages)?;
-        let header = match (read_slot(&pages, 0), read_slot(&pages, HEADER_PAGE as usize)) {
+        let header = match (
+            read_slot(&pages, 0),
+            read_slot(&pages, HEADER_PAGE as usize),
+        ) {
             (Some(a), Some(b)) => {
-                let same = pages[..HEADER_SIZE] == pages[HEADER_PAGE as usize..HEADER_PAGE as usize + HEADER_SIZE];
+                let same = pages[..HEADER_SIZE]
+                    == pages[HEADER_PAGE as usize..HEADER_PAGE as usize + HEADER_SIZE];
                 ensure!(
                     a.generation != b.generation || same,
                     "{} holds two different headers with the same generation",
@@ -301,19 +316,39 @@ impl Nx {
             header.archive_size,
             len
         );
-        ensure!(header.catalog_offset % 16 == 0 && header.manifest_offset % 16 == 0, "{} has an unaligned metadata region", path.display());
-        ensure!(header.catalog_size >= 128 && header.catalog_size <= MAX_CATALOG, "{} has an unusable catalog size", path.display());
+        ensure!(
+            header.catalog_offset % 16 == 0 && header.manifest_offset % 16 == 0,
+            "{} has an unaligned metadata region",
+            path.display()
+        );
+        ensure!(
+            header.catalog_size >= 128 && header.catalog_size <= MAX_CATALOG,
+            "{} has an unusable catalog size",
+            path.display()
+        );
         ensure!(
             header.manifest_size >= 96 && header.manifest_size <= MAX_MANIFEST,
             "{} has an unusable manifest size",
             path.display()
         );
-        ensure!(header.check_size == CHECK_SIZE, "{} uses an unknown integrity slice size", path.display());
+        ensure!(
+            header.check_size == CHECK_SIZE,
+            "{} uses an unknown integrity slice size",
+            path.display()
+        );
 
         let catalog = read_at(&mut f, header.catalog_offset, header.catalog_size)?;
-        ensure!(sha256(&catalog) == header.catalog_sha256, "the catalog of {} does not match its digest", path.display());
+        ensure!(
+            sha256(&catalog) == header.catalog_sha256,
+            "the catalog of {} does not match its digest",
+            path.display()
+        );
         let manifest = read_at(&mut f, header.manifest_offset, header.manifest_size)?;
-        ensure!(sha256(&manifest) == header.manifest_sha256, "the manifest of {} does not match its digest", path.display());
+        ensure!(
+            sha256(&manifest) == header.manifest_sha256,
+            "the manifest of {} does not match its digest",
+            path.display()
+        );
 
         let mut nx = Nx {
             path: path.to_path_buf(),
@@ -390,7 +425,11 @@ impl Nx {
     /// root left out. Each directory record is walked once, so a cyclic
     /// manifest cannot loop here.
     pub fn tree(&self, snapshot: usize) -> Result<Vec<(String, u32, u64)>> {
-        let root = self.snapshots.get(snapshot).ok_or_else(|| anyhow!("no such snapshot"))?.root;
+        let root = self
+            .snapshots
+            .get(snapshot)
+            .ok_or_else(|| anyhow!("no such snapshot"))?
+            .root;
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         self.walk_dir(root, "", &mut seen, &mut out, 0)?;
@@ -398,7 +437,14 @@ impl Nx {
         Ok(out)
     }
 
-    fn walk_dir(&self, dir: u32, prefix: &str, seen: &mut HashSet<u32>, out: &mut Vec<(String, u32, u64)>, depth: usize) -> Result<()> {
+    fn walk_dir(
+        &self,
+        dir: u32,
+        prefix: &str,
+        seen: &mut HashSet<u32>,
+        out: &mut Vec<(String, u32, u64)>,
+        depth: usize,
+    ) -> Result<()> {
         ensure!(depth < 64, "the manifest tree is deeper than 64 levels");
         let (first, count) = *self
             .dirs
@@ -407,14 +453,26 @@ impl Nx {
         if !seen.insert(dir) {
             return Ok(());
         }
-        let end = first.checked_add(count).ok_or_else(|| anyhow!("a directory range overflows"))?;
+        let end = first
+            .checked_add(count)
+            .ok_or_else(|| anyhow!("a directory range overflows"))?;
         for i in first..end {
-            let e = self.entries.get(i as usize).ok_or_else(|| anyhow!("the manifest names an entry that does not exist"))?;
-            let path = if prefix.is_empty() { e.name.clone() } else { format!("{prefix}/{}", e.name) };
+            let e = self
+                .entries
+                .get(i as usize)
+                .ok_or_else(|| anyhow!("the manifest names an entry that does not exist"))?;
+            let path = if prefix.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{prefix}/{}", e.name)
+            };
             if e.dir {
                 self.walk_dir(e.target, &path, seen, out, depth + 1)?;
             } else {
-                let f = self.files.get(e.target as usize).ok_or_else(|| anyhow!("the manifest names a file that does not exist"))?;
+                let f = self
+                    .files
+                    .get(e.target as usize)
+                    .ok_or_else(|| anyhow!("the manifest names a file that does not exist"))?;
                 out.push((path, e.target, f.size));
             }
         }
@@ -423,19 +481,34 @@ impl Nx {
 
     /// The bytes of a file, with every block checked against its CRC-32C slices.
     pub fn read(&self, file: u32) -> Result<Vec<u8>> {
-        let f = self.files.get(file as usize).ok_or_else(|| anyhow!("no such file"))?;
-        let mut fh = File::open(&self.path).with_context(|| format!("opening {}", self.path.display()))?;
+        let f = self
+            .files
+            .get(file as usize)
+            .ok_or_else(|| anyhow!("no such file"))?;
+        let mut fh =
+            File::open(&self.path).with_context(|| format!("opening {}", self.path.display()))?;
         let mut out = Vec::with_capacity(f.size as usize);
         for i in 0..f.block_count {
             let r = *self
                 .block_refs
-                .get(f.first_block.checked_add(i).ok_or_else(|| anyhow!("a file's block range overflows"))? as usize)
+                .get(
+                    f.first_block
+                        .checked_add(i)
+                        .ok_or_else(|| anyhow!("a file's block range overflows"))?
+                        as usize,
+                )
                 .ok_or_else(|| anyhow!("the file names a block reference that does not exist"))?;
-            let b = self.blocks.get(r as usize).ok_or_else(|| anyhow!("the file names a block that does not exist"))?;
+            let b = self
+                .blocks
+                .get(r as usize)
+                .ok_or_else(|| anyhow!("the file names a block that does not exist"))?;
             out.extend_from_slice(&self.read_block(&mut fh, b)?);
         }
         out.truncate(f.size as usize);
-        ensure!(out.len() as u64 == f.size, "a file decodes to the wrong size");
+        ensure!(
+            out.len() as u64 == f.size,
+            "a file decodes to the wrong size"
+        );
         Ok(out)
     }
 
@@ -445,7 +518,10 @@ impl Nx {
         f.read_exact(&mut stored)?;
         let data = match b.codec {
             0 => {
-                ensure!(b.stored == b.logical, "a RAW block stores a different size than it declares");
+                ensure!(
+                    b.stored == b.logical,
+                    "a RAW block stores a different size than it declares"
+                );
                 stored
             }
             1 => {
@@ -458,7 +534,10 @@ impl Nx {
             }
             other => bail!("a block uses codec {other}, which this build does not know"),
         };
-        ensure!(data.len() as u32 == b.logical, "a block decodes to the wrong size");
+        ensure!(
+            data.len() as u32 == b.logical,
+            "a block decodes to the wrong size"
+        );
         // The integrity table is one CRC-32C per 16 KiB slice of a block, and
         // every slice must have one: a missing entry is damage, not permission
         // to return unchecked bytes.
@@ -477,21 +556,48 @@ impl Nx {
     }
 
     fn parse_catalog(&mut self, c: &[u8]) -> Result<()> {
-        ensure!(c.len() >= 128 && &c[0..4] == b"NXCT", "the catalog header is missing");
-        ensure!(u16_at(c, 4) == 1 && u16_at(c, 6) == 128, "the catalog is a version this build does not know");
-        ensure!(u64_at(c, 8) == c.len() as u64, "the catalog size does not match its header");
-        ensure!(u32_at(c, 16) == 0 && u32_at(c, 44) == 0, "the catalog has nonzero flags or reserved bytes");
-        ensure!(c[112..128].iter().all(|byte| *byte == 0), "the catalog has nonzero reserved bytes");
+        ensure!(
+            c.len() >= 128 && &c[0..4] == b"NXCT",
+            "the catalog header is missing"
+        );
+        ensure!(
+            u16_at(c, 4) == 1 && u16_at(c, 6) == 128,
+            "the catalog is a version this build does not know"
+        );
+        ensure!(
+            u64_at(c, 8) == c.len() as u64,
+            "the catalog size does not match its header"
+        );
+        ensure!(
+            u32_at(c, 16) == 0 && u32_at(c, 44) == 0,
+            "the catalog has nonzero flags or reserved bytes"
+        );
+        ensure!(
+            c[112..128].iter().all(|byte| *byte == 0),
+            "the catalog has nonzero reserved bytes"
+        );
         let apps = u32_at(c, 20) as usize;
         let programs = u32_at(c, 24) as usize;
         let snapshots = u32_at(c, 28) as usize;
         let localized = u32_at(c, 32) as usize;
         let dependencies = u32_at(c, 36) as usize;
         let extensions = u32_at(c, 40) as usize;
-        ensure!((1..=4096).contains(&apps), "the catalog application count is out of range");
-        ensure!(programs <= 16384, "the catalog program count is out of range");
-        ensure!((1..=65536).contains(&snapshots), "the catalog snapshot count is out of range");
-        ensure!(localized <= 16384 && dependencies <= 32768 && extensions <= 4096, "a catalog table count is out of range");
+        ensure!(
+            (1..=4096).contains(&apps),
+            "the catalog application count is out of range"
+        );
+        ensure!(
+            programs <= 16384,
+            "the catalog program count is out of range"
+        );
+        ensure!(
+            (1..=65536).contains(&snapshots),
+            "the catalog snapshot count is out of range"
+        );
+        ensure!(
+            localized <= 16384 && dependencies <= 32768 && extensions <= 4096,
+            "a catalog table count is out of range"
+        );
         for (off, count, row, name) in [
             (48, apps, 80, "application"),
             (56, programs, 64, "program"),
@@ -509,21 +615,35 @@ impl Nx {
             "the catalog string pool is not aligned"
         );
         let pool = c
-            .get(pool_off..pool_off.checked_add(pool_len).ok_or_else(|| anyhow!("the catalog string pool overflows"))?)
+            .get(
+                pool_off
+                    ..pool_off
+                        .checked_add(pool_len)
+                        .ok_or_else(|| anyhow!("the catalog string pool overflows"))?,
+            )
             .ok_or_else(|| anyhow!("the catalog string pool is out of range"))?;
         let string = |off: u32, len: u32| -> Result<String> {
             if off == u32::MAX || len == 0 {
                 return Ok(String::new());
             }
-            let end = (off as usize).checked_add(len as usize).ok_or_else(|| anyhow!("a catalog string range overflows"))?;
-            let s = pool.get(off as usize..end).ok_or_else(|| anyhow!("a catalog string is out of range"))?;
+            let end = (off as usize)
+                .checked_add(len as usize)
+                .ok_or_else(|| anyhow!("a catalog string range overflows"))?;
+            let s = pool
+                .get(off as usize..end)
+                .ok_or_else(|| anyhow!("a catalog string is out of range"))?;
             Ok(String::from_utf8_lossy(s).into_owned())
         };
 
         let mut at = u64_at(c, 48) as usize;
         for _ in 0..apps {
-            let b = c.get(at..at + 80).ok_or_else(|| anyhow!("the application table is truncated"))?;
-            ensure!(u16_at(b, 10) == 0, "a catalog application has nonzero reserved bytes");
+            let b = c
+                .get(at..at + 80)
+                .ok_or_else(|| anyhow!("the application table is truncated"))?;
+            ensure!(
+                u16_at(b, 10) == 0,
+                "a catalog application has nonzero reserved bytes"
+            );
             self.apps.push(Application {
                 id: u64_at(b, 0),
                 platform: b[8],
@@ -539,23 +659,39 @@ impl Nx {
         }
         let mut at = u64_at(c, 56) as usize;
         for _ in 0..programs {
-            let b = c.get(at..at + 64).ok_or_else(|| anyhow!("the program table is truncated"))?;
+            let b = c
+                .get(at..at + 64)
+                .ok_or_else(|| anyhow!("the program table is truncated"))?;
             let program = u64_at(b, 0);
             let application = u32_at(b, 8) as usize;
-            ensure!(program != 0 && application < self.apps.len(), "a catalog program is out of range");
+            ensure!(
+                program != 0 && application < self.apps.len(),
+                "a catalog program is out of range"
+            );
             self.programs.push((program, application as u32));
             at += 64;
         }
         let mut at = u64_at(c, 64) as usize;
         for _ in 0..snapshots {
-            let b = c.get(at..at + 120).ok_or_else(|| anyhow!("the snapshot table is truncated"))?;
+            let b = c
+                .get(at..at + 120)
+                .ok_or_else(|| anyhow!("the snapshot table is truncated"))?;
             let program = u32_at(b, 0);
             let kind = b[4];
             let flags = b[5];
             let build_id = array32(b, 88);
-            ensure!((kind <= 4) && (flags & !3 == 0), "a snapshot has an unknown kind or flags");
-            ensure!((flags & 1 != 0) == build_id.iter().any(|byte| *byte != 0), "a snapshot's build-id flag does not match its build id");
-            ensure!(program == u32::MAX || (program as usize) < self.programs.len(), "a snapshot names a program that does not exist");
+            ensure!(
+                (kind <= 4) && (flags & !3 == 0),
+                "a snapshot has an unknown kind or flags"
+            );
+            ensure!(
+                (flags & 1 != 0) == build_id.iter().any(|byte| *byte != 0),
+                "a snapshot's build-id flag does not match its build id"
+            );
+            ensure!(
+                program == u32::MAX || (program as usize) < self.programs.len(),
+                "a snapshot names a program that does not exist"
+            );
             self.snapshots.push(Snapshot {
                 program,
                 kind,
@@ -568,14 +704,30 @@ impl Nx {
             at += 120;
         }
         for app in &self.apps {
-            ensure!(app.id != 0 && app.flags & !3 == 0, "a catalog application has no id or unknown flags");
-            ensure!(app.snapshot_count >= 1, "a catalog application has no snapshot");
+            ensure!(
+                app.id != 0 && app.flags & !3 == 0,
+                "a catalog application has no id or unknown flags"
+            );
+            ensure!(
+                app.snapshot_count >= 1,
+                "a catalog application has no snapshot"
+            );
             let first = app.first_snapshot as usize;
             let count = app.snapshot_count as usize;
-            ensure!(first.checked_add(count).is_some_and(|end| end <= self.snapshots.len()), "an application's snapshot range is out of bounds");
+            ensure!(
+                first
+                    .checked_add(count)
+                    .is_some_and(|end| end <= self.snapshots.len()),
+                "an application's snapshot range is out of bounds"
+            );
             let first_program = app.first_program as usize;
             let program_count = app.program_count as usize;
-            ensure!(first_program.checked_add(program_count).is_some_and(|end| end <= self.programs.len()), "an application's program range is out of bounds");
+            ensure!(
+                first_program
+                    .checked_add(program_count)
+                    .is_some_and(|end| end <= self.programs.len()),
+                "an application's program range is out of bounds"
+            );
         }
         // Catalog extensions are where NX 0.3 records Source Resources. A
         // required type this reader does not implement must fail closed; an
@@ -586,47 +738,100 @@ impl Nx {
         let ext_at = u64_at(c, 88) as usize;
         for i in 0..ext_count {
             let at = ext_at + i * 32;
-            let e = c.get(at..at + 32).ok_or_else(|| anyhow!("the extension table is truncated"))?;
+            let e = c
+                .get(at..at + 32)
+                .ok_or_else(|| anyhow!("the extension table is truncated"))?;
             let type_id = u32_at(e, 0);
             let flags = u32_at(e, 4);
             let owner_kind = u16_at(e, 8);
             let owner_index = u32_at(e, 12);
             let off = u64_at(e, 16);
             let size = u64_at(e, 24);
-            ensure!(flags & !1 == 0 && owner_kind <= 3, "a catalog extension has unknown flags or an owner");
-            ensure!((owner_kind == 0) == (owner_index == u32::MAX), "a catalog extension's owner index does not match its owner kind");
-            ensure!(seen.insert((type_id, owner_kind, owner_index)), "a catalog extension is repeated");
-            let start = usize::try_from(off).map_err(|_| anyhow!("an extension payload is too large"))?;
-            let len = usize::try_from(size).map_err(|_| anyhow!("an extension payload is too large"))?;
+            ensure!(
+                flags & !1 == 0 && owner_kind <= 3,
+                "a catalog extension has unknown flags or an owner"
+            );
+            ensure!(
+                (owner_kind == 0) == (owner_index == u32::MAX),
+                "a catalog extension's owner index does not match its owner kind"
+            );
+            ensure!(
+                seen.insert((type_id, owner_kind, owner_index)),
+                "a catalog extension is repeated"
+            );
+            let start =
+                usize::try_from(off).map_err(|_| anyhow!("an extension payload is too large"))?;
+            let len =
+                usize::try_from(size).map_err(|_| anyhow!("an extension payload is too large"))?;
             let payload = c
-                .get(start..start.checked_add(len).ok_or_else(|| anyhow!("an extension payload overflows"))?)
+                .get(
+                    start
+                        ..start
+                            .checked_add(len)
+                            .ok_or_else(|| anyhow!("an extension payload overflows"))?,
+                )
                 .ok_or_else(|| anyhow!("an extension payload is out of range"))?;
             if flags & 1 != 0 && !matches!(type_id, 0x0001_0004 | 0x0001_0005 | 0x0001_0008) {
                 bail!("the catalog has an unknown required extension {type_id:#010x}");
             }
             if type_id == 0x0001_0008 {
-                ensure!(self.header.version == 3, "a Source Resource is in an NX 0.2 archive");
-                ensure!(payload.len() >= 16 && &payload[0..4] == b"NXSR", "a Source Resource payload is missing its header");
-                ensure!(u16_at(payload, 4) == 1 && u16_at(payload, 6) == 16, "a Source Resource payload has an unknown version");
+                ensure!(
+                    self.header.version == 3,
+                    "a Source Resource is in an NX 0.2 archive"
+                );
+                ensure!(
+                    payload.len() >= 16 && &payload[0..4] == b"NXSR",
+                    "a Source Resource payload is missing its header"
+                );
+                ensure!(
+                    u16_at(payload, 4) == 1 && u16_at(payload, 6) == 16,
+                    "a Source Resource payload has an unknown version"
+                );
                 let records = u32_at(payload, 8) as usize;
-                ensure!((1..=4096).contains(&records) && u32_at(payload, 12) == 0, "a Source Resource payload has an unusable count");
-                ensure!(payload.len() == 16 + records * 8, "a Source Resource payload has the wrong size");
+                ensure!(
+                    (1..=4096).contains(&records) && u32_at(payload, 12) == 0,
+                    "a Source Resource payload has an unusable count"
+                );
+                ensure!(
+                    payload.len() == 16 + records * 8,
+                    "a Source Resource payload has the wrong size"
+                );
                 has_resource = true;
             }
             if type_id == 0x0001_0005 && payload.len() >= 16 {
-                ensure!(&payload[0..4] == b"NXNM" && u16_at(payload, 4) == 1 && u16_at(payload, 6) == 16, "Snapshot Native Metadata is malformed");
+                ensure!(
+                    &payload[0..4] == b"NXNM"
+                        && u16_at(payload, 4) == 1
+                        && u16_at(payload, 6) == 16,
+                    "Snapshot Native Metadata is malformed"
+                );
                 let records = u32_at(payload, 8) as usize;
-                ensure!((1..=self.snapshots.len()).contains(&records) && u32_at(payload, 12) == 0, "Snapshot Native Metadata has an unusable count");
-                ensure!(payload.len() == 16 + records * 16, "Snapshot Native Metadata has the wrong size");
+                ensure!(
+                    (1..=self.snapshots.len()).contains(&records) && u32_at(payload, 12) == 0,
+                    "Snapshot Native Metadata has an unusable count"
+                );
+                ensure!(
+                    payload.len() == 16 + records * 16,
+                    "Snapshot Native Metadata has the wrong size"
+                );
             }
         }
-        ensure!(has_resource == (self.header.version == 3), "the header version does not match its Source Resources");
+        ensure!(
+            has_resource == (self.header.version == 3),
+            "the header version does not match its Source Resources"
+        );
         Ok(())
     }
 
     fn parse_manifest(&mut self, m: &[u8]) -> Result<()> {
-        ensure!(m.len() >= 96 && &m[0..4] == b"NXMF", "the manifest header is missing");
-        ensure!(u16_at(m, 4) == 1 && u16_at(m, 6) == 96, "the manifest is a version this build does not know");
+        ensure!(
+            m.len() >= 96 && &m[0..4] == b"NXMF",
+            "the manifest header is missing"
+        );
+        ensure!(
+            u16_at(m, 4) == 1 && u16_at(m, 6) == 96,
+            "the manifest is a version this build does not know"
+        );
         let dirs = u32_at(m, 16) as usize;
         let files = u32_at(m, 20) as usize;
         let entries = u32_at(m, 24) as usize;
@@ -634,13 +839,17 @@ impl Nx {
 
         let mut at = u64_at(m, 32) as usize;
         for _ in 0..dirs {
-            let b = m.get(at..at + 16).ok_or_else(|| anyhow!("the directory table is truncated"))?;
+            let b = m
+                .get(at..at + 16)
+                .ok_or_else(|| anyhow!("the directory table is truncated"))?;
             self.dirs.push((u32_at(b, 0), u32_at(b, 4)));
             at += 16;
         }
         let mut at = u64_at(m, 40) as usize;
         for _ in 0..files {
-            let b = m.get(at..at + 64).ok_or_else(|| anyhow!("the file table is truncated"))?;
+            let b = m
+                .get(at..at + 64)
+                .ok_or_else(|| anyhow!("the file table is truncated"))?;
             self.files.push(NxFile {
                 size: u64_at(b, 0),
                 first_block: u32_at(b, 8),
@@ -652,11 +861,17 @@ impl Nx {
         // the path pool inside it, which is why this reads from `m`.
         let mut at = u64_at(m, 48) as usize;
         for _ in 0..entries {
-            let b = m.get(at..at + 24).ok_or_else(|| anyhow!("the entry table is truncated"))?;
+            let b = m
+                .get(at..at + 24)
+                .ok_or_else(|| anyhow!("the entry table is truncated"))?;
             let off = u64_at(b, 0) as usize;
             let len = u32_at(b, 8) as usize;
-            let end = off.checked_add(len).ok_or_else(|| anyhow!("an entry name range overflows"))?;
-            let name = m.get(off..end).ok_or_else(|| anyhow!("an entry name is out of range"))?;
+            let end = off
+                .checked_add(len)
+                .ok_or_else(|| anyhow!("an entry name range overflows"))?;
+            let name = m
+                .get(off..end)
+                .ok_or_else(|| anyhow!("an entry name is out of range"))?;
             self.entries.push(Entry {
                 name: String::from_utf8_lossy(name).into_owned(),
                 target: u32_at(b, 12),
@@ -666,7 +881,9 @@ impl Nx {
         }
         let mut at = u64_at(m, 56) as usize;
         for _ in 0..refs {
-            let b = m.get(at..at + 4).ok_or_else(|| anyhow!("the block reference table is truncated"))?;
+            let b = m
+                .get(at..at + 4)
+                .ok_or_else(|| anyhow!("the block reference table is truncated"))?;
             self.block_refs.push(u32_at(b, 0));
             at += 4;
         }
@@ -674,18 +891,30 @@ impl Nx {
     }
 
     fn parse_blocks(&mut self, f: &mut File) -> Result<()> {
-        ensure!(self.header.block_count <= u32::MAX as u64, "the block count is too large");
+        ensure!(
+            self.header.block_count <= u32::MAX as u64,
+            "the block count is too large"
+        );
         let n = self.header.block_count as usize;
         if n == 0 {
-            ensure!(self.header.integrity_size == 0, "an archive without blocks must have no integrity table");
-            ensure!(sha256(&[]) == self.header.index_sha256 || self.header.index_sha256 == [0u8; 32], "the empty index does not match its digest");
+            ensure!(
+                self.header.integrity_size == 0,
+                "an archive without blocks must have no integrity table"
+            );
+            ensure!(
+                sha256(&[]) == self.header.index_sha256 || self.header.index_sha256 == [0u8; 32],
+                "the empty index does not match its digest"
+            );
             return Ok(());
         }
         let index = read_at(f, self.header.block_index_offset, (n as u64) * 24)?;
         let integrity = read_at(f, self.header.integrity_offset, self.header.integrity_size)?;
         let mut both = index.clone();
         both.extend_from_slice(&integrity);
-        ensure!(sha256(&both) == self.header.index_sha256, "the block index does not match its digest");
+        ensure!(
+            sha256(&both) == self.header.index_sha256,
+            "the block index does not match its digest"
+        );
         ensure!(integrity.len() % 4 == 0, "the integrity table is not whole");
         for i in 0..integrity.len() / 4 {
             self.checks.push(u32_at(&integrity, i * 4));
@@ -700,10 +929,7 @@ impl Nx {
                 codec: b[16],
                 first_check: u32_at(b, 20),
             };
-            ensure!(
-                block.offset >= 8192,
-                "a block lies before the data region"
-            );
+            ensure!(block.offset >= 8192, "a block lies before the data region");
             ensure!(
                 block.stored > 0 && block.stored <= 1024 * 1024 + 64 * 1024,
                 "a block has an unusable stored size"
@@ -714,25 +940,41 @@ impl Nx {
             );
             ensure!(block.codec <= 1, "a block uses an unknown codec");
             ensure!(
-                block.offset.checked_add(block.stored as u64).is_some_and(|end| end <= self.header.archive_size),
+                block
+                    .offset
+                    .checked_add(block.stored as u64)
+                    .is_some_and(|end| end <= self.header.archive_size),
                 "a block lies outside the archive"
             );
             ensure!(
                 b[17] == 0 && b[18] == 0 && b[19] == 0,
                 "a block has nonzero flags or reserved bytes"
             );
-            ensure!(block.first_check == expected_check, "a block's integrity range is not cumulative");
+            ensure!(
+                block.first_check == expected_check,
+                "a block's integrity range is not cumulative"
+            );
             let slices = block.logical.div_ceil(self.header.check_size);
             ensure!(
-                block.first_check.checked_add(slices).is_some_and(|end| end as usize <= self.checks.len()),
+                block
+                    .first_check
+                    .checked_add(slices)
+                    .is_some_and(|end| end as usize <= self.checks.len()),
                 "the integrity table does not cover a block"
             );
-            expected_check = expected_check.checked_add(slices).ok_or_else(|| anyhow!("the integrity count overflows"))?;
+            expected_check = expected_check
+                .checked_add(slices)
+                .ok_or_else(|| anyhow!("the integrity count overflows"))?;
             self.blocks.push(block);
         }
-        ensure!(expected_check as usize == self.checks.len(), "the integrity table has unused entries");
         ensure!(
-            self.block_refs.iter().all(|r| (*r as usize) < self.blocks.len()),
+            expected_check as usize == self.checks.len(),
+            "the integrity table has unused entries"
+        );
+        ensure!(
+            self.block_refs
+                .iter()
+                .all(|r| (*r as usize) < self.blocks.len()),
             "a file names a block that does not exist"
         );
         Ok(())
@@ -741,12 +983,18 @@ impl Nx {
     /// How many of the blocks are compressed, and how many bytes they hold.
     pub fn compression(&self) -> (usize, u64) {
         let compressed = self.blocks.iter().filter(|b| b.codec == 1).count();
-        (compressed, self.blocks.iter().map(|b| b.logical as u64).sum())
+        (
+            compressed,
+            self.blocks.iter().map(|b| b.logical as u64).sum(),
+        )
     }
 }
 
 fn read_at(f: &mut File, at: u64, size: u64) -> Result<Vec<u8>> {
-    ensure!(size <= usize::MAX as u64, "a region is larger than this build can hold");
+    ensure!(
+        size <= usize::MAX as u64,
+        "a region is larger than this build can hold"
+    );
     f.seek(SeekFrom::Start(at))?;
     let mut v = vec![0u8; size as usize];
     f.read_exact(&mut v)?;
@@ -759,7 +1007,10 @@ mod tests {
     use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("nx-fixtures").join(name)
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("nx-fixtures")
+            .join(name)
     }
 
     #[test]
@@ -769,9 +1020,15 @@ mod tests {
 
     #[test]
     fn crc32c_sse42_matches_the_scalar_path_at_every_remainder() {
-        let bytes: Vec<u8> = (0..=255).map(|i| (i as u8).wrapping_mul(37).wrapping_add(11)).collect();
+        let bytes: Vec<u8> = (0..=255)
+            .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
+            .collect();
         for len in 0..=bytes.len() {
-            assert_eq!(crc32c(&bytes[..len]), crc32c_scalar(&bytes[..len]), "length {len}");
+            assert_eq!(
+                crc32c(&bytes[..len]),
+                crc32c_scalar(&bytes[..len]),
+                "length {len}"
+            );
         }
     }
 
@@ -801,7 +1058,11 @@ mod tests {
         let (_, id, size) = nx.tree(nx.current(0).unwrap()).expect("tree")[0].clone();
         assert_eq!(size, 4096);
         let data = nx.read(id).expect("read");
-        assert_eq!(data, vec![data[0]; 4096], "the fixture is one repeated byte");
+        assert_eq!(
+            data,
+            vec![data[0]; 4096],
+            "the fixture is one repeated byte"
+        );
         assert_eq!(nx.compression().1, 4096);
     }
 
@@ -823,7 +1084,8 @@ mod tests {
 
     #[test]
     fn the_newest_snapshot_is_the_one_selected() {
-        let nx = Nx::open(&fixture("deleted_between_versions.nx")).expect("versioned archive opens");
+        let nx =
+            Nx::open(&fixture("deleted_between_versions.nx")).expect("versioned archive opens");
         assert_eq!(nx.snapshots().len(), 2);
         let newest = nx.current(0).expect("a snapshot");
         let oldest = (0..nx.snapshots().len()).find(|i| *i != newest).unwrap();
@@ -831,7 +1093,10 @@ mod tests {
         let old_tree = nx.tree(oldest).expect("tree");
         assert_eq!(old_tree.len(), 2);
         assert_eq!(new_tree.len(), 1);
-        assert!(new_tree.len() < old_tree.len(), "the later version removed a file");
+        assert!(
+            new_tree.len() < old_tree.len(),
+            "the later version removed a file"
+        );
     }
 
     #[test]
@@ -886,12 +1151,25 @@ mod tests {
 
     #[test]
     fn an_unknown_required_feature_or_reserved_header_byte_is_rejected() {
-        let unknown = patched_header("minimal_valid.nx", |h| h[12..14].copy_from_slice(&3u16.to_le_bytes()));
-        assert!(open_bytes(&unknown).is_err(), "an unknown required feature bit must fail closed");
+        let unknown = patched_header("minimal_valid.nx", |h| {
+            h[12..14].copy_from_slice(&3u16.to_le_bytes())
+        });
+        assert!(
+            open_bytes(&unknown).is_err(),
+            "an unknown required feature bit must fail closed"
+        );
         let reserved = patched_header("minimal_valid.nx", |h| h[228] = 1);
-        assert!(open_bytes(&reserved).is_err(), "reserved header bytes must be zero");
-        let version = patched_header("minimal_valid.nx", |h| h[6..8].copy_from_slice(&4u16.to_le_bytes()));
-        assert!(open_bytes(&version).is_err(), "an unknown wire version must fail closed");
+        assert!(
+            open_bytes(&reserved).is_err(),
+            "reserved header bytes must be zero"
+        );
+        let version = patched_header("minimal_valid.nx", |h| {
+            h[6..8].copy_from_slice(&4u16.to_le_bytes())
+        });
+        assert!(
+            open_bytes(&version).is_err(),
+            "an unknown wire version must fail closed"
+        );
     }
 
     #[test]
@@ -910,13 +1188,19 @@ mod tests {
             c[apps + 12..apps + 16].copy_from_slice(&1u32.to_le_bytes());
             c[apps + 16..apps + 20].copy_from_slice(&1u32.to_le_bytes());
         });
-        assert!(open_bytes(&bad_range).is_err(), "a program range past the program table must fail");
+        assert!(
+            open_bytes(&bad_range).is_err(),
+            "a program range past the program table must fail"
+        );
 
         let reserved = patched_catalog("minimal_valid.nx", |c| {
             let apps = u64_at(c, 48) as usize;
             c[apps + 10] = 1;
         });
-        assert!(open_bytes(&reserved).is_err(), "a nonzero application reserved byte must fail");
+        assert!(
+            open_bytes(&reserved).is_err(),
+            "a nonzero application reserved byte must fail"
+        );
     }
 
     #[test]
@@ -924,7 +1208,10 @@ mod tests {
         let mut nx = Nx::open(&fixture("raw_only.nx")).expect("raw archive opens");
         nx.checks.pop();
         let (_, id, _) = nx.tree(nx.current(0).unwrap()).expect("tree")[0].clone();
-        assert!(nx.read(id).is_err(), "a block without its CRC entry must not be returned");
+        assert!(
+            nx.read(id).is_err(),
+            "a block without its CRC entry must not be returned"
+        );
     }
 
     #[test]

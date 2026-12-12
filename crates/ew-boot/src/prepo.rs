@@ -35,7 +35,9 @@ fn clear(state: &mut State) -> HostResult {
 
 fn count(state: &mut State) -> HostResult {
     let object = state.x[0];
-    HostResult::Returned(reports(state, |r| r.counts.get(&object).copied().unwrap_or(0)))
+    HostResult::Returned(reports(state, |r| {
+        r.counts.get(&object).copied().unwrap_or(0)
+    }))
 }
 
 pub fn register(s: &mut HostServices) {

@@ -45,13 +45,17 @@ struct Fault(Option<String>);
 
 unsafe extern "C" fn mem_read(ctx: *mut c_void, addr: u64, bytes: u32) -> u64 {
     let f = unsafe { &mut *(ctx as *mut Fault) };
-    f.0.get_or_insert_with(|| format!("guest read of {bytes} byte(s) at 0x{addr:x} is outside guest memory"));
+    f.0.get_or_insert_with(|| {
+        format!("guest read of {bytes} byte(s) at 0x{addr:x} is outside guest memory")
+    });
     0
 }
 
 unsafe extern "C" fn mem_write(ctx: *mut c_void, addr: u64, _v: u64, bytes: u32) {
     let f = unsafe { &mut *(ctx as *mut Fault) };
-    f.0.get_or_insert_with(|| format!("guest write of {bytes} byte(s) at 0x{addr:x} is outside guest memory"));
+    f.0.get_or_insert_with(|| {
+        format!("guest write of {bytes} byte(s) at 0x{addr:x} is outside guest memory")
+    });
 }
 
 thread_local! {
@@ -94,7 +98,12 @@ pub struct Native {
 
 impl std::fmt::Debug for Native {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Native {{ {} functions, {} blocks }}", self.functions, self.blocks.len())
+        write!(
+            f,
+            "Native {{ {} functions, {} blocks }}",
+            self.functions,
+            self.blocks.len()
+        )
     }
 }
 
@@ -109,14 +118,20 @@ impl Library {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let h = unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr()) };
         if h.is_null() {
-            return Err(format!("could not load {}: {}", path.display(), std::io::Error::last_os_error()));
+            return Err(format!(
+                "could not load {}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
         }
         Ok(Library(h as *mut c_void))
     }
 
     fn symbol(&self, name: &str) -> Option<*const c_void> {
         let c = std::ffi::CString::new(name).ok()?;
-        let p = unsafe { windows_sys::Win32::System::LibraryLoader::GetProcAddress(self.0 as _, c.as_ptr() as _) }?;
+        let p = unsafe {
+            windows_sys::Win32::System::LibraryLoader::GetProcAddress(self.0 as _, c.as_ptr() as _)
+        }?;
         Some(p as *const c_void)
     }
 }
@@ -131,10 +146,18 @@ impl Native {
     #[cfg(windows)]
     pub fn load(path: &Path) -> Result<Native, String> {
         let lib = Library::open(path)?;
-        let shards: unsafe extern "C" fn() -> u32 =
-            unsafe { std::mem::transmute(lib.symbol("ew_native_shards").ok_or("ew_native_shards is missing: not an ew-native library")?) };
-        let shard: unsafe extern "C" fn(u32, *mut u32) -> *const Entry =
-            unsafe { std::mem::transmute(lib.symbol("ew_native_shard").ok_or("ew_native_shard is missing")?) };
+        let shards: unsafe extern "C" fn() -> u32 = unsafe {
+            std::mem::transmute(
+                lib.symbol("ew_native_shards")
+                    .ok_or("ew_native_shards is missing: not an ew-native library")?,
+            )
+        };
+        let shard: unsafe extern "C" fn(u32, *mut u32) -> *const Entry = unsafe {
+            std::mem::transmute(
+                lib.symbol("ew_native_shard")
+                    .ok_or("ew_native_shard is missing")?,
+            )
+        };
         let mut blocks = crate::FastMap::default();
         let mut functions = std::collections::HashSet::new();
         for i in 0..unsafe { shards() } {
@@ -151,7 +174,12 @@ impl Native {
             }
         }
         let chain = std::env::var("EW_NATIVE_CHAIN").map_or(true, |v| v != "0");
-        Ok(Native { _lib: lib, blocks, functions: functions.len(), chain })
+        Ok(Native {
+            _lib: lib,
+            blocks,
+            functions: functions.len(),
+            chain,
+        })
     }
 
     pub fn blocks(&self) -> usize {
@@ -248,7 +276,13 @@ pub struct Regs {
 
 impl Regs {
     pub fn of(s: &State) -> Regs {
-        Regs { x: s.x, v: s.v, sp: s.sp, pc: s.pc, nzcv: s.nzcv }
+        Regs {
+            x: s.x,
+            v: s.v,
+            sp: s.sp,
+            pc: s.pc,
+            nzcv: s.nzcv,
+        }
     }
 
     /// The first differences from `other`, as text.
@@ -256,22 +290,37 @@ impl Regs {
         let mut d = Vec::new();
         for i in 0..31 {
             if self.x[i] != other.x[i] {
-                d.push(format!("x{i} native 0x{:x} interpreter 0x{:x}", self.x[i], other.x[i]));
+                d.push(format!(
+                    "x{i} native 0x{:x} interpreter 0x{:x}",
+                    self.x[i], other.x[i]
+                ));
             }
         }
         for i in 0..32 {
             if self.v[i] != other.v[i] {
-                d.push(format!("v{i} native {:x}:{:x} interpreter {:x}:{:x}", self.v[i][1], self.v[i][0], other.v[i][1], other.v[i][0]));
+                d.push(format!(
+                    "v{i} native {:x}:{:x} interpreter {:x}:{:x}",
+                    self.v[i][1], self.v[i][0], other.v[i][1], other.v[i][0]
+                ));
             }
         }
         if self.sp != other.sp {
-            d.push(format!("sp native 0x{:x} interpreter 0x{:x}", self.sp, other.sp));
+            d.push(format!(
+                "sp native 0x{:x} interpreter 0x{:x}",
+                self.sp, other.sp
+            ));
         }
         if self.pc != other.pc {
-            d.push(format!("pc native 0x{:x} interpreter 0x{:x}", self.pc, other.pc));
+            d.push(format!(
+                "pc native 0x{:x} interpreter 0x{:x}",
+                self.pc, other.pc
+            ));
         }
         if self.nzcv != other.nzcv {
-            d.push(format!("nzcv native {:x} interpreter {:x}", self.nzcv, other.nzcv));
+            d.push(format!(
+                "nzcv native {:x} interpreter {:x}",
+                self.nzcv, other.nzcv
+            ));
         }
         d
     }
@@ -293,13 +342,15 @@ unsafe extern "C" fn overlay_read(ctx: *mut c_void, addr: u64, bytes: u32) -> u6
         let a = addr.wrapping_add(i);
         let b = match o.writes.get(&a) {
             Some(b) => *b,
-            None => match mem.get(a as usize) {
-                Some(b) => *b,
-                None => {
-                    o.fault.get_or_insert_with(|| format!("guest read of {bytes} byte(s) at 0x{addr:x} is outside guest memory"));
-                    0
+            None => {
+                match mem.get(a as usize) {
+                    Some(b) => *b,
+                    None => {
+                        o.fault.get_or_insert_with(|| format!("guest read of {bytes} byte(s) at 0x{addr:x} is outside guest memory"));
+                        0
+                    }
                 }
-            },
+            }
         };
         v |= (b as u64) << (8 * i);
     }
@@ -309,7 +360,8 @@ unsafe extern "C" fn overlay_read(ctx: *mut c_void, addr: u64, bytes: u32) -> u6
 unsafe extern "C" fn overlay_write(ctx: *mut c_void, addr: u64, value: u64, bytes: u32) {
     let o = unsafe { &mut *(ctx as *mut Overlay) };
     for i in 0..bytes as u64 {
-        o.writes.insert(addr.wrapping_add(i), (value >> (8 * i)) as u8);
+        o.writes
+            .insert(addr.wrapping_add(i), (value >> (8 * i)) as u8);
     }
 }
 
@@ -326,8 +378,18 @@ pub struct Trial {
 impl Native {
     pub fn trial(&self, f: NativeFn, state: &mut State, budget: u64) -> Trial {
         let before = Regs::of(state);
-        let (excl, tpidr, fpcr, fpsr, steps) = (state.exclusive, state.tpidr, state.fpcr, state.fpsr, state.steps);
-        let mut o = Overlay { mem: &state.mem, writes: Default::default(), fault: None };
+        let (excl, tpidr, fpcr, fpsr, steps) = (
+            state.exclusive,
+            state.tpidr,
+            state.fpcr,
+            state.fpsr,
+            state.steps,
+        );
+        let mut o = Overlay {
+            mem: &state.mem,
+            writes: Default::default(),
+            fault: None,
+        };
         let mut cpu = Cpu {
             x: state.x,
             v: state.v,
@@ -353,7 +415,13 @@ impl Native {
         };
         CLOCK.with(|c| c.set((state.host.clock, state.steps)));
         let more = unsafe { f(&mut cpu) };
-        let mut regs = Regs { x: cpu.x, v: cpu.v, sp: cpu.sp, pc: cpu.pc, nzcv: cpu.nzcv };
+        let mut regs = Regs {
+            x: cpu.x,
+            v: cpu.v,
+            sp: cpu.sp,
+            pc: cpu.pc,
+            nzcv: cpu.nzcv,
+        };
         let exit = if let Some(m) = o.fault.take() {
             Exit::Fault(m)
         } else if cpu.halted != 0 {
@@ -378,6 +446,11 @@ impl Native {
         state.fpsr = fpsr;
         state.steps = steps;
         let executed = budget.saturating_sub(cpu.budget.max(0) as u64);
-        Trial { exit, regs, writes: o.writes, executed }
+        Trial {
+            exit,
+            regs,
+            writes: o.writes,
+            executed,
+        }
     }
 }

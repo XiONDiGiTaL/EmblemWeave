@@ -8,16 +8,15 @@
 //! reads.
 
 use crate::savefile::{
-    grade, support_level, support_next_level, Convoy, Flag, Ids, Player, Slot, Story, SupportTable, Unit, GRADES,
-    MASTERY_NAMES, STAT_NAMES, SUPPORT_MAX_POINTS,
+    grade, support_level, support_next_level, Convoy, Flag, Ids, Player, Slot, Story, SupportTable,
+    Unit, GRADES, MASTERY_NAMES, STAT_NAMES, SUPPORT_MAX_POINTS,
 };
 use crate::saves::{self, Profile, ProfileMeta};
 use crate::theme;
 use crate::widgets::{self, Tone};
 use crate::App;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind,
-    Vec2,
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
@@ -181,7 +180,12 @@ struct Session {
 
 impl Session {
     fn new(saved: Edits) -> Self {
-        Self { saved, undo: Vec::new(), redo: Vec::new(), last: None }
+        Self {
+            saved,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last: None,
+        }
     }
 
     /// True when the editor holds a value that differs from the last save.
@@ -201,7 +205,10 @@ impl Session {
             .is_some_and(|(l, t)| *l == label && t.elapsed() < COALESCE);
         self.redo.clear();
         if !merge {
-            self.undo.push(Step { label: label.clone(), before: before.clone() });
+            self.undo.push(Step {
+                label: label.clone(),
+                before: before.clone(),
+            });
             if self.undo.len() > 200 {
                 self.undo.remove(0);
             }
@@ -212,14 +219,20 @@ impl Session {
     /// The state to go back to, with the label of the step that is undone.
     fn undo(&mut self, now: &Edits) -> Option<(Edits, String)> {
         let step = self.undo.pop()?;
-        self.redo.push(Step { label: step.label.clone(), before: now.clone() });
+        self.redo.push(Step {
+            label: step.label.clone(),
+            before: now.clone(),
+        });
         self.last = None;
         Some((step.before, step.label))
     }
 
     fn redo(&mut self, now: &Edits) -> Option<(Edits, String)> {
         let step = self.redo.pop()?;
-        self.undo.push(Step { label: step.label.clone(), before: now.clone() });
+        self.undo.push(Step {
+            label: step.label.clone(),
+            before: now.clone(),
+        });
         self.last = None;
         Some((step.before, step.label))
     }
@@ -392,7 +405,12 @@ fn revert_field(now: &mut Edits, saved: &Edits, f: Field) -> bool {
             }
         }
         Field::Support(i) => {
-            let Some(s) = saved.support.as_ref().and_then(|t| t.points.get(i)).map(|p| p.points) else {
+            let Some(s) = saved
+                .support
+                .as_ref()
+                .and_then(|t| t.points.get(i))
+                .map(|p| p.points)
+            else {
                 return false;
             };
             if let Some(p) = now.support.as_mut().and_then(|t| t.points.get_mut(i)) {
@@ -436,10 +454,19 @@ fn field_name(now: &Edits, f: Field) -> String {
 
 /// A small Revert that puts the saved value of one field back. `changed` is
 /// false when the field already holds that value, which disables the control.
-fn revert_button(ui: &mut egui::Ui, changed: bool, f: Field, what: &str, requests: &mut Vec<Field>) {
+fn revert_button(
+    ui: &mut egui::Ui,
+    changed: bool,
+    f: Field,
+    what: &str,
+    requests: &mut Vec<Field>,
+) {
     let hint = crate::i18n::tr("Revert {} to the saved value").replacen("{}", what, 1);
     let resp = ui
-        .add_enabled(changed, egui::Button::new(crate::i18n::tr("Revert")).small())
+        .add_enabled(
+            changed,
+            egui::Button::new(crate::i18n::tr("Revert")).small(),
+        )
         .on_hover_text(hint);
     if resp.clicked() {
         requests.push(f);
@@ -786,7 +813,10 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
                     if s.item_at == 0 {
                         0
                     } else {
-                        u16::from_le_bytes([slot.payload[c.at + s.qty_at], slot.payload[c.at + s.qty_at + 1]])
+                        u16::from_le_bytes([
+                            slot.payload[c.at + s.qty_at],
+                            slot.payload[c.at + s.qty_at + 1],
+                        ])
                     }
                 })
                 .collect()
@@ -1022,9 +1052,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
         ui.add_space(theme::SPACE_S);
-    } else if let Some(note) =
-        crate::saves::backup_named_blocker_preview(&save_dir, &recoverable)
-    {
+    } else if let Some(note) = crate::saves::backup_named_blocker_preview(&save_dir, &recoverable) {
         // The account has a current save, but only under a backup name the
         // game cannot open. Warn beside the Backups list before Play is used.
         widgets::status_line(ui, &p, Tone::Warn, "Older save only", &note);
@@ -1735,7 +1763,9 @@ fn carousel(
         && carousel_hovered
         && n > 1
         && wheel.abs() > 4.0
-        && ui.ctx().data(|d| d.get_temp::<bool>(wheel_id).unwrap_or(true))
+        && ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(wheel_id).unwrap_or(true))
     {
         action = Some(Action::Move(if wheel > 0.0 { -1 } else { 1 }));
         ui.ctx().data_mut(|d| d.insert_temp(wheel_id, false));
@@ -1843,7 +1873,9 @@ fn carousel(
         } else if active_here {
             load.on_hover_text(crate::i18n::tr("This is already the save the game reads"))
         } else if !can_load {
-            load.on_hover_text(crate::i18n::tr("This profile has no readable save. Use Manage Saves to inspect it."))
+            load.on_hover_text(crate::i18n::tr(
+                "This profile has no readable save. Use Manage Saves to inspect it.",
+            ))
         } else {
             load
         };
@@ -1866,7 +1898,9 @@ fn carousel(
             action = Some(Action::OpenFolder);
         }
         if widgets::button(ui, p, "Delete…", true)
-            .on_hover_text(crate::i18n::tr("Moves the profile folder to Backups; the current save is not changed"))
+            .on_hover_text(crate::i18n::tr(
+                "Moves the profile folder to Backups; the current save is not changed",
+            ))
             .clicked()
         {
             action = Some(Action::Delete);
@@ -1918,9 +1952,10 @@ fn draw_profile_card(
         return (response, None);
     }
     let painter = ui.painter().clone();
-    let hover = ui
-        .ctx()
-        .animate_bool(response.id.with("card-hover"), response.hovered() && !selected);
+    let hover = ui.ctx().animate_bool(
+        response.id.with("card-hover"),
+        response.hovered() && !selected,
+    );
     let focus_ring = response.has_focus();
     painter.rect_filled(rect, theme::CARD, p.surface);
     if hover > 0.0 {
@@ -1934,7 +1969,11 @@ fn draw_profile_card(
         rect,
         theme::CARD,
         Stroke::new(
-            if selected { 1.6_f32 } else { 1.0_f32 + hover * 0.4 },
+            if selected {
+                1.6_f32
+            } else {
+                1.0_f32 + hover * 0.4
+            },
             if selected {
                 p.accent
             } else if hover > 0.0 {
@@ -2093,7 +2132,8 @@ fn draw_profile_card(
     );
     let mut portrait_hit = ui.interact(
         button,
-        ui.id().with(("portrait-button", item.profile.name.as_str())),
+        ui.id()
+            .with(("portrait-button", item.profile.name.as_str())),
         Sense::click(),
     );
     let button_hover = ui.ctx().animate_bool(
@@ -2113,19 +2153,14 @@ fn draw_profile_card(
     painter.circle_stroke(
         button.center(),
         14.0,
-        Stroke::new(1.0_f32, Color32::from_white_alpha(110 + (65.0 * button_hover) as u8)),
+        Stroke::new(
+            1.0_f32,
+            Color32::from_white_alpha(110 + (65.0 * button_hover) as u8),
+        ),
     );
-    draw_pencil(
-        &painter,
-        button.center(),
-        theme::alpha(Color32::WHITE, 235),
-    );
+    draw_pencil(&painter, button.center(), theme::alpha(Color32::WHITE, 235));
     if portrait_hit.has_focus() {
-        painter.circle_stroke(
-            button.center(),
-            15.5,
-            Stroke::new(1.5_f32, p.electric),
-        );
+        painter.circle_stroke(button.center(), 15.5, Stroke::new(1.5_f32, p.electric));
     }
     portrait_hit.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Change Portrait")
@@ -2141,7 +2176,10 @@ fn draw_profile_card(
             StrokeKind::Inside,
         );
     }
-    (response.on_hover_cursor(egui::CursorIcon::PointingHand), Some(portrait_hit))
+    (
+        response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        Some(portrait_hit),
+    )
 }
 
 /// A pencil drawn from two quads and a nib triangle. The project has no icon
@@ -2190,9 +2228,10 @@ fn draw_create_card(
         return response;
     }
     let painter = ui.painter();
-    let hover = ui
-        .ctx()
-        .animate_bool(response.id.with("create-hover"), response.hovered() && !selected);
+    let hover = ui.ctx().animate_bool(
+        response.id.with("create-hover"),
+        response.hovered() && !selected,
+    );
     painter.rect_filled(rect, theme::CARD, p.panel_hi);
     if hover > 0.0 {
         painter.rect_filled(
@@ -2438,7 +2477,8 @@ fn current_slots(
             );
             if slots.is_empty() {
                 ui.label(
-                    crate::i18n::text("No save yet. Play the game or import a save below.").color(p.muted),
+                    crate::i18n::text("No save yet. Play the game or import a save below.")
+                        .color(p.muted),
                 );
             }
             egui::Grid::new("slots").num_columns(4).spacing([18.0, 6.0]).striped(true).show(ui, |ui| {
@@ -2482,7 +2522,8 @@ fn current_slots(
                     ui.end_row();
                 }
             });
-        });
+        },
+    );
 }
 
 fn create_dialog(
@@ -2518,7 +2559,11 @@ fn create_dialog(
         "An independent copy of the whole save folder.",
         540.0,
         |ui| {
-            ui.radio_value(&mut d.mode, CreateMode::Empty, crate::i18n::text("Empty profile"));
+            ui.radio_value(
+                &mut d.mode,
+                CreateMode::Empty,
+                crate::i18n::text("Empty profile"),
+            );
             ui.label(crate::i18n::text("Starts with no save. Loading it gives the game a fresh save slot to create on its next play.").size(11.5).color(p.muted));
             ui.add_space(4.0);
             ui.radio_value(
@@ -2912,7 +2957,10 @@ fn portrait_dialog(app: &mut App, ctx: &egui::Context, save_dir: &Path, p: &crat
     let Some(name) = app.saves_ui.portrait.clone() else {
         return;
     };
-    if !crate::saves::profiles(save_dir).iter().any(|profile| profile.name == name) {
+    if !crate::saves::profiles(save_dir)
+        .iter()
+        .any(|profile| profile.name == name)
+    {
         app.saves_ui.portrait = None;
         return;
     }
@@ -2950,7 +2998,10 @@ fn portrait_dialog(app: &mut App, ctx: &egui::Context, save_dir: &Path, p: &crat
             }
             None => {
                 app.config.profile_portraits.remove(&name);
-                app.notify(format!("Portrait for {name} follows the save again"), Tone::Ok);
+                app.notify(
+                    format!("Portrait for {name} follows the save again"),
+                    Tone::Ok,
+                );
             }
         }
         app.saves_ui.portrait = None;
@@ -3107,10 +3158,9 @@ fn manage_dialog(
                         parts.push(format!("{} units", slot.units))
                     }
                     if let Some(st) = s.story {
-                        parts.push(
-                            st.file_name()
-                                .unwrap_or_else(|| format!("route {} part {} chapter {}", st.route, st.part, st.chapter)),
-                        );
+                        parts.push(st.file_name().unwrap_or_else(|| {
+                            format!("route {} part {} chapter {}", st.route, st.part, st.chapter)
+                        }));
                         parts.push(st.date());
                     }
                     if let Some(n) = s.flags {
@@ -3363,7 +3413,11 @@ fn editor(
     let convoy_rows: Vec<Option<u32>> = ed
         .convoy
         .as_ref()
-        .map(|c| (0..c.slots.len()).map(|i| c.item_id(&ed.slot.payload, i)).collect())
+        .map(|c| {
+            (0..c.slots.len())
+                .map(|i| c.item_id(&ed.slot.payload, i))
+                .collect()
+        })
         .unwrap_or_default();
     let dirty_at_start = ed.dirty();
     let title = format!(
@@ -3402,7 +3456,13 @@ fn editor(
                 );
                 ui.add(egui::DragValue::new(&mut pl.gold).range(0..=9_999_999));
                 let gold_changed = ed.history.saved.player.map(|s| s.gold) != Some(pl.gold);
-                revert_button(ui, gold_changed, Field::Gold, &crate::i18n::tr("Gold"), &mut requests);
+                revert_button(
+                    ui,
+                    gold_changed,
+                    Field::Gold,
+                    &crate::i18n::tr("Gold"),
+                    &mut requests,
+                );
                 ui.add_space(18.0);
                 ui.label(
                     crate::i18n::text("Renown")
@@ -3411,7 +3471,13 @@ fn editor(
                 );
                 ui.add(egui::DragValue::new(&mut pl.renown).range(0..=999_999));
                 let renown_changed = ed.history.saved.player.map(|s| s.renown) != Some(pl.renown);
-                revert_button(ui, renown_changed, Field::Renown, &crate::i18n::tr("Renown"), &mut requests);
+                revert_button(
+                    ui,
+                    renown_changed,
+                    Field::Renown,
+                    &crate::i18n::tr("Renown"),
+                    &mut requests,
+                );
                 ui.add_space(18.0);
                 ui.label(
                     crate::i18n::text("Karma Shards")
@@ -3420,11 +3486,19 @@ fn editor(
                 );
                 ui.add(egui::DragValue::new(&mut pl.karma).range(0..=9_999_999));
                 let karma_changed = ed.history.saved.player.map(|s| s.karma) != Some(pl.karma);
-                revert_button(ui, karma_changed, Field::Karma, &crate::i18n::tr("Karma Shards"), &mut requests);
+                revert_button(
+                    ui,
+                    karma_changed,
+                    Field::Karma,
+                    &crate::i18n::tr("Karma Shards"),
+                    &mut requests,
+                );
             });
             ui.add_space(6.0);
         } else {
-            ui.label(crate::i18n::text("This slot has no player data (gold, renown).").color(p.muted));
+            ui.label(
+                crate::i18n::text("This slot has no player data (gold, renown).").color(p.muted),
+            );
         }
         if let Some(name) = ed.name.as_mut() {
             ui.horizontal(|ui| {
@@ -3439,7 +3513,13 @@ fn editor(
                         .desired_width(220.0),
                 );
                 let saved_name = ed.history.saved.name.clone().unwrap_or_default();
-                revert_button(ui, *name != saved_name, Field::Name, &crate::i18n::tr("Main character name"), &mut requests);
+                revert_button(
+                    ui,
+                    *name != saved_name,
+                    Field::Name,
+                    &crate::i18n::tr("Main character name"),
+                    &mut requests,
+                );
             });
             ui.label(
                 crate::i18n::text(format!(
@@ -3464,7 +3544,11 @@ fn editor(
                 Some(name) => format!("Story: {name}"),
                 None => format!("Story: {route}"),
             };
-            ui.label(crate::i18n::text(title).font(theme::semibold(14.0)).color(p.ink));
+            ui.label(
+                crate::i18n::text(title)
+                    .font(theme::semibold(14.0))
+                    .color(p.ink),
+            );
             ui.label(
                 crate::i18n::text(format!(
                     "The game names its chapter saves after these numbers ({route}), and its own slot card showed the same chapter. The route and the part are shown, not written."
@@ -3473,7 +3557,11 @@ fn editor(
                 .color(p.muted),
             );
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::text("Chapter").font(theme::semibold(14.0)).color(p.ink));
+                ui.label(
+                    crate::i18n::text("Chapter")
+                        .font(theme::semibold(14.0))
+                        .color(p.ink),
+                );
                 ui.add(egui::DragValue::new(&mut st.chapter).range(1..=99));
                 revert_button(
                     ui,
@@ -3483,7 +3571,11 @@ fn editor(
                     &mut requests,
                 );
                 ui.add_space(18.0);
-                ui.label(crate::i18n::text("In-game date").font(theme::semibold(14.0)).color(p.ink));
+                ui.label(
+                    crate::i18n::text("In-game date")
+                        .font(theme::semibold(14.0))
+                        .color(p.ink),
+                );
                 ui.add(egui::DragValue::new(&mut st.day).range(1..=31).speed(0.2));
                 revert_button(
                     ui,
@@ -3500,7 +3592,11 @@ fn editor(
                     &crate::i18n::tr("In-game month"),
                     &mut requests,
                 );
-                ui.add(egui::DragValue::new(&mut st.year).range(1000..=3000).speed(1.0));
+                ui.add(
+                    egui::DragValue::new(&mut st.year)
+                        .range(1000..=3000)
+                        .speed(1.0),
+                );
                 revert_button(
                     ui,
                     saved_story.map(|s| s.year) != Some(st.year),
@@ -3545,7 +3641,9 @@ fn editor(
                                 .chain(STAT_NAMES.iter())
                             {
                                 ui.label(
-                                    crate::i18n::text(*h).font(theme::semibold(12.0)).color(p.muted),
+                                    crate::i18n::text(*h)
+                                        .font(theme::semibold(12.0))
+                                        .color(p.muted),
                                 );
                             }
                             ui.end_row();
@@ -3609,7 +3707,11 @@ fn editor(
                 });
             ui.add_space(6.0);
             for (n, u) in ed.units.iter_mut().enumerate() {
-                if u.classes.is_empty() && u.masteries.is_empty() && u.items.is_empty() && u.spells.is_empty() {
+                if u.classes.is_empty()
+                    && u.masteries.is_empty()
+                    && u.items.is_empty()
+                    && u.spells.is_empty()
+                {
                     continue;
                 }
                 egui::CollapsingHeader::new(crate::i18n::text(format!("{}: class history, masteries and items", u.name)).color(p.ink)).id_salt(("unit-more", n)).show(ui, |ui| {
@@ -3773,9 +3875,11 @@ fn editor(
         } else if !ids.support_people.is_empty() {
             ui.add_space(8.0);
             ui.label(
-                crate::i18n::text("This slot has no complete support-point table for the loaded game data.")
-                    .size(12.0)
-                    .color(p.muted),
+                crate::i18n::text(
+                    "This slot has no complete support-point table for the loaded game data.",
+                )
+                .size(12.0)
+                .color(p.muted),
             );
         }
         if !ed.flags.is_empty() {
@@ -3977,7 +4081,9 @@ fn editor(
             );
             widgets::error_note(ui, p, &note);
             ui.horizontal(|ui| {
-                if widgets::primary_button(ui, p, "Throw the edits away and close", !running).clicked() {
+                if widgets::primary_button(ui, p, "Throw the edits away and close", !running)
+                    .clicked()
+                {
                     ed.confirm_discard = false;
                     close = true;
                 }
@@ -4044,7 +4150,10 @@ fn editor(
         message = Some(match result {
             Some(Ok(n)) => {
                 reopen = Some(path);
-                (format!("Restored {} bytes from the original copy", n), Tone::Ok)
+                (
+                    format!("Restored {} bytes from the original copy", n),
+                    Tone::Ok,
+                )
             }
             Some(Err(e)) => (format!("Could not restore the original: {e}"), Tone::Bad),
             None => ("The editor closed before the restore ran".into(), Tone::Bad),
@@ -4053,7 +4162,10 @@ fn editor(
     if let Some(path) = reopen {
         app.saves_ui.editor = None;
         if let Err(e) = open_slot(app, &path) {
-            message = Some((format!("The original was restored, but reopening it failed: {e}"), Tone::Warn));
+            message = Some((
+                format!("The original was restored, but reopening it failed: {e}"),
+                Tone::Warn,
+            ));
         }
     }
     if close {
@@ -4109,7 +4221,11 @@ mod editor_tests {
     use super::*;
 
     fn player(gold: u32, renown: u32, karma: u32) -> Player {
-        Player { gold, renown, karma }
+        Player {
+            gold,
+            renown,
+            karma,
+        }
     }
 
     fn unit(level: u8, exp: u8, max_hp: u16) -> Unit {
@@ -4139,10 +4255,23 @@ mod editor_tests {
             player: Some(player(100, 20, 5)),
             units: vec![unit(6, 27, 34), unit(5, 10, 30)],
             name: Some("Theodora".into()),
-            story: Some(Story { route: 3, part: 1, chapter: 4, year: 1449, month: 3, day: 1 }),
+            story: Some(Story {
+                route: 3,
+                part: 1,
+                chapter: 4,
+                year: 1449,
+                month: 3,
+                day: 1,
+            }),
             convoy: None,
             convoy_qty: vec![3, 7],
-            flags: vec![Flag { map: 0, hash: 7, value_at: 0, wide: false, value: 1 }],
+            flags: vec![Flag {
+                map: 0,
+                hash: 7,
+                value_at: 0,
+                wide: false,
+                value: 1,
+            }],
             support: None,
         }
     }
@@ -4218,7 +4347,10 @@ mod editor_tests {
         let mut other = back.clone();
         other.name = Some("Someone else".into());
         session.note(&back, &other);
-        assert!(!session.can_redo(), "a new edit drops the steps that were undone");
+        assert!(
+            !session.can_redo(),
+            "a new edit drops the steps that were undone"
+        );
     }
 
     #[test]
@@ -4237,13 +4369,20 @@ mod editor_tests {
         let mut only = now.clone();
         assert!(revert_field(&mut only, &saved, Field::Gold));
         assert_eq!(only.player.unwrap().gold, 100);
-        assert_eq!(only.player.unwrap().renown, 77, "the other player field keeps its value");
+        assert_eq!(
+            only.player.unwrap().renown,
+            77,
+            "the other player field keeps its value"
+        );
         assert_eq!(only.units[0].level, 40);
         assert_eq!(only.flags[0].value, 9);
 
         assert!(revert_field(&mut only, &saved, Field::UnitLevel(0)));
         assert_eq!(only.units[0].level, 6);
-        assert_eq!(only.units[0].exp, 50, "the other field of that unit keeps its value");
+        assert_eq!(
+            only.units[0].exp, 50,
+            "the other field of that unit keeps its value"
+        );
 
         assert!(revert_field(&mut only, &saved, Field::ConvoyQty(1)));
         assert_eq!(only.convoy_qty, vec![3, 7]);
@@ -4327,7 +4466,11 @@ mod layout_tests {
             );
             assert!(layout.center_w <= width);
             if !layout.compact {
-                assert!(layout.side_w >= 84.0, "{width}px side card is {}", layout.side_w);
+                assert!(
+                    layout.side_w >= 84.0,
+                    "{width}px side card is {}",
+                    layout.side_w
+                );
             }
         }
     }

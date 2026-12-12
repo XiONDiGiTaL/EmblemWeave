@@ -48,7 +48,10 @@ pub struct Edge {
 
 impl Edge {
     pub fn direct(kind: EdgeKind, target: u64) -> Edge {
-        Edge { kind, target: Some(target) }
+        Edge {
+            kind,
+            target: Some(target),
+        }
     }
     pub fn terminal(kind: EdgeKind) -> Edge {
         Edge { kind, target: None }
@@ -149,7 +152,12 @@ pub fn word_at(text: &[u8], addr: u64) -> Option<u32> {
     if end > text.len() {
         return None;
     }
-    Some(u32::from_le_bytes([text[off], text[off + 1], text[off + 2], text[off + 3]]))
+    Some(u32::from_le_bytes([
+        text[off],
+        text[off + 1],
+        text[off + 2],
+        text[off + 3],
+    ]))
 }
 
 /// Entry points of other functions, used to keep a traversal inside one
@@ -324,14 +332,17 @@ mod tests {
         for expected in [0u64, 0x04, 0x14, 0x20] {
             assert!(starts.contains(&expected), "missing start 0x{expected:x}");
         }
-        assert!(starts.contains(&0x04), "call return address must be a start");
+        assert!(
+            starts.contains(&0x04),
+            "call return address must be a start"
+        );
     }
 
     #[test]
     fn straight_line_body_is_complete() {
         let text = words_to_bytes(&[
             0x9100_4020, // add x0, x1, #0x10
-            0xD65F03C0, // ret
+            0xD65F03C0,  // ret
         ]);
         let f = lift_function(&text, 0, 256).unwrap();
         assert!(f.complete);
@@ -344,11 +355,14 @@ mod tests {
         // cbz x0, +8 ; ret ; ret
         let text = words_to_bytes(&[
             0xB400_0040, // 0x00: cbz x0, 0x08
-            0xD65F03C0, // 0x04: ret
-            0xD65F03C0, // 0x08: ret
+            0xD65F03C0,  // 0x04: ret
+            0xD65F03C0,  // 0x08: ret
         ]);
         let f = lift_function(&text, 0, 256).unwrap();
-        assert!(f.complete, "both successors of a conditional branch must be recovered");
+        assert!(
+            f.complete,
+            "both successors of a conditional branch must be recovered"
+        );
         assert_eq!(f.blocks.len(), 3);
         assert_eq!(f.blocks[0].edges.len(), 2);
         assert_eq!(f.unresolved_edges, 0);

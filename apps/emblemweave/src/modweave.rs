@@ -24,7 +24,11 @@ pub const TOOL: &str = "trinity-modweave";
 const BUNDLED: &[u8] = include_bytes!("../../../assets/modweave/trinity-modweave.exe");
 
 fn exe_name() -> String {
-    if cfg!(windows) { format!("{TOOL}.exe") } else { TOOL.to_string() }
+    if cfg!(windows) {
+        format!("{TOOL}.exe")
+    } else {
+        TOOL.to_string()
+    }
 }
 
 /// Where the composition tool is looked for, in order: the environment (a
@@ -39,7 +43,10 @@ pub fn tool() -> Option<PathBuf> {
         }
     }
     let mut candidates = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
         candidates.push(dir.join(&exe));
         candidates.push(dir.join("tools").join(&exe));
     }
@@ -68,7 +75,10 @@ pub fn ensure_installed() -> Result<Option<String>, String> {
 fn install_in(dir: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
     let name = exe_name();
     let target = dir.join(&name);
-    if std::fs::read(&target).map(|have| have == bytes).unwrap_or(false) {
+    if std::fs::read(&target)
+        .map(|have| have == bytes)
+        .unwrap_or(false)
+    {
         return Ok(None);
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -157,23 +167,38 @@ fn text_at(bytes: &[u8], ptr: u64) -> Option<String> {
 /// the rows after them, and a row as long as the widest field, rounded up to
 /// eight. `None` when the bytes are not such a table.
 pub fn table_spec(bytes: &[u8]) -> Option<TableSpec> {
-    let u64_at = |o: usize| bytes.get(o..o + 8).map(|s| u64::from_le_bytes(s.try_into().unwrap()));
-    let i32_at = |o: usize| bytes.get(o..o + 4).map(|s| i32::from_le_bytes(s.try_into().unwrap()));
+    let u64_at = |o: usize| {
+        bytes
+            .get(o..o + 8)
+            .map(|s| u64::from_le_bytes(s.try_into().unwrap()))
+    };
+    let i32_at = |o: usize| {
+        bytes
+            .get(o..o + 4)
+            .map(|s| i32::from_le_bytes(s.try_into().unwrap()))
+    };
     let mut i = 32usize;
     let mut end = 0usize;
     let mut seen = std::collections::HashSet::new();
     let mut fields = Vec::new();
     while i + 32 <= bytes.len() {
-        let (Some(name_ptr), Some(type_ptr)) = (u64_at(i), u64_at(i + 8)) else { break };
-        let (Some(width), Some(offset)) = (i32_at(i + 24), i32_at(i + 28)) else { break };
+        let (Some(name_ptr), Some(type_ptr)) = (u64_at(i), u64_at(i + 8)) else {
+            break;
+        };
+        let (Some(width), Some(offset)) = (i32_at(i + 24), i32_at(i + 28)) else {
+            break;
+        };
         if width <= 0 || width > 4096 || offset < 0 {
             break;
         }
-        let (Some(name), Some(_)) = (text_at(bytes, name_ptr), text_at(bytes, type_ptr)) else { break };
+        let (Some(name), Some(_)) = (text_at(bytes, name_ptr), text_at(bytes, type_ptr)) else {
+            break;
+        };
         end = end.max(offset as usize + width as usize);
         // `NAME=OFFSET:WIDTH` is the tool's syntax, so a name carrying either
         // separator is left out rather than sent as a broken field.
-        if matches!(width, 1 | 2 | 4 | 8) && seen.insert(name.clone()) && !name.contains(['=', ':']) {
+        if matches!(width, 1 | 2 | 4 | 8) && seen.insert(name.clone()) && !name.contains(['=', ':'])
+        {
             fields.push((name, offset as u32, width as u32));
         }
         i += 32;
@@ -186,7 +211,11 @@ pub fn table_spec(bytes: &[u8]) -> Option<TableSpec> {
         return None;
     }
     fields.retain(|(_, offset, width)| (*offset as usize) + (*width as usize) <= stride as usize);
-    Some(TableSpec { table_offset: i as u64, stride, fields })
+    Some(TableSpec {
+        table_offset: i as u64,
+        stride,
+        fields,
+    })
 }
 
 /// One field write the engine applied.
@@ -214,9 +243,17 @@ pub struct Note {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// Every change fitted together; these are the writes that make the file.
-    Composed { mods: Vec<String>, applied: Vec<Applied>, output_hash: String },
+    Composed {
+        mods: Vec<String>,
+        applied: Vec<Applied>,
+        output_hash: String,
+    },
     /// The mods cannot be applied together; `reason` is the engine's sentence.
-    Refused { reason: String, conflicts: Vec<Note>, applied: Vec<Applied> },
+    Refused {
+        reason: String,
+        conflicts: Vec<Note>,
+        applied: Vec<Applied>,
+    },
     /// No composition was attempted (tool missing, baseline unreadable, or the
     /// tool failed). The page says why and keeps its old warning.
     Unavailable(String),
@@ -232,7 +269,10 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
 }
 
 fn json_str(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Reads the tool's own report. It prints provenance JSON in both cases: the
@@ -268,7 +308,11 @@ fn read_report(stdout: &str) -> Option<(Vec<Applied>, Vec<Note>)> {
                     mods: c
                         .get("mods")
                         .and_then(|m| m.as_array())
-                        .map(|m| m.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                        .map(|m| {
+                            m.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect()
+                        })
                         .unwrap_or_default(),
                     resolved: c.get("resolved").and_then(|x| x.as_bool()).unwrap_or(false),
                 })
@@ -280,7 +324,12 @@ fn read_report(stdout: &str) -> Option<(Vec<Applied>, Vec<Note>)> {
 
 /// Compose one shared asset from the player's baseline and each mod's copy.
 /// Never writes the result anywhere: the report is the answer.
-pub fn compose(base: &Path, asset: &str, mods: &[(String, PathBuf)], cache: Option<&Path>) -> Outcome {
+pub fn compose(
+    base: &Path,
+    asset: &str,
+    mods: &[(String, PathBuf)],
+    cache: Option<&Path>,
+) -> Outcome {
     let Some(tool) = tool() else {
         return Outcome::Unavailable(format!("{TOOL} is not installed"));
     };
@@ -352,10 +401,18 @@ pub fn compose(base: &Path, asset: &str, mods: &[(String, PathBuf)], cache: Opti
     // sentence is the worst conflict's detail.
     let reason = stderr
         .lines()
-        .find_map(|l| l.trim().strip_prefix("modweave: refused:").map(|r| r.trim().to_string()))
+        .find_map(|l| {
+            l.trim()
+                .strip_prefix("modweave: refused:")
+                .map(|r| r.trim().to_string())
+        })
         .or_else(|| conflicts.first().map(|c| c.detail.clone()))
         .unwrap_or_else(|| format!("the mods could not be composed (exit {code})"));
-    Outcome::Refused { reason, conflicts, applied }
+    Outcome::Refused {
+        reason,
+        conflicts,
+        applied,
+    }
 }
 
 /// The contributing changes, grouped the way the page shows them: one line per
@@ -408,10 +465,18 @@ mod tests {
     /// `tool()` reads is written once rather than on every start.
     #[test]
     fn installs_the_bundled_tool_once() {
-        assert!(BUNDLED.starts_with(b"MZ"), "the embedded payload is a Windows executable");
+        assert!(
+            BUNDLED.starts_with(b"MZ"),
+            "the embedded payload is a Windows executable"
+        );
         let dir = temp("tool");
-        let message = install_in(&dir, BUNDLED).unwrap().expect("the first start writes the tool");
-        assert!(message.starts_with("trinity-modweave installed"), "{message}");
+        let message = install_in(&dir, BUNDLED)
+            .unwrap()
+            .expect("the first start writes the tool");
+        assert!(
+            message.starts_with("trinity-modweave installed"),
+            "{message}"
+        );
         assert_eq!(std::fs::read(dir.join(exe_name())).unwrap(), BUNDLED);
         assert!(install_in(&dir, BUNDLED).unwrap().is_none());
         let _ = std::fs::remove_dir_all(dir);
@@ -423,7 +488,9 @@ mod tests {
     fn replaces_an_older_copy_in_place() {
         let dir = temp("tool-old");
         std::fs::write(dir.join(exe_name()), b"an older build").unwrap();
-        let message = install_in(&dir, BUNDLED).unwrap().expect("a different copy is replaced");
+        let message = install_in(&dir, BUNDLED)
+            .unwrap()
+            .expect("a different copy is replaced");
         assert!(message.starts_with("trinity-modweave updated"), "{message}");
         assert_eq!(std::fs::read(dir.join(exe_name())).unwrap(), BUNDLED);
         assert!(!dir.join(format!("{}.old", exe_name())).exists());
@@ -465,7 +532,10 @@ mod tests {
         let spec = table_spec(&table()).expect("the fixture is a table");
         assert_eq!(spec.table_offset, 96);
         assert_eq!(spec.stride, 88);
-        assert_eq!(spec.fields, vec![("耐久".to_string(), 79, 1), ("値段".to_string(), 80, 4)]);
+        assert_eq!(
+            spec.fields,
+            vec![("耐久".to_string(), 79, 1), ("値段".to_string(), 80, 4)]
+        );
     }
 
     #[test]
@@ -519,13 +589,26 @@ mod tests {
                 width: 1,
                 before: String::new(),
                 after: String::new(),
-                mod_name: if i < 562 { "Weapon Durability" } else { "Firebird's Weave" }.into(),
+                mod_name: if i < 562 {
+                    "Weapon Durability"
+                } else {
+                    "Firebird's Weave"
+                }
+                .into(),
             })
             .collect();
         let lines = summary(&writes);
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with("Weapon Durability · 耐久 · 562 records (0, 1, 2, 3, …)"), "{}", lines[0]);
-        assert!(lines[1].starts_with("Firebird's Weave · 値段 · 38 records"), "{}", lines[1]);
+        assert!(
+            lines[0].starts_with("Weapon Durability · 耐久 · 562 records (0, 1, 2, 3, …)"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("Firebird's Weave · 値段 · 38 records"),
+            "{}",
+            lines[1]
+        );
         assert!(summary(&[]).is_empty());
     }
 }

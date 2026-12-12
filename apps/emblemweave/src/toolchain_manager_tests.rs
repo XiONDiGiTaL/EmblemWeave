@@ -12,9 +12,9 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 use crate::toolchain_manager::{
-    BuildConfig, BuildEvent, BuildEventEmitter, BuildSummary, ConcurrencyCalculator,
-    Platform, ToolCategory, ToolchainManager, ToolSource,
-    ToolSpec, ToolsLock, ToolVerification, VerificationStatus,
+    BuildConfig, BuildEvent, BuildEventEmitter, BuildSummary, ConcurrencyCalculator, Platform,
+    ToolCategory, ToolSource, ToolSpec, ToolVerification, ToolchainManager, ToolsLock,
+    VerificationStatus,
 };
 
 /// Create a minimal tools.lock for testing
@@ -24,28 +24,26 @@ fn create_test_tools_lock() -> ToolsLock {
         generated_at: chrono::Utc::now().to_rfc3339(),
         git_commit: None,
         platform: Platform::Windows,
-        tools: vec![
-            ToolSpec {
-                name: "test_tool".to_string(),
-                display_name: "Test Tool".to_string(),
-                category: ToolCategory::Required,
-                version: "1.0.0".to_string(),
-                min_version: Some("1.0.0".to_string()),
-                platform: Platform::All,
-                source: ToolSource::System {
-                    hint: "test".to_string(),
-                },
-                expected_path: None,
-                sha256: None,
-                archive_sha256: None,
-                version_cmd: Some(vec!["test_tool".to_string(), "--version".to_string()]),
-                version_regex: Some(r"(\d+\.\d+\.\d+)".to_string()),
-                on_path: true,
-                env_vars: BTreeMap::new(),
-                depends_on: vec![],
-                description: Some("Test tool".to_string()),
+        tools: vec![ToolSpec {
+            name: "test_tool".to_string(),
+            display_name: "Test Tool".to_string(),
+            category: ToolCategory::Required,
+            version: "1.0.0".to_string(),
+            min_version: Some("1.0.0".to_string()),
+            platform: Platform::All,
+            source: ToolSource::System {
+                hint: "test".to_string(),
             },
-        ],
+            expected_path: None,
+            sha256: None,
+            archive_sha256: None,
+            version_cmd: Some(vec!["test_tool".to_string(), "--version".to_string()]),
+            version_regex: Some(r"(\d+\.\d+\.\d+)".to_string()),
+            on_path: true,
+            env_vars: BTreeMap::new(),
+            depends_on: vec![],
+            description: Some("Test tool".to_string()),
+        }],
         metadata: BTreeMap::new(),
     }
 }
@@ -109,7 +107,9 @@ fn test_verification_missing_tool() {
         Err(e) => {
             // In restricted environments, verification may fail with access denied
             // This is acceptable for the test
-            assert!(e.to_string().contains("Access is denied") || e.to_string().contains("permission"));
+            assert!(
+                e.to_string().contains("Access is denied") || e.to_string().contains("permission")
+            );
         }
     }
 }
@@ -197,22 +197,32 @@ fn test_build_event_emitter_all_events() {
     emitter.build_started("test-fingerprint", config).unwrap();
 
     // Stage started
-    emitter.stage_started("test_stage", "Test Stage", 1, 3).unwrap();
+    emitter
+        .stage_started("test_stage", "Test Stage", 1, 3)
+        .unwrap();
 
     // Stage progress
-    emitter.stage_progress("test_stage", 0.5, "halfway").unwrap();
+    emitter
+        .stage_progress("test_stage", 0.5, "halfway")
+        .unwrap();
 
     // Stage completed
-    emitter.stage_completed("test_stage", true, Some("done".to_string())).unwrap();
+    emitter
+        .stage_completed("test_stage", true, Some("done".to_string()))
+        .unwrap();
 
     // Stage failed
     emitter.stage_failed("test_stage", "error message").unwrap();
 
     // Warning
-    emitter.warning(Some("test_stage"), "warning message").unwrap();
+    emitter
+        .warning(Some("test_stage"), "warning message")
+        .unwrap();
 
     // Error
-    emitter.error(Some("test_stage"), "error message", true).unwrap();
+    emitter
+        .error(Some("test_stage"), "error message", true)
+        .unwrap();
 
     // Build completed
     let summary = BuildSummary {
@@ -260,8 +270,18 @@ fn test_build_event_emitter_warning_error_events() {
 
     let events: Vec<BuildEvent> = rx.iter().collect();
     assert_eq!(events.len(), 2);
-    assert!(matches!(events[0], BuildEvent::Warning { stage_id: None, .. }));
-    assert!(matches!(events[1], BuildEvent::Error { stage_id: None, recoverable: false, .. }));
+    assert!(matches!(
+        events[0],
+        BuildEvent::Warning { stage_id: None, .. }
+    ));
+    assert!(matches!(
+        events[1],
+        BuildEvent::Error {
+            stage_id: None,
+            recoverable: false,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -273,7 +293,9 @@ fn test_tool_spec_serialization() {
         version: "1.0.0".to_string(),
         min_version: Some("1.0.0".to_string()),
         platform: Platform::All,
-        source: ToolSource::System { hint: "test".to_string() },
+        source: ToolSource::System {
+            hint: "test".to_string(),
+        },
         expected_path: None,
         sha256: Some("abc123".to_string()),
         archive_sha256: None,
@@ -328,7 +350,11 @@ fn test_verification_status_serialization() {
 
 #[test]
 fn test_tool_category_serialization() {
-    for cat in [ToolCategory::Required, ToolCategory::Optional, ToolCategory::Development] {
+    for cat in [
+        ToolCategory::Required,
+        ToolCategory::Optional,
+        ToolCategory::Development,
+    ] {
         let json = serde_json::to_string(&cat).unwrap();
         let deserialized: ToolCategory = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized, cat);
@@ -337,7 +363,12 @@ fn test_tool_category_serialization() {
 
 #[test]
 fn test_platform_serialization() {
-    for p in [Platform::Windows, Platform::Linux, Platform::Macos, Platform::All] {
+    for p in [
+        Platform::Windows,
+        Platform::Linux,
+        Platform::Macos,
+        Platform::All,
+    ] {
         let json = serde_json::to_string(&p).unwrap();
         let deserialized: Platform = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized, p);
@@ -347,12 +378,26 @@ fn test_platform_serialization() {
 #[test]
 fn test_tool_source_serialization() {
     let sources = vec![
-        ToolSource::Winget { id: "Test.Test".to_string() },
-        ToolSource::Scoop { bucket: Some("main".to_string()), name: "test".to_string() },
-        ToolSource::Chocolatey { name: "test".to_string() },
-        ToolSource::Download { url: "https://example.com/test.zip".to_string(), archive_type: crate::toolchain_manager::ArchiveType::Zip },
-        ToolSource::Bundled { relative_path: "tools/test.exe".to_string() },
-        ToolSource::System { hint: "install via system".to_string() },
+        ToolSource::Winget {
+            id: "Test.Test".to_string(),
+        },
+        ToolSource::Scoop {
+            bucket: Some("main".to_string()),
+            name: "test".to_string(),
+        },
+        ToolSource::Chocolatey {
+            name: "test".to_string(),
+        },
+        ToolSource::Download {
+            url: "https://example.com/test.zip".to_string(),
+            archive_type: crate::toolchain_manager::ArchiveType::Zip,
+        },
+        ToolSource::Bundled {
+            relative_path: "tools/test.exe".to_string(),
+        },
+        ToolSource::System {
+            hint: "install via system".to_string(),
+        },
     ];
 
     for source in sources {
@@ -373,8 +418,12 @@ fn test_build_env_extras() {
     let env = mgr.build_env_extras();
     assert!(!env.is_empty());
     assert!(env.iter().any(|(k, _)| k == "SCCACHE_DIR"));
-    assert!(env.iter().any(|(k, v)| k == "SCCACHE_CACHE_SIZE" && v == "4G"));
-    assert!(env.iter().any(|(k, v)| k == "SCCACHE_IDLE_TIMEOUT" && v == "600"));
+    assert!(env
+        .iter()
+        .any(|(k, v)| k == "SCCACHE_CACHE_SIZE" && v == "4G"));
+    assert!(env
+        .iter()
+        .any(|(k, v)| k == "SCCACHE_IDLE_TIMEOUT" && v == "600"));
 }
 
 #[test]
@@ -405,7 +454,9 @@ fn test_sccache_env_vars_in_tools_lock() {
         version: "0.8.1".to_string(),
         min_version: Some("0.7.0".to_string()),
         platform: Platform::All,
-        source: ToolSource::Winget { id: "Mozilla.sccache".to_string() },
+        source: ToolSource::Winget {
+            id: "Mozilla.sccache".to_string(),
+        },
         expected_path: None,
         sha256: None,
         archive_sha256: None,
@@ -414,7 +465,10 @@ fn test_sccache_env_vars_in_tools_lock() {
         on_path: true,
         env_vars: {
             let mut m = BTreeMap::new();
-            m.insert("SCCACHE_DIR".to_string(), "%LOCALAPPDATA%\\sccache".to_string());
+            m.insert(
+                "SCCACHE_DIR".to_string(),
+                "%LOCALAPPDATA%\\sccache".to_string(),
+            );
             m.insert("SCCACHE_CACHE_SIZE".to_string(), "4G".to_string());
             m.insert("SCCACHE_IDLE_TIMEOUT".to_string(), "600".to_string());
             m
@@ -423,10 +477,23 @@ fn test_sccache_env_vars_in_tools_lock() {
         description: Some("Compiler cache".to_string()),
     });
 
-    let sccache_tool = lock_with_sccache.tools.iter().find(|t| t.name == "sccache").unwrap();
-    assert_eq!(sccache_tool.env_vars.get("SCCACHE_DIR"), Some(&"%LOCALAPPDATA%\\sccache".to_string()));
-    assert_eq!(sccache_tool.env_vars.get("SCCACHE_CACHE_SIZE"), Some(&"4G".to_string()));
-    assert_eq!(sccache_tool.env_vars.get("SCCACHE_IDLE_TIMEOUT"), Some(&"600".to_string()));
+    let sccache_tool = lock_with_sccache
+        .tools
+        .iter()
+        .find(|t| t.name == "sccache")
+        .unwrap();
+    assert_eq!(
+        sccache_tool.env_vars.get("SCCACHE_DIR"),
+        Some(&"%LOCALAPPDATA%\\sccache".to_string())
+    );
+    assert_eq!(
+        sccache_tool.env_vars.get("SCCACHE_CACHE_SIZE"),
+        Some(&"4G".to_string())
+    );
+    assert_eq!(
+        sccache_tool.env_vars.get("SCCACHE_IDLE_TIMEOUT"),
+        Some(&"600".to_string())
+    );
 }
 
 #[test]
@@ -462,9 +529,13 @@ fn test_complete_event_sequence() {
     // Multiple stages
     let stages = ["stage1", "stage2", "stage3"];
     for (i, stage) in stages.iter().enumerate() {
-        emitter.stage_started(stage, &format!("{} Name", stage), i + 1, stages.len()).unwrap();
+        emitter
+            .stage_started(stage, &format!("{} Name", stage), i + 1, stages.len())
+            .unwrap();
         emitter.stage_progress(stage, 0.5, "working").unwrap();
-        emitter.stage_completed(stage, true, Some("completed".to_string())).unwrap();
+        emitter
+            .stage_completed(stage, true, Some("completed".to_string()))
+            .unwrap();
     }
 
     let summary = BuildSummary {
@@ -500,11 +571,19 @@ fn test_tools_lock_json_serialization() {
 #[test]
 fn test_tools_lock_with_metadata() {
     let mut lock = create_test_tools_lock();
-    lock.metadata.insert("schema_version".to_string(), "1".to_string());
-    lock.metadata.insert("description".to_string(), "Test lockfile".to_string());
+    lock.metadata
+        .insert("schema_version".to_string(), "1".to_string());
+    lock.metadata
+        .insert("description".to_string(), "Test lockfile".to_string());
 
     let json = serde_json::to_string(&lock).unwrap();
     let deserialized: ToolsLock = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized.metadata.get("schema_version"), Some(&"1".to_string()));
-    assert_eq!(deserialized.metadata.get("description"), Some(&"Test lockfile".to_string()));
+    assert_eq!(
+        deserialized.metadata.get("schema_version"),
+        Some(&"1".to_string())
+    );
+    assert_eq!(
+        deserialized.metadata.get("description"),
+        Some(&"Test lockfile".to_string())
+    );
 }

@@ -30,9 +30,17 @@ pub fn reports_dir() -> Option<PathBuf> {
 }
 
 pub fn reports() -> Vec<PathBuf> {
-    let Some(dir) = reports_dir() else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let Some(dir) = reports_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
     out.sort();
     out.reverse();
     out
@@ -41,7 +49,10 @@ pub fn reports() -> Vec<PathBuf> {
 /// Write a bundle beside the settings. Returns its folder.
 pub fn write_bundle(summary: &str, location: &str) -> Option<PathBuf> {
     let dir = reports_dir()?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let bundle = dir.join(format!("crash-{stamp}"));
     std::fs::create_dir_all(&bundle).ok()?;
 
@@ -61,7 +72,11 @@ pub fn write_bundle(summary: &str, location: &str) -> Option<PathBuf> {
         env!("EW_GIT_REV"),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        if cfg!(debug_assertions) { "debug" } else { "release" },
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
     );
     std::fs::write(bundle.join("summary.txt"), text).ok()?;
 
@@ -89,7 +104,10 @@ pub fn install() {
             .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
             .unwrap_or_else(|| "unknown place".into());
         if let Some(dir) = write_bundle(&info.to_string(), &location) {
-            eprintln!("EmblemWeave stopped unexpectedly. A report is in {}", dir.display());
+            eprintln!(
+                "EmblemWeave stopped unexpectedly. A report is in {}",
+                dir.display()
+            );
         }
         previous(info);
     }));
@@ -135,14 +153,21 @@ fn environment_text_with(newest: Option<std::path::PathBuf>) -> String {
     s.push_str("\n== build tools ==\n");
     // The versions matter as much as the presence: a Visual Studio too old for C++20 or a .NET runtime without a matching SDK
     // both pass a file-existence check and then fail the build (issues 10 and 11).
-    let vs = crate::engine::vc_tools_any().map(|(_, major)| format!("Visual Studio tools {major}")).unwrap_or_else(|| "no Visual Studio C++ tools found".into());
-    let dotnet = crate::engine::dotnet_sdk_major().map(|m| format!(".NET SDK {m}")).unwrap_or_else(|| "no .NET SDK".into());
+    let vs = crate::engine::vc_tools_any()
+        .map(|(_, major)| format!("Visual Studio tools {major}"))
+        .unwrap_or_else(|| "no Visual Studio C++ tools found".into());
+    let dotnet = crate::engine::dotnet_sdk_major()
+        .map(|m| format!(".NET SDK {m}"))
+        .unwrap_or_else(|| "no .NET SDK".into());
     s.push_str(&format!("found: {vs}, {dotnet}\n"));
     let missing = crate::engine::missing_tools();
     if missing.is_empty() {
         s.push_str("all found\n");
     } else {
-        let lines: Vec<String> = missing.iter().map(|m| format!("missing: {m} (`{}`)", crate::engine::install_hint(m))).collect();
+        let lines: Vec<String> = missing
+            .iter()
+            .map(|m| format!("missing: {m} (`{}`)", crate::engine::install_hint(m)))
+            .collect();
         s.push_str(&lines.join("\n"));
         s.push('\n');
     }
@@ -153,7 +178,10 @@ fn environment_text_with(newest: Option<std::path::PathBuf>) -> String {
             if let Ok(text) = std::fs::read_to_string(&path) {
                 let all: Vec<&str> = text.lines().collect();
                 let from = all.len().saturating_sub(60);
-                s.push_str(&format!("\n== last log: {} ==\n", path.file_name().unwrap_or_default().to_string_lossy()));
+                s.push_str(&format!(
+                    "\n== last log: {} ==\n",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ));
                 s.push_str(&all[from..].join("\n"));
                 s.push('\n');
                 // The error that stopped the build can be thousands of lines above the tail: CMake keeps configuring
@@ -215,7 +243,10 @@ mod tests {
 
         let out = environment_text_with(Some(path.clone()));
         assert!(out.contains("== first error in that log =="), "{out}");
-        assert!(out.contains("CMake Error at _deps/imgui-src/CMakeLists.txt:3"), "{out}");
+        assert!(
+            out.contains("CMake Error at _deps/imgui-src/CMakeLists.txt:3"),
+            "{out}"
+        );
         assert!(out.contains("the sources are incomplete"), "{out}");
         assert!(out.contains("== last log: "), "the tail is still there");
         let _ = std::fs::remove_file(&path);

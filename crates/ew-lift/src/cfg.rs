@@ -139,7 +139,11 @@ pub fn build(
                 None => break,
             };
             let op = crate::aarch64::decode(word, cur);
-            insns.push(Insn { addr: cur, word, op });
+            insns.push(Insn {
+                addr: cur,
+                word,
+                op,
+            });
             if op.is_terminal() {
                 terminated = true;
                 break;
@@ -157,7 +161,10 @@ pub fn build(
         // Terminator calls are already present above; add the ones inside the
         // block without duplicating them.
         for edge in call_edges(&insns) {
-            if !edges.iter().any(|e| e.kind == edge.kind && e.target == edge.target) {
+            if !edges
+                .iter()
+                .any(|e| e.kind == edge.kind && e.target == edge.target)
+            {
                 edges.push(edge);
             }
         }
@@ -179,7 +186,13 @@ pub fn build(
 
         blocks.insert(
             addr,
-            Block { addr, insns, edges, jump_table, terminated },
+            Block {
+                addr,
+                insns,
+                edges,
+                jump_table,
+                terminated,
+            },
         );
         // The block that crossed the budget is kept: dropping it would look
         // like the function has no code at that address. The function is
@@ -205,7 +218,10 @@ pub fn build(
 
     for block in blocks.values() {
         for insn in &block.insns {
-            if matches!(insn.op, Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }) {
+            if matches!(
+                insn.op,
+                Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }
+            ) {
                 unsupported += 1;
             }
             if insn.op.touches_memory() {
@@ -272,8 +288,8 @@ mod tests {
         put(&mut text, 0x14, 0xD61F_0120); // br x9
         put(&mut text, 0x18, 0xD65F_03C0); // default arm: ret
         put(&mut text, 0x1c, 0xD503_201F); // nop
-        // Table at 0x20: two signed byte offsets, relative to the base and
-        // scaled by four, so the targets land on the two returns below.
+                                           // Table at 0x20: two signed byte offsets, relative to the base and
+                                           // scaled by four, so the targets land on the two returns below.
         text[0x20] = 1;
         text[0x21] = 2;
         put(&mut text, 0x24, 0xD65F_03C0); // ret

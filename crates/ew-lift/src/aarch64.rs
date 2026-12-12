@@ -150,7 +150,10 @@ impl Extend {
     }
 
     pub fn is_signed(self) -> bool {
-        matches!(self, Extend::Sxtb | Extend::Sxth | Extend::Sxtw | Extend::Sxtx)
+        matches!(
+            self,
+            Extend::Sxtb | Extend::Sxth | Extend::Sxtw | Extend::Sxtx
+        )
     }
 }
 
@@ -422,24 +425,63 @@ pub mod sysreg {
 pub enum Op {
     Nop,
     /// `b` — unconditional branch to an absolute guest address.
-    B { target: u64 },
+    B {
+        target: u64,
+    },
     /// `bl` — call, setting x30.
-    Bl { target: u64 },
+    Bl {
+        target: u64,
+    },
     /// `b.cond`
-    BCond { cond: Cond, target: u64 },
+    BCond {
+        cond: Cond,
+        target: u64,
+    },
     /// `cbz` / `cbnz`
-    CompareBranchZero { rt: u8, target: u64, nonzero: bool, is64: bool },
+    CompareBranchZero {
+        rt: u8,
+        target: u64,
+        nonzero: bool,
+        is64: bool,
+    },
     /// `tbz` / `tbnz`
-    TestBitBranch { rt: u8, bit: u8, target: u64, nonzero: bool },
-    Br { rn: u8 },
-    Blr { rn: u8 },
-    Ret { rn: u8 },
+    TestBitBranch {
+        rt: u8,
+        bit: u8,
+        target: u64,
+        nonzero: bool,
+    },
+    Br {
+        rn: u8,
+    },
+    Blr {
+        rn: u8,
+    },
+    Ret {
+        rn: u8,
+    },
     /// `adr` / `adrp`
-    Adr { rd: u8, target: u64 },
+    Adr {
+        rd: u8,
+        target: u64,
+    },
     /// `movz` / `movn` / `movk` — `kind` is 0/1/2 respectively.
-    MoveWide { rd: u8, imm: u16, shift: u8, kind: u8, is64: bool },
+    MoveWide {
+        rd: u8,
+        imm: u16,
+        shift: u8,
+        kind: u8,
+        is64: bool,
+    },
     /// `add`/`sub` with an immediate (covers `cmp`/`cmn` when `set_flags`).
-    AddSubImm { rd: u8, rn: u8, imm: u32, sub: bool, set_flags: bool, is64: bool },
+    AddSubImm {
+        rd: u8,
+        rn: u8,
+        imm: u32,
+        sub: bool,
+        set_flags: bool,
+        is64: bool,
+    },
     /// `add`/`sub` with a shifted register.
     AddSubReg {
         rd: u8,
@@ -452,7 +494,14 @@ pub enum Op {
         is64: bool,
     },
     /// `and`/`orr`/`eor`/`ands` with a bitmask immediate.
-    LogicalImm { rd: u8, rn: u8, imm: u64, op: LogicalOp, set_flags: bool, is64: bool },
+    LogicalImm {
+        rd: u8,
+        rn: u8,
+        imm: u64,
+        op: LogicalOp,
+        set_flags: bool,
+        is64: bool,
+    },
     /// `and`/`orr`/`eor`/`ands` with a shifted register (covers `mov` reg),
     /// and with `invert` (bit 21) their inverting forms `bic`/`orn`/`eon`/
     /// `bics` (covers `mvn`): the shifted operand is complemented first.
@@ -493,11 +542,29 @@ pub enum Op {
         is64: bool,
     },
     /// `ldr` literal from the text section.
-    LoadLiteral { rt: u8, target: u64, is64: bool },
+    LoadLiteral {
+        rt: u8,
+        target: u64,
+        is64: bool,
+    },
     /// `madd`/`msub`.
-    MultiplyAdd { rd: u8, rn: u8, rm: u8, ra: u8, sub: bool, is64: bool },
+    MultiplyAdd {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        ra: u8,
+        sub: bool,
+        is64: bool,
+    },
     /// `csel`/`csinc`/`csinv`/`csneg` — `kind` is 0..3.
-    CondSelect { rd: u8, rn: u8, rm: u8, cond: Cond, kind: u8, is64: bool },
+    CondSelect {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        cond: Cond,
+        kind: u8,
+        is64: bool,
+    },
     /// `add`/`sub` with an extended register operand, e.g. `add x9, x9, w8, sxtw #2`.
     AddSubExt {
         rd: u8,
@@ -512,7 +579,14 @@ pub enum Op {
     },
     /// `sbfm`/`bfm`/`ubfm`, which also cover `sbfx`, `ubfx`, `sbfiz`, `ubfiz`,
     /// `bfi`, `bfxil`, `lsl`, `lsr` and `asr` with an immediate.
-    Bitfield { rd: u8, rn: u8, immr: u8, imms: u8, opc: u8, is64: bool },
+    Bitfield {
+        rd: u8,
+        rn: u8,
+        immr: u8,
+        imms: u8,
+        opc: u8,
+        is64: bool,
+    },
     /// `ldr`/`str` with a register offset and an extend, e.g. `ldrb w10, [x9, w8, uxtw]`.
     LoadStoreReg {
         rt: u8,
@@ -526,14 +600,38 @@ pub enum Op {
         is64: bool,
     },
     /// `smaddl`/`smull`/`smsubl` and their unsigned forms.
-    MulLong { rd: u8, rn: u8, rm: u8, ra: u8, sub: bool, unsigned: bool },
+    MulLong {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        ra: u8,
+        sub: bool,
+        unsigned: bool,
+    },
     /// `udiv`, `sdiv`, `lslv`, `lsrv`, `asrv`, `rorv`.
-    DataProc2 { rd: u8, rn: u8, rm: u8, op: DataOp2, is64: bool },
+    DataProc2 {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        op: DataOp2,
+        is64: bool,
+    },
     /// `rbit`, `rev16`, `rev32`, `rev`, `clz`, `cls`.
-    BitScan { rd: u8, rn: u8, op: BitScan, is64: bool },
+    BitScan {
+        rd: u8,
+        rn: u8,
+        op: BitScan,
+        is64: bool,
+    },
     /// `crc32b`, `crc32h`, `crc32w`, `crc32x` and the `crc32c` Castagnoli forms.
     /// `bytes` is the operand width the produced CRC absorbs: 1, 2, 4 or 8.
-    Crc32 { rd: u8, rn: u8, rm: u8, bytes: u8, castagnoli: bool },
+    Crc32 {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        bytes: u8,
+        castagnoli: bool,
+    },
     /// `ccmp` / `ccmn`, with either a register or a five-bit immediate.
     CondCompare {
         rn: u8,
@@ -560,9 +658,24 @@ pub enum Op {
         bytes: u8,
     },
     /// `ldr`/`str` of a SIMD/FP register, byte for byte.
-    VectorLoadStore { rt: u8, rn: u8, offset: i64, bytes: u8, load: bool, mode: MemMode },
+    VectorLoadStore {
+        rt: u8,
+        rn: u8,
+        offset: i64,
+        bytes: u8,
+        load: bool,
+        mode: MemMode,
+    },
     /// `ldr`/`str` of a SIMD/FP register with a register offset.
-    VectorLoadStoreReg { rt: u8, rn: u8, rm: u8, option: Extend, shift: u8, bytes: u8, load: bool },
+    VectorLoadStoreReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+        option: Extend,
+        shift: u8,
+        bytes: u8,
+        load: bool,
+    },
     /// `ldp`/`stp` of SIMD/FP register pairs.
     VectorLoadStorePair {
         rt: u8,
@@ -575,44 +688,124 @@ pub enum Op {
     },
     /// `movi` whose immediate is zero, which is how the compiler clears a
     /// vector register. `full` is true for the 128-bit (`v`) form.
-    VectorZero { rd: u8, full: bool },
+    VectorZero {
+        rd: u8,
+        full: bool,
+    },
     /// `fmov` between a general purpose register and a SIMD/FP register.
-    FpMoveGp { fp: u8, gp: u8, to_fp: bool, is64: bool },
+    FpMoveGp {
+        fp: u8,
+        gp: u8,
+        to_fp: bool,
+        is64: bool,
+    },
     /// `fmov` between two SIMD/FP registers of the same width.
-    FpCopy { rd: u8, rn: u8, is64: bool },
+    FpCopy {
+        rd: u8,
+        rn: u8,
+        is64: bool,
+    },
     /// Scalar floating point unary operation. `is64` is the operand width, and
     /// for `FpUnop::Cvt` it is the *source* width, because `fcvt` writes the
     /// other precision.
-    FpUnary { rd: u8, rn: u8, op: FpUnop, is64: bool },
+    FpUnary {
+        rd: u8,
+        rn: u8,
+        op: FpUnop,
+        is64: bool,
+    },
     /// Scalar floating point binary arithmetic.
-    FpBinary { rd: u8, rn: u8, rm: u8, op: FpBinop, is64: bool },
+    FpBinary {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        op: FpBinop,
+        is64: bool,
+    },
     /// `fcmp`/`fcmpe` of a register against a register. `signal` is the `e`
     /// form, which raises on a quiet NaN; the host does not model FP traps, so
     /// both forms write the same flags.
-    FpCompare { rn: u8, rm: u8, is64: bool, signal: bool },
+    FpCompare {
+        rn: u8,
+        rm: u8,
+        is64: bool,
+        signal: bool,
+    },
     /// `fcmp`/`fcmpe` against the only immediate the encoding allows, `#0.0`.
-    FpCompareZero { rn: u8, is64: bool, signal: bool },
+    FpCompareZero {
+        rn: u8,
+        is64: bool,
+        signal: bool,
+    },
     /// `fccmp`/`fccmpe`: compare when `cond` holds, otherwise write `nzcv`.
-    FpCondCompare { rn: u8, rm: u8, cond: Cond, nzcv: u8, is64: bool },
+    FpCondCompare {
+        rn: u8,
+        rm: u8,
+        cond: Cond,
+        nzcv: u8,
+        is64: bool,
+    },
     /// `fcsel`, the floating point conditional select.
-    FpCondSelect { rd: u8, rn: u8, rm: u8, cond: Cond, is64: bool },
+    FpCondSelect {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        cond: Cond,
+        is64: bool,
+    },
     /// `fcvtzs` and the rest of the float to integer conversions, with the
     /// rounding mode the encoding selects.
-    FpToInt { rd: u8, rn: u8, round: FpRound, unsigned: bool, src_is64: bool, dest_is64: bool },
+    FpToInt {
+        rd: u8,
+        rn: u8,
+        round: FpRound,
+        unsigned: bool,
+        src_is64: bool,
+        dest_is64: bool,
+    },
     /// `scvtf`/`ucvtf`: integer to floating point.
-    IntToFp { rd: u8, rn: u8, unsigned: bool, src_is64: bool, dest_is64: bool },
+    IntToFp {
+        rd: u8,
+        rn: u8,
+        unsigned: bool,
+        src_is64: bool,
+        dest_is64: bool,
+    },
     /// Fixed-point `scvtf`/`ucvtf`: the integer scaled by 2^-fbits.
-    IntToFpFixed { rd: u8, rn: u8, unsigned: bool, src_is64: bool, dest_is64: bool, fbits: u8 },
+    IntToFpFixed {
+        rd: u8,
+        rn: u8,
+        unsigned: bool,
+        src_is64: bool,
+        dest_is64: bool,
+        fbits: u8,
+    },
     /// Fixed-point `fcvtzs`/`fcvtzu`: the value scaled by 2^fbits, rounded
     /// toward zero and saturated.
-    FpToIntFixed { rd: u8, rn: u8, unsigned: bool, src_is64: bool, dest_is64: bool, fbits: u8 },
+    FpToIntFixed {
+        rd: u8,
+        rn: u8,
+        unsigned: bool,
+        src_is64: bool,
+        dest_is64: bool,
+        fbits: u8,
+    },
     /// Round to an integral value and leave the result in a floating point
     /// register (`fcvtzs s0, s1`). This is not the integer conversion: the
     /// result stays floating point, which is why clang uses it as the first
     /// step of a float to unsigned conversion.
-    FpRoundFp { rd: u8, rn: u8, round: FpRound, is64: bool },
+    FpRoundFp {
+        rd: u8,
+        rn: u8,
+        round: FpRound,
+        is64: bool,
+    },
     /// `fmov` with an eight bit encoded immediate.
-    FpMovImm { rd: u8, imm8: u8, is64: bool },
+    FpMovImm {
+        rd: u8,
+        imm8: u8,
+        is64: bool,
+    },
     /// `fmadd`, `fmsub`, `fnmadd`, `fnmsub`.
     FpMulAdd {
         rd: u8,
@@ -624,31 +817,74 @@ pub enum Op {
         is64: bool,
     },
     /// Bitfield move instruction we could not express as a simple shift.
-    UnsupportedBitfield { word: u32 },
+    UnsupportedBitfield {
+        word: u32,
+    },
     /// `extr` (and `ror` by immediate): bits `lsb..` of the concatenation `rn:rm`.
-    Extr { rd: u8, rn: u8, rm: u8, lsb: u8, is64: bool },
+    Extr {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        lsb: u8,
+        is64: bool,
+    },
     /// `ldpsw`: two 32-bit loads, each sign-extended to 64 bits.
-    LoadPairSigned { rt: u8, rt2: u8, rn: u8, offset: i64, mode: MemMode },
+    LoadPairSigned {
+        rt: u8,
+        rt2: u8,
+        rn: u8,
+        offset: i64,
+        mode: MemMode,
+    },
     /// `mrs xt, <sysreg>`: `reg` is the 15-bit op0:op1:CRn:CRm:op2 field.
-    Mrs { rt: u8, reg: u16 },
+    Mrs {
+        rt: u8,
+        reg: u16,
+    },
     /// `msr <sysreg>, xt`.
-    Msr { rt: u8, reg: u16 },
+    Msr {
+        rt: u8,
+        reg: u16,
+    },
     /// `svc #imm`: a supervisor call, handled by the host kernel layer.
-    Svc { imm: u16 },
+    Svc {
+        imm: u16,
+    },
     /// `umulh`/`smulh`: the high 64 bits of the 128-bit product.
-    MulHigh { rd: u8, rn: u8, rm: u8, unsigned: bool },
+    MulHigh {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        unsigned: bool,
+    },
     /// `ldxr`/`ldaxr`/`stxr`/`stlxr` and the pair forms `ldxp`/`stxp`.
     /// `rs` receives the store status (0 success, 1 failure).
-    Exclusive { rs: u8, rt: u8, rt2: u8, rn: u8, bytes: u8, load: bool, pair: bool },
+    Exclusive {
+        rs: u8,
+        rt: u8,
+        rt2: u8,
+        rn: u8,
+        bytes: u8,
+        load: bool,
+        pair: bool,
+    },
     /// `cas`/`casa`/`casl`/`casal` and `casp`: compare `rs` (and `rs+1`) with
     /// memory, store `rt` (and `rt+1`) when equal, return the old value in `rs`.
-    Cas { rs: u8, rt: u8, rn: u8, bytes: u8, pair: bool },
+    Cas {
+        rs: u8,
+        rt: u8,
+        rn: u8,
+        bytes: u8,
+        pair: bool,
+    },
     /// A register-only Advanced SIMD instruction (see `simd`).
     Simd(crate::simd::SimdOp),
     /// An Advanced SIMD structure load or store (see `simd`).
     SimdMem(crate::simd::SimdMem),
     /// Anything the decoder does not model.
-    Unsupported { word: u32 },
+    Unsupported {
+        word: u32,
+    },
 }
 
 impl Op {
@@ -673,9 +909,7 @@ impl Op {
     pub fn is_conditional_branch(&self) -> bool {
         matches!(
             self,
-            Op::BCond { .. }
-                | Op::CompareBranchZero { .. }
-                | Op::TestBitBranch { .. }
+            Op::BCond { .. } | Op::CompareBranchZero { .. } | Op::TestBitBranch { .. }
         )
     }
 
@@ -723,7 +957,10 @@ impl Op {
     }
 
     pub fn supports_64(&self) -> bool {
-        !matches!(self, Op::Unsupported { .. } | Op::UnsupportedBitfield { .. })
+        !matches!(
+            self,
+            Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }
+        )
     }
 }
 
@@ -788,11 +1025,33 @@ fn decode_exclusive(word: u32) -> Option<Op> {
     let rt = (word & 31) as u8;
     let bytes = 1u8 << size;
     match (o2, o1) {
-        (0, 0) => Some(Op::Exclusive { rs, rt, rt2: 31, rn, bytes, load, pair: false }),
-        (0, 1) if size >= 2 => Some(Op::Exclusive { rs, rt, rt2, rn, bytes, load, pair: true }),
+        (0, 0) => Some(Op::Exclusive {
+            rs,
+            rt,
+            rt2: 31,
+            rn,
+            bytes,
+            load,
+            pair: false,
+        }),
+        (0, 1) if size >= 2 => Some(Op::Exclusive {
+            rs,
+            rt,
+            rt2,
+            rn,
+            bytes,
+            load,
+            pair: true,
+        }),
         (0, 1) if rt2 == 31 && rs.is_multiple_of(2) && rt.is_multiple_of(2) => {
             // casp: size 00 is 32-bit pairs, 01 is 64-bit pairs.
-            Some(Op::Cas { rs, rt, rn, bytes: if size == 0 { 4 } else { 8 }, pair: true })
+            Some(Op::Cas {
+                rs,
+                rt,
+                rn,
+                bytes: if size == 0 { 4 } else { 8 },
+                pair: true,
+            })
         }
         // ldar/stlr and the limited-order ldlar/stllr: with one guest CPU
         // executing at a time they are plain loads and stores.
@@ -806,7 +1065,13 @@ fn decode_exclusive(word: u32) -> Option<Op> {
             mode: MemMode::Offset,
             is64: size == 3,
         }),
-        (1, 1) if rt2 == 31 => Some(Op::Cas { rs, rt, rn, bytes, pair: false }),
+        (1, 1) if rt2 == 31 => Some(Op::Cas {
+            rs,
+            rt,
+            rn,
+            bytes,
+            pair: false,
+        }),
         _ => None,
     }
 }
@@ -834,21 +1099,32 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
     if word & 0xFFF8_F000 == 0xD508_7000 && (word >> 16) & 7 == 3 {
         let crm = (word >> 8) & 0xF;
         let op2 = (word >> 5) & 7;
-        if matches!((crm, op2), (10, 1) | (11, 1) | (12, 1) | (13, 1) | (14, 1) | (5, 1)) {
+        if matches!(
+            (crm, op2),
+            (10, 1) | (11, 1) | (12, 1) | (13, 1) | (14, 1) | (5, 1)
+        ) {
             return Op::Nop;
         }
     }
 
     // svc #imm16
     if word & 0xFFE0_001F == 0xD400_0001 {
-        return Op::Svc { imm: ((word >> 5) & 0xFFFF) as u16 };
+        return Op::Svc {
+            imm: ((word >> 5) & 0xFFFF) as u16,
+        };
     }
     // mrs / msr (register form)
     if word & 0xFFF0_0000 == 0xD530_0000 {
-        return Op::Mrs { rt: (word & 31) as u8, reg: ((word >> 5) & 0x7FFF) as u16 };
+        return Op::Mrs {
+            rt: (word & 31) as u8,
+            reg: ((word >> 5) & 0x7FFF) as u16,
+        };
     }
     if word & 0xFFF0_0000 == 0xD510_0000 {
-        return Op::Msr { rt: (word & 31) as u8, reg: ((word >> 5) & 0x7FFF) as u16 };
+        return Op::Msr {
+            rt: (word & 31) as u8,
+            reg: ((word >> 5) & 0x7FFF) as u16,
+        };
     }
 
     // Unconditional branch immediate: b / bl
@@ -898,13 +1174,19 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
 
     // Unconditional branch register
     if word & 0xFFFF_FC1F == 0xD61F_0000 {
-        return Op::Br { rn: ((word >> 5) & 0x1F) as u8 };
+        return Op::Br {
+            rn: ((word >> 5) & 0x1F) as u8,
+        };
     }
     if word & 0xFFFF_FC1F == 0xD63F_0000 {
-        return Op::Blr { rn: ((word >> 5) & 0x1F) as u8 };
+        return Op::Blr {
+            rn: ((word >> 5) & 0x1F) as u8,
+        };
     }
     if word & 0xFFFF_FC1F == 0xD65F_0000 {
-        return Op::Ret { rn: ((word >> 5) & 0x1F) as u8 };
+        return Op::Ret {
+            rn: ((word >> 5) & 0x1F) as u8,
+        };
     }
 
     // retaa / retab: authenticated returns. Pointer authentication is a no-op
@@ -931,14 +1213,20 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
         let immlo = ((word >> 29) & 3) as u64;
         let immhi = ((word >> 5) & 0x7_FFFF) as u64;
         let imm = sext(immhi << 2 | immlo, 21);
-        return Op::Adr { rd: (word & 0x1F) as u8, target: (addr as i64).wrapping_add(imm) as u64 };
+        return Op::Adr {
+            rd: (word & 0x1F) as u8,
+            target: (addr as i64).wrapping_add(imm) as u64,
+        };
     }
     if word & 0x1F00_0000 == 0x1000_0000 && (word & 0x8000_0000) != 0 {
         let immlo = ((word >> 29) & 3) as u64;
         let immhi = ((word >> 5) & 0x7_FFFF) as u64;
         let imm = sext(immhi << 2 | immlo, 21) << 12;
         let page = addr & !0xFFF;
-        return Op::Adr { rd: (word & 0x1F) as u8, target: (page as i64).wrapping_add(imm) as u64 };
+        return Op::Adr {
+            rd: (word & 0x1F) as u8,
+            target: (page as i64).wrapping_add(imm) as u64,
+        };
     }
 
     // Move wide immediate
@@ -961,7 +1249,11 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
     // Add/subtract (immediate)
     if word & 0x1F00_0000 == 0x1100_0000 {
         let imm = (word >> 10) & 0xFFF;
-        let imm = if (word >> 22) & 1 != 0 { imm << 12 } else { imm };
+        let imm = if (word >> 22) & 1 != 0 {
+            imm << 12
+        } else {
+            imm
+        };
         return Op::AddSubImm {
             rd: (word & 0x1F) as u8,
             rn: ((word >> 5) & 0x1F) as u8,
@@ -1253,7 +1545,11 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
             bytes,
             load: opc != 0,
             signed: opc >= 2,
-            mode: if (word >> 11) & 1 != 0 { MemMode::PreIndex } else { MemMode::PostIndex },
+            mode: if (word >> 11) & 1 != 0 {
+                MemMode::PreIndex
+            } else {
+                MemMode::PostIndex
+            },
             is64: if opc >= 2 { opc == 2 } else { size == 3 },
         };
     }
@@ -1370,7 +1666,11 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
             offset: sext(((word >> 12) & 0x1FF) as u64, 9),
             bytes: vec_width(size, opc),
             load: opc & 1 != 0,
-            mode: if (word >> 11) & 1 != 0 { MemMode::PreIndex } else { MemMode::PostIndex },
+            mode: if (word >> 11) & 1 != 0 {
+                MemMode::PreIndex
+            } else {
+                MemMode::PostIndex
+            },
         };
     }
 
@@ -1415,7 +1715,10 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
     if word & 0x9FF8_0C00 == 0x0F00_0400 {
         let imm8 = (((word >> 16) & 7) << 5) | ((word >> 5) & 0x1F);
         if imm8 == 0 && (word >> 12) & 0xF == 0xE {
-            return Op::VectorZero { rd: (word & 0x1F) as u8, full: (word >> 30) & 1 != 0 };
+            return Op::VectorZero {
+                rd: (word & 0x1F) as u8,
+                full: (word >> 30) & 1 != 0,
+            };
         }
         return Op::Unsupported { word };
     }
@@ -1494,7 +1797,12 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
         if rm == 0 && (word & 0xF) == 8 {
             return Op::FpCompareZero { rn, is64, signal };
         }
-        return Op::FpCompare { rn, rm: rm as u8, is64, signal };
+        return Op::FpCompare {
+            rn,
+            rm: rm as u8,
+            is64,
+            signal,
+        };
     }
 
     // fccmp and fccmpe: the condition sits in bits 15:12 and bits 11:10 are 01.
@@ -1528,10 +1836,24 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
         if wide_int || fbits <= 32 {
             match (rmode, opcode) {
                 (0, 2) | (0, 3) => {
-                    return Op::IntToFpFixed { rd, rn, unsigned: opcode == 3, src_is64: wide_int, dest_is64: double, fbits }
+                    return Op::IntToFpFixed {
+                        rd,
+                        rn,
+                        unsigned: opcode == 3,
+                        src_is64: wide_int,
+                        dest_is64: double,
+                        fbits,
+                    }
                 }
                 (3, 0) | (3, 1) => {
-                    return Op::FpToIntFixed { rd, rn, unsigned: opcode == 1, src_is64: double, dest_is64: wide_int, fbits }
+                    return Op::FpToIntFixed {
+                        rd,
+                        rn,
+                        unsigned: opcode == 1,
+                        src_is64: double,
+                        dest_is64: wide_int,
+                        fbits,
+                    }
                 }
                 _ => {}
             }
@@ -1557,7 +1879,14 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
             };
         }
         if let Some((round, unsigned)) = FpRound::from_opcode(op) {
-            return Op::FpToInt { rd, rn, round, unsigned, src_is64: double, dest_is64: wide_int };
+            return Op::FpToInt {
+                rd,
+                rn,
+                round,
+                unsigned,
+                src_is64: double,
+                dest_is64: wide_int,
+            };
         }
         return Op::Unsupported { word };
     }
@@ -1664,9 +1993,22 @@ mod tests {
     #[test]
     fn decodes_conditional_select_kinds() {
         // csel w0, w9, w8, eq / csinc / csinv / csneg, and the 64-bit csinv.
-        for (word, kind, is64) in [(0x1a880120u32, 0u8, false), (0x1a880520, 1, false), (0x5a880120, 2, false), (0x5a880520, 3, false), (0xda880120, 2, true)] {
+        for (word, kind, is64) in [
+            (0x1a880120u32, 0u8, false),
+            (0x1a880520, 1, false),
+            (0x5a880120, 2, false),
+            (0x5a880520, 3, false),
+            (0xda880120, 2, true),
+        ] {
             match decode(word, 0) {
-                Op::CondSelect { rd: 0, rn: 9, rm: 8, cond: Cond::Eq, kind: k, is64: w } => {
+                Op::CondSelect {
+                    rd: 0,
+                    rn: 9,
+                    rm: 8,
+                    cond: Cond::Eq,
+                    kind: k,
+                    is64: w,
+                } => {
                     assert_eq!((k, w), (kind, is64), "word {word:08x}");
                 }
                 other => panic!("word {word:08x} decoded as {other:?}"),
@@ -1678,9 +2020,31 @@ mod tests {
     fn decodes_nop_and_ret() {
         assert_eq!(decode(0xD503201F, 0), Op::Nop);
         // fmov s0, #14.0 and fmov d1, #12.0 are immediates, not register moves.
-        assert_eq!(decode(0x1E26_D000, 0), Op::FpMovImm { rd: 0, imm8: 0x36, is64: false });
-        assert_eq!(decode(0x1E66_5001, 0), Op::FpMovImm { rd: 1, imm8: 0x32, is64: true });
-        assert_eq!(decode(0x1E26_0000, 0), Op::FpMoveGp { fp: 0, gp: 0, to_fp: false, is64: false });
+        assert_eq!(
+            decode(0x1E26_D000, 0),
+            Op::FpMovImm {
+                rd: 0,
+                imm8: 0x36,
+                is64: false
+            }
+        );
+        assert_eq!(
+            decode(0x1E66_5001, 0),
+            Op::FpMovImm {
+                rd: 1,
+                imm8: 0x32,
+                is64: true
+            }
+        );
+        assert_eq!(
+            decode(0x1E26_0000, 0),
+            Op::FpMoveGp {
+                fp: 0,
+                gp: 0,
+                to_fp: false,
+                is64: false
+            }
+        );
         // dsb sy, dmb ish, isb, clrex
         for word in [0xD503_3F9F, 0xD503_3BBF, 0xD503_3FDF, 0xD503_3F5F] {
             assert_eq!(decode(word, 0), Op::Nop, "{word:08x}");
@@ -1689,19 +2053,50 @@ mod tests {
         assert_eq!(decode(0xD50B_7E2B, 0), Op::Nop);
         assert_eq!(decode(0xD50B_7A20, 0), Op::Nop);
         assert_eq!(decode(0xD50B_7520, 0), Op::Nop);
-        assert_eq!(decode(0xD53B_D060, 0), Op::Mrs { rt: 0, reg: sysreg::TPIDRRO_EL0 });
-        assert_eq!(decode(0xD53B_E020, 0), Op::Mrs { rt: 0, reg: sysreg::CNTPCT_EL0 });
-        assert_eq!(decode(0xD51B_4400, 0), Op::Msr { rt: 0, reg: sysreg::FPCR });
+        assert_eq!(
+            decode(0xD53B_D060, 0),
+            Op::Mrs {
+                rt: 0,
+                reg: sysreg::TPIDRRO_EL0
+            }
+        );
+        assert_eq!(
+            decode(0xD53B_E020, 0),
+            Op::Mrs {
+                rt: 0,
+                reg: sysreg::CNTPCT_EL0
+            }
+        );
+        assert_eq!(
+            decode(0xD51B_4400, 0),
+            Op::Msr {
+                rt: 0,
+                reg: sysreg::FPCR
+            }
+        );
         assert_eq!(decode(0xD400_0B01, 0), Op::Svc { imm: 0x58 });
         // scvtf s0, w0, #31
         assert_eq!(
             decode(0x1E02_8400, 0),
-            Op::IntToFpFixed { rd: 0, rn: 0, unsigned: false, src_is64: false, dest_is64: false, fbits: 31 }
+            Op::IntToFpFixed {
+                rd: 0,
+                rn: 0,
+                unsigned: false,
+                src_is64: false,
+                dest_is64: false,
+                fbits: 31
+            }
         );
         // ldpsw x20, x11, [x19, #20]
         assert_eq!(
             decode(0x6942_AE74, 0),
-            Op::LoadPairSigned { rt: 20, rt2: 11, rn: 19, offset: 20, mode: MemMode::Offset }
+            Op::LoadPairSigned {
+                rt: 20,
+                rt2: 11,
+                rn: 19,
+                offset: 20,
+                mode: MemMode::Offset
+            }
         );
         assert_eq!(decode(0xD65F03C0, 0), Op::Ret { rn: 30 });
     }
@@ -1751,7 +2146,13 @@ mod tests {
     fn decodes_move_wide() {
         assert_eq!(
             decode(0xD280_0020, 0),
-            Op::MoveWide { rd: 0, imm: 1, shift: 0, kind: 0, is64: true }
+            Op::MoveWide {
+                rd: 0,
+                imm: 1,
+                shift: 0,
+                kind: 0,
+                is64: true
+            }
         );
     }
 
@@ -1760,12 +2161,26 @@ mod tests {
         // add x29, sp, #0  (mov x29, sp)
         assert_eq!(
             decode(0x9100_03FD, 0),
-            Op::AddSubImm { rd: 29, rn: 31, imm: 0, sub: false, set_flags: false, is64: true }
+            Op::AddSubImm {
+                rd: 29,
+                rn: 31,
+                imm: 0,
+                sub: false,
+                set_flags: false,
+                is64: true
+            }
         );
         // sub sp, sp, #0x10  (canonical prologue stack adjustment)
         assert_eq!(
             decode(0xD100_43FF, 0),
-            Op::AddSubImm { rd: 31, rn: 31, imm: 0x10, sub: true, set_flags: false, is64: true }
+            Op::AddSubImm {
+                rd: 31,
+                rn: 31,
+                imm: 0x10,
+                sub: true,
+                set_flags: false,
+                is64: true
+            }
         );
         // add w0, w1, w2
         assert_eq!(
@@ -1784,7 +2199,14 @@ mod tests {
         // cmp w0, #1  (subs wzr, w0, #1)
         assert_eq!(
             decode(0x7100_041F, 0),
-            Op::AddSubImm { rd: 31, rn: 0, imm: 1, sub: true, set_flags: true, is64: false }
+            Op::AddSubImm {
+                rd: 31,
+                rn: 0,
+                imm: 1,
+                sub: true,
+                set_flags: true,
+                is64: false
+            }
         );
     }
 
@@ -1822,10 +2244,21 @@ mod tests {
 
     #[test]
     fn decodes_conditional_and_compare_branch() {
-        assert_eq!(decode(0x5400_0040, 0x100), Op::BCond { cond: Cond::Eq, target: 0x108 });
+        assert_eq!(
+            decode(0x5400_0040, 0x100),
+            Op::BCond {
+                cond: Cond::Eq,
+                target: 0x108
+            }
+        );
         assert_eq!(
             decode(0xB400_0040, 0x100),
-            Op::CompareBranchZero { rt: 0, target: 0x108, nonzero: false, is64: true }
+            Op::CompareBranchZero {
+                rt: 0,
+                target: 0x108,
+                nonzero: false,
+                is64: true
+            }
         );
     }
 
@@ -1852,7 +2285,15 @@ mod tests {
         // oracle found this at 0xc8e34, where the bit had been ignored.
         assert!(matches!(
             decode(0x2A28_03E8, 0),
-            Op::LogicalReg { rd: 8, rn: 31, rm: 8, op: LogicalOp::Orr, invert: true, is64: false, .. }
+            Op::LogicalReg {
+                rd: 8,
+                rn: 31,
+                rm: 8,
+                op: LogicalOp::Orr,
+                invert: true,
+                is64: false,
+                ..
+            }
         ));
     }
 
@@ -1987,34 +2428,118 @@ mod tests {
     fn decodes_bit_scan_family() {
         assert_eq!(
             decode(0xDAC0_1129, 0),
-            Op::BitScan { rd: 9, rn: 9, op: BitScan::Clz, is64: true }
+            Op::BitScan {
+                rd: 9,
+                rn: 9,
+                op: BitScan::Clz,
+                is64: true
+            }
         );
         assert_eq!(
             decode(0x5AC0_0021, 0),
-            Op::BitScan { rd: 1, rn: 1, op: BitScan::Rbit, is64: false }
+            Op::BitScan {
+                rd: 1,
+                rn: 1,
+                op: BitScan::Rbit,
+                is64: false
+            }
         );
         assert_eq!(
             decode(0xDAC0_0529, 0),
-            Op::BitScan { rd: 9, rn: 9, op: BitScan::Rev16, is64: true }
+            Op::BitScan {
+                rd: 9,
+                rn: 9,
+                op: BitScan::Rev16,
+                is64: true
+            }
         );
         assert_eq!(
             decode(0xDAC0_0D29, 0),
-            Op::BitScan { rd: 9, rn: 9, op: BitScan::Rev, is64: true }
+            Op::BitScan {
+                rd: 9,
+                rn: 9,
+                op: BitScan::Rev,
+                is64: true
+            }
         );
     }
 
     #[test]
     fn decodes_extr_mulh_and_the_exclusive_family() {
-        assert_eq!(decode(0x1389_0529, 0), Op::Extr { rd: 9, rn: 9, rm: 9, lsb: 1, is64: false });
-        assert_eq!(decode(0x9BCA_7D2A, 0), Op::MulHigh { rd: 10, rn: 9, rm: 10, unsigned: true });
-        assert_eq!(decode(0x9B48_7C08, 0), Op::MulHigh { rd: 8, rn: 0, rm: 8, unsigned: false });
+        assert_eq!(
+            decode(0x1389_0529, 0),
+            Op::Extr {
+                rd: 9,
+                rn: 9,
+                rm: 9,
+                lsb: 1,
+                is64: false
+            }
+        );
+        assert_eq!(
+            decode(0x9BCA_7D2A, 0),
+            Op::MulHigh {
+                rd: 10,
+                rn: 9,
+                rm: 10,
+                unsigned: true
+            }
+        );
+        assert_eq!(
+            decode(0x9B48_7C08, 0),
+            Op::MulHigh {
+                rd: 8,
+                rn: 0,
+                rm: 8,
+                unsigned: false
+            }
+        );
         // stlrb w22, [x8] (size 00 is the byte form)
-        assert!(matches!(decode(0x089F_FD16, 0), Op::LoadStore { rt: 22, rn: 8, offset: 0, bytes: 1, load: false, .. }));
+        assert!(matches!(
+            decode(0x089F_FD16, 0),
+            Op::LoadStore {
+                rt: 22,
+                rn: 8,
+                offset: 0,
+                bytes: 1,
+                load: false,
+                ..
+            }
+        ));
         // ldaxr x8, [x0] and stlxr w9, x10, [x0]
-        assert!(matches!(decode(0xC85F_FC08, 0), Op::Exclusive { rt: 8, rn: 0, bytes: 8, load: true, pair: false, .. }));
-        assert!(matches!(decode(0xC809_FC0A, 0), Op::Exclusive { rs: 9, rt: 10, rn: 0, bytes: 8, load: false, .. }));
+        assert!(matches!(
+            decode(0xC85F_FC08, 0),
+            Op::Exclusive {
+                rt: 8,
+                rn: 0,
+                bytes: 8,
+                load: true,
+                pair: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            decode(0xC809_FC0A, 0),
+            Op::Exclusive {
+                rs: 9,
+                rt: 10,
+                rn: 0,
+                bytes: 8,
+                load: false,
+                ..
+            }
+        ));
         // casal w1, w2, [x0]
-        assert!(matches!(decode(0x88E1_FC02, 0), Op::Cas { rs: 1, rt: 2, rn: 0, bytes: 4, pair: false }));
+        assert!(matches!(
+            decode(0x88E1_FC02, 0),
+            Op::Cas {
+                rs: 1,
+                rt: 2,
+                rn: 0,
+                bytes: 4,
+                pair: false
+            }
+        ));
     }
 
     #[test]
@@ -2026,7 +2551,10 @@ mod tests {
                 rt: 8,
                 rn: 8,
                 op: AtomicOp::Add,
-                order: AtomicOrder { acquire: false, release: false },
+                order: AtomicOrder {
+                    acquire: false,
+                    release: false
+                },
                 bytes: 8,
             }
         );
@@ -2038,7 +2566,10 @@ mod tests {
                 rt: 8,
                 rn: 8,
                 op: AtomicOp::Add,
-                order: AtomicOrder { acquire: true, release: true },
+                order: AtomicOrder {
+                    acquire: true,
+                    release: true
+                },
                 bytes: 4,
             }
         );
@@ -2050,7 +2581,10 @@ mod tests {
                 rt: 8,
                 rn: 8,
                 op: AtomicOp::Swap,
-                order: AtomicOrder { acquire: false, release: false },
+                order: AtomicOrder {
+                    acquire: false,
+                    release: false
+                },
                 bytes: 8,
             }
         );
@@ -2116,17 +2650,37 @@ mod tests {
                 mode: MemMode::Offset,
             }
         );
-        assert_eq!(decode(0x2F00_E400, 0), Op::VectorZero { rd: 0, full: false });
+        assert_eq!(
+            decode(0x2F00_E400, 0),
+            Op::VectorZero { rd: 0, full: false }
+        );
         assert_eq!(decode(0x6F00_E400, 0), Op::VectorZero { rd: 0, full: true });
         assert_eq!(
             decode(0x1E27_0101, 0),
-            Op::FpMoveGp { fp: 1, gp: 8, to_fp: true, is64: false }
+            Op::FpMoveGp {
+                fp: 1,
+                gp: 8,
+                to_fp: true,
+                is64: false
+            }
         );
         assert_eq!(
             decode(0x9E66_00A2, 0),
-            Op::FpMoveGp { fp: 5, gp: 2, to_fp: false, is64: true }
+            Op::FpMoveGp {
+                fp: 5,
+                gp: 2,
+                to_fp: false,
+                is64: true
+            }
         );
-        assert_eq!(decode(0x1E60_4083, 0), Op::FpCopy { rd: 3, rn: 4, is64: true });
+        assert_eq!(
+            decode(0x1E60_4083, 0),
+            Op::FpCopy {
+                rd: 3,
+                rn: 4,
+                is64: true
+            }
+        );
     }
 
     #[test]
@@ -2168,7 +2722,14 @@ mod tests {
         // msub x11, x12, x9, x11
         assert_eq!(
             decode(0x9B09_AD8B, 0),
-            Op::MultiplyAdd { rd: 11, rn: 12, rm: 9, ra: 11, sub: true, is64: true }
+            Op::MultiplyAdd {
+                rd: 11,
+                rn: 12,
+                rm: 9,
+                ra: 11,
+                sub: true,
+                is64: true
+            }
         );
     }
 
@@ -2223,32 +2784,74 @@ mod tests {
         // sbfx w0, w1, #3, #5
         assert_eq!(
             decode(0x1303_1C20, 0),
-            Op::Bitfield { rd: 0, rn: 1, immr: 3, imms: 7, opc: 0, is64: false }
+            Op::Bitfield {
+                rd: 0,
+                rn: 1,
+                immr: 3,
+                imms: 7,
+                opc: 0,
+                is64: false
+            }
         );
         // ubfx x0, x1, #3, #5
         assert_eq!(
             decode(0xD343_1C20, 0),
-            Op::Bitfield { rd: 0, rn: 1, immr: 3, imms: 7, opc: 2, is64: true }
+            Op::Bitfield {
+                rd: 0,
+                rn: 1,
+                immr: 3,
+                imms: 7,
+                opc: 2,
+                is64: true
+            }
         );
         // ubfiz w0, w1, #3, #5
         assert_eq!(
             decode(0x531D_1020, 0),
-            Op::Bitfield { rd: 0, rn: 1, immr: 29, imms: 4, opc: 2, is64: false }
+            Op::Bitfield {
+                rd: 0,
+                rn: 1,
+                immr: 29,
+                imms: 4,
+                opc: 2,
+                is64: false
+            }
         );
         // sbfiz x0, x1, #3, #5
         assert_eq!(
             decode(0x937D_1020, 0),
-            Op::Bitfield { rd: 0, rn: 1, immr: 61, imms: 4, opc: 0, is64: true }
+            Op::Bitfield {
+                rd: 0,
+                rn: 1,
+                immr: 61,
+                imms: 4,
+                opc: 0,
+                is64: true
+            }
         );
         // bfi w0, w1, #3, #5
         assert_eq!(
             decode(0x331D_1020, 0),
-            Op::Bitfield { rd: 0, rn: 1, immr: 29, imms: 4, opc: 1, is64: false }
+            Op::Bitfield {
+                rd: 0,
+                rn: 1,
+                immr: 29,
+                imms: 4,
+                opc: 1,
+                is64: false
+            }
         );
         // lsl w0, w1, #4 is a ubfm
         assert_eq!(
             decode(0x531C_6C20, 0),
-            Op::Bitfield { rd: 0, rn: 1, immr: 28, imms: 27, opc: 2, is64: false }
+            Op::Bitfield {
+                rd: 0,
+                rn: 1,
+                immr: 28,
+                imms: 27,
+                opc: 2,
+                is64: false
+            }
         );
     }
 
@@ -2257,12 +2860,28 @@ mod tests {
         // ldrsb w8, [x5]
         assert!(matches!(
             decode(0x39C0_00A8, 0),
-            Op::LoadStore { rt: 8, rn: 5, bytes: 1, load: true, signed: true, is64: false, .. }
+            Op::LoadStore {
+                rt: 8,
+                rn: 5,
+                bytes: 1,
+                load: true,
+                signed: true,
+                is64: false,
+                ..
+            }
         ));
         // ldrsh w0, [x1, #2]
         assert!(matches!(
             decode(0x79C0_0420, 0),
-            Op::LoadStore { rt: 0, rn: 1, bytes: 2, load: true, signed: true, is64: false, .. }
+            Op::LoadStore {
+                rt: 0,
+                rn: 1,
+                bytes: 2,
+                load: true,
+                signed: true,
+                is64: false,
+                ..
+            }
         ));
         // prfm pldl1keep, [x0] and prfum pldl1keep, [x0, #-8] are still nops.
         assert_eq!(decode(0xF980_0000, 0), Op::Nop);
@@ -2283,7 +2902,10 @@ mod tests {
                 rt: 8,
                 rn: 8,
                 op: AtomicOp::Add,
-                order: AtomicOrder { acquire: true, release: true },
+                order: AtomicOrder {
+                    acquire: true,
+                    release: true
+                },
                 bytes: 8,
             }
         );
@@ -2294,31 +2916,67 @@ mod tests {
         // crc32b w8, w8, w11: the word the boot run stopped on at 0x560.
         assert_eq!(
             decode(0x1ACB_4108, 0),
-            Op::Crc32 { rd: 8, rn: 8, rm: 11, bytes: 1, castagnoli: false }
+            Op::Crc32 {
+                rd: 8,
+                rn: 8,
+                rm: 11,
+                bytes: 1,
+                castagnoli: false
+            }
         );
         // Size is bits 11:10: b, h, w, and x (which sets sf and reads x11).
         assert_eq!(
             decode(0x1ACB_4508, 0),
-            Op::Crc32 { rd: 8, rn: 8, rm: 11, bytes: 2, castagnoli: false }
+            Op::Crc32 {
+                rd: 8,
+                rn: 8,
+                rm: 11,
+                bytes: 2,
+                castagnoli: false
+            }
         );
         assert_eq!(
             decode(0x1ACB_4908, 0),
-            Op::Crc32 { rd: 8, rn: 8, rm: 11, bytes: 4, castagnoli: false }
+            Op::Crc32 {
+                rd: 8,
+                rn: 8,
+                rm: 11,
+                bytes: 4,
+                castagnoli: false
+            }
         );
         assert_eq!(
             decode(0x9ACB_4D08, 0),
-            Op::Crc32 { rd: 8, rn: 8, rm: 11, bytes: 8, castagnoli: false }
+            Op::Crc32 {
+                rd: 8,
+                rn: 8,
+                rm: 11,
+                bytes: 8,
+                castagnoli: false
+            }
         );
         // Bit 12 selects the Castagnoli polynomial.
         assert_eq!(
             decode(0x1ACB_5108, 0),
-            Op::Crc32 { rd: 8, rn: 8, rm: 11, bytes: 1, castagnoli: true }
+            Op::Crc32 {
+                rd: 8,
+                rn: 8,
+                rm: 11,
+                bytes: 1,
+                castagnoli: true
+            }
         );
     }
 
     #[test]
     fn decodes_pointer_authentication_hints_as_nop() {
-        for word in [0xD503_237F, 0xD503_23FF, 0xD503_233F, 0xD503_23BF, 0xD503_245F] {
+        for word in [
+            0xD503_237F,
+            0xD503_23FF,
+            0xD503_233F,
+            0xD503_23BF,
+            0xD503_245F,
+        ] {
             assert_eq!(decode(word, 0), Op::Nop, "0x{word:08x} is a hint");
         }
     }
@@ -2327,28 +2985,68 @@ mod tests {
     fn decodes_two_source_and_long_multiply() {
         assert_eq!(
             decode(0x9AC2_0820, 0),
-            Op::DataProc2 { rd: 0, rn: 1, rm: 2, op: DataOp2::Udiv, is64: true }
+            Op::DataProc2 {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                op: DataOp2::Udiv,
+                is64: true
+            }
         );
         assert_eq!(
             decode(0x1AC2_2820, 0),
-            Op::DataProc2 { rd: 0, rn: 1, rm: 2, op: DataOp2::Asrv, is64: false }
+            Op::DataProc2 {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                op: DataOp2::Asrv,
+                is64: false
+            }
         );
         assert_eq!(
             decode(0x9B22_0C20, 0),
-            Op::MulLong { rd: 0, rn: 1, rm: 2, ra: 3, sub: false, unsigned: false }
+            Op::MulLong {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                ra: 3,
+                sub: false,
+                unsigned: false
+            }
         );
         assert_eq!(
             decode(0x9BA2_0C20, 0),
-            Op::MulLong { rd: 0, rn: 1, rm: 2, ra: 3, sub: false, unsigned: true }
+            Op::MulLong {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                ra: 3,
+                sub: false,
+                unsigned: true
+            }
         );
         assert_eq!(
             decode(0x9B22_8C20, 0),
-            Op::MulLong { rd: 0, rn: 1, rm: 2, ra: 3, sub: true, unsigned: false }
+            Op::MulLong {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                ra: 3,
+                sub: true,
+                unsigned: false
+            }
         );
         // smull x0, w1, w2 is smaddl with Ra = XZR
         assert_eq!(
             decode(0x9B22_7C20, 0),
-            Op::MulLong { rd: 0, rn: 1, rm: 2, ra: 31, sub: false, unsigned: false }
+            Op::MulLong {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                ra: 31,
+                sub: false,
+                unsigned: false
+            }
         );
     }
 
@@ -2367,28 +3065,61 @@ mod tests {
     fn decodes_scalar_floating_point_arithmetic() {
         assert_eq!(
             decode(0x1E22_2820, 0),
-            Op::FpBinary { rd: 0, rn: 1, rm: 2, op: FpBinop::Add, is64: false }
+            Op::FpBinary {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                op: FpBinop::Add,
+                is64: false
+            }
         );
         assert_eq!(
             decode(0x1E62_0820, 0),
-            Op::FpBinary { rd: 0, rn: 1, rm: 2, op: FpBinop::Mul, is64: true }
+            Op::FpBinary {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                op: FpBinop::Mul,
+                is64: true
+            }
         );
         assert_eq!(
             decode(0x1E62_8820, 0),
-            Op::FpBinary { rd: 0, rn: 1, rm: 2, op: FpBinop::NegMul, is64: true }
+            Op::FpBinary {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                op: FpBinop::NegMul,
+                is64: true
+            }
         );
         assert_eq!(
             decode(0x1E20_C020, 0),
-            Op::FpUnary { rd: 0, rn: 1, op: FpUnop::Abs, is64: false }
+            Op::FpUnary {
+                rd: 0,
+                rn: 1,
+                op: FpUnop::Abs,
+                is64: false
+            }
         );
         assert_eq!(
             decode(0x1E61_4020, 0),
-            Op::FpUnary { rd: 0, rn: 1, op: FpUnop::Neg, is64: true }
+            Op::FpUnary {
+                rd: 0,
+                rn: 1,
+                op: FpUnop::Neg,
+                is64: true
+            }
         );
         // fcvt s0, d1 narrows, so the source width is double.
         assert_eq!(
             decode(0x1E62_4020, 0),
-            Op::FpUnary { rd: 0, rn: 1, op: FpUnop::Cvt, is64: true }
+            Op::FpUnary {
+                rd: 0,
+                rn: 1,
+                op: FpUnop::Cvt,
+                is64: true
+            }
         );
         assert_eq!(
             decode(0x1F22_8C20, 0),
@@ -2408,11 +3139,23 @@ mod tests {
     fn decodes_scalar_floating_point_conversions() {
         assert_eq!(
             decode(0x9E62_0020, 0),
-            Op::IntToFp { rd: 0, rn: 1, unsigned: false, src_is64: true, dest_is64: true }
+            Op::IntToFp {
+                rd: 0,
+                rn: 1,
+                unsigned: false,
+                src_is64: true,
+                dest_is64: true
+            }
         );
         assert_eq!(
             decode(0x1E23_0020, 0),
-            Op::IntToFp { rd: 0, rn: 1, unsigned: true, src_is64: false, dest_is64: false }
+            Op::IntToFp {
+                rd: 0,
+                rn: 1,
+                unsigned: true,
+                src_is64: false,
+                dest_is64: false
+            }
         );
         assert_eq!(
             decode(0x9E78_0020, 0),
@@ -2442,22 +3185,58 @@ mod tests {
     fn decodes_scalar_floating_point_compares_and_selects() {
         assert_eq!(
             decode(0x1E21_2000, 0),
-            Op::FpCompare { rn: 0, rm: 1, is64: false, signal: false }
+            Op::FpCompare {
+                rn: 0,
+                rm: 1,
+                is64: false,
+                signal: false
+            }
         );
         assert_eq!(
             decode(0x1E21_2010, 0),
-            Op::FpCompare { rn: 0, rm: 1, is64: false, signal: true }
+            Op::FpCompare {
+                rn: 0,
+                rm: 1,
+                is64: false,
+                signal: true
+            }
         );
-        assert_eq!(decode(0x1E20_2008, 0), Op::FpCompareZero { rn: 0, is64: false, signal: false });
+        assert_eq!(
+            decode(0x1E20_2008, 0),
+            Op::FpCompareZero {
+                rn: 0,
+                is64: false,
+                signal: false
+            }
+        );
         assert_eq!(
             decode(0x1E21_1400, 0),
-            Op::FpCondCompare { rn: 0, rm: 1, cond: Cond::Ne, nzcv: 0, is64: false }
+            Op::FpCondCompare {
+                rn: 0,
+                rm: 1,
+                cond: Cond::Ne,
+                nzcv: 0,
+                is64: false
+            }
         );
         assert_eq!(
             decode(0x1E22_0C20, 0),
-            Op::FpCondSelect { rd: 0, rn: 1, rm: 2, cond: Cond::Eq, is64: false }
+            Op::FpCondSelect {
+                rd: 0,
+                rn: 1,
+                rm: 2,
+                cond: Cond::Eq,
+                is64: false
+            }
         );
-        assert_eq!(decode(0x1E2E_1000, 0), Op::FpMovImm { rd: 0, imm8: 0x70, is64: false });
+        assert_eq!(
+            decode(0x1E2E_1000, 0),
+            Op::FpMovImm {
+                rd: 0,
+                imm8: 0x70,
+                is64: false
+            }
+        );
     }
 
     #[test]
@@ -2481,7 +3260,16 @@ mod ldapr_tests {
     #[test]
     fn ldaprb_decodes_as_a_plain_byte_load() {
         match decode(0x38BF_C108, 0) {
-            Op::LoadStore { rt, rn, offset, bytes, load, signed, mode, is64 } => {
+            Op::LoadStore {
+                rt,
+                rn,
+                offset,
+                bytes,
+                load,
+                signed,
+                mode,
+                is64,
+            } => {
                 assert_eq!((rt, rn, offset), (8, 8, 0));
                 assert_eq!((bytes, load, signed), (1, true, false));
                 assert_eq!(mode, MemMode::Offset);

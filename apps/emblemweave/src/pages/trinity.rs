@@ -404,10 +404,13 @@ fn update_controls(
                 ))
             } else {
                 if running {
-                    response
-                        .on_disabled_hover_text(crate::i18n::tr("Close the game first: it keeps Trinity's DLL open"))
+                    response.on_disabled_hover_text(crate::i18n::tr(
+                        "Close the game first: it keeps Trinity's DLL open",
+                    ))
                 } else if target.is_none() || removed.is_none() {
-                    response.on_disabled_hover_text(crate::i18n::tr("The game's mods folder is not available"))
+                    response.on_disabled_hover_text(crate::i18n::tr(
+                        "The game's mods folder is not available",
+                    ))
                 } else {
                     response
                 }

@@ -10,7 +10,17 @@ use eframe::egui::{self};
 
 /// Every upscaler the engine can run itself. `engine::upscale_mode` maps these
 /// labels to the modes in its ini.
-const UPSCALERS: &[&str] = &["Off", "FSR 1.0", "FSR 4.1.2", "FSR 3.1", "NVIDIA Image Scaling", "MAKO (spatial)", "DLSS", "DLAA", "XeSS"];
+const UPSCALERS: &[&str] = &[
+    "Off",
+    "FSR 1.0",
+    "FSR 4.1.2",
+    "FSR 3.1",
+    "NVIDIA Image Scaling",
+    "MAKO (spatial)",
+    "DLSS",
+    "DLAA",
+    "XeSS",
+];
 
 /// The Standard-mode upscalers: the ones that need no vendor DLLs. A value the
 /// player already selected in Advanced mode stays visible in the combo box.
@@ -81,19 +91,44 @@ fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str]) {
         });
 }
 
-const UPSCALE_QUALITIES: &[&str] = &["Native", "Quality", "Balanced", "Performance", "Ultra performance"];
+const UPSCALE_QUALITIES: &[&str] = &[
+    "Native",
+    "Quality",
+    "Balanced",
+    "Performance",
+    "Ultra performance",
+];
 const FRAME_GENERATION: &[&str] = &["Off", "DLSS Frame Generation", "FSR 3 Frame Generation"];
-const DLSS_UPSCALERS: &[&str] = &["Automatic", "TAAU", "DLSS", "FSR 4 / 3 (FidelityFX)", "XeSS", "Bilinear"];
+const DLSS_UPSCALERS: &[&str] = &[
+    "Automatic",
+    "TAAU",
+    "DLSS",
+    "FSR 4 / 3 (FidelityFX)",
+    "XeSS",
+    "Bilinear",
+];
 const ASTC_QUALITIES: &[&str] = &["High", "Fast", "Uncompressed"];
 const GPU_CHOICES: &[&str] = &["Automatic", "Discrete", "Integrated"];
 const PRESENT_GUARDS: &[&str] = &["Automatic", "Always on", "Off"];
-const COMPILE_THREADS: &[(u32, &str)] = &[(0, "Automatic"), (1, "1"), (2, "2"), (3, "3"), (4, "4"), (6, "6"), (8, "8")];
+const COMPILE_THREADS: &[(u32, &str)] = &[
+    (0, "Automatic"),
+    (1, "1"),
+    (2, "2"),
+    (3, "3"),
+    (4, "4"),
+    (6, "6"),
+    (8, "8"),
+];
 const COMPILE_PRIORITIES: &[&str] = &["Below normal", "Normal", "Idle"];
 
 /// A combo for a number field (the compile thread count), labelled rather than typed.
 fn combo_num(ui: &mut egui::Ui, id: &str, value: &mut u32, options: &[(u32, &str)]) {
     let labels: Vec<&str> = options.iter().map(|(_, l)| *l).collect();
-    let mut label = options.iter().find(|(v, _)| v == value).map(|(_, l)| l.to_string()).unwrap_or_else(|| labels[0].to_string());
+    let mut label = options
+        .iter()
+        .find(|(v, _)| v == value)
+        .map(|(_, l)| l.to_string())
+        .unwrap_or_else(|| labels[0].to_string());
     combo(ui, id, &mut label, &labels);
     if let Some((v, _)) = options.iter().find(|(_, l)| *l == label) {
         *value = *v;
@@ -157,7 +192,11 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
                 g.render_scale,
                 g.upscaling,
                 g.frame_limit,
-                if g.shader_precompile { "precompiled" } else { "on demand" },
+                if g.shader_precompile {
+                    "precompiled"
+                } else {
+                    "on demand"
+                },
             ))
             .size(10.8)
             .color(p.muted),
@@ -165,19 +204,39 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
     });
     if let Some(preset) = chosen {
         preset.apply(&mut app.config.graphics);
-        app.note(format!("{} graphics preset applied", preset.label()), Tone::Neutral);
+        app.note(
+            format!("{} graphics preset applied", preset.label()),
+            Tone::Neutral,
+        );
     }
     let g = &mut app.config.graphics;
     widgets::section(ui, &p, "Display", |ui| {
         widgets::setting_row(ui, &p, "Resolution", "The picture's size and the window's, taken at the game's next start. Native display keeps the game's own console size.", |ui| {
             combo(ui, "std-res", &mut g.resolution, &["Native display", "1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"]);
         });
-        widgets::setting_row(ui, &p, "Display mode", "Windowed, borderless or exclusive, from the game's next start.", |ui| {
-            combo(ui, "std-mode", &mut g.display_mode, &["Windowed", "Borderless window", "Exclusive fullscreen"]);
-        });
-        widgets::setting_row(ui, &p, "VSync", "Synchronise presentation with the display. Applies at the next start.", |ui| {
-            widgets::toggle(ui, &p, &mut g.vsync);
-        });
+        widgets::setting_row(
+            ui,
+            &p,
+            "Display mode",
+            "Windowed, borderless or exclusive, from the game's next start.",
+            |ui| {
+                combo(
+                    ui,
+                    "std-mode",
+                    &mut g.display_mode,
+                    &["Windowed", "Borderless window", "Exclusive fullscreen"],
+                );
+            },
+        );
+        widgets::setting_row(
+            ui,
+            &p,
+            "VSync",
+            "Synchronise presentation with the display. Applies at the next start.",
+            |ui| {
+                widgets::toggle(ui, &p, &mut g.vsync);
+            },
+        );
         widgets::setting_row(
             ui,
             &p,
@@ -198,25 +257,49 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
         widgets::setting_row(ui, &p, "Render scale", "Internal resolution relative to the output; the upscaler fills the rest. Applies at the next start.", |ui| {
             widgets::Slider::new(&mut g.render_scale, 0.5..=2.0).fixed_decimals(2).suffix("×").show(ui, &p);
         });
-        widgets::setting_row(ui, &p, "Upscaling", "FSR 1.0 works on any GPU. Off keeps the native render scale.", |ui| {
-            combo(ui, "std-upscale", &mut g.upscaling, BASIC_UPSCALERS);
-        });
+        widgets::setting_row(
+            ui,
+            &p,
+            "Upscaling",
+            "FSR 1.0 works on any GPU. Off keeps the native render scale.",
+            |ui| {
+                combo(ui, "std-upscale", &mut g.upscaling, BASIC_UPSCALERS);
+            },
+        );
         if g.upscaling == "FSR 4.1.2" {
             let sdk = crate::engine::sdk();
             if let Some(note) = fsr4_fallback_note(&g.upscaling, &sdk) {
                 widgets::pending_note(ui, &p, note);
             }
         }
-        widgets::setting_row(ui, &p, "Sharpening", "How crisp the final picture is. Default is the engine's own setting.", |ui| {
-            combo(ui, "std-sharpening", &mut g.sharpening, SHARPENING);
-        });
-        widgets::setting_row(ui, &p, "Precompile shaders", "Translate the game's shaders before play to reduce first-area stutter.", |ui| {
-            widgets::toggle(ui, &p, &mut g.shader_precompile);
-        });
+        widgets::setting_row(
+            ui,
+            &p,
+            "Sharpening",
+            "How crisp the final picture is. Default is the engine's own setting.",
+            |ui| {
+                combo(ui, "std-sharpening", &mut g.sharpening, SHARPENING);
+            },
+        );
+        widgets::setting_row(
+            ui,
+            &p,
+            "Precompile shaders",
+            "Translate the game's shaders before play to reduce first-area stutter.",
+            |ui| {
+                widgets::toggle(ui, &p, &mut g.shader_precompile);
+            },
+        );
     });
     ui.add_space(5.0);
     ui.horizontal_wrapped(|ui| {
-        ui.label(crate::i18n::text("Need frame generation, a specific GPU, ReShade or shader-compilation tuning?").size(10.8).color(p.muted));
+        ui.label(
+            crate::i18n::text(
+                "Need frame generation, a specific GPU, ReShade or shader-compilation tuning?",
+            )
+            .size(10.8)
+            .color(p.muted),
+        );
         if widgets::button(ui, &p, "Show advanced graphics", true).clicked() {
             app.config.interface_mode = InterfaceMode::Advanced;
             app.note("Advanced graphics controls are now visible", Tone::Neutral);
@@ -236,7 +319,12 @@ fn gpu_display(value: &str, devices: &[crate::gpu::Device]) -> String {
             .find(|d| d.name.eq_ignore_ascii_case(name))
             .map(|d| {
                 if d.vram_mb > 0 {
-                    format!("{} ({}, {:.1} GB)", d.name, d.kind, d.vram_mb as f64 / 1024.0)
+                    format!(
+                        "{} ({}, {:.1} GB)",
+                        d.name,
+                        d.kind,
+                        d.vram_mb as f64 / 1024.0
+                    )
                 } else {
                     format!("{} ({})", d.name, d.kind)
                 }
@@ -270,7 +358,11 @@ fn gpu_combo(ui: &mut egui::Ui, value: &mut String, devices: &[crate::gpu::Devic
                 // keep it visible so selecting another adapter is deliberate.
                 let current = value.clone();
                 ui.separator();
-                ui.selectable_value(value, current.clone(), format!("{} (not detected)", current));
+                ui.selectable_value(
+                    value,
+                    current.clone(),
+                    format!("{} (not detected)", current),
+                );
             }
         });
 }
@@ -350,9 +442,20 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         widgets::setting_row(ui, &p, "Resolution", "The picture's size and the window's, taken at the game's next start. Native display keeps the game's own console size.", |ui| {
             combo(ui, "res", &mut g.resolution, &["Native display", "1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"]);
         });
-        widgets::setting_row(ui, &p, "Display mode", "Windowed, borderless or exclusive, from the game's next start.", |ui| {
-            combo(ui, "mode", &mut g.display_mode, &["Windowed", "Borderless window", "Exclusive fullscreen"]);
-        });
+        widgets::setting_row(
+            ui,
+            &p,
+            "Display mode",
+            "Windowed, borderless or exclusive, from the game's next start.",
+            |ui| {
+                combo(
+                    ui,
+                    "mode",
+                    &mut g.display_mode,
+                    &["Windowed", "Borderless window", "Exclusive fullscreen"],
+                );
+            },
+        );
         widgets::setting_row(
             ui,
             &p,
@@ -405,16 +508,24 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                     ),
                 );
             }
-        } else if g.aspect != "16:9" && crate::engine::aspect_ratio(&g.aspect).is_some_and(|r| r <= 16.0 / 9.0) {
+        } else if g.aspect != "16:9"
+            && crate::engine::aspect_ratio(&g.aspect).is_some_and(|r| r <= 16.0 / 9.0)
+        {
             widgets::pending_note(
                 ui,
                 &p,
                 "A narrower ratio keeps the game's 16:9 picture and letterboxes it: no extra world is visible. Use 21:9 or 32:9 for that.",
             );
         }
-        widgets::setting_row(ui, &p, "VSync", "Synchronise presentation with the display. Applies at the next start.", |ui| {
-            widgets::toggle(ui, &p, &mut g.vsync);
-        });
+        widgets::setting_row(
+            ui,
+            &p,
+            "VSync",
+            "Synchronise presentation with the display. Applies at the next start.",
+            |ui| {
+                widgets::toggle(ui, &p, &mut g.vsync);
+            },
+        );
         widgets::setting_row(
             ui,
             &p,
@@ -518,7 +629,12 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 .clicked()
             {
                 g.upscaling = if fsr4 { "FSR 4.1.2" } else { "FSR 3.1" }.into();
-                g.frame_gen = if framegen { "FSR 3 Frame Generation" } else { "Off" }.into();
+                g.frame_gen = if framegen {
+                    "FSR 3 Frame Generation"
+                } else {
+                    "Off"
+                }
+                .into();
                 g.dlss_upscaler = "FSR 4 / 3 (FidelityFX)".into();
                 g.vsync = false;
             }
@@ -547,11 +663,18 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             "Quality",
             "Original keeps the console's rendering exactly.",
             |ui| {
-            combo(ui, "quality", &mut g.quality, &["Original", "Enhanced"]);
-        });
-        widgets::setting_row(ui, &p, "Precompile shaders", "Translate the game's shaders before play to avoid stutter.", |ui| {
-            widgets::toggle(ui, &p, &mut g.shader_precompile);
-        });
+                combo(ui, "quality", &mut g.quality, &["Original", "Enhanced"]);
+            },
+        );
+        widgets::setting_row(
+            ui,
+            &p,
+            "Precompile shaders",
+            "Translate the game's shaders before play to avoid stutter.",
+            |ui| {
+                widgets::toggle(ui, &p, &mut g.shader_precompile);
+            },
+        );
         widgets::setting_row(
             ui,
             &p,
@@ -637,7 +760,11 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             },
         );
         widgets::setting_row(ui, &p, "Renderer", "", |ui| {
-            ui.label(crate::i18n::text("Vulkan").font(theme::semibold(14.0)).color(p.ink));
+            ui.label(
+                crate::i18n::text("Vulkan")
+                    .font(theme::semibold(14.0))
+                    .color(p.ink),
+            );
         });
         ui.add_space(10.0);
         ui.label(
@@ -649,9 +776,20 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         );
     });
 
-    let compile_summary = format!("{} threads · {}", g.compile_threads, g.compile_priority.to_lowercase());
-    widgets::section_drawer(ui, &p, "shader-compilation", "Shader compilation (CPU)", &compile_summary, false, |ui| {
-        ui.label(
+    let compile_summary = format!(
+        "{} threads · {}",
+        g.compile_threads,
+        g.compile_priority.to_lowercase()
+    );
+    widgets::section_drawer(
+        ui,
+        &p,
+        "shader-compilation",
+        "Shader compilation (CPU)",
+        &compile_summary,
+        false,
+        |ui| {
+            ui.label(
             crate::i18n::text(
                 "While a new area loads, the engine compiles shader parts, whole pipelines and the boot prewarm on \
                  background threads. Two threads at idle priority in efficiency mode are the defaults now: a 24-thread \
@@ -661,7 +799,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             .size(12.5)
             .color(p.muted),
         );
-        widgets::setting_row(
+            widgets::setting_row(
             ui,
             &p,
             "CPU preset",
@@ -684,7 +822,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 }
             },
         );
-        widgets::setting_row(
+            widgets::setting_row(
             ui,
             &p,
             "Compile threads",
@@ -693,7 +831,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 combo_num(ui, "cthreads", &mut g.compile_threads, COMPILE_THREADS);
             },
         );
-        widgets::setting_row(
+            widgets::setting_row(
             ui,
             &p,
             "Compile priority",
@@ -702,7 +840,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 combo(ui, "cprio", &mut g.compile_priority, COMPILE_PRIORITIES);
             },
         );
-        widgets::setting_row(
+            widgets::setting_row(
             ui,
             &p,
             "Efficiency mode",
@@ -711,7 +849,8 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 widgets::toggle(ui, &p, &mut g.compile_eco);
             },
         );
-    });
+        },
+    );
 
     // Debug section: console visibility for troubleshooting.
     widgets::section(ui, &p, "Debug", |ui| {
@@ -731,34 +870,57 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
     // for the next start is visibly waiting rather than silently absent.
     if let Some(l) = crate::engine::live() {
         let (pending, kept) = waiting(&desired, &l.values);
-        widgets::section_drawer(ui, &p, "graphics-live", "What the game will start with", "the files the engine reads", false, |ui| {
-            widgets::kv(ui, &p, "Upscaler", crate::engine::upscale_label(&l.upscaling));
-            widgets::kv(
-                ui,
-                &p,
-                "Output",
-                &match l.output.as_str() {
-                    "console" => "console (the game's own size)".to_string(),
-                    "window" => "the window's size".to_string(),
-                    other => other.to_string(),
-                },
-            );
-            widgets::kv(ui, &p, "Window", &format!("{} × {} · {}", l.window.0, l.window.1, l.window_mode));
-            widgets::kv(ui, &p, "Picture", &format!("{} × {}", l.picture.0, l.picture.1));
-            widgets::kv(
-                ui,
-                &p,
-                "Frame limit",
-                &match l.fps_limit.as_str() {
-                    "0" => "unlimited".to_string(),
-                    "auto" => "the display's refresh".to_string(),
-                    other => other.to_string(),
-                },
-            );
-            widgets::kv(ui, &p, "VSync", if l.vsync { "on" } else { "off" });
-            widgets::kv(ui, &p, "Aspect", &l.aspect);
-            waiting_line(ui, &p, pending, kept);
-        });
+        widgets::section_drawer(
+            ui,
+            &p,
+            "graphics-live",
+            "What the game will start with",
+            "the files the engine reads",
+            false,
+            |ui| {
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Upscaler",
+                    crate::engine::upscale_label(&l.upscaling),
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Output",
+                    &match l.output.as_str() {
+                        "console" => "console (the game's own size)".to_string(),
+                        "window" => "the window's size".to_string(),
+                        other => other.to_string(),
+                    },
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Window",
+                    &format!("{} × {} · {}", l.window.0, l.window.1, l.window_mode),
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Picture",
+                    &format!("{} × {}", l.picture.0, l.picture.1),
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Frame limit",
+                    &match l.fps_limit.as_str() {
+                        "0" => "unlimited".to_string(),
+                        "auto" => "the display's refresh".to_string(),
+                        other => other.to_string(),
+                    },
+                );
+                widgets::kv(ui, &p, "VSync", if l.vsync { "on" } else { "off" });
+                widgets::kv(ui, &p, "Aspect", &l.aspect);
+                waiting_line(ui, &p, pending, kept);
+            },
+        );
     }
 }
 
@@ -783,38 +945,52 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
     };
     let open = active || (advice.recommend_low_memory && !dismissed);
     let (mut apply, mut dismiss, mut restore) = (false, false, false);
-    widgets::section_drawer(ui, &p, "memory-profile", "Memory profile", &summary, open, |ui| {
-        let mut facts = Vec::new();
-        if let Some(installed) = snap.installed_mb.or(snap.total_mb) {
-            facts.push(format!("{} installed", crate::memory::gb(installed)));
-        }
-        if let Some(free) = snap.available_mb {
-            facts.push(format!("{} free now", crate::memory::gb(free)));
-        }
-        if let Some(commit) = snap.commit_free_mb {
-            facts.push(format!("{} commit free", crate::memory::gb(commit)));
-        }
-        if !facts.is_empty() {
-            ui.label(crate::i18n::text(facts.join("  ·  ")).size(12.5).color(p.body));
-        }
-        if let Some(gpu) = &snap.gpu {
-            let kind = match gpu.shared {
-                Some(true) => "shared with the system",
-                Some(false) => "dedicated",
-                None => "kind not reported",
-            };
-            let mut text = format!("{} ({kind})", gpu.name);
-            if let Some(budget) = gpu.budget_mb {
-                text.push_str(&format!("  ·  {} video budget", crate::memory::gb(budget)));
-                if let Some(used) = gpu.used_mb {
-                    text.push_str(&format!(", {} used in the last run", crate::memory::gb(used)));
-                }
+    widgets::section_drawer(
+        ui,
+        &p,
+        "memory-profile",
+        "Memory profile",
+        &summary,
+        open,
+        |ui| {
+            let mut facts = Vec::new();
+            if let Some(installed) = snap.installed_mb.or(snap.total_mb) {
+                facts.push(format!("{} installed", crate::memory::gb(installed)));
             }
-            ui.label(crate::i18n::text(text).size(12.5).color(p.muted));
-        }
-        ui.add_space(6.0);
-        if advice.recommend_low_memory && !active && !dismissed {
-            widgets::status_line(
+            if let Some(free) = snap.available_mb {
+                facts.push(format!("{} free now", crate::memory::gb(free)));
+            }
+            if let Some(commit) = snap.commit_free_mb {
+                facts.push(format!("{} commit free", crate::memory::gb(commit)));
+            }
+            if !facts.is_empty() {
+                ui.label(
+                    crate::i18n::text(facts.join("  ·  "))
+                        .size(12.5)
+                        .color(p.body),
+                );
+            }
+            if let Some(gpu) = &snap.gpu {
+                let kind = match gpu.shared {
+                    Some(true) => "shared with the system",
+                    Some(false) => "dedicated",
+                    None => "kind not reported",
+                };
+                let mut text = format!("{} ({kind})", gpu.name);
+                if let Some(budget) = gpu.budget_mb {
+                    text.push_str(&format!("  ·  {} video budget", crate::memory::gb(budget)));
+                    if let Some(used) = gpu.used_mb {
+                        text.push_str(&format!(
+                            ", {} used in the last run",
+                            crate::memory::gb(used)
+                        ));
+                    }
+                }
+                ui.label(crate::i18n::text(text).size(12.5).color(p.muted));
+            }
+            ui.add_space(6.0);
+            if advice.recommend_low_memory && !active && !dismissed {
+                widgets::status_line(
                 ui,
                 &p,
                 Tone::Warn,
@@ -824,9 +1000,9 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
                     advice.reasons.join("; ")
                 ),
             );
-            ui.add_space(6.0);
-        } else if advice.pressure {
-            widgets::status_line(
+                ui.add_space(6.0);
+            } else if advice.pressure {
+                widgets::status_line(
                 ui,
                 &p,
                 Tone::Bad,
@@ -836,18 +1012,22 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
                     advice.reasons.join("; ")
                 ),
             );
-            ui.add_space(6.0);
-        } else if advice.known {
-            ui.label(crate::i18n::text("No memory warning for the facts available now.").size(12.5).color(p.ok));
-        } else {
-            ui.label(
+                ui.add_space(6.0);
+            } else if advice.known {
+                ui.label(
+                    crate::i18n::text("No memory warning for the facts available now.")
+                        .size(12.5)
+                        .color(p.ok),
+                );
+            } else {
+                ui.label(
                 crate::i18n::text("Windows memory facts and the engine's GPU log are not available yet. The profile can still be applied explicitly; no warning is inferred from missing data.")
                     .size(12.5)
                     .color(p.muted),
             );
-        }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
             if active {
                 if widgets::button(ui, &p, "Restore settings from before Low Memory", true)
                     .on_hover_text(crate::i18n::tr("Puts back every graphics setting from before the first application. Audio, controls, saves and mods are untouched."))
@@ -866,30 +1046,42 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
                 dismiss = true;
             }
         });
-        ui.add_space(6.0);
-        let preview = if let Some(previous) = &app.config.graphics_preset.previous {
-            crate::memory::changes(previous, &app.config.graphics)
-        } else {
-            let next = crate::memory::low_memory(&app.config.graphics);
-            crate::memory::changes(&app.config.graphics, &next)
-        };
-        if preview.is_empty() {
-            ui.label(crate::i18n::text("The current graphics settings already match the profile.").size(12.5).color(p.muted));
-        } else {
-            for line in preview {
-                ui.label(crate::i18n::text(format!("• {line}")).size(12.5).color(p.body));
+            ui.add_space(6.0);
+            let preview = if let Some(previous) = &app.config.graphics_preset.previous {
+                crate::memory::changes(previous, &app.config.graphics)
+            } else {
+                let next = crate::memory::low_memory(&app.config.graphics);
+                crate::memory::changes(&app.config.graphics, &next)
+            };
+            if preview.is_empty() {
+                ui.label(
+                    crate::i18n::text("The current graphics settings already match the profile.")
+                        .size(12.5)
+                        .color(p.muted),
+                );
+            } else {
+                for line in preview {
+                    ui.label(
+                        crate::i18n::text(format!("• {line}"))
+                            .size(12.5)
+                            .color(p.body),
+                    );
+                }
             }
-        }
-        ui.add_space(6.0);
-        ui.label(
+            ui.add_space(6.0);
+            ui.label(
             crate::i18n::text("The profile does not change audio, controls, saves, mods, the game dump or the engine's automatic texture-residency and BC1 choices. The engine still decides those from the GPU it finds. The next Play writes the settings; a build is not needed.")
                 .size(12.0)
                 .color(p.muted),
         );
-    });
+        },
+    );
     if apply {
         let changes = app.config.apply_low_memory();
-        app.notify(format!("Low Memory applied: {}", changes.join("; ")), Tone::Ok);
+        app.notify(
+            format!("Low Memory applied: {}", changes.join("; ")),
+            Tone::Ok,
+        );
     }
     if dismiss {
         app.config.dismiss_low_memory();
@@ -909,9 +1101,9 @@ fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk)
     let check = crate::video_hw::check(&app.config.graphics.gpu, crate::gpu::cached().as_deref());
     let enabled = app.config.graphics.video_decoder == "FFmpeg (libavcodec)"
         && app.config.graphics.video_hwaccel;
-    let progress = app.running(crate::jobs::JobKind::VideoRuntime).map(|job| {
-        job.snapshot(|p| (p.fraction, p.message.clone()))
-    });
+    let progress = app
+        .running(crate::jobs::JobKind::VideoRuntime)
+        .map(|job| job.snapshot(|p| (p.fraction, p.message.clone())));
     let summary = if !installed {
         "runtime not installed".to_string()
     } else if enabled {
@@ -1017,7 +1209,11 @@ fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk)
                 }
             });
             if let Some((fraction, message)) = &progress {
-                ui.add(egui::ProgressBar::new(*fraction).text(message.clone()).desired_width(ui.available_width()));
+                ui.add(
+                    egui::ProgressBar::new(*fraction)
+                        .text(message.clone())
+                        .desired_width(ui.available_width()),
+                );
             }
             ui.label(
                 crate::i18n::text(if installed {
@@ -1033,7 +1229,8 @@ fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk)
 }
 
 const FSR_SDK_URL: &str = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases";
-const FSR_114_URL: &str = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v1.1.4";
+const FSR_114_URL: &str =
+    "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v1.1.4";
 const STREAMLINE_URL: &str = "https://github.com/NVIDIA-RTX/Streamline/releases";
 const XESS_URL: &str = "https://github.com/intel/xess/releases";
 const RESHADE_URL: &str = "https://reshade.me";
@@ -1057,8 +1254,15 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
     } else {
         "installed · ready".to_string()
     };
-    widgets::section_drawer(ui, &p, "reshade", "ReShade (optional)", &summary, false, |ui| {
-        ui.label(
+    widgets::section_drawer(
+        ui,
+        &p,
+        "reshade",
+        "ReShade (optional)",
+        &summary,
+        false,
+        |ui| {
+            ui.label(
             crate::i18n::text(
                 "ReShade adds its own post-processing layer and presets. Its Vulkan layer is installed once for Windows, \
                  then ReShadeApps.ini decides which executables load it. The official setup tool writes both; EmblemWeave \
@@ -1067,7 +1271,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             .size(12.5)
             .color(p.body),
         );
-        widgets::setting_row(
+            widgets::setting_row(
             ui,
             &p,
             "Load ReShade",
@@ -1076,60 +1280,72 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                 widgets::toggle(ui, &p, &mut re_shade);
             },
         );
-        let (tone, detail) = if !status.installed {
-            (Tone::Warn, "No ReShade64.dll and manifest were found in %ProgramData%\\ReShade. Run the official setup, choose this build's fefw.exe, then select Vulkan.".to_string())
-        } else if !status.enabled {
-            (Tone::Warn, "ReShade is installed, but this build's fefw.exe is not in ReShadeApps.ini. Run setup for this executable; it adds the allowlist entry.".to_string())
-        } else if !status.configured {
-            (Tone::Neutral, "The layer will load; ReShade.ini is created the first time the game runs.".to_string())
-        } else if !re_shade {
-            (Tone::Neutral, "ReShade is installed and allowed for this executable, but EmblemWeave disables it for the next start.".to_string())
-        } else if status.logged {
-            (Tone::Ok, "ReShade has loaded for this game before. Press Home in game to open its overlay; effect packs come from the setup's download step, and a preset is what those effects are saved as.".to_string())
-        } else {
-            (Tone::Ok, "ReShade is installed and allowed for this executable. Press Home in game to open its overlay; EmblemWeave also clears the modifier rule 6.8 adds to that key.".to_string())
-        };
-        ui.label(crate::i18n::text(detail).size(12.5).color(tone.colour(&p)));
-        ui.add_space(theme::SPACE_S);
-
-        // The presets the release ships. Applying one copies the shaders and the preset beside fefw.exe and points
-        // ReShade.ini at it, so the look is a single press instead of files a player has to find.
-        let presets = crate::engine::ship_presets();
-        if !presets.is_empty() {
-            let current = crate::engine::current_reshade_preset();
-            let choice_id = egui::Id::new("reshade-preset-choice");
-            let mut choice: String = ui.data(|d| d.get_temp(choice_id)).unwrap_or_default();
-            if choice.is_empty() {
-                choice = current.clone().unwrap_or_default();
-            }
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::text("Preset").font(theme::semibold(11.0)).color(p.ink));
-                egui::ComboBox::from_id_salt("reshade-preset")
-                    .selected_text(if choice.is_empty() { crate::i18n::tr("Choose…") } else { choice.clone() })
-                    .width(170.0)
-                    .show_ui(ui, |ui| {
-                        for preset in &presets {
-                            ui.selectable_value(&mut choice, preset.name.clone(), &preset.name);
-                        }
-                    });
-                if widgets::button(ui, &p, "Apply preset", !choice.is_empty()).clicked() {
-                    match crate::engine::apply_reshade_preset(&choice) {
-                        Ok(msg) => app.notify(msg, Tone::Ok),
-                        Err(e) => app.notify(e, Tone::Bad),
-                    }
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(choice_id, choice.clone()));
-            let hint = if status.configured {
-                "Copied beside fefw.exe. In game, F3 steps to the next preset, F4 to the previous one, and Home opens ReShade's overlay."
+            let (tone, detail) = if !status.installed {
+                (Tone::Warn, "No ReShade64.dll and manifest were found in %ProgramData%\\ReShade. Run the official setup, choose this build's fefw.exe, then select Vulkan.".to_string())
+            } else if !status.enabled {
+                (Tone::Warn, "ReShade is installed, but this build's fefw.exe is not in ReShadeApps.ini. Run setup for this executable; it adds the allowlist entry.".to_string())
+            } else if !status.configured {
+                (
+                    Tone::Neutral,
+                    "The layer will load; ReShade.ini is created the first time the game runs."
+                        .to_string(),
+                )
+            } else if !re_shade {
+                (Tone::Neutral, "ReShade is installed and allowed for this executable, but EmblemWeave disables it for the next start.".to_string())
+            } else if status.logged {
+                (Tone::Ok, "ReShade has loaded for this game before. Press Home in game to open its overlay; effect packs come from the setup's download step, and a preset is what those effects are saved as.".to_string())
             } else {
-                "ReShade.ini is written the first time the game runs with ReShade on; the preset can be applied then."
+                (Tone::Ok, "ReShade is installed and allowed for this executable. Press Home in game to open its overlay; EmblemWeave also clears the modifier rule 6.8 adds to that key.".to_string())
             };
-            ui.label(crate::i18n::text(hint).size(11.5).color(p.muted));
-        }
-        ui.add_space(theme::SPACE_S);
-        let game = crate::engine::game_folder();
-        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::i18n::text(detail).size(12.5).color(tone.colour(&p)));
+            ui.add_space(theme::SPACE_S);
+
+            // The presets the release ships. Applying one copies the shaders and the preset beside fefw.exe and points
+            // ReShade.ini at it, so the look is a single press instead of files a player has to find.
+            let presets = crate::engine::ship_presets();
+            if !presets.is_empty() {
+                let current = crate::engine::current_reshade_preset();
+                let choice_id = egui::Id::new("reshade-preset-choice");
+                let mut choice: String = ui.data(|d| d.get_temp(choice_id)).unwrap_or_default();
+                if choice.is_empty() {
+                    choice = current.clone().unwrap_or_default();
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        crate::i18n::text("Preset")
+                            .font(theme::semibold(11.0))
+                            .color(p.ink),
+                    );
+                    egui::ComboBox::from_id_salt("reshade-preset")
+                        .selected_text(if choice.is_empty() {
+                            crate::i18n::tr("Choose…")
+                        } else {
+                            choice.clone()
+                        })
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for preset in &presets {
+                                ui.selectable_value(&mut choice, preset.name.clone(), &preset.name);
+                            }
+                        });
+                    if widgets::button(ui, &p, "Apply preset", !choice.is_empty()).clicked() {
+                        match crate::engine::apply_reshade_preset(&choice) {
+                            Ok(msg) => app.notify(msg, Tone::Ok),
+                            Err(e) => app.notify(e, Tone::Bad),
+                        }
+                    }
+                });
+                ui.data_mut(|d| d.insert_temp(choice_id, choice.clone()));
+                let hint = if status.configured {
+                    "Copied beside fefw.exe. In game, F3 steps to the next preset, F4 to the previous one, and Home opens ReShade's overlay."
+                } else {
+                    "ReShade.ini is written the first time the game runs with ReShade on; the preset can be applied then."
+                };
+                ui.label(crate::i18n::text(hint).size(11.5).color(p.muted));
+            }
+            ui.add_space(theme::SPACE_S);
+            let game = crate::engine::game_folder();
+            ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &p, "Set up ReShade…", true)
                 .on_hover_text(crate::i18n::tr("Opens the official ReShade setup for this build with Vulkan preselected. Windows asks for administrator approval when it registers the layer."))
                 .clicked()
@@ -1170,13 +1386,14 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         });
-        ui.add_space(4.0);
-        ui.label(
+            ui.add_space(4.0);
+            ui.label(
             crate::i18n::text("Use the Add-on build if you want ReShade add-ons: it loads .addon64 files from beside fefw.exe. Presets and shader packs also live there. Depth-based effects depend on the depth buffer the engine exposes, which is not guaranteed.")
                 .size(12.0)
                 .color(p.muted),
         );
-    });
+        },
+    );
     app.config.graphics.re_shade = re_shade;
 }
 
@@ -1225,61 +1442,85 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
         None => crate::i18n::tr("Put them in an upscalers folder beside the game."),
     };
     let guide_id = egui::Id::new("upscaler-guide-open");
-    let mut guide_open = ui.ctx().data(|d| d.get_temp::<bool>(guide_id).unwrap_or(false));
+    let mut guide_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(guide_id).unwrap_or(false));
 
-    let found = [!fsr_missing, !dlss_missing, !xess_missing].into_iter().filter(|found| *found).count();
+    let found = [!fsr_missing, !dlss_missing, !xess_missing]
+        .into_iter()
+        .filter(|found| *found)
+        .count();
     let summary = crate::i18n::tr_args("{found} of 3 found", &[("found", found.to_string())]);
-    widgets::section_drawer(ui, &p, "upscaler-files", "Upscaler files", &summary, found < 3, |ui| {
-        upscaler_line(
-            ui,
-            &p,
-            if fsr_missing { Tone::Bad } else if fsr_framegen_missing { Tone::Warn } else { Tone::Ok },
-            "FSR 4.1.2 / 3.1",
-            &fsr,
-            if fsr_missing {
-                Some(("Get FSR SDK", FSR_SDK_URL))
-            } else if fsr_framegen_missing {
-                Some(("Get FSR v1.1.4", FSR_114_URL))
-            } else {
-                None
-            },
-        );
-        upscaler_line(
-            ui,
-            &p,
-            if dlss_missing { Tone::Bad } else if dlss_framegen_missing { Tone::Warn } else { Tone::Ok },
-            "DLSS",
-            &dlss,
-            if dlss_missing {
-                Some(("Get Streamline", STREAMLINE_URL))
-            } else if dlss_framegen_missing {
-                Some(("Get Streamline", STREAMLINE_URL))
-            } else {
-                None
-            },
-        );
-        upscaler_line(
-            ui,
-            &p,
-            if xess_missing { Tone::Bad } else { Tone::Ok },
-            "XeSS",
-            &xess,
-            xess_missing.then_some(("Get XeSS SDK", XESS_URL)),
-        );
-        ui.add_space(theme::SPACE_S);
-        ui.label(
+    widgets::section_drawer(
+        ui,
+        &p,
+        "upscaler-files",
+        "Upscaler files",
+        &summary,
+        found < 3,
+        |ui| {
+            upscaler_line(
+                ui,
+                &p,
+                if fsr_missing {
+                    Tone::Bad
+                } else if fsr_framegen_missing {
+                    Tone::Warn
+                } else {
+                    Tone::Ok
+                },
+                "FSR 4.1.2 / 3.1",
+                &fsr,
+                if fsr_missing {
+                    Some(("Get FSR SDK", FSR_SDK_URL))
+                } else if fsr_framegen_missing {
+                    Some(("Get FSR v1.1.4", FSR_114_URL))
+                } else {
+                    None
+                },
+            );
+            upscaler_line(
+                ui,
+                &p,
+                if dlss_missing {
+                    Tone::Bad
+                } else if dlss_framegen_missing {
+                    Tone::Warn
+                } else {
+                    Tone::Ok
+                },
+                "DLSS",
+                &dlss,
+                if dlss_missing {
+                    Some(("Get Streamline", STREAMLINE_URL))
+                } else if dlss_framegen_missing {
+                    Some(("Get Streamline", STREAMLINE_URL))
+                } else {
+                    None
+                },
+            );
+            upscaler_line(
+                ui,
+                &p,
+                if xess_missing { Tone::Bad } else { Tone::Ok },
+                "XeSS",
+                &xess,
+                xess_missing.then_some(("Get XeSS SDK", XESS_URL)),
+            );
+            ui.add_space(theme::SPACE_S);
+            ui.label(
             crate::i18n::text("AMD Adrenalin can add fefw.exe as a game (Gaming > Add) for driver features such as Fluid Motion Frames 2.1. AFMF works with Vulkan on RX 7000 in borderless fullscreen, needs Adrenalin 25.3.1 or newer, and requires VSync off in both the game and the driver; the launcher cannot toggle a driver-side feature.")
                 .size(12.0)
                 .color(p.muted),
         );
-        ui.add_space(theme::SPACE_S);
-        let note = crate::i18n::tr_args(
+            ui.add_space(theme::SPACE_S);
+            let note = crate::i18n::tr_args(
             "{where_to} AMD, NVIDIA and Intel do not let these travel with EmblemWeave, so the game falls back to its own temporal upscaler until they are there; the F1 menu's Graphics tab then names them under Files found.",
             &[("where_to", where_to.clone())],
         );
-        ui.label(crate::i18n::text(note).size(12.5).color(p.body));
-        ui.add_space(theme::SPACE_S);
-        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::i18n::text(note).size(12.5).color(p.body));
+            ui.add_space(theme::SPACE_S);
+            ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &p, "Open the upscalers folder", dir.is_some()).clicked() {
                 if let Some(d) = &dir {
                     reveal_upscalers(d);
@@ -1301,17 +1542,25 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 guide_open = true;
             }
         });
-    });
+        },
+    );
 
     if guide_open {
-        let shown = widgets::modal(ui.ctx(), &p, "upscaler-setup-guide", "Upscaler setup guide", "Vendor DLLs stay external because their licences do not allow shipping them.", 700.0, |ui| {
-                    ui.label(
+        let shown = widgets::modal(
+            ui.ctx(),
+            &p,
+            "upscaler-setup-guide",
+            "Upscaler setup guide",
+            "Vendor DLLs stay external because their licences do not allow shipping them.",
+            700.0,
+            |ui| {
+                ui.label(
                         crate::i18n::text("Vendor DLLs are not shipped with EmblemWeave because their licences do not allow it. Copy the files into the folders below, then press Look for the files. The engine reads them at the next start.")
                             .size(12.5)
                             .color(p.body),
                     );
-                    ui.add_space(theme::SPACE_S);
-                    guide_block(
+                ui.add_space(theme::SPACE_S);
+                guide_block(
                         ui,
                         &p,
                         "FSR 4.1.2 / 3.1 and FSR 3 frame generation",
@@ -1323,7 +1572,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                         ],
                         Some(("Open FSR SDK releases", FSR_SDK_URL)),
                     );
-                    guide_block(
+                guide_block(
                         ui,
                         &p,
                         "DLSS and DLSS Frame Generation",
@@ -1334,7 +1583,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                         ],
                         Some(("Open Streamline releases", STREAMLINE_URL)),
                     );
-                    guide_block(
+                guide_block(
                         ui,
                         &p,
                         "XeSS",
@@ -1344,19 +1593,21 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                         ],
                         Some(("Open XeSS releases", XESS_URL)),
                     );
-                    ui.separator();
-                    ui.label(
+                ui.separator();
+                ui.label(
                         crate::i18n::text("Do not copy the whole SDK folder: the engine looks for these exact file names at the top of fsr, streamline and xess. If a file is renamed, the game will not see it.")
                             .size(12.0)
                             .color(p.muted),
                     );
-                    ui.add_space(theme::SPACE_S);
-                    if widgets::button(ui, &p, "Open the upscalers folder", dir.is_some()).clicked() {
-                        if let Some(d) = &dir {
-                            reveal_upscalers(d);
-                        }
+                ui.add_space(theme::SPACE_S);
+                if widgets::button(ui, &p, "Open the upscalers folder", dir.is_some()).clicked() {
+                    if let Some(d) = &dir {
+                        reveal_upscalers(d);
                     }
-            }, |_| {});
+                }
+            },
+            |_| {},
+        );
         if shown.close {
             guide_open = false;
         }
@@ -1364,19 +1615,33 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|d| d.insert_temp(guide_id, guide_open));
 }
 
-fn upscaler_line(ui: &mut egui::Ui, p: &theme::Palette, tone: Tone, label: &str, detail: &str, download: Option<(&str, &str)>) {
+fn upscaler_line(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    tone: Tone,
+    label: &str,
+    detail: &str,
+    download: Option<(&str, &str)>,
+) {
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
-        ui.painter().circle_filled(dot.center(), 4.0, tone.colour(p));
+        ui.painter()
+            .circle_filled(dot.center(), 4.0, tone.colour(p));
         ui.vertical(|ui| {
             let reserve = if download.is_some() { 148.0 } else { 0.0 };
             ui.set_max_width((ui.available_width() - reserve).max(120.0));
-            ui.label(crate::i18n::text(label).font(theme::semibold(13.5)).color(p.ink));
+            ui.label(
+                crate::i18n::text(label)
+                    .font(theme::semibold(13.5))
+                    .color(p.ink),
+            );
             ui.add(egui::Label::new(crate::i18n::text(detail).size(12.5).color(p.body)).wrap());
         });
         if let Some((text, url)) = download {
             if widgets::button(ui, p, text, true)
-                .on_hover_text(crate::i18n::tr("Opens the official download page in your browser"))
+                .on_hover_text(crate::i18n::tr(
+                    "Opens the official download page in your browser",
+                ))
                 .clicked()
             {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -1386,8 +1651,18 @@ fn upscaler_line(ui: &mut egui::Ui, p: &theme::Palette, tone: Tone, label: &str,
     ui.add_space(4.0);
 }
 
-fn guide_block(ui: &mut egui::Ui, p: &theme::Palette, title: &str, lines: &[&str], link: Option<(&str, &str)>) {
-    ui.label(crate::i18n::text(title).font(theme::semibold(14.0)).color(p.ink));
+fn guide_block(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    title: &str,
+    lines: &[&str],
+    link: Option<(&str, &str)>,
+) {
+    ui.label(
+        crate::i18n::text(title)
+            .font(theme::semibold(14.0))
+            .color(p.ink),
+    );
     for line in lines {
         ui.add(egui::Label::new(crate::i18n::text(*line).size(12.5).color(p.body)).wrap());
     }
@@ -1406,22 +1681,43 @@ fn reveal_upscalers(dir: &std::path::Path) {
 
 pub fn audio(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
-    widgets::page_header(ui, &p, "Audio", "Output, master gain and the engine's equalizer.");
+    widgets::page_header(
+        ui,
+        &p,
+        "Audio",
+        "Output, master gain and the engine's equalizer.",
+    );
     widgets::pending_note(
         ui,
         &p,
         "Audio settings are written to the engine's controls.ini before every start. The F1 menu changes the master volume and the equalizer live; this page is where you set their next-start values.",
     );
     widgets::section(ui, &p, "Output", |ui| {
-        widgets::setting_row(ui, &p, "Device", "The output device follows the Windows default until device selection lands.", |ui| {
-            ui.label(crate::i18n::text(&app.config.audio.device).color(p.ink));
-        });
-        widgets::setting_row(ui, &p, "Buffer", "Larger buffers resist crackling; smaller ones reduce latency.", |ui| {
-            let mut ms = app.config.audio.buffer_ms as f32;
-            if widgets::Slider::new(&mut ms, 10.0..=200.0).suffix(" ms").show(ui, &p).changed() {
-                app.config.audio.buffer_ms = ms.round() as u32;
-            }
-        });
+        widgets::setting_row(
+            ui,
+            &p,
+            "Device",
+            "The output device follows the Windows default until device selection lands.",
+            |ui| {
+                ui.label(crate::i18n::text(&app.config.audio.device).color(p.ink));
+            },
+        );
+        widgets::setting_row(
+            ui,
+            &p,
+            "Buffer",
+            "Larger buffers resist crackling; smaller ones reduce latency.",
+            |ui| {
+                let mut ms = app.config.audio.buffer_ms as f32;
+                if widgets::Slider::new(&mut ms, 10.0..=200.0)
+                    .suffix(" ms")
+                    .show(ui, &p)
+                    .changed()
+                {
+                    app.config.audio.buffer_ms = ms.round() as u32;
+                }
+            },
+        );
     });
     widgets::section(ui, &p, "Mix", |ui| {
         widgets::setting_row(
@@ -1441,9 +1737,18 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
             },
         );
         for (label, help) in [
-            ("Music", "The music bus. The engine's mixer consumes it once the three buses are wired."),
-            ("Effects", "The effects bus. The engine's mixer consumes it once the three buses are wired."),
-            ("Voice", "The voice bus. The engine's mixer consumes it once the three buses are wired."),
+            (
+                "Music",
+                "The music bus. The engine's mixer consumes it once the three buses are wired.",
+            ),
+            (
+                "Effects",
+                "The effects bus. The engine's mixer consumes it once the three buses are wired.",
+            ),
+            (
+                "Voice",
+                "The voice bus. The engine's mixer consumes it once the three buses are wired.",
+            ),
         ] {
             widgets::setting_row(ui, &p, label, help, |ui| {
                 let value = match label {
@@ -1452,7 +1757,11 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
                     _ => &mut app.config.audio.voice,
                 };
                 let mut pct = (*value * 100.0).round();
-                if widgets::Slider::new(&mut pct, 0.0..=100.0).suffix(" %").show(ui, &p).changed() {
+                if widgets::Slider::new(&mut pct, 0.0..=100.0)
+                    .suffix(" %")
+                    .show(ui, &p)
+                    .changed()
+                {
                     *value = pct / 100.0;
                 }
             });
@@ -1493,10 +1802,21 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
 
     if let Some(l) = crate::engine::live() {
         let a = &app.config.audio;
-        let bands = a.eq_bands.iter().map(|v| format!("{v:.1}")).collect::<Vec<_>>().join(", ");
+        let bands = a
+            .eq_bands
+            .iter()
+            .map(|v| format!("{v:.1}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let mut desired: std::collections::BTreeMap<String, String> = [
-            ("audio.volume".to_string(), format!("{:.2}", a.master.clamp(0.0, 2.0))),
-            ("audio.eq".to_string(), if a.eq { "1" } else { "0" }.to_string()),
+            (
+                "audio.volume".to_string(),
+                format!("{:.2}", a.master.clamp(0.0, 2.0)),
+            ),
+            (
+                "audio.eq".to_string(),
+                if a.eq { "1" } else { "0" }.to_string(),
+            ),
             ("audio.eq_preset".to_string(), a.eq_preset.clone()),
             ("audio.eq_bands".to_string(), bands),
         ]
@@ -1513,20 +1833,33 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
                 ("state", crate::i18n::tr(if a.eq { "on" } else { "off" })),
             ],
         );
-        widgets::section_drawer(ui, &p, "audio-live", "What the game will start with", &summary, false, |ui| {
-            widgets::kv(ui, &p, "Master volume", &format!("{:.0} %", l.volume * 100.0));
-            widgets::kv(
-                ui,
-                &p,
-                "Equalizer",
-                &format!(
-                    "{} ({})",
-                    crate::i18n::tr(if a.eq { "on" } else { "off" }),
-                    crate::i18n::tr(eq_preset_label(&a.eq_preset))
-                ),
-            );
-            waiting_line(ui, &p, pending, kept);
-        });
+        widgets::section_drawer(
+            ui,
+            &p,
+            "audio-live",
+            "What the game will start with",
+            &summary,
+            false,
+            |ui| {
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Master volume",
+                    &format!("{:.0} %", l.volume * 100.0),
+                );
+                widgets::kv(
+                    ui,
+                    &p,
+                    "Equalizer",
+                    &format!(
+                        "{} ({})",
+                        crate::i18n::tr(if a.eq { "on" } else { "off" }),
+                        crate::i18n::tr(eq_preset_label(&a.eq_preset))
+                    ),
+                );
+                waiting_line(ui, &p, pending, kept);
+            },
+        );
     }
 }
 
@@ -1548,7 +1881,9 @@ fn waiting(
             "display.vsync" => "vsync",
             "display.aspect" => "aspect ratio",
             "display.fps_limit" => "frame-rate limit",
-            "display.render_width" | "display.render_height" | "display.render_scale" => "render scale",
+            "display.render_width" | "display.render_height" | "display.render_scale" => {
+                "render scale"
+            }
             "audio.volume" => "master volume",
             "audio.eq" => "equalizer",
             "audio.eq_preset" | "audio.eq_bands" => "equalizer preset",
@@ -1556,7 +1891,7 @@ fn waiting(
             _ => continue,
         };
         if matches!(on_file.get(id), Some(v) if v == value) {
-            continue;   // the file already says this
+            continue; // the file already says this
         }
         if applied.get(id) == Some(value) {
             if matches!(on_file.get(id), Some(v) if v != value) {
@@ -1573,16 +1908,28 @@ fn waiting(
     (pending, kept)
 }
 
-fn waiting_line(ui: &mut egui::Ui, p: &theme::Palette, pending: Vec<&'static str>, kept: Vec<&'static str>) {
+fn waiting_line(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    pending: Vec<&'static str>,
+    kept: Vec<&'static str>,
+) {
     ui.add_space(6.0);
     if pending.is_empty() && kept.is_empty() {
-        ui.label(crate::i18n::text("The game's files match this page.").size(12.5).color(p.muted));
+        ui.label(
+            crate::i18n::text("The game's files match this page.")
+                .size(12.5)
+                .color(p.muted),
+        );
     }
     if !pending.is_empty() {
         ui.label(
-            crate::i18n::text(format!("Waiting for the game's next start: {}.", pending.join(", ")))
-                .size(12.5)
-                .color(p.muted),
+            crate::i18n::text(format!(
+                "Waiting for the game's next start: {}.",
+                pending.join(", ")
+            ))
+            .size(12.5)
+            .color(p.muted),
         );
     }
     if !kept.is_empty() {
@@ -1619,8 +1966,18 @@ mod tests {
             for preset in Preset::ALL {
                 let mut g = with_display(resolution, mode);
                 preset.apply(&mut g);
-                assert_eq!(g.resolution, resolution, "{} must not change the resolution", preset.label());
-                assert_eq!(g.display_mode, mode, "{} must not change the display mode", preset.label());
+                assert_eq!(
+                    g.resolution,
+                    resolution,
+                    "{} must not change the resolution",
+                    preset.label()
+                );
+                assert_eq!(
+                    g.display_mode,
+                    mode,
+                    "{} must not change the display mode",
+                    preset.label()
+                );
             }
         }
     }
@@ -1683,5 +2040,4 @@ mod tests {
         assert_eq!(g.quality, "Sharp");
         assert_eq!(g.aspect, "21:9");
     }
-
 }

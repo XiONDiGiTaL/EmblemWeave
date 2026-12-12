@@ -9,6 +9,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod build_notes;
+mod build_versioning;
+mod build_versioning_cli;
 mod cheats;
 mod config;
 mod cpu;
@@ -16,11 +19,12 @@ mod crash;
 mod crash_report;
 mod deps;
 mod discord;
+mod dlc;
 mod engine;
-mod gpu;
 #[cfg(windows)]
 mod exe_icon;
 mod gamedata;
+mod gpu;
 mod i18n;
 mod ingame;
 mod issue_report;
@@ -33,44 +37,40 @@ mod manifest;
 mod memory;
 mod modclass;
 mod mods;
-mod dlc;
 mod modweave;
+mod object_store;
+mod object_store_cli;
 mod onboarding;
-mod trinity_bundle;
-mod trinity_update;
 mod pad;
 mod pages;
 mod patches;
 mod perf;
 mod performance;
+mod pipeline_cache;
+mod pipeline_cache_cli;
 mod platform;
 mod portable;
-mod process;
 mod portraits;
+mod process;
 mod report;
 mod retranslation;
 mod reweaver;
+mod romfs_store;
 mod runtime_report;
 mod savefile;
 mod saves;
 mod scan_helper;
 mod shell;
 mod sites;
-mod startup_overlay;
 mod snapshots;
-mod theme;
-mod build_notes;
-mod build_versioning;
-mod build_versioning_cli;
-mod object_store;
-mod object_store_cli;
-mod pipeline_cache;
-mod pipeline_cache_cli;
-mod romfs_store;
+mod startup_overlay;
 mod storage_manager;
 mod storage_manager_cli;
+mod theme;
 mod toolchain;
 mod toolchain_manager;
+mod trinity_bundle;
+mod trinity_update;
 mod updater;
 mod video_hw;
 mod widgets;
@@ -389,7 +389,10 @@ impl App {
         let config_clone = config.clone();
         std::thread::spawn(move || {
             if let Some(e) = crate::engine::existing_build() {
-                if !config_clone.reuse_dismissed.contains(&e.root.display().to_string()) {
+                if !config_clone
+                    .reuse_dismissed
+                    .contains(&e.root.display().to_string())
+                {
                     *reuse_clone.lock().unwrap() = Some(e);
                 }
             }
@@ -472,13 +475,19 @@ impl App {
         match trinity {
             Ok(Some(note)) => app.note(note, Tone::Accent),
             Ok(None) => {}
-            Err(error) => app.notify(format!("Trinity code mod not installed: {error}"), Tone::Warn),
+            Err(error) => app.notify(
+                format!("Trinity code mod not installed: {error}"),
+                Tone::Warn,
+            ),
         }
         #[cfg(windows)]
         match modweave {
             Ok(Some(note)) => app.note(note, Tone::Accent),
             Ok(None) => {}
-            Err(error) => app.notify(format!("trinity-modweave not installed: {error}"), Tone::Warn),
+            Err(error) => app.notify(
+                format!("trinity-modweave not installed: {error}"),
+                Tone::Warn,
+            ),
         }
         match repaired {
             Some(Ok(n)) if n > 0 => app.note(
@@ -494,15 +503,15 @@ impl App {
         // Command line: `--page <name>` opens a page, `--boot-test` runs the
         // boot test as soon as the game data is detected.
         let args: Vec<String> = std::env::args().collect();
-    // The Find Units helper is a single-use child of the launcher, not a GUI run (#76): it owns the
-    // ReadProcessMemory loop so the launcher can terminate it when a read never returns.
-    if args.len() >= 6 && args[1] == scan_helper::HELPER_ARG {
-        let pid: u32 = args[2].parse().unwrap_or(0);
-        let timeout: f64 = args[3].parse().unwrap_or(30.0);
-        let cap: u64 = args[4].parse().unwrap_or(0);
-        let threads: usize = args[5].parse().unwrap_or(0);
-        std::process::exit(scan_helper::helper_main(pid, timeout, cap, threads));
-    }
+        // The Find Units helper is a single-use child of the launcher, not a GUI run (#76): it owns the
+        // ReadProcessMemory loop so the launcher can terminate it when a read never returns.
+        if args.len() >= 6 && args[1] == scan_helper::HELPER_ARG {
+            let pid: u32 = args[2].parse().unwrap_or(0);
+            let timeout: f64 = args[3].parse().unwrap_or(30.0);
+            let cap: u64 = args[4].parse().unwrap_or(0);
+            let threads: usize = args[5].parse().unwrap_or(0);
+            std::process::exit(scan_helper::helper_main(pid, timeout, cap, threads));
+        }
         // A screenshot/layout run can pin the UI scale and the page's scroll
         // position, so the same row is captured at 100 % and 200 %.
         if let Some(scale) = capture_scale(&args) {
@@ -545,7 +554,9 @@ impl App {
                 "--drop" => {
                     if let Some(path) = args.get(i + 1) {
                         app.page = Page::Mods;
-                        app.mods_ui.pending_drop.push(std::path::PathBuf::from(path));
+                        app.mods_ui
+                            .pending_drop
+                            .push(std::path::PathBuf::from(path));
                     }
                 }
                 "--hover" => app.capture_hover = args.get(i + 1).cloned(),
@@ -1125,7 +1136,10 @@ impl App {
                 .enumerate()
                 {
                     if i.key_pressed(key) {
-                        if let Some(p) = pages.get(n).filter(|p| p.available(self.config.interface_mode)) {
+                        if let Some(p) = pages
+                            .get(n)
+                            .filter(|p| p.available(self.config.interface_mode))
+                        {
                             self.open(*p);
                         }
                     }
@@ -1158,7 +1172,9 @@ impl App {
                                 ui.label(crate::i18n::text(&t.text).size(13.5).color(p.ink));
                                 if let Some(action) = t.action {
                                     ui.add_space(theme::SPACE_XS);
-                                    if widgets::button(ui, &p, &action.translated_label(), true).clicked() {
+                                    if widgets::button(ui, &p, &action.translated_label(), true)
+                                        .clicked()
+                                    {
                                         clicked = Some(action);
                                     }
                                 }
@@ -1219,7 +1235,8 @@ impl App {
                     "Remove",
                 ),
             };
-            let cancel_label = if matches!(confirm, Confirm::AudioBoost { .. } | Confirm::EmptySave) {
+            let cancel_label = if matches!(confirm, Confirm::AudioBoost { .. } | Confirm::EmptySave)
+            {
                 "Cancel"
             } else {
                 "Keep"
@@ -1312,12 +1329,13 @@ impl App {
                                     Ok(()) => {
                                         self.trouble_ui.scratch = None;
                                         self.trouble_ui.scratch_scan = None;
-                                        self.notify(format!("Removed build scratch folder {name}"), Tone::Ok);
+                                        self.notify(
+                                            format!("Removed build scratch folder {name}"),
+                                            Tone::Ok,
+                                        );
                                     }
-                                    Err(e) => self.notify(
-                                        format!("Could not remove {name}: {e}"),
-                                        Tone::Bad,
-                                    ),
+                                    Err(e) => self
+                                        .notify(format!("Could not remove {name}: {e}"), Tone::Bad),
                                 }
                             }
                         }
@@ -1337,7 +1355,9 @@ impl App {
     /// or the launcher has to say that it could not write one. The buttons are
     /// the four actions the message is useful for.
     fn crash_notice_window(&mut self, ctx: &egui::Context) {
-        let Some(notice) = self.crash_notices.first().cloned() else { return };
+        let Some(notice) = self.crash_notices.first().cloned() else {
+            return;
+        };
         let p = self.config.theme.palette();
         let mut action: Option<CrashNoticeAction> = None;
         let mut open = true;
@@ -1521,7 +1541,10 @@ mod tests {
         );
         assert_eq!(game_arg(&args(&["EmblemWeave.exe"])), None);
         assert_eq!(game_arg(&args(&["EmblemWeave.exe", "--game"])), None);
-        assert_eq!(game_arg(&args(&["EmblemWeave.exe", "--game", "--page", "Overview"])), None);
+        assert_eq!(
+            game_arg(&args(&["EmblemWeave.exe", "--game", "--page", "Overview"])),
+            None
+        );
     }
 
     #[test]
@@ -1537,7 +1560,8 @@ mod tests {
 
     #[test]
     fn a_capture_device_list_carries_the_optional_av1_flag() {
-        let devices = parse_capture_devices("Radeon 780M|Integrated|512|1;RTX 3050|Discrete|4096").unwrap();
+        let devices =
+            parse_capture_devices("Radeon 780M|Integrated|512|1;RTX 3050|Discrete|4096").unwrap();
         assert_eq!(devices.len(), 2);
         assert!(devices[0].av1_decode);
         assert!(!devices[1].av1_decode);
@@ -1577,7 +1601,9 @@ mod tests {
             app.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
         );
         assert!(
-            app.crash_notices.iter().any(|n| n.summary == "a test notice"),
+            app.crash_notices
+                .iter()
+                .any(|n| n.summary == "a test notice"),
             "the crash notice reached the app with no UI pass"
         );
         assert!(app.last_save_check > before, "autosave ran with no UI pass");
@@ -1680,7 +1706,9 @@ impl App {
     /// Refresh the build freshness if it is older than 30 seconds. A finished build clears it at once.
     fn poll_stale_build(&mut self) {
         let now = Instant::now();
-        let should_refresh = self.stale_build_cached_at.map_or(true, |t| now.duration_since(t) > Duration::from_secs(30));
+        let should_refresh = self
+            .stale_build_cached_at
+            .map_or(true, |t| now.duration_since(t) > Duration::from_secs(30));
         if should_refresh {
             self.stale_build_cache = crate::engine::build_freshness();
             self.stale_build_cached_at = Some(now);
@@ -1852,7 +1880,6 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
     }
-
 }
 
 impl eframe::App for App {
@@ -2439,7 +2466,11 @@ fn parse_capture_devices(spec: &str) -> Result<Vec<crate::gpu::Device>, String> 
                 "virtual" => "Virtual",
                 "cpu" => "CPU",
                 "other" | "" => "Other",
-                _ => return Err(format!("{kind:?} is not Integrated, Discrete, Virtual, CPU or Other")),
+                _ => {
+                    return Err(format!(
+                        "{kind:?} is not Integrated, Discrete, Virtual, CPU or Other"
+                    ))
+                }
             };
             let vram_mb = vram
                 .parse::<u64>()
@@ -2508,7 +2539,9 @@ fn write_storage_probe() -> ! {
         config.save()?;
         println!(
             "settings_file={}",
-            Config::path().ok_or(crate::platform::NO_DATA_DIR)?.display()
+            Config::path()
+                .ok_or(crate::platform::NO_DATA_DIR)?
+                .display()
         );
 
         let save_dir = Config::save_dir().ok_or(crate::platform::NO_DATA_DIR)?;

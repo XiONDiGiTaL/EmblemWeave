@@ -22,21 +22,43 @@ fn main() {
 fn run(path: &str, flag: Option<&str>, out: Option<&String>) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let nup = Nup::open(std::path::Path::new(path))?;
-    println!("{} bytes, {} directories, {} files, read in {:?}", nup.size, nup.dirs.len(), nup.files.len(), started.elapsed());
+    println!(
+        "{} bytes, {} directories, {} files, read in {:?}",
+        nup.size,
+        nup.dirs.len(),
+        nup.files.len(),
+        started.elapsed()
+    );
     for p in &nup.packages {
-        println!("package {:016X} v{} {:?}: root {}, exefs {}, romfs {}", p.title_id, p.version, p.kind, p.root, p.exefs, p.romfs);
+        println!(
+            "package {:016X} v{} {:?}: root {}, exefs {}, romfs {}",
+            p.title_id, p.version, p.kind, p.root, p.exefs, p.romfs
+        );
     }
-    let pkg = nup.program_package().ok_or_else(|| anyhow::anyhow!("no base or update package"))?;
+    let pkg = nup
+        .program_package()
+        .ok_or_else(|| anyhow::anyhow!("no base or update package"))?;
     let meta = nup.metadata(pkg)?;
-    println!("title: {} {} ({})", meta.title().unwrap_or_default(), meta.display_version().unwrap_or_default(), meta.publisher().unwrap_or_default());
+    println!(
+        "title: {} {} ({})",
+        meta.title().unwrap_or_default(),
+        meta.display_version().unwrap_or_default(),
+        meta.publisher().unwrap_or_default()
+    );
     let exefs = nup.walk(pkg.exefs);
     for (name, i) in &exefs {
         let e = &nup.files[*i as usize];
-        println!("  exefs/{name:<16} {:>12} bytes ({} stored{})", e.size, e.stored, if e.compressed { ", zstd" } else { "" });
+        println!(
+            "  exefs/{name:<16} {:>12} bytes ({} stored{})",
+            e.size,
+            e.stored,
+            if e.compressed { ", zstd" } else { "" }
+        );
     }
     println!("romfs: {} files", nup.walk(pkg.romfs).len());
     if flag == Some("--exefs") {
-        let dir = std::path::Path::new(out.ok_or_else(|| anyhow::anyhow!("--exefs needs a directory"))?);
+        let dir =
+            std::path::Path::new(out.ok_or_else(|| anyhow::anyhow!("--exefs needs a directory"))?);
         std::fs::create_dir_all(dir)?;
         for (name, i) in &exefs {
             std::fs::write(dir.join(name), nup.read(*i)?)?;

@@ -47,7 +47,12 @@ fn fmt_duration(d: Duration) -> String {
     } else if secs < 3600 {
         format!("{} min {:02} s", secs / 60, secs % 60)
     } else {
-        format!("{} h {:02} min {:02} s", secs / 3600, secs % 3600 / 60, secs % 60)
+        format!(
+            "{} h {:02} min {:02} s",
+            secs / 3600,
+            secs % 3600 / 60,
+            secs % 60
+        )
     }
 }
 
@@ -157,7 +162,12 @@ pub struct Evidence {
 }
 
 fn unexpected(confidence: Confidence, phase: Phase, reason: String) -> Verdict {
-    Verdict { outcome: Outcome::Unexpected, confidence, phase, reason }
+    Verdict {
+        outcome: Outcome::Unexpected,
+        confidence,
+        phase,
+        reason,
+    }
 }
 
 /// The Windows exception code behind an unhandled termination. A process that
@@ -165,21 +175,57 @@ fn unexpected(confidence: Confidence, phase: Phase, reason: String) -> Verdict {
 /// so this is the code the launcher reads from the process, not a separate dump.
 pub fn exception(code: u32) -> Option<(&'static str, &'static str)> {
     match code {
-        0xC000_0005 => Some(("ACCESS_VIOLATION", "the process read or wrote memory it does not own")),
-        0xC000_001D => Some(("ILLEGAL_INSTRUCTION", "it executed an instruction this processor does not support")),
-        0xC000_0017 => Some(("NO_MEMORY", "Windows could not commit the memory it asked for")),
+        0xC000_0005 => Some((
+            "ACCESS_VIOLATION",
+            "the process read or wrote memory it does not own",
+        )),
+        0xC000_001D => Some((
+            "ILLEGAL_INSTRUCTION",
+            "it executed an instruction this processor does not support",
+        )),
+        0xC000_0017 => Some((
+            "NO_MEMORY",
+            "Windows could not commit the memory it asked for",
+        )),
         0xC000_0094 => Some(("INTEGER_DIVIDE_BY_ZERO", "it divided an integer by zero")),
-        0xC000_00FD => Some(("STACK_OVERFLOW", "its stack ran out, often from unbounded recursion")),
-        0xC000_0135 => Some(("DLL_NOT_FOUND", "a DLL it needs was not beside it or on PATH")),
-        0xC000_0139 => Some(("ENTRYPOINT_NOT_FOUND", "a DLL was found but does not export what it imports")),
+        0xC000_00FD => Some((
+            "STACK_OVERFLOW",
+            "its stack ran out, often from unbounded recursion",
+        )),
+        0xC000_0135 => Some((
+            "DLL_NOT_FOUND",
+            "a DLL it needs was not beside it or on PATH",
+        )),
+        0xC000_0139 => Some((
+            "ENTRYPOINT_NOT_FOUND",
+            "a DLL was found but does not export what it imports",
+        )),
         0xC000_0142 => Some(("DLL_INIT_FAILED", "a DLL it loads could not initialise")),
-        0xC000_0374 => Some(("HEAP_CORRUPTION", "its process heap was damaged earlier, elsewhere")),
-        0xC000_0409 => Some(("STACK_BUFFER_OVERRUN", "Windows terminated it for a fail-fast condition")),
+        0xC000_0374 => Some((
+            "HEAP_CORRUPTION",
+            "its process heap was damaged earlier, elsewhere",
+        )),
+        0xC000_0409 => Some((
+            "STACK_BUFFER_OVERRUN",
+            "Windows terminated it for a fail-fast condition",
+        )),
         0xC000_0602 => Some(("FAIL_FAST_EXCEPTION", "the program called a fail-fast path")),
-        0xC000_007B => Some(("INVALID_IMAGE_FORMAT", "a 32/64-bit mismatch or a damaged DLL")),
-        0xE06D_7363 => Some(("C++ EXCEPTION", "an unhandled C++ exception reached the top of the process")),
-        0x8000_0003 => Some(("BREAKPOINT", "a breakpoint was hit with no debugger attached")),
-        0x8000_0004 => Some(("SINGLE_STEP", "a single-step trap reached the top of the process")),
+        0xC000_007B => Some((
+            "INVALID_IMAGE_FORMAT",
+            "a 32/64-bit mismatch or a damaged DLL",
+        )),
+        0xE06D_7363 => Some((
+            "C++ EXCEPTION",
+            "an unhandled C++ exception reached the top of the process",
+        )),
+        0x8000_0003 => Some((
+            "BREAKPOINT",
+            "a breakpoint was hit with no debugger attached",
+        )),
+        0x8000_0004 => Some((
+            "SINGLE_STEP",
+            "a single-step trap reached the top of the process",
+        )),
         _ => None,
     }
 }
@@ -190,7 +236,10 @@ fn phase_from(e: &Evidence) -> Phase {
     }
     let log = e.recent_log.to_ascii_lowercase();
     let shader = (log.contains("shader") || log.contains("pipeline") || log.contains("spirv"))
-        && (log.contains("failed") || log.contains("error") || log.contains("compil") || log.contains("reject"));
+        && (log.contains("failed")
+            || log.contains("error")
+            || log.contains("compil")
+            || log.contains("reject"));
     if log.contains("gpu device lost") {
         return Phase::GraphicsInitialization;
     }
@@ -239,7 +288,10 @@ pub fn classify(e: &Evidence) -> Verdict {
             return unexpected(
                 Confidence::High,
                 phase,
-                format!("ended with the Windows exception code {} ({name}): {note}", hex_code(code)),
+                format!(
+                    "ended with the Windows exception code {} ({name}): {note}",
+                    hex_code(code)
+                ),
             );
         }
         let log = e.recent_log.to_ascii_lowercase();
@@ -269,7 +321,8 @@ pub fn classify(e: &Evidence) -> Verdict {
                 return unexpected(
                     Confidence::Medium,
                     phase,
-                    "exited with code 0, but Windows recorded an application error for this run".into(),
+                    "exited with code 0, but Windows recorded an application error for this run"
+                        .into(),
                 );
             }
             return Verdict {
@@ -284,7 +337,8 @@ pub fn classify(e: &Evidence) -> Verdict {
                 outcome: Outcome::UserStopped,
                 confidence: Confidence::Medium,
                 phase,
-                reason: "the process received a console control event (Ctrl+C or Ctrl+Break)".into(),
+                reason: "the process received a console control event (Ctrl+C or Ctrl+Break)"
+                    .into(),
             };
         }
         if raw == 0x4001_0004 {
@@ -402,16 +456,28 @@ impl Report {
                 self.app_version,
                 self.app_rev,
                 crate::platform::name(),
-                if cfg!(debug_assertions) { "debug" } else { "release" }
+                if cfg!(debug_assertions) {
+                    "debug"
+                } else {
+                    "release"
+                }
             )),
         );
-        field(&mut o, "architecture", Some(&format!("{}", std::env::consts::ARCH)));
+        field(
+            &mut o,
+            "architecture",
+            Some(&format!("{}", std::env::consts::ARCH)),
+        );
 
         o.push_str("\n== incident ==\n");
         match &self.verdict {
             Some(v) => {
                 field(&mut o, "outcome", Some(v.outcome.label()));
-                field(&mut o, "classification", Some(if v.is_crash() { "CRASH" } else { "not a crash" }));
+                field(
+                    &mut o,
+                    "classification",
+                    Some(if v.is_crash() { "CRASH" } else { "not a crash" }),
+                );
                 field(&mut o, "confidence", Some(v.confidence.label()));
                 field(&mut o, "stage", Some(v.phase.label()));
                 field(&mut o, "reason", Some(&v.reason));
@@ -434,16 +500,26 @@ impl Report {
                 .map(|c| format!("{c} ({})", hex_code(c)))
                 .as_deref(),
         );
-        field(&mut o, "first frame presented", self.first_frame.map(|b| if b { "yes" } else { "no" }).as_deref());
+        field(
+            &mut o,
+            "first frame presented",
+            self.first_frame
+                .map(|b| if b { "yes" } else { "no" })
+                .as_deref(),
+        );
         field(
             &mut o,
             "crash file written by this run",
-            self.crash_artifact.map(|b| if b { "yes" } else { "no" }).as_deref(),
+            self.crash_artifact
+                .map(|b| if b { "yes" } else { "no" })
+                .as_deref(),
         );
         field(
             &mut o,
             "launcher followed a re-launched game process",
-            self.adopted.map(|b| if b { "yes" } else { "no" }).as_deref(),
+            self.adopted
+                .map(|b| if b { "yes" } else { "no" })
+                .as_deref(),
         );
 
         o.push_str("\n== application and build ==\n");
@@ -453,8 +529,16 @@ impl Report {
             "game executable size",
             self.game_exe_size.map(|n| format!("{n} bytes")).as_deref(),
         );
-        field(&mut o, "game executable last write", self.game_exe_modified.as_deref());
-        field(&mut o, "game executable version", self.game_exe_version.as_deref());
+        field(
+            &mut o,
+            "game executable last write",
+            self.game_exe_modified.as_deref(),
+        );
+        field(
+            &mut o,
+            "game executable version",
+            self.game_exe_version.as_deref(),
+        );
         field(&mut o, "launcher data folder", self.data_dir.as_deref());
         field(&mut o, "run folder", self.run_dir.as_deref());
         field(&mut o, "engine checkout", self.engine_root.as_deref());
@@ -470,7 +554,11 @@ impl Report {
                 }
             }
         }
-        field(&mut o, "GPU and driver evidence from the game log", self.gpu.as_deref());
+        field(
+            &mut o,
+            "GPU and driver evidence from the game log",
+            self.gpu.as_deref(),
+        );
         field(&mut o, "Windows version", self.windows.as_deref());
         field(&mut o, "processor", self.cpu.as_deref());
         field(&mut o, "ReShade", self.reshade.as_deref());
@@ -483,7 +571,9 @@ impl Report {
             }
         }
         if let Some(ini) = &self.ini {
-            o.push_str("\n== settings on disk (the game may have changed these in its F1 menu) ==\n");
+            o.push_str(
+                "\n== settings on disk (the game may have changed these in its F1 menu) ==\n",
+            );
             o.push_str(ini);
             if !ini.ends_with('\n') {
                 o.push('\n');
@@ -498,7 +588,12 @@ impl Report {
             o.push_str(&format!("\n== {} ==\n", section.title));
             field(&mut o, "file", section.source.as_deref());
             field(&mut o, "timestamp and size", section.meta.as_deref());
-            match section.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            match section
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
                 Some(text) => {
                     o.push_str(text);
                     if !text.ends_with('\n') {
@@ -578,7 +673,11 @@ fn bool_yes(flag: bool) -> &'static str {
 
 fn file_meta(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
-    let when = meta.modified().ok().map(fmt_time).unwrap_or_else(|| "unknown time".into());
+    let when = meta
+        .modified()
+        .ok()
+        .map(fmt_time)
+        .unwrap_or_else(|| "unknown time".into());
     Some(format!("{when}, {} bytes", meta.len()))
 }
 
@@ -702,7 +801,8 @@ pub fn driver_from_gpu_line(line: &str) -> Option<String> {
     let vendor = u32::from_str_radix(line.get(vendor_at..vendor_at + 4)?, 16).ok()?;
     let driver_at = line.find("driver 0x")? + "driver 0x".len();
     let raw = u32::from_str_radix(line.get(driver_at..driver_at + 8)?, 16).ok()?;
-    decode_driver(vendor, raw).map(|v| format!("driver {v} (vendor 0x{vendor:04X}, raw 0x{raw:08X})"))
+    decode_driver(vendor, raw)
+        .map(|v| format!("driver {v} (vendor 0x{vendor:04X}, raw 0x{raw:08X})"))
 }
 
 #[cfg(windows)]
@@ -732,7 +832,11 @@ fn cpu_text() -> String {
         Ok(v) => format!("{} build ({})", v.key(), v.label()),
         Err(why) => format!("cannot run the game: {why}"),
     };
-    let brand = if f.brand.trim().is_empty() { "(processor name unavailable)".to_string() } else { f.brand };
+    let brand = if f.brand.trim().is_empty() {
+        "(processor name unavailable)".to_string()
+    } else {
+        f.brand
+    };
     format!("{brand} · {build}")
 }
 
@@ -740,11 +844,15 @@ fn cpu_text() -> String {
 /// game's own files, not from the launcher's in-memory copy, so a change made in
 /// the F1 menu is visible.
 fn ini_excerpt(paths: &[PathBuf]) -> Option<String> {
-    const WANTED: &[&str] = &["display", "upscale", "nvn", "gfx", "dlss", "media", "perf", "engine"];
+    const WANTED: &[&str] = &[
+        "display", "upscale", "nvn", "gfx", "dlss", "media", "perf", "engine",
+    ];
     let mut out = String::new();
     let mut lines = 0usize;
     for path in paths {
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("ini");
         out.push_str(&format!("# {name}\n"));
         let mut current = String::new();
@@ -754,7 +862,11 @@ fn ini_excerpt(paths: &[PathBuf]) -> Option<String> {
                 current = t[1..t.len() - 1].trim().to_ascii_lowercase();
                 continue;
             }
-            if WANTED.contains(&current.as_str()) && !t.is_empty() && !t.starts_with(';') && !t.starts_with('#') {
+            if WANTED.contains(&current.as_str())
+                && !t.is_empty()
+                && !t.starts_with(';')
+                && !t.starts_with('#')
+            {
                 out.push_str(line.trim_end());
                 out.push('\n');
                 lines += 1;
@@ -774,7 +886,10 @@ fn cache_line(path: &Path) -> String {
             "{} · {} bytes · {}",
             path.display(),
             meta.len(),
-            meta.modified().ok().map(fmt_time).unwrap_or_else(|| "unknown time".into())
+            meta.modified()
+                .ok()
+                .map(fmt_time)
+                .unwrap_or_else(|| "unknown time".into())
         ),
         Err(_) => format!("{} · not present", path.display()),
     }
@@ -810,8 +925,12 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     let crash_file = game_artifact(inc.run_dir, inc.exe, "fefw_crash.txt");
     let fatal_file = game_artifact(inc.run_dir, inc.exe, "fefw_fatal.txt");
     r.crash_artifact = Some(
-        crash_file.as_deref().is_some_and(|p| file_is_new(p, inc.launched))
-            || fatal_file.as_deref().is_some_and(|p| file_is_new(p, inc.launched)),
+        crash_file
+            .as_deref()
+            .is_some_and(|p| file_is_new(p, inc.launched))
+            || fatal_file
+                .as_deref()
+                .is_some_and(|p| file_is_new(p, inc.launched)),
     );
 
     r.game_exe = Some(inc.exe.display().to_string());
@@ -833,22 +952,47 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     r.graphics.push(format!(
         "launcher recovery: consecutive graphics launch failures {} · last working graphics {}",
         inc.config.graphics_failure_count,
-        if inc.config.last_working_graphics.is_some() { "recorded" } else { "not recorded" }
+        if inc.config.last_working_graphics.is_some() {
+            "recorded"
+        } else {
+            "not recorded"
+        }
     ));
     if let Some(previous) = &inc.config.safe_mode_previous {
         r.graphics.push("safe graphics recovery snapshot:".into());
-        r.graphics.extend(previous.report_lines().into_iter().map(|line| format!("  {line}")));
+        r.graphics.extend(
+            previous
+                .report_lines()
+                .into_iter()
+                .map(|line| format!("  {line}")),
+        );
     }
     if let Some(working) = &inc.config.last_working_graphics {
-        r.graphics.push("last graphics configuration that presented a frame:".into());
-        r.graphics.extend(working.report_lines().into_iter().map(|line| format!("  {line}")));
+        r.graphics
+            .push("last graphics configuration that presented a frame:".into());
+        r.graphics.extend(
+            working
+                .report_lines()
+                .into_iter()
+                .map(|line| format!("  {line}")),
+        );
     }
     let memory = crate::memory::snapshot();
     r.graphics.push(format!(
         "system memory: installed {} · available {} · commit free {}",
-        memory.installed_mb.or(memory.total_mb).map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-        memory.available_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-        memory.commit_free_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into())
+        memory
+            .installed_mb
+            .or(memory.total_mb)
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .available_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .commit_free_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into())
     ));
 
     let game_log = inc.run_dir.join("fefw.log");
@@ -857,7 +1001,10 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         r.gpu = gpu_lines(text);
         if let Some(line) = text.lines().find(|l| l.contains("  GPU:")) {
             if let Some(driver) = driver_from_gpu_line(line) {
-                r.gpu = Some(format!("{}\n{driver}", r.gpu.unwrap_or_else(|| line.trim().to_string())));
+                r.gpu = Some(format!(
+                    "{}\n{driver}",
+                    r.gpu.unwrap_or_else(|| line.trim().to_string())
+                ));
             }
         }
     }
@@ -866,23 +1013,42 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
 
     let reshade_ini = game_artifact(inc.run_dir, inc.exe, "ReShade.ini");
     let reshade_log = game_artifact(inc.run_dir, inc.exe, "ReShade.log");
-    r.ini = ini_excerpt(&[inc.run_dir.join("fefw.ini"), inc.run_dir.join("controls.ini")]);
+    r.ini = ini_excerpt(&[
+        inc.run_dir.join("fefw.ini"),
+        inc.run_dir.join("controls.ini"),
+    ]);
     r.reshade = Some(format!(
         "enabled for this launch: {}\nReShade.ini: {}\nReShade.log: {}",
         bool_yes(g.re_shade),
         match &reshade_ini {
-            Some(p) => format!("{} ({})", p.display(), file_meta(p).unwrap_or_else(|| "no metadata".into())),
+            Some(p) => format!(
+                "{} ({})",
+                p.display(),
+                file_meta(p).unwrap_or_else(|| "no metadata".into())
+            ),
             None => "(not found beside fefw.exe or in the run folder)".into(),
         },
         match &reshade_log {
-            Some(p) => format!("{} ({})", p.display(), file_meta(p).unwrap_or_else(|| "no metadata".into())),
+            Some(p) => format!(
+                "{} ({})",
+                p.display(),
+                file_meta(p).unwrap_or_else(|| "no metadata".into())
+            ),
             None => "(not found; ReShade did not log for this executable)".into(),
         }
     ));
 
-    r.caches = crate::engine::graphics_cache_files().iter().map(|p| cache_line(p)).collect();
+    r.caches = crate::engine::graphics_cache_files()
+        .iter()
+        .map(|p| cache_line(p))
+        .collect();
 
-    r.logs.push(log_section("game log: fefw.log (this run)", &game_log, inc.log_from, 200));
+    r.logs.push(log_section(
+        "game log: fefw.log (this run)",
+        &game_log,
+        inc.log_from,
+        200,
+    ));
     let crash_path = crash_file.unwrap_or_else(|| inc.run_dir.join("fefw_crash.txt"));
     r.logs.push(Section {
         title: "engine crash report: fefw_crash.txt".into(),
@@ -897,12 +1063,17 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         meta: file_meta(&fatal_path),
         text: read_text_capped(&fatal_path, 128 * 1024),
     });
-    let freeze_path = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt").unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
+    let freeze_path = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt")
+        .unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
     r.logs.push(Section {
         title: "freeze watchdog: fefw_freeze.txt".into(),
         source: Some(freeze_path.display().to_string()),
         meta: file_meta(&freeze_path),
-        text: if file_is_new(&freeze_path, inc.launched) { read_text_capped(&freeze_path, 128 * 1024) } else { None },
+        text: if file_is_new(&freeze_path, inc.launched) {
+            read_text_capped(&freeze_path, 128 * 1024)
+        } else {
+            None
+        },
     });
     if let Some(path) = &reshade_ini {
         r.logs.push(Section {
@@ -913,7 +1084,12 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         });
     }
     let reshade_path = reshade_log.unwrap_or_else(|| inc.run_dir.join("ReShade.log"));
-    r.logs.push(log_section("ReShade log (last lines)", &reshade_path, 0, 120));
+    r.logs.push(log_section(
+        "ReShade log (last lines)",
+        &reshade_path,
+        0,
+        120,
+    ));
     if let Some(text) = r.logs.last().and_then(|s| s.text.as_deref()) {
         let errors: Vec<&str> = text
             .lines()
@@ -961,7 +1137,10 @@ pub struct Recorded {
 pub fn record(evidence: &Evidence, dir: &Path, build: impl FnOnce(&Verdict) -> Report) -> Recorded {
     let verdict = classify(evidence);
     if !verdict.is_crash() {
-        return Recorded { verdict, written: Ok(None) };
+        return Recorded {
+            verdict,
+            written: Ok(None),
+        };
     }
     let mut report = build(&verdict);
     report.verdict = Some(verdict.clone());
@@ -973,29 +1152,47 @@ pub fn record(evidence: &Evidence, dir: &Path, build: impl FnOnce(&Verdict) -> R
 /// the same second gets `-2` instead of overwriting the first report.
 pub fn write_in(dir: &Path, report: &Report) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let base = format!("{FILE_PREFIX}{}", chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"));
+    let base = format!(
+        "{FILE_PREFIX}{}",
+        chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
+    );
     let text = redact(&report.render());
     for n in 1..=200u32 {
-        let name = if n == 1 { format!("{base}.log") } else { format!("{base}-{n}.log") };
+        let name = if n == 1 {
+            format!("{base}.log")
+        } else {
+            format!("{base}-{n}.log")
+        };
         let path = dir.join(&name);
-        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("creating {}: {e}", path.display())),
         };
         file.write_all(text.as_bytes())
             .map_err(|e| format!("writing {}: {e}", path.display()))?;
-        file.flush().map_err(|e| format!("finishing {}: {e}", path.display()))?;
+        file.flush()
+            .map_err(|e| format!("finishing {}: {e}", path.display()))?;
         return Ok(path);
     }
-    Err(format!("could not choose a crash report name in {}", dir.display()))
+    Err(format!(
+        "could not choose a crash report name in {}",
+        dir.display()
+    ))
 }
 
 fn report_sort_key(path: &Path) -> (String, u32) {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let stamp_at = FILE_PREFIX.len();
     let stamp = name.get(stamp_at..stamp_at + 19).unwrap_or("").to_string();
-    let rest = name.get(stamp_at + 19..).unwrap_or("").trim_end_matches(".log");
+    let rest = name
+        .get(stamp_at + 19..)
+        .unwrap_or("")
+        .trim_end_matches(".log");
     let suffix = rest.trim_start_matches('-').parse::<u32>().unwrap_or(1);
     (stamp, suffix)
 }
@@ -1003,7 +1200,9 @@ fn report_sort_key(path: &Path) -> (String, u32) {
 /// Reports newest first. The timestamp in the name is the sort key, so a copy
 /// keeps its place even when the filesystem stores a coarse modified time.
 pub fn reports_in(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut files: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
@@ -1047,21 +1246,30 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
 
     out.push_str("\n[Vulkan devices]\n");
     if profiles.is_empty() {
-        out.push_str("(no Vulkan device was identified; this is reported as unknown, not guessed)\n");
+        out.push_str(
+            "(no Vulkan device was identified; this is reported as unknown, not guessed)\n",
+        );
     } else {
         for (i, profile) in profiles.iter().enumerate() {
             out.push_str(&format!(
                 "{}: {} · vendor {} (0x{:04x}) · device 0x{:04x} · {} · {} · API {} · driver {}\n",
                 i,
                 profile.device.name,
-                if profile.vendor.is_empty() { "unknown" } else { profile.vendor.as_str() },
+                if profile.vendor.is_empty() {
+                    "unknown"
+                } else {
+                    profile.vendor.as_str()
+                },
                 profile.vendor_id,
                 profile.device_id,
                 profile.device.kind,
                 if profile.device.vram_mb == 0 {
                     "video memory unknown".into()
                 } else {
-                    format!("{} reported video memory", crate::memory::gb(profile.device.vram_mb))
+                    format!(
+                        "{} reported video memory",
+                        crate::memory::gb(profile.device.vram_mb)
+                    )
                 },
                 profile.api_version,
                 profile.driver
@@ -1070,7 +1278,11 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
                 out.push_str(&format!(
                     "    heap: {} · {}{}{}\n",
                     crate::memory::gb(heap.size_mb),
-                    if heap.device_local { "device-local" } else { "host-visible" },
+                    if heap.device_local {
+                        "device-local"
+                    } else {
+                        "host-visible"
+                    },
                     heap.budget_mb
                         .map(|b| format!(" · budget {}", crate::memory::gb(b)))
                         .unwrap_or_default(),
@@ -1086,19 +1298,40 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
     out.push_str("\n[System memory]\n");
     out.push_str(&format!(
         "installed {} · total usable {} · available {} · commit free {} of {}\n",
-        memory.installed_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-        memory.total_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-        memory.available_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-        memory.commit_free_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-        memory.commit_limit_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into())
+        memory
+            .installed_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .total_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .available_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .commit_free_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .commit_limit_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into())
     ));
     if let Some(gpu) = &memory.gpu {
         out.push_str(&format!(
             "engine-log GPU: {} · heap {} · budget {} · used {}\n",
             gpu.name,
-            gpu.heap_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-            gpu.budget_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into()),
-            gpu.used_mb.map(crate::memory::gb).unwrap_or_else(|| "unknown".into())
+            gpu.heap_mb
+                .map(crate::memory::gb)
+                .unwrap_or_else(|| "unknown".into()),
+            gpu.budget_mb
+                .map(crate::memory::gb)
+                .unwrap_or_else(|| "unknown".into()),
+            gpu.used_mb
+                .map(crate::memory::gb)
+                .unwrap_or_else(|| "unknown".into())
         ));
     }
 
@@ -1110,7 +1343,11 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
     out.push_str(&format!(
         "consecutive graphics launch failures: {} · last working graphics: {}\n",
         config.graphics_failure_count,
-        if config.last_working_graphics.is_some() { "recorded" } else { "not recorded" }
+        if config.last_working_graphics.is_some() {
+            "recorded"
+        } else {
+            "not recorded"
+        }
     ));
     if let Some(previous) = &config.safe_mode_previous {
         out.push_str("[Recovery snapshot before Safe Graphics]\n");
@@ -1148,7 +1385,10 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
         }
     }
     if let Some(latest) = latest() {
-        out.push_str(&format!("latest automatic crash report: {}\n", latest.display()));
+        out.push_str(&format!(
+            "latest automatic crash report: {}\n",
+            latest.display()
+        ));
     }
 
     redact(&out)
@@ -1157,7 +1397,10 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
 pub fn read(path: &Path) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     if meta.len() > 8 * 1024 * 1024 {
-        return Err(format!("{} is larger than 8 MiB; open it directly instead", path.display()));
+        return Err(format!(
+            "{} is larger than 8 MiB; open it directly instead",
+            path.display()
+        ));
     }
     std::fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))
 }
@@ -1169,7 +1412,10 @@ pub fn redact(text: &str) -> String {
     if let Some(home) = std::env::var_os("USERPROFILE") {
         let home = home.to_string_lossy().to_string();
         if home.len() > 3 {
-            if let Ok(re) = regex::RegexBuilder::new(&regex::escape(&home)).case_insensitive(true).build() {
+            if let Ok(re) = regex::RegexBuilder::new(&regex::escape(&home))
+                .case_insensitive(true)
+                .build()
+            {
                 out = re.replace_all(&out, "%USERPROFILE%").into_owned();
             }
         }
@@ -1214,12 +1460,14 @@ fn windows_user_path() -> Option<&'static regex::Regex> {
 
 fn unix_user_path() -> Option<&'static regex::Regex> {
     static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"(?i)(/home/)[^/\s]+").ok()).as_ref()
+    RE.get_or_init(|| regex::Regex::new(r"(?i)(/home/)[^/\s]+").ok())
+        .as_ref()
 }
 
 fn bearer_value() -> Option<&'static regex::Regex> {
     static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{8,}").ok()).as_ref()
+    RE.get_or_init(|| regex::Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{8,}").ok())
+        .as_ref()
 }
 
 fn secret_shape() -> Option<&'static regex::Regex> {
@@ -1384,8 +1632,13 @@ pub fn pid_alive(_pid: u32) -> bool {
 #[cfg(windows)]
 pub fn process_started_after(pid: u32, since: SystemTime) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    let Ok(since_unix) = since.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()) else {
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let Ok(since_unix) = since
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+    else {
         return false;
     };
     unsafe {
@@ -1416,7 +1669,8 @@ pub fn process_started_after(_pid: u32, _since: SystemTime) -> bool {
 
 // ---- Optional native dumps ------------------------------------------------
 
-pub const DUMP_KEY: &str = r"HKCU\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\fefw.exe";
+pub const DUMP_KEY: &str =
+    r"HKCU\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\fefw.exe";
 
 pub fn dump_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -1436,17 +1690,24 @@ pub fn find_dump_in(dirs: &[PathBuf], since: SystemTime, stem: &str) -> Option<P
     let needle = stem.to_ascii_lowercase();
     let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if !name.to_ascii_lowercase().contains(&needle)
-                || !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dmp"))
+                || !path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("dmp"))
             {
                 continue;
             }
             let Ok(meta) = entry.metadata() else { continue };
-            let Ok(modified) = meta.modified() else { continue };
+            let Ok(modified) = meta.modified() else {
+                continue;
+            };
             if modified + Duration::from_secs(5) < since {
                 continue;
             }
@@ -1510,14 +1771,17 @@ fn forget_dump_cache() {
 pub fn dumps_enabled() -> bool {
     #[cfg(windows)]
     {
-        reg(&["query", DUMP_KEY, "/v", "DumpType"], Duration::from_secs(3))
-            .map(|out| {
-                out.lines().any(|l| {
-                    let l = l.to_ascii_lowercase();
-                    l.contains("dumptype") && (l.contains("0x1") || l.trim_end().ends_with(" 1"))
-                })
+        reg(
+            &["query", DUMP_KEY, "/v", "DumpType"],
+            Duration::from_secs(3),
+        )
+        .map(|out| {
+            out.lines().any(|l| {
+                let l = l.to_ascii_lowercase();
+                l.contains("dumptype") && (l.contains("0x1") || l.trim_end().ends_with(" 1"))
             })
-            .unwrap_or(false)
+        })
+        .unwrap_or(false)
     }
     #[cfg(not(windows))]
     {
@@ -1532,7 +1796,10 @@ pub fn dumps_enabled() -> bool {
 pub fn enable_dumps() -> Result<PathBuf, String> {
     #[cfg(not(windows))]
     {
-        return Err("Windows crash dumps are a Windows feature; this build is not running on Windows.".into());
+        return Err(
+            "Windows crash dumps are a Windows feature; this build is not running on Windows."
+                .into(),
+        );
     }
     #[cfg(windows)]
     {
@@ -1543,16 +1810,44 @@ pub fn enable_dumps() -> Result<PathBuf, String> {
         let folder = dir.display().to_string();
         reg(
             &[
-                "add", DUMP_KEY, "/v", "DumpFolder", "/t", "REG_EXPAND_SZ", "/d", &folder, "/f",
+                "add",
+                DUMP_KEY,
+                "/v",
+                "DumpFolder",
+                "/t",
+                "REG_EXPAND_SZ",
+                "/d",
+                &folder,
+                "/f",
             ],
             Duration::from_secs(8),
         )?;
         reg(
-            &["add", DUMP_KEY, "/v", "DumpType", "/t", "REG_DWORD", "/d", "1", "/f"],
+            &[
+                "add",
+                DUMP_KEY,
+                "/v",
+                "DumpType",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "1",
+                "/f",
+            ],
             Duration::from_secs(8),
         )?;
         reg(
-            &["add", DUMP_KEY, "/v", "DumpCount", "/t", "REG_DWORD", "/d", "5", "/f"],
+            &[
+                "add",
+                DUMP_KEY,
+                "/v",
+                "DumpCount",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "5",
+                "/f",
+            ],
             Duration::from_secs(8),
         )?;
         forget_dump_cache();
@@ -1566,7 +1861,10 @@ pub fn enable_dumps() -> Result<PathBuf, String> {
 pub fn disable_dumps() -> Result<(), String> {
     #[cfg(not(windows))]
     {
-        return Err("Windows crash dumps are a Windows feature; this build is not running on Windows.".into());
+        return Err(
+            "Windows crash dumps are a Windows feature; this build is not running on Windows."
+                .into(),
+        );
     }
     #[cfg(windows)]
     {
@@ -1643,7 +1941,13 @@ pub fn crash_event_since(stem: &str, since: SystemTime) -> Option<String> {
         );
         let out = run_command(
             "wevtutil",
-            &["qe", "Application", &format!("/q:{query}"), "/f:text", "/c:8"],
+            &[
+                "qe",
+                "Application",
+                &format!("/q:{query}"),
+                "/f:text",
+                "/c:8",
+            ],
             Duration::from_secs(5),
         )?;
         pick_event_block(&out, stem)
@@ -1689,7 +1993,10 @@ mod tests {
     fn a_normal_exit_writes_no_report() {
         let dir = temp();
         let out = record(
-            &Evidence { exit_code: Some(0), ..Evidence::default() },
+            &Evidence {
+                exit_code: Some(0),
+                ..Evidence::default()
+            },
             dir.path(),
             |v| {
                 let mut r = Report::new();
@@ -1706,7 +2013,11 @@ mod tests {
     fn a_stop_the_player_asked_for_writes_no_report() {
         let dir = temp();
         let out = record(
-            &Evidence { exit_code: Some(0xC000_0005u32 as i32), user_stopped: true, ..Evidence::default() },
+            &Evidence {
+                exit_code: Some(0xC000_0005u32 as i32),
+                user_stopped: true,
+                ..Evidence::default()
+            },
             dir.path(),
             |v| {
                 let mut r = Report::new();
@@ -1723,7 +2034,11 @@ mod tests {
     fn a_launcher_shutdown_is_not_a_crash_even_with_a_nonzero_exit() {
         let dir = temp();
         let out = record(
-            &Evidence { exit_code: Some(7), launcher_closing: true, ..Evidence::default() },
+            &Evidence {
+                exit_code: Some(7),
+                launcher_closing: true,
+                ..Evidence::default()
+            },
             dir.path(),
             |v| {
                 let mut r = Report::new();
@@ -1746,17 +2061,27 @@ mod tests {
 
     #[test]
     fn a_bare_nonzero_exit_is_unexpected_but_not_called_a_confirmed_crash() {
-        let v = classify(&Evidence { exit_code: Some(7), ..Evidence::default() });
+        let v = classify(&Evidence {
+            exit_code: Some(7),
+            ..Evidence::default()
+        });
         assert!(v.is_crash());
         assert_eq!(v.confidence, Confidence::Low);
-        assert!(!v.sounds_like_crash(), "the notification must not say 'crashed' on a bare code");
+        assert!(
+            !v.sounds_like_crash(),
+            "the notification must not say 'crashed' on a bare code"
+        );
         assert!(v.reason.contains("exited with code 7"), "{}", v.reason);
         assert!(!v.reason.contains("exception code 0x"), "{}", v.reason);
     }
 
     #[test]
     fn a_crash_file_written_after_the_launch_is_evidence_even_with_exit_zero() {
-        let v = classify(&Evidence { exit_code: Some(0), crash_artifact: true, ..Evidence::default() });
+        let v = classify(&Evidence {
+            exit_code: Some(0),
+            crash_artifact: true,
+            ..Evidence::default()
+        });
         assert!(v.is_crash());
         assert_eq!(v.confidence, Confidence::High);
         assert!(v.reason.contains("crash or fatal report"), "{}", v.reason);
@@ -1766,7 +2091,8 @@ mod tests {
     fn the_game_log_names_the_stage() {
         let shader = classify(&Evidence {
             exit_code: Some(0xC000_0005u32 as i32),
-            recent_log: "shader abc failed to compile: pipeline creation returned VK_ERROR_UNKNOWN".into(),
+            recent_log: "shader abc failed to compile: pipeline creation returned VK_ERROR_UNKNOWN"
+                .into(),
             ..Evidence::default()
         });
         assert_eq!(shader.phase, Phase::ShaderCompilation);
@@ -1827,12 +2153,19 @@ mod tests {
         assert!(text.contains("ACCESS_VIOLATION"), "{text}");
         assert!(text.contains("classification: CRASH"), "{text}");
         let name = path.file_name().unwrap().to_string_lossy();
-        assert!(name.starts_with(FILE_PREFIX) && name.ends_with(".log"), "{name}");
+        assert!(
+            name.starts_with(FILE_PREFIX) && name.ends_with(".log"),
+            "{name}"
+        );
     }
 
     #[test]
     fn a_failed_write_is_reported_as_failed_not_as_a_path() {
-        let notice = Notice::failed(&access_violation(), "the disk is full".into(), "fallback".into());
+        let notice = Notice::failed(
+            &access_violation(),
+            "the disk is full".into(),
+            "fallback".into(),
+        );
         assert!(notice.report.is_none());
         assert_eq!(notice.error.as_deref(), Some("the disk is full"));
         assert!(!notice.summary.is_empty());
@@ -1849,11 +2182,17 @@ mod tests {
 
         let mut draft = crate::issue_report::Draft::default();
         match crate::issue_report::add_attachment(&mut draft, &path) {
-            crate::issue_report::AddResult::Added(a) => assert_eq!(a.name, path.file_name().unwrap().to_string_lossy()),
-            other => panic!("the report was not attached: {}", match other {
-                crate::issue_report::AddResult::Duplicate(s) | crate::issue_report::AddResult::Rejected(s) => s,
-                _ => "unknown".into(),
-            }),
+            crate::issue_report::AddResult::Added(a) => {
+                assert_eq!(a.name, path.file_name().unwrap().to_string_lossy())
+            }
+            other => panic!(
+                "the report was not attached: {}",
+                match other {
+                    crate::issue_report::AddResult::Duplicate(s)
+                    | crate::issue_report::AddResult::Rejected(s) => s,
+                    _ => "unknown".into(),
+                }
+            ),
         }
         assert_eq!(draft.attachments.len(), 1);
     }
@@ -1936,7 +2275,11 @@ mod tests {
              shader 9f failed to compile: pipeline creation failed\n",
         )
         .unwrap();
-        std::fs::write(run.join("ReShade.log"), "ERROR: failed to compile preset Vivid.fx\n").unwrap();
+        std::fs::write(
+            run.join("ReShade.log"),
+            "ERROR: failed to compile preset Vivid.fx\n",
+        )
+        .unwrap();
         std::fs::write(run.join("ReShade.ini"), "[GENERAL]\nPresetPath=Vivid.ini\n").unwrap();
         let exe = dir.path().join("fefw.exe");
         std::fs::write(&exe, b"MZ").unwrap();
@@ -1967,8 +2310,14 @@ mod tests {
         assert!(text.contains("driver 0x12345678"), "{text}");
         assert!(text.contains("failed to compile preset"), "{text}");
         assert!(text.contains("ReShade compilation errors"), "{text}");
-        assert!(text.contains("PresetPath=Vivid.ini"), "the ReShade configuration is quoted: {text}");
-        assert!(text.contains("enabled for this launch: no"), "Safe Graphics is reported as ReShade off: {text}");
+        assert!(
+            text.contains("PresetPath=Vivid.ini"),
+            "the ReShade configuration is quoted: {text}"
+        );
+        assert!(
+            text.contains("enabled for this launch: no"),
+            "Safe Graphics is reported as ReShade off: {text}"
+        );
         assert_eq!(verdict.phase, Phase::ShaderCompilation);
     }
 
@@ -1980,21 +2329,31 @@ mod tests {
         let out = redact(&text);
         assert!(!out.contains("abcdef123456"), "{out}");
         assert!(!out.contains("abcdefghijkl"), "{out}");
-        assert!(out.contains("C:\\Users\\<user>") || out.contains("%USERPROFILE%"), "{out}");
+        assert!(
+            out.contains("C:\\Users\\<user>") || out.contains("%USERPROFILE%"),
+            "{out}"
+        );
         assert!(out.contains("<redacted>"), "{out}");
     }
 
     #[test]
     fn a_windows_user_path_with_forward_slashes_is_redacted() {
         let out = redact("log: C:/Users/account-name/AppData/Roaming/EmblemWeave/fefw.log");
-        assert!(!out.contains("account-name"), "the account name leaked: {out}");
+        assert!(
+            !out.contains("account-name"),
+            "the account name leaked: {out}"
+        );
         assert!(out.contains("C:/Users/<user>/AppData"), "{out}");
     }
 
     #[test]
     fn a_secret_shaped_token_is_removed_even_without_a_key_name() {
-        let out = redact("clone https://github.com/x/y with ghp_abcdefghijklmnopqrstuvwxyz012345 now");
-        assert!(!out.contains("ghp_abcdefghijklmnopqrstuvwxyz012345"), "{out}");
+        let out =
+            redact("clone https://github.com/x/y with ghp_abcdefghijklmnopqrstuvwxyz012345 now");
+        assert!(
+            !out.contains("ghp_abcdefghijklmnopqrstuvwxyz012345"),
+            "{out}"
+        );
         assert!(out.contains("<redacted-token>"), "{out}");
     }
 
@@ -2024,7 +2383,10 @@ mod tests {
 
         let text = graphics_diagnostics(&config, &profiles);
         assert!(text.contains("0: Test Adapter"), "{text}");
-        assert!(text.contains("vendor Test Vendor (0x1234) · device 0x5678"), "{text}");
+        assert!(
+            text.contains("vendor Test Vendor (0x1234) · device 0x5678"),
+            "{text}"
+        );
         assert!(text.contains("API Vulkan 1.3.0 · driver 1.2.3"), "{text}");
         assert!(text.contains("heap:"), "{text}");
         assert!(text.contains("budget "), "{text}");
@@ -2046,8 +2408,14 @@ mod tests {
         assert!(text.contains("[Vulkan devices]"), "{text}");
         assert!(text.contains("no Vulkan device was identified"), "{text}");
         assert!(text.contains("picture: render scale 0.75×"), "{text}");
-        assert!(text.contains("consecutive graphics launch failures: 3"), "{text}");
-        assert!(text.contains("[Recovery snapshot before Safe Graphics]"), "{text}");
+        assert!(
+            text.contains("consecutive graphics launch failures: 3"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[Recovery snapshot before Safe Graphics]"),
+            "{text}"
+        );
         assert!(text.contains("render scale 1.50×"), "{text}");
         assert!(text.contains("[ReShade]"), "{text}");
         assert!(text.contains("[Run folder and derived caches]"), "{text}");
@@ -2073,10 +2441,16 @@ mod tests {
 
     #[test]
     fn the_raw_driver_value_is_decoded_for_each_vendor() {
-        assert_eq!(decode_driver(0x10DE, 0x12345678).as_deref(), Some("72.209.89.56"));
+        assert_eq!(
+            decode_driver(0x10DE, 0x12345678).as_deref(),
+            Some("72.209.89.56")
+        );
         assert_eq!(decode_driver(0x8086, 0x00080003).as_deref(), Some("32.3"));
-        let line = "  GPU: GPU (vendor 0x10DE, device 0x1234, discrete, driver 0x12345678, Vulkan 1.3.0)";
-        assert!(driver_from_gpu_line(line).unwrap().contains("driver 72.209.89.56"));
+        let line =
+            "  GPU: GPU (vendor 0x10DE, device 0x1234, discrete, driver 0x12345678, Vulkan 1.3.0)";
+        assert!(driver_from_gpu_line(line)
+            .unwrap()
+            .contains("driver 72.209.89.56"));
     }
 
     #[test]
@@ -2084,7 +2458,11 @@ mod tests {
         let dir = temp();
         std::fs::write(dir.path().join("fefw.exe.1234.dmp"), b"dump").unwrap();
         std::fs::write(dir.path().join("other.exe.999.dmp"), b"dump").unwrap();
-        let found = find_dump_in(&[dir.path().to_path_buf()], SystemTime::now() - Duration::from_secs(60), "fefw");
+        let found = find_dump_in(
+            &[dir.path().to_path_buf()],
+            SystemTime::now() - Duration::from_secs(60),
+            "fefw",
+        );
         assert_eq!(found.unwrap().file_name().unwrap(), "fefw.exe.1234.dmp");
     }
 
@@ -2093,10 +2471,16 @@ mod tests {
     fn a_real_process_that_exits_with_an_error_is_offered_a_report() {
         // A genuine child process with a nonzero code, not a simulated one. It is
         // not a game crash, so the low-confidence wording is the expected one.
-        let status = std::process::Command::new("cmd").args(["/c", "exit", "7"]).status().unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "exit", "7"])
+            .status()
+            .unwrap();
         let dir = temp();
         let out = record(
-            &Evidence { exit_code: status.code(), ..Evidence::default() },
+            &Evidence {
+                exit_code: status.code(),
+                ..Evidence::default()
+            },
             dir.path(),
             |v| {
                 let mut r = Report::new();
@@ -2121,7 +2505,13 @@ mod tests {
     #[test]
     fn a_process_is_placed_after_the_launch_that_started_it() {
         let now = SystemTime::now();
-        assert!(process_started_after(std::process::id(), now - Duration::from_secs(60)));
-        assert!(!process_started_after(std::process::id(), now + Duration::from_secs(3600)));
+        assert!(process_started_after(
+            std::process::id(),
+            now - Duration::from_secs(60)
+        ));
+        assert!(!process_started_after(
+            std::process::id(),
+            now + Duration::from_secs(3600)
+        ));
     }
 }

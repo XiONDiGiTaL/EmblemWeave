@@ -37,9 +37,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.label(crate::i18n::text("by").font(by_font).color(p.muted));
                 ui.hyperlink_to(
-                    crate::i18n::text("XiØN")
-                        .font(name_font)
-                        .color(p.accent_hi),
+                    crate::i18n::text("XiØN").font(name_font).color(p.accent_hi),
                     "https://github.com/XiONDiGiTaL",
                 );
             },
@@ -288,11 +286,23 @@ fn credits(ui: &mut egui::Ui, p: &theme::Palette) {
         // (the projects EmblemWeave builds on) stay in the README; the strip is
         // for the people who wrote this project.
         let entries = [
-            ("XiØN", "creator, project lead, architecture, design and direction"),
+            (
+                "XiØN",
+                "creator, project lead, architecture, design and direction",
+            ),
             ("ranbinrang-rgb", "the Code Mods API and its loader"),
-            ("Mi-Kel", "Code Mods API V4, the F1 Mods interface, and PR fixes"),
-            ("moistman7", "HDR, engine integration and rendering improvements"),
-            ("mmkzer0", "launcher and build fixes, and Vulkan integration"),
+            (
+                "Mi-Kel",
+                "Code Mods API V4, the F1 Mods interface, and PR fixes",
+            ),
+            (
+                "moistman7",
+                "HDR, engine integration and rendering improvements",
+            ),
+            (
+                "mmkzer0",
+                "launcher and build fixes, and Vulkan integration",
+            ),
         ];
         let mut job = LayoutJob::default();
         job.wrap.max_width = f32::INFINITY;
@@ -496,10 +506,8 @@ fn discord(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 }
             }
             ui.label(
-                crate::i18n::text(
-                    "Show EmblemWeave in Discord while the launcher or game runs",
-                )
-                .color(p.body),
+                crate::i18n::text("Show EmblemWeave in Discord while the launcher or game runs")
+                    .color(p.body),
             );
         });
         ui.add_space(theme::SPACE_S);
@@ -521,7 +529,10 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui.add_space(theme::SPACE_S);
             ui.horizontal_wrapped(|ui| {
                 widgets::button(ui, p, "Updates come from RecompLauncher", false);
-                ui.hyperlink_to(crate::i18n::text("All releases"), format!("https://github.com/{}/releases", updater::REPO));
+                ui.hyperlink_to(
+                    crate::i18n::text("All releases"),
+                    format!("https://github.com/{}/releases", updater::REPO),
+                );
             });
             ui.add_space(theme::SPACE_S);
             ui.label(

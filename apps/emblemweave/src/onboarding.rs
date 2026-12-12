@@ -33,7 +33,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let p = app.config.theme.palette();
     let data_ready = app.game.files_readable();
     let rows = crate::deps::cached();
-    let blocking = rows.as_deref().map(crate::deps::blocking).map(|v| v.len()).unwrap_or(0);
+    let blocking = rows
+        .as_deref()
+        .map(crate::deps::blocking)
+        .map(|v| v.len())
+        .unwrap_or(0);
     let ready = crate::engine::can_play();
     let detecting = app.running(JobKind::Detect).is_some();
     let building = app.running(JobKind::Engine).is_some();
@@ -59,15 +63,31 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     );
 
     let titles = if native_platform {
-        ["Welcome to EmblemWeave", "Choose your game files", "Install the build tools", "Build the native game", "You are ready to play"]
+        [
+            "Welcome to EmblemWeave",
+            "Choose your game files",
+            "Install the build tools",
+            "Build the native game",
+            "You are ready to play",
+        ]
     } else {
-        ["Welcome to EmblemWeave", "Choose your game files", "Install the build tools", "Get the Windows engine", "You are ready to play"]
+        [
+            "Welcome to EmblemWeave",
+            "Choose your game files",
+            "Install the build tools",
+            "Get the Windows engine",
+            "You are ready to play",
+        ]
     };
     let title = titles[step as usize];
     let subtitle = if step == 0 {
         "A one-time setup, with the real state of your PC shown at every step.".to_string()
     } else {
-        format!("Step {} of {}  ·  saved automatically", screen_number(native_platform, step), screen_count(native_platform))
+        format!(
+            "Step {} of {}  ·  saved automatically",
+            screen_number(native_platform, step),
+            screen_count(native_platform)
+        )
     };
 
     #[derive(Clone, Copy)]
@@ -87,138 +107,252 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let action: std::cell::Cell<Option<Action>> = std::cell::Cell::new(None);
 
     let engine_path_id = egui::Id::new("first-run-engine-path");
-    let mut engine_path = ctx.data(|d| d.get_temp::<String>(engine_path_id)).unwrap_or_default();
+    let mut engine_path = ctx
+        .data(|d| d.get_temp::<String>(engine_path_id))
+        .unwrap_or_default();
 
-    let shown = widgets::modal(ctx, &p, "first-run-guide", title, &subtitle, 700.0, |ui| {
-        ui.set_min_height(300.0);
-        match step {
-            0 => {
-                ui.label(crate::i18n::text(if native_platform { "A native PC copy, built from your own copy of the game." } else { "A Windows PC build of the game, run through Proton from your own copy." }).font(theme::display(18.0)).color(p.ink));
-                ui.add_space(5.0);
-                ui.label(crate::i18n::text(if cfg!(windows) {
+    let shown = widgets::modal(
+        ctx,
+        &p,
+        "first-run-guide",
+        title,
+        &subtitle,
+        700.0,
+        |ui| {
+            ui.set_min_height(300.0);
+            match step {
+                0 => {
+                    ui.label(
+                        crate::i18n::text(if native_platform {
+                            "A native PC copy, built from your own copy of the game."
+                        } else {
+                            "A Windows PC build of the game, run through Proton from your own copy."
+                        })
+                        .font(theme::display(18.0))
+                        .color(p.ink),
+                    );
+                    ui.add_space(5.0);
+                    ui.label(crate::i18n::text(if cfg!(windows) {
                     "The launcher checks this PC and downloads the build tools it can carry into its own folder; it does not install system-wide tools without asking. Your game dump is read where it is, and saves, mods and settings stay in the launcher's own folder."
                 } else {
                     "Nothing is downloaded or run without asking. Your game dump is read where it is, and saves, mods and settings stay in the launcher's own folder."
                 }).size(12.0).color(p.body));
-                ui.add_space(14.0);
-                intro_row(ui, &p, 1, "Point at your game files", "Choose the folder that holds exefs and romfs. The guide checks what it can read before it lets you continue.");
-                let tools_title = if cfg!(windows) {
-                    "Install the tools once"
-                } else if native_platform {
-                    "Install the native tools"
-                } else {
-                    "Get the Windows engine"
-                };
-                let tools_body = if cfg!(windows) {
-                    "The guide asks Windows to install only what this PC is missing. A release with the bundled shader translator needs no .NET SDK."
-                } else if native_platform {
-                    "The guide checks clang, clang++, CMake, Ninja, Python 3 and bash. Requirements names the packages for your distribution; nothing from Windows is needed."
-                } else {
-                    "Point the launcher at an engine folder built on a Windows PC. Nothing is compiled on this Linux host."
-                };
-                intro_row(ui, &p, 2, tools_title, tools_body);
-                intro_row(ui, &p, 3, if native_platform { "Build once, then play" } else { "Play through Proton" }, if native_platform { "The first build is the slow one. Later builds only redo what changed, and this guide remembers where you stopped." } else { "The engine runs through Proton, umu-run or Wine. Saves, mods and settings stay in this launcher's folder." });
-            }
-            1 => {
-                ui.label(crate::i18n::text("EmblemWeave reads these files once; it never changes or moves them.").size(12.0).color(p.body));
-                ui.add_space(9.0);
-                file_row(ui, &p, "Game code (exefs/main)", app.game.exefs.is_some(), app.game.exefs.as_ref());
-                file_row(ui, &p, "Game data (romfs or NSP)", app.game.romfs.is_some() || app.game.nup.is_some(), app.game.romfs.as_ref().or(app.game.nup.as_ref()));
-                file_row(ui, &p, "Title metadata (optional)", app.game.nacp.is_some(), app.game.nacp.as_ref());
-                ui.add_space(9.0);
-                if detecting {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                        ui.label(crate::i18n::text("Checking the folder…").size(12.0).color(p.body));
-                    });
-                } else if data_ready {
-                    if let Some((name, version)) = &app.game.title {
-                        widgets::status_line(ui, &p, Tone::Ok, "Game found", &format!("{name} · v{version}"));
+                    ui.add_space(14.0);
+                    intro_row(ui, &p, 1, "Point at your game files", "Choose the folder that holds exefs and romfs. The guide checks what it can read before it lets you continue.");
+                    let tools_title = if cfg!(windows) {
+                        "Install the tools once"
+                    } else if native_platform {
+                        "Install the native tools"
                     } else {
-                        widgets::status_line(ui, &p, Tone::Ok, "Game files found", "The title name was not in the metadata, but the executable and data are readable.");
-                    }
-                } else if !app.config.paths.game_root.trim().is_empty() {
-                    widgets::error_note(ui, &p, "That folder does not contain a readable exefs/main and romfs (or NSP). Choose the folder that holds both, or open Game Setup to pick each file.");
-                } else {
-                    widgets::empty_note(ui, &p, "No game folder chosen yet", "An extracted game folder usually has an exefs folder and a romfs folder side by side. A folder holding an NSP works too.");
+                        "Get the Windows engine"
+                    };
+                    let tools_body = if cfg!(windows) {
+                        "The guide asks Windows to install only what this PC is missing. A release with the bundled shader translator needs no .NET SDK."
+                    } else if native_platform {
+                        "The guide checks clang, clang++, CMake, Ninja, Python 3 and bash. Requirements names the packages for your distribution; nothing from Windows is needed."
+                    } else {
+                        "Point the launcher at an engine folder built on a Windows PC. Nothing is compiled on this Linux host."
+                    };
+                    intro_row(ui, &p, 2, tools_title, tools_body);
+                    intro_row(
+                        ui,
+                        &p,
+                        3,
+                        if native_platform {
+                            "Build once, then play"
+                        } else {
+                            "Play through Proton"
+                        },
+                        if native_platform {
+                            "The first build is the slow one. Later builds only redo what changed, and this guide remembers where you stopped."
+                        } else {
+                            "The engine runs through Proton, umu-run or Wine. Saves, mods and settings stay in this launcher's folder."
+                        },
+                    );
                 }
-                ui.add_space(10.0);
-                ui.horizontal_wrapped(|ui| {
-                    if widgets::primary_button(ui, &p, "Choose game folder…", !detecting).clicked() {
-                        action.set(Some(Action::ChooseFolder));
+                1 => {
+                    ui.label(
+                        crate::i18n::text(
+                            "EmblemWeave reads these files once; it never changes or moves them.",
+                        )
+                        .size(12.0)
+                        .color(p.body),
+                    );
+                    ui.add_space(9.0);
+                    file_row(
+                        ui,
+                        &p,
+                        "Game code (exefs/main)",
+                        app.game.exefs.is_some(),
+                        app.game.exefs.as_ref(),
+                    );
+                    file_row(
+                        ui,
+                        &p,
+                        "Game data (romfs or NSP)",
+                        app.game.romfs.is_some() || app.game.nup.is_some(),
+                        app.game.romfs.as_ref().or(app.game.nup.as_ref()),
+                    );
+                    file_row(
+                        ui,
+                        &p,
+                        "Title metadata (optional)",
+                        app.game.nacp.is_some(),
+                        app.game.nacp.as_ref(),
+                    );
+                    ui.add_space(9.0);
+                    if detecting {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(14.0).color(p.accent));
+                            ui.label(
+                                crate::i18n::text("Checking the folder…")
+                                    .size(12.0)
+                                    .color(p.body),
+                            );
+                        });
+                    } else if data_ready {
+                        if let Some((name, version)) = &app.game.title {
+                            widgets::status_line(
+                                ui,
+                                &p,
+                                Tone::Ok,
+                                "Game found",
+                                &format!("{name} · v{version}"),
+                            );
+                        } else {
+                            widgets::status_line(ui, &p, Tone::Ok, "Game files found", "The title name was not in the metadata, but the executable and data are readable.");
+                        }
+                    } else if !app.config.paths.game_root.trim().is_empty() {
+                        widgets::error_note(ui, &p, "That folder does not contain a readable exefs/main and romfs (or NSP). Choose the folder that holds both, or open Game Setup to pick each file.");
+                    } else {
+                        widgets::empty_note(ui, &p, "No game folder chosen yet", "An extracted game folder usually has an exefs folder and a romfs folder side by side. A folder holding an NSP works too.");
                     }
-                    if widgets::button(ui, &p, "Advanced setup", true).clicked() {
-                        action.set(Some(Action::SetupPage));
-                    }
-                });
-                ui.add_space(3.0);
-                ui.label(crate::i18n::text("Advanced setup can point at each file separately and decode a packed package.").size(10.5).color(p.muted));
-            }
-            2 => {
-                ui.label(crate::i18n::text(if cfg!(windows) {
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if widgets::primary_button(ui, &p, "Choose game folder…", !detecting)
+                            .clicked()
+                        {
+                            action.set(Some(Action::ChooseFolder));
+                        }
+                        if widgets::button(ui, &p, "Advanced setup", true).clicked() {
+                            action.set(Some(Action::SetupPage));
+                        }
+                    });
+                    ui.add_space(3.0);
+                    ui.label(crate::i18n::text("Advanced setup can point at each file separately and decode a packed package.").size(10.5).color(p.muted));
+                }
+                2 => {
+                    ui.label(crate::i18n::text(if cfg!(windows) {
                     "Only the tools that block this build are shown. The release's bundled translator removes the .NET SDK requirement on a normal install."
                 } else {
                     "Only the native tools that block this build are shown. The launcher cannot install system packages for you, but Requirements gives the command for your distribution."
                 }).size(12.0).color(p.body));
-                if fetch.running {
-                    ui.add_space(8.0);
-                    widgets::status_line(ui, &p, Tone::Neutral, "Preparing build tools", &fetch.line);
-                    ui.add_space(4.0);
-                    widgets::progress_bar(ui, &p, Some(fetch.fraction));
-                    ui.label(crate::i18n::text("The launcher is downloading the tools it can carry. Wait for this to finish before installing anything else.").size(10.5).color(p.muted));
-                } else if let Some(error) = &fetch.error {
-                    // A failure from an earlier launch is not news once the tools are actually present.
-                    if !rows.as_deref().is_some_and(|r| crate::deps::blocking(r).is_empty()) {
+                    if fetch.running {
                         ui.add_space(8.0);
-                        widgets::error_note(ui, &p, &format!("The automatic tool download did not finish: {error}"));
-                        ui.label(crate::i18n::text("You can retry with Check again, or install the remaining tools from Requirements.").size(10.5).color(p.muted));
+                        widgets::status_line(
+                            ui,
+                            &p,
+                            Tone::Neutral,
+                            "Preparing build tools",
+                            &fetch.line,
+                        );
+                        ui.add_space(4.0);
+                        widgets::progress_bar(ui, &p, Some(fetch.fraction));
+                        ui.label(crate::i18n::text("The launcher is downloading the tools it can carry. Wait for this to finish before installing anything else.").size(10.5).color(p.muted));
+                    } else if let Some(error) = &fetch.error {
+                        // A failure from an earlier launch is not news once the tools are actually present.
+                        if !rows
+                            .as_deref()
+                            .is_some_and(|r| crate::deps::blocking(r).is_empty())
+                        {
+                            ui.add_space(8.0);
+                            widgets::error_note(
+                                ui,
+                                &p,
+                                &format!("The automatic tool download did not finish: {error}"),
+                            );
+                            ui.label(crate::i18n::text("You can retry with Check again, or install the remaining tools from Requirements.").size(10.5).color(p.muted));
+                        }
                     }
-                }
-                ui.add_space(9.0);
-                match rows.as_deref() {
-                    None => {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                            ui.label(crate::i18n::text(if cfg!(windows) {
+                    ui.add_space(9.0);
+                    match rows.as_deref() {
+                        None => {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(14.0).color(p.accent));
+                                ui.label(crate::i18n::text(if cfg!(windows) {
                                 "Checking Visual Studio, LLVM, CMake and the other build tools…"
                             } else {
                                 "Checking clang, CMake, Ninja, Python and bash…"
                             }).size(12.0).color(p.body));
-                        });
-                    }
-                    Some(rows) => {
-                        let blocking_rows = crate::deps::blocking(rows);
-                        let install_lines = crate::deps::install_lines(rows);
-                        let manual = crate::deps::manual_fixes(rows);
-                        if blocking_rows.is_empty() {
-                            widgets::status_line(ui, &p, Tone::Ok, "Build tools ready", "Every dependency this configuration needs is installed.");
-                        } else {
-                            widgets::error_note(ui, &p, &format!("{} build tool{} still need{} attention. Continue is available once they are installed and re-checked.", blocking_rows.len(), if blocking_rows.len() == 1 { "" } else { "s" }, if blocking_rows.len() == 1 { "s" } else { "" }));
-                            ui.add_space(6.0);
-                            for row in blocking_rows.iter().take(8) {
-                                ui.horizontal_top(|ui| {
-                                    widgets::status_dot(ui, &p, Tone::Warn);
-                                    ui.vertical(|ui| {
-                                        ui.label(crate::i18n::text(row.dep.name).font(theme::semibold(12.5)).color(p.ink));
-                                        let detail = row.status.detail();
-                                        ui.add(egui::Label::new(crate::i18n::text(compact_path(&detail)).size(11.0).color(p.muted)).wrap());
+                            });
+                        }
+                        Some(rows) => {
+                            let blocking_rows = crate::deps::blocking(rows);
+                            let install_lines = crate::deps::install_lines(rows);
+                            let manual = crate::deps::manual_fixes(rows);
+                            if blocking_rows.is_empty() {
+                                widgets::status_line(
+                                    ui,
+                                    &p,
+                                    Tone::Ok,
+                                    "Build tools ready",
+                                    "Every dependency this configuration needs is installed.",
+                                );
+                            } else {
+                                widgets::error_note(ui, &p, &format!("{} build tool{} still need{} attention. Continue is available once they are installed and re-checked.", blocking_rows.len(), if blocking_rows.len() == 1 { "" } else { "s" }, if blocking_rows.len() == 1 { "s" } else { "" }));
+                                ui.add_space(6.0);
+                                for row in blocking_rows.iter().take(8) {
+                                    ui.horizontal_top(|ui| {
+                                        widgets::status_dot(ui, &p, Tone::Warn);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                crate::i18n::text(row.dep.name)
+                                                    .font(theme::semibold(12.5))
+                                                    .color(p.ink),
+                                            );
+                                            let detail = row.status.detail();
+                                            ui.add(
+                                                egui::Label::new(
+                                                    crate::i18n::text(compact_path(&detail))
+                                                        .size(11.0)
+                                                        .color(p.muted),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
                                     });
-                                });
+                                }
                             }
-                        }
-                        if !manual.is_empty() {
-                            ui.add_space(7.0);
-                            ui.label(crate::i18n::text("Manual step").font(theme::semibold(11.5)).color(p.warn));
-                            for line in &manual {
-                                ui.add(egui::Label::new(crate::i18n::text(format!("• {line}")).size(11.0).color(p.body)).wrap());
+                            if !manual.is_empty() {
+                                ui.add_space(7.0);
+                                ui.label(
+                                    crate::i18n::text("Manual step")
+                                        .font(theme::semibold(11.5))
+                                        .color(p.warn),
+                                );
+                                for line in &manual {
+                                    ui.add(
+                                        egui::Label::new(
+                                            crate::i18n::text(format!("• {line}"))
+                                                .size(11.0)
+                                                .color(p.body),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                                if crate::deps::row(rows, "sdk").is_some_and(|r| r.blocking()) {
+                                    ui.hyperlink_to(
+                                        crate::i18n::text("Open the Windows SDK download page"),
+                                        crate::deps::WINDOWS_SDK_URL,
+                                    );
+                                }
                             }
-                            if crate::deps::row(rows, "sdk").is_some_and(|r| r.blocking()) {
-                                ui.hyperlink_to(crate::i18n::text("Open the Windows SDK download page"), crate::deps::WINDOWS_SDK_URL);
-                            }
-                        }
-                        ui.add_space(9.0);
-                        let can_install = cfg!(windows) && !fetch.running && !install_lines.is_empty() && crate::engine::have_winget();
-                        ui.horizontal_wrapped(|ui| {
+                            ui.add_space(9.0);
+                            let can_install = cfg!(windows)
+                                && !fetch.running
+                                && !install_lines.is_empty()
+                                && crate::engine::have_winget();
+                            ui.horizontal_wrapped(|ui| {
                             if cfg!(windows) {
                                 if widgets::primary_button(ui, &p, "Install missing tools", can_install)
                                     .on_hover_text(if fetch.running {
@@ -240,201 +374,343 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 ui.label(crate::i18n::text("winget is not available; Requirements lists the manual links.").size(10.5).color(p.warn));
                             }
                         });
-                        // Native is the default on Linux, but a prebuilt Windows engine through Proton is still a
-                        // supported path. Offer it here so the native tools screen never becomes a dead end for
-                        // someone who does not want a compiler on their machine.
-                        if cfg!(target_os = "linux") && !blocking_rows.is_empty() {
-                            ui.add_space(4.0);
-                            if widgets::button(ui, &p, "Use a prebuilt Windows engine instead", true)
+                            // Native is the default on Linux, but a prebuilt Windows engine through Proton is still a
+                            // supported path. Offer it here so the native tools screen never becomes a dead end for
+                            // someone who does not want a compiler on their machine.
+                            if cfg!(target_os = "linux") && !blocking_rows.is_empty() {
+                                ui.add_space(4.0);
+                                if widgets::button(ui, &p, "Use a prebuilt Windows engine instead", true)
                                 .on_hover_text("Opens Engine setup. The engine runs through Proton, umu-run or Wine; no native build tools are needed on this PC.")
                                 .clicked()
                             {
                                 action.set(Some(Action::SetupPage));
                             }
-                        }
-                        if !blocking_rows.is_empty() {
-                            ui.add_space(3.0);
-                            ui.label(crate::i18n::text("A tool that was installed while the game is open may only appear after reopening the launcher. The check itself is live.").size(10.5).color(p.muted));
+                            }
+                            if !blocking_rows.is_empty() {
+                                ui.add_space(3.0);
+                                ui.label(crate::i18n::text("A tool that was installed while the game is open may only appear after reopening the launcher. The check itself is live.").size(10.5).color(p.muted));
+                            }
                         }
                     }
                 }
-            }
-            STEP_BUILD => {
-                if ready {
-                    widgets::status_line(ui, &p, Tone::Ok, "Build complete", "The native executable is ready.");
-                } else if !host_builds && cfg!(target_os = "linux") {
-                    let engine_built = crate::engine::ready();
-                    let text = if engine_built {
-                        "The Windows engine is ready. Install Proton, umu-run or Wine to launch it; saves, mods and settings stay here."
+                STEP_BUILD => {
+                    if ready {
+                        widgets::status_line(
+                            ui,
+                            &p,
+                            Tone::Ok,
+                            "Build complete",
+                            "The native executable is ready.",
+                        );
+                    } else if !host_builds && cfg!(target_os = "linux") {
+                        let engine_built = crate::engine::ready();
+                        let text = if engine_built {
+                            "The Windows engine is ready. Install Proton, umu-run or Wine to launch it; saves, mods and settings stay here."
+                        } else {
+                            "This launcher is native Linux; the game engine is the Windows build, run through Proton. Build the game once on a Windows PC, or copy an engine folder from one, then point this launcher at it. Saves, mods and settings stay here."
+                        };
+                        ui.label(crate::i18n::text(text).size(12.0).color(p.body));
+                        ui.add_space(9.0);
+                        match crate::engine::root() {
+                            Some(root) => file_row(ui, &p, "Engine folder", true, Some(&root)),
+                            None => file_row(ui, &p, "Engine folder", false, None),
+                        }
+                        let runtime = crate::platform::compat_runner_available();
+                        ready_row(
+                            ui,
+                            &p,
+                            runtime,
+                            "Proton, umu-run or Wine",
+                            if runtime {
+                                "A compatibility runner was found"
+                            } else {
+                                "Install Steam and Proton, umu-launcher, or Wine"
+                            },
+                        );
+                        ui.add_space(5.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let pick_label = if crate::engine::ready() {
+                                "Change engine folder…"
+                            } else {
+                                "Use an engine folder…"
+                            };
+                            if widgets::primary_button(ui, &p, pick_label, true).clicked() {
+                                action.set(Some(Action::PickEngine));
+                            }
+                            if widgets::button(ui, &p, "Engine setup", true).clicked() {
+                                action.set(Some(Action::SetupPage));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            crate::i18n::text("Or paste the engine folder path:")
+                                .size(11.0)
+                                .color(p.body),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut engine_path)
+                                    .hint_text(crate::i18n::tr("…/engine/fefw-recomp"))
+                                    .desired_width(380.0)
+                                    .font(theme::mono(11.5)),
+                            );
+                            if widgets::button(ui, &p, "Use this path", true).clicked() {
+                                action.set(Some(Action::UseEnginePath));
+                            }
+                        });
+                        ui.label(
+                            crate::i18n::text(
+                                "If the folder picker does not open, paste the path here instead.",
+                            )
+                            .size(10.5)
+                            .color(p.muted),
+                        );
+                        ui.add_space(4.0);
+                        ui.hyperlink_to(
+                            crate::i18n::text("How the Linux build works"),
+                            "https://github.com/XiONDiGiTaL/EmblemWeave/blob/main/docs/LINUX.md",
+                        );
+                        if app.game.exefs.is_none() {
+                            ui.add_space(6.0);
+                            widgets::error_note(ui, &p, "Choose your game folder first: the engine needs it for the run configuration.");
+                        }
+                    } else if !host_builds {
+                        widgets::error_note(ui, &p, &crate::platform::build_unsupported_reason());
+                    } else if let Some(job) = app.running(JobKind::Engine) {
+                        let (stages, stage_fraction) =
+                            job.snapshot(|pr| (pr.stages.clone(), pr.fraction));
+                        let done = stages
+                            .iter()
+                            .filter(|s| {
+                                matches!(
+                                    s.status,
+                                    crate::jobs::StageStatus::Done
+                                        | crate::jobs::StageStatus::Skipped
+                                        | crate::jobs::StageStatus::Failed
+                                )
+                            })
+                            .count();
+                        widgets::progress_bar(
+                            ui,
+                            &p,
+                            if stages.is_empty() {
+                                None
+                            } else {
+                                Some(
+                                    ((done as f32 + stage_fraction) / stages.len() as f32).min(1.0),
+                                )
+                            },
+                        );
+                        ui.add_space(5.0);
+                        if let Some(active) = stages
+                            .iter()
+                            .find(|s| matches!(s.status, crate::jobs::StageStatus::Active))
+                        {
+                            ui.label(
+                                crate::i18n::text(active.name)
+                                    .font(theme::semibold(13.0))
+                                    .color(p.ink),
+                            );
+                            ui.label(crate::i18n::text(&active.detail).size(11.5).color(p.body));
+                        } else {
+                            ui.label(
+                                crate::i18n::text("Preparing the build…")
+                                    .size(12.0)
+                                    .color(p.body),
+                            );
+                        }
+                        ui.add_space(8.0);
+                        ui.label(crate::i18n::text("You can close this guide; the build continues in the activity hub at the bottom of the window. Reopening Setup guide from Overview returns here.").size(10.8).color(p.muted));
                     } else {
-                        "This launcher is native Linux; the game engine is the Windows build, run through Proton. Build the game once on a Windows PC, or copy an engine folder from one, then point this launcher at it. Saves, mods and settings stay here."
-                    };
-                    ui.label(crate::i18n::text(text).size(12.0).color(p.body));
-                    ui.add_space(9.0);
-                    match crate::engine::root() {
-                        Some(root) => file_row(ui, &p, "Engine folder", true, Some(&root)),
-                        None => file_row(ui, &p, "Engine folder", false, None),
+                        if rows
+                            .as_deref()
+                            .is_some_and(|r| !crate::deps::blocking(r).is_empty())
+                        {
+                            widgets::error_note(ui, &p, "The build is blocked by missing tools. Go back one step to install them.");
+                        } else if app.game.exefs.is_none() {
+                            widgets::error_note(ui, &p, "The game files are not chosen yet. Go back one step to point at them.");
+                        } else {
+                            ui.label(crate::i18n::text("This compiles a native executable from your dump. It is the one long step; later builds are incremental.").size(12.0).color(p.body));
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                widgets::pill(ui, &p, "one-time", Tone::Accent);
+                                widgets::pill(ui, &p, "saves are untouched", Tone::Neutral);
+                                widgets::pill(ui, &p, "can run in background", Tone::Neutral);
+                            });
+                        }
+                        if let Some(failed) = last_build_failure(app) {
+                            ui.add_space(9.0);
+                            widgets::error_note(ui, &p, &failed);
+                        }
+                        ui.add_space(10.0);
+                        let can_build = app.game.exefs.is_some()
+                            && rows
+                                .as_deref()
+                                .is_some_and(|r| crate::deps::blocking(r).is_empty());
+                        if widgets::primary_button(ui, &p, "Build the game", can_build).clicked() {
+                            action.set(Some(Action::Build));
+                        }
                     }
-                    let runtime = crate::platform::compat_runner_available();
+                }
+                STEP_READY => {
+                    ui.label(crate::i18n::text("The setup path is complete. The launcher will open here next time, with Play ready.").font(theme::display(18.0)).color(p.ink));
+                    ui.add_space(12.0);
                     ready_row(
                         ui,
                         &p,
-                        runtime,
-                        "Proton, umu-run or Wine",
-                        if runtime { "A compatibility runner was found" } else { "Install Steam and Proton, umu-launcher, or Wine" },
-                    );
-                    ui.add_space(5.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let pick_label = if crate::engine::ready() { "Change engine folder…" } else { "Use an engine folder…" };
-                        if widgets::primary_button(ui, &p, pick_label, true).clicked() {
-                            action.set(Some(Action::PickEngine));
-                        }
-                        if widgets::button(ui, &p, "Engine setup", true).clicked() {
-                            action.set(Some(Action::SetupPage));
-                        }
-                    });
-                    ui.add_space(4.0);
-                    ui.label(crate::i18n::text("Or paste the engine folder path:").size(11.0).color(p.body));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut engine_path).hint_text(crate::i18n::tr("…/engine/fefw-recomp")).desired_width(380.0).font(theme::mono(11.5)));
-                        if widgets::button(ui, &p, "Use this path", true).clicked() {
-                            action.set(Some(Action::UseEnginePath));
-                        }
-                    });
-                    ui.label(crate::i18n::text("If the folder picker does not open, paste the path here instead.").size(10.5).color(p.muted));
-                    ui.add_space(4.0);
-                    ui.hyperlink_to(
-                        crate::i18n::text("How the Linux build works"),
-                        "https://github.com/XiONDiGiTaL/EmblemWeave/blob/main/docs/LINUX.md",
-                    );
-                    if app.game.exefs.is_none() {
-                        ui.add_space(6.0);
-                        widgets::error_note(ui, &p, "Choose your game folder first: the engine needs it for the run configuration.");
-                    }
-                } else if !host_builds {
-                    widgets::error_note(ui, &p, &crate::platform::build_unsupported_reason());
-                } else if let Some(job) = app.running(JobKind::Engine) {
-                    let (stages, stage_fraction) = job.snapshot(|pr| (pr.stages.clone(), pr.fraction));
-                    let done = stages.iter().filter(|s| matches!(s.status, crate::jobs::StageStatus::Done | crate::jobs::StageStatus::Skipped | crate::jobs::StageStatus::Failed)).count();
-                    widgets::progress_bar(ui, &p, if stages.is_empty() { None } else { Some(((done as f32 + stage_fraction) / stages.len() as f32).min(1.0)) });
-                    ui.add_space(5.0);
-                    if let Some(active) = stages.iter().find(|s| matches!(s.status, crate::jobs::StageStatus::Active)) {
-                        ui.label(crate::i18n::text(active.name).font(theme::semibold(13.0)).color(p.ink));
-                        ui.label(crate::i18n::text(&active.detail).size(11.5).color(p.body));
-                    } else {
-                        ui.label(crate::i18n::text("Preparing the build…").size(12.0).color(p.body));
-                    }
-                    ui.add_space(8.0);
-                    ui.label(crate::i18n::text("You can close this guide; the build continues in the activity hub at the bottom of the window. Reopening Setup guide from Overview returns here.").size(10.8).color(p.muted));
-                } else {
-                    if rows.as_deref().is_some_and(|r| !crate::deps::blocking(r).is_empty()) {
-                        widgets::error_note(ui, &p, "The build is blocked by missing tools. Go back one step to install them.");
-                    } else if app.game.exefs.is_none() {
-                        widgets::error_note(ui, &p, "The game files are not chosen yet. Go back one step to point at them.");
-                    } else {
-                        ui.label(crate::i18n::text("This compiles a native executable from your dump. It is the one long step; later builds are incremental.").size(12.0).color(p.body));
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            widgets::pill(ui, &p, "one-time", Tone::Accent);
-                            widgets::pill(ui, &p, "saves are untouched", Tone::Neutral);
-                            widgets::pill(ui, &p, "can run in background", Tone::Neutral);
-                        });
-                    }
-                    if let Some(failed) = last_build_failure(app) {
-                        ui.add_space(9.0);
-                        widgets::error_note(ui, &p, &failed);
-                    }
-                    ui.add_space(10.0);
-                    let can_build = app.game.exefs.is_some()
-                        && rows.as_deref().is_some_and(|r| crate::deps::blocking(r).is_empty());
-                    if widgets::primary_button(ui, &p, "Build the game", can_build).clicked() {
-                        action.set(Some(Action::Build));
-                    }
-                }
-            }
-            STEP_READY => {
-                ui.label(crate::i18n::text("The setup path is complete. The launcher will open here next time, with Play ready.").font(theme::display(18.0)).color(p.ink));
-                ui.add_space(12.0);
-                ready_row(ui, &p, data_ready, "Game data", if data_ready { "Executable and data are readable" } else { "Needs game files" });
-                if host_builds {
-                    ready_row(ui, &p, rows.as_deref().is_some_and(|r| crate::deps::blocking(r).is_empty()), "Build tools", summary_tools(rows.as_deref()));
-                } else {
-                    let runtime = crate::platform::compat_runner_available();
-                    ready_row(ui, &p, runtime, "Proton, umu-run or Wine", if runtime { "A compatibility runner was found" } else { "Not found" });
-                }
-                ready_row(ui, &p, ready, if host_builds { "Native build" } else { "Windows engine" }, if ready { "Built and ready to launch" } else { "Not built yet" });
-                ui.add_space(12.0);
-                widgets::status_line(ui, &p, if ready { Tone::Ok } else { Tone::Warn }, "Readiness", if ready { "Everything required is present." } else { "One of the checks above still needs work." });
-                ui.add_space(7.0);
-                ui.label(crate::i18n::text("Saves, mods, controls and graphics can be changed later from the sidebar. They are not part of this setup path.").size(11.0).color(p.muted));
-            }
-            _ => {}
-        }
-
-    }, |ui| {
-        ui.horizontal(|ui| {
-            if step > 0 && step != STEP_READY && !(step == STEP_BUILD && building) {
-                // The tools screen is skipped where there is no Windows toolchain, so Back from the
-                // engine screen returns to the game files rather than to a screen that does not exist.
-                let back = if !host_builds && step == STEP_BUILD { 1 } else { step - 1 };
-                if widgets::button(ui, &p, "Back", true).clicked() {
-                    action.set(Some(Action::Step(back)));
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                match step {
-                    0 => {
-                        if widgets::button(ui, &p, "Skip for now", true).clicked() {
-                            action.set(Some(Action::Dismiss));
-                        }
-                        if widgets::primary_button(ui, &p, "Get started", true).clicked() {
-                            action.set(Some(Action::Step(1)));
-                        }
-                    }
-                    1 => {
-                        let can_continue = data_ready;
-                        if widgets::primary_button(ui, &p, if detecting { "Checking…" } else { "Continue" }, can_continue).clicked() {
-                            action.set(Some(Action::Step(2)));
-                        }
-                        if !data_ready {
-                            ui.label(crate::i18n::text("Choose a readable game folder to continue.").size(10.5).color(p.muted));
-                        }
-                    }
-                    2 => {
-                        let can_continue = rows.as_deref().is_some_and(|r| crate::deps::blocking(r).is_empty());
-                        if widgets::primary_button(ui, &p, "Continue", can_continue).clicked() {
-                            action.set(Some(Action::Step(3)));
-                        }
-                    }
-                    STEP_BUILD => {
-                        if ready {
-                            if widgets::primary_button(ui, &p, "Continue", true).clicked() {
-                                action.set(Some(Action::Step(STEP_READY)));
-                            }
-                        } else if !host_builds && cfg!(target_os = "linux") {
-                            let footer = if crate::engine::ready() {
-                                "Install Proton, umu-run or Wine to continue."
-                            } else {
-                                "Point this launcher at a built engine to continue."
-                            };
-                            ui.label(crate::i18n::text(footer).size(10.5).color(p.muted));
+                        data_ready,
+                        "Game data",
+                        if data_ready {
+                            "Executable and data are readable"
                         } else {
-                            ui.label(crate::i18n::text("The build continues if this guide is closed.").size(10.5).color(p.muted));
-                        }
+                            "Needs game files"
+                        },
+                    );
+                    if host_builds {
+                        ready_row(
+                            ui,
+                            &p,
+                            rows.as_deref()
+                                .is_some_and(|r| crate::deps::blocking(r).is_empty()),
+                            "Build tools",
+                            summary_tools(rows.as_deref()),
+                        );
+                    } else {
+                        let runtime = crate::platform::compat_runner_available();
+                        ready_row(
+                            ui,
+                            &p,
+                            runtime,
+                            "Proton, umu-run or Wine",
+                            if runtime {
+                                "A compatibility runner was found"
+                            } else {
+                                "Not found"
+                            },
+                        );
                     }
-                    STEP_READY => {
-                        if widgets::primary_button(ui, &p, "Finish setup", ready).clicked() {
-                            action.set(Some(Action::Finish));
-                        }
-                        if ready && widgets::button(ui, &p, "Play now", true).clicked() {
-                            action.set(Some(Action::Play));
-                        }
-                    }
-                    _ => {}
+                    ready_row(
+                        ui,
+                        &p,
+                        ready,
+                        if host_builds {
+                            "Native build"
+                        } else {
+                            "Windows engine"
+                        },
+                        if ready {
+                            "Built and ready to launch"
+                        } else {
+                            "Not built yet"
+                        },
+                    );
+                    ui.add_space(12.0);
+                    widgets::status_line(
+                        ui,
+                        &p,
+                        if ready { Tone::Ok } else { Tone::Warn },
+                        "Readiness",
+                        if ready {
+                            "Everything required is present."
+                        } else {
+                            "One of the checks above still needs work."
+                        },
+                    );
+                    ui.add_space(7.0);
+                    ui.label(crate::i18n::text("Saves, mods, controls and graphics can be changed later from the sidebar. They are not part of this setup path.").size(11.0).color(p.muted));
                 }
+                _ => {}
+            }
+        },
+        |ui| {
+            ui.horizontal(|ui| {
+                if step > 0 && step != STEP_READY && !(step == STEP_BUILD && building) {
+                    // The tools screen is skipped where there is no Windows toolchain, so Back from the
+                    // engine screen returns to the game files rather than to a screen that does not exist.
+                    let back = if !host_builds && step == STEP_BUILD {
+                        1
+                    } else {
+                        step - 1
+                    };
+                    if widgets::button(ui, &p, "Back", true).clicked() {
+                        action.set(Some(Action::Step(back)));
+                    }
+                }
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| match step {
+                        0 => {
+                            if widgets::button(ui, &p, "Skip for now", true).clicked() {
+                                action.set(Some(Action::Dismiss));
+                            }
+                            if widgets::primary_button(ui, &p, "Get started", true).clicked() {
+                                action.set(Some(Action::Step(1)));
+                            }
+                        }
+                        1 => {
+                            let can_continue = data_ready;
+                            if widgets::primary_button(
+                                ui,
+                                &p,
+                                if detecting { "Checking…" } else { "Continue" },
+                                can_continue,
+                            )
+                            .clicked()
+                            {
+                                action.set(Some(Action::Step(2)));
+                            }
+                            if !data_ready {
+                                ui.label(
+                                    crate::i18n::text("Choose a readable game folder to continue.")
+                                        .size(10.5)
+                                        .color(p.muted),
+                                );
+                            }
+                        }
+                        2 => {
+                            let can_continue = rows
+                                .as_deref()
+                                .is_some_and(|r| crate::deps::blocking(r).is_empty());
+                            if widgets::primary_button(ui, &p, "Continue", can_continue).clicked() {
+                                action.set(Some(Action::Step(3)));
+                            }
+                        }
+                        STEP_BUILD => {
+                            if ready {
+                                if widgets::primary_button(ui, &p, "Continue", true).clicked() {
+                                    action.set(Some(Action::Step(STEP_READY)));
+                                }
+                            } else if !host_builds && cfg!(target_os = "linux") {
+                                let footer = if crate::engine::ready() {
+                                    "Install Proton, umu-run or Wine to continue."
+                                } else {
+                                    "Point this launcher at a built engine to continue."
+                                };
+                                ui.label(crate::i18n::text(footer).size(10.5).color(p.muted));
+                            } else {
+                                ui.label(
+                                    crate::i18n::text(
+                                        "The build continues if this guide is closed.",
+                                    )
+                                    .size(10.5)
+                                    .color(p.muted),
+                                );
+                            }
+                        }
+                        STEP_READY => {
+                            if widgets::primary_button(ui, &p, "Finish setup", ready).clicked() {
+                                action.set(Some(Action::Finish));
+                            }
+                            if ready && widgets::button(ui, &p, "Play now", true).clicked() {
+                                action.set(Some(Action::Play));
+                            }
+                        }
+                        _ => {}
+                    },
+                );
             });
-        });
-    });
+        },
+    );
 
     ctx.data_mut(|d| d.insert_temp(engine_path_id, engine_path.clone()));
     if shown.close {
@@ -536,24 +812,64 @@ fn use_engine(app: &mut App, dir: &std::path::Path) {
 fn intro_row(ui: &mut egui::Ui, p: &theme::Palette, number: usize, title: &str, body: &str) {
     ui.horizontal_top(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(25.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 11.0, theme::alpha(p.accent, 30));
-        ui.painter().circle_stroke(rect.center(), 11.0, egui::Stroke::new(1.0_f32, theme::alpha(p.accent, 110)));
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, number.to_string(), theme::semibold(10.0), p.accent_hi);
+        ui.painter()
+            .circle_filled(rect.center(), 11.0, theme::alpha(p.accent, 30));
+        ui.painter().circle_stroke(
+            rect.center(),
+            11.0,
+            egui::Stroke::new(1.0_f32, theme::alpha(p.accent, 110)),
+        );
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            number.to_string(),
+            theme::semibold(10.0),
+            p.accent_hi,
+        );
         ui.vertical(|ui| {
-            ui.label(crate::i18n::text(title).font(theme::semibold(13.0)).color(p.ink));
+            ui.label(
+                crate::i18n::text(title)
+                    .font(theme::semibold(13.0))
+                    .color(p.ink),
+            );
             ui.add(egui::Label::new(crate::i18n::text(body).size(11.5).color(p.body)).wrap());
         });
     });
     ui.add_space(9.0);
 }
 
-fn file_row(ui: &mut egui::Ui, p: &theme::Palette, label: &str, ok: bool, path: Option<&std::path::PathBuf>) {
+fn file_row(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    label: &str,
+    ok: bool,
+    path: Option<&std::path::PathBuf>,
+) {
     ui.horizontal_top(|ui| {
         widgets::status_dot(ui, p, if ok { Tone::Ok } else { Tone::Neutral });
         ui.vertical(|ui| {
-            ui.label(crate::i18n::text(label).font(theme::semibold(12.5)).color(p.ink));
-            let detail = path.map(|path| compact_path(&path.display().to_string())).unwrap_or_else(|| if ok { "found".into() } else { "not found".into() });
-            ui.add(egui::Label::new(crate::i18n::text(detail).size(10.8).color(if ok { p.muted } else { p.warn })).wrap());
+            ui.label(
+                crate::i18n::text(label)
+                    .font(theme::semibold(12.5))
+                    .color(p.ink),
+            );
+            let detail = path
+                .map(|path| compact_path(&path.display().to_string()))
+                .unwrap_or_else(|| {
+                    if ok {
+                        "found".into()
+                    } else {
+                        "not found".into()
+                    }
+                });
+            ui.add(
+                egui::Label::new(crate::i18n::text(detail).size(10.8).color(if ok {
+                    p.muted
+                } else {
+                    p.warn
+                }))
+                .wrap(),
+            );
         });
     });
     ui.add_space(5.0);
@@ -563,8 +879,19 @@ fn ready_row(ui: &mut egui::Ui, p: &theme::Palette, ok: bool, label: &str, detai
     ui.horizontal_top(|ui| {
         widgets::status_dot(ui, p, if ok { Tone::Ok } else { Tone::Warn });
         ui.vertical(|ui| {
-            ui.label(crate::i18n::text(label).font(theme::semibold(12.5)).color(p.ink));
-            ui.add(egui::Label::new(crate::i18n::text(detail).size(11.0).color(if ok { p.muted } else { p.warn })).wrap());
+            ui.label(
+                crate::i18n::text(label)
+                    .font(theme::semibold(12.5))
+                    .color(p.ink),
+            );
+            ui.add(
+                egui::Label::new(crate::i18n::text(detail).size(11.0).color(if ok {
+                    p.muted
+                } else {
+                    p.warn
+                }))
+                .wrap(),
+            );
         });
     });
     ui.add_space(7.0);
@@ -579,7 +906,11 @@ fn summary_tools(rows: Option<&[crate::deps::Row]>) -> &'static str {
 }
 
 fn last_build_failure(app: &App) -> Option<String> {
-    let job = app.jobs.iter().rev().find(|j| j.kind == JobKind::Engine && j.finished())?;
+    let job = app
+        .jobs
+        .iter()
+        .rev()
+        .find(|j| j.kind == JobKind::Engine && j.finished())?;
     if crate::engine::ready() {
         return None;
     }
@@ -595,7 +926,13 @@ fn last_build_failure(app: &App) -> Option<String> {
 /// The screen the guide opens on. A stored step is a starting point, not a claim: the real state
 /// of the game files, the tools and the build is what decides. `STEP_BUILD` is the widest screen:
 /// on a build host it builds, and elsewhere it explains where the engine comes from.
-fn guide_step(stored: u8, build_host: bool, data_ready: bool, tools_blocking: bool, ready: bool) -> u8 {
+fn guide_step(
+    stored: u8,
+    build_host: bool,
+    data_ready: bool,
+    tools_blocking: bool,
+    ready: bool,
+) -> u8 {
     let mut step = stored.min(STEP_READY);
     if ready {
         step = STEP_READY;

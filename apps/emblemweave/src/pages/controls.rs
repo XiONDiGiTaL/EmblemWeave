@@ -11,7 +11,12 @@ use std::time::Duration;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
-    widgets::page_header(ui, &p, "Controls", "Bind the game's actions to your keyboard and controller.");
+    widgets::page_header(
+        ui,
+        &p,
+        "Controls",
+        "Bind the game's actions to your keyboard and controller.",
+    );
 
     // The pad as it is this frame: the page follows it while it is open.
     let live = pad::poll();
@@ -31,7 +36,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(i) = app.capture {
         let pressed = ui.input(|inp| {
             inp.events.iter().find_map(|e| match e {
-                egui::Event::Key { key, pressed: true, .. } => Some(*key),
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } => Some(*key),
                 _ => None,
             })
         });
@@ -45,7 +52,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
 
-    widgets::section(ui, &p, "Controller", |ui| match live {
+    widgets::section(ui, &p, "Controller", |ui| {
+        match live {
         Some(l) => {
             widgets::status_line(
                 ui,
@@ -96,6 +104,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "No controller connected",
             "Plug one in and it is picked up on the next frame: the game reads player 1 from the first XInput pad. Keyboard bindings work meanwhile.",
         ),
+    }
     });
 
     // The map sits first, where it is fully in view: it is the page's picture
@@ -112,23 +121,41 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     widgets::section(ui, &p, "Pad tuning", |ui| pad_tuning(app, ui, &p));
 
     widgets::section(ui, &p, "Bindings", |ui| {
-        egui::Grid::new("bindings").num_columns(3).spacing([24.0, 8.0]).striped(true).show(ui, |ui| {
-            for h in ["Action", "Keyboard", "Controller"] {
-                ui.label(crate::i18n::text(h).font(theme::semibold(12.0)).color(p.muted));
-            }
-            ui.end_row();
-            for (i, b) in app.config.input.bindings.iter_mut().enumerate() {
-                ui.label(crate::i18n::text(&b.action).color(p.ink));
-                let capturing = app.capture == Some(i);
-                let text = if capturing { "Press a key… (Esc cancels)".to_string() } else { b.key.clone() };
-                let r = ui.add_sized([210.0, 26.0], egui::Button::new(crate::i18n::text(text).font(theme::mono(12.5))).selected(capturing));
-                if r.on_hover_text(crate::i18n::tr("Click, then press the key to bind")).clicked() {
-                    app.capture = Some(i);
+        egui::Grid::new("bindings")
+            .num_columns(3)
+            .spacing([24.0, 8.0])
+            .striped(true)
+            .show(ui, |ui| {
+                for h in ["Action", "Keyboard", "Controller"] {
+                    ui.label(
+                        crate::i18n::text(h)
+                            .font(theme::semibold(12.0))
+                            .color(p.muted),
+                    );
                 }
-                ui.add(egui::TextEdit::singleline(&mut b.pad).desired_width(220.0));
                 ui.end_row();
-            }
-        });
+                for (i, b) in app.config.input.bindings.iter_mut().enumerate() {
+                    ui.label(crate::i18n::text(&b.action).color(p.ink));
+                    let capturing = app.capture == Some(i);
+                    let text = if capturing {
+                        "Press a key… (Esc cancels)".to_string()
+                    } else {
+                        b.key.clone()
+                    };
+                    let r = ui.add_sized(
+                        [210.0, 26.0],
+                        egui::Button::new(crate::i18n::text(text).font(theme::mono(12.5)))
+                            .selected(capturing),
+                    );
+                    if r.on_hover_text(crate::i18n::tr("Click, then press the key to bind"))
+                        .clicked()
+                    {
+                        app.capture = Some(i);
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut b.pad).desired_width(220.0));
+                    ui.end_row();
+                }
+            });
         ui.add_space(theme::SPACE_M);
         if widgets::button(ui, &p, "Reset to defaults", true).clicked() {
             app.confirm = Some(crate::Confirm::ResetBindings);
@@ -137,7 +164,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// A slider in whole percent, returning the new value when it moved.
-fn percent(ui: &mut egui::Ui, p: &theme::Palette, value: f32, range: std::ops::RangeInclusive<u32>) -> Option<u32> {
+fn percent(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    value: f32,
+    range: std::ops::RangeInclusive<u32>,
+) -> Option<u32> {
     let mut pct = (value * 100.0).round();
     let changed = widgets::Slider::new(&mut pct, *range.start() as f32..=*range.end() as f32)
         .suffix(" %")
@@ -166,30 +198,48 @@ fn pad_tuning(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     let mut save: Option<(&'static str, f32)> = None;
     let mut save_flag: Option<(&'static str, bool)> = None;
 
-    widgets::setting_row(ui, p, "Left stick dead zone", "Movement below this is ignored.", |ui| {
-        if let Some(pct) = percent(ui, p, t.left_deadzone, 0..=50) {
-            t.left_deadzone = pct as f32 / 100.0;
-            save = Some(("deadzone", t.left_deadzone));
-        }
-    });
-    widgets::setting_row(ui, p, "Right stick dead zone", "Camera movement below this is ignored.", |ui| {
-        if let Some(pct) = percent(ui, p, t.right_deadzone, 0..=50) {
-            t.right_deadzone = pct as f32 / 100.0;
-            save = Some(("right_deadzone", t.right_deadzone));
-        }
-    });
+    widgets::setting_row(
+        ui,
+        p,
+        "Left stick dead zone",
+        "Movement below this is ignored.",
+        |ui| {
+            if let Some(pct) = percent(ui, p, t.left_deadzone, 0..=50) {
+                t.left_deadzone = pct as f32 / 100.0;
+                save = Some(("deadzone", t.left_deadzone));
+            }
+        },
+    );
+    widgets::setting_row(
+        ui,
+        p,
+        "Right stick dead zone",
+        "Camera movement below this is ignored.",
+        |ui| {
+            if let Some(pct) = percent(ui, p, t.right_deadzone, 0..=50) {
+                t.right_deadzone = pct as f32 / 100.0;
+                save = Some(("right_deadzone", t.right_deadzone));
+            }
+        },
+    );
     widgets::setting_row(ui, p, "Full tilt", "How far the stick must travel to count as fully pushed. Lower it for a worn pad that tops out early.", |ui| {
         if let Some(pct) = percent(ui, p, t.stick_max, 50..=100) {
             t.stick_max = pct as f32 / 100.0;
             save = Some(("stick_max", t.stick_max));
         }
     });
-    widgets::setting_row(ui, p, "Trigger threshold", "Trigger travel that counts as ZL or ZR pressed.", |ui| {
-        if let Some(pct) = percent(ui, p, t.trigger, 5..=100) {
-            t.trigger = pct as f32 / 100.0;
-            save = Some(("trigger_threshold", t.trigger));
-        }
-    });
+    widgets::setting_row(
+        ui,
+        p,
+        "Trigger threshold",
+        "Trigger travel that counts as ZL or ZR pressed.",
+        |ui| {
+            if let Some(pct) = percent(ui, p, t.trigger, 5..=100) {
+                t.trigger = pct as f32 / 100.0;
+                save = Some(("trigger_threshold", t.trigger));
+            }
+        },
+    );
     widgets::setting_row(ui, p, "Rumble", "Whether the game may shake the pad. Written to controls.ini as [pad] haptic: automatic uses DualSense haptics or HD Rumble, off sends nothing.", |ui| {
         let mut on = t.rumble;
         if widgets::toggle(ui, p, &mut on).changed() {
@@ -197,14 +247,24 @@ fn pad_tuning(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             save_flag = Some(("haptic", on));
         }
     });
-    widgets::setting_row(ui, p, "Rumble strength", "Multiplies the game's own amplitude, 0 to 100 %. [pad] haptic_strength.", |ui| {
-        let mut pct = (t.rumble_scale * 100.0).round();
-        if widgets::Slider::new(&mut pct, 0.0..=100.0).suffix(" %").show(ui, p).changed() {
-            t.rumble_scale = pct / 100.0;
-            app.config.input.vibration = pct / 100.0;
-            save = Some(("haptic_strength", t.rumble_scale));
-        }
-    });
+    widgets::setting_row(
+        ui,
+        p,
+        "Rumble strength",
+        "Multiplies the game's own amplitude, 0 to 100 %. [pad] haptic_strength.",
+        |ui| {
+            let mut pct = (t.rumble_scale * 100.0).round();
+            if widgets::Slider::new(&mut pct, 0.0..=100.0)
+                .suffix(" %")
+                .show(ui, p)
+                .changed()
+            {
+                t.rumble_scale = pct / 100.0;
+                app.config.input.vibration = pct / 100.0;
+                save = Some(("haptic_strength", t.rumble_scale));
+            }
+        },
+    );
     // Auto picks DualSense audio haptics, HD Rumble packets for a wired Switch Pro Controller, and the standard
     // two motors for everything else. If a pad's richer path is not working, Standard is the same path the
     // Goldoire build used, so it is the one press that rules the engine's backend out (issue #10).
@@ -350,7 +410,11 @@ fn pad_tuning(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         if widgets::button(ui, p, "Re-read controls.ini", true).clicked() {
             app.tuning = Some(pad::Tuning::load(&ini, app.config.input.deadzone));
         }
-        ui.label(crate::i18n::text(ini.display().to_string()).font(theme::mono(11.5)).color(p.muted));
+        ui.label(
+            crate::i18n::text(ini.display().to_string())
+                .font(theme::mono(11.5))
+                .color(p.muted),
+        );
     });
     ui.label(
         crate::i18n::text("Written where the game reads them: it takes them at its next start, and F1 > Controller applies them at once in-game.")
@@ -377,7 +441,9 @@ fn outline_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     if let Some(tex) = cached.as_ref() {
         return Some(tex.clone());
     }
-    let decoded = image::load_from_memory_with_format(OUTLINE_PNG, image::ImageFormat::Png).ok()?.to_rgba8();
+    let decoded = image::load_from_memory_with_format(OUTLINE_PNG, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
     let size = [decoded.width() as usize, decoded.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
     let tex = ctx.load_texture("controller-outline", pixels, egui::TextureOptions::LINEAR);
@@ -425,39 +491,202 @@ struct Spot {
 const SPOTS: [Spot; 15] = [
     // The face diamond: the artwork carries the X/Y/A/B letters, so only the
     // caption and the hit area are added.
-    Spot { action: "Menu", caption: "Menu", glyph: "X", at: (0.761, 0.190), half: (0.0335, 0.0480), cap: (0.761, 0.118), cap_align: egui::Align2::CENTER_CENTER, pad: button::NORTH, face: Face::Circle },
-    Spot { action: "Unit details", caption: "Details", glyph: "Y", at: (0.691, 0.290), half: (0.0335, 0.0480), cap: (0.594, 0.290), cap_align: egui::Align2::CENTER_CENTER, pad: button::WEST, face: Face::Circle },
-    Spot { action: "Confirm", caption: "Confirm", glyph: "A", at: (0.829, 0.289), half: (0.0335, 0.0480), cap: (0.829, 0.222), cap_align: egui::Align2::CENTER_CENTER, pad: button::EAST, face: Face::Circle },
-    Spot { action: "Cancel", caption: "Cancel", glyph: "B", at: (0.761, 0.387), half: (0.0335, 0.0480), cap: (0.761, 0.463), cap_align: egui::Align2::CENTER_CENTER, pad: button::SOUTH, face: Face::Circle },
+    Spot {
+        action: "Menu",
+        caption: "Menu",
+        glyph: "X",
+        at: (0.761, 0.190),
+        half: (0.0335, 0.0480),
+        cap: (0.761, 0.118),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::NORTH,
+        face: Face::Circle,
+    },
+    Spot {
+        action: "Unit details",
+        caption: "Details",
+        glyph: "Y",
+        at: (0.691, 0.290),
+        half: (0.0335, 0.0480),
+        cap: (0.594, 0.290),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::WEST,
+        face: Face::Circle,
+    },
+    Spot {
+        action: "Confirm",
+        caption: "Confirm",
+        glyph: "A",
+        at: (0.829, 0.289),
+        half: (0.0335, 0.0480),
+        cap: (0.829, 0.222),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::EAST,
+        face: Face::Circle,
+    },
+    Spot {
+        action: "Cancel",
+        caption: "Cancel",
+        glyph: "B",
+        at: (0.761, 0.387),
+        half: (0.0335, 0.0480),
+        cap: (0.761, 0.463),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::SOUTH,
+        face: Face::Circle,
+    },
     // The bumpers. The artwork has one per side, so each carries a trigger and
     // a shoulder label, triggers outboard. Their captions hang off the outer
     // edge of the keycap and grow away from it, so whichever language is active
     // a longer word never covers the button next door.
-    Spot { action: "Danger zone", caption: "Danger", glyph: "ZL", at: (0.230, 0.030), half: (0.027, 0.019), cap: (0.195, 0.078), cap_align: egui::Align2::RIGHT_CENTER, pad: 0, face: Face::Keycap },
-    Spot { action: "Previous unit", caption: "Prev", glyph: "L", at: (0.285, 0.030), half: (0.019, 0.019), cap: (0.312, 0.078), cap_align: egui::Align2::LEFT_CENTER, pad: button::LEFT_SHOULDER, face: Face::Keycap },
-    Spot { action: "Next unit", caption: "Next", glyph: "R", at: (0.720, 0.030), half: (0.019, 0.019), cap: (0.693, 0.078), cap_align: egui::Align2::RIGHT_CENTER, pad: button::RIGHT_SHOULDER, face: Face::Keycap },
-    Spot { action: "Fast forward", caption: "Fast fwd", glyph: "ZR", at: (0.775, 0.030), half: (0.027, 0.019), cap: (0.810, 0.078), cap_align: egui::Align2::LEFT_CENTER, pad: 0, face: Face::Keycap },
+    Spot {
+        action: "Danger zone",
+        caption: "Danger",
+        glyph: "ZL",
+        at: (0.230, 0.030),
+        half: (0.027, 0.019),
+        cap: (0.195, 0.078),
+        cap_align: egui::Align2::RIGHT_CENTER,
+        pad: 0,
+        face: Face::Keycap,
+    },
+    Spot {
+        action: "Previous unit",
+        caption: "Prev",
+        glyph: "L",
+        at: (0.285, 0.030),
+        half: (0.019, 0.019),
+        cap: (0.312, 0.078),
+        cap_align: egui::Align2::LEFT_CENTER,
+        pad: button::LEFT_SHOULDER,
+        face: Face::Keycap,
+    },
+    Spot {
+        action: "Next unit",
+        caption: "Next",
+        glyph: "R",
+        at: (0.720, 0.030),
+        half: (0.019, 0.019),
+        cap: (0.693, 0.078),
+        cap_align: egui::Align2::RIGHT_CENTER,
+        pad: button::RIGHT_SHOULDER,
+        face: Face::Keycap,
+    },
+    Spot {
+        action: "Fast forward",
+        caption: "Fast fwd",
+        glyph: "ZR",
+        at: (0.775, 0.030),
+        half: (0.027, 0.019),
+        cap: (0.810, 0.078),
+        cap_align: egui::Align2::LEFT_CENTER,
+        pad: 0,
+        face: Face::Keycap,
+    },
     // The minus and plus pills in the strip below the sticks.
-    Spot { action: "Map", caption: "Map", glyph: "", at: (0.358, 0.671), half: (0.026, 0.021), cap: (0.300, 0.671), cap_align: egui::Align2::CENTER_CENTER, pad: button::BACK, face: Face::Bare },
-    Spot { action: "End turn", caption: "End turn", glyph: "", at: (0.640, 0.672), half: (0.026, 0.021), cap: (0.725, 0.672), cap_align: egui::Align2::CENTER_CENTER, pad: button::START, face: Face::Bare },
+    Spot {
+        action: "Map",
+        caption: "Map",
+        glyph: "",
+        at: (0.358, 0.671),
+        half: (0.026, 0.021),
+        cap: (0.300, 0.671),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::BACK,
+        face: Face::Bare,
+    },
+    Spot {
+        action: "End turn",
+        caption: "End turn",
+        glyph: "",
+        at: (0.640, 0.672),
+        half: (0.026, 0.021),
+        cap: (0.725, 0.672),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::START,
+        face: Face::Bare,
+    },
     // The D-pad, one hit area per arm of the artwork's cross.
-    Spot { action: "Cursor up", caption: "Up", glyph: "", at: (0.361, 0.451), half: (0.025, 0.054), cap: (0.361, 0.365), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_UP, face: Face::Bare },
-    Spot { action: "Cursor down", caption: "Down", glyph: "", at: (0.361, 0.559), half: (0.025, 0.054), cap: (0.361, 0.647), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_DOWN, face: Face::Bare },
-    Spot { action: "Cursor left", caption: "Left", glyph: "", at: (0.324, 0.505), half: (0.038, 0.036), cap: (0.245, 0.505), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_LEFT, face: Face::Bare },
-    Spot { action: "Cursor right", caption: "Right", glyph: "", at: (0.398, 0.505), half: (0.038, 0.036), cap: (0.478, 0.505), cap_align: egui::Align2::CENTER_CENTER, pad: button::DPAD_RIGHT, face: Face::Bare },
+    Spot {
+        action: "Cursor up",
+        caption: "Up",
+        glyph: "",
+        at: (0.361, 0.451),
+        half: (0.025, 0.054),
+        cap: (0.361, 0.365),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::DPAD_UP,
+        face: Face::Bare,
+    },
+    Spot {
+        action: "Cursor down",
+        caption: "Down",
+        glyph: "",
+        at: (0.361, 0.559),
+        half: (0.025, 0.054),
+        cap: (0.361, 0.647),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::DPAD_DOWN,
+        face: Face::Bare,
+    },
+    Spot {
+        action: "Cursor left",
+        caption: "Left",
+        glyph: "",
+        at: (0.324, 0.505),
+        half: (0.038, 0.036),
+        cap: (0.245, 0.505),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::DPAD_LEFT,
+        face: Face::Bare,
+    },
+    Spot {
+        action: "Cursor right",
+        caption: "Right",
+        glyph: "",
+        at: (0.398, 0.505),
+        half: (0.038, 0.036),
+        cap: (0.478, 0.505),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: button::DPAD_RIGHT,
+        face: Face::Bare,
+    },
     // The right stick is the camera; the artwork's ring is the control.
-    Spot { action: "Camera", caption: "Camera", glyph: "", at: (0.705, 0.615), half: (0.032, 0.012), cap: (0.705, 0.615), cap_align: egui::Align2::CENTER_CENTER, pad: 0, face: Face::Bare },
+    Spot {
+        action: "Camera",
+        caption: "Camera",
+        glyph: "",
+        at: (0.705, 0.615),
+        half: (0.032, 0.012),
+        cap: (0.705, 0.615),
+        cap_align: egui::Align2::CENTER_CENTER,
+        pad: 0,
+        face: Face::Bare,
+    },
 ];
 
 /// The pad, drawn from the outline artwork and tinted with the scheme accent.
 /// A connected pad lights each control as it is used, and the sticks show their
 /// live position inside the artwork's hubs.
-fn controller_map(ui: &mut egui::Ui, p: &theme::Palette, bindings: &[crate::config::Binding], live: Option<pad::Live>) {
+fn controller_map(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    bindings: &[crate::config::Binding],
+    live: Option<pad::Live>,
+) {
     let width = ui.available_width().min(520.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, width / MAP_ASPECT), egui::Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width, width / MAP_ASPECT), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    let at = |x: f32, y: f32| egui::pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
-    let Some(outline) = outline_texture(ui.ctx()) else { return };
+    let at = |x: f32, y: f32| {
+        egui::pos2(
+            rect.left() + x * rect.width(),
+            rect.top() + y * rect.height(),
+        )
+    };
+    let Some(outline) = outline_texture(ui.ctx()) else {
+        return;
+    };
 
     // One mask, one tint: every stroke and filled button takes the accent, and
     // the transparent body lets the page through.
@@ -466,16 +695,25 @@ fn controller_map(ui: &mut egui::Ui, p: &theme::Palette, bindings: &[crate::conf
 
     // The sticks: a dot inside each of the artwork's filled hubs, following the
     // pad, so the map reads as live rather than as a picture.
-    for (x, y, stick) in [(0.2283, 0.2944, live.map(|l| l.left)), (0.6297, 0.5050, live.map(|l| l.right))] {
+    for (x, y, stick) in [
+        (0.2283, 0.2944, live.map(|l| l.left)),
+        (0.6297, 0.5050, live.map(|l| l.right)),
+    ] {
         if let Some((vx, vy)) = stick {
             let c = at(x, y);
             let r = rect.width() * 0.045;
-            painter.circle_filled(c + egui::vec2(vx * r * 0.6, -vy * r * 0.6), rect.width() * 0.011, p.ink);
+            painter.circle_filled(
+                c + egui::vec2(vx * r * 0.6, -vy * r * 0.6),
+                rect.width() * 0.011,
+                p.ink,
+            );
         }
     }
 
     for (i, s) in SPOTS.iter().enumerate() {
-        let bound = bindings.iter().find(|b| b.action.eq_ignore_ascii_case(s.action));
+        let bound = bindings
+            .iter()
+            .find(|b| b.action.eq_ignore_ascii_case(s.action));
         let held = live.is_some_and(|l| l.held(s.pad));
         // The triggers are analog: their keycaps fill with the travel.
         let travel = match s.action {
@@ -485,18 +723,38 @@ fn controller_map(ui: &mut egui::Ui, p: &theme::Palette, bindings: &[crate::conf
         };
         let on = bound.is_some();
         let c = at(s.at.0, s.at.1);
-        let hit = egui::Rect::from_center_size(c, egui::vec2(s.half.0 * rect.width(), s.half.1 * rect.height()) * 2.0);
-        let hovered = ui.interact(hit.expand(4.0), ui.id().with(("pad-spot", i)), egui::Sense::hover());
+        let hit = egui::Rect::from_center_size(
+            c,
+            egui::vec2(s.half.0 * rect.width(), s.half.1 * rect.height()) * 2.0,
+        );
+        let hovered = ui.interact(
+            hit.expand(4.0),
+            ui.id().with(("pad-spot", i)),
+            egui::Sense::hover(),
+        );
         if let Some(b) = bound {
-            hovered.clone().on_hover_text(format!("{}  ·  {}", b.action, b.pad));
+            hovered
+                .clone()
+                .on_hover_text(format!("{}  ·  {}", b.action, b.pad));
         }
 
         match s.face {
             Face::Circle => {
                 let r = s.half.0 * rect.width();
                 if hovered.hovered() || held {
-                    painter.circle_filled(c, r * 0.92, theme::alpha(p.accent_hi, if held { 120 } else { 45 }));
-                    painter.circle_stroke(c, r, egui::Stroke::new(if held { 2.0_f32 } else { 1.0_f32 }, theme::alpha(p.accent_hi, if held { 230 } else { 150 })));
+                    painter.circle_filled(
+                        c,
+                        r * 0.92,
+                        theme::alpha(p.accent_hi, if held { 120 } else { 45 }),
+                    );
+                    painter.circle_stroke(
+                        c,
+                        r,
+                        egui::Stroke::new(
+                            if held { 2.0_f32 } else { 1.0_f32 },
+                            theme::alpha(p.accent_hi, if held { 230 } else { 150 }),
+                        ),
+                    );
                 }
             }
             Face::Keycap => {
@@ -505,19 +763,51 @@ fn controller_map(ui: &mut egui::Ui, p: &theme::Palette, bindings: &[crate::conf
                     fill = fill.max(60.0);
                 }
                 let fill = if held { 150 } else { fill as u8 };
-                painter.rect_filled(hit, egui::CornerRadius::same(5), theme::alpha(p.accent, fill));
-                painter.rect_stroke(hit, egui::CornerRadius::same(5), egui::Stroke::new(1.0_f32, theme::alpha(p.accent, if held { 230 } else { 170 })), egui::StrokeKind::Inside);
-                painter.text(c, egui::Align2::CENTER_CENTER, s.glyph, theme::semibold(10.0), p.on_accent);
+                painter.rect_filled(
+                    hit,
+                    egui::CornerRadius::same(5),
+                    theme::alpha(p.accent, fill),
+                );
+                painter.rect_stroke(
+                    hit,
+                    egui::CornerRadius::same(5),
+                    egui::Stroke::new(
+                        1.0_f32,
+                        theme::alpha(p.accent, if held { 230 } else { 170 }),
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    c,
+                    egui::Align2::CENTER_CENTER,
+                    s.glyph,
+                    theme::semibold(10.0),
+                    p.on_accent,
+                );
             }
             Face::Bare => {
                 if hovered.hovered() || held {
-                    painter.rect_filled(hit, egui::CornerRadius::same(5), theme::alpha(p.accent_hi, if held { 80 } else { 35 }));
+                    painter.rect_filled(
+                        hit,
+                        egui::CornerRadius::same(5),
+                        theme::alpha(p.accent_hi, if held { 80 } else { 35 }),
+                    );
                 }
             }
         }
 
-        let cap_colour = if held { p.accent } else if on { p.body } else { theme::alpha(p.muted, 120) };
-        let cap_size = if matches!(s.face, Face::Keycap) { 9.0 } else { 10.0 };
+        let cap_colour = if held {
+            p.accent
+        } else if on {
+            p.body
+        } else {
+            theme::alpha(p.muted, 120)
+        };
+        let cap_size = if matches!(s.face, Face::Keycap) {
+            9.0
+        } else {
+            10.0
+        };
         painter.text(
             at(s.cap.0, s.cap.1),
             s.cap_align,
@@ -537,7 +827,11 @@ mod tests {
     #[test]
     fn every_default_binding_has_a_place_on_the_pad() {
         for b in default_bindings() {
-            assert!(SPOTS.iter().any(|s| s.action == b.action), "{} has no place on the controller map", b.action);
+            assert!(
+                SPOTS.iter().any(|s| s.action == b.action),
+                "{} has no place on the controller map",
+                b.action
+            );
         }
     }
 
@@ -564,7 +858,10 @@ mod tests {
             crate::pad::button::DPAD_LEFT,
             crate::pad::button::DPAD_RIGHT,
         ];
-        let cursors: Vec<_> = SPOTS.iter().filter(|s| s.action.starts_with("Cursor")).collect();
+        let cursors: Vec<_> = SPOTS
+            .iter()
+            .filter(|s| s.action.starts_with("Cursor"))
+            .collect();
         assert_eq!(cursors.len(), 4);
         for (s, bit) in cursors.iter().zip(arms) {
             assert_eq!(s.pad, bit, "{} has the wrong D-pad button", s.action);
@@ -575,10 +872,22 @@ mod tests {
     /// grows away from the button instead of across it.
     #[test]
     fn keycap_captions_hang_off_their_button() {
-        for s in SPOTS.iter().filter(|s| matches!(s.face, super::Face::Keycap)) {
+        for s in SPOTS
+            .iter()
+            .filter(|s| matches!(s.face, super::Face::Keycap))
+        {
             let (left, right) = (s.at.0 - s.half.0, s.at.0 + s.half.0);
-            assert!(s.cap.0 <= left || s.cap.0 >= right, "{} caption starts over its keycap", s.action);
-            assert_ne!(s.cap_align, super::egui::Align2::CENTER_CENTER, "{} caption should hang off its keycap", s.action);
+            assert!(
+                s.cap.0 <= left || s.cap.0 >= right,
+                "{} caption starts over its keycap",
+                s.action
+            );
+            assert_ne!(
+                s.cap_align,
+                super::egui::Align2::CENTER_CENTER,
+                "{} caption should hang off its keycap",
+                s.action
+            );
         }
     }
 
@@ -586,14 +895,21 @@ mod tests {
     /// it has to stay inside that box.
     #[test]
     fn the_map_matches_the_artwork() {
-        let art = image::load_from_memory_with_format(super::OUTLINE_PNG, image::ImageFormat::Png).expect("controller outline decodes");
-        assert_eq!((art.width(), art.height()), (super::OUTLINE_SIZE.0 as u32, super::OUTLINE_SIZE.1 as u32));
+        let art = image::load_from_memory_with_format(super::OUTLINE_PNG, image::ImageFormat::Png)
+            .expect("controller outline decodes");
+        assert_eq!(
+            (art.width(), art.height()),
+            (super::OUTLINE_SIZE.0 as u32, super::OUTLINE_SIZE.1 as u32)
+        );
         assert!((super::MAP_ASPECT - art.width() as f32 / art.height() as f32).abs() < 1e-4);
         for s in SPOTS.iter() {
             for (x, y) in [s.at, s.cap] {
-                assert!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y), "{} lies outside the artwork", s.action);
+                assert!(
+                    (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y),
+                    "{} lies outside the artwork",
+                    s.action
+                );
             }
         }
     }
-
 }

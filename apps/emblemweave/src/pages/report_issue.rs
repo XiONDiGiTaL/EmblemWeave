@@ -61,7 +61,9 @@ impl State {
             return;
         }
         let Some(dir) = issue_report::data_dir() else {
-            self.save_error = Some("The launcher's data folder is not available, so the draft cannot be saved.".into());
+            self.save_error = Some(
+                "The launcher's data folder is not available, so the draft cannot be saved.".into(),
+            );
             return;
         };
         match issue_report::save_draft(&dir, &self.draft) {
@@ -89,7 +91,11 @@ impl State {
             "Started a new draft. The prepared report folder and any issue already on GitHub were left untouched.".to_string(),
             Tone::Neutral,
         );
-        *self = State { loaded: true, notice: Some(notice), ..State::default() };
+        *self = State {
+            loaded: true,
+            notice: Some(notice),
+            ..State::default()
+        };
         self.dirty = true;
         queue_save(self);
     }
@@ -111,7 +117,11 @@ pub fn workspace(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
     crash_report_panel(ui, p, state);
     ui.add_space(theme::SPACE_M);
 
-    ui.label(RichText::new("1 · What kind of report is this?").font(theme::semibold(13.0)).color(p.ink));
+    ui.label(
+        RichText::new("1 · What kind of report is this?")
+            .font(theme::semibold(13.0))
+            .color(p.ink),
+    );
     ui.label(
         RichText::new("Pick the closest match; the fields below change to ask for the right evidence. Hover a category to see what belongs there.")
             .size(11.5)
@@ -125,20 +135,42 @@ pub fn workspace(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
     }
 
     ui.add_space(theme::SPACE_L);
-    ui.label(RichText::new("2 · Title").font(theme::semibold(13.0)).color(p.ink));
+    ui.label(
+        RichText::new("2 · Title")
+            .font(theme::semibold(13.0))
+            .color(p.ink),
+    );
     let title = egui::TextEdit::singleline(&mut state.draft.title)
-        .hint_text(crate::i18n::tr("Say what failed, not just \"help\" — for example: Game closes when chapter 2 loads"))
+        .hint_text(crate::i18n::tr(
+            "Say what failed, not just \"help\" — for example: Game closes when chapter 2 loads",
+        ))
         .desired_width(f32::INFINITY)
         .char_limit(160);
     if ui.add(title).changed() {
         state.changed();
     }
-    ui.label(RichText::new(format!("{}/160", state.draft.title.chars().count())).size(10.5).color(p.muted));
+    ui.label(
+        RichText::new(format!("{}/160", state.draft.title.chars().count()))
+            .size(10.5)
+            .color(p.muted),
+    );
 
     ui.add_space(theme::SPACE_M);
-    let label = state.draft.category.map(Category::description_label).unwrap_or("What happened?");
-    let hint = state.draft.category.map(Category::description_hint).unwrap_or("Describe the problem in your own words.");
-    ui.label(RichText::new(format!("3 · {label}")).font(theme::semibold(13.0)).color(p.ink));
+    let label = state
+        .draft
+        .category
+        .map(Category::description_label)
+        .unwrap_or("What happened?");
+    let hint = state
+        .draft
+        .category
+        .map(Category::description_hint)
+        .unwrap_or("Describe the problem in your own words.");
+    ui.label(
+        RichText::new(format!("3 · {label}"))
+            .font(theme::semibold(13.0))
+            .color(p.ink),
+    );
     ui.label(RichText::new(hint).size(11.5).color(p.muted));
     ui.add_space(theme::SPACE_XS);
     markdown_editor(app, ui, p, state);
@@ -251,7 +283,9 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
                 }
             });
 
-        let size = std::fs::metadata(&selected).map(|m| crate::fmt_size(m.len())).unwrap_or_else(|_| "size unavailable".into());
+        let size = std::fs::metadata(&selected)
+            .map(|m| crate::fmt_size(m.len()))
+            .unwrap_or_else(|_| "size unavailable".into());
         let written = std::fs::metadata(&selected)
             .and_then(|m| m.modified())
             .map(crate::crash_report::fmt_time)
@@ -318,7 +352,10 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
         if attach {
             match issue_report::add_attachment(&mut state.draft, &selected) {
                 AddResult::Added(a) => {
-                    state.notice = Some((format!("Attached {} ({})", a.name, crate::fmt_size(a.size)), Tone::Ok));
+                    state.notice = Some((
+                        format!("Attached {} ({})", a.name, crate::fmt_size(a.size)),
+                        Tone::Ok,
+                    ));
                     state.changed();
                 }
                 AddResult::Duplicate(why) => state.notice = Some((why, Tone::Warn)),
@@ -329,9 +366,17 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
             match crate::crash_report::read(&selected) {
                 Ok(text) => {
                     ui.ctx().copy_text(text);
-                    state.notice = Some(("The complete crash report was copied to the clipboard.".into(), Tone::Ok));
+                    state.notice = Some((
+                        "The complete crash report was copied to the clipboard.".into(),
+                        Tone::Ok,
+                    ));
                 }
-                Err(e) => state.notice = Some((format!("The crash report could not be read: {e}"), Tone::Bad)),
+                Err(e) => {
+                    state.notice = Some((
+                        format!("The crash report could not be read: {e}"),
+                        Tone::Bad,
+                    ))
+                }
             }
         }
         if toggle_preview {
@@ -340,7 +385,12 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
             } else {
                 match crate::crash_report::read(&selected) {
                     Ok(text) => state.crash_preview = Some((selected.clone(), text)),
-                    Err(e) => state.notice = Some((format!("The crash report could not be read: {e}"), Tone::Bad)),
+                    Err(e) => {
+                        state.notice = Some((
+                            format!("The crash report could not be read: {e}"),
+                            Tone::Bad,
+                        ))
+                    }
                 }
             }
         }
@@ -349,14 +399,23 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
                 Ok(text) => {
                     const MAX_PASTE: usize = 12_000;
                     let cut = text.chars().count() > MAX_PASTE;
-                    let body: String = if cut { text.chars().take(MAX_PASTE).collect() } else { text };
+                    let body: String = if cut {
+                        text.chars().take(MAX_PASTE).collect()
+                    } else {
+                        text
+                    };
                     if !state.draft.description.trim().is_empty() {
                         state.draft.description.push_str("\n\n");
                     }
-                    state.draft.description.push_str("### Automatic crash report\n\n```text\n");
+                    state
+                        .draft
+                        .description
+                        .push_str("### Automatic crash report\n\n```text\n");
                     state.draft.description.push_str(&body);
                     if cut {
-                        state.draft.description.push_str("\n… (shortened here; attach the report file for the complete text)");
+                        state.draft.description.push_str(
+                            "\n… (shortened here; attach the report file for the complete text)",
+                        );
                     }
                     state.draft.description.push_str("\n```\n");
                     state.changed();
@@ -370,7 +429,12 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
                         if cut { Tone::Warn } else { Tone::Ok },
                     ));
                 }
-                Err(e) => state.notice = Some((format!("The crash report could not be read: {e}"), Tone::Bad)),
+                Err(e) => {
+                    state.notice = Some((
+                        format!("The crash report could not be read: {e}"),
+                        Tone::Bad,
+                    ))
+                }
             }
         }
         if open {
@@ -422,7 +486,11 @@ fn categories(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
                 let text = RichText::new(cat.label())
                     .font(theme::semibold(12.0))
                     .color(if selected { p.ink } else { p.body });
-                let fill = if selected { theme::alpha(p.accent, 40) } else { p.panel_hi };
+                let fill = if selected {
+                    theme::alpha(p.accent, 40)
+                } else {
+                    p.panel_hi
+                };
                 let stroke = Stroke::new(1.0_f32, if selected { p.accent } else { p.line });
                 let button = egui::Button::new(text)
                     .fill(fill)
@@ -445,7 +513,11 @@ fn categories(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
 
 fn field(ui: &mut egui::Ui, p: &Palette, state: &mut State, spec: &issue_report::FieldSpec) {
     ui.add_space(theme::SPACE_S);
-    ui.label(RichText::new(spec.label).font(theme::semibold(12.5)).color(p.ink));
+    ui.label(
+        RichText::new(spec.label)
+            .font(theme::semibold(12.5))
+            .color(p.ink),
+    );
     ui.label(RichText::new(spec.hint).size(11.0).color(p.muted));
     let edit = egui::TextEdit::multiline(state.draft.details.get_mut(spec.field))
         .desired_rows(spec.rows as usize)
@@ -509,7 +581,14 @@ fn environment(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
         });
 }
 
-fn env_field(ui: &mut egui::Ui, p: &Palette, state: &mut State, label: &str, hint: &str, field: Field) {
+fn env_field(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    state: &mut State,
+    label: &str,
+    hint: &str,
+    field: Field,
+) {
     ui.add_space(theme::SPACE_S);
     ui.label(RichText::new(label).size(11.5).color(p.body));
     if ui
@@ -539,14 +618,19 @@ fn markdown_editor(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State)
             ("Link", "Link", Op::Link),
             ("Clear", "Clear formatting", Op::Clear),
         ] {
-            if widgets::button(ui, p, label, true).on_hover_text(crate::i18n::tr(tip)).clicked() {
+            if widgets::button(ui, p, label, true)
+                .on_hover_text(crate::i18n::tr(tip))
+                .clicked()
+            {
                 apply(ui, editor_id, &mut state.draft.description, op);
                 state.changed();
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::button(ui, p, "Preview report", true)
-                .on_hover_text(crate::i18n::tr("Shows the complete issue exactly as it will be generated. Your draft is kept."))
+                .on_hover_text(crate::i18n::tr(
+                    "Shows the complete issue exactly as it will be generated. Your draft is kept.",
+                ))
                 .clicked()
             {
                 open_preview(app, ui, p, state);
@@ -558,7 +642,9 @@ fn markdown_editor(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State)
         .id(editor_id)
         .desired_rows(9)
         .desired_width(f32::INFINITY)
-        .hint_text(crate::i18n::tr("Markdown is supported. Toolbar buttons format the selection; every new line is kept."));
+        .hint_text(crate::i18n::tr(
+            "Markdown is supported. Toolbar buttons format the selection; every new line is kept.",
+        ));
     if ui.add(edit).changed() {
         state.changed();
     }
@@ -583,7 +669,11 @@ fn open_preview(app: &App, ui: &egui::Ui, _p: &Palette, state: &mut State) {
 }
 
 fn attachments(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
-    ui.label(RichText::new("Evidence").font(theme::semibold(13.0)).color(p.ink));
+    ui.label(
+        RichText::new("Evidence")
+            .font(theme::semibold(13.0))
+            .color(p.ink),
+    );
     ui.label(
         RichText::new("Logs, a diagnostic ZIP, screenshots, configuration files. Files are copied for the handoff, never executed or unpacked.")
             .size(11.0)
@@ -591,8 +681,15 @@ fn attachments(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
     );
     let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
     let frame = egui::Frame::new()
-        .fill(if hovering { theme::alpha(p.accent, 20) } else { p.panel_hi })
-        .stroke(Stroke::new(1.0_f32, if hovering { p.accent } else { p.line }))
+        .fill(if hovering {
+            theme::alpha(p.accent, 20)
+        } else {
+            p.panel_hi
+        })
+        .stroke(Stroke::new(
+            1.0_f32,
+            if hovering { p.accent } else { p.line },
+        ))
         .corner_radius(egui::CornerRadius::same(theme::RADIUS_S))
         .inner_margin(egui::Margin::symmetric(12, 10));
     let mut add_paths: Vec<PathBuf> = Vec::new();
@@ -694,14 +791,21 @@ fn attachments(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
         state.changed();
     }
 
-    let dropped: Vec<PathBuf> = ui
-        .ctx()
-        .input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+    let dropped: Vec<PathBuf> = ui.ctx().input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .collect()
+    });
     add_paths.extend(dropped);
     for path in add_paths {
         match issue_report::add_attachment(&mut state.draft, &path) {
             AddResult::Added(a) => {
-                state.notice = Some((format!("Attached {} ({})", a.name, crate::fmt_size(a.size)), Tone::Ok));
+                state.notice = Some((
+                    format!("Attached {} ({})", a.name, crate::fmt_size(a.size)),
+                    Tone::Ok,
+                ));
                 state.changed();
             }
             AddResult::Duplicate(why) => state.notice = Some((why, Tone::Warn)),
@@ -716,7 +820,12 @@ fn recent_logs() -> Vec<PathBuf> {
         files.push(log);
     }
     if let Some(dir) = crate::engine::run_dir() {
-        for name in ["fefw.log", "fefw_freeze.txt", "fefw_fatal.txt", "fefw_crash.txt"] {
+        for name in [
+            "fefw.log",
+            "fefw_freeze.txt",
+            "fefw_fatal.txt",
+            "fefw_crash.txt",
+        ] {
             let path = dir.join(name);
             if path.is_file() {
                 files.push(path);
@@ -770,7 +879,12 @@ fn diag_row(ui: &mut egui::Ui, p: &Palette, label: &str, help: &str, value: &mut
     let mut changed = false;
     ui.horizontal_top(|ui| {
         if ui
-            .checkbox(value, RichText::new(label).font(theme::semibold(11.5)).color(p.ink))
+            .checkbox(
+                value,
+                RichText::new(label)
+                    .font(theme::semibold(11.5))
+                    .color(p.ink),
+            )
             .changed()
         {
             changed = true;
@@ -815,7 +929,11 @@ fn actions(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
         ui.label(RichText::new("Draft saved.").size(10.0).color(p.muted));
     }
     if let Some(e) = &state.save_error {
-        ui.label(RichText::new(format!("Draft could not be saved: {e}")).size(10.5).color(p.warn));
+        ui.label(
+            RichText::new(format!("Draft could not be saved: {e}"))
+                .size(10.5)
+                .color(p.warn),
+        );
     }
     ui.add_space(theme::SPACE_S);
     if state.reset_armed {
@@ -875,7 +993,11 @@ fn validation_list(ui: &mut egui::Ui, p: &Palette, v: &Validation) {
             .inner_margin(egui::Margin::symmetric(11, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Worth checking before submitting").font(theme::semibold(11.5)).color(p.warn));
+                ui.label(
+                    RichText::new("Worth checking before submitting")
+                        .font(theme::semibold(11.5))
+                        .color(p.warn),
+                );
                 for w in &v.warnings {
                     ui.horizontal_wrapped(|ui| {
                         widgets::status_dot(ui, p, Tone::Warn);
@@ -900,7 +1022,10 @@ fn submit(app: &App, ui: &egui::Ui, p: &Palette, state: &mut State) {
     state.show_validation = true;
     if !validation.ok() {
         state.preview = false;
-        state.notice = Some(("The report is not ready: fix the errors above, then try again.".into(), Tone::Bad));
+        state.notice = Some((
+            "The report is not ready: fix the errors above, then try again.".into(),
+            Tone::Bad,
+        ));
         return;
     }
     let facts = Facts::collect(app, &state.draft.diagnostics);
@@ -937,7 +1062,9 @@ fn submit(app: &App, ui: &egui::Ui, p: &Palette, state: &mut State) {
         }
         Err(e) => {
             state.notice = Some((
-                format!("Could not preserve the report and attachments, so GitHub was not opened: {e}"),
+                format!(
+                    "Could not preserve the report and attachments, so GitHub was not opened: {e}"
+                ),
                 Tone::Bad,
             ));
         }
@@ -946,7 +1073,9 @@ fn submit(app: &App, ui: &egui::Ui, p: &Palette, state: &mut State) {
 }
 
 fn handoff_status(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
-    let Some(dir) = state.draft.handoff_dir.clone() else { return };
+    let Some(dir) = state.draft.handoff_dir.clone() else {
+        return;
+    };
     ui.add_space(theme::SPACE_M);
     egui::Frame::new()
         .fill(p.panel_hi)
@@ -1021,7 +1150,10 @@ fn handoff_status(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) 
 }
 
 fn preview(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
-    let facts = state.facts.clone().unwrap_or_else(|| Facts::collect(app, &state.draft.diagnostics));
+    let facts = state
+        .facts
+        .clone()
+        .unwrap_or_else(|| Facts::collect(app, &state.draft.diagnostics));
     let model = issue_report::preview(&state.draft, &facts);
     state.last_markdown = model.markdown.clone();
     ui.horizontal_wrapped(|ui| {
@@ -1029,7 +1161,11 @@ fn preview(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
             state.preview = false;
             ui.ctx().request_repaint();
         }
-        ui.label(RichText::new("Preview · exactly what Open GitHub issue will prepare").size(11.0).color(p.muted));
+        ui.label(
+            RichText::new("Preview · exactly what Open GitHub issue will prepare")
+                .size(11.0)
+                .color(p.muted),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::button(ui, p, "Open GitHub issue", true).clicked() {
                 state.preview = false;
@@ -1040,13 +1176,22 @@ fn preview(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
     ui.add_space(theme::SPACE_M);
     ui.horizontal_wrapped(|ui| {
         widgets::pill(ui, p, model.category, Tone::Neutral);
-        widgets::pill(ui, p, &format!("{} attachment(s)", model.attachments.len()), Tone::Neutral);
+        widgets::pill(
+            ui,
+            p,
+            &format!("{} attachment(s)", model.attachments.len()),
+            Tone::Neutral,
+        );
         if let Some(label) = model.github_label {
             widgets::pill(ui, p, &format!("label: {label}"), Tone::Ok);
         }
     });
     ui.add_space(theme::SPACE_S);
-    ui.label(RichText::new(&model.title).font(theme::semibold(19.0)).color(p.ink));
+    ui.label(
+        RichText::new(&model.title)
+            .font(theme::semibold(19.0))
+            .color(p.ink),
+    );
     ui.add_space(theme::SPACE_S);
     egui::Frame::new()
         .fill(p.bg_deep)
@@ -1099,22 +1244,40 @@ fn markdown_preview(ui: &mut egui::Ui, p: &Palette, text: &str) {
             ui.add_space(5.0);
             continue;
         }
-        if trimmed.is_empty() || trimmed.starts_with("<details") || trimmed.starts_with("</details") {
+        if trimmed.is_empty() || trimmed.starts_with("<details") || trimmed.starts_with("</details")
+        {
             i += 1;
             continue;
         }
         if let Some(t) = trimmed.strip_prefix("<summary>") {
             ui.add_space(4.0);
-            ui.label(RichText::new(t.trim_end_matches("</summary>")).font(theme::semibold(11.0)).color(p.muted));
+            ui.label(
+                RichText::new(t.trim_end_matches("</summary>"))
+                    .font(theme::semibold(11.0))
+                    .color(p.muted),
+            );
         } else if let Some(t) = trimmed.strip_prefix("### ") {
             ui.add_space(6.0);
-            ui.label(RichText::new(strip_inline(t)).font(theme::semibold(12.0)).color(p.ink));
+            ui.label(
+                RichText::new(strip_inline(t))
+                    .font(theme::semibold(12.0))
+                    .color(p.ink),
+            );
         } else if let Some(t) = trimmed.strip_prefix("## ") {
             ui.add_space(9.0);
-            ui.label(RichText::new(strip_inline(t)).font(theme::semibold(14.0)).color(p.ink));
+            ui.label(
+                RichText::new(strip_inline(t))
+                    .font(theme::semibold(14.0))
+                    .color(p.ink),
+            );
             ui.add_space(4.0);
         } else if let Some(t) = trimmed.strip_prefix("> ") {
-            ui.label(RichText::new(strip_inline(t)).size(10.5).italics().color(p.muted));
+            ui.label(
+                RichText::new(strip_inline(t))
+                    .size(10.5)
+                    .italics()
+                    .color(p.muted),
+            );
         } else if let Some(t) = trimmed.strip_prefix("- ") {
             ui.horizontal_top(|ui| {
                 ui.label(RichText::new("•").size(11.5).color(p.accent_hi));
@@ -1127,11 +1290,19 @@ fn markdown_preview(ui: &mut egui::Ui, p: &Palette, text: &str) {
             )
         }) {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("{}:", strip_inline(label))).font(theme::semibold(11.0)).color(p.muted));
+                ui.label(
+                    RichText::new(format!("{}:", strip_inline(label)))
+                        .font(theme::semibold(11.0))
+                        .color(p.muted),
+                );
                 ui.label(RichText::new(strip_inline(rest)).size(11.5).color(p.body));
             });
         } else {
-            ui.label(RichText::new(strip_inline(trimmed)).size(11.5).color(p.body));
+            ui.label(
+                RichText::new(strip_inline(trimmed))
+                    .size(11.5)
+                    .color(p.body),
+            );
         }
         i += 1;
     }
@@ -1165,7 +1336,11 @@ fn apply(ui: &egui::Ui, id: egui::Id, text: &mut String, op: Op) {
             let selected = text[start..end].to_string();
             let replacement = format!("{marker}{selected}{marker}");
             text.replace_range(start..end, &replacement);
-            let caret = if selected.is_empty() { start + marker.len() } else { start + replacement.len() };
+            let caret = if selected.is_empty() {
+                start + marker.len()
+            } else {
+                start + replacement.len()
+            };
             set_cursor(ui, id, text, caret);
         }
         Op::LinePrefix(prefix) => {
@@ -1181,14 +1356,22 @@ fn apply(ui: &egui::Ui, id: egui::Id, text: &mut String, op: Op) {
         }
         Op::Link => {
             let selected = text[start..end].to_string();
-            let label = if selected.trim().is_empty() { "link text" } else { &selected };
+            let label = if selected.trim().is_empty() {
+                "link text"
+            } else {
+                &selected
+            };
             let replacement = format!("[{label}](https://)");
             text.replace_range(start..end, &replacement);
             let caret = start + replacement.len() - 1;
             set_cursor(ui, id, text, caret);
         }
         Op::Clear => {
-            let (from, to) = if start == end { (0, text.len()) } else { (start, end) };
+            let (from, to) = if start == end {
+                (0, text.len())
+            } else {
+                (start, end)
+            };
             let cleaned = clear_formatting(&text[from..to]);
             text.replace_range(from..to, &cleaned);
             set_cursor(ui, id, text, from + cleaned.len());
@@ -1231,16 +1414,21 @@ fn selection(ui: &egui::Ui, id: egui::Id, text: &str) -> (usize, usize) {
 }
 
 fn char_to_byte(text: &str, chars: usize) -> usize {
-    text.char_indices().nth(chars).map(|(i, _)| i).unwrap_or(text.len())
+    text.char_indices()
+        .nth(chars)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len())
 }
 
 fn set_cursor(ui: &egui::Ui, id: egui::Id, text: &str, byte: usize) {
     let index = text[..byte.min(text.len())].chars().count();
     let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-        egui::text::CCursor::new(index),
-        egui::text::CCursor::new(index),
-    )));
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(index),
+            egui::text::CCursor::new(index),
+        )));
     state.store(ui.ctx(), id);
     ui.ctx().memory_mut(|m| m.request_focus(id));
 }
@@ -1249,7 +1437,10 @@ fn autosave(state: &mut State) {
     if !state.dirty {
         return;
     }
-    if state.last_save.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) {
+    if state
+        .last_save
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(1200))
+    {
         return;
     }
     queue_save(state);

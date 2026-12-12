@@ -45,7 +45,10 @@ pub fn frames_presented(state: &State) -> u64 {
 }
 
 fn recorded_args(state: &State, obj: u64, setter: &str) -> Option<Vec<u64>> {
-    state.host.ext.with::<crate::nvn::Nvn, _>(|n| n.state.get(&obj).and_then(|m| m.get(setter)).cloned())
+    state
+        .host
+        .ext
+        .with::<crate::nvn::Nvn, _>(|n| n.state.get(&obj).and_then(|m| m.get(setter)).cloned())
 }
 
 /// `nvnWindowInitialize(NVNwindow*, const NVNwindowBuilder*)`.
@@ -62,14 +65,26 @@ fn window_initialize(state: &mut State) -> HostResult {
         Ok(b) => b,
         Err(e) => return e,
     };
-    let textures: Vec<u64> = bytes.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
-    let interval = recorded_args(state, b, "nvnWindowBuilderSetPresentInterval").map(|a| a[0] as u32).unwrap_or(1);
-    let native = recorded_args(state, b, "nvnWindowBuilderSetNativeWindow").map(|a| a[0]).unwrap_or(0);
+    let textures: Vec<u64> = bytes
+        .chunks(8)
+        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let interval = recorded_args(state, b, "nvnWindowBuilderSetPresentInterval")
+        .map(|a| a[0] as u32)
+        .unwrap_or(1);
+    let native = recorded_args(state, b, "nvnWindowBuilderSetNativeWindow")
+        .map(|a| a[0])
+        .unwrap_or(0);
     let size = state.host.ext.with::<crate::nvn_tex::Textures, _>(|x| {
-        x.textures.get(&textures[0]).map(|d| (d.width, d.height, d.format))
+        x.textures
+            .get(&textures[0])
+            .map(|d| (d.width, d.height, d.format))
     });
     let Some((width, height, format)) = size else {
-        return HostResult::Unavailable(format!("nvnWindowInitialize: texture 0x{:x} was never initialized", textures[0]));
+        return HostResult::Unavailable(format!(
+            "nvnWindowInitialize: texture 0x{:x} was never initialized",
+            textures[0]
+        ));
     };
     state.host.log.push(format!(
         "gfx: window 0x{w:x}: {count} textures of {width}x{height}, format 0x{format:x}, present interval {interval}"
@@ -95,7 +110,10 @@ fn with_window(state: &mut State, f: impl FnOnce(&mut Window) -> u64) -> HostRes
     let w = state.x[0];
     match win(state, |x| x.windows.get_mut(&w).map(f)) {
         Some(v) => HostResult::Returned(v),
-        None => HostResult::Unavailable(format!("{} on window 0x{w:x}, which was never initialized", called(state))),
+        None => HostResult::Unavailable(format!(
+            "{} on window 0x{w:x}, which was never initialized",
+            called(state)
+        )),
     }
 }
 
@@ -111,9 +129,14 @@ fn window_acquire_texture(state: &mut State) -> HostResult {
             i
         })
     }) else {
-        return HostResult::Unavailable(format!("nvnWindowAcquireTexture on window 0x{w:x}, which was never initialized"));
+        return HostResult::Unavailable(format!(
+            "nvnWindowAcquireTexture on window 0x{w:x}, which was never initialized"
+        ));
     };
-    state.host.ext.with::<crate::nvn_mem::Memory, _>(|m| m.signalled.insert(sync, true));
+    state
+        .host
+        .ext
+        .with::<crate::nvn_mem::Memory, _>(|m| m.signalled.insert(sync, true));
     match write_bytes(state, out, &(index as i32).to_le_bytes()) {
         Ok(()) => HostResult::Returned(ACQUIRE_SUCCESS),
         Err(e) => e,
@@ -155,7 +178,11 @@ fn present_frame(state: &mut State, window: u64, index: u32) {
     if !display(state, |d| d.enabled && d.problem.is_none()) {
         return;
     }
-    let Some(texture) = win(state, |x| x.windows.get(&window).and_then(|w| w.textures.get(index as usize).copied())) else {
+    let Some(texture) = win(state, |x| {
+        x.windows
+            .get(&window)
+            .and_then(|w| w.textures.get(index as usize).copied())
+    }) else {
         return;
     };
     let (width, height, pixels) = match crate::nvn_tex::frame_bgra(state, texture) {
@@ -163,7 +190,10 @@ fn present_frame(state: &mut State, window: u64, index: u32) {
         Err(e) => {
             let first = display(state, |d| d.problem.replace(e.clone()).is_none());
             if first {
-                state.host.log.push(format!("gfx: the game's frames cannot be shown: {e}"));
+                state
+                    .host
+                    .log
+                    .push(format!("gfx: the game's frames cannot be shown: {e}"));
             }
             return;
         }
@@ -181,7 +211,11 @@ fn present_frame(state: &mut State, window: u64, index: u32) {
             }
         }
         let p = d.presenter.as_mut()?;
-        Some(p.show(Frame { width, height, bgra: &pixels }))
+        Some(p.show(Frame {
+            width,
+            height,
+            bgra: &pixels,
+        }))
     });
     #[cfg(not(windows))]
     let shown: Option<Result<bool, String>> = {
@@ -196,7 +230,10 @@ fn present_frame(state: &mut State, window: u64, index: u32) {
                 d.frames
             });
             if n == 1 {
-                state.host.log.push(format!("gfx: first frame on screen ({width}x{height})"));
+                state
+                    .host
+                    .log
+                    .push(format!("gfx: first frame on screen ({width}x{height})"));
             }
         }
         Some(Ok(false)) => {
@@ -207,12 +244,18 @@ fn present_frame(state: &mut State, window: u64, index: u32) {
                     d.presenter = None;
                 }
             });
-            state.host.log.push("gfx: the window was closed; frames are counted only from here".to_string());
+            state
+                .host
+                .log
+                .push("gfx: the window was closed; frames are counted only from here".to_string());
         }
         Some(Err(e)) => {
             let first = display(state, |d| d.problem.replace(e.clone()).is_none());
             if first {
-                state.host.log.push(format!("gfx: the game's frames cannot be shown: {e}"));
+                state
+                    .host
+                    .log
+                    .push(format!("gfx: the game's frames cannot be shown: {e}"));
             }
         }
     }
@@ -232,15 +275,22 @@ fn queue_present_texture(state: &mut State) -> HostResult {
         (first, x.frames)
     });
     if frames % 300 == 0 {
-        state.host.log.push(format!("gfx: {frames} frames presented"));
+        state
+            .host
+            .log
+            .push(format!("gfx: {frames} frames presented"));
     }
     match first {
         Some(true) => {
-            state.host.log.push(format!("gfx: first frame presented on window 0x{w:x} (texture {index})"));
+            state.host.log.push(format!(
+                "gfx: first frame presented on window 0x{w:x} (texture {index})"
+            ));
             HostResult::Returned(0)
         }
         Some(false) => HostResult::Returned(0),
-        None => HostResult::Unavailable(format!("nvnQueuePresentTexture on window 0x{w:x}, which was never initialized")),
+        None => HostResult::Unavailable(format!(
+            "nvnQueuePresentTexture on window 0x{w:x}, which was never initialized"
+        )),
     }
 }
 
@@ -269,7 +319,12 @@ fn set_acquire_timeout(state: &mut State) -> HostResult {
 }
 
 fn set_crop(state: &mut State) -> HostResult {
-    let c = [state.x[1] as i32, state.x[2] as i32, state.x[3] as i32, state.x[4] as i32];
+    let c = [
+        state.x[1] as i32,
+        state.x[2] as i32,
+        state.x[3] as i32,
+        state.x[4] as i32,
+    ];
     with_window(state, |w| {
         w.crop = c;
         0
@@ -280,7 +335,9 @@ fn set_crop(state: &mut State) -> HostResult {
 fn get_crop(state: &mut State) -> HostResult {
     let (w, out) = (state.x[0], state.x[1]);
     let Some(c) = win(state, |x| x.windows.get(&w).map(|w| w.crop)) else {
-        return HostResult::Unavailable(format!("nvnWindowGetCrop on window 0x{w:x}, which was never initialized"));
+        return HostResult::Unavailable(format!(
+            "nvnWindowGetCrop on window 0x{w:x}, which was never initialized"
+        ));
     };
     let bytes: Vec<u8> = c.iter().flat_map(|v| v.to_le_bytes()).collect();
     match write_bytes(state, out, &bytes) {
@@ -317,20 +374,64 @@ fn window_finalize(state: &mut State) -> HostResult {
 
 pub fn register(s: &mut HostServices) {
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("nvnWindowInitialize", window_initialize, "a swap chain over the game's textures"),
+        (
+            "nvnWindowInitialize",
+            window_initialize,
+            "a swap chain over the game's textures",
+        ),
         ("nvnWindowFinalize", window_finalize, "forgets the window"),
-        ("nvnWindowAcquireTexture", window_acquire_texture, "next texture in turn, sync signalled"),
-        ("nvnQueuePresentTexture", queue_present_texture, "the frame goes to the window when one is open"),
-        ("nvnWindowGetPresentInterval", get_present_interval, "window state on the host"),
-        ("nvnWindowSetPresentInterval", set_present_interval, "window state on the host"),
-        ("nvnWindowGetAcquireTimeout", get_acquire_timeout, "window state on the host"),
-        ("nvnWindowSetAcquireTimeout", set_acquire_timeout, "window state on the host"),
+        (
+            "nvnWindowAcquireTexture",
+            window_acquire_texture,
+            "next texture in turn, sync signalled",
+        ),
+        (
+            "nvnQueuePresentTexture",
+            queue_present_texture,
+            "the frame goes to the window when one is open",
+        ),
+        (
+            "nvnWindowGetPresentInterval",
+            get_present_interval,
+            "window state on the host",
+        ),
+        (
+            "nvnWindowSetPresentInterval",
+            set_present_interval,
+            "window state on the host",
+        ),
+        (
+            "nvnWindowGetAcquireTimeout",
+            get_acquire_timeout,
+            "window state on the host",
+        ),
+        (
+            "nvnWindowSetAcquireTimeout",
+            set_acquire_timeout,
+            "window state on the host",
+        ),
         ("nvnWindowSetCrop", set_crop, "window state on the host"),
         ("nvnWindowGetCrop", get_crop, "window state on the host"),
-        ("nvnWindowSetNumActiveTextures", set_num_active, "window state on the host"),
-        ("nvnWindowGetNumActiveTextures", get_num_active, "window state on the host"),
-        ("nvnWindowGetNumTextures", get_num_textures, "window state on the host"),
-        ("nvnWindowGetNativeWindow", get_native_window, "the native window handle the builder was given"),
+        (
+            "nvnWindowSetNumActiveTextures",
+            set_num_active,
+            "window state on the host",
+        ),
+        (
+            "nvnWindowGetNumActiveTextures",
+            get_num_active,
+            "window state on the host",
+        ),
+        (
+            "nvnWindowGetNumTextures",
+            get_num_textures,
+            "window state on the host",
+        ),
+        (
+            "nvnWindowGetNativeWindow",
+            get_native_window,
+            "the native window handle the builder was given",
+        ),
     ];
     for (name, handler, claim) in table {
         s.register(&format!("nvn:{name}"), *handler, claim);

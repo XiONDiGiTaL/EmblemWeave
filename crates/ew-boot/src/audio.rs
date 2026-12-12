@@ -41,13 +41,20 @@ const SLOT_REQUEST_UPDATE: u64 = 8;
 
 /// A renderer object for the handle: a vtable pointer, then the vtable.
 fn renderer_object(state: &mut State) -> Result<u64, HostResult> {
-    let object = state.host.allocate(16 + VTABLE_SLOTS * 8, 16).map_err(HostResult::Unavailable)?;
+    let object = state
+        .host
+        .allocate(16 + VTABLE_SLOTS * 8, 16)
+        .map_err(HostResult::Unavailable)?;
     let update = crate::hle::dynamic_stub(state, "audio:IAudioRenderer::RequestUpdate")?;
     let other = crate::hle::dynamic_stub(state, "audio:IAudioRenderer::unimplemented")?;
     let vtable = object + 16;
     write_bytes(state, object, &vtable.to_le_bytes())?;
     for slot in 0..VTABLE_SLOTS {
-        let f = if slot == SLOT_REQUEST_UPDATE { update } else { other };
+        let f = if slot == SLOT_REQUEST_UPDATE {
+            update
+        } else {
+            other
+        };
         write_bytes(state, vtable + slot * 8, &f.to_le_bytes())?;
     }
     Ok(object)
@@ -97,7 +104,9 @@ fn start(state: &mut State) -> HostResult {
             Ok(()) => HostResult::Returned(OK),
             Err(err) => err,
         },
-        None => HostResult::Unavailable(format!("StartAudioRenderer on handle {handle}, which is not open")),
+        None => HostResult::Unavailable(format!(
+            "StartAudioRenderer on handle {handle}, which is not open"
+        )),
     }
 }
 
@@ -125,7 +134,9 @@ fn request_update(state: &mut State) -> HostResult {
     let export = "_ZN2nn5audio26RequestUpdateAudioRendererENS0_19AudioRendererHandleEPKNS0_19AudioRendererConfigE";
     match state.host.named.get(&format!("export.{export}")) {
         Some(&addr) => HostResult::Jump(addr),
-        None => HostResult::Unavailable("RequestUpdateAudioRenderer needs the sdk module, which is not loaded".into()),
+        None => HostResult::Unavailable(
+            "RequestUpdateAudioRenderer needs the sdk module, which is not loaded".into(),
+        ),
     }
 }
 

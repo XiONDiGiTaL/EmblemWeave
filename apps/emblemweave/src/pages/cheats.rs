@@ -1,7 +1,9 @@
 //! Cheats: Atmosphere cheat codes to switch on and off, and Cheat Engine
 //! tables with live, editable and freezable values.
 
-use crate::cheats::{self, Code, Entry, Memory, Table, ScanCancelToken, ScanProgress, ScanUnitsConfig};
+use crate::cheats::{
+    self, Code, Entry, Memory, ScanCancelToken, ScanProgress, ScanUnitsConfig, Table,
+};
 use crate::theme;
 use crate::widgets::{self, Tone};
 use crate::App;
@@ -131,10 +133,12 @@ impl Ui {
         self.shared_error = None;
         self.item_on = false;
         self.item_search = None;
-        self.item_status = crate::i18n::tr("Start the game and load a save, then switch the multiplier on again.");
+        self.item_status =
+            crate::i18n::tr("Start the game and load a save, then switch the multiplier on again.");
         self.clock_on = false;
         self.clock_search = None;
-        self.clock_status = crate::i18n::tr("Start the game and load a save, then switch the clock hold on again.");
+        self.clock_status =
+            crate::i18n::tr("Start the game and load a save, then switch the clock hold on again.");
     }
 }
 
@@ -142,19 +146,36 @@ fn load(ui_state: &mut Ui, dir: &std::path::Path) {
     ui_state.files.clear();
     ui_state.tables.clear();
     ui_state.enabled = cheats::load_enabled(dir);
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
     entries.sort();
     for path in entries {
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
         match ext.as_str() {
             "txt" => {
                 let (codes, error) = match cheats::parse_codes(&text) {
                     Ok(c) => (c, None),
                     Err(e) => (Vec::new(), Some(e)),
                 };
-                ui_state.files.push(CodeFile { name, path, codes, error });
+                ui_state.files.push(CodeFile {
+                    name,
+                    path,
+                    codes,
+                    error,
+                });
             }
             "ct" => {
                 if let Ok(table) = cheats::parse_table(&name, &text) {
@@ -218,7 +239,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Live values only exist while the game runs; with no game attached the
     // page is a still list and needs no frames of its own.
     if game.is_some() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(300));
     }
 
     match &game {
@@ -237,10 +259,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut enabled_changed = false;
     widgets::section(ui, &p, "Cheat codes (Atmosphere format)", |ui| {
         if app.cheats_ui.files.is_empty() {
-            ui.label(crate::i18n::text("No cheat files yet. Add codes below or import a .txt from a cheats folder.").color(p.muted));
+            ui.label(
+                crate::i18n::text(
+                    "No cheat files yet. Add codes below or import a .txt from a cheats folder.",
+                )
+                .color(p.muted),
+            );
         }
         for f in &app.cheats_ui.files {
-            ui.label(crate::i18n::text(&f.name).font(theme::semibold(14.0)).color(p.ink));
+            ui.label(
+                crate::i18n::text(&f.name)
+                    .font(theme::semibold(14.0))
+                    .color(p.ink),
+            );
             if let Some(e) = &f.error {
                 widgets::status_line(ui, &p, Tone::Bad, "Could not read it", e);
             }
@@ -250,7 +281,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.add_space(12.0);
                     if c.master {
                         widgets::pill(ui, &p, "master", Tone::Accent);
-                        ui.label(crate::i18n::text(&c.name).color(p.body)).on_hover_text(crate::i18n::tr("Runs whenever any code of this file is on"));
+                        ui.label(crate::i18n::text(&c.name).color(p.body))
+                            .on_hover_text(crate::i18n::tr(
+                                "Runs whenever any code of this file is on",
+                            ));
                         return;
                     }
                     if let Some(t) = c.unsupported {
@@ -258,9 +292,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         // code would change nothing however often it was ticked.
                         ui.label(crate::i18n::text(&c.name).color(p.muted));
                         ui.label(
-                            crate::i18n::text(format!("uses code type {t:X}, which EmblemWeave cannot run (no switch)"))
-                                .size(12.0)
-                                .color(p.warn),
+                            crate::i18n::text(format!(
+                                "uses code type {t:X}, which EmblemWeave cannot run (no switch)"
+                            ))
+                            .size(12.0)
+                            .color(p.warn),
                         );
                         return;
                     }
@@ -274,7 +310,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         enabled_changed = true;
                     }
                     ui.label(crate::i18n::text(&c.name).color(p.ink));
-                    ui.label(crate::i18n::text(format!("{} words", c.words.len())).size(12.0).color(p.muted));
+                    ui.label(
+                        crate::i18n::text(format!("{} words", c.words.len()))
+                            .size(12.0)
+                            .color(p.muted),
+                    );
                 });
             }
             ui.horizontal(|ui| {
@@ -286,7 +326,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(6.0);
         }
         ui.separator();
-        ui.label(crate::i18n::text("Add codes").font(theme::semibold(14.0)).color(p.ink));
+        ui.label(
+            crate::i18n::text("Add codes")
+                .font(theme::semibold(14.0))
+                .color(p.ink),
+        );
         ui.label(
             crate::i18n::text("Paste codes as they are shared for Atmosphere: a [Name] line, then the code's hex words. Several codes can go in one paste.")
                 .size(12.5)
@@ -294,14 +338,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
         ui.horizontal(|ui| {
             ui.label(crate::i18n::text("File name"));
-            ui.add(egui::TextEdit::singleline(&mut app.cheats_ui.new_name).hint_text(crate::i18n::tr("my-codes")).desired_width(200.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.cheats_ui.new_name)
+                    .hint_text(crate::i18n::tr("my-codes"))
+                    .desired_width(200.0),
+            );
         });
-        ui.add(egui::TextEdit::multiline(&mut app.cheats_ui.new_codes).font(egui::TextStyle::Monospace).desired_rows(6).desired_width(f32::INFINITY).hint_text(crate::i18n::tr("[Max gold]\n04100000 01234567 0098967F")));
+        ui.add(
+            egui::TextEdit::multiline(&mut app.cheats_ui.new_codes)
+                .font(egui::TextStyle::Monospace)
+                .desired_rows(6)
+                .desired_width(f32::INFINITY)
+                .hint_text(crate::i18n::tr("[Max gold]\n04100000 01234567 0098967F")),
+        );
         ui.horizontal(|ui| {
             let parsed = cheats::parse_codes(&app.cheats_ui.new_codes);
             let ok = matches!(&parsed, Ok(c) if !c.is_empty());
             if widgets::button(ui, &p, "Add", ok).clicked() {
-                let name = crate::mods::clean_name(if app.cheats_ui.new_name.trim().is_empty() { "codes" } else { app.cheats_ui.new_name.trim() });
+                let name = crate::mods::clean_name(if app.cheats_ui.new_name.trim().is_empty() {
+                    "codes"
+                } else {
+                    app.cheats_ui.new_name.trim()
+                });
                 let path = dir.join(format!("{name}.txt"));
                 let mut text = std::fs::read_to_string(&path).unwrap_or_default();
                 if !text.is_empty() && !text.ends_with('\n') {
@@ -312,7 +370,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let _ = std::fs::create_dir_all(&dir);
                 message = Some(match std::fs::write(&path, text) {
                     Ok(()) => (format!("Added to {}", path.display()), Tone::Ok),
-                    Err(e) => (format!("Could not write {}: {e}", path.display()), Tone::Bad),
+                    Err(e) => (
+                        format!("Could not write {}: {e}", path.display()),
+                        Tone::Bad,
+                    ),
                 });
                 app.cheats_ui.new_codes.clear();
                 app.cheats_ui.loaded = false;
@@ -323,7 +384,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if widgets::button(ui, &p, "Import .txt…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Atmosphere cheats", &["txt"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("Atmosphere cheats", &["txt"])
+                    .pick_file()
+                {
                     message = Some(match copy_in(&dir, &f) {
                         Ok(()) => ("Imported the cheat file".into(), Tone::Ok),
                         Err(e) => (e, Tone::Bad),
@@ -353,11 +417,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     widgets::section(ui, &p, "Cheat Engine tables", |ui| {
         ui.horizontal(|ui| {
             if widgets::button(ui, &p, "Load table…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Cheat Engine table", &["CT", "ct"]).pick_file() {
-                    message = Some(match std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| cheats::parse_table("", &t)).and_then(|_| copy_in(&dir, &f)) {
-                        Ok(()) => ("Loaded the table".into(), Tone::Ok),
-                        Err(e) => (e, Tone::Bad),
-                    });
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("Cheat Engine table", &["CT", "ct"])
+                    .pick_file()
+                {
+                    message = Some(
+                        match std::fs::read_to_string(&f)
+                            .map_err(|e| e.to_string())
+                            .and_then(|t| cheats::parse_table("", &t))
+                            .and_then(|_| copy_in(&dir, &f))
+                        {
+                            Ok(()) => ("Loaded the table".into(), Tone::Ok),
+                            Err(e) => (e, Tone::Bad),
+                        },
+                    );
                     app.cheats_ui.loaded = false;
                 }
             }
@@ -372,7 +445,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             forget_old_process(t, pid);
         }
         for (ti, t) in app.cheats_ui.tables.iter_mut().enumerate() {
-            egui::CollapsingHeader::new(crate::i18n::text(&t.table.name).font(theme::semibold(14.0)).color(p.ink)).id_salt(("table", ti)).default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(
+                crate::i18n::text(&t.table.name)
+                    .font(theme::semibold(14.0))
+                    .color(p.ink),
+            )
+            .id_salt(("table", ti))
+            .default_open(true)
+            .show(ui, |ui| {
                 let entries = t.table.entries.clone();
                 for e in &entries {
                     entry(ui, &p, t, e, None, game.as_ref(), &mut message);
@@ -389,10 +469,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(r) = &app.cheats_ui.runner {
         let mut codes = Vec::new();
         for f in &app.cheats_ui.files {
-            let on = app.cheats_ui.enabled.get(&f.name).cloned().unwrap_or_default();
+            let on = app
+                .cheats_ui
+                .enabled
+                .get(&f.name)
+                .cloned()
+                .unwrap_or_default();
             codes.extend(cheats::codes_to_run(&f.codes, &on));
         }
-        let freezes: Vec<(u64, Vec<u8>)> = app.cheats_ui.tables.iter().flat_map(|t| t.frozen.values().cloned()).collect();
+        let freezes: Vec<(u64, Vec<u8>)> = app
+            .cheats_ui
+            .tables
+            .iter()
+            .flat_map(|t| t.frozen.values().cloned())
+            .collect();
         let mut s = r.lock().unwrap();
         s.codes = codes;
         s.freezes = freezes;
@@ -404,7 +494,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 type Game = crate::cheats::process::Process;
 
-fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &Entry, parent: Option<u64>, game: Option<&Arc<Game>>, message: &mut Option<(String, Tone)>) {
+fn entry(
+    ui: &mut egui::Ui,
+    p: &crate::theme::Palette,
+    t: &mut TableState,
+    e: &Entry,
+    parent: Option<u64>,
+    game: Option<&Arc<Game>>,
+    message: &mut Option<(String, Tone)>,
+) {
     let mut addr = None;
     let script = !e.scans.is_empty() || e.unsupported_script;
     let done = t.pending.get(&e.id).and_then(|s| s.lock().unwrap().take());
@@ -415,9 +513,15 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
                 t.symbols.insert(sym, a.unwrap());
             }
             t.active.insert(e.id.clone());
-            t.notes.insert(e.id.clone(), "found; edit or freeze the values below".into());
+            t.notes.insert(
+                e.id.clone(),
+                "found; edit or freeze the values below".into(),
+            );
         } else {
-            t.notes.insert(e.id.clone(), "pattern not found (the data may not be loaded yet: try again in game)".into());
+            t.notes.insert(
+                e.id.clone(),
+                "pattern not found (the data may not be loaded yet: try again in game)".into(),
+            );
         }
     }
     if script {
@@ -425,33 +529,63 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
             if e.unsupported_script {
                 // No switch: this entry's script patches the game's code, which EmblemWeave cannot do, and the scan
                 // path below would only ever end in "pattern not found".
-                ui.label(crate::i18n::text(&e.description).font(theme::semibold(13.5)).color(p.ink));
-                ui.label(crate::i18n::text("uses script commands EmblemWeave cannot run (no switch)").size(12.0).color(p.warn));
+                ui.label(
+                    crate::i18n::text(&e.description)
+                        .font(theme::semibold(13.5))
+                        .color(p.ink),
+                );
+                ui.label(
+                    crate::i18n::text("uses script commands EmblemWeave cannot run (no switch)")
+                        .size(12.0)
+                        .color(p.warn),
+                );
                 return;
             }
             let mut on = t.active.contains(&e.id) || t.pending.contains_key(&e.id);
             let r = widgets::toggle(ui, p, &mut on);
-            ui.label(crate::i18n::text(&e.description).font(theme::semibold(13.5)).color(p.ink));
+            ui.label(
+                crate::i18n::text(&e.description)
+                    .font(theme::semibold(13.5))
+                    .color(p.ink),
+            );
             if let Some(n) = t.notes.get(&e.id) {
                 ui.label(crate::i18n::text(n).size(12.0).color(p.muted));
             }
             if r.changed() {
                 if on {
                     match game {
-                        None => *message = Some(("Start the game first: the pattern is searched in its memory".into(), Tone::Warn)),
+                        None => {
+                            *message = Some((
+                                "Start the game first: the pattern is searched in its memory"
+                                    .into(),
+                                Tone::Warn,
+                            ))
+                        }
                         Some(g) => {
                             let (g, scans) = (g.clone(), e.scans.clone());
-                            let slot: Arc<Mutex<Option<Vec<(String, Option<u64>)>>>> = Default::default();
+                            let slot: Arc<Mutex<Option<Vec<(String, Option<u64>)>>>> =
+                                Default::default();
                             let out = slot.clone();
                             std::thread::spawn(move || {
                                 let r = scans
                                     .iter()
-                                    .map(|s| (s.symbol.to_ascii_lowercase(), cheats::aob_scan_parallel(g.as_ref(), cheats::GUEST_RANGE.0, cheats::GUEST_RANGE.1, &s.pattern)))
+                                    .map(|s| {
+                                        (
+                                            s.symbol.to_ascii_lowercase(),
+                                            cheats::aob_scan_parallel(
+                                                g.as_ref(),
+                                                cheats::GUEST_RANGE.0,
+                                                cheats::GUEST_RANGE.1,
+                                                &s.pattern,
+                                            ),
+                                        )
+                                    })
                                     .collect();
                                 *out.lock().unwrap() = Some(r);
                             });
                             t.pending.insert(e.id.clone(), slot);
-                            t.notes.insert(e.id.clone(), "searching the game's memory…".into());
+                            t.notes
+                                .insert(e.id.clone(), "searching the game's memory…".into());
                         }
                     }
                 } else {
@@ -476,21 +610,40 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
                 (Some(a), Some(g)) => {
                     let mut buf = vec![0u8; var.size()];
                     let read_ok = g.read(a, &mut buf);
-                    let value = if read_ok { var.format(&buf, e.signed) } else { "??".into() };
-                    ui.label(crate::i18n::text(&value).font(theme::mono(13.0)).color(p.ink)).on_hover_text(format!("{a:#x}"));
+                    let value = if read_ok {
+                        var.format(&buf, e.signed)
+                    } else {
+                        "??".into()
+                    };
+                    ui.label(
+                        crate::i18n::text(&value)
+                            .font(theme::mono(13.0))
+                            .color(p.ink),
+                    )
+                    .on_hover_text(format!("{a:#x}"));
                     let text = t.edits.entry(e.id.clone()).or_default();
-                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(90.0).hint_text(crate::i18n::tr("new value")));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .desired_width(90.0)
+                            .hint_text(crate::i18n::tr("new value")),
+                    );
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         match var.encode(text) {
                             Some(b) => {
                                 if !g.write(a, &b) {
-                                    *message = Some(("Could not write to the game's memory".into(), Tone::Bad));
+                                    *message = Some((
+                                        "Could not write to the game's memory".into(),
+                                        Tone::Bad,
+                                    ));
                                 }
                                 if let Some(f) = t.frozen.get_mut(&e.id) {
                                     f.1 = b;
                                 }
                             }
-                            None => *message = Some((format!("{text:?} is not a valid value"), Tone::Bad)),
+                            None => {
+                                *message =
+                                    Some((format!("{text:?} is not a valid value"), Tone::Bad))
+                            }
                         }
                         text.clear();
                     }
@@ -509,10 +662,18 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
                     }
                 }
                 (None, _) => {
-                    ui.label(crate::i18n::text("switch on the entry above").size(12.0).color(p.muted));
+                    ui.label(
+                        crate::i18n::text("switch on the entry above")
+                            .size(12.0)
+                            .color(p.muted),
+                    );
                 }
                 (Some(_), None) => {
-                    ui.label(crate::i18n::text("game not running").size(12.0).color(p.muted));
+                    ui.label(
+                        crate::i18n::text("game not running")
+                            .size(12.0)
+                            .color(p.muted),
+                    );
                 }
             }
         });
@@ -524,7 +685,14 @@ fn entry(ui: &mut egui::Ui, p: &crate::theme::Palette, t: &mut TableState, e: &E
     }
     let child_parent = addr.or(parent);
     if script || e.group {
-        egui::CollapsingHeader::new(if script { "Values".to_string() } else { e.description.clone() }).id_salt(("ce", &t.table.name, &e.id)).default_open(script && t.active.contains(&e.id)).show(ui, |ui| {
+        egui::CollapsingHeader::new(if script {
+            "Values".to_string()
+        } else {
+            e.description.clone()
+        })
+        .id_salt(("ce", &t.table.name, &e.id))
+        .default_open(script && t.active.contains(&e.id))
+        .show(ui, |ui| {
             for c in &e.children {
                 entry(ui, p, t, c, child_parent, game, message);
             }
@@ -568,7 +736,10 @@ fn clock_text(value: &[u8]) -> String {
         return "the save's clock".into();
     }
     let year = u16::from_le_bytes([value[0], value[1]]);
-    format!("{year:04}-{:02}-{:02} {:02}:{:02}", value[2], value[3], value[4], value[5])
+    format!(
+        "{year:04}-{:02}-{:02} {:02}:{:02}",
+        value[2], value[3], value[4], value[5]
+    )
 }
 
 /// Party-wide modifications derived from ReWeaver's save layout: convoy row
@@ -701,7 +872,11 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
         });
         if !app.cheats_ui.item_status.is_empty() {
             // Stored already translated when it is set, so the render only draws it.
-            ui.label(egui::RichText::new(&app.cheats_ui.item_status).size(11.5).color(p.muted));
+            ui.label(
+                egui::RichText::new(&app.cheats_ui.item_status)
+                    .size(11.5)
+                    .color(p.muted),
+            );
         }
 
         ui.add_space(6.0);
@@ -747,7 +922,11 @@ fn toolbox(app: &mut App, ui: &mut egui::Ui) {
                 .on_hover_text(crate::i18n::tr("Holds the in-game date and time at the save's current value, so the clock does not cross the six-hour boundaries that spend free-time turns. When the seconds byte is stored elsewhere, the hold is to the minute"));
         });
         if !app.cheats_ui.clock_status.is_empty() {
-            ui.label(egui::RichText::new(&app.cheats_ui.clock_status).size(11.5).color(p.muted));
+            ui.label(
+                egui::RichText::new(&app.cheats_ui.clock_status)
+                    .size(11.5)
+                    .color(p.muted),
+            );
         }
         ui.label(
             crate::i18n::text(
@@ -771,14 +950,29 @@ struct UnitLabel {
     max_hp: u32,
 }
 
-fn unit_labels(ids: &[(u64, u32)], meta: &HashMap<u32, cheats::meta::Entry>, seen: &HashMap<u64, u32>) -> Vec<UnitLabel> {
+fn unit_labels(
+    ids: &[(u64, u32)],
+    meta: &HashMap<u32, cheats::meta::Entry>,
+    seen: &HashMap<u64, u32>,
+) -> Vec<UnitLabel> {
     let mut out: Vec<UnitLabel> = ids
         .iter()
         .map(|&(addr, pid)| {
             let entry = if pid != 0 { meta.get(&pid) } else { None };
-            let name = entry.map(|e| e.name.clone()).unwrap_or_else(|| "Unknown Unit".to_string());
-            let max_hp = entry.map(|e| u32::from(e.max_hp)).unwrap_or(0).max(seen.get(&addr).copied().unwrap_or(0));
-            UnitLabel { pid, name, copies: 0, copy_no: 0, max_hp }
+            let name = entry
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| "Unknown Unit".to_string());
+            let max_hp = entry
+                .map(|e| u32::from(e.max_hp))
+                .unwrap_or(0)
+                .max(seen.get(&addr).copied().unwrap_or(0));
+            UnitLabel {
+                pid,
+                name,
+                copies: 0,
+                copy_no: 0,
+                max_hp,
+            }
         })
         .collect();
     for i in 0..out.len() {
@@ -809,8 +1003,12 @@ fn start_meta_load(app: &mut App) {
         return;
     }
     app.cheats_ui.meta_tried = true;
-    let Some(romfs) = crate::pages::saves::romfs_dir(app) else { return };
-    let Some(save_dir) = crate::config::Config::save_dir() else { return };
+    let Some(romfs) = crate::pages::saves::romfs_dir(app) else {
+        return;
+    };
+    let Some(save_dir) = crate::config::Config::save_dir() else {
+        return;
+    };
     app.cheats_ui.meta_loading = true;
     let (tx, rx) = std::sync::mpsc::channel();
     app.cheats_ui.meta_rx = Some(rx);
@@ -821,7 +1019,11 @@ fn start_meta_load(app: &mut App) {
         let dir = crate::saves::account_dir(&save_dir).join("000");
         let mut table: HashMap<u32, cheats::meta::Entry> = HashMap::new();
         let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-            .map(|it| it.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect())
+            .map(|it| {
+                it.filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.is_file())
+                    .collect()
+            })
             .unwrap_or_default();
         files.sort();
         for path in files {
@@ -829,20 +1031,30 @@ fn start_meta_load(app: &mut App) {
             if name.ends_with(".bak") || name.ends_with(".orig") || name == "Global" {
                 continue;
             }
-            let Ok(slot) = crate::savefile::Slot::open(&path) else { continue };
+            let Ok(slot) = crate::savefile::Slot::open(&path) else {
+                continue;
+            };
             for u in slot.units(&ids) {
-                let Some(bytes) = slot.payload.get(u.at..u.at + 4) else { continue };
+                let Some(bytes) = slot.payload.get(u.at..u.at + 4) else {
+                    continue;
+                };
                 let pid = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 if pid == 0 {
                     continue;
                 }
-                let e = table.entry(pid).or_insert(cheats::meta::Entry { name: u.name.clone(), max_hp: u.max_hp });
+                let e = table.entry(pid).or_insert(cheats::meta::Entry {
+                    name: u.name.clone(),
+                    max_hp: u.max_hp,
+                });
                 if u.max_hp > e.max_hp {
                     e.max_hp = u.max_hp;
                 }
             }
         }
-        let rows: Vec<(u32, u16, String)> = table.iter().map(|(&pid, e)| (pid, e.max_hp, e.name.clone())).collect();
+        let rows: Vec<(u32, u16, String)> = table
+            .iter()
+            .map(|(&pid, e)| (pid, e.max_hp, e.name.clone()))
+            .collect();
         if !rows.is_empty() {
             let _ = cheats::meta::write(&rows);
         }
@@ -851,7 +1063,9 @@ fn start_meta_load(app: &mut App) {
 }
 
 fn poll_meta_load(app: &mut App) {
-    let Some(rx) = app.cheats_ui.meta_rx.take() else { return };
+    let Some(rx) = app.cheats_ui.meta_rx.take() else {
+        return;
+    };
     match rx.try_recv() {
         Ok(table) => {
             app.cheats_ui.meta = Some(table);
@@ -875,7 +1089,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
     toolbox(app, ui);
     let game = cheats::game();
     if game.is_none() {
-        app.cheats_ui.forget_stopped_game();   // the switches and records belong to the process that is gone
+        app.cheats_ui.forget_stopped_game(); // the switches and records belong to the process that is gone
     }
     widgets::section(ui, &p, "Units on the map", |ui| {
         ui.label(
@@ -1073,7 +1287,12 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         });
 
         // Check for completed scan.
-        if let Some(done) = app.cheats_ui.searching.as_ref().and_then(|s| s.lock().unwrap().take()) {
+        if let Some(done) = app
+            .cheats_ui
+            .searching
+            .as_ref()
+            .and_then(|s| s.lock().unwrap().take())
+        {
             let diagnostics = app.cheats_ui.scan_progress.as_ref().map(|p| {
                 let pg = p.lock().unwrap_or_else(|e| e.into_inner());
                 // The pass and the reject breakdown are what say why a scan found nothing: a scan that matched no field
@@ -1084,7 +1303,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     pg.regions_examined,
                     pg.bytes_examined as f64 / (1024.0 * 1024.0),
                     pg.candidates_rejected,
-                    if rejects.is_empty() { "no candidate passed the first gate" } else { rejects.as_str() },
+                    if rejects.is_empty() {
+                        "no candidate passed the first gate"
+                    } else {
+                        rejects.as_str()
+                    },
                     pg.workers,
                     pg.elapsed_secs,
                     pg.pass_name()
@@ -1102,9 +1325,17 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     if let Some(r) = &app.cheats_ui.runner {
                         r.lock().unwrap().rejected = 0;
                     }
-                    app.cheats_ui.unit_cheats.retain(|k, _| app.cheats_ui.units.contains(k));
-                    app.cheats_ui.unit_max.retain(|k, _| app.cheats_ui.units.contains(k));
-                    if !app.cheats_ui.units.contains(&app.cheats_ui.selected_unit.unwrap_or(0)) {
+                    app.cheats_ui
+                        .unit_cheats
+                        .retain(|k, _| app.cheats_ui.units.contains(k));
+                    app.cheats_ui
+                        .unit_max
+                        .retain(|k, _| app.cheats_ui.units.contains(k));
+                    if !app
+                        .cheats_ui
+                        .units
+                        .contains(&app.cheats_ui.selected_unit.unwrap_or(0))
+                    {
                         app.cheats_ui.selected_unit = None;
                     }
                     app.notify(
@@ -1127,7 +1358,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         // switch just clicked here is not undone before it is saved at the end of the frame.
         let shared_path = cheats::shared::path();
         if let Some(path) = &shared_path {
-            if app.cheats_ui.shared_at.is_none_or(|t: Instant| t.elapsed().as_millis() >= 250) {
+            if app
+                .cheats_ui
+                .shared_at
+                .is_none_or(|t: Instant| t.elapsed().as_millis() >= 250)
+            {
                 app.cheats_ui.shared_at = Some(Instant::now());
                 let text = std::fs::read_to_string(path).unwrap_or_default();
                 if !text.is_empty() && text != app.cheats_ui.shared_text {
@@ -1138,7 +1373,8 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     let names_party = !units.is_empty()
                         && app.cheats_ui.meta.as_ref().is_some_and(|m| {
                             units.iter().any(|u| {
-                                cheats::unit_pid(g, u.addr).is_some_and(|p| p != 0 && m.contains_key(&p))
+                                cheats::unit_pid(g, u.addr)
+                                    .is_some_and(|p| p != 0 && m.contains_key(&p))
                             })
                         });
                     if names_party {
@@ -1155,13 +1391,17 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         app.cheats_ui.units = live;
                     }
                     for u in &units {
-                        if !app.cheats_ui.units.contains(&u.addr) && app.cheats_ui.units.len() < UNIT_ROWS {
+                        if !app.cheats_ui.units.contains(&u.addr)
+                            && app.cheats_ui.units.len() < UNIT_ROWS
+                        {
                             let mut b = [0u8; cheats::unit::LEN];
                             if g.read(u.addr, &mut b) && cheats::looks_like_unit(&b) {
                                 app.cheats_ui.units.push(u.addr);
                             }
                         }
-                        app.cheats_ui.unit_cheats.insert(u.addr, [u.infinite_hp, u.quick_level]);
+                        app.cheats_ui
+                            .unit_cheats
+                            .insert(u.addr, [u.infinite_hp, u.quick_level]);
                         if u.max_hp > 0 {
                             let max = app.cheats_ui.unit_max.entry(u.addr).or_insert(u.max_hp);
                             *max = (*max).max(u.max_hp);
@@ -1174,7 +1414,12 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         }
         // The name comes from the person id inside each record, read live. Copies of one character share the name and are numbered;
         // a record whose identity does not check is `Unknown Unit`, never a guess.
-        let pairs: Vec<(u64, u32)> = app.cheats_ui.units.iter().map(|&a| (a, cheats::unit_pid(g, a).unwrap_or(0))).collect();
+        let pairs: Vec<(u64, u32)> = app
+            .cheats_ui
+            .units
+            .iter()
+            .map(|&a| (a, cheats::unit_pid(g, a).unwrap_or(0)))
+            .collect();
         for &(addr, pid) in &pairs {
             if let Some(old) = app.cheats_ui.unit_pids.insert(addr, pid) {
                 if old != pid && pid != 0 {
@@ -1185,7 +1430,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         let empty = HashMap::new();
-        let labels = unit_labels(&pairs, app.cheats_ui.meta.as_ref().unwrap_or(&empty), &app.cheats_ui.unit_max);
+        let labels = unit_labels(
+            &pairs,
+            app.cheats_ui.meta.as_ref().unwrap_or(&empty),
+            &app.cheats_ui.unit_max,
+        );
         let mut release: Option<(u64, u32)> = None;
         egui::Grid::new("quick-units").num_columns(6).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             if !app.cheats_ui.units.is_empty() {
@@ -1271,7 +1520,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if done > 0 {
-                app.notify(format!("Infinite HP off: HP set back to {max} on {done} record(s)"), Tone::Ok);
+                app.notify(
+                    format!("Infinite HP off: HP set back to {max} on {done} record(s)"),
+                    Tone::Ok,
+                );
             } else if let Some(e) = last {
                 app.notify(e, Tone::Warn);
             }
@@ -1362,11 +1614,22 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         if let Some(path) = &shared_path {
             if app.cheats_ui.shared_dirty {
                 let pid = g.pid;
-                let ours: std::collections::HashSet<u64> = app.cheats_ui.units.iter().copied().collect();
-                let mut list: Vec<cheats::shared::Unit> =
-                    app.cheats_ui.shared_units.iter().filter(|u| !ours.contains(&u.addr)).copied().collect();
+                let ours: std::collections::HashSet<u64> =
+                    app.cheats_ui.units.iter().copied().collect();
+                let mut list: Vec<cheats::shared::Unit> = app
+                    .cheats_ui
+                    .shared_units
+                    .iter()
+                    .filter(|u| !ours.contains(&u.addr))
+                    .copied()
+                    .collect();
                 for &a in &app.cheats_ui.units {
-                    let on = app.cheats_ui.unit_cheats.get(&a).copied().unwrap_or_default();
+                    let on = app
+                        .cheats_ui
+                        .unit_cheats
+                        .get(&a)
+                        .copied()
+                        .unwrap_or_default();
                     if !on.iter().any(|x| *x) {
                         continue;
                     }
@@ -1377,8 +1640,22 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
                     let level = u16::from(b[0x06]);
                     let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
-                    let max_hp = app.cheats_ui.unit_max.get(&a).copied().unwrap_or(hp).max(hp);
-                    list.push(cheats::shared::Unit { addr: a, hp, max_hp, level, exp, infinite_hp: on[0], quick_level: on[1] });
+                    let max_hp = app
+                        .cheats_ui
+                        .unit_max
+                        .get(&a)
+                        .copied()
+                        .unwrap_or(hp)
+                        .max(hp);
+                    list.push(cheats::shared::Unit {
+                        addr: a,
+                        hp,
+                        max_hp,
+                        level,
+                        exp,
+                        infinite_hp: on[0],
+                        quick_level: on[1],
+                    });
                 }
                 match cheats::shared::save(path, pid, &list) {
                     Ok(()) => {
@@ -1387,7 +1664,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         app.cheats_ui.shared_dirty = false;
                         app.cheats_ui.shared_error = None;
                     }
-                    Err(e) => app.cheats_ui.shared_error = Some(format!("The shared unit state could not be saved: {e}")),
+                    Err(e) => {
+                        app.cheats_ui.shared_error =
+                            Some(format!("The shared unit state could not be saved: {e}"))
+                    }
                 }
             }
         }
@@ -1405,7 +1685,15 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             .unit_cheats
             .iter()
             .filter(|(a, on)| app.cheats_ui.units.contains(a) && on.iter().any(|x| *x))
-            .map(|(a, on)| (*a, cheats::UnitCheats { infinite_hp: on[0], quick_level: on[1] }))
+            .map(|(a, on)| {
+                (
+                    *a,
+                    cheats::UnitCheats {
+                        infinite_hp: on[0],
+                        quick_level: on[1],
+                    },
+                )
+            })
             .collect();
         if s.rejected > 0 {
             let n = s.rejected;
@@ -1420,7 +1708,10 @@ mod tests {
 
     fn table_state() -> TableState {
         TableState {
-            table: Table { name: "test".into(), entries: Vec::new() },
+            table: Table {
+                name: "test".into(),
+                entries: Vec::new(),
+            },
             path: PathBuf::from("test.CT"),
             pid: None,
             symbols: HashMap::new(),
@@ -1450,11 +1741,21 @@ mod tests {
 
         forget_old_process(&mut t, Some(2));
         assert!(t.symbols.is_empty(), "symbols belong to the old process");
-        assert!(t.active.is_empty(), "no script stays switched on across a restart");
-        assert!(t.frozen.is_empty(), "frozen addresses are not written into the new process");
+        assert!(
+            t.active.is_empty(),
+            "no script stays switched on across a restart"
+        );
+        assert!(
+            t.frozen.is_empty(),
+            "frozen addresses are not written into the new process"
+        );
         assert!(t.notes.is_empty());
         assert!(t.pending.is_empty());
-        assert_eq!(t.edits.get("7").map(String::as_str), Some("42"), "typed text is not game state");
+        assert_eq!(
+            t.edits.get("7").map(String::as_str),
+            Some("42"),
+            "typed text is not game state"
+        );
         assert_eq!(t.pid, Some(2));
     }
 
@@ -1482,10 +1783,16 @@ mod tests {
 
         assert!(ui.forget_stopped_game(), "there was live state to clear");
         assert!(!ui.item_on && !ui.clock_on);
-        assert!(ui.units.is_empty(), "the old process's records are not kept");
+        assert!(
+            ui.units.is_empty(),
+            "the old process's records are not kept"
+        );
         assert!(ui.unit_cheats.is_empty(), "no unit switch stays on");
         assert!(ui.selected_unit.is_none());
-        assert!(!ui.item_status.is_empty(), "the status says what to do next instead of looking switched on");
+        assert!(
+            !ui.item_status.is_empty(),
+            "the status says what to do next instead of looking switched on"
+        );
         assert!(!ui.forget_stopped_game(), "nothing live is left to clear");
     }
 
@@ -1493,7 +1800,13 @@ mod tests {
     #[test]
     fn unit_names_come_from_the_person_id_and_copies_are_numbered() {
         let mut meta = HashMap::new();
-        meta.insert(0xF1CD_D1A8, cheats::meta::Entry { name: "Theodora".into(), max_hp: 34 });
+        meta.insert(
+            0xF1CD_D1A8,
+            cheats::meta::Entry {
+                name: "Theodora".into(),
+                max_hp: 34,
+            },
+        );
         let ids = [(0x1000, 0xF1CD_D1A8), (0x2000, 0xF1CD_D1A8), (0x3000, 0)];
         let labels = unit_labels(&ids, &meta, &HashMap::new());
         assert_eq!(labels[0].name, "Theodora");
@@ -1501,7 +1814,10 @@ mod tests {
         assert_eq!((labels[1].copies, labels[1].copy_no), (2, 2));
         assert_eq!(labels[0].max_hp, 34, "the save's maximum is used");
         assert_eq!(labels[2].name, "Unknown Unit");
-        assert_eq!(labels[2].max_hp, 0, "no identity and no HP seen: no guessed maximum");
+        assert_eq!(
+            labels[2].max_hp, 0,
+            "no identity and no HP seen: no guessed maximum"
+        );
     }
 
     /// A person absent from the save keeps the highest HP actually seen; the two are never mixed up between people.

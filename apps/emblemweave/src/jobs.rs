@@ -161,7 +161,10 @@ pub fn eta(stages: &[Stage], fraction: f32) -> Option<Duration> {
     if done.len() < 2 {
         return None;
     }
-    let pending = stages.iter().filter(|s| s.status == StageStatus::Pending).count();
+    let pending = stages
+        .iter()
+        .filter(|s| s.status == StageStatus::Pending)
+        .count();
     let mean = done.iter().sum::<Duration>().div_f64(done.len() as f64);
     let mut left = mean * pending as u32;
     if let Some(running) = stages
@@ -198,7 +201,11 @@ pub fn launcher_log(line: impl AsRef<str>) {
 
 fn append_launcher_line(dir: &Path, line: &str) {
     let _ = std::fs::create_dir_all(dir);
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("launcher.log")) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("launcher.log"))
+    {
         let _ = writeln!(file, "{line}");
     }
 }
@@ -212,14 +219,22 @@ pub fn newest_log() -> Option<std::path::PathBuf> {
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
-        .filter_map(|e| e.metadata().ok().and_then(|m| m.modified().ok()).map(|t| (t, e.path())))
+        .filter_map(|e| {
+            e.metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map(|t| (t, e.path()))
+        })
         .max_by_key(|(t, _)| *t)
         .map(|(_, p)| p)
 }
 
 /// A UTC stamp for the file name: `2026-11-14 18.42.07`.
 fn stamp() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (days, rem) = (secs / 86400, secs % 86400);
     let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     // Civil date from days since the epoch.
@@ -231,7 +246,11 @@ fn stamp() -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let mo = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if mo <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 };
+    let y = if mo <= 2 {
+        yoe + era * 400 + 1
+    } else {
+        yoe + era * 400
+    };
     format!("{y:04}-{mo:02}-{d:02} {h:02}.{m:02}.{s:02}")
 }
 
@@ -245,10 +264,19 @@ pub(crate) fn open_log(dir: &Path, kind: JobKind) -> std::io::Result<(PathBuf, s
         n += 1;
     }
     let mut f = std::fs::File::create(&path)?;
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    writeln!(f, "EmblemWeave {} ({})", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV"))?;
+    writeln!(
+        f,
+        "EmblemWeave {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        env!("EW_GIT_REV")
+    )?;
     writeln!(f, "{}: {} UTC", kind.title(), stamp())?;
     writeln!(f, "os: {} {}", std::env::consts::OS, std::env::consts::ARCH)?;
     writeln!(f, "exe: {exe}")?;
@@ -318,7 +346,11 @@ impl Ctx {
             p.message = line.clone();
             // The activity panel shows the running step's latest output, so a long compile reads as work rather
             // than a label that has not changed since the stage started.
-            if let Some(s) = p.stages.iter_mut().find(|s| s.status == StageStatus::Active) {
+            if let Some(s) = p
+                .stages
+                .iter_mut()
+                .find(|s| s.status == StageStatus::Active)
+            {
                 s.detail = line.clone();
             }
             p.log.push(line);
@@ -330,8 +362,11 @@ impl Ctx {
         self.with(|p| {
             p.copied = done;
             p.total = total;
-            p.message =
-                format!("Unpacking the package: {} of {} copied", crate::fmt_size(done), crate::fmt_size(total));
+            p.message = format!(
+                "Unpacking the package: {} of {} copied",
+                crate::fmt_size(done),
+                crate::fmt_size(total)
+            );
         });
     }
     /// Download progress uses the same byte counters, but says what is arriving
@@ -340,7 +375,11 @@ impl Ctx {
         self.with(|p| {
             p.copied = done;
             p.total = total;
-            p.fraction = if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) };
+            p.fraction = if total == 0 {
+                0.0
+            } else {
+                (done as f32 / total as f32).clamp(0.0, 1.0)
+            };
             p.message = format!(
                 "Downloading the D3D11VA runtime: {} of {}",
                 crate::fmt_size(done),
@@ -407,7 +446,11 @@ impl Ctx {
             self.write(&format!("failed: {e}"));
         }
         self.with(|p| {
-            for s in p.stages.iter_mut().filter(|s| s.status == StageStatus::Pending) {
+            for s in p
+                .stages
+                .iter_mut()
+                .filter(|s| s.status == StageStatus::Pending)
+            {
                 s.status = StageStatus::Skipped;
             }
             match result {
@@ -422,11 +465,21 @@ impl Ctx {
     }
 }
 
-pub(crate) fn spawn(kind: JobKind, stages: &[&'static str], work: impl FnOnce(&Ctx) -> Result<JobResult, String> + Send + 'static) -> Job {
+pub(crate) fn spawn(
+    kind: JobKind,
+    stages: &[&'static str],
+    work: impl FnOnce(&Ctx) -> Result<JobResult, String> + Send + 'static,
+) -> Job {
     let progress = Arc::new(Mutex::new(Progress {
         stages: stages
             .iter()
-            .map(|&name| Stage { name, status: StageStatus::Pending, detail: String::new(), started: None, elapsed: None })
+            .map(|&name| Stage {
+                name,
+                status: StageStatus::Pending,
+                detail: String::new(),
+                started: None,
+                elapsed: None,
+            })
             .collect(),
         ..Default::default()
     }));
@@ -474,14 +527,20 @@ pub(crate) fn spawn(kind: JobKind, stages: &[&'static str], work: impl FnOnce(&C
 
 pub fn detect(config: &Config) -> Job {
     let paths = config.paths.clone();
-    spawn(JobKind::Detect, &["Locate and validate game data"], move |ctx| {
-        ctx.start(0);
-        let c = ctx.clone();
-        let stop = ctx.cancel.clone();
-        let g = gamedata::detect_with(&paths, &mut |done, total| c.bytes(done, total), &|| stop.load(Ordering::Relaxed));
-        ctx.end(0, StageStatus::Done, format!("{} checks", g.checks.len()));
-        Ok(JobResult::Detected(Box::new(g)))
-    })
+    spawn(
+        JobKind::Detect,
+        &["Locate and validate game data"],
+        move |ctx| {
+            ctx.start(0);
+            let c = ctx.clone();
+            let stop = ctx.cancel.clone();
+            let g = gamedata::detect_with(&paths, &mut |done, total| c.bytes(done, total), &|| {
+                stop.load(Ordering::Relaxed)
+            });
+            ctx.end(0, StageStatus::Done, format!("{} checks", g.checks.len()));
+            Ok(JobResult::Detected(Box::new(g)))
+        },
+    )
 }
 
 // ---- decoding ------------------------------------------------------------------
@@ -499,7 +558,12 @@ const ZBIC_BRIDGE: &str = include_str!("../../../tools/zbic_extract.py");
 /// says which version it is: the Microsoft Store alias named `python` prints nothing and opens the Store instead, which
 /// is the silent decode failure in issue #11.
 fn interpreter() -> Vec<String> {
-    let venv = crate::engine::root().map(|r| r.join("tools").join(".venv").join("Scripts").join("python.exe"));
+    let venv = crate::engine::root().map(|r| {
+        r.join("tools")
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe")
+    });
     let mut candidates: Vec<Vec<String>> = Vec::new();
     if let Some(p) = venv.filter(|p| p.is_file()) {
         candidates.push(vec![p.to_string_lossy().into_owned()]);
@@ -509,10 +573,13 @@ fn interpreter() -> Vec<String> {
     candidates.push(vec!["python3".into()]);
     for c in &candidates {
         let mut cmd = std::process::Command::new(&c[0]);
-        cmd.args(&c[1..]).arg("--version").stdin(std::process::Stdio::null());
+        cmd.args(&c[1..])
+            .arg("--version")
+            .stdin(std::process::Stdio::null());
         hidden(&mut cmd);
         if let Ok(out) = cmd.output() {
-            let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            let said = String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr);
             if said.contains("Python 3") {
                 return c.clone();
             }
@@ -526,27 +593,44 @@ fn write_bridge(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let script = dir.join("zbic_extract.py");
     if std::fs::read_to_string(&script).ok().as_deref() != Some(ZBIC_BRIDGE) {
-        std::fs::write(&script, ZBIC_BRIDGE).map_err(|e| format!("writing {}: {e}", script.display()))?;
+        std::fs::write(&script, ZBIC_BRIDGE)
+            .map_err(|e| format!("writing {}: {e}", script.display()))?;
     }
     Ok(script)
 }
 
 /// The bridge in the work folder, with the interpreter that runs it.
 fn bridge() -> Result<(Vec<String>, PathBuf), String> {
-    let dir = Config::work_dir().ok_or(crate::platform::NO_DATA_DIR)?.join("tools");
+    let dir = Config::work_dir()
+        .ok_or(crate::platform::NO_DATA_DIR)?
+        .join("tools");
     Ok((interpreter(), write_bridge(&dir)?))
 }
 
 pub fn decode(exefs: PathBuf) -> Job {
-    spawn(JobKind::Decode, &["Find the ZBIC bridge", "Decode text, rodata and data", "Check sizes"], move |ctx| {
-        ctx.start(0);
-        let (python, script) = bridge()?;
-        ctx.end(0, StageStatus::Done, format!("{} with {}", script.display(), python.join(" ")));
-        let out = Config::work_dir().ok_or(crate::platform::NO_DATA_DIR)?.join("decoded");
-        std::fs::create_dir_all(&out).map_err(|e| format!("creating {}: {e}", out.display()))?;
-        ctx.start(1);
-        let mut decode = std::process::Command::new(&python[0]);
-        let output = hidden(&mut decode)
+    spawn(
+        JobKind::Decode,
+        &[
+            "Find the ZBIC bridge",
+            "Decode text, rodata and data",
+            "Check sizes",
+        ],
+        move |ctx| {
+            ctx.start(0);
+            let (python, script) = bridge()?;
+            ctx.end(
+                0,
+                StageStatus::Done,
+                format!("{} with {}", script.display(), python.join(" ")),
+            );
+            let out = Config::work_dir()
+                .ok_or(crate::platform::NO_DATA_DIR)?
+                .join("decoded");
+            std::fs::create_dir_all(&out)
+                .map_err(|e| format!("creating {}: {e}", out.display()))?;
+            ctx.start(1);
+            let mut decode = std::process::Command::new(&python[0]);
+            let output = hidden(&mut decode)
             .args(&python[1..])
             .arg("-I")
             .arg(&script)
@@ -560,29 +644,45 @@ pub fn decode(exefs: PathBuf) -> Job {
                     python.join(" ")
                 )
             })?;
-        let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
-        for line in text.lines() {
-            ctx.log(line.to_string());
-        }
-        if !output.status.success() {
-            ctx.end(1, StageStatus::Failed, "the bridge reported an error (see the log)");
-            // The one failure almost every report is: the Python that ran the
-            // bridge has no `zbic` package. Say the install line, not a hint.
-            if text.contains("zbic") {
-                return Err("the decoder needs Python's `zbic` package: run the install command shown above, then decode again".into());
+            let text = String::from_utf8_lossy(&output.stdout).into_owned()
+                + &String::from_utf8_lossy(&output.stderr);
+            for line in text.lines() {
+                ctx.log(line.to_string());
             }
-            return Err("decoding failed; the log has the bridge's own message".into());
-        }
-        ctx.end(1, StageStatus::Done, "segments written");
-        ctx.start(2);
-        let mismatch = text.lines().any(|l| l.trim_start().starts_with("text") && !l.ends_with("OK"));
-        if mismatch {
-            ctx.end(2, StageStatus::Failed, "a decoded size differs from the module header");
-            return Err("decoded sizes do not match the module header".into());
-        }
-        ctx.end(2, StageStatus::Done, "every segment matches its declared size");
-        Ok(JobResult::Decoded(out.join(gamedata::MAIN_MODULE)))
-    })
+            if !output.status.success() {
+                ctx.end(
+                    1,
+                    StageStatus::Failed,
+                    "the bridge reported an error (see the log)",
+                );
+                // The one failure almost every report is: the Python that ran the
+                // bridge has no `zbic` package. Say the install line, not a hint.
+                if text.contains("zbic") {
+                    return Err("the decoder needs Python's `zbic` package: run the install command shown above, then decode again".into());
+                }
+                return Err("decoding failed; the log has the bridge's own message".into());
+            }
+            ctx.end(1, StageStatus::Done, "segments written");
+            ctx.start(2);
+            let mismatch = text
+                .lines()
+                .any(|l| l.trim_start().starts_with("text") && !l.ends_with("OK"));
+            if mismatch {
+                ctx.end(
+                    2,
+                    StageStatus::Failed,
+                    "a decoded size differs from the module header",
+                );
+                return Err("decoded sizes do not match the module header".into());
+            }
+            ctx.end(
+                2,
+                StageStatus::Done,
+                "every segment matches its declared size",
+            );
+            Ok(JobResult::Decoded(out.join(gamedata::MAIN_MODULE)))
+        },
+    )
 }
 
 // ---- recompilation pipeline -----------------------------------------------------
@@ -609,11 +709,21 @@ fn cc_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = crate::toolchain::path_dirs(&crate::engine::tool_path());
     for root in crate::toolchain::program_files_roots() {
         dirs.push(root.join("LLVM").join("bin"));
-        let Ok(editions) = std::fs::read_dir(root.join("Microsoft Visual Studio")) else { continue };
+        let Ok(editions) = std::fs::read_dir(root.join("Microsoft Visual Studio")) else {
+            continue;
+        };
         for edition in editions.flatten() {
-            let Ok(years) = std::fs::read_dir(edition.path()) else { continue };
+            let Ok(years) = std::fs::read_dir(edition.path()) else {
+                continue;
+            };
             for year in years.flatten() {
-                let bin = year.path().join("VC").join("Tools").join("Llvm").join("x64").join("bin");
+                let bin = year
+                    .path()
+                    .join("VC")
+                    .join("Tools")
+                    .join("Llvm")
+                    .join("x64")
+                    .join("bin");
                 if bin.is_dir() {
                     dirs.push(bin);
                 }
@@ -644,7 +754,11 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
 fn find_cc() -> Option<Vec<String>> {
     let works = |program: &str, args: &[&str]| {
         let mut cmd = std::process::Command::new(program);
-        cmd.args(args).env("PATH", crate::engine::tool_path()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        cmd.args(args)
+            .env("PATH", crate::engine::tool_path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
         hidden(&mut cmd)
             .status()
             .map(|s| s.success())
@@ -689,28 +803,60 @@ fn find_cc() -> Option<Vec<String>> {
 pub fn pipeline(game: GameData, limit: usize) -> Job {
     spawn(JobKind::Pipeline, &PIPELINE_STAGES, move |ctx| {
         let mut summary = PipelineSummary::default();
-        let check = |ctx: &Ctx| if ctx.cancelled() { Err("cancelled by the user".to_string()) } else { Ok(()) };
+        let check = |ctx: &Ctx| {
+            if ctx.cancelled() {
+                Err("cancelled by the user".to_string())
+            } else {
+                Ok(())
+            }
+        };
 
         ctx.start(0);
-        let main = game.modules.as_ref().and_then(|e| e.find(gamedata::MAIN_MODULE)).cloned();
+        let main = game
+            .modules
+            .as_ref()
+            .and_then(|e| e.find(gamedata::MAIN_MODULE))
+            .cloned();
         let Some(main) = main else {
             ctx.end(0, StageStatus::Failed, "no ExeFS with a `main` module");
             return Err("set the game folder on Game Setup first".into());
         };
-        ctx.end(0, StageStatus::Done, format!("`{}`: text {} bytes, rodata {}, data {}", main.module_name, main.text_size, main.rodata_size, main.data_size));
+        ctx.end(
+            0,
+            StageStatus::Done,
+            format!(
+                "`{}`: text {} bytes, rodata {}, data {}",
+                main.module_name, main.text_size, main.rodata_size, main.data_size
+            ),
+        );
         check(ctx)?;
 
         ctx.start(1);
-        let Some(dir) = game.decoded.clone().filter(|_| game.segments.iter().all(|s| s.ok())) else {
-            ctx.end(1, StageStatus::Failed, "decode the module on Game Setup first");
+        let Some(dir) = game
+            .decoded
+            .clone()
+            .filter(|_| game.segments.iter().all(|s| s.ok()))
+        else {
+            ctx.end(
+                1,
+                StageStatus::Failed,
+                "decode the module on Game Setup first",
+            );
             return Err("the main module is not decoded".into());
         };
         let module = ew_boot::Module::from_dir(&dir).map_err(|e| format!("{e:#}"))?;
-        ctx.end(1, StageStatus::Done, format!("{} verified against the header", dir.display()));
+        ctx.end(
+            1,
+            StageStatus::Done,
+            format!("{} verified against the header", dir.display()),
+        );
         check(ctx)?;
 
         ctx.start(2);
-        let segments: Vec<(u64, &[u8])> = vec![(module.rodata_addr, &module.rodata), (module.data_addr, &module.data)];
+        let segments: Vec<(u64, &[u8])> = vec![
+            (module.rodata_addr, &module.rodata),
+            (module.data_addr, &module.data),
+        ];
         let opts = ew_lift::LiftOptions {
             module: "app".into(),
             max_functions: limit,
@@ -721,32 +867,57 @@ pub fn pipeline(game: GameData, limit: usize) -> Job {
         ctx.end(
             2,
             StageStatus::Done,
-            format!("{:.2}% of {} instruction words decode ({} unsupported)", report.decode_coverage * 100.0, report.text_words - report.padding_words, report.unsupported_words),
+            format!(
+                "{:.2}% of {} instruction words decode ({} unsupported)",
+                report.decode_coverage * 100.0,
+                report.text_words - report.padding_words,
+                report.unsupported_words
+            ),
         );
         ctx.start(3);
-        ctx.end(3, StageStatus::Done, format!("{} functions recovered, {} complete", report.lifted_functions, report.complete_functions));
+        ctx.end(
+            3,
+            StageStatus::Done,
+            format!(
+                "{} functions recovered, {} complete",
+                report.lifted_functions, report.complete_functions
+            ),
+        );
         ctx.start(4);
         ctx.end(
             4,
             StageStatus::Done,
-            format!("{} blocks, {} jump tables ({} targets), {} indirect edges left for run time", report.blocks_lifted, report.jump_tables, report.jump_table_targets, report.unresolved_edges),
+            format!(
+                "{} blocks, {} jump tables ({} targets), {} indirect edges left for run time",
+                report.blocks_lifted,
+                report.jump_tables,
+                report.jump_table_targets,
+                report.unresolved_edges
+            ),
         );
         check(ctx)?;
 
         ctx.start(5);
-        let out = Config::work_dir().ok_or(crate::platform::NO_DATA_DIR)?.join("lift");
+        let out = Config::work_dir()
+            .ok_or(crate::platform::NO_DATA_DIR)?
+            .join("lift");
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         // Shards of a few hundred functions compile in parallel and fail
         // independently, where one translation unit of the whole lift takes
         // minutes on a single core.
-        for old in std::fs::read_dir(&out).map_err(|e| e.to_string())?.flatten() {
+        for old in std::fs::read_dir(&out)
+            .map_err(|e| e.to_string())?
+            .flatten()
+        {
             let name = old.file_name().to_string_lossy().into_owned();
             if name.starts_with("app_lift") && (name.ends_with(".c") || name.ends_with(".o")) {
                 let _ = std::fs::remove_file(old.path());
             }
         }
-        std::fs::write(out.join("ew_aarch64.h"), ew_lift::RUNTIME_HEADER).map_err(|e| e.to_string())?;
-        std::fs::write(out.join("ew_dispatch.h"), ew_lift::dispatch_header()).map_err(|e| e.to_string())?;
+        std::fs::write(out.join("ew_aarch64.h"), ew_lift::RUNTIME_HEADER)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(out.join("ew_dispatch.h"), ew_lift::dispatch_header())
+            .map_err(|e| e.to_string())?;
         let mut shards = Vec::new();
         let mut bytes = 0usize;
         for (i, chunk) in balanced_shards(&funcs).into_iter().enumerate() {
@@ -757,7 +928,16 @@ pub fn pipeline(game: GameData, limit: usize) -> Job {
             shards.push(path);
             check(ctx)?;
         }
-        ctx.end(5, StageStatus::Done, format!("{} MiB of C in {} shards, {}", bytes >> 20, shards.len(), out.display()));
+        ctx.end(
+            5,
+            StageStatus::Done,
+            format!(
+                "{} MiB of C in {} shards, {}",
+                bytes >> 20,
+                shards.len(),
+                out.display()
+            ),
+        );
         summary.output = Some(out.clone());
         check(ctx)?;
 
@@ -798,8 +978,16 @@ pub fn pipeline(game: GameData, limit: usize) -> Job {
             Some(cc) if summary.compiled == Some(true) => {
                 let (ok, total) = verify(ctx, cc, &funcs, &out)?;
                 summary.verified = Some((ok, total));
-                let status = if ok == total { StageStatus::Done } else { StageStatus::Failed };
-                ctx.end(7, status, format!("{ok} of {total} functions identical to the reference interpreter"));
+                let status = if ok == total {
+                    StageStatus::Done
+                } else {
+                    StageStatus::Failed
+                };
+                ctx.end(
+                    7,
+                    status,
+                    format!("{ok} of {total} functions identical to the reference interpreter"),
+                );
             }
             _ => ctx.end(7, StageStatus::Skipped, "needs the native build"),
         }
@@ -810,7 +998,15 @@ pub fn pipeline(game: GameData, limit: usize) -> Job {
         ctx.end(
             8,
             StageStatus::Done,
-            format!("{} imports named, {} host services, startup: {}", module.imports.jumps.len(), services.len(), seq.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(" -> ")),
+            format!(
+                "{} imports named, {} host services, startup: {}",
+                module.imports.jumps.len(),
+                services.len(),
+                seq.iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" -> ")
+            ),
         );
         summary.report = Some(report);
         Ok(JobResult::Pipeline(Box::new(summary)))
@@ -824,7 +1020,9 @@ const SHARDS_PER_THREAD: usize = 4;
 /// Split the lifted functions into contiguous groups of roughly equal
 /// instruction count, which is what compile time follows.
 fn balanced_shards(funcs: &[ew_lift::LiftedFunction]) -> Vec<&[ew_lift::LiftedFunction]> {
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
     let total: usize = funcs.iter().map(|f| f.insn_count()).sum();
     let target = (total / (threads * SHARDS_PER_THREAD).max(1)).max(1);
     let mut out = Vec::new();
@@ -849,7 +1047,9 @@ const CC_FLAGS: [&str; 5] = ["-std=c99", "-O0", "-c", "-w", "-I"];
 
 /// Where a reader can find the compiler's own words. Named in every failure.
 fn log_hint() -> String {
-    log_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "the log folder".into())
+    log_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_else(|| "the log folder".into())
 }
 
 /// Compile every shard with one compiler process per core. Cancelling kills
@@ -857,10 +1057,19 @@ fn log_hint() -> String {
 /// Build one short file first, then one real shard: a compiler that cannot run
 /// at all, or that cannot compile what the lifter emits, says so once in its own
 /// words instead of failing 118 shards in turn.
-fn check_compiler(ctx: &Ctx, cc: &[String], out: &Path, shard: Option<&Path>) -> Result<(), String> {
+fn check_compiler(
+    ctx: &Ctx,
+    cc: &[String],
+    out: &Path,
+    shard: Option<&Path>,
+) -> Result<(), String> {
     let probe = out.join("ew_cc_probe.c");
-    std::fs::write(&probe, "int ew_cc_probe(void) { return 0; }
-").map_err(|e| format!("writing {}: {e}", probe.display()))?;
+    std::fs::write(
+        &probe,
+        "int ew_cc_probe(void) { return 0; }
+",
+    )
+    .map_err(|e| format!("writing {}: {e}", probe.display()))?;
     let mut probe_cmd = std::process::Command::new(&cc[0]);
     let output = hidden(&mut probe_cmd)
         .args(&cc[1..])
@@ -889,8 +1098,14 @@ fn check_compiler(ctx: &Ctx, cc: &[String], out: &Path, shard: Option<&Path>) ->
             .output()
             .map_err(|e| format!("running `{}`: {e}", cc.join(" ")))?;
         if !second.status.success() {
-            let err = String::from_utf8_lossy(&second.stderr).lines().take(4).collect::<Vec<_>>().join(" | ");
-            ctx.log(format!("the compiler cannot build the generated headers: {err}"));
+            let err = String::from_utf8_lossy(&second.stderr)
+                .lines()
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" | ");
+            ctx.log(format!(
+                "the compiler cannot build the generated headers: {err}"
+            ));
             return Err(format!(
                 "`{}` cannot build the generated headers in {}: {err}. Install Visual Studio Build Tools with the \
                  \"Desktop development with C++\" workload (its C++ headers and Windows SDK are what the generated \
@@ -915,8 +1130,16 @@ fn check_compiler(ctx: &Ctx, cc: &[String], out: &Path, shard: Option<&Path>) ->
                 .map_err(|e| format!("running `{}`: {e}", cc.join(" ")))?;
             if !probe.status.success() {
                 let text = String::from_utf8_lossy(&probe.stderr).into_owned();
-                let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string();
-                ctx.log(format!("the compiler cannot build {}: {first}", shard.display()));
+                let first = text
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("no output")
+                    .trim()
+                    .to_string();
+                ctx.log(format!(
+                    "the compiler cannot build {}: {first}",
+                    shard.display()
+                ));
                 for line in text.lines().take(60) {
                     ctx.write(line);
                 }
@@ -932,12 +1155,25 @@ fn check_compiler(ctx: &Ctx, cc: &[String], out: &Path, shard: Option<&Path>) ->
         }
         return Ok(());
     }
-    let err = String::from_utf8_lossy(&output.stderr).lines().take(4).collect::<Vec<_>>().join(" | ");
+    let err = String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .take(4)
+        .collect::<Vec<_>>()
+        .join(" | ");
     ctx.log(format!("the compiler cannot build a one-line file: {err}"));
-    Err(format!("`{}` cannot build C: {err}. Every line it printed is in {}", cc.join(" "), log_hint()))
+    Err(format!(
+        "`{}` cannot build C: {err}. Every line it printed is in {}",
+        cc.join(" "),
+        log_hint()
+    ))
 }
 
-fn compile_shards(ctx: &Ctx, cc: &[String], out: &Path, shards: &[PathBuf]) -> Result<(usize, usize, usize, Option<String>), String> {
+fn compile_shards(
+    ctx: &Ctx,
+    cc: &[String],
+    out: &Path,
+    shards: &[PathBuf],
+) -> Result<(usize, usize, usize, Option<String>), String> {
     // What will be run, and which version of it: a failing build is usually one
     // of these two lines.
     let mut version_cmd = std::process::Command::new(&cc[0]);
@@ -945,11 +1181,20 @@ fn compile_shards(ctx: &Ctx, cc: &[String], out: &Path, shards: &[PathBuf]) -> R
         .args(&cc[1..])
         .arg("--version")
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_string())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
         .unwrap_or_else(|e| format!("could not run {}: {e}", cc[0]));
     ctx.log(format!("compiler: {}", cc.join(" ")));
     ctx.log(format!("version: {version}"));
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 32);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 32);
     let mut pending: std::collections::VecDeque<&PathBuf> = shards.iter().collect();
     let mut running: Vec<(PathBuf, std::process::Child)> = Vec::new();
     let (mut built, mut failed) = (0usize, 0usize);
@@ -962,7 +1207,9 @@ fn compile_shards(ctx: &Ctx, cc: &[String], out: &Path, shards: &[PathBuf]) -> R
             return Err("cancelled by the user".into());
         }
         while running.len() < threads {
-            let Some(src) = pending.pop_front() else { break };
+            let Some(src) = pending.pop_front() else {
+                break;
+            };
             let mut shard = std::process::Command::new(&cc[0]);
             let child = hidden(&mut shard)
                 .args(&cc[1..])
@@ -996,9 +1243,17 @@ fn compile_shards(ctx: &Ctx, cc: &[String], out: &Path, shards: &[PathBuf]) -> R
                             use std::io::Read;
                             let _ = e.read_to_string(&mut err);
                         }
-                        let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string();
+                        let first = err
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .unwrap_or("no output")
+                            .trim()
+                            .to_string();
                         if failed == 1 {
-                            first_error = Some(format!("{}: {first}", src.file_name().unwrap_or_default().to_string_lossy()));
+                            first_error = Some(format!(
+                                "{}: {first}",
+                                src.file_name().unwrap_or_default().to_string_lossy()
+                            ));
                         }
                         // Most shards failing is not 118 separate problems: it
                         // is one broken compiler, disk or include path, and
@@ -1018,7 +1273,11 @@ fn compile_shards(ctx: &Ctx, cc: &[String], out: &Path, shards: &[PathBuf]) -> R
                             ctx.write(&format!("  {line}"));
                         }
                     }
-                    ctx.log(format!("compiled {} of {} shards", built + failed, shards.len()));
+                    ctx.log(format!(
+                        "compiled {} of {} shards",
+                        built + failed,
+                        shards.len()
+                    ));
                 }
                 Ok(None) => still.push((src, child)),
                 Err(e) => return Err(format!("waiting for the C compiler: {e}")),
@@ -1028,14 +1287,23 @@ fn compile_shards(ctx: &Ctx, cc: &[String], out: &Path, shards: &[PathBuf]) -> R
         std::thread::sleep(Duration::from_millis(50));
     }
     if failed > 0 {
-        ctx.log(format!("{failed} of {} shards failed with `{}`", shards.len(), cc.join(" ")));
+        ctx.log(format!(
+            "{failed} of {} shards failed with `{}`",
+            shards.len(),
+            cc.join(" ")
+        ));
     }
     Ok((built, failed, threads, first_error))
 }
 
 /// Run up to 100 leaf functions through the reference interpreter and the
 /// compiled C, and count the ones whose final registers agree.
-fn verify(ctx: &Ctx, cc: &[String], funcs: &[ew_lift::LiftedFunction], out: &Path) -> Result<(usize, usize), String> {
+fn verify(
+    ctx: &Ctx,
+    cc: &[String],
+    funcs: &[ew_lift::LiftedFunction],
+    out: &Path,
+) -> Result<(usize, usize), String> {
     let mut chosen = Vec::new();
     let mut expected = Vec::new();
     for f in funcs.iter().filter(|f| f.complete && !f.has_calls) {
@@ -1044,7 +1312,10 @@ fn verify(ctx: &Ctx, cc: &[String], funcs: &[ew_lift::LiftedFunction], out: &Pat
         }
         let mut st = ew_lift::State::patterned();
         if ew_lift::interpreter::run_function(&mut st, f, 5000).is_ok() {
-            let mut line = format!("fn=0x{:x} halted={} pc={:x} nzcv={:x}", f.addr, st.halted as u32, st.pc, st.nzcv);
+            let mut line = format!(
+                "fn=0x{:x} halted={} pc={:x} nzcv={:x}",
+                f.addr, st.halted as u32, st.pc, st.nzcv
+            );
             for i in 0..31 {
                 line.push_str(&format!(" x{i}={:x}", st.x[i]));
             }
@@ -1077,7 +1348,11 @@ fn verify(ctx: &Ctx, cc: &[String], funcs: &[ew_lift::LiftedFunction], out: &Pat
     let ran = hidden(&mut campaign).output().map_err(|e| e.to_string())?;
     let native = String::from_utf8_lossy(&ran.stdout).replace('\r', "");
     let native: Vec<&str> = native.lines().filter(|l| l.starts_with("fn=")).collect();
-    let ok = expected.iter().zip(&native).filter(|(a, b)| a.as_str() == **b).count();
+    let ok = expected
+        .iter()
+        .zip(&native)
+        .filter(|(a, b)| a.as_str() == **b)
+        .count();
     Ok((ok, expected.len()))
 }
 
@@ -1090,10 +1365,10 @@ pub fn video_runtime() -> Job {
         ctx.start(0);
         let progress = ctx.clone();
         let cancel = ctx.cancel.clone();
-        let cache = crate::video_hw::download(
-            &mut |done, total| progress.download(done, total),
-            &|| cancel.load(Ordering::Relaxed),
-        )?;
+        let cache =
+            crate::video_hw::download(&mut |done, total| progress.download(done, total), &|| {
+                cancel.load(Ordering::Relaxed)
+            })?;
         ctx.end(0, StageStatus::Done, "download verified");
         ctx.start(1);
         let dest = crate::video_hw::install(&cache)?;
@@ -1130,64 +1405,81 @@ pub fn boot(config: &Config, game: &GameData) -> Job {
     let exefs = game.exefs.clone();
     let title = game.title.clone();
     let cfg = config.clone();
-    spawn(JobKind::Boot, &["Map the modules", "Execute the game"], move |ctx| {
-        ctx.start(0);
-        let dir = decoded.ok_or("the main module is not decoded")?;
-        let module = ew_boot::Module::from_dir(&dir).map_err(|e| format!("{e:#}"))?;
-        let mut sequence = module.startup_sequence();
-        let (entry_name, entry) = sequence.remove(0);
-        // The title's sdk module supplies the C++ standard library and other
-        // pure library code. It is LZ4 compressed, so it is read straight from
-        // the dump and never written anywhere.
-        let mut libraries = Vec::new();
-        if let Some(path) = exefs.map(|e| e.join("sdk")).filter(|p| p.is_file()) {
-            let bytes = std::fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
-            let nso = ew_format::Nso::parse(&bytes).map_err(|e| format!("{e:#}"))?;
-            let seg = |k| nso.decompress_segment(k).map_err(|e| format!("{e:#}"));
-            let (t, r, d) = (seg(ew_format::SegmentKind::Text)?, seg(ew_format::SegmentKind::Rodata)?, seg(ew_format::SegmentKind::Data)?);
-            libraries.push(ew_boot::Module::from_segments("sdk", t, r, d).map_err(|e| format!("{e:#}"))?);
-            ctx.log(format!("sdk loaded from {}", path.display()));
-        } else {
-            ctx.log("no sdk module next to main; library calls will stop the run".to_string());
-        }
-        ctx.end(
-            0,
-            StageStatus::Done,
-            format!("{} imports, {} library module(s), startup {} then {} more", module.imports.jumps.len(), libraries.len(), entry_name, sequence.len()),
-        );
-
-        let mut settings = std::collections::BTreeMap::new();
-        settings.insert("language".to_string(), cfg.system.language.clone());
-        settings.insert("user_name".to_string(), cfg.system.user_name.clone());
-        if let Some((_, version)) = title {
-            settings.insert("display_version".to_string(), version);
-        }
-        let opts = ew_boot::BootOptions {
-            entry,
-            entry_name,
-            then: sequence,
-            max_steps: cfg.runtime.max_steps,
-            heap_bytes: cfg.runtime.heap_mib.clamp(64, 8192) << 20,
-            romfs,
-            save_dir: Config::save_dir(),
-            settings,
-            cancel: Some(ctx.cancel.clone()),
-            progress: Some(ctx.steps.clone()),
-            libraries,
-            ..Default::default()
-        };
-        ctx.start(1);
-        let started = Instant::now();
-        let report = ew_boot::boot(&module, &opts).map_err(|e| format!("{e:#}"))?;
-        let ms = started.elapsed().as_millis();
-        ctx.end(1, StageStatus::Done, report.headline());
-        if let Some(path) = Config::dir().map(|d| d.join("last-boot.json")) {
-            if let Ok(json) = serde_json::to_string_pretty(&report) {
-                let _ = std::fs::write(path, json);
+    spawn(
+        JobKind::Boot,
+        &["Map the modules", "Execute the game"],
+        move |ctx| {
+            ctx.start(0);
+            let dir = decoded.ok_or("the main module is not decoded")?;
+            let module = ew_boot::Module::from_dir(&dir).map_err(|e| format!("{e:#}"))?;
+            let mut sequence = module.startup_sequence();
+            let (entry_name, entry) = sequence.remove(0);
+            // The title's sdk module supplies the C++ standard library and other
+            // pure library code. It is LZ4 compressed, so it is read straight from
+            // the dump and never written anywhere.
+            let mut libraries = Vec::new();
+            if let Some(path) = exefs.map(|e| e.join("sdk")).filter(|p| p.is_file()) {
+                let bytes =
+                    std::fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+                let nso = ew_format::Nso::parse(&bytes).map_err(|e| format!("{e:#}"))?;
+                let seg = |k| nso.decompress_segment(k).map_err(|e| format!("{e:#}"));
+                let (t, r, d) = (
+                    seg(ew_format::SegmentKind::Text)?,
+                    seg(ew_format::SegmentKind::Rodata)?,
+                    seg(ew_format::SegmentKind::Data)?,
+                );
+                libraries.push(
+                    ew_boot::Module::from_segments("sdk", t, r, d).map_err(|e| format!("{e:#}"))?,
+                );
+                ctx.log(format!("sdk loaded from {}", path.display()));
+            } else {
+                ctx.log("no sdk module next to main; library calls will stop the run".to_string());
             }
-        }
-        Ok(JobResult::Boot(Box::new(report), ms))
-    })
+            ctx.end(
+                0,
+                StageStatus::Done,
+                format!(
+                    "{} imports, {} library module(s), startup {} then {} more",
+                    module.imports.jumps.len(),
+                    libraries.len(),
+                    entry_name,
+                    sequence.len()
+                ),
+            );
+
+            let mut settings = std::collections::BTreeMap::new();
+            settings.insert("language".to_string(), cfg.system.language.clone());
+            settings.insert("user_name".to_string(), cfg.system.user_name.clone());
+            if let Some((_, version)) = title {
+                settings.insert("display_version".to_string(), version);
+            }
+            let opts = ew_boot::BootOptions {
+                entry,
+                entry_name,
+                then: sequence,
+                max_steps: cfg.runtime.max_steps,
+                heap_bytes: cfg.runtime.heap_mib.clamp(64, 8192) << 20,
+                romfs,
+                save_dir: Config::save_dir(),
+                settings,
+                cancel: Some(ctx.cancel.clone()),
+                progress: Some(ctx.steps.clone()),
+                libraries,
+                ..Default::default()
+            };
+            ctx.start(1);
+            let started = Instant::now();
+            let report = ew_boot::boot(&module, &opts).map_err(|e| format!("{e:#}"))?;
+            let ms = started.elapsed().as_millis();
+            ctx.end(1, StageStatus::Done, report.headline());
+            if let Some(path) = Config::dir().map(|d| d.join("last-boot.json")) {
+                if let Ok(json) = serde_json::to_string_pretty(&report) {
+                    let _ = std::fs::write(path, json);
+                }
+            }
+            Ok(JobResult::Boot(Box::new(report), ms))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1198,7 +1490,10 @@ mod tests {
     fn a_launcher_log_line_is_appended() {
         let dir = std::env::temp_dir().join(format!("ew-launcher-log-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        append_launcher_line(&dir, "find units: pass=fallback; rejected=3 (level 2, growth 1)");
+        append_launcher_line(
+            &dir,
+            "find units: pass=fallback; rejected=3 (level 2, growth 1)",
+        );
         append_launcher_line(&dir, "second line");
         let text = std::fs::read_to_string(dir.join("launcher.log")).unwrap();
         assert!(text.contains("find units: pass=fallback; rejected=3 (level 2, growth 1)\n"));
@@ -1231,7 +1526,10 @@ mod tests {
         assert!(script.is_file());
         let text = std::fs::read_to_string(&script).unwrap();
         assert_eq!(text, ZBIC_BRIDGE);
-        assert!(text.contains("zbic.decompress"), "the bridge is not the decoder");
+        assert!(
+            text.contains("zbic.decompress"),
+            "the bridge is not the decoder"
+        );
         // Written again only when the text differs, so a running copy stays put.
         assert_eq!(write_bridge(&dir).unwrap(), script);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1258,7 +1556,12 @@ mod tests {
         let stages = vec![
             stage("python", StageStatus::Done, 10.0, None),
             stage("exefs", StageStatus::Done, 30.0, None),
-            stage("build", StageStatus::Active, 0.0, Some(Duration::from_secs(20))),
+            stage(
+                "build",
+                StageStatus::Active,
+                0.0,
+                Some(Duration::from_secs(20)),
+            ),
             stage("shaders", StageStatus::Pending, 0.0, None),
         ];
         // A 20s mean: the half-run step has about 20s left, and the stage after it gets the mean.

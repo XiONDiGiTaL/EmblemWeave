@@ -68,7 +68,10 @@ fn run() -> Result<()> {
                 .with_context(|| format!("reading {}", path.display()))
         })
         .collect::<Result<_>>()?;
-    let segs: Vec<(u64, &[u8])> = segment_bytes.iter().map(|(a, b)| (*a, b.as_slice())).collect();
+    let segs: Vec<(u64, &[u8])> = segment_bytes
+        .iter()
+        .map(|(a, b)| (*a, b.as_slice()))
+        .collect();
 
     let mut brs = 0usize;
     let mut resolved = 0usize;
@@ -109,7 +112,8 @@ fn run() -> Result<()> {
                 Err(reason) => {
                     *failures.entry(reason.as_str()).or_insert(0) += 1;
                     if shown_fail < show_fail
-                        && (reason_filter.is_empty() || reason.as_str().contains(reason_filter.as_str()))
+                        && (reason_filter.is_empty()
+                            || reason.as_str().contains(reason_filter.as_str()))
                     {
                         println!("unresolved br @0x{addr:x}:");
                         let start = window.len().saturating_sub(10);
@@ -126,7 +130,11 @@ fn run() -> Result<()> {
 
     println!(
         "br instructions: {brs}  resolved: {resolved} ({:.1}%)  table targets: {targets_total}",
-        if brs == 0 { 0.0 } else { resolved as f64 / brs as f64 * 100.0 }
+        if brs == 0 {
+            0.0
+        } else {
+            resolved as f64 / brs as f64 * 100.0
+        }
     );
     let mut reasons: Vec<_> = failures.into_iter().collect();
     reasons.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
@@ -143,7 +151,11 @@ fn window_before(text: &[u8], addr: u64, words: usize) -> Vec<ew_lift::Insn> {
     let mut at = start;
     while at <= addr {
         if let Some(word) = word_at(text, at) {
-            insns.push(ew_lift::Insn { addr: at, word, op: decode(word, at) });
+            insns.push(ew_lift::Insn {
+                addr: at,
+                word,
+                op: decode(word, at),
+            });
         }
         at += 4;
     }

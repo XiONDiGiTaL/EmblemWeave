@@ -33,7 +33,10 @@ pub struct Blocked {
 
 impl Blocked {
     pub fn new(service: &str, reason: &str) -> Self {
-        Blocked { service: service.to_string(), reason: reason.to_string() }
+        Blocked {
+            service: service.to_string(),
+            reason: reason.to_string(),
+        }
     }
 }
 
@@ -164,7 +167,10 @@ mod tests {
 
     #[test]
     fn range_containment() {
-        let r = AddressRange { start: 0x1000, len: 0x100 };
+        let r = AddressRange {
+            start: 0x1000,
+            len: 0x100,
+        };
         assert!(r.contains(0x1000));
         assert!(r.contains(0x10FF));
         assert!(!r.contains(0x1100));

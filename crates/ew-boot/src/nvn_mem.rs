@@ -43,17 +43,24 @@ fn mem<R>(state: &State, f: impl FnOnce(&mut Memory) -> R) -> R {
 
 /// Arguments a builder setter recorded (see `nvn::record_state`).
 fn recorded_args(state: &State, obj: u64, setter: &str) -> Option<Vec<u64>> {
-    state.host.ext.with::<crate::nvn::Nvn, _>(|n| n.state.get(&obj).and_then(|m| m.get(setter)).cloned())
+    state
+        .host
+        .ext
+        .with::<crate::nvn::Nvn, _>(|n| n.state.get(&obj).and_then(|m| m.get(setter)).cloned())
 }
 
 /// `nvnMemoryPoolInitialize(NVNmemoryPool*, const NVNmemoryPoolBuilder*)`.
 fn pool_initialize(state: &mut State) -> HostResult {
     let (pool, b) = (state.x[0], state.x[1]);
     let Some(storage) = recorded_args(state, b, "nvnMemoryPoolBuilderSetStorage") else {
-        return HostResult::Unavailable("nvnMemoryPoolInitialize with no storage or size set".into());
+        return HostResult::Unavailable(
+            "nvnMemoryPoolInitialize with no storage or size set".into(),
+        );
     };
     let (ptr, size) = (storage[0], storage[1]);
-    let flags = recorded_args(state, b, "nvnMemoryPoolBuilderSetFlags").map(|a| a[0]).unwrap_or(0);
+    let flags = recorded_args(state, b, "nvnMemoryPoolBuilderSetFlags")
+        .map(|a| a[0])
+        .unwrap_or(0);
     if ptr != 0 && ptr.saturating_add(size) > state.mem.len() as u64 {
         return HostResult::Unavailable(format!(
             "nvnMemoryPoolInitialize storage 0x{ptr:x}+0x{size:x} is outside guest memory"
@@ -67,7 +74,15 @@ fn pool_initialize(state: &mut State) -> HostResult {
             m.next_virtual += size.div_ceil(0x1_0000) * 0x1_0000;
             at
         };
-        m.pools.insert(pool, Pool { storage: ptr, size, flags, gpu });
+        m.pools.insert(
+            pool,
+            Pool {
+                storage: ptr,
+                size,
+                flags,
+                gpu,
+            },
+        );
         gpu
     });
     state.host.log.push(format!(
@@ -80,7 +95,10 @@ fn pool_query(state: &mut State, f: impl FnOnce(&Pool) -> u64) -> HostResult {
     let pool = state.x[0];
     match mem(state, |m| m.pools.get(&pool).map(f)) {
         Some(v) => HostResult::Returned(v),
-        None => HostResult::Unavailable(format!("{} on memory pool 0x{pool:x}, which was never initialized", called(state))),
+        None => HostResult::Unavailable(format!(
+            "{} on memory pool 0x{pool:x}, which was never initialized",
+            called(state)
+        )),
     }
 }
 
@@ -127,7 +145,9 @@ fn buffer_initialize(state: &mut State) -> HostResult {
         known
     });
     if !known {
-        return HostResult::Unavailable(format!("nvnBufferInitialize on memory pool 0x{pool:x}, which was never initialized"));
+        return HostResult::Unavailable(format!(
+            "nvnBufferInitialize on memory pool 0x{pool:x}, which was never initialized"
+        ));
     }
     HostResult::Returned(NVN_TRUE)
 }
@@ -140,7 +160,10 @@ fn buffer_query(state: &mut State, f: impl FnOnce(&Pool, u64, u64, u64) -> u64) 
     });
     match v {
         Some(v) => HostResult::Returned(v),
-        None => HostResult::Unavailable(format!("{} on buffer 0x{buf:x}, which was never initialized", called(state))),
+        None => HostResult::Unavailable(format!(
+            "{} on buffer 0x{buf:x}, which was never initialized",
+            called(state)
+        )),
     }
 }
 
@@ -149,7 +172,10 @@ fn buffer_get_address(state: &mut State) -> HostResult {
 }
 
 fn buffer_map(state: &mut State) -> HostResult {
-    buffer_query(state, |p, _, off, _| if p.storage == 0 { 0 } else { p.storage + off })
+    buffer_query(
+        state,
+        |p, _, off, _| if p.storage == 0 { 0 } else { p.storage + off },
+    )
 }
 
 fn buffer_get_size(state: &mut State) -> HostResult {
@@ -200,7 +226,11 @@ const WAIT_TIMEOUT_EXPIRED: u64 = 2;
 fn sync_wait(state: &mut State) -> HostResult {
     let sync = state.x[0];
     let done = mem(state, |m| m.signalled.get(&sync).copied().unwrap_or(false));
-    HostResult::Returned(if done { WAIT_ALREADY_SIGNALED } else { WAIT_TIMEOUT_EXPIRED })
+    HostResult::Returned(if done {
+        WAIT_ALREADY_SIGNALED
+    } else {
+        WAIT_TIMEOUT_EXPIRED
+    })
 }
 
 /// `nvnQueueWaitSync(NVNqueue*, const NVNsync*)`: the queue is in order and
@@ -234,35 +264,111 @@ fn zero(_state: &mut State) -> HostResult {
 pub fn register(s: &mut HostServices) {
     let _ = field;
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("nvnMemoryPoolInitialize", pool_initialize, "a pool over the game's guest storage, GPU address = guest address"),
-        ("nvnMemoryPoolGetBufferAddress", pool_get_buffer_address, "the pool's GPU address"),
+        (
+            "nvnMemoryPoolInitialize",
+            pool_initialize,
+            "a pool over the game's guest storage, GPU address = guest address",
+        ),
+        (
+            "nvnMemoryPoolGetBufferAddress",
+            pool_get_buffer_address,
+            "the pool's GPU address",
+        ),
         ("nvnMemoryPoolMap", pool_map, "the pool's guest storage"),
-        ("nvnMemoryPoolGetSize", pool_get_size, "the size the pool was created with"),
-        ("nvnMemoryPoolGetFlags", pool_get_flags, "the flags the pool was created with"),
-        ("nvnMemoryPoolFlushMappedRange", coherent, "guest memory is read in place, so it is coherent"),
-        ("nvnMemoryPoolInvalidateMappedRange", coherent, "guest memory is read in place, so it is coherent"),
+        (
+            "nvnMemoryPoolGetSize",
+            pool_get_size,
+            "the size the pool was created with",
+        ),
+        (
+            "nvnMemoryPoolGetFlags",
+            pool_get_flags,
+            "the flags the pool was created with",
+        ),
+        (
+            "nvnMemoryPoolFlushMappedRange",
+            coherent,
+            "guest memory is read in place, so it is coherent",
+        ),
+        (
+            "nvnMemoryPoolInvalidateMappedRange",
+            coherent,
+            "guest memory is read in place, so it is coherent",
+        ),
         ("nvnMemoryPoolFinalize", pool_finalize, "forgets the pool"),
-        ("nvnBufferInitialize", buffer_initialize, "a range of an initialized pool"),
-        ("nvnBufferGetAddress", buffer_get_address, "pool GPU address plus offset"),
+        (
+            "nvnBufferInitialize",
+            buffer_initialize,
+            "a range of an initialized pool",
+        ),
+        (
+            "nvnBufferGetAddress",
+            buffer_get_address,
+            "pool GPU address plus offset",
+        ),
         ("nvnBufferMap", buffer_map, "pool guest storage plus offset"),
         ("nvnBufferGetSize", buffer_get_size, "the buffer's size"),
-        ("nvnBufferGetMemoryPool", buffer_get_memory_pool, "the buffer's pool"),
-        ("nvnBufferGetMemoryOffset", buffer_get_memory_offset, "the buffer's offset in its pool"),
-        ("nvnBufferFlushMappedRange", coherent, "guest memory is read in place, so it is coherent"),
-        ("nvnBufferInvalidateMappedRange", coherent, "guest memory is read in place, so it is coherent"),
+        (
+            "nvnBufferGetMemoryPool",
+            buffer_get_memory_pool,
+            "the buffer's pool",
+        ),
+        (
+            "nvnBufferGetMemoryOffset",
+            buffer_get_memory_offset,
+            "the buffer's offset in its pool",
+        ),
+        (
+            "nvnBufferFlushMappedRange",
+            coherent,
+            "guest memory is read in place, so it is coherent",
+        ),
+        (
+            "nvnBufferInvalidateMappedRange",
+            coherent,
+            "guest memory is read in place, so it is coherent",
+        ),
         ("nvnBufferFinalize", buffer_finalize, "forgets the buffer"),
         ("nvnSyncInitialize", sync_initialize, "a host fence"),
         ("nvnSyncFinalize", sync_finalize, "forgets the fence"),
-        ("nvnQueueFenceSync", queue_fence_sync, "signalled at once: queue work completes before the call returns"),
-        ("nvnSyncWait", sync_wait, "already signalled when fenced, timeout otherwise"),
-        ("nvnQueueWaitSync", queue_wait_sync, "the host queue is in order and synchronous"),
+        (
+            "nvnQueueFenceSync",
+            queue_fence_sync,
+            "signalled at once: queue work completes before the call returns",
+        ),
+        (
+            "nvnSyncWait",
+            sync_wait,
+            "already signalled when fenced, timeout otherwise",
+        ),
+        (
+            "nvnQueueWaitSync",
+            queue_wait_sync,
+            "the host queue is in order and synchronous",
+        ),
         ("nvnQueueFlush", queue_flush, "submitted work has executed"),
         ("nvnQueueFinish", queue_flush, "submitted work has executed"),
-        ("nvnQueueGetError", queue_get_error, "no GPU error has occurred"),
+        (
+            "nvnQueueGetError",
+            queue_get_error,
+            "no GPU error has occurred",
+        ),
         ("nvnQueueFinalize", queue_finalize, "forgets the queue"),
-        ("nvnQueueGetTotalCommandMemoryUsed", zero, "host queues use none of the game's queue memory"),
-        ("nvnQueueGetTotalControlMemoryUsed", zero, "host queues use none of the game's queue memory"),
-        ("nvnQueueGetTotalComputeMemoryUsed", zero, "host queues use none of the game's queue memory"),
+        (
+            "nvnQueueGetTotalCommandMemoryUsed",
+            zero,
+            "host queues use none of the game's queue memory",
+        ),
+        (
+            "nvnQueueGetTotalControlMemoryUsed",
+            zero,
+            "host queues use none of the game's queue memory",
+        ),
+        (
+            "nvnQueueGetTotalComputeMemoryUsed",
+            zero,
+            "host queues use none of the game's queue memory",
+        ),
         ("nvnQueueResetMemoryUsageCounts", zero, "nothing to reset"),
     ];
     for (name, handler, claim) in table {

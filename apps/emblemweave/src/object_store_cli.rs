@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use crate::object_store::{
-    ObjectLiftStoreManager, ObjectStoreConfig, LiftStoreConfig, ObjectType, ObjectStoreStats, LiftStoreStats,
-    store_build_artifacts_on_promote,
-};
 use crate::build_versioning::{BuildVersionManager, BuildVersioningConfig};
-use crate::toolchain_manager::{ConcurrencyInfo, BuildConfig};
+use crate::object_store::{
+    store_build_artifacts_on_promote, LiftStoreConfig, LiftStoreStats, ObjectLiftStoreManager,
+    ObjectStoreConfig, ObjectStoreStats, ObjectType,
+};
+use crate::toolchain_manager::{BuildConfig, ConcurrencyInfo};
 
 #[derive(Parser)]
 #[command(name = "ew-object-store", about = "EmblemWeave Object/Lift Store CLI")]
@@ -238,7 +238,11 @@ pub fn run(cli: Cli) -> Result<()> {
     let version_manager = BuildVersionManager::new(version_config)?;
 
     match cli.command {
-        Commands::Store { file, type_, build_ts } => {
+        Commands::Store {
+            file,
+            type_,
+            build_ts,
+        } => {
             let object_type = parse_object_type(&type_)?;
             let hash = store.store_object(&file, object_type, build_ts)?;
             println!("Stored object: {}", hash);
@@ -258,7 +262,11 @@ pub fn run(cli: Cli) -> Result<()> {
 
         Commands::StorePromoted { timestamp } => {
             let hashes = store_build_artifacts_on_promote(&mut store, &version_manager, timestamp)?;
-            println!("Stored {} artifacts from promoted build {}", hashes.len(), timestamp);
+            println!(
+                "Stored {} artifacts from promoted build {}",
+                hashes.len(),
+                timestamp
+            );
             for hash in &hashes {
                 println!("  {}", hash);
             }
@@ -269,12 +277,23 @@ pub fn run(cli: Cli) -> Result<()> {
             println!("Retrieved object {} to {}", sha256, dest.display());
         }
 
-        Commands::RecordLift { name, inputs, outputs, command, working_dir, build_ts, env } => {
-            let input_hashes: Vec<String> = inputs.split(',').map(|s| s.trim().to_string()).collect();
-            let output_hashes: Vec<String> = outputs.split(',').map(|s| s.trim().to_string()).collect();
+        Commands::RecordLift {
+            name,
+            inputs,
+            outputs,
+            command,
+            working_dir,
+            build_ts,
+            env,
+        } => {
+            let input_hashes: Vec<String> =
+                inputs.split(',').map(|s| s.trim().to_string()).collect();
+            let output_hashes: Vec<String> =
+                outputs.split(',').map(|s| s.trim().to_string()).collect();
 
             let env_vars = if let Some(env_str) = env {
-                env_str.split(',')
+                env_str
+                    .split(',')
                     .filter_map(|s| {
                         let parts: Vec<&str> = s.splitn(2, '=').collect();
                         if parts.len() == 2 {
@@ -302,9 +321,18 @@ pub fn run(cli: Cli) -> Result<()> {
         }
 
         Commands::CheckLift { lift_hash, inputs } => {
-            let input_hashes: Vec<String> = inputs.split(',').map(|s| s.trim().to_string()).collect();
+            let input_hashes: Vec<String> =
+                inputs.split(',').map(|s| s.trim().to_string()).collect();
             let can_reuse = store.can_reuse_lift(&lift_hash, &input_hashes);
-            println!("Lift {}: {}", lift_hash, if can_reuse { "CAN REUSE" } else { "CANNOT REUSE" });
+            println!(
+                "Lift {}: {}",
+                lift_hash,
+                if can_reuse {
+                    "CAN REUSE"
+                } else {
+                    "CANNOT REUSE"
+                }
+            );
         }
 
         Commands::InvalidateLifts { build_ts } => {
@@ -312,9 +340,14 @@ pub fn run(cli: Cli) -> Result<()> {
             println!("Invalidated {} lifts for build {}", count, build_ts);
         }
 
-        Commands::ListObjects { type_, unreferenced, limit } => {
+        Commands::ListObjects {
+            type_,
+            unreferenced,
+            limit,
+        } => {
             let filter_type = type_.as_deref().and_then(parse_object_type_opt);
-            let objects: Vec<_> = store.objects
+            let objects: Vec<_> = store
+                .objects
                 .values()
                 .filter(|o| filter_type.map_or(true, |t| o.object_type == t))
                 .filter(|o| !unreferenced || o.ref_count == 0)
@@ -326,7 +359,10 @@ pub fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
 
-            println!("{:<64} {:>10} {:>8} {:>6} {:>12} {}", "SHA256", "SIZE", "TYPE", "REFS", "BUILDS", "EXT");
+            println!(
+                "{:<64} {:>10} {:>8} {:>6} {:>12} {}",
+                "SHA256", "SIZE", "TYPE", "REFS", "BUILDS", "EXT"
+            );
             println!("{}", "-".repeat(110));
 
             for obj in objects {
@@ -335,7 +371,8 @@ pub fn run(cli: Cli) -> Result<()> {
                 let builds = obj.build_timestamps.len();
                 let ext = obj.extension.as_deref().unwrap_or("");
 
-                println!("{:<64} {:>10} {:>8} {:>6} {:>12} {}",
+                println!(
+                    "{:<64} {:>10} {:>8} {:>6} {:>12} {}",
                     &obj.sha256[..64.min(obj.sha256.len())],
                     size_str,
                     type_str,
@@ -346,8 +383,13 @@ pub fn run(cli: Cli) -> Result<()> {
             }
         }
 
-        Commands::ListLifts { build_ts, valid, limit } => {
-            let lifts: Vec<_> = store.lifts
+        Commands::ListLifts {
+            build_ts,
+            valid,
+            limit,
+        } => {
+            let lifts: Vec<_> = store
+                .lifts
                 .values()
                 .filter(|l| build_ts.map_or(true, |ts| l.build_timestamp == ts))
                 .filter(|l| !valid || l.is_valid)
@@ -359,11 +401,15 @@ pub fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
 
-            println!("{:<64} {:>20} {:>8} {:>10} {:>12} {}", "SHA256", "NAME", "VALID", "INPUTS", "OUTPUTS", "BUILD");
+            println!(
+                "{:<64} {:>20} {:>8} {:>10} {:>12} {}",
+                "SHA256", "NAME", "VALID", "INPUTS", "OUTPUTS", "BUILD"
+            );
             println!("{}", "-".repeat(130));
 
             for lift in lifts {
-                println!("{:<64} {:>20} {:>8} {:>10} {:>12} {}",
+                println!(
+                    "{:<64} {:>20} {:>8} {:>10} {:>12} {}",
                     &lift.sha256[..64.min(lift.sha256.len())],
                     &lift.name[..20.min(lift.name.len())],
                     if lift.is_valid { "yes" } else { "no" },
@@ -438,7 +484,11 @@ fn print_object_stats(stats: &ObjectStoreStats) {
     println!("Object Store Statistics");
     println!("======================");
     println!("Total objects:       {}", stats.total_objects);
-    println!("Total size:          {} ({:.2} MB)", stats.total_size_bytes, stats.total_size_bytes as f64 / 1_048_576.0);
+    println!(
+        "Total size:          {} ({:.2} MB)",
+        stats.total_size_bytes,
+        stats.total_size_bytes as f64 / 1_048_576.0
+    );
     println!("Total references:    {}", stats.total_refs);
     println!("Unreferenced:        {}", stats.unreferenced_objects);
     println!();
@@ -454,7 +504,11 @@ fn print_lift_stats(stats: &LiftStoreStats) {
     println!("Total lifts:         {}", stats.total_lifts);
     println!("Valid lifts:         {}", stats.valid_lifts);
     println!("Invalid lifts:       {}", stats.invalid_lifts);
-    println!("Total output size:   {} ({:.2} MB)", stats.total_output_size_bytes, stats.total_output_size_bytes as f64 / 1_048_576.0);
+    println!(
+        "Total output size:   {} ({:.2} MB)",
+        stats.total_output_size_bytes,
+        stats.total_output_size_bytes as f64 / 1_048_576.0
+    );
 }
 
 #[cfg(test)]

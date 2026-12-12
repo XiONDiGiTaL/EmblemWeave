@@ -117,7 +117,11 @@ pub fn choose(f: &Features) -> Result<Variant, String> {
         missing.push("POPCNT");
     }
     if !missing.is_empty() {
-        let brand = if f.brand.is_empty() { "this processor".to_string() } else { f.brand.clone() };
+        let brand = if f.brand.is_empty() {
+            "this processor".to_string()
+        } else {
+            f.brand.clone()
+        };
         return Err(format!(
             "{brand} lacks {}, which every build of the game code needs. The game cannot run on it: the engine needs an Intel Nehalem (2008) or AMD Bulldozer (2011) or newer processor.",
             missing.join(", ")
@@ -159,7 +163,9 @@ pub fn probe() -> Features {
                 }
             }
         }
-        f.brand = String::from_utf8_lossy(&brand).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
+        f.brand = String::from_utf8_lossy(&brand)
+            .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+            .to_string();
         let max_leaf = leaf0.eax;
 
         let leaf1 = __cpuid(1);
@@ -196,7 +202,11 @@ pub fn probe() -> Features {
 
 /// One line for the log and the Diagnostics page.
 pub fn summary(f: &Features, chosen: &Result<Variant, String>) -> String {
-    let brand = if f.brand.is_empty() { "unknown processor".to_string() } else { f.brand.clone() };
+    let brand = if f.brand.is_empty() {
+        "unknown processor".to_string()
+    } else {
+        f.brand.clone()
+    };
     let yes = |b: bool| if b { "yes" } else { "no" };
     let build = match chosen {
         Ok(v) => format!("{} build ({})", v.key(), v.label()),
@@ -232,11 +242,19 @@ mod tests {
     }
 
     fn piledriver() -> Features {
-        Features { fma: true, ..sandy() }
+        Features {
+            fma: true,
+            ..sandy()
+        }
     }
 
     fn haswell() -> Features {
-        Features { avx2: true, bmi2: true, fma: true, ..sandy() }
+        Features {
+            avx2: true,
+            bmi2: true,
+            fma: true,
+            ..sandy()
+        }
     }
 
     #[test]
@@ -253,13 +271,19 @@ mod tests {
 
     #[test]
     fn a_missing_bmi2_falls_back_to_fma() {
-        let f = Features { bmi2: false, ..haswell() };
+        let f = Features {
+            bmi2: false,
+            ..haswell()
+        };
         assert_eq!(choose(&f), Ok(Variant::Fma));
     }
 
     #[test]
     fn a_missing_avx2_falls_back_to_fma() {
-        let f = Features { avx2: false, ..haswell() };
+        let f = Features {
+            avx2: false,
+            ..haswell()
+        };
         assert_eq!(choose(&f), Ok(Variant::Fma));
     }
 
@@ -270,21 +294,39 @@ mod tests {
 
     #[test]
     fn fma3_without_a_usable_ymm_state_is_not_enough() {
-        let f = Features { avx: false, ..haswell() };
+        let f = Features {
+            avx: false,
+            ..haswell()
+        };
         assert_eq!(choose(&f), Ok(Variant::Compat));
     }
 
     #[test]
     fn core2_is_refused_and_named() {
-        let f = Features { brand: "Intel(R) Core(TM)2 Duo".into(), cx16: false, sse42: false, popcnt: false, avx: false, avx2: false, fma: false, bmi2: false };
+        let f = Features {
+            brand: "Intel(R) Core(TM)2 Duo".into(),
+            cx16: false,
+            sse42: false,
+            popcnt: false,
+            avx: false,
+            avx2: false,
+            fma: false,
+            bmi2: false,
+        };
         let why = choose(&f).unwrap_err();
         assert!(why.contains("Core(TM)2 Duo"), "{why}");
-        assert!(why.contains("SSE4.2") && why.contains("POPCNT") && why.contains("CMPXCHG16B"), "{why}");
+        assert!(
+            why.contains("SSE4.2") && why.contains("POPCNT") && why.contains("CMPXCHG16B"),
+            "{why}"
+        );
     }
 
     #[test]
     fn a_processor_without_cmpxchg16b_is_refused() {
-        let f = Features { cx16: false, ..sandy() };
+        let f = Features {
+            cx16: false,
+            ..sandy()
+        };
         let why = choose(&f).unwrap_err();
         assert!(why.contains("CMPXCHG16B"), "{why}");
     }

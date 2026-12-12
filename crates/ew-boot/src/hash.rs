@@ -73,7 +73,8 @@ fn hash_len_0_to_16(s: &[u8]) -> u64 {
         let c = s[s.len() - 1] as u32;
         let y = a.wrapping_add(b << 8);
         let z = (len as u32).wrapping_add(c << 2);
-        return shift_mix((y as u64).wrapping_mul(K2) ^ (z as u64).wrapping_mul(K3)).wrapping_mul(K2);
+        return shift_mix((y as u64).wrapping_mul(K2) ^ (z as u64).wrapping_mul(K3))
+            .wrapping_mul(K2);
     }
     K2
 }
@@ -118,7 +119,11 @@ fn weak_hash_len_32(s: &[u8], a: u64, b: u64) -> (u64, u64) {
 fn hash_len_33_to_64(s: &[u8]) -> u64 {
     let len = s.len();
     let mut z = load64(s, 24);
-    let mut a = load64(s, 0).wrapping_add((len as u64).wrapping_add(load64(s, len - 16)).wrapping_mul(K0));
+    let mut a = load64(s, 0).wrapping_add(
+        (len as u64)
+            .wrapping_add(load64(s, len - 16))
+            .wrapping_mul(K0),
+    );
     let mut b = rotate(a.wrapping_add(z), 52);
     let mut c = rotate(a, 37);
     a = a.wrapping_add(load64(s, 8));
@@ -179,12 +184,7 @@ pub fn hash_memory(bytes: &[u8]) -> u64 {
             37,
         )
         .wrapping_mul(K1);
-        y = rotate(
-            y.wrapping_add(v.1)
-                .wrapping_add(load64(bytes, s + 48)),
-            42,
-        )
-        .wrapping_mul(K1);
+        y = rotate(y.wrapping_add(v.1).wrapping_add(load64(bytes, s + 48)), 42).wrapping_mul(K1);
         x ^= w.1;
         y = y.wrapping_add(v.0).wrapping_add(load64(bytes, s + 40));
         z = rotate(z.wrapping_add(w.0), 33).wrapping_mul(K1);
@@ -223,9 +223,15 @@ mod tests {
             ("abc", 4220206313085259313),
             ("hello", 235368941344721064),
             ("__hash_memory", 11594394653592560679),
-            ("The quick brown fox jumps over the lazy dog", 2788641486023529557),
+            (
+                "The quick brown fox jumps over the lazy dog",
+                2788641486023529557,
+            ),
             ("0123456789012345678901234567890123", 6751152006802866904),
-            ("0123456789012345678901234567890123456789", 5006506542363679120),
+            (
+                "0123456789012345678901234567890123456789",
+                5006506542363679120,
+            ),
         ];
         for (input, expected) in cases {
             assert_eq!(
@@ -248,6 +254,10 @@ mod tests {
         let b = hash_memory(&bytes);
         assert_eq!(a, b, "hash must be deterministic");
         bytes[127] ^= 1;
-        assert_ne!(a, hash_memory(&bytes), "a changed byte must change the hash");
+        assert_ne!(
+            a,
+            hash_memory(&bytes),
+            "a changed byte must change the hash"
+        );
     }
 }

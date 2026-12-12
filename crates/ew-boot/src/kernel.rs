@@ -21,7 +21,9 @@ const OK: u64 = 0;
 const TIMED_OUT: u64 = 0xEA01;
 
 fn r32(state: &State, a: u64) -> Result<u32, HostResult> {
-    Ok(u32::from_le_bytes(read_bytes(state, a, 4)?.try_into().unwrap()))
+    Ok(u32::from_le_bytes(
+        read_bytes(state, a, 4)?.try_into().unwrap(),
+    ))
 }
 
 fn w32(state: &mut State, a: u64, v: u32) -> Result<(), HostResult> {
@@ -62,7 +64,10 @@ fn arbitrate_lock(state: &mut State) -> HostResult {
         ));
         state.x[0] = 0;
     }
-    HostResult::Block { resume: arbitrate_lock, timed: false }
+    HostResult::Block {
+        resume: arbitrate_lock,
+        timed: false,
+    }
 }
 
 /// `svc 0x1B ArbitrateUnlock(address)`: free the lock so a waiter can take it.
@@ -112,11 +117,17 @@ fn wait_key_resume(state: &mut State) -> HostResult {
         if timeout == 0 {
             return HostResult::Returned(TIMED_OUT);
         }
-        return HostResult::Block { resume: wait_key_resume, timed: timeout > 0 };
+        return HostResult::Block {
+            resume: wait_key_resume,
+            timed: timeout > 0,
+        };
     }
     let word = t!(r32(state, mutex));
     if word & !WAITERS != 0 && word & !WAITERS != tag {
-        return HostResult::Block { resume: retake_mutex, timed: false };
+        return HostResult::Block {
+            resume: retake_mutex,
+            timed: false,
+        };
     }
     t!(w32(state, mutex, tag));
     HostResult::Returned(OK)
@@ -126,7 +137,10 @@ fn retake_mutex(state: &mut State) -> HostResult {
     let (mutex, tag) = (state.x[0], state.x[2] as u32);
     let word = t!(r32(state, mutex));
     if word & !WAITERS != 0 && word & !WAITERS != tag {
-        return HostResult::Block { resume: retake_mutex, timed: false };
+        return HostResult::Block {
+            resume: retake_mutex,
+            timed: false,
+        };
     }
     t!(w32(state, mutex, tag));
     HostResult::Returned(OK)
@@ -138,7 +152,11 @@ fn signal_key(state: &mut State) -> HostResult {
     let (key, count) = (state.x[0], state.x[1] as i32);
     keys(state, |k| {
         let n = k.tokens.entry(key).or_insert(0);
-        *n = if count < 0 { u32::MAX as u64 } else { *n + count as u64 };
+        *n = if count < 0 {
+            u32::MAX as u64
+        } else {
+            *n + count as u64
+        };
     });
     HostResult::Returned(OK)
 }
@@ -165,26 +183,45 @@ fn output_debug_string(state: &mut State) -> HostResult {
 
 /// `svc 0x26 Break(reason, arg, size)`: the guest asked to stop.
 fn break_(state: &mut State) -> HostResult {
-    HostResult::Unavailable(format!("the guest called svcBreak (reason 0x{:x}, 0x{:x}, 0x{:x})", state.x[0], state.x[1], state.x[2]))
+    HostResult::Unavailable(format!(
+        "the guest called svcBreak (reason 0x{:x}, 0x{:x}, 0x{:x})",
+        state.x[0], state.x[1], state.x[2]
+    ))
 }
 
 /// `svc 0x25 GetThreadId(handle)`: returns the id in x1.
 fn get_thread_id(state: &mut State) -> HostResult {
     let handle = state.x[1] as u32;
     let me = my_handle(state);
-    state.x[1] = if handle == 0xFFFF_8000 { me as u64 } else { handle as u64 };
+    state.x[1] = if handle == 0xFFFF_8000 {
+        me as u64
+    } else {
+        handle as u64
+    };
     HostResult::Returned(OK)
 }
 
 pub fn register(s: &mut HostServices) {
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
         ("svc:0xb", sleep_thread, "yields to the other guest threads"),
-        ("svc:0x1a", arbitrate_lock, "waits until the lock word is free, then takes it"),
+        (
+            "svc:0x1a",
+            arbitrate_lock,
+            "waits until the lock word is free, then takes it",
+        ),
         ("svc:0x1b", arbitrate_unlock, "frees the lock word"),
         ("svc:0x1c", wait_key, "condition wait on a guest address"),
-        ("svc:0x1d", signal_key, "condition signal on a guest address"),
+        (
+            "svc:0x1d",
+            signal_key,
+            "condition signal on a guest address",
+        ),
         ("svc:0x1e", get_system_tick, "the host clock at 19.2 MHz"),
-        ("svc:0x25", get_thread_id, "the thread's handle serves as its id"),
+        (
+            "svc:0x25",
+            get_thread_id,
+            "the thread's handle serves as its id",
+        ),
         ("svc:0x26", break_, "stops the run with the guest's reason"),
         ("svc:0x27", output_debug_string, "kept in the host log"),
     ];

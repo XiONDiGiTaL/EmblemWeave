@@ -50,7 +50,11 @@ fn parse() -> Result<Args, String> {
 
 fn default_cc() -> PathBuf {
     let llvm = PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe");
-    if llvm.is_file() { llvm } else { PathBuf::from("clang") }
+    if llvm.is_file() {
+        llvm
+    } else {
+        PathBuf::from("clang")
+    }
 }
 
 /// Contiguous groups of functions of roughly equal instruction count.
@@ -76,7 +80,9 @@ fn shards(funcs: &[ew_lift::LiftedFunction], n: usize) -> Vec<&[ew_lift::LiftedF
 /// Compiler processes to run at once: half the cores, and no more than one
 /// per 3 GiB of physical memory, so the machine stays usable.
 fn jobs() -> usize {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
     let mem_gib = physical_memory_gib().unwrap_or(16);
     (cores / 2).min((mem_gib / 3) as usize).max(1)
 }
@@ -125,7 +131,12 @@ fn own_blocks(funcs: &mut Vec<ew_lift::LiftedFunction>) {
     funcs.retain(|f| !f.blocks.is_empty());
 }
 
-fn compile_all(cc: &Path, opt: &str, out: &Path, sources: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+fn compile_all(
+    cc: &Path,
+    opt: &str,
+    out: &Path,
+    sources: &[PathBuf],
+) -> Result<Vec<PathBuf>, String> {
     let threads = jobs();
     eprintln!("compiling {} files, {threads} at a time", sources.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -150,7 +161,14 @@ fn compile_all(cc: &Path, opt: &str, out: &Path, sources: &[PathBuf]) -> Result<
                     cmd.creation_flags(0x0000_4000);
                 }
                 let r = cmd
-                    .args(["-std=c11", &format!("-O{opt}"), "-c", "-w", "-fno-strict-aliasing", "-I"])
+                    .args([
+                        "-std=c11",
+                        &format!("-O{opt}"),
+                        "-c",
+                        "-w",
+                        "-fno-strict-aliasing",
+                        "-I",
+                    ])
                     .arg(out)
                     .arg(src)
                     .arg("-o")
@@ -158,8 +176,19 @@ fn compile_all(cc: &Path, opt: &str, out: &Path, sources: &[PathBuf]) -> Result<
                     .output();
                 match r {
                     Ok(o) if o.status.success() => {}
-                    Ok(o) => failed.lock().unwrap().push(format!("{}: {}", src.display(), String::from_utf8_lossy(&o.stderr).lines().take(4).collect::<Vec<_>>().join(" | "))),
-                    Err(e) => failed.lock().unwrap().push(format!("{}: {e}", src.display())),
+                    Ok(o) => failed.lock().unwrap().push(format!(
+                        "{}: {}",
+                        src.display(),
+                        String::from_utf8_lossy(&o.stderr)
+                            .lines()
+                            .take(4)
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    )),
+                    Err(e) => failed
+                        .lock()
+                        .unwrap()
+                        .push(format!("{}: {e}", src.display())),
                 }
                 let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if n % 16 == 0 || n == sources.len() {
@@ -170,7 +199,11 @@ fn compile_all(cc: &Path, opt: &str, out: &Path, sources: &[PathBuf]) -> Result<
     });
     let failed = failed.into_inner().unwrap();
     if !failed.is_empty() {
-        return Err(format!("{} shards failed:\n{}", failed.len(), failed.join("\n")));
+        return Err(format!(
+            "{} shards failed:\n{}",
+            failed.len(),
+            failed.join("\n")
+        ));
     }
     Ok(sources.iter().map(|s| s.with_extension("o")).collect())
 }
@@ -196,8 +229,17 @@ fn run() -> Result<(), String> {
     let a = parse()?;
     let t0 = std::time::Instant::now();
     let module = ew_boot::Module::from_dir(&a.module).map_err(|e| format!("{e:#}"))?;
-    let segments: Vec<(u64, &[u8])> = vec![(module.rodata_addr, &module.rodata), (module.data_addr, &module.data)];
-    let opts = ew_lift::LiftOptions { module: "app".into(), max_functions: a.limit, max_insns: 4096, own_blocks: true, ..Default::default() };
+    let segments: Vec<(u64, &[u8])> = vec![
+        (module.rodata_addr, &module.rodata),
+        (module.data_addr, &module.data),
+    ];
+    let opts = ew_lift::LiftOptions {
+        module: "app".into(),
+        max_functions: a.limit,
+        max_insns: 4096,
+        own_blocks: true,
+        ..Default::default()
+    };
     let (report, mut funcs) = ew_lift::lift_text_in(&module.text, &segments, &opts);
     let lifted: usize = funcs.iter().map(|f| f.insn_count()).sum();
     own_blocks(&mut funcs);
@@ -217,7 +259,10 @@ fn run() -> Result<(), String> {
     let header_changed = write_if_changed(&a.out.join("ew_aarch64.h"), ew_lift::RUNTIME_HEADER)?;
     write_if_changed(&a.out.join("ew_dispatch.h"), ew_lift::dispatch_header())?;
     if header_changed {
-        for old in std::fs::read_dir(&a.out).map_err(|e| e.to_string())?.flatten() {
+        for old in std::fs::read_dir(&a.out)
+            .map_err(|e| e.to_string())?
+            .flatten()
+        {
             if old.file_name().to_string_lossy().ends_with(".o") {
                 let _ = std::fs::remove_file(old.path());
             }
@@ -235,19 +280,29 @@ fn run() -> Result<(), String> {
         sources.push(path);
         table.push_str(&format!("extern const ew_func_entry {name}_blocks[];\nextern const unsigned {name}_block_count;\n"));
     }
-    table.push_str(&format!("\n__declspec(dllexport) unsigned ew_native_shards(void) {{ return {}u; }}\n\n", parts.len()));
+    table.push_str(&format!(
+        "\n__declspec(dllexport) unsigned ew_native_shards(void) {{ return {}u; }}\n\n",
+        parts.len()
+    ));
     table.push_str("__declspec(dllexport) const ew_func_entry *ew_native_shard(unsigned i, unsigned *count)\n{\n    switch (i) {\n");
     for i in 0..parts.len() {
-        table.push_str(&format!("    case {i}u: *count = app_{i:04}_block_count; return app_{i:04}_blocks;\n"));
+        table.push_str(&format!(
+            "    case {i}u: *count = app_{i:04}_block_count; return app_{i:04}_blocks;\n"
+        ));
     }
     table.push_str("    default: *count = 0; return 0;\n    }\n}\n");
     let table_path = a.out.join("app_table.c");
     write_if_changed(&table_path, &table)?;
     sources.push(table_path);
     // Shards left over from a larger build.
-    for old in std::fs::read_dir(&a.out).map_err(|e| e.to_string())?.flatten() {
+    for old in std::fs::read_dir(&a.out)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let p = old.path();
-        let keep = sources.iter().any(|s| *s == p || s.with_extension("o") == p);
+        let keep = sources
+            .iter()
+            .any(|s| *s == p || s.with_extension("o") == p);
         let n = old.file_name().to_string_lossy().into_owned();
         if n.starts_with("app_") && !keep && (n.ends_with(".c") || n.ends_with(".o")) {
             let _ = std::fs::remove_file(p);
@@ -265,7 +320,14 @@ fn run() -> Result<(), String> {
         .output()
         .map_err(|e| format!("linking: {e}"))?;
     if !o.status.success() {
-        return Err(format!("linking failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(10).collect::<Vec<_>>().join("\n")));
+        return Err(format!(
+            "linking failed: {}",
+            String::from_utf8_lossy(&o.stderr)
+                .lines()
+                .take(10)
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
     }
     eprintln!("linked {} in {:.1?}", dll.display(), t0.elapsed());
     Ok(())

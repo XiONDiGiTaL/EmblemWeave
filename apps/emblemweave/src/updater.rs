@@ -198,7 +198,10 @@ pub(crate) fn asset_from_json(v: &serde_json::Value) -> Option<Asset> {
 /// The first 64-character hex run after `marker`. The release notes quote the zip's hash as
 /// `` `sha256` of the zip: `<hash>` ``, which older releases publish even when GitHub records no asset digest.
 fn sha256_after(text: &str, marker: &str) -> Option<String> {
-    let start = text.to_ascii_lowercase().find(&marker.to_ascii_lowercase())? + marker.len();
+    let start = text
+        .to_ascii_lowercase()
+        .find(&marker.to_ascii_lowercase())?
+        + marker.len();
     let bytes = text.as_bytes();
     let mut i = start;
     while i + 64 <= bytes.len() {
@@ -744,7 +747,9 @@ fn next_old_version_name(old_versions: &Path) -> String {
 /// Put the most recent kept build back (the one with the highest version number).
 pub fn restore_previous() -> Result<(), String> {
     let exes = backup_exes();
-    let backup = exes.last().ok_or("there is no previous version to go back to")?;
+    let backup = exes
+        .last()
+        .ok_or("there is no previous version to go back to")?;
     let target = current_exe().ok_or("the launcher's own path is unknown")?;
     let tmp = std::env::temp_dir().join(format!("emblemweave-rollback-{}.exe", std::process::id()));
     std::fs::copy(backup, &tmp).map_err(|e| format!("reading the previous version: {e}"))?;
@@ -924,7 +929,13 @@ mod tests {
     fn only_recomplauncher_one_leaves_updates_to_recomplauncher() {
         let with = |value: Option<&str>| {
             let value = value.map(str::to_string);
-            managed_by_recomplauncher_from(&move |k| if k == "RECOMPLAUNCHER" { value.clone() } else { None })
+            managed_by_recomplauncher_from(&move |k| {
+                if k == "RECOMPLAUNCHER" {
+                    value.clone()
+                } else {
+                    None
+                }
+            })
         };
         assert!(with(Some("1")));
         assert!(!with(None));
@@ -1255,10 +1266,7 @@ mod tests {
         assert_eq!(r.version, Some((0, 9, 0)));
         assert_eq!(r.notes, "Big changes.");
         assert!(r.page.ends_with("v0.9.0"));
-        assert_eq!(
-            r.asset.unwrap().name,
-            "EmblemWeave-v0.9.0-windows-x64.zip"
-        );
+        assert_eq!(r.asset.unwrap().name, "EmblemWeave-v0.9.0-windows-x64.zip");
     }
 
     /// GitHub records a digest and size for each asset; the release's manifest is found beside the zip, and the notes'
@@ -1320,11 +1328,8 @@ mod tests {
             }
         });
         let text = body.to_string();
-        let (got, size) = expected_from_manifest(
-            text.as_bytes(),
-            "EmblemWeave-v0.9.0-windows-x64.zip",
-        )
-        .unwrap();
+        let (got, size) =
+            expected_from_manifest(text.as_bytes(), "EmblemWeave-v0.9.0-windows-x64.zip").unwrap();
         assert_eq!(got, sha);
         assert_eq!(size, Some(1234));
         assert!(
@@ -1379,7 +1384,10 @@ mod tests {
         let good = zip_with_launcher();
         std::fs::write(&path, &good).unwrap();
         let release = release_for_zip(name, sha256_file(&path).unwrap(), good.len() as u64);
-        assert!(verify_download(&path, &release).is_ok(), "the intact download passes");
+        assert!(
+            verify_download(&path, &release).is_ok(),
+            "the intact download passes"
+        );
 
         let mut corrupted = good.clone();
         let at = corrupted.len() / 2;

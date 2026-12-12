@@ -9,8 +9,22 @@ use crate::widgets::{self, Tone};
 use crate::App;
 use eframe::egui;
 
-const MODES: &[&str] = &["Automatic", "Conservative", "Balanced", "Aggressive", "Manual"];
-const SCENES: &[&str] = &["Auto", "Exploration", "Crowded", "Combat", "Cinematic", "Menu", "Loading"];
+const MODES: &[&str] = &[
+    "Automatic",
+    "Conservative",
+    "Balanced",
+    "Aggressive",
+    "Manual",
+];
+const SCENES: &[&str] = &[
+    "Auto",
+    "Exploration",
+    "Crowded",
+    "Combat",
+    "Cinematic",
+    "Menu",
+    "Loading",
+];
 const RESIDENCY: &[&str] = &["Automatic", "On", "Off"];
 
 fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str]) {
@@ -29,29 +43,59 @@ fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str]) {
         });
 }
 
-fn number(ui: &mut egui::Ui, p: &theme::Palette, value: &mut u32, range: std::ops::RangeInclusive<f32>, suffix: &'static str) {
+fn number(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &'static str,
+) {
     let mut v = *value as f32;
-    if widgets::Slider::new(&mut v, range).suffix(suffix).show(ui, p).changed() {
+    if widgets::Slider::new(&mut v, range)
+        .suffix(suffix)
+        .show(ui, p)
+        .changed()
+    {
         *value = v.round() as u32;
     }
 }
 
 /// The game's own recent frame times. They are measured by the runtime and published once a second; the launcher only draws them.
-fn game_frame_history(s: &crate::performance::RuntimeStatus, ui: &mut egui::Ui, p: &theme::Palette) {
+fn game_frame_history(
+    s: &crate::performance::RuntimeStatus,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     if s.frame_history_ms.len() < 2 {
         return;
     }
     ui.add_space(theme::SPACE_S);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(860.0), 110.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(860.0), 110.0),
+        egui::Sense::hover(),
+    );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(6), crate::theme::alpha(p.panel_hi, 90));
+    painter.rect_filled(
+        rect,
+        egui::CornerRadius::same(6),
+        crate::theme::alpha(p.panel_hi, 90),
+    );
     let ceil = (s.p99_ms * 1.5).clamp(20.0, 100.0) as f32;
     let fps = if s.target_fps > 0 { s.target_fps } else { 60 };
     let target = 1000.0 / fps as f32;
     let y = |ms: f32| rect.bottom() - (ms / ceil).clamp(0.0, 1.0) * rect.height();
-    for (ms, label) in [(target, format!("{fps} fps")), (target * 2.0, format!("{} fps", (fps / 2).max(1)))] {
+    for (ms, label) in [
+        (target, format!("{fps} fps")),
+        (target * 2.0, format!("{} fps", (fps / 2).max(1))),
+    ] {
         if ms < ceil {
-            painter.line_segment([egui::pos2(rect.left(), y(ms)), egui::pos2(rect.right(), y(ms))], egui::Stroke::new(1.0_f32, crate::theme::alpha(p.muted, 60)));
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left(), y(ms)),
+                    egui::pos2(rect.right(), y(ms)),
+                ],
+                egui::Stroke::new(1.0_f32, crate::theme::alpha(p.muted, 60)),
+            );
             painter.text(
                 egui::pos2(rect.right() - 4.0, y(ms) - 7.0),
                 egui::Align2::RIGHT_BOTTOM,
@@ -67,7 +111,10 @@ fn game_frame_history(s: &crate::performance::RuntimeStatus, ui: &mut egui::Ui, 
         let x = rect.left() + i as f32 * step;
         let h = (ms / ceil).clamp(0.0, 1.0) * rect.height();
         painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(x, rect.bottom() - h), egui::pos2(x + step.max(1.0), rect.bottom())),
+            egui::Rect::from_min_max(
+                egui::pos2(x, rect.bottom() - h),
+                egui::pos2(x + step.max(1.0), rect.bottom()),
+            ),
             0,
             crate::theme::alpha(p.accent, 150),
         );
@@ -83,7 +130,11 @@ fn game_frame_history(s: &crate::performance::RuntimeStatus, ui: &mut egui::Ui, 
     );
 }
 
-fn runtime(status: Option<&crate::performance::RuntimeStatus>, ui: &mut egui::Ui, p: &theme::Palette) {
+fn runtime(
+    status: Option<&crate::performance::RuntimeStatus>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     let Some(s) = status else {
         ui.label(
             crate::i18n::text(
@@ -120,7 +171,11 @@ fn runtime(status: Option<&crate::performance::RuntimeStatus>, ui: &mut egui::Ui
             ("Replay", format!("{:.2} ms", s.replay_ms)),
             (
                 "VRAM",
-                if s.vram_percent >= 0 { format!("{}%", s.vram_percent) } else { "unknown".into() },
+                if s.vram_percent >= 0 {
+                    format!("{}%", s.vram_percent)
+                } else {
+                    "unknown".into()
+                },
             ),
             ("Shaders", format!("{} waiting", s.shader_backlog)),
             ("Mip offset", format!("{:+.2}", s.mip_bias)),
@@ -134,10 +189,13 @@ fn runtime(status: Option<&crate::performance::RuntimeStatus>, ui: &mut egui::Ui
         ui.label(
             crate::i18n::text(crate::i18n::tr_args(
                 "Profile: {scene} · {reason}",
-                &[("scene", s.scene.clone()), ("reason", s.profile_reason.clone())],
+                &[
+                    ("scene", s.scene.clone()),
+                    ("reason", s.profile_reason.clone()),
+                ],
             ))
-                .size(12.0)
-                .color(p.muted),
+            .size(12.0)
+            .color(p.muted),
         );
     }
     if !s.action.is_empty() {
@@ -385,7 +443,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             if widgets::button(ui, &p, "Apply the XiØN style now", true)
-                .on_hover_text(crate::i18n::tr("Requires ReShade.ini next to the built game executable."))
+                .on_hover_text(crate::i18n::tr(
+                    "Requires ReShade.ini next to the built game executable.",
+                ))
                 .clicked()
             {
                 apply_reshade = true;
@@ -396,8 +456,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         "ReShade.ini found at {path}",
                         &[("path", path.display().to_string())],
                     ))
-                        .size(11.5)
-                        .color(p.muted),
+                    .size(11.5)
+                    .color(p.muted),
                 );
             } else {
                 ui.label(

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use crate::build_versioning::{BuildVersionManager, BuildVersioningConfig, BuildIdentity};
-use crate::toolchain_manager::{ConcurrencyInfo, BuildConfig};
+use crate::build_versioning::{BuildIdentity, BuildVersionManager, BuildVersioningConfig};
+use crate::toolchain_manager::{BuildConfig, ConcurrencyInfo};
 
 #[derive(Parser)]
 #[command(name = "ew-build-version", about = "EmblemWeave Build Versioning CLI")]
@@ -158,7 +158,15 @@ pub fn run(cli: Cli) -> Result<()> {
     let mut manager = BuildVersionManager::new(config)?;
 
     match cli.command {
-        Commands::Start { build_id, git_commit, config, fingerprint, jobs, sccache, incremental } => {
+        Commands::Start {
+            build_id,
+            git_commit,
+            config,
+            fingerprint,
+            jobs,
+            sccache,
+            incremental,
+        } => {
             let concurrency_info = ConcurrencyInfo {
                 total_memory_mb: 32768,
                 available_memory_mb: 16384,
@@ -177,15 +185,36 @@ pub fn run(cli: Cli) -> Result<()> {
                 features: vec![],
             };
 
-            let identity = manager.start_build(build_id, git_commit, config, fingerprint, concurrency_info, build_config)?;
+            let identity = manager.start_build(
+                build_id,
+                git_commit,
+                config,
+                fingerprint,
+                concurrency_info,
+                build_config,
+            )?;
             println!("Started build: {}", identity.timestamp_unix);
-            println!("Staging dir: {}", manager.get_staging_dir(&identity).display());
+            println!(
+                "Staging dir: {}",
+                manager.get_staging_dir(&identity).display()
+            );
             println!("Build ID: {}", identity.build_id);
         }
 
-        Commands::Complete { timestamp, success, duration_ms, error } => {
-            if let Some(identity) = manager.complete_build(timestamp, success, duration_ms, error)? {
-                println!("Build completed: status={:?}, duration={}ms", identity.status, identity.duration_ms.unwrap_or(0));
+        Commands::Complete {
+            timestamp,
+            success,
+            duration_ms,
+            error,
+        } => {
+            if let Some(identity) =
+                manager.complete_build(timestamp, success, duration_ms, error)?
+            {
+                println!(
+                    "Build completed: status={:?}, duration={}ms",
+                    identity.status,
+                    identity.duration_ms.unwrap_or(0)
+                );
             } else {
                 eprintln!("Build not found: {}", timestamp);
                 std::process::exit(1);
@@ -229,12 +258,19 @@ pub fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
 
-            println!("{:<20} {:<10} {:<12} {:<10} {:<15} {:<10}", "TIMESTAMP", "CONFIG", "COMMIT", "STATUS", "DURATION", "BUILD_ID");
+            println!(
+                "{:<20} {:<10} {:<12} {:<10} {:<15} {:<10}",
+                "TIMESTAMP", "CONFIG", "COMMIT", "STATUS", "DURATION", "BUILD_ID"
+            );
             println!("{}", "-".repeat(90));
 
             for v in versions {
-                let duration = v.duration_ms.map(|d| format!("{}ms", d)).unwrap_or_else(|| "N/A".to_string());
-                println!("{:<20} {:<10} {:<12} {:<10} {:<15} {:<10}",
+                let duration = v
+                    .duration_ms
+                    .map(|d| format!("{}ms", d))
+                    .unwrap_or_else(|| "N/A".to_string());
+                println!(
+                    "{:<20} {:<10} {:<12} {:<10} {:<15} {:<10}",
                     v.timestamp_unix,
                     v.config,
                     v.git_commit_short,
@@ -266,7 +302,11 @@ pub fn run(cli: Cli) -> Result<()> {
             println!("Versions root: {}", usage.versions_root.display());
             println!("Total versions: {}", usage.version_count);
             println!("Successful: {}", usage.successful_count);
-            println!("Total disk usage: {} bytes ({:.2} MB)", usage.total_bytes, usage.total_bytes as f64 / 1_048_576.0);
+            println!(
+                "Total disk usage: {} bytes ({:.2} MB)",
+                usage.total_bytes,
+                usage.total_bytes as f64 / 1_048_576.0
+            );
         }
 
         Commands::Cleanup => {
@@ -276,7 +316,10 @@ pub fn run(cli: Cli) -> Result<()> {
 
         Commands::ForceCleanup { keep } => {
             let removed = manager.force_cleanup(keep)?;
-            println!("Force cleaned up {} old versions (kept {} successful)", removed, keep);
+            println!(
+                "Force cleaned up {} old versions (kept {} successful)",
+                removed, keep
+            );
         }
 
         Commands::Export { output } => {
@@ -286,7 +329,10 @@ pub fn run(cli: Cli) -> Result<()> {
 
         Commands::Validate { timestamp } => {
             let result = manager.validate_build(timestamp)?;
-            println!("Validation: {}", if result.passed { "PASSED" } else { "FAILED" });
+            println!(
+                "Validation: {}",
+                if result.passed { "PASSED" } else { "FAILED" }
+            );
             println!("Duration: {}ms", result.duration_ms);
             println!("Output:\n{}", result.output);
         }
@@ -302,8 +348,14 @@ pub fn run(cli: Cli) -> Result<()> {
 
 fn print_build_identity(identity: &BuildIdentity) {
     println!("Build ID:       {}", identity.build_id);
-    println!("Timestamp:      {} ({})", identity.timestamp, identity.timestamp_unix);
-    println!("Git Commit:     {} ({})", identity.git_commit, identity.git_commit_short);
+    println!(
+        "Timestamp:      {} ({})",
+        identity.timestamp, identity.timestamp_unix
+    );
+    println!(
+        "Git Commit:     {} ({})",
+        identity.git_commit, identity.git_commit_short
+    );
     println!("Config:         {}", identity.config);
     println!("Status:         {:?}", identity.status);
     println!("Toolchain:      {}", identity.toolchain_fingerprint);
@@ -317,7 +369,15 @@ fn print_build_identity(identity: &BuildIdentity) {
         println!("Error:          {}", error);
     }
     if let Some(validation) = &identity.validation {
-        println!("Validation:     {} ({}ms)", if validation.passed { "PASSED" } else { "FAILED" }, validation.duration_ms);
+        println!(
+            "Validation:     {} ({}ms)",
+            if validation.passed {
+                "PASSED"
+            } else {
+                "FAILED"
+            },
+            validation.duration_ms
+        );
     }
 }
 
@@ -340,30 +400,34 @@ mod tests {
 
         let mut manager = BuildVersionManager::new(config).unwrap();
 
-        let identity = manager.start_build(
-            "test-1".to_string(),
-            "abc123".to_string(),
-            "Release".to_string(),
-            "fp".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = manager
+            .start_build(
+                "test-1".to_string(),
+                "abc123".to_string(),
+                "Release".to_string(),
+                "fp".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        manager.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        manager
+            .complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
 
         let staging = manager.get_staging_dir(&identity);
         let build_dir = staging.join("build").join("release");
@@ -373,6 +437,9 @@ mod tests {
         manager.promote_build(identity.timestamp_unix).unwrap();
 
         assert!(manager.get_current().is_some());
-        assert_eq!(manager.get_current().unwrap().timestamp_unix, identity.timestamp_unix);
+        assert_eq!(
+            manager.get_current().unwrap().timestamp_unix,
+            identity.timestamp_unix
+        );
     }
 }

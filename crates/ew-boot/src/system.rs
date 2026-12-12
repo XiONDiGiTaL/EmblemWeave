@@ -29,7 +29,12 @@ macro_rules! t {
 }
 
 fn setting(state: &State, key: &str, default: &str) -> String {
-    state.host.settings.get(key).cloned().unwrap_or_else(|| default.to_string())
+    state
+        .host
+        .settings
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn ok(_s: &mut State) -> HostResult {
@@ -77,12 +82,18 @@ fn display_version(s: &mut State) -> HostResult {
 fn pop_notification(s: &mut State) -> HostResult {
     match s.host.settings.remove("pending_message") {
         Some(m) => HostResult::Returned(m.parse().unwrap_or(0)),
-        None => HostResult::Block { resume: pop_notification, timed: false },
+        None => HostResult::Block {
+            resume: pop_notification,
+            timed: false,
+        },
     }
 }
 
 fn set_inactivity_extended(s: &mut State) -> HostResult {
-    s.host.settings.insert("inactivity_extended".into(), ((s.x[0] & 1) != 0).to_string());
+    s.host.settings.insert(
+        "inactivity_extended".into(),
+        ((s.x[0] & 1) != 0).to_string(),
+    );
     HostResult::Returned(0)
 }
 fn is_inactivity_extended(s: &mut State) -> HostResult {
@@ -92,7 +103,9 @@ fn is_inactivity_extended(s: &mut State) -> HostResult {
 /// `GetExpectedVolumeBalance(float* main, float* applet)`.
 fn volume_balance(s: &mut State) -> HostResult {
     let main = setting(s, "volume_main", "1").parse::<f32>().unwrap_or(1.0);
-    let applet = setting(s, "volume_applet", "1").parse::<f32>().unwrap_or(1.0);
+    let applet = setting(s, "volume_applet", "1")
+        .parse::<f32>()
+        .unwrap_or(1.0);
     t!(write_bytes(s, s.x[0], &main.to_le_bytes()));
     t!(write_bytes(s, s.x[1], &applet.to_le_bytes()));
     HostResult::Returned(0)
@@ -100,15 +113,21 @@ fn volume_balance(s: &mut State) -> HostResult {
 fn set_volume_balance(s: &mut State) -> HostResult {
     let main = f32::from_bits(s.v[0][0] as u32);
     let applet = f32::from_bits(s.v[1][0] as u32);
-    s.host.settings.insert("volume_main".into(), main.to_string());
-    s.host.settings.insert("volume_applet".into(), applet.to_string());
+    s.host
+        .settings
+        .insert("volume_main".into(), main.to_string());
+    s.host
+        .settings
+        .insert("volume_applet".into(), applet.to_string());
     HostResult::Returned(0)
 }
 
 /// `GetProgramTotalActiveTime()`: TimeSpan in nanoseconds since launch.
 fn active_time(_s: &mut State) -> HostResult {
     let ticks = now_ticks().saturating_sub(crate::threads::TICK_FREQ);
-    HostResult::Returned(((ticks as u128 * 1_000_000_000) / crate::threads::TICK_FREQ as u128) as u64)
+    HostResult::Returned(
+        ((ticks as u128 * 1_000_000_000) / crate::threads::TICK_FREQ as u128) as u64,
+    )
 }
 
 // ---- nn::account ----------------------------------------------------------------
@@ -195,7 +214,14 @@ fn to_calendar(s: &mut State) -> HostResult {
     let (y, m, d) = civil(days);
     let mut cal = Vec::with_capacity(8);
     cal.extend_from_slice(&(y as i16).to_le_bytes());
-    cal.extend_from_slice(&[m as u8, d as u8, (rem / 3600) as u8, (rem % 3600 / 60) as u8, (rem % 60) as u8, 0]);
+    cal.extend_from_slice(&[
+        m as u8,
+        d as u8,
+        (rem / 3600) as u8,
+        (rem % 3600 / 60) as u8,
+        (rem % 60) as u8,
+        0,
+    ]);
     t!(write_bytes(s, s.x[0], &cal));
     if s.x[1] != 0 {
         let dow = (days + 4).rem_euclid(7) as i32; // 1970-01-01 was a Thursday
@@ -223,13 +249,19 @@ fn abort(s: &mut State) -> HostResult {
             .ok()
             .map(|b| {
                 let v = u32::from_le_bytes(b.try_into().unwrap());
-                format!(" with nn::Result 0x{v:x} (module {}, description {})", v & 0x1FF, (v >> 9) & 0x1FFF)
+                format!(
+                    " with nn::Result 0x{v:x} (module {}, description {})",
+                    v & 0x1FF,
+                    (v >> 9) & 0x1FFF
+                )
             })
             .unwrap_or_default()
     } else {
         String::new()
     };
-    HostResult::Unavailable(format!("the game aborted{detail}; its last host calls are in the report"))
+    HostResult::Unavailable(format!(
+        "the game aborted{detail}; its last host calls are in the report"
+    ))
 }
 
 /// `nn::diag::detail::NotNullImpl(uintptr_t)`: whether the value is non-null.
@@ -290,9 +322,15 @@ mod tests {
     #[test]
     fn language_code_is_packed_little_endian() {
         let mut s = State::default();
-        assert_eq!(desired_language(&mut s), HostResult::Returned(u64::from_le_bytes(*b"en-US\0\0\0")));
+        assert_eq!(
+            desired_language(&mut s),
+            HostResult::Returned(u64::from_le_bytes(*b"en-US\0\0\0"))
+        );
         s.host.settings.insert("language".into(), "ja".into());
-        assert_eq!(desired_language(&mut s), HostResult::Returned(u64::from_le_bytes(*b"ja\0\0\0\0\0\0")));
+        assert_eq!(
+            desired_language(&mut s),
+            HostResult::Returned(u64::from_le_bytes(*b"ja\0\0\0\0\0\0"))
+        );
     }
 
     #[test]
@@ -308,8 +346,15 @@ mod tests {
         s.x[2] = 0x100;
         assert_eq!(to_calendar(&mut s), HostResult::Returned(0));
         assert_eq!(&s.mem[0x200..0x207], &[0xE9, 0x07, 11, 9, 0, 0, 0]);
-        assert_eq!(i32::from_le_bytes(s.mem[0x300..0x304].try_into().unwrap()), 0, "a Sunday");
-        assert_eq!(i32::from_le_bytes(s.mem[0x304..0x308].try_into().unwrap()), 312);
+        assert_eq!(
+            i32::from_le_bytes(s.mem[0x300..0x304].try_into().unwrap()),
+            0,
+            "a Sunday"
+        );
+        assert_eq!(
+            i32::from_le_bytes(s.mem[0x304..0x308].try_into().unwrap()),
+            312
+        );
     }
 
     #[test]

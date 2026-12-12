@@ -261,21 +261,52 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             Some(reason) => (reason, Some(summary_of_data(app))),
             None => (summary_of_data(app), None),
         };
-        card(&mut cols[0], &p, "Game data", data_text, data_tone, &data_detail, data_note.as_deref());
+        card(
+            &mut cols[0],
+            &p,
+            "Game data",
+            data_text,
+            data_tone,
+            &data_detail,
+            data_note.as_deref(),
+        );
 
         let (rtext, rtone, rdetail) = match &app.last_pipeline {
             Some(s) => match (&s.report, s.verified) {
                 (Some(r), Some((ok, n))) => (
                     "Recompiled".to_string(),
                     if ok == n { Tone::Ok } else { Tone::Warn },
-                    format!("{} functions, {:.2}% decode, {ok}/{n} verified", r.lifted_functions, r.decode_coverage * 100.0),
+                    format!(
+                        "{} functions, {:.2}% decode, {ok}/{n} verified",
+                        r.lifted_functions,
+                        r.decode_coverage * 100.0
+                    ),
                 ),
-                (Some(r), None) => ("Lifted".to_string(), Tone::Accent, format!("{} functions; native build not verified", r.lifted_functions)),
+                (Some(r), None) => (
+                    "Lifted".to_string(),
+                    Tone::Accent,
+                    format!(
+                        "{} functions; native build not verified",
+                        r.lifted_functions
+                    ),
+                ),
                 _ => ("Run incomplete".to_string(), Tone::Warn, String::new()),
             },
-            None => ("Not run this session".to_string(), Tone::Neutral, "Run the pipeline on the Recompilation page".to_string()),
+            None => (
+                "Not run this session".to_string(),
+                Tone::Neutral,
+                "Run the pipeline on the Recompilation page".to_string(),
+            ),
         };
-        card(&mut cols[1], &p, "Recompilation", &rtext, rtone, &rdetail, None);
+        card(
+            &mut cols[1],
+            &p,
+            "Recompilation",
+            &rtext,
+            rtone,
+            &rdetail,
+            None,
+        );
 
         let (btext, btone, bdetail) = match &app.last_boot {
             Some((r, ms)) => (
@@ -289,7 +320,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     widgets::demangle_line(&r.stop.describe())
                 ),
             ),
-            None => ("No run yet".to_string(), Tone::Neutral, "Run the boot test to execute the game's code".to_string()),
+            None => (
+                "No run yet".to_string(),
+                Tone::Neutral,
+                "Run the boot test to execute the game's code".to_string(),
+            ),
         };
         card(&mut cols[2], &p, "Runtime", &btext, btone, &bdetail, None);
     });
@@ -297,30 +332,75 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     // Next steps, while setup is incomplete.
     let build_step = if host_builds {
-        (crate::engine::ready(), "Build the game", "Compile the engine and write fefw.exe from your dump", Page::Overview)
+        (
+            crate::engine::ready(),
+            "Build the game",
+            "Compile the engine and write fefw.exe from your dump",
+            Page::Overview,
+        )
     } else {
-        (crate::engine::ready(), "Get the Windows engine", "Point the launcher at an engine built on a Windows PC", Page::Setup)
+        (
+            crate::engine::ready(),
+            "Get the Windows engine",
+            "Point the launcher at an engine built on a Windows PC",
+            Page::Setup,
+        )
     };
     let steps = [
-        (app.game.files_readable(), "Choose your game folder", "Game Setup finds ExeFS, RomFS and control.nacp", Page::Setup),
-        (app.game.bootable_inputs(), "Decode the main module", "One-time decode of the ZBIC-compressed executable", Page::Setup),
-        (app.last_pipeline.is_some(), "Run the recompilation pipeline", "Lift, emit, compile and verify the game's code", Page::Recompile),
+        (
+            app.game.files_readable(),
+            "Choose your game folder",
+            "Game Setup finds ExeFS, RomFS and control.nacp",
+            Page::Setup,
+        ),
+        (
+            app.game.bootable_inputs(),
+            "Decode the main module",
+            "One-time decode of the ZBIC-compressed executable",
+            Page::Setup,
+        ),
+        (
+            app.last_pipeline.is_some(),
+            "Run the recompilation pipeline",
+            "Lift, emit, compile and verify the game's code",
+            Page::Recompile,
+        ),
         // The pipeline only produces the game's code. The executable Play runs comes from the game build, so a green
         // pipeline card must not read as the last step while Play is still disabled (issue #120).
         build_step,
-        (app.last_boot.is_some(), "Run the boot test", "Execute the game through startup and see where it stops", Page::Overview),
+        (
+            app.last_boot.is_some(),
+            "Run the boot test",
+            "Execute the game through startup and see where it stops",
+            Page::Overview,
+        ),
     ];
     if steps.iter().any(|s| !s.0) {
         widgets::section(ui, &p, "Next steps", |ui| {
             for (i, (done, title, help, page)) in steps.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    let mark = if *done { RichText::new("✔").color(p.ok) } else { RichText::new(format!("{}", i + 1)).color(p.accent_hi) };
+                    let mark = if *done {
+                        RichText::new("✔").color(p.ok)
+                    } else {
+                        RichText::new(format!("{}", i + 1)).color(p.accent_hi)
+                    };
                     ui.label(mark.font(theme::semibold(14.0)));
-                    ui.label(crate::i18n::text(*title).font(theme::semibold(14.0)).color(if *done { p.body } else { p.ink }));
+                    ui.label(
+                        crate::i18n::text(*title)
+                            .font(theme::semibold(14.0))
+                            .color(if *done { p.body } else { p.ink }),
+                    );
                     ui.label(crate::i18n::text(*help).size(12.5).color(p.muted));
                     if !*done && *page != Page::Overview {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.link(crate::i18n::tr("Open {}").replacen("{}", &crate::i18n::tr(page.label()), 1)).clicked() {
+                            if ui
+                                .link(crate::i18n::tr("Open {}").replacen(
+                                    "{}",
+                                    &crate::i18n::tr(page.label()),
+                                    1,
+                                ))
+                                .clicked()
+                            {
                                 app.open(*page);
                             }
                         });
@@ -335,8 +415,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::kv(ui, &p, "Language", &app.config.system.language);
             widgets::kv(ui, &p, "Profile", &app.config.system.user_name);
             widgets::kv(ui, &p, "Theme", app.config.theme.label());
-            widgets::kv(ui, &p, "Instruction budget", &crate::fmt_count(app.config.runtime.max_steps));
-            widgets::kv(ui, &p, "Guest heap", &format!("{} MiB", app.config.runtime.heap_mib));
+            widgets::kv(
+                ui,
+                &p,
+                "Instruction budget",
+                &crate::fmt_count(app.config.runtime.max_steps),
+            );
+            widgets::kv(
+                ui,
+                &p,
+                "Guest heap",
+                &format!("{} MiB", app.config.runtime.heap_mib),
+            );
         });
         widgets::section(&mut cols[1], &p, "Recent activity", |ui| {
             if app.activity.is_empty() {
@@ -345,7 +435,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             for a in app.activity.iter().rev().take(7) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&a.at).font(theme::mono(11.5)).color(p.muted));
-                    ui.add(egui::Label::new(RichText::new(&a.text).size(13.0).color(a.tone.colour(&p))).wrap());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&a.text).size(13.0).color(a.tone.colour(&p)),
+                        )
+                        .wrap(),
+                    );
                 });
             }
         });
@@ -360,10 +455,9 @@ fn summary_of_data(app: &App) -> String {
             "Version {v}, {n} RomFS entries",
             &[("v", v.clone()), ("n", g.romfs_entries.to_string())],
         ),
-        (Some(_), None) => crate::i18n::tr_args(
-            "{n} RomFS entries",
-            &[("n", g.romfs_entries.to_string())],
-        ),
+        (Some(_), None) => {
+            crate::i18n::tr_args("{n} RomFS entries", &[("n", g.romfs_entries.to_string())])
+        }
     }
 }
 
@@ -372,10 +466,22 @@ fn summary_of_data(app: &App) -> String {
 /// reason with the version line under it, so that is what every card reserves.
 const CARD_BODY: f32 = 104.0;
 
-fn card(ui: &mut egui::Ui, p: &theme::Palette, title: &str, value: &str, tone: Tone, detail: &str, note: Option<&str>) {
+fn card(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    title: &str,
+    value: &str,
+    tone: Tone,
+    detail: &str,
+    note: Option<&str>,
+) {
     widgets::section(ui, p, title, |ui| {
         ui.set_min_height(CARD_BODY);
-        ui.label(crate::i18n::text(value).font(theme::display(20.0)).color(tone.colour(p)));
+        ui.label(
+            crate::i18n::text(value)
+                .font(theme::display(20.0))
+                .color(tone.colour(p)),
+        );
         ui.add_space(2.0);
         ui.label(crate::i18n::text(detail).size(12.5).color(p.body));
         if let Some(note) = note {
@@ -467,7 +573,9 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
             .width(150.0)
             .show_ui(ui, |ui| {
                 if profiles.is_empty() {
-                    ui.label(crate::i18n::text("No profiles yet: keep one on the Saves page."));
+                    ui.label(crate::i18n::text(
+                        "No profiles yet: keep one on the Saves page.",
+                    ));
                 }
                 for pr in profiles {
                     if ui
@@ -480,7 +588,9 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                 }
             });
         if widgets::button(ui, p, "Saves", true)
-            .on_hover_text(crate::i18n::tr("Open the Saves page: profiles, the slots in this save and the editor"))
+            .on_hover_text(crate::i18n::tr(
+                "Open the Saves page: profiles, the slots in this save and the editor",
+            ))
             .clicked()
         {
             app.open(crate::pages::Page::Saves);
@@ -499,13 +609,28 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         let title = app
             .game
             .title_id
-            .or_else(|| app.game.nacp.as_deref().and_then(crate::saves::nacp_save_owner))
+            .or_else(|| {
+                app.game
+                    .nacp
+                    .as_deref()
+                    .and_then(crate::saves::nacp_save_owner)
+            })
             .unwrap_or(crate::saves::FALLBACK_TITLE_ID);
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).to_string();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            .to_string();
         match crate::saves::load_profile(&dir, &pr, title, &stamp) {
             Ok(_) => {
                 app.saves_ui.editor = None;
-                app.notify(format!("Loaded save profile {}; the previous save is in the backups folder", pr.name), Tone::Ok);
+                app.notify(
+                    format!(
+                        "Loaded save profile {}; the previous save is in the backups folder",
+                        pr.name
+                    ),
+                    Tone::Ok,
+                );
             }
             Err(e) => app.notify(format!("Could not load the profile: {e}"), Tone::Bad),
         }
@@ -564,9 +689,13 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let p = app.config.theme.palette();
-    let freshness = app.stale_build_cache.clone().or_else(crate::engine::build_freshness);
+    let freshness = app
+        .stale_build_cache
+        .clone()
+        .or_else(crate::engine::build_freshness);
     let built = freshness.as_ref().and_then(|f| f.built.clone());
-    let changes = (kind == Popup::BuildChanges).then(|| crate::build_notes::current(built.as_deref()));
+    let changes =
+        (kind == Popup::BuildChanges).then(|| crate::build_notes::current(built.as_deref()));
     // Rebuild reads the same two inputs the Play card needs. A ready game with its data paths removed must not offer a
     // button that closes the popup only to warn that the build could not start.
     let can_rebuild = !app.busy()
@@ -607,10 +736,7 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
             let done = if crate::engine::ready() {
                 total
             } else {
-                stages
-                    .iter()
-                    .filter(|s| s.counts && s.ok)
-                    .count()
+                stages.iter().filter(|s| s.counts && s.ok).count()
             };
             ("Setup guide", format!("{done}/{total} ready"))
         }

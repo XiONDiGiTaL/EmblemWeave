@@ -285,7 +285,9 @@ fn required_files(tools: &Path, piece: &Piece, deep: bool) -> Vec<PathBuf> {
 }
 
 fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -327,7 +329,9 @@ fn write_manifest(tools: &Path, piece: &Piece) -> Result<(), String> {
             absent.push(path);
             continue;
         }
-        let Some(rel) = relative_path(tools, &path) else { continue };
+        let Some(rel) = relative_path(tools, &path) else {
+            continue;
+        };
         let size = fs::metadata(&path)
             .map_err(|e| format!("reading {}: {e}", path.display()))?
             .len();
@@ -377,7 +381,13 @@ fn read_manifest(tools: &Path, piece: &Piece) -> Option<Vec<(String, ManifestEnt
         if sha256.len() != 64 || !safe_manifest_rel(rel) {
             return None;
         }
-        out.push((rel.to_string(), ManifestEntry { sha256: sha256.to_string(), size }));
+        out.push((
+            rel.to_string(),
+            ManifestEntry {
+                sha256: sha256.to_string(),
+                size,
+            },
+        ));
     }
     (!out.is_empty()).then_some(out)
 }
@@ -393,17 +403,26 @@ fn problems_in(tools: &Path, piece: &Piece, deep: bool) -> Vec<Problem> {
     // A manifest file that exists but cannot be used is damage, not a legacy install: letting it read as "no
     // recorded hashes" would pass the build gate with every hash unchecked.
     if manifest.is_none() && manifest_path(tools, piece).is_file() {
-        out.push(Problem { path: manifest_path(tools, piece), fault: Fault::Damaged });
+        out.push(Problem {
+            path: manifest_path(tools, piece),
+            fault: Fault::Damaged,
+        });
     }
     // The stamp names the archive this install came from. A stamp from a different archive is stale even when
     // every current file happens to match the current manifest.
     if !stamp_matches(tools, piece) && stamp_path(tools, piece).is_file() {
-        out.push(Problem { path: stamp_path(tools, piece), fault: Fault::Damaged });
+        out.push(Problem {
+            path: stamp_path(tools, piece),
+            fault: Fault::Damaged,
+        });
     }
     // A required folder that is gone has no files to walk, so name the folder itself.
     for rel in piece.keep {
         if rel.ends_with('/') && !tools.join(rel).is_dir() {
-            out.push(Problem { path: tools.join(rel), fault: Fault::Missing });
+            out.push(Problem {
+                path: tools.join(rel),
+                fault: Fault::Missing,
+            });
         }
     }
     for path in required_files(tools, piece, deep) {
@@ -411,7 +430,9 @@ fn problems_in(tools: &Path, piece: &Piece, deep: bool) -> Vec<Problem> {
             Err(_) => Some(Fault::Missing),
             Ok(meta) if !meta.is_file() => Some(Fault::Missing),
             Ok(meta) if meta.len() == 0 => Some(Fault::Damaged),
-            Ok(meta) => match relative_path(tools, &path).and_then(|rel| manifest.as_ref().map(|m| (rel, m))) {
+            Ok(meta) => match relative_path(tools, &path)
+                .and_then(|rel| manifest.as_ref().map(|m| (rel, m)))
+            {
                 Some((rel, manifest)) => match manifest.get(&rel) {
                     Some(entry) if entry.size != meta.len() => Some(Fault::Damaged),
                     Some(entry) if deep => match sha256_file(&path) {
@@ -467,7 +488,9 @@ fn carried_in(tools: &Path, piece: &Piece) -> bool {
 }
 
 fn stamp_path(tools: &Path, piece: &Piece) -> PathBuf {
-    tools.join("bin").join(format!("{STAMP_PREFIX}{}", piece.key))
+    tools
+        .join("bin")
+        .join(format!("{STAMP_PREFIX}{}", piece.key))
 }
 
 /// Whether the stamp names the pinned archive. The stamp is what says which archive produced the files; a
@@ -498,11 +521,22 @@ impl Damage {
         if problems.is_empty() {
             return None;
         }
-        let (damaged, missing) = problems.into_iter().fold((Vec::new(), Vec::new()), |(mut d, mut m), p| {
-            if p.fault == Fault::Damaged { d.push(p.path) } else { m.push(p.path) }
-            (d, m)
-        });
-        Some(Damage { piece, missing, damaged })
+        let (damaged, missing) =
+            problems
+                .into_iter()
+                .fold((Vec::new(), Vec::new()), |(mut d, mut m), p| {
+                    if p.fault == Fault::Damaged {
+                        d.push(p.path)
+                    } else {
+                        m.push(p.path)
+                    }
+                    (d, m)
+                });
+        Some(Damage {
+            piece,
+            missing,
+            damaged,
+        })
     }
 
     /// `LLVM (clang-cl, lld-link and llvm-rc): lld-link.exe (damaged)` for a one-line report.
@@ -517,7 +551,11 @@ impl Damage {
         };
         let missing = names(&self.missing, "");
         let damaged = names(&self.damaged, " (damaged)");
-        let files = [missing, damaged].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        let files = [missing, damaged]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
         format!("{}: {files}", self.piece.name)
     }
 
@@ -567,19 +605,26 @@ fn damage_in(tools: &Path, deep: bool) -> Vec<Damage> {
 /// The pieces a repair has to fetch again, in the same order as [`PIECES`]. A repair checks hashes, not just sizes: the
 /// player pressed the button because something is wrong, and a same-size substitution is exactly what a size check misses.
 fn damaged_in(tools: &Path) -> Vec<&'static Piece> {
-    damage_in(tools, true).into_iter().map(|d| d.piece).collect()
+    damage_in(tools, true)
+        .into_iter()
+        .map(|d| d.piece)
+        .collect()
 }
 
 /// The damage report for the engine this launcher runs, for the Overview. Sizes only: this runs on the UI thread, and a
 /// truncated or quarantined file is the common case. Empty when every carried piece is whole.
 pub fn damage() -> Vec<Damage> {
-    dir().map(|tools| damage_in(&tools, false)).unwrap_or_default()
+    dir()
+        .map(|tools| damage_in(&tools, false))
+        .unwrap_or_default()
 }
 
 /// The same report with every required file re-hashed. Used before a build starts and by `--verify-tools`, where a few
 /// hundred megabytes of hashing is cheap next to the build itself and a same-size substitution must not pass.
 pub fn damage_deep() -> Vec<Damage> {
-    dir().map(|tools| damage_in(&tools, true)).unwrap_or_default()
+    dir()
+        .map(|tools| damage_in(&tools, true))
+        .unwrap_or_default()
 }
 
 /// A line per carried piece for `--verify-tools`: what is intact, what is not, and whether an older install has no
@@ -594,12 +639,18 @@ pub fn verify_report() -> (String, bool) {
         );
     }
     let Some(tools) = dir() else {
-        return ("the engine folder engine/fefw-recomp was not found".into(), false);
+        return (
+            "the engine folder engine/fefw-recomp was not found".into(),
+            false,
+        );
     };
     let stamp = |piece: &Piece| stamp_path(&tools, piece).is_file();
     let carried: Vec<&Piece> = PIECES.iter().filter(|p| stamp(p)).collect();
     if carried.is_empty() {
-        return ("no toolchain piece is carried; run EmblemWeave.exe --fetch-tools".into(), false);
+        return (
+            "no toolchain piece is carried; run EmblemWeave.exe --fetch-tools".into(),
+            false,
+        );
     }
     let damaged = damage_in(&tools, true);
     let mut verified = damaged.is_empty();
@@ -634,7 +685,10 @@ pub fn damage_note_for(damaged: &[Damage]) -> Option<String> {
     if damaged.is_empty() {
         return None;
     }
-    let lines = damaged.iter().map(|d| format!("  {}", d.summary())).collect::<Vec<_>>();
+    let lines = damaged
+        .iter()
+        .map(|d| format!("  {}", d.summary()))
+        .collect::<Vec<_>>();
     Some(format!(
         "files the toolchain EmblemWeave carried into tools\\bin needs are missing or damaged:\n{}\n\nAn antivirus \
          quarantine removes or truncates files like these and leaves the install stamp behind. Press Repair on Overview, \
@@ -669,9 +723,16 @@ pub fn install(piece: &'static Piece, progress: &dyn Fn(f32, String)) -> Result<
     install_inner(piece, progress, false)
 }
 
-fn install_inner(piece: &'static Piece, progress: &dyn Fn(f32, String), force: bool) -> Result<(), String> {
+fn install_inner(
+    piece: &'static Piece,
+    progress: &dyn Fn(f32, String),
+    force: bool,
+) -> Result<(), String> {
     if !force && carried(piece) {
-        progress(1.0, format!("{} {} is already carried", piece.name, piece.version));
+        progress(
+            1.0,
+            format!("{} {} is already carried", piece.name, piece.version),
+        );
         return Ok(());
     }
     let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
@@ -712,7 +773,11 @@ fn install_inner(piece: &'static Piece, progress: &dyn Fn(f32, String), force: b
             .output()
             .map_err(|e| format!("running tar: {e}"))?;
         if !out.status.success() {
-            return Err(format!("{} could not be unpacked: {}", piece.file, String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!(
+                "{} could not be unpacked: {}",
+                piece.file,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
     }
 
@@ -722,17 +787,26 @@ fn install_inner(piece: &'static Piece, progress: &dyn Fn(f32, String), force: b
     let exe = if piece.key == "python" {
         let expected = unpack.join("tools").join("python.exe");
         if !expected.is_file() {
-            return Err(format!("{} does not contain tools/python.exe; the NuGet layout changed", piece.file));
+            return Err(format!(
+                "{} does not contain tools/python.exe; the NuGet layout changed",
+                piece.file
+            ));
         }
         expected
     } else {
-        find_file(&unpack, piece.exe, 5).ok_or_else(|| format!("{} holds no {}", piece.file, piece.exe))?
+        find_file(&unpack, piece.exe, 5)
+            .ok_or_else(|| format!("{} holds no {}", piece.file, piece.exe))?
     };
-    let source = exe.parent().ok_or("the archive's executable has no folder")?;
+    let source = exe
+        .parent()
+        .ok_or("the archive's executable has no folder")?;
     merge_into(source, &bin)?;
     // A toolchain's `bin` sits beside the folders it needs at run time: LLVM's `lib/clang/<version>` headers and CMake's
     // `share/cmake-<version>` modules. They are carried beside `tools/bin` so the executables find them unchanged.
-    if source.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    if source
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
         if let Some(root) = source.parent() {
             for sibling in ["lib", "share", "include"] {
                 let from = root.join(sibling);
@@ -773,11 +847,19 @@ fn install_inner(piece: &'static Piece, progress: &dyn Fn(f32, String), force: b
 }
 
 /// A subset of the pieces, for the background first-run fetch. The CLI's `--fetch-tools` uses [`install_all`].
-fn install_selected(pieces: &[&'static Piece], progress: &dyn Fn(f32, String), force: bool) -> Result<(), String> {
+fn install_selected(
+    pieces: &[&'static Piece],
+    progress: &dyn Fn(f32, String),
+    force: bool,
+) -> Result<(), String> {
     let total = pieces.len().max(1) as f32;
     for (i, piece) in pieces.iter().enumerate() {
         let base = i as f32 / total;
-        install_inner(piece, &|f, line| progress((base + f / total).min(1.0), line), force)?;
+        install_inner(
+            piece,
+            &|f, line| progress((base + f / total).min(1.0), line),
+            force,
+        )?;
     }
     Ok(())
 }
@@ -845,7 +927,13 @@ pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<Pa
         missing.push(archive);
     }
     if missing.is_empty() {
-        progress(1.0, format!("the {} pinned CMake sources are already carried", FETCH_ARCHIVES.len()));
+        progress(
+            1.0,
+            format!(
+                "the {} pinned CMake sources are already carried",
+                FETCH_ARCHIVES.len()
+            ),
+        );
         return Ok(deps);
     }
     let total: u64 = missing.iter().map(|a| a.bytes).sum::<u64>().max(1);
@@ -857,9 +945,13 @@ pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<Pa
         let part = deps.join(format!("{}.part", archive.file));
         let _ = fs::remove_file(&part);
         let base = done as f32 / total as f32;
-        download_url(archive.url, archive.file, archive.bytes, &part, &|f, line| {
-            progress(base + f * (archive.bytes as f32 / total as f32), line)
-        })?;
+        download_url(
+            archive.url,
+            archive.file,
+            archive.bytes,
+            &part,
+            &|f, line| progress(base + f * (archive.bytes as f32 / total as f32), line),
+        )?;
         let got = sha256_file(&part)?;
         if got != archive.sha256 {
             let _ = fs::remove_file(&part);
@@ -871,7 +963,13 @@ pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<Pa
         fs::rename(&part, &dest).map_err(|e| format!("keeping {}: {e}", dest.display()))?;
         done += archive.bytes;
     }
-    progress(1.0, format!("the {} pinned CMake sources are carried", FETCH_ARCHIVES.len()));
+    progress(
+        1.0,
+        format!(
+            "the {} pinned CMake sources are carried",
+            FETCH_ARCHIVES.len()
+        ),
+    );
     Ok(deps)
 }
 
@@ -886,7 +984,8 @@ pub struct FetchStatus {
     pub error: Option<String>,
 }
 
-static FETCH_STATUS: std::sync::OnceLock<std::sync::Mutex<FetchStatus>> = std::sync::OnceLock::new();
+static FETCH_STATUS: std::sync::OnceLock<std::sync::Mutex<FetchStatus>> =
+    std::sync::OnceLock::new();
 
 fn fetch_cell() -> &'static std::sync::Mutex<FetchStatus> {
     FETCH_STATUS.get_or_init(|| std::sync::Mutex::new(FetchStatus::default()))
@@ -952,18 +1051,23 @@ pub fn auto_start() {
             return;
         }
         use std::io::Write;
-        let log = std::cell::RefCell::new(dir().and_then(|d| fs::File::create(d.join("fetch.log")).ok()));
-        let r = install_selected(&wanted, &|frac, line| {
-            update_fetch(|status| {
-                status.running = true;
-                status.fraction = frac.clamp(0.0, 1.0);
-                status.line = line.clone();
-            });
-            if let Some(f) = log.borrow_mut().as_mut() {
-                let _ = writeln!(f, "{:>3.0}% {line}", frac * 100.0);
-                let _ = f.flush();
-            }
-        }, false);
+        let log =
+            std::cell::RefCell::new(dir().and_then(|d| fs::File::create(d.join("fetch.log")).ok()));
+        let r = install_selected(
+            &wanted,
+            &|frac, line| {
+                update_fetch(|status| {
+                    status.running = true;
+                    status.fraction = frac.clamp(0.0, 1.0);
+                    status.line = line.clone();
+                });
+                if let Some(f) = log.borrow_mut().as_mut() {
+                    let _ = writeln!(f, "{:>3.0}% {line}", frac * 100.0);
+                    let _ = f.flush();
+                }
+            },
+            false,
+        );
         if let Err(e) = &r {
             if let Some(f) = log.borrow_mut().as_mut() {
                 let _ = writeln!(f, "failed: {e}");
@@ -978,7 +1082,10 @@ pub fn auto_start() {
         }
         match &r {
             Ok(()) => finish_fetch(None, "Build tools are ready".into()),
-            Err(e) => finish_fetch(Some(e.clone()), "The automatic build-tool download did not finish".into()),
+            Err(e) => finish_fetch(
+                Some(e.clone()),
+                "The automatic build-tool download did not finish".into(),
+            ),
         }
     });
 }
@@ -987,31 +1094,45 @@ pub fn auto_start() {
 /// LLVM release is compressed with a 1 GiB window; the decoder is streamed into the tar reader, so the 3.4 GB archive
 /// never lands on disk.
 fn unpack_zstd(piece: &Piece, archive: &Path, unpack: &Path) -> Result<(), String> {
-    let file = fs::File::open(archive).map_err(|e| format!("reading {}: {e}", archive.display()))?;
+    let file =
+        fs::File::open(archive).map_err(|e| format!("reading {}: {e}", archive.display()))?;
     let mut decoder = zstd::stream::read::Decoder::new(BufReader::new(file))
         .map_err(|e| format!("opening {} as zstd: {e}", archive.display()))?;
     decoder
         .window_log_max(31)
         .map_err(|e| format!("setting the zstd window: {e}"))?;
     let mut tar = tar::Archive::new(decoder);
-    let entries = tar.entries().map_err(|e| format!("reading {}: {e}", archive.display()))?;
+    let entries = tar
+        .entries()
+        .map_err(|e| format!("reading {}: {e}", archive.display()))?;
     let mut files = 0usize;
     for entry in entries {
         let mut entry = entry.map_err(|e| format!("reading {}: {e}", archive.display()))?;
-        let path = entry.path().map_err(|e| format!("reading a path in {}: {e}", archive.display()))?.into_owned();
-        let Some(rel) = archive_relative(&path) else { continue };
+        let path = entry
+            .path()
+            .map_err(|e| format!("reading a path in {}: {e}", archive.display()))?
+            .into_owned();
+        let Some(rel) = archive_relative(&path) else {
+            continue;
+        };
         if !kept(piece, &rel) || !entry.header().entry_type().is_file() {
             continue;
         }
         let dest = unpack.join(&rel);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("creating {}: {e}", parent.display()))?;
         }
-        entry.unpack(&dest).map_err(|e| format!("unpacking {}: {e}", dest.display()))?;
+        entry
+            .unpack(&dest)
+            .map_err(|e| format!("unpacking {}: {e}", dest.display()))?;
         files += 1;
     }
     if files == 0 {
-        return Err(format!("{} held none of the files the build uses", piece.file));
+        return Err(format!(
+            "{} held none of the files the build uses",
+            piece.file
+        ));
     }
     Ok(())
 }
@@ -1068,12 +1189,16 @@ fn tidy() {
 }
 
 fn trim_include(include: &Path) {
-    let Ok(entries) = fs::read_dir(include) else { return };
+    let Ok(entries) = fs::read_dir(include) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if ["clang", "clang-c", "llvm", "llvm-c", "lld", "lldb", "mlir", "polly", "profile"]
-            .iter()
-            .any(|dir| name == *dir)
+        if [
+            "clang", "clang-c", "llvm", "llvm-c", "lld", "lldb", "mlir", "polly", "profile",
+        ]
+        .iter()
+        .any(|dir| name == *dir)
         {
             remove_path(&entry.path());
         }
@@ -1081,16 +1206,24 @@ fn trim_include(include: &Path) {
 }
 
 fn trim_lib(lib: &Path) {
-    let Ok(entries) = fs::read_dir(lib) else { return };
+    let Ok(entries) = fs::read_dir(lib) else {
+        return;
+    };
     for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().eq_ignore_ascii_case("clang") {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case("clang")
+        {
             remove_path(&entry.path());
         }
     }
 }
 
 fn trim_share(share: &Path) {
-    let Ok(entries) = fs::read_dir(share) else { return };
+    let Ok(entries) = fs::read_dir(share) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.to_ascii_lowercase().starts_with("cmake") {
@@ -1100,7 +1233,9 @@ fn trim_share(share: &Path) {
 }
 
 fn trim_bin(bin: &Path) {
-    let Ok(entries) = fs::read_dir(bin) else { return };
+    let Ok(entries) = fs::read_dir(bin) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if (is_llvm_tool(&name) && !bin_kept(&name)) || is_llvm_library(&name) {
@@ -1171,14 +1306,23 @@ fn remove_path(path: &Path) {
 fn clean_downloads() {
     let Some(tools) = dir() else { return };
     let downloads = tools.join("download");
-    let Ok(entries) = fs::read_dir(&downloads) else { return };
+    let Ok(entries) = fs::read_dir(&downloads) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() {
             continue;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-        if [".zip", ".xz", ".zst", ".nupkg"].iter().any(|ext| name.ends_with(ext)) {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if [".zip", ".xz", ".zst", ".nupkg"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+        {
             let _ = fs::remove_file(path);
         }
     }
@@ -1189,12 +1333,29 @@ fn download(piece: &Piece, to: &Path, progress: &dyn Fn(f32, String)) -> Result<
     download_url(piece.url, piece.file, piece.bytes, to, progress)
 }
 
-fn download_url(url: &str, file: &str, bytes: u64, to: &Path, progress: &dyn Fn(f32, String)) -> Result<(), String> {
+fn download_url(
+    url: &str,
+    file: &str,
+    bytes: u64,
+    to: &Path,
+    progress: &dyn Fn(f32, String),
+) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("the download address is not https".into());
     }
     let mut child = hidden(&mut Command::new(system_tool("curl.exe")))
-        .args(["-sSfL", "--proto-redir", "=https", "--retry", "2", "--max-time", "1800", "-A", concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")), "-o"])
+        .args([
+            "-sSfL",
+            "--proto-redir",
+            "=https",
+            "--retry",
+            "2",
+            "--max-time",
+            "1800",
+            "-A",
+            concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
+            "-o",
+        ])
         .arg(to)
         .arg(url)
         .stdout(Stdio::null())
@@ -1208,8 +1369,19 @@ fn download_url(url: &str, file: &str, bytes: u64, to: &Path, progress: &dyn Fn(
         let done = fs::metadata(to).map(|m| m.len()).unwrap_or(0);
         if done != last {
             last = done;
-            let frac = if bytes > 0 { (done as f32 / bytes as f32).min(0.99) } else { 0.0 };
-            progress(frac, format!("downloading {file} — {:.0} of {:.0} MB", done as f64 / 1e6, bytes as f64 / 1e6));
+            let frac = if bytes > 0 {
+                (done as f32 / bytes as f32).min(0.99)
+            } else {
+                0.0
+            };
+            progress(
+                frac,
+                format!(
+                    "downloading {file} — {:.0} of {:.0} MB",
+                    done as f64 / 1e6,
+                    bytes as f64 / 1e6
+                ),
+            );
         }
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -1233,7 +1405,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = f.read(&mut buf).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
         if n == 0 {
             break;
         }
@@ -1262,7 +1436,10 @@ fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
 /// which matters for LLVM's compiler executables; a copy is the fallback.
 fn merge_into(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("creating {}: {e}", to.display()))?;
-    for e in fs::read_dir(from).map_err(|e| format!("reading {}: {e}", from.display()))?.flatten() {
+    for e in fs::read_dir(from)
+        .map_err(|e| format!("reading {}: {e}", from.display()))?
+        .flatten()
+    {
         let src = e.path();
         let dst = to.join(e.file_name());
         if src.is_dir() {
@@ -1280,7 +1457,9 @@ fn merge_into(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn system_tool(name: &str) -> PathBuf {
-    std::env::var("SystemRoot").map(|r| Path::new(&r).join("System32").join(name)).unwrap_or_else(|_| PathBuf::from(name))
+    std::env::var("SystemRoot")
+        .map(|r| Path::new(&r).join("System32").join(name))
+        .unwrap_or_else(|_| PathBuf::from(name))
 }
 
 fn hidden(cmd: &mut Command) -> &mut Command {
@@ -1313,7 +1492,9 @@ mod tests {
     #[test]
     fn llvm_keep_does_not_require_runtime_dlls_the_archive_lacks() {
         assert!(
-            !CLANG_KEEP.iter().any(|p| p.to_ascii_lowercase().contains("vcruntime")),
+            !CLANG_KEEP
+                .iter()
+                .any(|p| p.to_ascii_lowercase().contains("vcruntime")),
             "the upstream Windows archive does not ship the MSVC runtime DLLs"
         );
     }
@@ -1322,7 +1503,10 @@ mod tests {
     fn the_llvm_archive_is_the_smaller_zstd_one() {
         let llvm = &PIECES[0];
         assert!(llvm.file.ends_with(".tar.zst"));
-        assert!(llvm.bytes < 300_000_000, "the zstd release is 264 MB, not the 901 MB xz");
+        assert!(
+            llvm.bytes < 300_000_000,
+            "the zstd release is 264 MB, not the 901 MB xz"
+        );
         assert!(!llvm.keep.is_empty());
     }
 
@@ -1351,7 +1535,14 @@ mod tests {
         assert!(is_llvm_tool("wasm-ld.exe"));
         assert!(is_llvm_tool("llvm-cvtres.exe"));
         assert!(is_llvm_library("LLVM-C.dll"));
-        for name in ["cmake.exe", "cmake-gui.exe", "ctest.exe", "ninja.exe", "python.exe", "python312.dll"] {
+        for name in [
+            "cmake.exe",
+            "cmake-gui.exe",
+            "ctest.exe",
+            "ninja.exe",
+            "python.exe",
+            "python312.dll",
+        ] {
             assert!(!is_llvm_tool(name), "{name} is not an LLVM tool");
             assert!(!is_llvm_library(name), "{name} is not an LLVM library");
         }
@@ -1359,7 +1550,8 @@ mod tests {
 
     #[test]
     fn zstd_unpack_takes_the_kept_files_only() {
-        let root = std::env::temp_dir().join(format!("emblemweave-unpack-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("emblemweave-unpack-test-{}", std::process::id()));
         let archive = root.join("fixture.tar.zst");
         let out = root.join("out");
         let _ = fs::remove_dir_all(&root);
@@ -1392,14 +1584,21 @@ mod tests {
     fn an_archive_cannot_escape_the_unpack_folder() {
         assert!(archive_relative(Path::new("top/../evil")).is_none());
         assert!(archive_relative(Path::new("../evil")).is_none());
-        assert_eq!(archive_relative(Path::new("top/bin/clang-cl.exe")), Some(PathBuf::from("bin/clang-cl.exe")));
+        assert_eq!(
+            archive_relative(Path::new("top/bin/clang-cl.exe")),
+            Some(PathBuf::from("bin/clang-cl.exe"))
+        );
     }
 
     #[test]
     fn every_fetch_archive_pins_a_full_hash_and_an_https_address() {
         for archive in FETCH_ARCHIVES {
             assert_eq!(archive.sha256.len(), 64, "{}", archive.key);
-            assert!(archive.sha256.chars().all(|c| c.is_ascii_hexdigit()), "{}", archive.key);
+            assert!(
+                archive.sha256.chars().all(|c| c.is_ascii_hexdigit()),
+                "{}",
+                archive.key
+            );
             assert!(archive.url.starts_with("https://"), "{}", archive.key);
             assert!(archive.bytes > 0, "{}", archive.key);
         }
@@ -1418,7 +1617,11 @@ mod tests {
         let bin = tools.join("bin");
         fs::create_dir_all(&bin).unwrap();
         for piece in PIECES {
-            fs::write(bin.join(format!("{STAMP_PREFIX}{}", piece.key)), format!("{}\n", piece.sha256)).unwrap();
+            fs::write(
+                bin.join(format!("{STAMP_PREFIX}{}", piece.key)),
+                format!("{}\n", piece.sha256),
+            )
+            .unwrap();
             fs::write(bin.join(piece.exe), b"carried").unwrap();
             for rel in piece.keep {
                 let path = tools.join(rel);
@@ -1450,7 +1653,10 @@ mod tests {
 
         fs::write(manifest_path(tools, ninja), b"").unwrap();
         assert!(read_manifest(tools, ninja).is_none());
-        assert!(!carried_in(tools, ninja), "an empty manifest does not carry a piece");
+        assert!(
+            !carried_in(tools, ninja),
+            "an empty manifest does not carry a piece"
+        );
         let damage = damage_in(tools, false);
         assert!(
             damage.iter().any(|d| d.piece.key == "ninja"),
@@ -1496,7 +1702,10 @@ mod tests {
         assert!(carried_in(tools, clang));
 
         fs::write(stamp_path(tools, clang), format!("{}\n", "0".repeat(64))).unwrap();
-        assert!(!carried_in(tools, clang), "a stale stamp does not carry the piece");
+        assert!(
+            !carried_in(tools, clang),
+            "a stale stamp does not carry the piece"
+        );
         let damage = damage_in(tools, false);
         assert_eq!(damage.len(), 1, "one stale piece is reported: {damage:?}");
         assert!(
@@ -1534,20 +1743,31 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let tools = temp.path();
         plant_carried_toolchain(tools);
-        let llvm = PIECES.iter().find(|p| p.key == "clang").expect("the LLVM piece");
+        let llvm = PIECES
+            .iter()
+            .find(|p| p.key == "clang")
+            .expect("the LLVM piece");
         assert!(carried_in(tools, llvm), "the planted toolchain is complete");
         assert!(damage_note_for(&damage_in(tools, false)).is_none());
 
         fs::remove_file(tools.join("bin").join("lld-link.exe")).unwrap();
-        assert!(!carried_in(tools, llvm), "a marker exe and a stamp are not a complete piece");
-        let note = damage_note_for(&damage_in(tools, false)).expect("the damaged piece is reported");
+        assert!(
+            !carried_in(tools, llvm),
+            "a marker exe and a stamp are not a complete piece"
+        );
+        let note =
+            damage_note_for(&damage_in(tools, false)).expect("the damaged piece is reported");
         assert!(note.contains("lld-link.exe"), "{note}");
         assert!(note.contains("quarantine"), "{note}");
         assert!(note.contains("Repair on Overview"), "{note}");
-        assert!(!note.contains("CMake"), "an untouched piece is not reported: {note}");
+        assert!(
+            !note.contains("CMake"),
+            "an untouched piece is not reported: {note}"
+        );
 
         fs::remove_dir_all(tools.join("lib").join("clang")).unwrap();
-        let note = damage_note_for(&damage_in(tools, false)).expect("the resource headers are reported too");
+        let note = damage_note_for(&damage_in(tools, false))
+            .expect("the resource headers are reported too");
         assert!(note.contains("include"), "{note}");
     }
 
@@ -1573,7 +1793,11 @@ mod tests {
 
         fs::remove_file(tools.join("bin").join("cmake.exe")).unwrap();
         let keys = damaged_in(tools).iter().map(|p| p.key).collect::<Vec<_>>();
-        assert_eq!(keys, vec!["clang", "cmake"], "the report keeps the pieces' order");
+        assert_eq!(
+            keys,
+            vec!["clang", "cmake"],
+            "the report keeps the pieces' order"
+        );
     }
 
     /// CMake's executables can survive a quarantine that took the modules they load. The module tree is part of the
@@ -1625,33 +1849,52 @@ mod tests {
     /// must be the full distribution, and its completeness list must include the modules and pip that prove it.
     #[test]
     fn the_python_piece_ships_a_virtual_environment_and_pip() {
-        let python = PIECES.iter().find(|p| p.key == "python").expect("the Python piece");
-        assert!(python.file.ends_with(".nupkg"), "the full NuGet layout, not the embeddable zip");
+        let python = PIECES
+            .iter()
+            .find(|p| p.key == "python")
+            .expect("the Python piece");
+        assert!(
+            python.file.ends_with(".nupkg"),
+            "the full NuGet layout, not the embeddable zip"
+        );
         for needed in [
             "bin/Lib/venv/__init__.py",
             "bin/Lib/ensurepip/__init__.py",
             "bin/Lib/site-packages/pip/__init__.py",
             "bin/DLLs/_ssl.pyd",
         ] {
-            assert!(python.keep.contains(&needed), "the Python piece must require {needed}");
+            assert!(
+                python.keep.contains(&needed),
+                "the Python piece must require {needed}"
+            );
         }
-        assert!(!python.keep.iter().any(|p| p.ends_with("python312.zip")), "the embeddable stdlib zip is gone");
+        assert!(
+            !python.keep.iter().any(|p| p.ends_with("python312.zip")),
+            "the embeddable stdlib zip is gone"
+        );
     }
 
     #[test]
     fn the_nasm_piece_is_the_windows_64_bit_build() {
-        let nasm = PIECES.iter().find(|p| p.key == "nasm").expect("the NASM piece");
+        let nasm = PIECES
+            .iter()
+            .find(|p| p.key == "nasm")
+            .expect("the NASM piece");
         assert_eq!(nasm.exe, "nasm.exe");
         assert!(nasm.file.contains("win64"));
         assert_eq!(nasm.version, "3.02");
-        assert!(nasm.bytes < 2_000_000, "the assembler is about 1.5 MB unpacked");
+        assert!(
+            nasm.bytes < 2_000_000,
+            "the assembler is about 1.5 MB unpacked"
+        );
     }
 
     /// The launcher and CMake must agree on every archive: URL, name and hash. A drift here means the launcher carries
     /// a file CMake never looks for (or, worse, a different version), and the offline build then downloads the real one.
     #[test]
     fn fetch_archive_pins_match_the_cmake_declarations() {
-        let cmake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/fefw-recomp/runtime/cmake");
+        let cmake =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/fefw-recomp/runtime/cmake");
         let text = ["sdl_deps.cmake", "zstd_deps.cmake", "gfx_deps.cmake"]
             .iter()
             .map(|name| {
@@ -1661,11 +1904,23 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         for archive in FETCH_ARCHIVES {
-            assert!(text.contains(archive.url), "{} is not declared in CMake", archive.url);
-            assert!(text.contains(archive.sha256), "{} has a different hash in CMake", archive.file);
+            assert!(
+                text.contains(archive.url),
+                "{} is not declared in CMake",
+                archive.url
+            );
+            assert!(
+                text.contains(archive.sha256),
+                "{} has a different hash in CMake",
+                archive.file
+            );
             let named = text.contains(&format!("DOWNLOAD_NAME {}", archive.file))
                 || archive.url.ends_with(&format!("/{}", archive.file));
-            assert!(named, "CMake would cache {} under another name", archive.file);
+            assert!(
+                named,
+                "CMake would cache {} under another name",
+                archive.file
+            );
         }
     }
 
@@ -1682,11 +1937,18 @@ mod tests {
         let damage = damage_in(tools, false);
         assert_eq!(damage.len(), 1, "only LLVM is damaged");
         assert!(
-            damage[0].damaged.iter().any(|p| p.ends_with("clang-cl.exe")),
+            damage[0]
+                .damaged
+                .iter()
+                .any(|p| p.ends_with("clang-cl.exe")),
             "the truncated compiler is named: {}",
             damage[0].summary()
         );
-        assert!(damage[0].summary().contains("damaged"), "{}", damage[0].summary());
+        assert!(
+            damage[0].summary().contains("damaged"),
+            "{}",
+            damage[0].summary()
+        );
     }
 
     /// A same-size substitution passes every size check. Only the deep check, which re-hashes against the manifest
@@ -1699,7 +1961,10 @@ mod tests {
         assert!(damage_in(tools, true).is_empty());
 
         fs::write(tools.join("bin").join("ninja.exe"), b"xxxxxxx").unwrap();
-        assert!(damage_in(tools, false).is_empty(), "the size did not change");
+        assert!(
+            damage_in(tools, false).is_empty(),
+            "the size did not change"
+        );
         let damage = damage_in(tools, true);
         assert_eq!(damage.len(), 1);
         assert!(
@@ -1717,7 +1982,10 @@ mod tests {
         let tools = temp.path();
         plant_carried_toolchain(tools);
         fs::remove_file(tools.join("lib/clang/23/include/stddef.h")).unwrap();
-        assert!(damage_in(tools, false).is_empty(), "the shallow pass does not walk the tree");
+        assert!(
+            damage_in(tools, false).is_empty(),
+            "the shallow pass does not walk the tree"
+        );
         let damage = damage_in(tools, true);
         assert_eq!(damage.len(), 1);
         assert!(
@@ -1734,7 +2002,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let tools = temp.path();
         plant_carried_toolchain(tools);
-        let manifest = fs::read_to_string(manifest_path(tools, &PIECES[0])).expect("the LLVM manifest");
+        let manifest =
+            fs::read_to_string(manifest_path(tools, &PIECES[0])).expect("the LLVM manifest");
         assert!(manifest.contains("bin/lld-link.exe"), "{manifest}");
         assert!(manifest.lines().all(|line| {
             let parts = line.splitn(3, ' ').collect::<Vec<_>>();
@@ -1767,8 +2036,14 @@ mod tests {
         fs::remove_file(tools.join("bin").join("cmake.exe")).unwrap();
         let cmake = damage_in(tools, false).pop().expect("CMake is damaged");
         assert!(cmake.executable_missing());
-        assert!(!cmake.blocks_build_with(true), "an installed CMake can take over");
-        assert!(cmake.blocks_build_with(false), "without one there is nothing to use");
+        assert!(
+            !cmake.blocks_build_with(true),
+            "an installed CMake can take over"
+        );
+        assert!(
+            cmake.blocks_build_with(false),
+            "without one there is nothing to use"
+        );
 
         fs::remove_file(tools.join("bin").join("lld-link.exe")).unwrap();
         let clang = damage_in(tools, false)

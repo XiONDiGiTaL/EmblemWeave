@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::process::hidden;
-use crate::toolchain::{self, Toolchain, VsInstall, Msvc, Sdk, Clang, Resolved};
+use crate::toolchain::{self, Clang, Msvc, Resolved, Sdk, Toolchain, VsInstall};
 
 /// The version of the tools.lock schema
 pub const TOOLS_LOCK_VERSION: u32 = 1;
@@ -50,11 +50,17 @@ pub enum ToolSource {
     /// Windows Package Manager (winget)
     Winget { id: String },
     /// Scoop package manager
-    Scoop { bucket: Option<String>, name: String },
+    Scoop {
+        bucket: Option<String>,
+        name: String,
+    },
     /// Chocolatey package manager
     Chocolatey { name: String },
     /// Direct download from URL
-    Download { url: String, archive_type: ArchiveType },
+    Download {
+        url: String,
+        archive_type: ArchiveType,
+    },
     /// Bundled with the application
     Bundled { relative_path: String },
     /// System-provided (PATH, Windows SDK, etc.)
@@ -291,7 +297,9 @@ impl BuildEventEmitter {
     }
 
     pub fn emit(&self, event: BuildEvent) -> Result<()> {
-        self.sender.send(event).map_err(|e| anyhow::anyhow!("Failed to send event: {}", e))
+        self.sender
+            .send(event)
+            .map_err(|e| anyhow::anyhow!("Failed to send event: {}", e))
     }
 
     pub fn build_started(&self, fingerprint: &str, config: BuildConfig) -> Result<()> {
@@ -303,8 +311,17 @@ impl BuildEventEmitter {
         })
     }
 
-    pub fn stage_started(&self, stage_id: &str, stage_name: &str, index: usize, total: usize) -> Result<()> {
-        self.stage_start_times.lock().unwrap().insert(stage_id.to_string(), Instant::now());
+    pub fn stage_started(
+        &self,
+        stage_id: &str,
+        stage_name: &str,
+        index: usize,
+        total: usize,
+    ) -> Result<()> {
+        self.stage_start_times
+            .lock()
+            .unwrap()
+            .insert(stage_id.to_string(), Instant::now());
         self.emit(BuildEvent::StageStarted {
             timestamp: chrono::Utc::now().to_rfc3339(),
             stage_id: stage_id.to_string(),
@@ -323,8 +340,16 @@ impl BuildEventEmitter {
         })
     }
 
-    pub fn stage_completed(&self, stage_id: &str, success: bool, output: Option<String>) -> Result<()> {
-        let duration = self.stage_start_times.lock().unwrap()
+    pub fn stage_completed(
+        &self,
+        stage_id: &str,
+        success: bool,
+        output: Option<String>,
+    ) -> Result<()> {
+        let duration = self
+            .stage_start_times
+            .lock()
+            .unwrap()
             .remove(stage_id)
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(0);
@@ -338,7 +363,10 @@ impl BuildEventEmitter {
     }
 
     pub fn stage_failed(&self, stage_id: &str, error: &str) -> Result<()> {
-        let duration = self.stage_start_times.lock().unwrap()
+        let duration = self
+            .stage_start_times
+            .lock()
+            .unwrap()
             .remove(stage_id)
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(0);
@@ -442,7 +470,9 @@ impl ConcurrencyCalculator {
     }
 
     pub fn calculate(&self) -> usize {
-        let usable_memory = self.available_memory_mb.saturating_sub(self.reserved_memory_mb);
+        let usable_memory = self
+            .available_memory_mb
+            .saturating_sub(self.reserved_memory_mb);
         let memory_based_jobs = if self.estimated_per_job_mb > 0 {
             (usable_memory / self.estimated_per_job_mb) as usize
         } else {
@@ -488,9 +518,7 @@ fn get_system_memory() -> (u64, u64) {
     #[cfg(windows)]
     {
         use std::mem;
-        use windows_sys::Win32::System::SystemInformation::{
-            GlobalMemoryStatusEx, MEMORYSTATUSEX,
-        };
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
         unsafe {
             let mut mem_status: MEMORYSTATUSEX = mem::zeroed();
@@ -511,9 +539,17 @@ fn get_system_memory() -> (u64, u64) {
             let mut available = 0;
             for line in content.lines() {
                 if line.starts_with("MemTotal:") {
-                    total = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    total = line
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
                 } else if line.starts_with("MemAvailable:") {
-                    available = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    available = line
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
                 }
             }
             if total > 0 {
@@ -579,7 +615,10 @@ impl ToolchainManager {
             self.generate_tools_lock()?;
             return Ok(false);
         }
-        let loaded = self.tools_lock.take().expect("load_tools_lock stored the lock");
+        let loaded = self
+            .tools_lock
+            .take()
+            .expect("load_tools_lock stored the lock");
         let fresh = self.generate_tools_lock()?;
         if self.lock_is_usable(&loaded, &fresh) {
             self.tools_lock = Some(loaded);
@@ -596,7 +635,11 @@ impl ToolchainManager {
             return false;
         }
         for fresh_tool in &fresh.tools {
-            let Some(loaded_tool) = loaded.tools.iter().find(|tool| tool.name == fresh_tool.name) else {
+            let Some(loaded_tool) = loaded
+                .tools
+                .iter()
+                .find(|tool| tool.name == fresh_tool.name)
+            else {
                 return false;
             };
             if loaded_tool.category != fresh_tool.category {
@@ -610,7 +653,10 @@ impl ToolchainManager {
                 if expected.extension().is_some() && !expected.exists() {
                     return false;
                 }
-                if loaded_tool.name == "clang_cl" && expected.exists() && !tool_candidate_usable(loaded_tool, &expected) {
+                if loaded_tool.name == "clang_cl"
+                    && expected.exists()
+                    && !tool_candidate_usable(loaded_tool, &expected)
+                {
                     return false;
                 }
             }
@@ -696,7 +742,8 @@ impl ToolchainManager {
                 min_version: Some("10.0.19041".to_string()),
                 platform: Platform::Windows,
                 source: ToolSource::System {
-                    hint: "Install via Visual Studio Installer or Windows SDK installer".to_string(),
+                    hint: "Install via Visual Studio Installer or Windows SDK installer"
+                        .to_string(),
                 },
                 expected_path: Some(sdk.include.display().to_string()),
                 sha256: None,
@@ -726,7 +773,10 @@ impl ToolchainManager {
                 expected_path: Some(clang.exe.display().to_string()),
                 sha256,
                 archive_sha256: None,
-                version_cmd: Some(vec![clang.exe.display().to_string(), "--version".to_string()]),
+                version_cmd: Some(vec![
+                    clang.exe.display().to_string(),
+                    "--version".to_string(),
+                ]),
                 version_regex: Some(r"clang version (\d+\.\d+\.\d+)".to_string()),
                 on_path: true,
                 env_vars: BTreeMap::new(),
@@ -828,7 +878,10 @@ impl ToolchainManager {
             on_path: true,
             env_vars: BTreeMap::new(),
             depends_on: vec![],
-            description: Some("Only for rebuilding the shader translator; the release ships it prebuilt".to_string()),
+            description: Some(
+                "Only for rebuilding the shader translator; the release ships it prebuilt"
+                    .to_string(),
+            ),
         });
 
         // Python (for nxrecomp)
@@ -871,7 +924,10 @@ impl ToolchainManager {
             version_regex: Some(r"sccache (\d+\.\d+\.\d+)".to_string()),
             on_path: true,
             env_vars: BTreeMap::from([
-                ("SCCACHE_DIR".to_string(), r"%LOCALAPPDATA%\sccache".to_string()),
+                (
+                    "SCCACHE_DIR".to_string(),
+                    r"%LOCALAPPDATA%\sccache".to_string(),
+                ),
                 ("SCCACHE_CACHE_SIZE".to_string(), "4G".to_string()),
             ]),
             depends_on: vec![],
@@ -893,7 +949,10 @@ impl ToolchainManager {
 
     /// Save tools.lock to disk
     pub fn save_tools_lock(&self) -> Result<()> {
-        let lock = self.tools_lock.as_ref().ok_or_else(|| anyhow!("No tools.lock loaded"))?;
+        let lock = self
+            .tools_lock
+            .as_ref()
+            .ok_or_else(|| anyhow!("No tools.lock loaded"))?;
         let lock_path = self.toolchain_root.join("tools.lock");
         let content = serde_json::to_string_pretty(lock)?;
         fs::write(&lock_path, content)?;
@@ -902,13 +961,19 @@ impl ToolchainManager {
 
     /// Verify all tools against tools.lock
     pub fn verify_all(&self) -> Result<Vec<ToolVerification>> {
-        let lock = self.tools_lock.as_ref().ok_or_else(|| anyhow!("No tools.lock loaded"))?;
+        let lock = self
+            .tools_lock
+            .as_ref()
+            .ok_or_else(|| anyhow!("No tools.lock loaded"))?;
         let mut results = Vec::new();
 
         for tool in &lock.tools {
             let verification = self.verify_tool(tool)?;
             results.push(verification.clone());
-            self.verified_tools.lock().unwrap().insert(tool.name.clone(), verification);
+            self.verified_tools
+                .lock()
+                .unwrap()
+                .insert(tool.name.clone(), verification);
         }
 
         Ok(results)
@@ -946,12 +1011,19 @@ impl ToolchainManager {
             let version = version.or_else(|| path.is_dir().then(|| tool.version.clone()));
             if let Some(version) = version {
                 verification.found_version = Some(version.clone());
-                if self.version_satisfies(&version, &tool.min_version.as_ref().unwrap_or(&tool.version)) {
+                if self.version_satisfies(
+                    &version,
+                    &tool.min_version.as_ref().unwrap_or(&tool.version),
+                ) {
                     verification.status = VerificationStatus::Verified;
                     verification.error = None;
                 } else {
                     verification.status = VerificationStatus::VersionMismatch;
-                    verification.error = Some(format!("Version {} does not satisfy minimum {}", version, tool.min_version.as_ref().unwrap_or(&tool.version)));
+                    verification.error = Some(format!(
+                        "Version {} does not satisfy minimum {}",
+                        version,
+                        tool.min_version.as_ref().unwrap_or(&tool.version)
+                    ));
                 }
             } else {
                 verification.error = probe_error;
@@ -963,7 +1035,10 @@ impl ToolchainManager {
                 verification.checksum_match = Some(actual.eq_ignore_ascii_case(expected_sha256));
                 if !verification.checksum_match.unwrap() {
                     verification.status = VerificationStatus::ChecksumMismatch;
-                    verification.error = Some(format!("Checksum mismatch: expected {}, got {}", expected_sha256, actual));
+                    verification.error = Some(format!(
+                        "Checksum mismatch: expected {}, got {}",
+                        expected_sha256, actual
+                    ));
                 }
             }
         } else if tool.category == ToolCategory::Required {
@@ -1117,8 +1192,7 @@ impl ToolchainManager {
 
     /// Calculate optimal job count for build
     pub fn calculate_jobs(&self, user_limit: Option<usize>) -> ConcurrencyInfo {
-        let calc = ConcurrencyCalculator::new()
-            .with_estimated_per_job(1500); // MB per clang-cl job
+        let calc = ConcurrencyCalculator::new().with_estimated_per_job(1500); // MB per clang-cl job
         let calc = if let Some(limit) = user_limit {
             calc.with_user_limit(limit)
         } else {
@@ -1155,7 +1229,10 @@ fn version_program(tool: &ToolSpec, path: &Path) -> PathBuf {
         return path.to_path_buf();
     };
     let named = Path::new(first);
-    let stem = named.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let stem = named
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
     let own = stem.eq_ignore_ascii_case(&tool.name)
         || stem.eq_ignore_ascii_case(&tool.name.replace('_', "-"));
     if own {
@@ -1193,12 +1270,18 @@ fn compute_file_sha256(path: &Path) -> Result<String> {
 /// Parse version string into numeric parts
 fn parse_version_parts(version: &str) -> Vec<u32> {
     // Find the first digit and parse from there
-    let start = version.find(|c: char| c.is_ascii_digit()).unwrap_or(version.len());
+    let start = version
+        .find(|c: char| c.is_ascii_digit())
+        .unwrap_or(version.len());
     version[start..]
         .split('.')
         .filter_map(|p| {
             // Take only the leading numeric part of each segment
-            p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
+            p.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
         })
         .collect()
 }
@@ -1259,14 +1342,19 @@ mod tests {
     #[test]
     fn test_build_event_emitter() {
         let (emitter, rx) = BuildEventEmitter::with_channel("test-build".to_string());
-        emitter.build_started("fingerprint", BuildConfig {
-            jobs: 4,
-            memory_limit_mb: None,
-            sccache_enabled: true,
-            incremental: true,
-            target: "release".to_string(),
-            features: vec![],
-        }).unwrap();
+        emitter
+            .build_started(
+                "fingerprint",
+                BuildConfig {
+                    jobs: 4,
+                    memory_limit_mb: None,
+                    sccache_enabled: true,
+                    incremental: true,
+                    target: "release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
         drop(emitter); // Close the channel
 
@@ -1366,7 +1454,9 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let mut mgr = ToolchainManager::new(root.clone());
         mgr.generate_tools_lock().unwrap();
-        let checked = mgr.verify_all().expect("verification must not abort the build");
+        let checked = mgr
+            .verify_all()
+            .expect("verification must not abort the build");
         let missing: Vec<&str> = checked
             .iter()
             .filter(|v| v.status == VerificationStatus::Missing)
@@ -1447,16 +1537,32 @@ mod tests {
             std::fs::write(bin.join(tool), b"").unwrap();
         }
 
-        let ninja = tool_spec("ninja", "1.13.1", None, Some(vec!["ninja".into(), "--version".into()]));
-        let clang = tool_spec("clang_cl", "23.1.5", None, Some(vec!["clang-cl".into(), "--version".into()]));
+        let ninja = tool_spec(
+            "ninja",
+            "1.13.1",
+            None,
+            Some(vec!["ninja".into(), "--version".into()]),
+        );
+        let clang = tool_spec(
+            "clang_cl",
+            "23.1.5",
+            None,
+            Some(vec!["clang-cl".into(), "--version".into()]),
+        );
 
         let mgr = ToolchainManager::new(checkout.clone());
         assert_eq!(mgr.find_tool(&ninja).unwrap(), Some(bin.join("ninja.exe")));
         // `clang_cl` names the carried `clang-cl.exe`, with a hyphen.
-        assert_eq!(mgr.find_tool(&clang).unwrap(), Some(bin.join("clang-cl.exe")));
+        assert_eq!(
+            mgr.find_tool(&clang).unwrap(),
+            Some(bin.join("clang-cl.exe"))
+        );
 
         let parent = ToolchainManager::new(root.clone());
-        assert_eq!(parent.find_tool(&ninja).unwrap(), Some(bin.join("ninja.exe")));
+        assert_eq!(
+            parent.find_tool(&ninja).unwrap(),
+            Some(bin.join("ninja.exe"))
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1473,9 +1579,19 @@ mod tests {
         let system_cmake = installed.join("cmake.exe");
         std::fs::write(&system_cmake, b"").unwrap();
 
-        let spec = tool_spec("cmake", "3.31.6", None, Some(vec!["cmake".into(), "--version".into()]));
+        let spec = tool_spec(
+            "cmake",
+            "3.31.6",
+            None,
+            Some(vec!["cmake".into(), "--version".into()]),
+        );
         let mgr = ToolchainManager::new(root.clone());
-        let path = format!("{}{}{}", carried.display(), toolchain::PATH_SEPARATOR, installed.display());
+        let path = format!(
+            "{}{}{}",
+            carried.display(),
+            toolchain::PATH_SEPARATOR,
+            installed.display()
+        );
         assert_eq!(mgr.find_tool_in_path(&spec, &path), Some(system_cmake));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1485,7 +1601,8 @@ mod tests {
     /// different checksum.
     #[test]
     fn a_lock_naming_a_now_incomplete_carried_clang_is_not_reusable() {
-        let root = std::env::temp_dir().join(format!("ew-tool-stale-clang-lock-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("ew-tool-stale-clang-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("tools").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -1506,7 +1623,8 @@ mod tests {
     /// instead. Without one, the expected path is still not accepted as a usable compiler.
     #[test]
     fn an_incomplete_carried_clang_is_skipped_for_a_complete_installed_one() {
-        let root = std::env::temp_dir().join(format!("ew-tool-clang-fallthrough-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("ew-tool-clang-fallthrough-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let carried = root.join("tools").join("bin");
         let installed = root.join("installed-llvm");
@@ -1524,7 +1642,12 @@ mod tests {
             Some(vec!["clang-cl.exe".into(), "--version".into()]),
         );
         let mgr = ToolchainManager::new(root.clone());
-        let path = format!("{}{}{}", carried.display(), toolchain::PATH_SEPARATOR, installed.display());
+        let path = format!(
+            "{}{}{}",
+            carried.display(),
+            toolchain::PATH_SEPARATOR,
+            installed.display()
+        );
         assert_eq!(
             mgr.find_tool_in_path(&spec, &path),
             Some(installed.join("clang-cl.exe"))
@@ -1545,7 +1668,11 @@ mod tests {
             "cmake",
             "3.31.2",
             None,
-            Some(vec!["cmd.exe".into(), "/C".into(), "echo 3.31.2 1>&2".into()]),
+            Some(vec![
+                "cmd.exe".into(),
+                "/C".into(),
+                "echo 3.31.2 1>&2".into(),
+            ]),
         );
         let mgr = ToolchainManager::new(std::env::temp_dir());
         let version = mgr.get_tool_version(&spec, Path::new("cmd.exe")).unwrap();

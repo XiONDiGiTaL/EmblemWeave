@@ -35,7 +35,8 @@ fn u64_at(b: &[u8], o: usize) -> u64 {
 fn read_at(f: &mut File, at: u64, len: usize) -> Result<Vec<u8>> {
     let mut b = vec![0u8; len];
     f.seek(SeekFrom::Start(at))?;
-    f.read_exact(&mut b).with_context(|| format!("reading {len} bytes at {at:#x}"))?;
+    f.read_exact(&mut b)
+        .with_context(|| format!("reading {len} bytes at {at:#x}"))?;
     Ok(b)
 }
 
@@ -57,12 +58,18 @@ pub struct Entry {
 }
 
 fn hfs0(f: &mut File, base: u64, limit: u64) -> Result<Hfs0> {
-    ensure!(base + 0x10 <= limit, "an HFS0 header at {base:#x} is outside its partition");
+    ensure!(
+        base + 0x10 <= limit,
+        "an HFS0 header at {base:#x} is outside its partition"
+    );
     let head = read_at(f, base, 0x10)?;
     ensure!(&head[0..4] == b"HFS0", "no HFS0 header at {base:#x}");
     let count = u32_at(&head, 4) as u64;
     let strings = u32_at(&head, 8) as u64;
-    ensure!(count < 1_000_000, "the HFS0 at {base:#x} declares {count} files");
+    ensure!(
+        count < 1_000_000,
+        "the HFS0 at {base:#x} declares {count} files"
+    );
     let table = base
         .checked_add(0x10)
         .and_then(|v| v.checked_add(count.checked_mul(HFS_ENTRY)?))
@@ -70,7 +77,10 @@ fn hfs0(f: &mut File, base: u64, limit: u64) -> Result<Hfs0> {
     let data_base = table
         .checked_add(strings)
         .ok_or_else(|| anyhow::anyhow!("the HFS0 at {base:#x} has an overflowing string table"))?;
-    ensure!(data_base <= limit, "the HFS0 at {base:#x} runs past its partition");
+    ensure!(
+        data_base <= limit,
+        "the HFS0 at {base:#x} runs past its partition"
+    );
 
     let raw = read_at(f, base + 0x10, (count * HFS_ENTRY) as usize)?;
     let names = read_at(f, table, strings as usize)?;
@@ -79,9 +89,15 @@ fn hfs0(f: &mut File, base: u64, limit: u64) -> Result<Hfs0> {
         let e = &raw[i * HFS_ENTRY as usize..];
         let (off, size) = (u64_at(e, 0), u64_at(e, 8));
         let at = u32_at(e, 16) as usize;
-        ensure!(at <= names.len(), "an HFS0 name at {base:#x} is outside its string table");
+        ensure!(
+            at <= names.len(),
+            "an HFS0 name at {base:#x} is outside its string table"
+        );
         let rest = &names[at..];
-        let name = String::from_utf8_lossy(&rest[..rest.iter().position(|b| *b == 0).unwrap_or(rest.len())]).into_owned();
+        let name = String::from_utf8_lossy(
+            &rest[..rest.iter().position(|b| *b == 0).unwrap_or(rest.len())],
+        )
+        .into_owned();
         let offset = data_base
             .checked_add(off)
             .ok_or_else(|| anyhow::anyhow!("the HFS0 file {name} has an overflowing offset"))?;
@@ -91,7 +107,11 @@ fn hfs0(f: &mut File, base: u64, limit: u64) -> Result<Hfs0> {
         );
         entries.push(Entry { name, offset, size });
     }
-    Ok(Hfs0 { base, header_size: data_base - base, entries })
+    Ok(Hfs0 {
+        base,
+        header_size: data_base - base,
+        entries,
+    })
 }
 
 /// An opened `.xci` image.
@@ -111,8 +131,12 @@ impl Xci {
     /// deliberately only the magic check: the picker uses it to offer the file,
     /// and `open` does the full validation.
     pub fn is_xci(path: &Path) -> bool {
-        let Ok(mut f) = File::open(path) else { return false };
-        let Ok(size) = f.metadata().map(|m| m.len()) else { return false };
+        let Ok(mut f) = File::open(path) else {
+            return false;
+        };
+        let Ok(size) = f.metadata().map(|m| m.len()) else {
+            return false;
+        };
         Self::header_at(&mut f, size).is_ok()
     }
 
@@ -134,24 +158,50 @@ impl Xci {
     pub fn open(path: &Path) -> Result<Xci> {
         let mut f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let size = f.metadata()?.len();
-        ensure!(size >= HEADER, "{} is too small to be a .xci", path.display());
-        let header_at = Self::header_at(&mut f, size).with_context(|| format!("{} is not a readable .xci", path.display()))?;
+        ensure!(
+            size >= HEADER,
+            "{} is too small to be a .xci",
+            path.display()
+        );
+        let header_at = Self::header_at(&mut f, size)
+            .with_context(|| format!("{} is not a readable .xci", path.display()))?;
         let head = read_at(&mut f, header_at, HEADER as usize)?;
         let root_at = header_at
             .checked_add(u64_at(&head, 0x130))
             .ok_or_else(|| anyhow::anyhow!("the .xci root partition offset overflows"))?;
-        ensure!(root_at >= header_at && root_at < size, "the .xci root partition is outside the file");
-        let root = hfs0(&mut f, root_at, size).with_context(|| format!("reading the root partition of {}", path.display()))?;
+        ensure!(
+            root_at >= header_at && root_at < size,
+            "the .xci root partition is outside the file"
+        );
+        let root = hfs0(&mut f, root_at, size)
+            .with_context(|| format!("reading the root partition of {}", path.display()))?;
         let secure_entry = root
             .entries
             .iter()
             .find(|e| e.name.eq_ignore_ascii_case("secure"))
             .ok_or_else(|| anyhow::anyhow!("{} has no `secure` partition", path.display()))?;
-        ensure!(secure_entry.size >= 0x10, "the `secure` partition of {} is empty", path.display());
-        let secure = hfs0(&mut f, secure_entry.offset, secure_entry.offset + secure_entry.size)
-            .with_context(|| format!("reading the secure partition of {}", path.display()))?;
-        ensure!(!secure.entries.is_empty(), "the `secure` partition of {} holds no files", path.display());
-        Ok(Xci { path: path.to_path_buf(), size, root, secure })
+        ensure!(
+            secure_entry.size >= 0x10,
+            "the `secure` partition of {} is empty",
+            path.display()
+        );
+        let secure = hfs0(
+            &mut f,
+            secure_entry.offset,
+            secure_entry.offset + secure_entry.size,
+        )
+        .with_context(|| format!("reading the secure partition of {}", path.display()))?;
+        ensure!(
+            !secure.entries.is_empty(),
+            "the `secure` partition of {} holds no files",
+            path.display()
+        );
+        Ok(Xci {
+            path: path.to_path_buf(),
+            size,
+            root,
+            secure,
+        })
     }
 
     /// Every NCA in the secure partition, with its header parsed.
@@ -229,17 +279,34 @@ impl Xci {
     /// Copy the ExeFS, RomFS and control metadata into `dest`, exactly as
     /// `.nsp` does. A cancelled unpack leaves the caller to remove what it
     /// wrote.
-    pub fn dump(&self, dest: &Path, progress: &mut dyn FnMut(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<Dumped> {
+    pub fn dump(
+        &self,
+        dest: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Dumped> {
         let program = self.program()?;
         let control = self.control()?;
-        dump_package(&self.path, &program, control.as_ref(), dest, progress, cancelled)
+        dump_package(
+            &self.path,
+            &program,
+            control.as_ref(),
+            dest,
+            progress,
+            cancelled,
+        )
     }
 
     /// A one-line description for the launcher's checks.
     pub fn summary(&self) -> Result<String> {
         let ncas = self.ncas()?;
         let kinds: Vec<String> = ncas.iter().map(|n| n.kind.name().to_string()).collect();
-        Ok(format!(".xci, title {:016X}, {} NCAs ({})", ncas.first().map(|n| n.title_id).unwrap_or(0), ncas.len(), kinds.join(", ")))
+        Ok(format!(
+            ".xci, title {:016X}, {} NCAs ({})",
+            ncas.first().map(|n| n.title_id).unwrap_or(0),
+            ncas.len(),
+            kinds.join(", ")
+        ))
     }
 }
 
@@ -337,7 +404,10 @@ mod tests {
         for (_, data) in files {
             out.extend_from_slice(data);
         }
-        assert_eq!(out.len(), header_size + files.iter().map(|(_, d)| d.len()).sum::<usize>());
+        assert_eq!(
+            out.len(),
+            header_size + files.iter().map(|(_, d)| d.len()).sum::<usize>()
+        );
         out
     }
 
@@ -388,13 +458,18 @@ mod tests {
         let root_off = 0x400u64;
         let mut image = vec![0u8; (card + root_off) as usize];
         image[card as usize + 0x100..card as usize + 0x104].copy_from_slice(b"HEAD");
-        image[card as usize + 0x130..card as usize + 0x138].copy_from_slice(&root_off.to_le_bytes());
+        image[card as usize + 0x130..card as usize + 0x138]
+            .copy_from_slice(&root_off.to_le_bytes());
         image.extend_from_slice(&root);
         let path = dir.join("full.xci");
         std::fs::write(&path, &image).unwrap();
         assert!(Xci::is_xci(&path));
         let xci = Xci::open(&path).unwrap();
-        assert_eq!(xci.root.base, card + root_off, "the header's root offset counts from the 0x1000 header");
+        assert_eq!(
+            xci.root.base,
+            card + root_off,
+            "the header's root offset counts from the 0x1000 header"
+        );
         assert_eq!(xci.root.entries.len(), 1);
         assert_eq!(xci.root.entries[0].name, "secure");
         assert_eq!(xci.secure.base, xci.root.entries[0].offset);
@@ -404,14 +479,18 @@ mod tests {
         let out = dir.join("dump");
         let dumped = xci.dump(&out, &mut |_, _| {}, &|| false).unwrap();
         assert_eq!(dumped.exefs, 2);
-        assert_eq!(std::fs::read_to_string(out.join("exefs").join("main")).unwrap(), "main-bytes");
+        assert_eq!(
+            std::fs::read_to_string(out.join("exefs").join("main")).unwrap(),
+            "main-bytes"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn extracts_an_addon_romfs_from_the_secure_partition() {
         let dir = temp("addon-romfs");
-        let nca = crate::nsp::test_data::nca_with_romfs("pack.bin", b"ADDON", 5, 0x0400_7EF0_1F8A_F001);
+        let nca =
+            crate::nsp::test_data::nca_with_romfs("pack.bin", b"ADDON", 5, 0x0400_7EF0_1F8A_F001);
         let secure = build_hfs0(&[("addon.nca", &nca)]);
         let root = build_hfs0(&[("secure", &secure)]);
         let mut image = vec![0u8; HEADER as usize];
@@ -427,7 +506,8 @@ mod tests {
         assert_eq!(addons[0].kind, ContentKind::PublicData);
         assert!(addons[0].has_romfs());
         let out = dir.join("pack");
-        let (files, bytes) = crate::nsp::dump_nca_romfs(&path, &addons[0], &out, &mut |_, _| {}, &|| false).unwrap();
+        let (files, bytes) =
+            crate::nsp::dump_nca_romfs(&path, &addons[0], &out, &mut |_, _| {}, &|| false).unwrap();
         assert_eq!((files, bytes), (1, 5));
         assert_eq!(std::fs::read(out.join("pack.bin")).unwrap(), b"ADDON");
         let _ = std::fs::remove_dir_all(&dir);
@@ -450,9 +530,17 @@ mod tests {
         let mut nca = vec![0u8; 0xc00];
         nca[0x200..0x204].copy_from_slice(b"NCA3");
         nca[0x206] = 1; // crypto type
-        let mut f = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        let mut f = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
         f.write_all(&nca).unwrap();
-        let err = nca_at(&mut f, "encrypted.nca", 0, nca.len() as u64).unwrap_err().to_string();
+        let err = nca_at(&mut f, "encrypted.nca", 0, nca.len() as u64)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("encrypted"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -476,7 +564,10 @@ mod tests {
             Ok(program) => assert_eq!(program.kind, ContentKind::Program),
             Err(err) => {
                 let text = format!("{err:#}");
-                assert!(text.contains("encrypted"), "unexpected program error: {text}");
+                assert!(
+                    text.contains("encrypted"),
+                    "unexpected program error: {text}"
+                );
                 eprintln!("the supplied .xci is encrypted: {text}");
             }
         }

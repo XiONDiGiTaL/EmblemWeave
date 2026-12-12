@@ -39,7 +39,13 @@ impl Name {
                 while *p.add(n) != 0 {
                     n += 1;
                 }
-                Name::Text(std::slice::from_raw_parts(p, n).iter().copied().chain([0]).collect())
+                Name::Text(
+                    std::slice::from_raw_parts(p, n)
+                        .iter()
+                        .copied()
+                        .chain([0])
+                        .collect(),
+                )
             }
         }
     }
@@ -52,13 +58,24 @@ impl Name {
     }
 }
 
-unsafe extern "system" fn on_name(_m: HMODULE, _t: *const u16, name: *const u16, out: isize) -> BOOL {
+unsafe extern "system" fn on_name(
+    _m: HMODULE,
+    _t: *const u16,
+    name: *const u16,
+    out: isize,
+) -> BOOL {
     let v = unsafe { &mut *(out as *mut Vec<Name>) };
     v.push(Name::from_ptr(name));
     1
 }
 
-unsafe extern "system" fn on_lang(_m: HMODULE, _t: *const u16, _n: *const u16, lang: u16, out: isize) -> BOOL {
+unsafe extern "system" fn on_lang(
+    _m: HMODULE,
+    _t: *const u16,
+    _n: *const u16,
+    lang: u16,
+    out: isize,
+) -> BOOL {
     let v = unsafe { &mut *(out as *mut Vec<u16>) };
     v.push(lang);
     1
@@ -67,11 +84,26 @@ unsafe extern "system" fn on_lang(_m: HMODULE, _t: *const u16, _n: *const u16, l
 /// Every (name, language) of a resource type in the module.
 fn resources(m: HMODULE, kind: u16) -> Vec<(Name, u16)> {
     let mut names: Vec<Name> = Vec::new();
-    unsafe { EnumResourceNamesW(m, kind as usize as *const u16, Some(on_name), &mut names as *mut _ as isize) };
+    unsafe {
+        EnumResourceNamesW(
+            m,
+            kind as usize as *const u16,
+            Some(on_name),
+            &mut names as *mut _ as isize,
+        )
+    };
     let mut out = Vec::new();
     for n in names {
         let mut langs: Vec<u16> = Vec::new();
-        unsafe { EnumResourceLanguagesW(m, kind as usize as *const u16, n.ptr(), Some(on_lang), &mut langs as *mut _ as isize) };
+        unsafe {
+            EnumResourceLanguagesW(
+                m,
+                kind as usize as *const u16,
+                n.ptr(),
+                Some(on_lang),
+                &mut langs as *mut _ as isize,
+            )
+        };
         for l in langs {
             out.push((n.clone(), l));
         }
@@ -116,14 +148,28 @@ fn ours(first_id: u16) -> Option<(Vec<(u16, Vec<u8>)>, Vec<u8>)> {
 pub fn brand(exe: &Path) -> Result<bool, String> {
     let w = wide(exe.as_os_str());
     // Read what is there now.
-    let m = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE) };
+    let m = unsafe {
+        LoadLibraryExW(
+            w.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+        )
+    };
     if m.is_null() {
-        return Err(format!("could not open {}: {}", exe.display(), std::io::Error::last_os_error()));
+        return Err(format!(
+            "could not open {}: {}",
+            exe.display(),
+            std::io::Error::last_os_error()
+        ));
     }
     let groups = resources(m, RT_GROUP_ICON);
     let icons = resources(m, RT_ICON);
     let (name, lang) = groups.first().cloned().unwrap_or((Name::Id(1), 1033));
-    let first_id = icons.iter().filter_map(|(n, _)| if let Name::Id(i) = n { Some(*i) } else { None }).min().unwrap_or(1);
+    let first_id = icons
+        .iter()
+        .filter_map(|(n, _)| if let Name::Id(i) = n { Some(*i) } else { None })
+        .min()
+        .unwrap_or(1);
     let current = group_bytes(m, &name, lang);
     unsafe { FreeLibrary(m) };
     let (images, group) = ours(first_id).ok_or("EmblemWeave's icon is not a valid .ico")?;
@@ -133,21 +179,57 @@ pub fn brand(exe: &Path) -> Result<bool, String> {
     unsafe {
         let h = BeginUpdateResourceW(w.as_ptr(), 0);
         if h.is_null() {
-            return Err(format!("could not update {}: {}", exe.display(), std::io::Error::last_os_error()));
+            return Err(format!(
+                "could not update {}: {}",
+                exe.display(),
+                std::io::Error::last_os_error()
+            ));
         }
         // Remove every old icon and group, then write ours.
         for (n, l) in &icons {
-            UpdateResourceW(h, RT_ICON as usize as *const u16, n.ptr(), *l, std::ptr::null(), 0);
+            UpdateResourceW(
+                h,
+                RT_ICON as usize as *const u16,
+                n.ptr(),
+                *l,
+                std::ptr::null(),
+                0,
+            );
         }
         for (n, l) in &groups {
-            UpdateResourceW(h, RT_GROUP_ICON as usize as *const u16, n.ptr(), *l, std::ptr::null(), 0);
+            UpdateResourceW(
+                h,
+                RT_GROUP_ICON as usize as *const u16,
+                n.ptr(),
+                *l,
+                std::ptr::null(),
+                0,
+            );
         }
         for (id, data) in &images {
-            UpdateResourceW(h, RT_ICON as usize as *const u16, *id as usize as *const u16, lang, data.as_ptr() as _, data.len() as u32);
+            UpdateResourceW(
+                h,
+                RT_ICON as usize as *const u16,
+                *id as usize as *const u16,
+                lang,
+                data.as_ptr() as _,
+                data.len() as u32,
+            );
         }
-        UpdateResourceW(h, RT_GROUP_ICON as usize as *const u16, name.ptr(), lang, group.as_ptr() as _, group.len() as u32);
+        UpdateResourceW(
+            h,
+            RT_GROUP_ICON as usize as *const u16,
+            name.ptr(),
+            lang,
+            group.as_ptr() as _,
+            group.len() as u32,
+        );
         if EndUpdateResourceW(h, 0) == 0 {
-            return Err(format!("could not write {}: {}", exe.display(), std::io::Error::last_os_error()));
+            return Err(format!(
+                "could not write {}: {}",
+                exe.display(),
+                std::io::Error::last_os_error()
+            ));
         }
         // Let Explorer and the taskbar drop their cached copy of the old icon.
         windows_sys::Win32::UI::Shell::SHChangeNotify(
@@ -168,7 +250,10 @@ mod tests {
         // The count comes from the .ico itself, so replacing the artwork with a different set of sizes does not fail this.
         let count = u16::from_le_bytes([super::OURS[4], super::OURS[5]]) as usize;
         assert_eq!(images.len(), count);
-        assert!(count >= 7, "a taskbar icon needs at least the small sizes, this has {count}");
+        assert!(
+            count >= 7,
+            "a taskbar icon needs at least the small sizes, this has {count}"
+        );
         assert_eq!(group.len(), 6 + 14 * count);
         for (_, d) in &images {
             // each image is a BITMAPINFOHEADER or a PNG
@@ -184,7 +269,10 @@ mod tests {
         let copy = std::env::temp_dir().join("ew-icon-test.exe");
         std::fs::copy(&src, &copy).unwrap();
         assert!(super::brand(&copy).unwrap(), "first run changes the icon");
-        assert!(!super::brand(&copy).unwrap(), "second run finds it already done");
+        assert!(
+            !super::brand(&copy).unwrap(),
+            "second run finds it already done"
+        );
         println!("{}", copy.display());
     }
 }

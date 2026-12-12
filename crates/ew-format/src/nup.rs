@@ -65,7 +65,11 @@ pub struct Metadata {
 
 impl Metadata {
     fn text(&self, tag: u32) -> Option<String> {
-        self.records.iter().find(|(t, _)| *t == tag).map(|(_, b)| String::from_utf8_lossy(b).trim_end_matches('\x00').to_string())
+        self.records.iter().find(|(t, _)| *t == tag).map(|(_, b)| {
+            String::from_utf8_lossy(b)
+                .trim_end_matches('\x00')
+                .to_string()
+        })
     }
     pub fn display_version(&self) -> Option<String> {
         self.text(4)
@@ -77,7 +81,10 @@ impl Metadata {
         self.text(6)
     }
     pub fn icon_jpeg(&self) -> Option<&[u8]> {
-        self.records.iter().find(|(t, _)| *t == 3).map(|(_, b)| b.as_slice())
+        self.records
+            .iter()
+            .find(|(t, _)| *t == 3)
+            .map(|(_, b)| b.as_slice())
     }
 }
 
@@ -127,22 +134,39 @@ impl Nup {
     /// Whether `path` starts with the `.nup` magic.
     pub fn is_nup(path: &Path) -> bool {
         let mut m = [0u8; 4];
-        File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == b"NUP\x01"
+        File::open(path)
+            .and_then(|mut f| f.read_exact(&mut m))
+            .is_ok()
+            && &m == b"NUP\x01"
     }
 
     pub fn open(path: &Path) -> Result<Nup> {
         let mut f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let size = f.metadata()?.len();
         let mut head = [0u8; SUPER_SIZE];
-        f.read_exact(&mut head).context("reading the .nup superblock")?;
-        ensure!(&head[0..4] == b"NUP\x01", "{} is not a .nup container", path.display());
-        ensure!(u16_at(&head, 4) as usize == SUPER_SIZE && u16_at(&head, 6) == 1, "unsupported .nup header");
+        f.read_exact(&mut head)
+            .context("reading the .nup superblock")?;
+        ensure!(
+            &head[0..4] == b"NUP\x01",
+            "{} is not a .nup container",
+            path.display()
+        );
+        ensure!(
+            u16_at(&head, 4) as usize == SUPER_SIZE && u16_at(&head, 6) == 1,
+            "unsupported .nup header"
+        );
         let (toc_off, toc_size) = (u64_at(&head, 8), u64_at(&head, 16));
         let declared = u64_at(&head, 0x40);
-        ensure!(declared == size, "the .nup declares {declared} bytes but the file has {size}: it is incomplete");
+        ensure!(
+            declared == size,
+            "the .nup declares {declared} bytes but the file has {size}: it is incomplete"
+        );
         // Every offset in a container the launcher did not write is untrusted. Checked arithmetic here keeps a damaged table
         // (or one a fuzzer mutated) an error instead of a panic: the reader only ever reads the user's file.
-        ensure!(toc_size >= TOC_HEAD as u64 && toc_size < (1 << 31), "the .nup table of contents is out of range");
+        ensure!(
+            toc_size >= TOC_HEAD as u64 && toc_size < (1 << 31),
+            "the .nup table of contents is out of range"
+        );
         ensure!(
             toc_off.checked_add(toc_size).is_some_and(|end| end <= size),
             "the .nup table of contents is out of range"
@@ -150,11 +174,18 @@ impl Nup {
 
         let mut toc = vec![0u8; toc_size as usize];
         f.seek(SeekFrom::Start(toc_off))?;
-        f.read_exact(&mut toc).context("reading the .nup table of contents")?;
+        f.read_exact(&mut toc)
+            .context("reading the .nup table of contents")?;
         let digest: [u8; 32] = Sha256::digest(&toc).into();
-        ensure!(digest == head[24..56], "the .nup table of contents does not match its SHA-256: the file is damaged");
+        ensure!(
+            digest == head[24..56],
+            "the .nup table of contents does not match its SHA-256: the file is damaged"
+        );
 
-        ensure!(&toc[0..4] == b"TOC\x01", "the .nup table of contents has no TOC header");
+        ensure!(
+            &toc[0..4] == b"TOC\x01",
+            "the .nup table of contents has no TOC header"
+        );
         let n_pkg = u32_at(&toc, 4) as usize;
         let n_dir = usize::try_from(u64_at(&toc, 8)).unwrap_or(usize::MAX);
         let n_file = usize::try_from(u64_at(&toc, 16)).unwrap_or(usize::MAX);
@@ -178,11 +209,17 @@ impl Nup {
         let pool_end = pool_off
             .checked_add(pool_len)
             .ok_or_else(|| anyhow::anyhow!("the .nup table of contents is inconsistent"))?;
-        ensure!(pool_end <= toc.len() && child_at <= pool_off, "the .nup table of contents is inconsistent");
+        ensure!(
+            pool_end <= toc.len() && child_at <= pool_off,
+            "the .nup table of contents is inconsistent"
+        );
         let pool = &toc[pool_off..pool_end];
         let name = |off: u32, len: u32| -> Result<String> {
             let (o, l) = (off as usize, len as usize);
-            ensure!(o.checked_add(l).is_some_and(|end| end <= pool.len()), "a .nup name is outside the name pool");
+            ensure!(
+                o.checked_add(l).is_some_and(|end| end <= pool.len()),
+                "a .nup name is outside the name pool"
+            );
             Ok(String::from_utf8_lossy(&pool[o..o + l]).into_owned())
         };
 
@@ -209,9 +246,16 @@ impl Nup {
 
         let children_len = (pool_off - child_at) / 4;
         let child = |i: usize| -> Result<Node> {
-            ensure!(i < children_len, "a .nup directory lists a child outside the table");
+            ensure!(
+                i < children_len,
+                "a .nup directory lists a child outside the table"
+            );
             let v = u32_at(&toc, child_at + i * 4) as usize;
-            Ok(if v < n_dir { Node::Dir(v as u32) } else { Node::File((v - n_dir) as u32) })
+            Ok(if v < n_dir {
+                Node::Dir(v as u32)
+            } else {
+                Node::File((v - n_dir) as u32)
+            })
         };
         let mut dirs = Vec::with_capacity(n_dir);
         for i in 0..n_dir {
@@ -221,7 +265,10 @@ impl Nup {
                 .checked_add(count)
                 .ok_or_else(|| anyhow::anyhow!("a .nup directory's children run past the table"))?;
             let children = (first..end).map(child).collect::<Result<Vec<_>>>()?;
-            dirs.push(Directory { name: name(u32_at(d, 0), u32_at(d, 4))?, children });
+            dirs.push(Directory {
+                name: name(u32_at(d, 0), u32_at(d, 4))?,
+                children,
+            });
         }
         let mut files = Vec::with_capacity(n_file);
         for i in 0..n_file {
@@ -239,7 +286,10 @@ impl Nup {
                 },
             };
             ensure!(
-                entry.offset.checked_add(entry.stored).is_some_and(|end| end <= size),
+                entry
+                    .offset
+                    .checked_add(entry.stored)
+                    .is_some_and(|end| end <= size),
                 "a .nup file's data is outside the container"
             );
             files.push(entry);
@@ -252,7 +302,13 @@ impl Nup {
                 }
             }
         }
-        Ok(Nup { path: path.to_path_buf(), size, packages, dirs, files })
+        Ok(Nup {
+            path: path.to_path_buf(),
+            size,
+            packages,
+            dirs,
+            files,
+        })
     }
 
     /// The package holding the game program: an update when present (it
@@ -267,7 +323,9 @@ impl Nup {
     /// A package's title metadata.
     pub fn metadata(&self, pkg: &Package) -> Result<Metadata> {
         ensure!(
-            pkg.meta_offset.checked_add(pkg.meta_len as u64).is_some_and(|end| end <= self.size),
+            pkg.meta_offset
+                .checked_add(pkg.meta_len as u64)
+                .is_some_and(|end| end <= self.size),
             "the .nup metadata is outside the container"
         );
         let mut f = File::open(&self.path)?;
@@ -296,8 +354,12 @@ impl Nup {
         while let Some((d, prefix)) = stack.pop() {
             for c in &self.dirs[d as usize].children {
                 match *c {
-                    Node::Dir(i) => stack.push((i, format!("{prefix}{}/", self.dirs[i as usize].name))),
-                    Node::File(i) => out.push((format!("{prefix}{}", self.files[i as usize].name), i)),
+                    Node::Dir(i) => {
+                        stack.push((i, format!("{prefix}{}/", self.dirs[i as usize].name)))
+                    }
+                    Node::File(i) => {
+                        out.push((format!("{prefix}{}", self.files[i as usize].name), i))
+                    }
                 }
             }
         }
@@ -327,9 +389,19 @@ impl Nup {
         } else {
             stored
         };
-        ensure!(data.len() as u64 == e.size, "{} decoded to {} bytes, the .nup says {}", e.name, data.len(), e.size);
+        ensure!(
+            data.len() as u64 == e.size,
+            "{} decoded to {} bytes, the .nup says {}",
+            e.name,
+            data.len(),
+            e.size
+        );
         let digest: [u8; 32] = Sha256::digest(&data).into();
-        ensure!(digest == e.sha256, "{} does not match its SHA-256: the .nup is damaged", e.name);
+        ensure!(
+            digest == e.sha256,
+            "{} does not match its SHA-256: the .nup is damaged",
+            e.name
+        );
         Ok(data)
     }
 }

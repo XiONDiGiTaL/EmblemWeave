@@ -88,7 +88,13 @@ pub fn level_of(line: &str) -> Level {
 }
 
 fn path(which: Which) -> Option<PathBuf> {
-    crate::engine::run_dir().map(|d| d.join(if which == Which::Current { "fefw.log" } else { "fefw.log.prev" }))
+    crate::engine::run_dir().map(|d| {
+        d.join(if which == Which::Current {
+            "fefw.log"
+        } else {
+            "fefw.log.prev"
+        })
+    })
 }
 
 impl Ui {
@@ -102,7 +108,12 @@ impl Ui {
     /// Rebuild the visible rows and the warning and error counts: on a new
     /// chunk of log, a changed filter, or a cleared view, never per frame.
     fn refresh(&mut self) {
-        let filter = (self.show_info, self.show_warn, self.show_error, self.search.clone());
+        let filter = (
+            self.show_info,
+            self.show_warn,
+            self.show_error,
+            self.search.clone(),
+        );
         if !self.stale && self.filter.as_ref() == Some(&filter) {
             return;
         }
@@ -132,7 +143,9 @@ impl Ui {
     /// shorter is a new run: start again from its top.
     fn poll(&mut self) {
         let Some(p) = path(self.which) else { return };
-        let Ok(mut f) = std::fs::File::open(&p) else { return };
+        let Ok(mut f) = std::fs::File::open(&p) else {
+            return;
+        };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         if len < self.read_to {
             self.reset();
@@ -158,7 +171,10 @@ impl Ui {
         }
         for l in self.partial.lines() {
             if !l.is_empty() {
-                self.lines.push_back(Line { level: level_of(l), text: l.to_string() });
+                self.lines.push_back(Line {
+                    level: level_of(l),
+                    text: l.to_string(),
+                });
             }
         }
         while self.lines.len() > KEEP {
@@ -181,12 +197,20 @@ fn view(app: &mut App, ui: &mut egui::Ui, in_window: bool) {
         s.last_poll = std::time::Instant::now();
         s.poll();
     }
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(500));
     s.refresh();
     let (warns, errors) = s.counts();
     ui.horizontal_wrapped(|ui| {
-        for (w, label) in [(Which::Current, "This run"), (Which::Previous, "Previous run")] {
-            if ui.selectable_label(s.which == w, crate::i18n::text(label)).clicked() && s.which != w {
+        for (w, label) in [
+            (Which::Current, "This run"),
+            (Which::Previous, "Previous run"),
+        ] {
+            if ui
+                .selectable_label(s.which == w, crate::i18n::text(label))
+                .clicked()
+                && s.which != w
+            {
                 s.which = w;
                 s.reset();
                 s.poll();
@@ -196,12 +220,24 @@ fn view(app: &mut App, ui: &mut egui::Ui, in_window: bool) {
         ui.checkbox(&mut s.show_info, crate::i18n::text("Info"));
         // The count goes into the catalog entry after the lookup, so the
         // template key still matches.
-        let warn_label = crate::i18n::tr_args("Warnings ({warns})", &[("warns", warns.to_string())]);
-        ui.checkbox(&mut s.show_warn, crate::i18n::text(warn_label).color(p.warn));
-        let error_label = crate::i18n::tr_args("Errors ({errors})", &[("errors", errors.to_string())]);
-        ui.checkbox(&mut s.show_error, crate::i18n::text(error_label).color(p.bad));
+        let warn_label =
+            crate::i18n::tr_args("Warnings ({warns})", &[("warns", warns.to_string())]);
+        ui.checkbox(
+            &mut s.show_warn,
+            crate::i18n::text(warn_label).color(p.warn),
+        );
+        let error_label =
+            crate::i18n::tr_args("Errors ({errors})", &[("errors", errors.to_string())]);
+        ui.checkbox(
+            &mut s.show_error,
+            crate::i18n::text(error_label).color(p.bad),
+        );
         ui.separator();
-        ui.add(egui::TextEdit::singleline(&mut s.search).hint_text(crate::i18n::tr("search")).desired_width(180.0));
+        ui.add(
+            egui::TextEdit::singleline(&mut s.search)
+                .hint_text(crate::i18n::tr("search"))
+                .desired_width(180.0),
+        );
         ui.checkbox(&mut s.follow, crate::i18n::text("Follow"));
     });
     ui.horizontal(|ui| {
@@ -224,7 +260,11 @@ fn view(app: &mut App, ui: &mut egui::Ui, in_window: bool) {
             s.lines.clear();
             s.stale = true;
         }
-        if !in_window && widgets::button(ui, &p, "↗ Pop out", true).on_hover_text(crate::i18n::tr("Open the log in a window of its own")).clicked() {
+        if !in_window
+            && widgets::button(ui, &p, "↗ Pop out", true)
+                .on_hover_text(crate::i18n::tr("Open the log in a window of its own"))
+                .clicked()
+        {
             s.popped = true;
         }
     });
@@ -237,20 +277,37 @@ fn view(app: &mut App, ui: &mut egui::Ui, in_window: bool) {
         return;
     }
     let row_h = 17.0;
-    let height = if in_window { ui.available_height() } else { ui.available_height().max(460.0) };
-    egui::Frame::new().fill(p.bg_deep).corner_radius(egui::CornerRadius::same(theme::RADIUS_S)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-        egui::ScrollArea::both().auto_shrink([false, false]).max_height(height).stick_to_bottom(s.follow).show_rows(ui, row_h, rows.len(), |ui, range| {
-            for &i in &rows[range] {
-                let l = &s.lines[i];
-                let c = match l.level {
-                    Level::Error => p.bad,
-                    Level::Warn => p.warn,
-                    Level::Info => p.body,
-                };
-                ui.add(egui::Label::new(crate::i18n::text(&l.text).font(theme::mono(12.0)).color(c)).extend());
-            }
+    let height = if in_window {
+        ui.available_height()
+    } else {
+        ui.available_height().max(460.0)
+    };
+    egui::Frame::new()
+        .fill(p.bg_deep)
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_S))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .max_height(height)
+                .stick_to_bottom(s.follow)
+                .show_rows(ui, row_h, rows.len(), |ui, range| {
+                    for &i in &rows[range] {
+                        let l = &s.lines[i];
+                        let c = match l.level {
+                            Level::Error => p.bad,
+                            Level::Warn => p.warn,
+                            Level::Info => p.body,
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                crate::i18n::text(&l.text).font(theme::mono(12.0)).color(c),
+                            )
+                            .extend(),
+                        );
+                    }
+                });
         });
-    });
 }
 
 fn shown(l: &Line, info: bool, warn: bool, error: bool, f: &str) -> bool {
@@ -264,10 +321,21 @@ fn shown(l: &Line, info: bool, warn: bool, error: bool, f: &str) -> bool {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
-    widgets::page_header(ui, &p, "Game Log", "What the game reports while it runs: warnings, errors and everything else.");
+    widgets::page_header(
+        ui,
+        &p,
+        "Game Log",
+        "What the game reports while it runs: warnings, errors and everything else.",
+    );
     if app.log_ui.popped {
         widgets::section(ui, &p, "", |ui| {
-            widgets::status_line(ui, &p, Tone::Neutral, "Popped out", "The log is in its own window.");
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Neutral,
+                "Popped out",
+                "The log is in its own window.",
+            );
             ui.add_space(6.0);
             if widgets::button(ui, &p, "Bring it back", true).clicked() {
                 app.log_ui.popped = false;
@@ -283,19 +351,31 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     if !app.log_ui.popped {
         return;
     }
-    let builder = egui::ViewportBuilder::default().with_title("EmblemWeave — Game Log").with_inner_size([980.0, 620.0]);
+    let builder = egui::ViewportBuilder::default()
+        .with_title("EmblemWeave — Game Log")
+        .with_inner_size([980.0, 620.0]);
     let builder = match crate::window_icon() {
         Some(icon) => builder.with_icon(std::sync::Arc::new(icon)),
         None => builder,
     };
-    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("emblemweave-log"), builder, |ui, _| {
-        if ui.input(|i| i.viewport().close_requested()) {
-            app.log_ui.popped = false;
-            return;
-        }
-        let p = app.config.theme.palette();
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ui, |ui| view(app, ui, true));
-    });
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("emblemweave-log"),
+        builder,
+        |ui, _| {
+            if ui.input(|i| i.viewport().close_requested()) {
+                app.log_ui.popped = false;
+                return;
+            }
+            let p = app.config.theme.palette();
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .inner_margin(egui::Margin::same(14)),
+                )
+                .show(ui, |ui| view(app, ui, true));
+        },
+    );
 }
 
 #[cfg(test)]
@@ -304,8 +384,14 @@ mod tests {
 
     #[test]
     fn reads_levels() {
-        assert_eq!(level_of("[  0.445563 W t20172 -] vcodec: built without libvpx"), Level::Warn);
-        assert_eq!(level_of("[  0.011252 I t20172 -] runtime: nxrt starting"), Level::Info);
+        assert_eq!(
+            level_of("[  0.445563 W t20172 -] vcodec: built without libvpx"),
+            Level::Warn
+        );
+        assert_eq!(
+            level_of("[  0.011252 I t20172 -] runtime: nxrt starting"),
+            Level::Info
+        );
         assert_eq!(level_of("[207.010752 E t17528 hitch] x"), Level::Error);
         assert_eq!(level_of("no prefix"), Level::Info);
     }

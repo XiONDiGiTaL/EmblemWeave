@@ -1340,7 +1340,10 @@ mod tests {
             fs::read_to_string(dest.join("docs/RELEASE.md")).unwrap(),
             "notes"
         );
-        assert!(dest.join("plugin.json").is_file(), "the payload root is flattened in");
+        assert!(
+            dest.join("plugin.json").is_file(),
+            "the payload root is flattened in"
+        );
     }
 
     #[test]
@@ -1374,10 +1377,12 @@ mod tests {
         let file = File::create(&path).unwrap();
         let mut zip = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
-        zip.start_file("TrinityCore/docs/RELEASE.md", options).unwrap();
+        zip.start_file("TrinityCore/docs/RELEASE.md", options)
+            .unwrap();
         zip.write_all(b"one").unwrap();
         assert!(
-            zip.start_file("TrinityCore/docs/RELEASE.md", options).is_err(),
+            zip.start_file("TrinityCore/docs/RELEASE.md", options)
+                .is_err(),
             "zip 9 refuses a duplicate name, so a generated payload cannot carry one"
         );
         let _ = zip.finish();
@@ -1407,6 +1412,9 @@ mod tests {
         let dest = root.path().join("out");
         let err = extract_zip(&archive, &dest).unwrap_err();
         assert!(err.contains("larger than"), "{err}");
-        assert!(!dest.join("docs/big.md").exists(), "the oversized entry was written");
+        assert!(
+            !dest.join("docs/big.md").exists(),
+            "the oversized entry was written"
+        );
     }
 }

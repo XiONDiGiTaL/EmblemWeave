@@ -18,8 +18,8 @@ pub mod requirements;
 pub mod reweaver;
 pub mod saves;
 pub mod setup;
-pub mod troubleshoot;
 pub mod trinity;
+pub mod troubleshoot;
 
 use crate::config::InterfaceMode;
 use crate::App;
@@ -120,7 +120,12 @@ impl Page {
         let p = |x: f32, y: f32| Pos2::new(c.x + x, c.y + y);
         match self {
             Page::Overview => {
-                painter.rect_stroke(Rect::from_center_size(c, egui::vec2(12.0, 10.0)), egui::CornerRadius::same(2), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_center_size(c, egui::vec2(12.0, 10.0)),
+                    egui::CornerRadius::same(2),
+                    s,
+                    StrokeKind::Middle,
+                );
                 painter.line_segment([p(-4.0, 1.0), p(-1.0, -2.0)], s);
                 painter.line_segment([p(-1.0, -2.0), p(4.0, 3.0)], s);
             }
@@ -128,32 +133,74 @@ impl Page {
                 painter.line_segment([p(-6.0, -3.5), p(-2.0, -3.5)], s);
                 painter.line_segment([p(-2.0, -3.5), p(-0.5, -5.0)], s);
                 painter.line_segment([p(-0.5, -5.0), p(2.0, -5.0)], s);
-                painter.rect_stroke(Rect::from_min_max(p(-6.0, -3.5), p(6.0, 5.0)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-6.0, -3.5), p(6.0, 5.0)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
             }
             Page::Saves => {
-                painter.rect_stroke(Rect::from_min_max(p(-5.0, -6.0), p(5.0, 6.0)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-5.0, -6.0), p(5.0, 6.0)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
                 painter.line_segment([p(-2.0, -6.0), p(-2.0, -0.5)], s);
                 painter.line_segment([p(-2.0, -0.5), p(0.0, 1.0)], s);
                 painter.line_segment([p(0.0, 1.0), p(2.0, -0.5)], s);
                 painter.line_segment([p(2.0, -0.5), p(2.0, -6.0)], s);
             }
             Page::Mods => {
-                painter.rect_stroke(Rect::from_min_max(p(-5.0, -5.0), p(1.5, 1.5)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
-                painter.rect_stroke(Rect::from_min_max(p(-1.5, -1.5), p(5.0, 5.0)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-5.0, -5.0), p(1.5, 1.5)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-1.5, -1.5), p(5.0, 5.0)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
             }
             Page::Cheats => {
-                painter.add(egui::Shape::line(vec![p(-1.0, -6.0), p(-5.0, 0.0), p(-0.5, 0.0), p(1.0, 6.0), p(5.0, -0.5), p(0.5, -0.5), p(-1.0, -6.0)], s));
+                painter.add(egui::Shape::line(
+                    vec![
+                        p(-1.0, -6.0),
+                        p(-5.0, 0.0),
+                        p(-0.5, 0.0),
+                        p(1.0, 6.0),
+                        p(5.0, -0.5),
+                        p(0.5, -0.5),
+                        p(-1.0, -6.0),
+                    ],
+                    s,
+                ));
             }
             Page::Recompile => {
                 painter.circle_stroke(c, 5.5, s);
                 painter.circle_filled(c, 1.4, colour);
                 for i in 0..6 {
                     let a = i as f32 * std::f32::consts::TAU / 6.0;
-                    painter.line_segment([c + egui::vec2(a.cos() * 5.5, a.sin() * 5.5), c + egui::vec2(a.cos() * 7.0, a.sin() * 7.0)], s);
+                    painter.line_segment(
+                        [
+                            c + egui::vec2(a.cos() * 5.5, a.sin() * 5.5),
+                            c + egui::vec2(a.cos() * 7.0, a.sin() * 7.0),
+                        ],
+                        s,
+                    );
                 }
             }
             Page::Graphics => {
-                painter.rect_stroke(Rect::from_min_max(p(-6.0, -5.0), p(6.0, 3.0)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-6.0, -5.0), p(6.0, 3.0)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
                 painter.line_segment([p(0.0, 3.0), p(0.0, 5.5)], s);
                 painter.line_segment([p(-3.5, 5.5), p(3.5, 5.5)], s);
             }
@@ -164,16 +211,47 @@ impl Page {
                 painter.line_segment([p(-4.2, 5.0), p(4.2, 5.0)], s);
             }
             Page::Lab => {
-                painter.add(egui::Shape::line(vec![p(-6.0, 3.5), p(-6.0, -3.0), p(-2.5, -3.0), p(-2.5, 5.5), p(1.5, 5.5), p(1.5, -5.0), p(5.6, -5.0)], s));
+                painter.add(egui::Shape::line(
+                    vec![
+                        p(-6.0, 3.5),
+                        p(-6.0, -3.0),
+                        p(-2.5, -3.0),
+                        p(-2.5, 5.5),
+                        p(1.5, 5.5),
+                        p(1.5, -5.0),
+                        p(5.6, -5.0),
+                    ],
+                    s,
+                ));
                 painter.circle_filled(p(3.7, 1.3), 1.1, colour);
             }
             Page::Audio => {
-                painter.add(egui::Shape::line(vec![p(-5.5, -2.0), p(-2.5, -2.0), p(1.5, -5.0), p(1.5, 5.0), p(-2.5, 2.0), p(-5.5, 2.0), p(-5.5, -2.0)], s));
+                painter.add(egui::Shape::line(
+                    vec![
+                        p(-5.5, -2.0),
+                        p(-2.5, -2.0),
+                        p(1.5, -5.0),
+                        p(1.5, 5.0),
+                        p(-2.5, 2.0),
+                        p(-5.5, 2.0),
+                        p(-5.5, -2.0),
+                    ],
+                    s,
+                ));
                 painter.circle_stroke(p(2.5, 0.0), 4.2, Stroke::new(1.2_f32, colour));
-                painter.circle_stroke(p(2.5, 0.0), 7.1, Stroke::new(1.0_f32, crate::theme::alpha(colour, 120)));
+                painter.circle_stroke(
+                    p(2.5, 0.0),
+                    7.1,
+                    Stroke::new(1.0_f32, crate::theme::alpha(colour, 120)),
+                );
             }
             Page::Controls => {
-                painter.rect_stroke(Rect::from_center_size(c, egui::vec2(14.0, 8.0)), egui::CornerRadius::same(4), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_center_size(c, egui::vec2(14.0, 8.0)),
+                    egui::CornerRadius::same(4),
+                    s,
+                    StrokeKind::Middle,
+                );
                 painter.line_segment([p(-4.5, 0.0), p(-1.5, 0.0)], s);
                 painter.line_segment([p(-3.0, -1.5), p(-3.0, 1.5)], s);
                 painter.circle_filled(p(3.0, -1.2), 1.0, colour);
@@ -186,7 +264,18 @@ impl Page {
                 painter.circle_filled(p(3.0, 2.2), 1.2, colour);
             }
             Page::Diagnostics => {
-                painter.add(egui::Shape::line(vec![p(-6.0, 1.0), p(-3.5, 1.0), p(-2.0, -4.0), p(0.0, 5.0), p(2.3, -2.0), p(3.8, 1.0), p(6.0, 1.0)], s));
+                painter.add(egui::Shape::line(
+                    vec![
+                        p(-6.0, 1.0),
+                        p(-3.5, 1.0),
+                        p(-2.0, -4.0),
+                        p(0.0, 5.0),
+                        p(2.3, -2.0),
+                        p(3.8, 1.0),
+                        p(6.0, 1.0),
+                    ],
+                    s,
+                ));
             }
             Page::Troubleshoot => {
                 painter.circle_stroke(p(-2.5, -2.5), 3.5, s);
@@ -194,7 +283,12 @@ impl Page {
                 painter.circle_stroke(p(3.0, 3.0), 2.0, s);
             }
             Page::Log => {
-                painter.rect_stroke(Rect::from_min_max(p(-4.5, -6.0), p(4.5, 6.0)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-4.5, -6.0), p(4.5, 6.0)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
                 for y in [-3.0, 0.0, 3.0] {
                     painter.line_segment([p(-2.0, y), p(2.0, y)], Stroke::new(1.2_f32, colour));
                 }
@@ -205,10 +299,19 @@ impl Page {
                 painter.line_segment([p(0.0, -0.8), p(0.0, 3.6)], s);
             }
             Page::Requirements => {
-                painter.rect_stroke(Rect::from_min_max(p(-5.5, -6.0), p(5.5, 6.0)), egui::CornerRadius::same(1), s, StrokeKind::Middle);
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-5.5, -6.0), p(5.5, 6.0)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
                 for y in [-2.5, 1.5, 4.0] {
-                    painter.line_segment([p(-2.8, y), p(-1.4, y + 1.2)], Stroke::new(1.2_f32, colour));
-                    painter.line_segment([p(-1.4, y + 1.2), p(0.4, y - 1.2)], Stroke::new(1.2_f32, colour));
+                    painter
+                        .line_segment([p(-2.8, y), p(-1.4, y + 1.2)], Stroke::new(1.2_f32, colour));
+                    painter.line_segment(
+                        [p(-1.4, y + 1.2), p(0.4, y - 1.2)],
+                        Stroke::new(1.2_f32, colour),
+                    );
                     painter.line_segment([p(2.0, y), p(3.6, y)], Stroke::new(1.0_f32, colour));
                 }
             }
@@ -229,7 +332,14 @@ pub enum NavGroup {
 }
 
 impl NavGroup {
-    pub const ALL: [NavGroup; 6] = [NavGroup::Home, NavGroup::Game, NavGroup::Library, NavGroup::Runtime, NavGroup::System, NavGroup::Settings];
+    pub const ALL: [NavGroup; 6] = [
+        NavGroup::Home,
+        NavGroup::Game,
+        NavGroup::Library,
+        NavGroup::Runtime,
+        NavGroup::System,
+        NavGroup::Settings,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -275,7 +385,11 @@ impl NavGroup {
     /// with no visible pages are omitted by the rail, so Standard mode does not
     /// leave empty headings behind.
     pub fn pages_for(self, mode: InterfaceMode) -> Vec<Page> {
-        self.pages().iter().copied().filter(|page| page.available(mode)).collect()
+        self.pages()
+            .iter()
+            .copied()
+            .filter(|page| page.available(mode))
+            .collect()
     }
 }
 
@@ -311,10 +425,24 @@ mod tests {
         for group in NavGroup::ALL {
             seen.extend_from_slice(group.pages());
         }
-        assert_eq!(seen.len(), Page::ALL.len(), "a page belongs to more or fewer than one navigation group");
+        assert_eq!(
+            seen.len(),
+            Page::ALL.len(),
+            "a page belongs to more or fewer than one navigation group"
+        );
         for page in Page::ALL {
-            assert_eq!(seen.iter().filter(|q| **q == page).count(), 1, "{} must appear exactly once", page.label());
-            assert_eq!(page.group().pages().contains(&page), true, "{} is in the wrong group", page.label());
+            assert_eq!(
+                seen.iter().filter(|q| **q == page).count(),
+                1,
+                "{} must appear exactly once",
+                page.label()
+            );
+            assert_eq!(
+                page.group().pages().contains(&page),
+                true,
+                "{} is in the wrong group",
+                page.label()
+            );
         }
     }
 
@@ -322,9 +450,14 @@ mod tests {
     /// group left behind, and nothing to open by keyboard or by a saved page.
     #[test]
     fn trinity_has_no_sidebar_destination() {
-        assert!(!Page::ALL.iter().any(|page| page.label() == "Trinity"), "Trinity must not be a page");
         assert!(
-            !NavGroup::ALL.iter().any(|group| group.label() == "Trinity" || group.key() == "trinity"),
+            !Page::ALL.iter().any(|page| page.label() == "Trinity"),
+            "Trinity must not be a page"
+        );
+        assert!(
+            !NavGroup::ALL
+                .iter()
+                .any(|group| group.label() == "Trinity" || group.key() == "trinity"),
             "no Trinity navigation group may be left"
         );
         assert!(Page::Mods.available(InterfaceMode::Standard));
@@ -334,7 +467,11 @@ mod tests {
     #[test]
     fn navigation_labels_are_unique() {
         for (i, page) in Page::ALL.iter().enumerate() {
-            assert!(!Page::ALL[i + 1..].iter().any(|q| q.label() == page.label()), "duplicate page label {}", page.label());
+            assert!(
+                !Page::ALL[i + 1..].iter().any(|q| q.label() == page.label()),
+                "duplicate page label {}",
+                page.label()
+            );
         }
     }
 
@@ -344,12 +481,13 @@ mod tests {
             .into_iter()
             .filter(|page| !page.available(InterfaceMode::Standard))
             .collect();
-        assert_eq!(
-            hidden,
-            vec![Page::Recompile, Page::Diagnostics, Page::Log]
-        );
+        assert_eq!(hidden, vec![Page::Recompile, Page::Diagnostics, Page::Log]);
         for page in Page::ALL {
-            assert!(page.available(InterfaceMode::Advanced), "{} must remain reachable in Advanced mode", page.label());
+            assert!(
+                page.available(InterfaceMode::Advanced),
+                "{} must remain reachable in Advanced mode",
+                page.label()
+            );
         }
     }
 
@@ -363,7 +501,11 @@ mod tests {
                 "{} must keep every page in Advanced mode",
                 group.label()
             );
-            let expected: Vec<Page> = all.iter().copied().filter(|page| !page.advanced()).collect();
+            let expected: Vec<Page> = all
+                .iter()
+                .copied()
+                .filter(|page| !page.advanced())
+                .collect();
             assert_eq!(
                 group.pages_for(InterfaceMode::Standard),
                 expected,
@@ -384,12 +526,24 @@ mod tests {
             .flat_map(|group| group.pages_for(InterfaceMode::Standard))
             .collect();
 
-        assert_eq!(advanced.len(), Page::ALL.len(), "Advanced mode must show every page");
+        assert_eq!(
+            advanced.len(),
+            Page::ALL.len(),
+            "Advanced mode must show every page"
+        );
         for page in Page::ALL {
-            assert!(advanced.contains(&page), "{} is missing from Advanced navigation", page.label());
+            assert!(
+                advanced.contains(&page),
+                "{} is missing from Advanced navigation",
+                page.label()
+            );
         }
         // Standard keeps the rail's order and drops only what is advanced; nothing is regrouped or reordered.
-        let expected: Vec<Page> = advanced.iter().copied().filter(|page| !page.advanced()).collect();
+        let expected: Vec<Page> = advanced
+            .iter()
+            .copied()
+            .filter(|page| !page.advanced())
+            .collect();
         assert_eq!(standard, expected);
         assert!(
             !standard.iter().any(|page| page.advanced()),
@@ -401,7 +555,12 @@ mod tests {
     fn no_navigation_group_is_emptied_in_either_mode() {
         for mode in [InterfaceMode::Standard, InterfaceMode::Advanced] {
             for group in NavGroup::ALL {
-                assert!(!group.pages_for(mode).is_empty(), "{} is empty in {:?}", group.label(), mode);
+                assert!(
+                    !group.pages_for(mode).is_empty(),
+                    "{} is empty in {:?}",
+                    group.label(),
+                    mode
+                );
             }
         }
     }

@@ -60,7 +60,10 @@ pub struct HostServices {
 
 impl HostServices {
     pub fn new() -> HostServices {
-        HostServices { handlers: BTreeMap::new(), prefixes: Vec::new() }
+        HostServices {
+            handlers: BTreeMap::new(),
+            prefixes: Vec::new(),
+        }
     }
 
     /// The functions EmblemWeave actually implements today.
@@ -181,7 +184,6 @@ impl HostServices {
             .map(|(_, handler, claim)| (*handler, *claim))
     }
 
-
     pub fn get(&self, name: &str) -> Option<Handler> {
         self.resolve(name).map(|(h, _)| h)
     }
@@ -234,8 +236,13 @@ pub(crate) fn dynamic_stub(state: &mut State, name: &str) -> Result<u64, HostRes
 }
 
 pub(crate) fn read_bytes(state: &State, addr: u64, len: u64) -> Result<Vec<u8>, HostResult> {
-    let (Ok(start), Ok(end)) = (usize::try_from(addr), usize::try_from(addr.saturating_add(len))) else {
-        return Err(HostResult::Unavailable(format!("host read of {len} bytes at 0x{addr:x} wraps")));
+    let (Ok(start), Ok(end)) = (
+        usize::try_from(addr),
+        usize::try_from(addr.saturating_add(len)),
+    ) else {
+        return Err(HostResult::Unavailable(format!(
+            "host read of {len} bytes at 0x{addr:x} wraps"
+        )));
     };
     if end > state.mem.len() {
         return Err(HostResult::Unavailable(format!(
@@ -246,8 +253,13 @@ pub(crate) fn read_bytes(state: &State, addr: u64, len: u64) -> Result<Vec<u8>, 
 }
 
 pub(crate) fn write_bytes(state: &mut State, addr: u64, bytes: &[u8]) -> Result<(), HostResult> {
-    let (Ok(start), Ok(end)) = (usize::try_from(addr), usize::try_from(addr.saturating_add(bytes.len() as u64))) else {
-        return Err(HostResult::Unavailable(format!("host write at 0x{addr:x} wraps")));
+    let (Ok(start), Ok(end)) = (
+        usize::try_from(addr),
+        usize::try_from(addr.saturating_add(bytes.len() as u64)),
+    ) else {
+        return Err(HostResult::Unavailable(format!(
+            "host write at 0x{addr:x} wraps"
+        )));
     };
     if end > state.mem.len() {
         return Err(HostResult::Unavailable(format!(
@@ -452,7 +464,10 @@ fn strrchr(state: &mut State) -> HostResult {
 
 fn strstr(state: &mut State) -> HostResult {
     let (hay, needle) = (state.x[0], state.x[1]);
-    let (h, n) = match (c_string(state, hay, 1 << 20), c_string(state, needle, 1 << 20)) {
+    let (h, n) = match (
+        c_string(state, hay, 1 << 20),
+        c_string(state, needle, 1 << 20),
+    ) {
         (Ok(h), Ok(n)) => (h, n),
         (Err(e), _) | (_, Err(e)) => return e,
     };
@@ -560,6 +575,9 @@ mod tests {
         let s = HostServices::defaults();
         assert!(s.get("_ZN2nn2ro12ProtectRelroEPKvS2_S2_S2_S2_").is_some());
         assert!(s.get("_ZN2nn2ro14UnprotectRelroEPKv").is_some());
-        assert!(s.claim("_ZN2nn2ro12ProtectRelroEPKvS2_S2_").unwrap().contains("flat"));
+        assert!(s
+            .claim("_ZN2nn2ro12ProtectRelroEPKvS2_S2_")
+            .unwrap()
+            .contains("flat"));
     }
 }

@@ -26,7 +26,9 @@ fn the_checked_in_fixture_opens_and_reads() {
     let nup = Nup::open(&fixture()).expect("the checked-in fixture is a valid .nup");
     assert_eq!(nup.size, 711);
     assert_eq!(nup.packages.len(), 1);
-    let pkg = nup.program_package().expect("the base package is the program");
+    let pkg = nup
+        .program_package()
+        .expect("the base package is the program");
     assert_eq!(pkg.kind, PackageKind::Base);
     assert_eq!(pkg.title_id, 0x0400_7EF0_1F8A_E000);
     assert_eq!(pkg.version, 1);
@@ -57,7 +59,11 @@ fn malformed_tables_are_errors_not_panics() {
     let mut try_case = |bytes: &[u8], label: String| {
         std::fs::write(&path, bytes).unwrap();
         let outcome = std::panic::catch_unwind(|| Nup::open(&path));
-        assert!(outcome.is_ok(), "{label} with {:#x} bytes panicked", bytes.len());
+        assert!(
+            outcome.is_ok(),
+            "{label} with {:#x} bytes panicked",
+            bytes.len()
+        );
         cases += 1;
     };
 

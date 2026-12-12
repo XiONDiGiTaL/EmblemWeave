@@ -29,7 +29,11 @@ pub struct VsInstall {
 
 impl VsInstall {
     pub fn vcvars(&self) -> PathBuf {
-        self.path.join("VC").join("Auxiliary").join("Build").join("vcvars64.bat")
+        self.path
+            .join("VC")
+            .join("Auxiliary")
+            .join("Build")
+            .join("vcvars64.bat")
     }
 }
 
@@ -64,7 +68,11 @@ impl Sdk {
         self.include.join("um").join("windows.h").is_file()
     }
     pub fn has_kernel32(&self) -> bool {
-        self.lib.join("um").join("x64").join("kernel32.lib").is_file()
+        self.lib
+            .join("um")
+            .join("x64")
+            .join("kernel32.lib")
+            .is_file()
     }
 }
 
@@ -78,7 +86,10 @@ pub struct Clang {
 
 impl Clang {
     pub fn lld_link(&self) -> Option<PathBuf> {
-        self.exe.parent().map(|d| d.join("lld-link.exe")).filter(|p| p.is_file())
+        self.exe
+            .parent()
+            .map(|d| d.join("lld-link.exe"))
+            .filter(|p| p.is_file())
     }
 }
 
@@ -111,8 +122,16 @@ impl Toolchain {
             Some(v) => format!("Visual Studio {} at {}", v.version, v.path.display()),
             None => "no Visual Studio C++ tools".into(),
         };
-        let msvc = self.msvc.as_ref().map(|m| m.version.clone()).unwrap_or_else(|| "none".into());
-        let sdk = self.sdk.as_ref().map(|s| s.version.clone()).unwrap_or_else(|| "none".into());
+        let msvc = self
+            .msvc
+            .as_ref()
+            .map(|m| m.version.clone())
+            .unwrap_or_else(|| "none".into());
+        let sdk = self
+            .sdk
+            .as_ref()
+            .map(|s| s.version.clone())
+            .unwrap_or_else(|| "none".into());
         let clang = match &self.clang {
             Some(c) => format!("{} ({})", c.version, c.exe.display()),
             None => "no clang-cl".into(),
@@ -131,11 +150,26 @@ impl Toolchain {
     pub fn fingerprint(&self) -> String {
         format!(
             "{}|{}|{}|{}|{}",
-            self.vs.as_ref().map(|v| v.path.display().to_string()).unwrap_or_default(),
-            self.msvc.as_ref().map(|m| m.version.clone()).unwrap_or_default(),
-            self.sdk.as_ref().map(|s| s.version.clone()).unwrap_or_default(),
-            self.clang.as_ref().map(|c| c.exe.display().to_string()).unwrap_or_default(),
-            self.clang.as_ref().map(|c| c.version.clone()).unwrap_or_default(),
+            self.vs
+                .as_ref()
+                .map(|v| v.path.display().to_string())
+                .unwrap_or_default(),
+            self.msvc
+                .as_ref()
+                .map(|m| m.version.clone())
+                .unwrap_or_default(),
+            self.sdk
+                .as_ref()
+                .map(|s| s.version.clone())
+                .unwrap_or_default(),
+            self.clang
+                .as_ref()
+                .map(|c| c.exe.display().to_string())
+                .unwrap_or_default(),
+            self.clang
+                .as_ref()
+                .map(|c| c.version.clone())
+                .unwrap_or_default(),
         )
     }
 
@@ -157,7 +191,10 @@ impl Toolchain {
         // resolved, so a CMake or Ninja installed through winget, Visual Studio or a custom path is the one the build
         // runs instead of only being found by the launcher's own probes.
         let mut tools: Vec<String> = Vec::new();
-        for exe in [self.cmake_exe.as_deref(), self.ninja_exe.as_deref()].into_iter().flatten() {
+        for exe in [self.cmake_exe.as_deref(), self.ninja_exe.as_deref()]
+            .into_iter()
+            .flatten()
+        {
             if let Some(dir) = exe.parent() {
                 let dir = dir.display().to_string();
                 if !tools.iter().any(|d| d.eq_ignore_ascii_case(&dir)) {
@@ -215,7 +252,9 @@ pub fn scrub(cmd: &mut Command) {
 }
 
 pub(crate) fn hidden(cmd: &mut Command) -> &mut Command {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -236,7 +275,11 @@ pub fn tool_path() -> String {
     // inherited PATH nor the persistent Windows one is: a launcher can stay open
     // while a tool is installed, and a cached copy would keep reporting the old
     // environment. Re-read both on each call and prepend the resolved folders.
-    build_path(tool_dirs(), &installed_path(), &std::env::var("PATH").unwrap_or_default())
+    build_path(
+        tool_dirs(),
+        &installed_path(),
+        &std::env::var("PATH").unwrap_or_default(),
+    )
 }
 
 /// Folders an installer appended to the Windows user or system `PATH` after this
@@ -262,7 +305,10 @@ pub(crate) fn refresh_installed_path() {
 }
 
 fn installed_path() -> Vec<String> {
-    INSTALLED_PATH.lock().map(|dirs| dirs.clone()).unwrap_or_default()
+    INSTALLED_PATH
+        .lock()
+        .map(|dirs| dirs.clone())
+        .unwrap_or_default()
 }
 
 /// The `PATH` the launcher and every build step use: the resolved tool folders,
@@ -270,7 +316,10 @@ fn installed_path() -> Vec<String> {
 /// then the `PATH` the process inherited. A folder the inherited `PATH` already
 /// names is not repeated, which keeps the value clear of cmd.exe's line limit.
 pub(crate) fn build_path(tool: &[String], installed: &[String], inherited: &str) -> String {
-    let present: Vec<String> = path_dirs(inherited).iter().map(|d| d.to_string_lossy().into_owned()).collect();
+    let present: Vec<String> = path_dirs(inherited)
+        .iter()
+        .map(|d| d.to_string_lossy().into_owned())
+        .collect();
     let mut dirs: Vec<String> = Vec::new();
     for dir in tool.iter().chain(installed) {
         if dir.is_empty() || present.iter().any(|p| p.eq_ignore_ascii_case(dir)) {
@@ -291,10 +340,15 @@ pub(crate) fn build_path(tool: &[String], installed: &[String], inherited: &str)
 fn windows_installed_path() -> Vec<String> {
     let mut dirs: Vec<String> = Vec::new();
     for (hive, key) in [
-        ("HKLM", r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        (
+            "HKLM",
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
         ("HKCU", "Environment"),
     ] {
-        let Some(raw) = reg_query_path(hive, key) else { continue };
+        let Some(raw) = reg_query_path(hive, key) else {
+            continue;
+        };
         for dir in path_dirs(&expand_vars(&raw, |name| std::env::var(name).ok())) {
             if !dir.is_dir() {
                 continue;
@@ -312,7 +366,9 @@ fn windows_installed_path() -> Vec<String> {
 /// copy, never a program another `PATH` folder could shadow.
 #[cfg(windows)]
 fn reg_query_path(hive: &str, key: &str) -> Option<String> {
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let reg = root.join("System32").join("reg.exe");
     if !reg.is_file() {
         return None;
@@ -320,7 +376,10 @@ fn reg_query_path(hive: &str, key: &str) -> Option<String> {
     let mut cmd = Command::new(&reg);
     cmd.args(["query", &format!(r"{hive}\{key}"), "/v", "Path"]);
     let out = hidden(&mut cmd).output().ok()?;
-    out.status.success().then(|| console_text(&out.stdout)).and_then(|text| parse_reg_query(&text))
+    out.status
+        .success()
+        .then(|| console_text(&out.stdout))
+        .and_then(|text| parse_reg_query(&text))
 }
 
 /// `reg.exe` writes the console code page on most Windows builds and UTF-16LE
@@ -328,8 +387,13 @@ fn reg_query_path(hive: &str, key: &str) -> Option<String> {
 #[cfg(windows)]
 fn console_text(bytes: &[u8]) -> String {
     if bytes.iter().take(64).skip(1).step_by(2).any(|b| *b == 0) {
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&units).trim_start_matches('\u{feff}').to_string();
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .trim_start_matches('\u{feff}')
+            .to_string();
     }
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -340,12 +404,16 @@ fn console_text(bytes: &[u8]) -> String {
 fn parse_reg_query(text: &str) -> Option<String> {
     for line in text.lines() {
         let line = line.trim_end_matches('\r').trim_start();
-        let Some((name, rest)) = line.split_once(char::is_whitespace) else { continue };
+        let Some((name, rest)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
         if !name.eq_ignore_ascii_case("Path") {
             continue;
         }
         let rest = rest.trim_start();
-        let Some(kind_end) = rest.find(char::is_whitespace) else { continue };
+        let Some(kind_end) = rest.find(char::is_whitespace) else {
+            continue;
+        };
         if !rest[..kind_end].starts_with("REG_") {
             continue;
         }
@@ -439,7 +507,12 @@ fn build_tool_dirs() -> Vec<String> {
     // CMake bundled with Visual Studio lives here and reaches PATH only after `vcvars` runs. The dependency page runs it and the
     // build probe did not, so the page said "installed" while the build said "CMake was not found on PATH" (issue 30).
     for vs in vs_installs() {
-        dirs.push(vs.path.join(r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin").display().to_string());
+        dirs.push(
+            vs.path
+                .join(r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin")
+                .display()
+                .to_string(),
+        );
     }
     if let Ok(program_data) = std::env::var("ProgramData") {
         dirs.push(format!(r"{program_data}\chocolatey\bin"));
@@ -481,7 +554,9 @@ pub(crate) fn nasm_install_dirs() -> Vec<PathBuf> {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
         std::env::var_os("USERPROFILE").map(PathBuf::from),
         std::env::var_os("ProgramData").map(PathBuf::from),
-        std::env::var_os("SystemDrive").map(PathBuf::from).or_else(|| Some(PathBuf::from("C:"))),
+        std::env::var_os("SystemDrive")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from("C:"))),
         &program_files_roots(),
     );
     // The engine's CMake detection accepts an explicit `NXRT_NASM` executable
@@ -558,7 +633,11 @@ fn nasm_install_dirs_from(
             home.join("bin"),
             home.join("scoop").join("shims"),
             home.join("scoop").join("apps").join("nasm").join("current"),
-            home.join("scoop").join("apps").join("nasm").join("current").join("bin"),
+            home.join("scoop")
+                .join("apps")
+                .join("nasm")
+                .join("current")
+                .join("bin"),
             home.join(".local").join("bin"),
         ] {
             push_nasm_dir(&mut dirs, dir);
@@ -567,7 +646,11 @@ fn nasm_install_dirs_from(
     if let Some(program_data) = program_data.filter(|p| !p.as_os_str().is_empty()) {
         for dir in [
             program_data.join("chocolatey").join("bin"),
-            program_data.join("chocolatey").join("lib").join("nasm").join("tools"),
+            program_data
+                .join("chocolatey")
+                .join("lib")
+                .join("nasm")
+                .join("tools"),
             program_data.join("NASM"),
             program_data.join("NASM").join("bin"),
         ] {
@@ -612,7 +695,9 @@ pub(crate) fn program_files_roots() -> Vec<PathBuf> {
 fn program_files_roots_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
-        let Some(dir) = get(key).map(PathBuf::from) else { continue };
+        let Some(dir) = get(key).map(PathBuf::from) else {
+            continue;
+        };
         if dir.as_os_str().is_empty() || roots.contains(&dir) {
             continue;
         }
@@ -626,12 +711,18 @@ fn program_files_roots_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) ->
 
 /// `vswhere.exe`, the only supported way to ask where Visual Studio is.
 pub fn vswhere() -> PathBuf {
-    program_files_x86().join("Microsoft Visual Studio").join("Installer").join("vswhere.exe")
+    program_files_x86()
+        .join("Microsoft Visual Studio")
+        .join("Installer")
+        .join("vswhere.exe")
 }
 
 /// The Visual Studio Installer that manages an existing Build Tools install.
 pub fn visual_studio_installer() -> PathBuf {
-    program_files_x86().join("Microsoft Visual Studio").join("Installer").join("vs_installer.exe")
+    program_files_x86()
+        .join("Microsoft Visual Studio")
+        .join("Installer")
+        .join("vs_installer.exe")
 }
 
 /// Open Visual Studio Installer so the Windows SDK can be added under Individual
@@ -644,10 +735,12 @@ pub fn open_visual_studio_installer() -> Result<(), String> {
             exe.display()
         ));
     }
-    Command::new(&exe)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not open the Visual Studio Installer ({}): {e}", exe.display()))
+    Command::new(&exe).spawn().map(|_| ()).map_err(|e| {
+        format!(
+            "could not open the Visual Studio Installer ({}): {e}",
+            exe.display()
+        )
+    })
 }
 
 const VC_COMPONENT: &str = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
@@ -660,7 +753,10 @@ fn run(args: &[&str]) -> Option<(String, String)> {
     let mut cmd = Command::new(&exe);
     cmd.args(args);
     let out = hidden(&mut cmd).output().ok()?;
-    Some((String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+    Some((
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    ))
 }
 
 /// Every install that has the x64 C++ tools, newest first. `vswhere -all`
@@ -689,7 +785,11 @@ pub fn vs_installs() -> Vec<VsInstall> {
                 .map(|(v, _)| v.lines().next().unwrap_or_default().trim().to_string())
                 .unwrap_or_default();
             let major = vs_major(&version).unwrap_or(0);
-            let install = VsInstall { path: PathBuf::from(path), version, major };
+            let install = VsInstall {
+                path: PathBuf::from(path),
+                version,
+                major,
+            };
             install.vcvars().is_file().then_some(install)
         })
         .collect();
@@ -723,12 +823,18 @@ pub fn msvc_toolset(vs: &Path) -> Option<Msvc> {
         })
         .collect();
     found.sort_by(|a, b| (&b.0, &b.1).cmp(&(&a.0, &a.1)));
-    found.first().map(|(_, name)| Msvc { version: name.clone(), dir: root.join(name) })
+    found.first().map(|(_, name)| Msvc {
+        version: name.clone(),
+        dir: root.join(name),
+    })
 }
 
 /// `14.44.35207` as numbers, for comparisons.
 pub fn version_parts(v: &str) -> Option<Vec<u32>> {
-    let parts: Vec<u32> = v.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<Vec<u32>>>()?;
+    let parts: Vec<u32> = v
+        .split('.')
+        .map(|p| p.parse::<u32>().ok())
+        .collect::<Option<Vec<u32>>>()?;
     (!parts.is_empty()).then_some(parts)
 }
 
@@ -771,17 +877,27 @@ pub fn sdk_selected() -> Option<Sdk> {
 pub fn msvc_from_vars(vars: &BTreeMap<String, String>) -> Option<Msvc> {
     let dir = PathBuf::from(vars.get("VCToolsInstallDir")?);
     let version = dir.file_name()?.to_string_lossy().into_owned();
-    dir.join("include").join("bit").is_file().then(|| Msvc { version, dir })
+    dir.join("include")
+        .join("bit")
+        .is_file()
+        .then(|| Msvc { version, dir })
 }
 
 /// The SDK `vcvars` selected, out of `WindowsSdkDir` and `WindowsSDKVersion`.
 pub fn sdk_from_vars(vars: &BTreeMap<String, String>) -> Option<Sdk> {
     let root = PathBuf::from(vars.get("WindowsSdkDir")?);
-    let version = vars.get("WindowsSDKVersion")?.trim_end_matches('\\').to_string();
+    let version = vars
+        .get("WindowsSDKVersion")?
+        .trim_end_matches('\\')
+        .to_string();
     if version.is_empty() {
         return None;
     }
-    let sdk = Sdk { include: root.join("Include").join(&version), lib: root.join("Lib").join(&version), version };
+    let sdk = Sdk {
+        include: root.join("Include").join(&version),
+        lib: root.join("Lib").join(&version),
+        version,
+    };
     (sdk.has_window_header() && sdk.has_kernel32()).then_some(sdk)
 }
 
@@ -810,7 +926,11 @@ pub fn clang_candidates() -> Vec<PathBuf> {
         dirs.extend(path_dirs(&path));
     }
     let mut found: Vec<PathBuf> = Vec::new();
-    for exe in dirs.into_iter().map(|d| d.join("clang-cl.exe")).filter(|p| p.is_file()) {
+    for exe in dirs
+        .into_iter()
+        .map(|d| d.join("clang-cl.exe"))
+        .filter(|p| p.is_file())
+    {
         if found.iter().all(|s| !same_file(s, &exe)) {
             found.push(exe);
         }
@@ -819,12 +939,20 @@ pub fn clang_candidates() -> Vec<PathBuf> {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    a.to_string_lossy()
+        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 /// The executables CMake's toolchain file and the launcher's recompiler need beside `clang-cl.exe`. A folder missing
 /// one of these is not a usable LLVM install, even when `clang-cl.exe` itself survived.
-pub const CLANG_TOOLS: [&str; 6] = ["clang-cl.exe", "clang.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe", "llvm-mt.exe"];
+pub const CLANG_TOOLS: [&str; 6] = [
+    "clang-cl.exe",
+    "clang.exe",
+    "lld-link.exe",
+    "llvm-lib.exe",
+    "llvm-rc.exe",
+    "llvm-mt.exe",
+];
 
 /// Whether `dir` holds the complete LLVM tool set the build invokes.
 pub fn clang_dir_complete(dir: &Path) -> bool {
@@ -854,7 +982,11 @@ fn select_clang(candidates: Vec<PathBuf>) -> Option<Clang> {
     for exe in candidates {
         let version = clang_version(&exe).unwrap_or_default();
         let major = version_parts(&version).map(|p| p[0]).unwrap_or(0);
-        let found = Clang { exe, version, major };
+        let found = Clang {
+            exe,
+            version,
+            major,
+        };
         let complete = found.exe.parent().is_some_and(clang_dir_complete);
         if complete && found.major >= MIN_CLANG_MAJOR {
             return Some(found);
@@ -899,9 +1031,13 @@ pub fn parse_clang_version(text: &str) -> Option<String> {
 /// missing while the Requirements page (whose parser already trimmed it) said installed (issue 35).
 fn leading_version(token: &str) -> Option<String> {
     let token = token.trim_end_matches(',').trim_start_matches('v');
-    let end = token.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(token.len());
+    let end = token
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(token.len());
     let head = token[..end].trim_end_matches('.');
-    version_parts(head).filter(|p| p.len() >= 2).map(|_| head.to_string())
+    version_parts(head)
+        .filter(|p| p.len() >= 2)
+        .map(|_| head.to_string())
 }
 
 fn version_of(program: &str, args: &[&str]) -> Option<String> {
@@ -917,7 +1053,9 @@ fn version_at(program: &Path, args: &[&str]) -> Option<String> {
     let out = hidden(&mut cmd).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     // `cmake version 3.31.2`, `1.12.1` (ninja prints only the number), `4.5.0-rc3`
-    text.lines().flat_map(|l| l.split_whitespace()).find_map(leading_version)
+    text.lines()
+        .flat_map(|l| l.split_whitespace())
+        .find_map(leading_version)
 }
 
 pub fn cmake_version() -> Option<String> {
@@ -964,11 +1102,27 @@ pub fn probe() -> Toolchain {
     let sdk = sdk_selected();
     let clang = find_clang();
     let cmake_exe = find_program("cmake");
-    let cmake = cmake_exe.as_deref().and_then(|p| version_at(p, &["--version"]));
+    let cmake = cmake_exe
+        .as_deref()
+        .and_then(|p| version_at(p, &["--version"]));
     let ninja_exe = find_program("ninja");
-    let ninja = ninja_exe.as_deref().and_then(|p| version_at(p, &["--version"]));
+    let ninja = ninja_exe
+        .as_deref()
+        .and_then(|p| version_at(p, &["--version"]));
 
-    let mut tc = Toolchain { vs, vs_all, msvc, sdk, clang, cmake, cmake_exe, ninja, ninja_exe, dev_env: None, problems: Vec::new() };
+    let mut tc = Toolchain {
+        vs,
+        vs_all,
+        msvc,
+        sdk,
+        clang,
+        cmake,
+        cmake_exe,
+        ninja,
+        ninja_exe,
+        dev_env: None,
+        problems: Vec::new(),
+    };
 
     if tc.vs.is_none() {
         match tc.vs_all.first() {
@@ -1034,10 +1188,15 @@ pub fn probe() -> Toolchain {
             ));
         }
     } else {
-        tc.problems.push("CMake was not found on PATH. Install it with `winget install Kitware.CMake`".into());
+        tc.problems.push(
+            "CMake was not found on PATH. Install it with `winget install Kitware.CMake`".into(),
+        );
     }
     if tc.ninja.is_none() {
-        tc.problems.push("Ninja was not found on PATH. Install it with `winget install Ninja-build.Ninja`".into());
+        tc.problems.push(
+            "Ninja was not found on PATH. Install it with `winget install Ninja-build.Ninja`"
+                .into(),
+        );
     }
     tc
 }
@@ -1047,13 +1206,20 @@ pub fn probe() -> Toolchain {
 /// shell the launcher was started from had.
 pub fn vcvars_env(vcvars: &Path) -> Result<BTreeMap<String, String>, String> {
     if !vcvars.is_file() {
-        return Err(format!("{} is missing, so the Visual Studio environment cannot be set up", vcvars.display()));
+        return Err(format!(
+            "{} is missing, so the Visual Studio environment cannot be set up",
+            vcvars.display()
+        ));
     }
     // A temporary script, not `cmd /C "call … && set"`: cmd's quote handling
     // eats the nested quotes, and running it from a file is the one form that
     // works whatever the install path contains.
-    let script = std::env::temp_dir().join(format!("emblemweave-vcvars-{}.cmd", std::process::id()));
-    let body = format!("@echo off\r\ncall \"{}\" 1>nul 2>nul\r\nset\r\n", vcvars.display());
+    let script =
+        std::env::temp_dir().join(format!("emblemweave-vcvars-{}.cmd", std::process::id()));
+    let body = format!(
+        "@echo off\r\ncall \"{}\" 1>nul 2>nul\r\nset\r\n",
+        vcvars.display()
+    );
     std::fs::write(&script, body).map_err(|e| format!("writing {}: {e}", script.display()))?;
     let mut cmd = Command::new("cmd");
     cmd.arg("/C").arg(&script);
@@ -1093,11 +1259,16 @@ pub fn parse_set(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
-        let Some((key, value)) = line.split_once('=') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
         if key.is_empty() || key.starts_with('=') || key.contains(' ') {
             continue;
         }
-        if key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(' || c == ')') {
+        if key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '(' || c == ')')
+        {
             out.insert(key.to_string(), value.to_string());
         }
     }
@@ -1106,11 +1277,22 @@ pub fn parse_set(text: &str) -> BTreeMap<String, String> {
 
 /// The variables a compiler, linker and CMake read, taken from the `vcvars`
 /// dump. Everything else is left to the process.
-pub const FROM_VCVARS: [&str; 8] =
-    ["INCLUDE", "LIB", "LIBPATH", "PATH", "UCRTVersion", "WindowsSDKVersion", "VCToolsInstallDir", "VCINSTALLDIR"];
+pub const FROM_VCVARS: [&str; 8] = [
+    "INCLUDE",
+    "LIB",
+    "LIBPATH",
+    "PATH",
+    "UCRTVersion",
+    "WindowsSDKVersion",
+    "VCToolsInstallDir",
+    "VCINSTALLDIR",
+];
 
 pub fn env_from_vcvars(env: &BTreeMap<String, String>) -> Vec<(String, String)> {
-    FROM_VCVARS.iter().filter_map(|k| env.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect()
+    FROM_VCVARS
+        .iter()
+        .filter_map(|k| env.get(*k).map(|v| ((*k).to_string(), v.clone())))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1153,27 +1335,53 @@ pub fn probe_build(clang: &Path, env: &[(String, String)], dir: &Path) -> Result
     };
 
     let mut cc = Command::new(clang);
-    cc.args(["/nologo", "/std:c++20", "/EHsc", "/c", "/Fo"]).arg(&obj).arg(&src).args(["/W3", "/DNOMINMAX"]);
+    cc.args(["/nologo", "/std:c++20", "/EHsc", "/c", "/Fo"])
+        .arg(&obj)
+        .arg(&src)
+        .args(["/W3", "/DNOMINMAX"]);
     apply(&mut cc);
-    let out = cc.output().map_err(|e| format!("running {}: {e}", clang.display()))?;
+    let out = cc
+        .output()
+        .map_err(|e| format!("running {}: {e}", clang.display()))?;
     if !out.status.success() {
-        return Err(probe_reason(clang, "compile", &out.stderr, &out.stdout, env));
+        return Err(probe_reason(
+            clang,
+            "compile",
+            &out.stderr,
+            &out.stdout,
+            env,
+        ));
     }
 
-    let Some(lld) = clang.parent().map(|d| d.join("lld-link.exe")).filter(|p| p.is_file()) else {
+    let Some(lld) = clang
+        .parent()
+        .map(|d| d.join("lld-link.exe"))
+        .filter(|p| p.is_file())
+    else {
         return Ok(()); // the missing linker is reported by `probe`, not here
     };
     let mut ld = Command::new(&lld);
-    ld.arg("/nologo").arg("/subsystem:console").arg(format!("/out:{}", exe.display())).arg(&obj);
+    ld.arg("/nologo")
+        .arg("/subsystem:console")
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&obj);
     apply(&mut ld);
-    let out = ld.output().map_err(|e| format!("running {}: {e}", lld.display()))?;
+    let out = ld
+        .output()
+        .map_err(|e| format!("running {}: {e}", lld.display()))?;
     if !out.status.success() {
         return Err(probe_reason(&lld, "link", &out.stderr, &out.stdout, env));
     }
     Ok(())
 }
 
-fn probe_reason(tool: &Path, stage: &str, stderr: &[u8], stdout: &[u8], env: &[(String, String)]) -> String {
+fn probe_reason(
+    tool: &Path,
+    stage: &str,
+    stderr: &[u8],
+    stdout: &[u8],
+    env: &[(String, String)],
+) -> String {
     let text = String::from_utf8_lossy(stderr).into_owned() + &String::from_utf8_lossy(stdout);
     let line = text
         .lines()
@@ -1182,7 +1390,11 @@ fn probe_reason(tool: &Path, stage: &str, stderr: &[u8], stdout: &[u8], env: &[(
         .unwrap_or_else(|| text.lines().last().unwrap_or_default())
         .trim()
         .to_string();
-    let include = env.iter().find(|(k, _)| k == "INCLUDE").map(|(_, v)| v.as_str()).unwrap_or("(none)");
+    let include = env
+        .iter()
+        .find(|(k, _)| k == "INCLUDE")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("(none)");
     format!(
         "the toolchain cannot build the smallest test file: {stage} with {} failed.\n{line}\n\n`INCLUDE` is {include}. \
          That folder list comes from `vcvars64.bat`; if it points at an install without the C++ workload, or at an older \
@@ -1209,8 +1421,12 @@ pub struct CacheFacts {
 pub fn cache_facts(text: &str) -> CacheFacts {
     let mut f = CacheFacts::default();
     for line in text.lines() {
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let Some((name, _kind)) = key.split_once(':') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some((name, _kind)) = key.split_once(':') else {
+            continue;
+        };
         let value = value.trim();
         if value.is_empty() || value.ends_with("-NOTFOUND") {
             continue;
@@ -1248,36 +1464,56 @@ fn tidy_path(p: &str) -> String {
 
 /// Why a build folder cannot be reused: its cache names a compiler, generator
 /// or toolchain file that the current one is not. `None` means it is reusable.
-pub fn cache_mismatch(facts: &CacheFacts, compiler: &Path, generator: &str, toolchain_file: &str) -> Option<String> {
+pub fn cache_mismatch(
+    facts: &CacheFacts,
+    compiler: &Path,
+    generator: &str,
+    toolchain_file: &str,
+) -> Option<String> {
     let want = tidy_path(&compiler.display().to_string());
-    for (label, got) in [("CMAKE_C_COMPILER", &facts.c_compiler), ("CMAKE_CXX_COMPILER", &facts.cxx_compiler)] {
+    for (label, got) in [
+        ("CMAKE_C_COMPILER", &facts.c_compiler),
+        ("CMAKE_CXX_COMPILER", &facts.cxx_compiler),
+    ] {
         if let Some(got) = got {
             let got_path = tidy_path(got);
             // A cache may hold the bare name `clang-cl` when CMake found it on
             // PATH; that is the same compiler only if PATH still resolves there.
             let same = got_path == want || (got_path == "clang-cl" && find_clang().is_some());
             if !same {
-                return Some(format!("{label} in the cache is `{got}`, and the build now uses `{}`", compiler.display()));
+                return Some(format!(
+                    "{label} in the cache is `{got}`, and the build now uses `{}`",
+                    compiler.display()
+                ));
             }
         }
     }
     if let Some(got) = &facts.generator {
         if !got.eq_ignore_ascii_case(generator) {
-            return Some(format!("the cache was generated for {got}, not {generator}"));
+            return Some(format!(
+                "the cache was generated for {got}, not {generator}"
+            ));
         }
     }
     if let Some(got) = &facts.toolchain_file {
         // The file name alone is not enough: a checkout in another folder has
         // its own `cmake\clang-cl.cmake`, and that one may name another toolchain.
         if !toolchain_file.is_empty() && tidy_path(got) != tidy_path(toolchain_file) {
-            return Some(format!("the cache uses the toolchain file `{got}`, not `{toolchain_file}`"));
+            return Some(format!(
+                "the cache uses the toolchain file `{got}`, not `{toolchain_file}`"
+            ));
         }
     }
     None
 }
 
 /// Check a build folder on disk. Missing cache is `None`: CMake will create one.
-pub fn cache_mismatch_in(build: &Path, compiler: &Path, generator: &str, toolchain_file: &str) -> Option<String> {
+pub fn cache_mismatch_in(
+    build: &Path,
+    compiler: &Path,
+    generator: &str,
+    toolchain_file: &str,
+) -> Option<String> {
     let text = std::fs::read_to_string(build.join("CMakeCache.txt")).ok()?;
     cache_mismatch(&cache_facts(&text), compiler, generator, toolchain_file)
 }
@@ -1305,9 +1541,15 @@ pub fn dev_env() -> Result<&'static DevEnv, String> {
     CACHE
         .get_or_init(|| {
             let tc = probe();
-            let vs = tc.vs.as_ref().ok_or_else(|| "Visual Studio's C++ tools were not found".to_string())?;
+            let vs = tc
+                .vs
+                .as_ref()
+                .ok_or_else(|| "Visual Studio's C++ tools were not found".to_string())?;
             let vars = vcvars_env(&vs.vcvars())?;
-            Ok(DevEnv { env: env_from_vcvars(&vars), vars })
+            Ok(DevEnv {
+                env: env_from_vcvars(&vars),
+                vars,
+            })
         })
         .as_ref()
         .map_err(Clone::clone)
@@ -1344,7 +1586,13 @@ fn resolve() -> Result<Resolved, String> {
         return Err(toolchain
             .msvc
             .as_ref()
-            .map(|m| format!("the MSVC toolset {} has no `bit` header in {}", m.version, m.include().display()))
+            .map(|m| {
+                format!(
+                    "the MSVC toolset {} has no `bit` header in {}",
+                    m.version,
+                    m.include().display()
+                )
+            })
             .unwrap_or_else(|| "Visual Studio sets up no MSVC toolset".to_string()));
     }
     match sdk_from_vars(vars).or_else(sdk_selected) {
@@ -1354,7 +1602,10 @@ fn resolve() -> Result<Resolved, String> {
     let mut env = dev.env.clone();
     // PATH from vcvars, with the LLVM and CMake folders in front of it. Not `tool_path()`: vcvars already carries the
     // inherited PATH, and a second copy pushed build_game.cmd's own vcvars call past cmd's 8191-character line.
-    let vcvars_path = vars.get("PATH").cloned().unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+    let vcvars_path = vars
+        .get("PATH")
+        .cloned()
+        .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
     let path = build_path(tool_dirs(), &installed_path(), &vcvars_path);
     if let Some(slot) = env.iter_mut().find(|(k, _)| k == "PATH") {
         slot.1 = path;
@@ -1372,7 +1623,11 @@ fn resolve() -> Result<Resolved, String> {
         }
     }
     toolchain.dev_env = Some(env.clone());
-    Ok(Resolved { toolchain, env, compiler: clang.exe })
+    Ok(Resolved {
+        toolchain,
+        env,
+        compiler: clang.exe,
+    })
 }
 
 #[cfg(test)]
@@ -1394,10 +1649,23 @@ mod tests {
         );
         let facts = cache_facts(cache);
         let compiler = Path::new("C:/llvm/bin/clang-cl.exe");
-        let got = cache_mismatch(&facts, compiler, "Ninja", "C:/repo/engine/fefw-recomp/recomp/cmake/clang-cl.cmake");
+        let got = cache_mismatch(
+            &facts,
+            compiler,
+            "Ninja",
+            "C:/repo/engine/fefw-recomp/recomp/cmake/clang-cl.cmake",
+        );
         assert_eq!(got, None);
-        let other = cache_mismatch(&facts, compiler, "Ninja", "C:/other/recomp/cmake/clang-cl.cmake");
-        assert!(other.is_some(), "a toolchain file in another checkout is still a mismatch");
+        let other = cache_mismatch(
+            &facts,
+            compiler,
+            "Ninja",
+            "C:/other/recomp/cmake/clang-cl.cmake",
+        );
+        assert!(
+            other.is_some(),
+            "a toolchain file in another checkout is still a mismatch"
+        );
     }
 
     #[test]
@@ -1407,9 +1675,26 @@ mod tests {
         #[cfg(not(windows))]
         let path = r#""/opt/NASM Tools":/usr/local/bin"#;
         let dirs = path_dirs(path);
-        assert_eq!(dirs[0], PathBuf::from(if cfg!(windows) { r"C:\Program Files\NASM" } else { "/opt/NASM Tools" }));
-        assert_eq!(dirs[1], PathBuf::from(if cfg!(windows) { r"D:\tools\NASM" } else { "/usr/local/bin" }));
-        assert_eq!(prepend_dirs(&[String::from("first")], "second"), format!("first{sep}second", sep = PATH_SEPARATOR));
+        assert_eq!(
+            dirs[0],
+            PathBuf::from(if cfg!(windows) {
+                r"C:\Program Files\NASM"
+            } else {
+                "/opt/NASM Tools"
+            })
+        );
+        assert_eq!(
+            dirs[1],
+            PathBuf::from(if cfg!(windows) {
+                r"D:\tools\NASM"
+            } else {
+                "/usr/local/bin"
+            })
+        );
+        assert_eq!(
+            prepend_dirs(&[String::from("first")], "second"),
+            format!("first{sep}second", sep = PATH_SEPARATOR)
+        );
     }
 
     /// #147 follow-up: an installer appends its folder to the persistent
@@ -1426,20 +1711,45 @@ mod tests {
         let installed = vec![added.display().to_string(), already.display().to_string()];
 
         let path = build_path(&[String::from("tool-folder")], &installed, &inherited);
-        let dirs: Vec<String> = path_dirs(&path).iter().map(|d| d.display().to_string()).collect();
-        assert_eq!(dirs.first().map(String::as_str), Some("tool-folder"), "the resolved tool folders stay first: {dirs:?}");
-        assert!(dirs.contains(&added.display().to_string()), "a folder added after startup is used: {dirs:?}");
-        assert_eq!(dirs.iter().filter(|d| *d == &already.display().to_string()).count(), 1, "an inherited folder is not repeated: {dirs:?}");
+        let dirs: Vec<String> = path_dirs(&path)
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect();
+        assert_eq!(
+            dirs.first().map(String::as_str),
+            Some("tool-folder"),
+            "the resolved tool folders stay first: {dirs:?}"
+        );
+        assert!(
+            dirs.contains(&added.display().to_string()),
+            "a folder added after startup is used: {dirs:?}"
+        );
+        assert_eq!(
+            dirs.iter()
+                .filter(|d| *d == &already.display().to_string())
+                .count(),
+            1,
+            "an inherited folder is not repeated: {dirs:?}"
+        );
     }
 
     #[cfg(windows)]
     #[test]
     fn a_reg_query_line_yields_the_path_value() {
         let text = "\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    C:\\Program Files\\NASM;%USERPROFILE%\\.local\\bin\r\n\r\n";
-        assert_eq!(parse_reg_query(text).as_deref(), Some(r"C:\Program Files\NASM;%USERPROFILE%\.local\bin"));
-        assert_eq!(parse_reg_query("    Path    REG_SZ    C:\\Tools\r\n").as_deref(), Some(r"C:\Tools"));
+        assert_eq!(
+            parse_reg_query(text).as_deref(),
+            Some(r"C:\Program Files\NASM;%USERPROFILE%\.local\bin")
+        );
+        assert_eq!(
+            parse_reg_query("    Path    REG_SZ    C:\\Tools\r\n").as_deref(),
+            Some(r"C:\Tools")
+        );
         assert_eq!(parse_reg_query("    Other    REG_SZ    x\r\n"), None);
-        assert_eq!(parse_reg_query("ERROR: the system was unable to find the specified registry key\r\n"), None);
+        assert_eq!(
+            parse_reg_query("ERROR: the system was unable to find the specified registry key\r\n"),
+            None
+        );
     }
 
     #[cfg(windows)]
@@ -1450,15 +1760,24 @@ mod tests {
             "USERPROFILE" => Some(r"C:\Users\player".to_string()),
             _ => None,
         };
-        assert_eq!(expand_vars(r"%SystemRoot%\system32;C:\Tools", get), r"C:\Windows\system32;C:\Tools");
-        assert_eq!(expand_vars(r"%MISSING%\bin;100%%", get), r"%MISSING%\bin;100%%");
+        assert_eq!(
+            expand_vars(r"%SystemRoot%\system32;C:\Tools", get),
+            r"C:\Windows\system32;C:\Tools"
+        );
+        assert_eq!(
+            expand_vars(r"%MISSING%\bin;100%%", get),
+            r"%MISSING%\bin;100%%"
+        );
         assert_eq!(expand_vars("no variables", get), "no variables");
     }
 
     #[cfg(windows)]
     #[test]
     fn reg_output_is_read_as_ansi_or_utf16() {
-        assert_eq!(console_text(b"    Path    REG_SZ    C:\\Tools\r\n"), "    Path    REG_SZ    C:\\Tools\r\n");
+        assert_eq!(
+            console_text(b"    Path    REG_SZ    C:\\Tools\r\n"),
+            "    Path    REG_SZ    C:\\Tools\r\n"
+        );
         let wide: Vec<u8> = "Path".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(console_text(&wide), "Path");
     }
@@ -1470,16 +1789,28 @@ mod tests {
     fn the_persistent_windows_path_is_readable_and_merged() {
         let dirs = windows_installed_path();
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let system32 = std::fs::canonicalize(Path::new(&system_root).join("System32")).unwrap_or_else(|_| Path::new(&system_root).join("System32"));
+        let system32 = std::fs::canonicalize(Path::new(&system_root).join("System32"))
+            .unwrap_or_else(|_| Path::new(&system_root).join("System32"));
         let is_system32 = |dir: &str| {
             std::fs::canonicalize(Path::new(dir))
-                .map(|p| p.to_string_lossy().eq_ignore_ascii_case(&system32.to_string_lossy()))
+                .map(|p| {
+                    p.to_string_lossy()
+                        .eq_ignore_ascii_case(&system32.to_string_lossy())
+                })
                 .unwrap_or(false)
         };
-        assert!(dirs.iter().any(|d| is_system32(d)), "the machine PATH names System32: {dirs:?}");
+        assert!(
+            dirs.iter().any(|d| is_system32(d)),
+            "the machine PATH names System32: {dirs:?}"
+        );
         refresh_installed_path();
         let path = tool_path();
-        assert!(path_dirs(&path).iter().any(|d| is_system32(&d.to_string_lossy())), "the persistent PATH reaches the build PATH: {path}");
+        assert!(
+            path_dirs(&path)
+                .iter()
+                .any(|d| is_system32(&d.to_string_lossy())),
+            "the persistent PATH reaches the build PATH: {path}"
+        );
     }
 
     #[test]
@@ -1523,7 +1854,10 @@ mod tests {
     fn set_dump_keeps_environment_and_drops_cmd_internals() {
         let text = "=C:=C:\\work\r\nINCLUDE=C:\\VC\\include;C:\\SDK\\Include\r\nLIB=\r\nVCINSTALLDIR=C:\\VC\r\n\r\nnot a line\r\n";
         let env = parse_set(text);
-        assert_eq!(env.get("INCLUDE").unwrap(), "C:\\VC\\include;C:\\SDK\\Include");
+        assert_eq!(
+            env.get("INCLUDE").unwrap(),
+            "C:\\VC\\include;C:\\SDK\\Include"
+        );
         assert_eq!(env.get("LIB").unwrap(), "");
         assert_eq!(env.get("VCINSTALLDIR").unwrap(), "C:\\VC");
         assert!(!env.contains_key("=C:"));
@@ -1554,14 +1888,19 @@ CMAKE_HOME_DIRECTORY:INTERNAL=C:/engine
 SOME_MISSING:STRING=value-NOTFOUND
 ";
         let facts = cache_facts(text);
-        assert_eq!(facts.c_compiler.as_deref(), Some("C:/Program Files/LLVM/bin/clang-cl.exe"));
+        assert_eq!(
+            facts.c_compiler.as_deref(),
+            Some("C:/Program Files/LLVM/bin/clang-cl.exe")
+        );
         assert_eq!(facts.generator.as_deref(), Some("Ninja"));
         assert_eq!(facts.make_program.as_deref(), Some("C:/ninja/ninja.exe"));
     }
 
     #[test]
     fn a_cache_from_another_compiler_is_not_reused() {
-        let facts = cache_facts("CMAKE_C_COMPILER:FILEPATH=C:/other/bin/clang-cl.exe\nCMAKE_GENERATOR:INTERNAL=Ninja\n");
+        let facts = cache_facts(
+            "CMAKE_C_COMPILER:FILEPATH=C:/other/bin/clang-cl.exe\nCMAKE_GENERATOR:INTERNAL=Ninja\n",
+        );
         let compiler = Path::new("C:/Program Files/LLVM/bin/clang-cl.exe");
         let why = cache_mismatch(&facts, compiler, "Ninja", "").expect("mismatch");
         assert!(why.contains("CMAKE_C_COMPILER"), "{why}");
@@ -1583,9 +1922,15 @@ SOME_MISSING:STRING=value-NOTFOUND
     fn another_generator_or_toolchain_file_is_a_mismatch() {
         let facts = cache_facts("CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022\n");
         let compiler = Path::new("C:/LLVM/bin/clang-cl.exe");
-        assert!(cache_mismatch(&facts, compiler, "Ninja", "").unwrap().contains("Visual Studio 17 2022"));
+        assert!(cache_mismatch(&facts, compiler, "Ninja", "")
+            .unwrap()
+            .contains("Visual Studio 17 2022"));
         let facts = cache_facts("CMAKE_TOOLCHAIN_FILE:UNINITIALIZED=C:/old/cmake/clang-cl.cmake\n");
-        assert!(cache_mismatch(&facts, compiler, "Ninja", "cmake/clang-cl.cmake").unwrap().contains("toolchain file"));
+        assert!(
+            cache_mismatch(&facts, compiler, "Ninja", "cmake/clang-cl.cmake")
+                .unwrap()
+                .contains("toolchain file")
+        );
     }
 
     #[test]
@@ -1617,7 +1962,11 @@ SOME_MISSING:STRING=value-NOTFOUND
         scrub(&mut cmd);
         let out = cmd.output().expect("cmd runs");
         let said = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(said.trim(), "%PYTHONPATH% %PYTHONHOME%", "the child saw a Python environment (issue 43)");
+        assert_eq!(
+            said.trim(),
+            "%PYTHONPATH% %PYTHONHOME%",
+            "the child saw a Python environment (issue 43)"
+        );
     }
 
     /// Regression tests for Group 1 verified fixes
@@ -1676,21 +2025,34 @@ SOME_MISSING:STRING=value-NOTFOUND
         ];
 
         for (input, expected) in test_cases {
-            let result = input.lines().flat_map(|l| l.split_whitespace()).find_map(leading_version);
-            assert_eq!(result, Some(expected.to_string()), "Failed for input: {}", input);
+            let result = input
+                .lines()
+                .flat_map(|l| l.split_whitespace())
+                .find_map(leading_version);
+            assert_eq!(
+                result,
+                Some(expected.to_string()),
+                "Failed for input: {}",
+                input
+            );
         }
     }
 
     #[test]
     fn ninja_version_parsing() {
-        let test_cases = vec![
-            ("1.12.1", "1.12.1"),
-            ("1.11.1", "1.11.1"),
-        ];
+        let test_cases = vec![("1.12.1", "1.12.1"), ("1.11.1", "1.11.1")];
 
         for (input, expected) in test_cases {
-            let result = input.lines().flat_map(|l| l.split_whitespace()).find_map(leading_version);
-            assert_eq!(result, Some(expected.to_string()), "Failed for input: {}", input);
+            let result = input
+                .lines()
+                .flat_map(|l| l.split_whitespace())
+                .find_map(leading_version);
+            assert_eq!(
+                result,
+                Some(expected.to_string()),
+                "Failed for input: {}",
+                input
+            );
         }
     }
 
@@ -1724,7 +2086,9 @@ SOME_MISSING:STRING=value-NOTFOUND
         ];
 
         assert!(cmake_args.iter().any(|a| a.contains("FORCE_RESPONSE_FILE")));
-        assert!(cmake_args.iter().any(|a| a.contains("SUPPRESS_REGENERATION")));
+        assert!(cmake_args
+            .iter()
+            .any(|a| a.contains("SUPPRESS_REGENERATION")));
     }
 
     fn plant_tools(dir: &Path) {
@@ -1746,15 +2110,22 @@ SOME_MISSING:STRING=value-NOTFOUND
         std::fs::write(carried.join("clang-cl.exe"), b"").unwrap();
         plant_tools(&installed);
 
-        assert!(!clang_dir_complete(&carried), "the carried folder lost lld-link and the rest");
+        assert!(
+            !clang_dir_complete(&carried),
+            "the carried folder lost lld-link and the rest"
+        );
         assert!(clang_dir_complete(&installed));
-        let picked = select_clang(vec![carried.join("clang-cl.exe"), installed.join("clang-cl.exe")])
-            .expect("an installed LLVM is selected");
+        let picked = select_clang(vec![
+            carried.join("clang-cl.exe"),
+            installed.join("clang-cl.exe"),
+        ])
+        .expect("an installed LLVM is selected");
         assert_eq!(picked.exe, installed.join("clang-cl.exe"));
 
         // With no complete candidate, the first is returned so the probe can name the missing tool instead of saying
         // clang-cl was never found.
-        let fallback = select_clang(vec![carried.join("clang-cl.exe")]).expect("the damaged folder is still inspected");
+        let fallback = select_clang(vec![carried.join("clang-cl.exe")])
+            .expect("the damaged folder is still inspected");
         assert_eq!(fallback.exe, carried.join("clang-cl.exe"));
     }
 
@@ -1785,9 +2156,17 @@ SOME_MISSING:STRING=value-NOTFOUND
             major: 23,
         });
         let env = tc.vars();
-        let tools = env.iter().find(|(k, _)| k == "NX_TOOLS").map(|(_, v)| v).expect("NX_TOOLS is set to the installed folder");
+        let tools = env
+            .iter()
+            .find(|(k, _)| k == "NX_TOOLS")
+            .map(|(_, v)| v)
+            .expect("NX_TOOLS is set to the installed folder");
         assert_eq!(tools.as_str(), installed.display().to_string());
-        let llvm = env.iter().find(|(k, _)| k == "NX_LLVM").map(|(_, v)| v).expect("NX_LLVM is set to the selected folder");
+        let llvm = env
+            .iter()
+            .find(|(k, _)| k == "NX_LLVM")
+            .map(|(_, v)| v)
+            .expect("NX_LLVM is set to the selected folder");
         assert_eq!(llvm.as_str(), installed.display().to_string());
     }
 
@@ -1819,7 +2198,11 @@ SOME_MISSING:STRING=value-NOTFOUND
             .env("PATH", &path)
             .output()
             .expect("the installed cmake runs");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let said = String::from_utf8_lossy(&out.stdout).to_lowercase();
         assert!(said.contains("cmake version"), "{said}");
     }
@@ -1836,7 +2219,10 @@ SOME_MISSING:STRING=value-NOTFOUND
             Some(PathBuf::from(r"C:\Users\me")),
             Some(PathBuf::from(r"C:\ProgramData")),
             Some(PathBuf::from(r"D:\")),
-            &[PathBuf::from(r"C:\Program Files"), PathBuf::from(r"C:\Program Files (x86)")],
+            &[
+                PathBuf::from(r"C:\Program Files"),
+                PathBuf::from(r"C:\Program Files (x86)"),
+            ],
         );
         for want in [
             r"C:\Program Files\NASM",
@@ -1852,7 +2238,10 @@ SOME_MISSING:STRING=value-NOTFOUND
             r"D:\tools\NASM",
             r"D:\msys64\mingw64\bin",
         ] {
-            assert!(dirs.iter().any(|d| d == &PathBuf::from(want)), "missing {want:?} in {dirs:?}");
+            assert!(
+                dirs.iter().any(|d| d == &PathBuf::from(want)),
+                "missing {want:?} in {dirs:?}"
+            );
         }
     }
 }

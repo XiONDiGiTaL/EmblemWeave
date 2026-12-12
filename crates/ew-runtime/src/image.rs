@@ -68,7 +68,12 @@ impl GuestMemory {
                 bail!("region {name} overlaps {}", r.name);
             }
         }
-        self.regions.push(Region { name: name.to_string(), base, data: vec![0u8; size], perm });
+        self.regions.push(Region {
+            name: name.to_string(),
+            base,
+            data: vec![0u8; size],
+            perm,
+        });
         Ok(())
     }
 
@@ -164,7 +169,10 @@ mod tests {
     #[test]
     fn rejects_out_of_bounds_access() {
         let m = mem();
-        assert!(m.read(0x10FE, 8).is_err(), "straddles the end of the region");
+        assert!(
+            m.read(0x10FE, 8).is_err(),
+            "straddles the end of the region"
+        );
         assert!(m.read(0x2000, 4).is_err());
         assert!(m.read(u64::MAX - 1, 8).is_err());
     }

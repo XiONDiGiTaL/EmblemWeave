@@ -167,7 +167,8 @@ fn u64_at(b: &[u8], o: usize) -> u64 {
 fn read_at(f: &mut File, at: u64, len: usize) -> Result<Vec<u8>> {
     let mut b = vec![0u8; len];
     f.seek(SeekFrom::Start(at))?;
-    f.read_exact(&mut b).with_context(|| format!("reading {len} bytes at {at:#x}"))?;
+    f.read_exact(&mut b)
+        .with_context(|| format!("reading {len} bytes at {at:#x}"))?;
     Ok(b)
 }
 
@@ -179,9 +180,15 @@ fn pfs0(f: &mut File, base: u64, limit: u64) -> Result<Vec<Entry>> {
     }
     let count = u32_at(&head, 4) as u64;
     let strings = u32_at(&head, 8) as u64;
-    ensure!(count < 1_000_000, "a PFS0 at {base:#x} declares {count} files");
+    ensure!(
+        count < 1_000_000,
+        "a PFS0 at {base:#x} declares {count} files"
+    );
     let table = 0x10 + count * 0x18;
-    ensure!(base + table + strings <= limit, "a PFS0 at {base:#x} runs past its section");
+    ensure!(
+        base + table + strings <= limit,
+        "a PFS0 at {base:#x} runs past its section"
+    );
     let body = read_at(f, base + table, strings as usize)?;
     let mut entries = Vec::with_capacity(count as usize);
     let names = read_at(f, base + 0x10, (count * 0x18) as usize)?;
@@ -193,9 +200,19 @@ fn pfs0(f: &mut File, base: u64, limit: u64) -> Result<Vec<Entry>> {
         let at = u32_at(e, 16) as usize;
         ensure!(at <= body.len(), "a PFS0 name is outside its string table");
         let rest = &body[at..];
-        let name = String::from_utf8_lossy(&rest[..rest.iter().position(|b| *b == 0).unwrap_or(rest.len())]).into_owned();
-        ensure!(data + off + size <= limit, "a PFS0 file {name} is outside its section");
-        entries.push(Entry { name, offset: data + off, size });
+        let name = String::from_utf8_lossy(
+            &rest[..rest.iter().position(|b| *b == 0).unwrap_or(rest.len())],
+        )
+        .into_owned();
+        ensure!(
+            data + off + size <= limit,
+            "a PFS0 file {name} is outside its section"
+        );
+        entries.push(Entry {
+            name,
+            offset: data + off,
+            size,
+        });
     }
     Ok(entries)
 }
@@ -204,16 +221,24 @@ impl Nsp {
     /// Whether `path` starts with the PFS0 magic an NSP uses.
     pub fn is_nsp(path: &Path) -> bool {
         let mut m = [0u8; 4];
-        File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == b"PFS0"
+        File::open(path)
+            .and_then(|mut f| f.read_exact(&mut m))
+            .is_ok()
+            && &m == b"PFS0"
     }
 
     pub fn open(path: &Path) -> Result<Nsp> {
         let mut f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let size = f.metadata()?.len();
         ensure!(size >= 0x10, "{} is too small to be a .nsp", path.display());
-        let entries = pfs0(&mut f, 0, size).with_context(|| format!("{} is not a readable .nsp", path.display()))?;
+        let entries = pfs0(&mut f, 0, size)
+            .with_context(|| format!("{} is not a readable .nsp", path.display()))?;
         ensure!(!entries.is_empty(), "{} holds no content", path.display());
-        Ok(Nsp { path: path.to_path_buf(), size, entries })
+        Ok(Nsp {
+            path: path.to_path_buf(),
+            size,
+            entries,
+        })
     }
 
     /// Every NCA in the archive, with its header parsed.
@@ -294,17 +319,34 @@ impl Nsp {
     /// 16 MiB and once more when the last byte lands. `cancelled` is asked
     /// between files; when it answers yes the unpack stops with [`Cancelled`]
     /// and leaves the caller to remove what it wrote.
-    pub fn dump(&self, dest: &Path, progress: &mut dyn FnMut(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<Dumped> {
+    pub fn dump(
+        &self,
+        dest: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Dumped> {
         let program = self.program()?;
         let control = self.control()?;
-        dump_package(&self.path, &program, control.as_ref(), dest, progress, cancelled)
+        dump_package(
+            &self.path,
+            &program,
+            control.as_ref(),
+            dest,
+            progress,
+            cancelled,
+        )
     }
 
     /// A one-line description of the archive for the launcher's checks.
     pub fn summary(&self) -> Result<String> {
         let ncas = self.ncas()?;
         let kinds: Vec<String> = ncas.iter().map(|n| n.kind.name().to_string()).collect();
-        Ok(format!(".nsp, title {:016X}, {} NCAs ({})", ncas.first().map(|n| n.title_id).unwrap_or(0), ncas.len(), kinds.join(", ")))
+        Ok(format!(
+            ".nsp, title {:016X}, {} NCAs ({})",
+            ncas.first().map(|n| n.title_id).unwrap_or(0),
+            ncas.len(),
+            kinds.join(", ")
+        ))
     }
 }
 
@@ -326,7 +368,10 @@ pub(crate) fn dump_package(
     // control.nacp names the title and its display version: it sits in the
     // control NCA's RomFS, in the layout the launcher already reads.
     let nacp = match control {
-        Some(control) => control.romfs(&mut f)?.into_iter().find(|e| e.path.eq_ignore_ascii_case("control.nacp")),
+        Some(control) => control
+            .romfs(&mut f)?
+            .into_iter()
+            .find(|e| e.path.eq_ignore_ascii_case("control.nacp")),
         None => None,
     };
 
@@ -342,28 +387,41 @@ pub(crate) fn dump_package(
     progress(0, total);
     let mut copied = 0u64;
     let mut reported = 0u64;
-    let mut put = |f: &mut File, e: &Extent, to: &Path, copied: &mut u64, reported: &mut u64| -> Result<()> {
-        if cancelled() {
-            return Err(anyhow::Error::new(Cancelled));
-        }
-        safe_path(&e.path)?;
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        copy_range(f, e.offset, e.size, to)?;
-        *copied += e.size;
-        if *copied - *reported >= (16 << 20) || *copied == total {
-            *reported = *copied;
-            progress(*copied, total);
-        }
-        Ok(())
-    };
+    let mut put =
+        |f: &mut File, e: &Extent, to: &Path, copied: &mut u64, reported: &mut u64| -> Result<()> {
+            if cancelled() {
+                return Err(anyhow::Error::new(Cancelled));
+            }
+            safe_path(&e.path)?;
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            copy_range(f, e.offset, e.size, to)?;
+            *copied += e.size;
+            if *copied - *reported >= (16 << 20) || *copied == total {
+                *reported = *copied;
+                progress(*copied, total);
+            }
+            Ok(())
+        };
 
     for e in &exefs {
-        put(&mut f, e, &exefs_dir.join(e.path.replace('\\', "/")), &mut copied, &mut reported)?;
+        put(
+            &mut f,
+            e,
+            &exefs_dir.join(e.path.replace('\\', "/")),
+            &mut copied,
+            &mut reported,
+        )?;
     }
     for e in &romfs {
-        put(&mut f, e, &romfs_dir.join(e.path.replace('\\', "/")), &mut copied, &mut reported)?;
+        put(
+            &mut f,
+            e,
+            &romfs_dir.join(e.path.replace('\\', "/")),
+            &mut copied,
+            &mut reported,
+        )?;
     }
     let mut control_nacp = None;
     if let Some(e) = &nacp {
@@ -384,7 +442,10 @@ pub(crate) fn dump_package(
 pub(crate) fn nca_at(f: &mut File, name: &str, offset: u64, size: u64) -> Result<Nca> {
     ensure!(size >= NCA_HEADER, "{name} is shorter than an NCA header");
     let head = read_at(f, offset + NCA_MAGIC, (NCA_HEADER - NCA_MAGIC) as usize)?;
-    ensure!(&head[0..3] == b"NCA", "{name} is not a plaintext NCA: an encrypted retail package cannot be unpacked");
+    ensure!(
+        &head[0..3] == b"NCA",
+        "{name} is not a plaintext NCA: an encrypted retail package cannot be unpacked"
+    );
     let crypto_type = head[6];
     ensure!(
         crypto_type == 0,
@@ -393,20 +454,41 @@ pub(crate) fn nca_at(f: &mut File, name: &str, offset: u64, size: u64) -> Result
     let kind = ContentKind::of(head[5]);
     let title_id = u64_at(&head, 0x10);
     let declared = u64_at(&head, 8);
-    ensure!(declared <= size, "{name} declares {declared} bytes but only {size} are in the package");
+    ensure!(
+        declared <= size,
+        "{name} declares {declared} bytes but only {size} are in the package"
+    );
     let mut sections = Vec::new();
     for i in 0..4usize {
         let at = 0x40 + 16 * i;
-        let (first, end) = (u32_at(&head, at) as u64 * 0x200, u32_at(&head, at + 4) as u64 * 0x200);
+        let (first, end) = (
+            u32_at(&head, at) as u64 * 0x200,
+            u32_at(&head, at + 4) as u64 * 0x200,
+        );
         if end <= first {
             continue;
         }
-        ensure!(offset + end <= offset + size, "a section of {name} runs past its NCA");
+        ensure!(
+            offset + end <= offset + size,
+            "a section of {name} runs past its NCA"
+        );
         let mut fs = [0u8; 512];
         fs.copy_from_slice(&head[0x200 + 512 * i..0x400 + 512 * i]);
-        sections.push(Section { offset: offset + first, size: end - first, fs });
+        sections.push(Section {
+            offset: offset + first,
+            size: end - first,
+            fs,
+        });
     }
-    Ok(Nca { name: name.to_string(), offset, size, title_id, kind, crypto_type, sections })
+    Ok(Nca {
+        name: name.to_string(),
+        offset,
+        size,
+        title_id,
+        kind,
+        crypto_type,
+        sections,
+    })
 }
 
 fn nca(f: &mut File, e: &Entry) -> Result<Nca> {
@@ -422,7 +504,11 @@ impl Nca {
 
     /// Every ExeFS file, as a range to copy out.
     pub fn exefs(&self, f: &mut File) -> Result<Vec<Extent>> {
-        let Some(section) = self.sections.iter().find(|s| !s.is_romfs() && u16_at(&s.fs, 0) == 2) else {
+        let Some(section) = self
+            .sections
+            .iter()
+            .find(|s| !s.is_romfs() && u16_at(&s.fs, 0) == 2)
+        else {
             return Ok(Vec::new());
         };
         // The file-system header in the NCA header says where the PFS0 starts;
@@ -430,9 +516,20 @@ impl Nca {
         let data_off = u64_at(&section.fs, 0x40);
         let data_size = u64_at(&section.fs, 0x48);
         let base = section.offset + data_off;
-        ensure!(base + data_size <= section.offset + section.size, "the ExeFS PFS0 is outside its section in {}", self.name);
+        ensure!(
+            base + data_size <= section.offset + section.size,
+            "the ExeFS PFS0 is outside its section in {}",
+            self.name
+        );
         let entries = pfs0(f, base, base + data_size)?;
-        Ok(entries.into_iter().map(|e| Extent { path: e.name, offset: e.offset, size: e.size }).collect())
+        Ok(entries
+            .into_iter()
+            .map(|e| Extent {
+                path: e.name,
+                offset: e.offset,
+                size: e.size,
+            })
+            .collect())
     }
 
     /// Every RomFS file, as a range to copy out.
@@ -453,10 +550,16 @@ impl Nca {
                 level = Some((off, size));
             }
         }
-        let Some((off, _)) = level else { return Ok(Vec::new()) };
+        let Some((off, _)) = level else {
+            return Ok(Vec::new());
+        };
         let level_off = off;
         let base = section.offset + off;
-        ensure!(base + 0x50 <= section.offset + section.size, "the RomFS in {} is outside its section", self.name);
+        ensure!(
+            base + 0x50 <= section.offset + section.size,
+            "the RomFS in {} is outside its section",
+            self.name
+        );
 
         let head = read_at(f, base, 0x50)?;
         let field = |i: usize| u64_at(&head, 8 * i);
@@ -472,7 +575,11 @@ impl Nca {
         let files = read_at(f, base + file_meta_at, file_meta_len as usize)?;
 
         let name = |table: &[u8], at: usize, len: usize| -> Result<String> {
-            ensure!(at + len <= table.len(), "a RomFS name is outside its table in {}", self.name);
+            ensure!(
+                at + len <= table.len(),
+                "a RomFS name is outside its table in {}",
+                self.name
+            );
             Ok(String::from_utf8_lossy(&table[at..at + len]).into_owned())
         };
         // Depth-first from the root, following the sibling chains the writer lays out.
@@ -481,19 +588,38 @@ impl Nca {
         let mut seen = 0usize;
         while let Some((at, prefix)) = stack.pop() {
             seen += 1;
-            ensure!(seen <= 4_000_000, "the RomFS in {} has a directory loop", self.name);
-            ensure!(at + 0x18 <= dirs.len(), "a RomFS directory is outside its table in {}", self.name);
-            let (first_dir, first_file) = (u32_at(&dirs, at + 8) as usize, u32_at(&dirs, at + 12) as usize);
+            ensure!(
+                seen <= 4_000_000,
+                "the RomFS in {} has a directory loop",
+                self.name
+            );
+            ensure!(
+                at + 0x18 <= dirs.len(),
+                "a RomFS directory is outside its table in {}",
+                self.name
+            );
+            let (first_dir, first_file) = (
+                u32_at(&dirs, at + 8) as usize,
+                u32_at(&dirs, at + 12) as usize,
+            );
             let mut d = first_dir;
             while d != 0xFFFF_FFFF {
-                ensure!(d + 0x18 <= dirs.len(), "a RomFS directory is outside its table in {}", self.name);
+                ensure!(
+                    d + 0x18 <= dirs.len(),
+                    "a RomFS directory is outside its table in {}",
+                    self.name
+                );
                 let name = name(&dirs, d + 0x18, u32_at(&dirs, d + 20) as usize)?;
                 stack.push((d, format!("{prefix}{name}/")));
                 d = u32_at(&dirs, d + 4) as usize;
             }
             let mut x = first_file;
             while x != 0xFFFF_FFFF {
-                ensure!(x + 0x20 <= files.len(), "a RomFS file is outside its table in {}", self.name);
+                ensure!(
+                    x + 0x20 <= files.len(),
+                    "a RomFS file is outside its table in {}",
+                    self.name
+                );
                 let (off, size) = (u64_at(&files, x + 8), u64_at(&files, x + 16));
                 let name = name(&files, x + 0x20, u32_at(&files, x + 28) as usize)?;
                 ensure!(
@@ -501,7 +627,11 @@ impl Nca {
                     "a RomFS file in {} runs past its section",
                     self.name
                 );
-                out.push(Extent { path: format!("{prefix}{name}"), offset: base + data_at + off, size });
+                out.push(Extent {
+                    path: format!("{prefix}{name}"),
+                    offset: base + data_at + off,
+                    size,
+                });
                 x = u32_at(&files, x + 4) as usize;
             }
         }
@@ -686,12 +816,18 @@ mod tests {
         head.extend_from_slice(&(names.len() as u32).to_le_bytes());
         head.extend_from_slice(&0u32.to_le_bytes());
         for (i, name) in ["first.bin", "second.bin"].iter().enumerate() {
-            let data = if i == 0 { b"abc".as_slice() } else { b"0123456789".as_slice() };
+            let data = if i == 0 {
+                b"abc".as_slice()
+            } else {
+                b"0123456789".as_slice()
+            };
             let pad = (16 - data.len() % 16) % 16;
             let off: u64 = if i == 0 { 0 } else { 16 };
             head.extend_from_slice(&off.to_le_bytes());
             head.extend_from_slice(&(data.len() as u64).to_le_bytes());
-            head.extend_from_slice(&if i == 0 { 0u32 } else { name.len() as u32 + 1 }.to_le_bytes());
+            head.extend_from_slice(
+                &if i == 0 { 0u32 } else { name.len() as u32 + 1 }.to_le_bytes(),
+            );
             head.extend_from_slice(&0u32.to_le_bytes());
             let _ = pad;
         }
@@ -700,7 +836,10 @@ mod tests {
         head.extend_from_slice(&[0u8; 13]);
         head.extend_from_slice(b"0123456789");
         head.extend_from_slice(&[0u8; 6]);
-        std::fs::File::create(&path).unwrap().write_all(&head).unwrap();
+        std::fs::File::create(&path)
+            .unwrap()
+            .write_all(&head)
+            .unwrap();
 
         let mut f = File::open(&path).unwrap();
         let size = head.len() as u64;
@@ -724,8 +863,14 @@ mod tests {
         assert_eq!(program.crypto_type, 0);
         let out = dir.join("dump");
         let dumped = nsp.dump(&out, &mut |_, _| {}, &|| false).unwrap();
-        assert_eq!(dumped.exefs, 2, "the program NCA's ExeFS should have two files");
-        assert_eq!(std::fs::read_to_string(out.join("exefs").join("main")).unwrap(), "main-bytes");
+        assert_eq!(
+            dumped.exefs, 2,
+            "the program NCA's ExeFS should have two files"
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("exefs").join("main")).unwrap(),
+            "main-bytes"
+        );
         assert!(out.join("exefs").join("main.npdm").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -742,7 +887,8 @@ mod tests {
         assert_eq!(addons[0].kind, ContentKind::Data);
         assert!(addons[0].has_romfs());
         let out = dir.join("pack");
-        let (files, bytes) = dump_nca_romfs(&path, &addons[0], &out, &mut |_, _| {}, &|| false).unwrap();
+        let (files, bytes) =
+            dump_nca_romfs(&path, &addons[0], &out, &mut |_, _| {}, &|| false).unwrap();
         assert_eq!((files, bytes), (1, 5));
         assert_eq!(std::fs::read(out.join("pack.bin")).unwrap(), b"ADDON");
         let _ = std::fs::remove_dir_all(&dir);
@@ -771,11 +917,24 @@ mod tests {
         let program = nsp.program().unwrap();
         let mut f = File::open(&path).unwrap();
         let exefs = program.exefs(&mut f).unwrap();
-        eprintln!("exefs: {:?}", exefs.iter().map(|e| (e.path.clone(), e.size)).collect::<Vec<_>>());
+        eprintln!(
+            "exefs: {:?}",
+            exefs
+                .iter()
+                .map(|e| (e.path.clone(), e.size))
+                .collect::<Vec<_>>()
+        );
         assert!(exefs.iter().any(|e| e.path == "main"));
         assert!(exefs.iter().any(|e| e.path == "main.npdm"));
         let romfs = program.romfs(&mut f).unwrap();
-        eprintln!("romfs: {} files, biggest {:?}", romfs.len(), romfs.iter().max_by_key(|e| e.size).map(|e| (e.path.clone(), e.size)));
+        eprintln!(
+            "romfs: {} files, biggest {:?}",
+            romfs.len(),
+            romfs
+                .iter()
+                .max_by_key(|e| e.size)
+                .map(|e| (e.path.clone(), e.size))
+        );
         assert!(romfs.len() > 200_000, "only {} RomFS files", romfs.len());
 
         // Copy the ExeFS out and one RomFS file, which checks the extents
@@ -786,15 +945,26 @@ mod tests {
         }
         let main = std::fs::metadata(dir.join("main")).unwrap().len();
         assert_eq!(main, exefs.iter().find(|e| e.path == "main").unwrap().size);
-        let sample = romfs.iter().find(|e| e.path == "Fs.bin.zst").expect("Fs.bin.zst");
+        let sample = romfs
+            .iter()
+            .find(|e| e.path == "Fs.bin.zst")
+            .expect("Fs.bin.zst");
         let out = dir.join("Fs.bin.zst");
         copy_range(&mut f, sample.offset, sample.size, &out).unwrap();
         assert_eq!(std::fs::metadata(&out).unwrap().len(), sample.size);
         if let Ok(nup) = std::env::var("EW_NUP") {
             let nup = crate::nup::Nup::open(Path::new(&nup)).unwrap();
             let pkg = nup.program_package().cloned().unwrap();
-            let theirs = nup.walk(pkg.exefs).into_iter().find(|(n, _)| n == "main").map(|(_, i)| nup.files[i as usize].size);
-            assert_eq!(Some(main), theirs, "the ExeFS `main` differs from the .nup's");
+            let theirs = nup
+                .walk(pkg.exefs)
+                .into_iter()
+                .find(|(n, _)| n == "main")
+                .map(|(_, i)| nup.files[i as usize].size);
+            assert_eq!(
+                Some(main),
+                theirs,
+                "the ExeFS `main` differs from the .nup's"
+            );
             let count = nup.walk(pkg.romfs).len();
             eprintln!("nup romfs files: {count}");
             assert_eq!(romfs.len(), count);
@@ -812,7 +982,10 @@ fn safe_path(name: &str) -> Result<()> {
     let name = name.replace('\\', "/");
     let path = Path::new(&name);
     ensure!(
-        !name.is_empty() && path.components().all(|c| matches!(c, std::path::Component::Normal(_))),
+        !name.is_empty()
+            && path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))),
         "{name} names an unsafe path"
     );
     Ok(())
@@ -820,14 +993,23 @@ fn safe_path(name: &str) -> Result<()> {
 
 /// Copy `size` bytes at `from` into a new file at `to`.
 fn copy_range(f: &mut File, from: u64, size: u64, to: &Path) -> Result<()> {
-    let mut out = OpenOptions::new().write(true).create(true).truncate(true).open(to).with_context(|| format!("creating {}", to.display()))?;
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(to)
+        .with_context(|| format!("creating {}", to.display()))?;
     f.seek(SeekFrom::Start(from))?;
     let mut left = size;
     let mut buf = vec![0u8; 4 << 20];
     while left > 0 {
         let want = left.min(buf.len() as u64) as usize;
         let n = f.read(&mut buf[..want])?;
-        ensure!(n > 0, "the package ended after {} of {size} bytes", size - left);
+        ensure!(
+            n > 0,
+            "the package ended after {} of {size} bytes",
+            size - left
+        );
         out.write_all(&buf[..n])?;
         left -= n as u64;
     }

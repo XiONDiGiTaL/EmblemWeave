@@ -12,7 +12,12 @@ use ew_boot::nvn_tex::{layout, untile_bgra, TexDesc};
 #[test]
 #[ignore]
 fn a_tiled_frame_reaches_the_window() {
-    let d = TexDesc { width: 64, height: 64, format: 0x25, ..TexDesc::default() };
+    let d = TexDesc {
+        width: 64,
+        height: 64,
+        format: 0x25,
+        ..TexDesc::default()
+    };
     let lay = layout(&d).expect("an RGBA8 texture has a layout");
     let base = 0u64;
     let mut mem = vec![0u8; lay.size() as usize];
@@ -20,7 +25,12 @@ fn a_tiled_frame_reaches_the_window() {
     for y in 0..64u64 {
         for x in 0..64u64 {
             let at = base + lay.offset(0, 0, x, y, 0);
-            mem[at as usize..at as usize + 4].copy_from_slice(&[(x * 4) as u8, (y * 4) as u8, 0x20, 0xFF]);
+            mem[at as usize..at as usize + 4].copy_from_slice(&[
+                (x * 4) as u8,
+                (y * 4) as u8,
+                0x20,
+                0xFF,
+            ]);
         }
     }
     let bgra = untile_bgra(&mem, base, &d, &lay).expect("the frame untiles");
@@ -28,9 +38,16 @@ fn a_tiled_frame_reaches_the_window() {
     // The first texel is (0, 0, 0x20, 0xFF) in RGBA, so (0x20, 0, 0, 0xFF) in BGRA.
     assert_eq!(&bgra[..4], &[0x20, 0, 0, 0xFF]);
 
-    let mut presenter = ew_gfx::present::Presenter::open("EmblemWeave — frame path", 320, 240).expect("the window opens");
+    let mut presenter = ew_gfx::present::Presenter::open("EmblemWeave — frame path", 320, 240)
+        .expect("the window opens");
     for _ in 0..5 {
-        let open = presenter.show(ew_gfx::present::Frame { width: 64, height: 64, bgra: &bgra }).expect("the frame is shown");
+        let open = presenter
+            .show(ew_gfx::present::Frame {
+                width: 64,
+                height: 64,
+                bgra: &bgra,
+            })
+            .expect("the frame is shown");
         assert!(open, "the window stays open");
     }
     assert_eq!(presenter.frames, 5);

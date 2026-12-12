@@ -43,15 +43,21 @@ const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 const NATIVE_SAVE_CAPACITY: usize = 64 * 1024 * 1024;
 
 pub fn fnv1a32(data: &[u8]) -> u32 {
-    data.iter().fold(0x811C_9DC5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+    data.iter().fold(0x811C_9DC5u32, |h, &b| {
+        (h ^ b as u32).wrapping_mul(0x0100_0193)
+    })
 }
 
 pub fn fnv1_32(data: &[u8]) -> u32 {
-    data.iter().fold(0x811C_9DC5u32, |h, &b| h.wrapping_mul(0x0100_0193) ^ b as u32)
+    data.iter().fold(0x811C_9DC5u32, |h, &b| {
+        h.wrapping_mul(0x0100_0193) ^ b as u32
+    })
 }
 
 pub fn fnv1_64(data: &[u8]) -> u64 {
-    data.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| h.wrapping_mul(0x0000_0100_0000_01B3) ^ b as u64)
+    data.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| {
+        h.wrapping_mul(0x0000_0100_0000_01B3) ^ b as u64
+    })
 }
 
 /// How the save stores a game id string.
@@ -66,7 +72,8 @@ pub fn support_pair_hash(a: &str, b: &str) -> u32 {
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    b.get(at..at + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    b.get(at..at + 4)
+        .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
 }
 
 fn ptr(v: u32) -> usize {
@@ -75,9 +82,26 @@ fn ptr(v: u32) -> usize {
 
 /// Named blocks of the payload, by the FNV-1 32 of their name.
 pub const BLOCK_NAMES: [&str; 20] = [
-    "Header", "GameSound", "GameSchedule", "GameUserData", "HubData", "GmapSpotMgr", "GmapTroopMgr", "GameGmapData",
-    "GameRestartData", "SubquestData", "SideStoryData", "Calendar", "RecommendData", "Random", "UnitPool", "RidePool",
-    "LegionPool", "Transporter", "HubSeq", "Data",
+    "Header",
+    "GameSound",
+    "GameSchedule",
+    "GameUserData",
+    "HubData",
+    "GmapSpotMgr",
+    "GmapTroopMgr",
+    "GameGmapData",
+    "GameRestartData",
+    "SubquestData",
+    "SideStoryData",
+    "Calendar",
+    "RecommendData",
+    "Random",
+    "UnitPool",
+    "RidePool",
+    "LegionPool",
+    "Transporter",
+    "HubSeq",
+    "Data",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,8 +189,18 @@ fn convoy_at(payload: &[u8], at: usize, end: usize, count: usize) -> Option<Conv
             }
             (i - at, i + 1 - at)
         };
-        slots.push(ConvoySlot { qty_at, tag_at, item_at });
-        i += if qty == 0 { 0 } else if payload[tag_at + at] == 0x61 { 13 } else { 5 };
+        slots.push(ConvoySlot {
+            qty_at,
+            tag_at,
+            item_at,
+        });
+        i += if qty == 0 {
+            0
+        } else if payload[tag_at + at] == 0x61 {
+            13
+        } else {
+            5
+        };
     }
     // The node ends with at most three alignment bytes after the last row.
     (i <= end && end - i < 4).then_some(Convoy { at, count, slots })
@@ -191,13 +225,21 @@ impl Slot {
         if raw.len() < 0x124 || u32_at(&raw, 0) != Some(MAGIC) {
             return Err("not a Fortune's Weave save slot".into());
         }
-        let zstd_at = raw.windows(4).position(|w| w == ZSTD_MAGIC).ok_or("the slot holds no zstd frame")?;
+        let zstd_at = raw
+            .windows(4)
+            .position(|w| w == ZSTD_MAGIC)
+            .ok_or("the slot holds no zstd frame")?;
         let mut payload = Vec::new();
         ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&raw[zstd_at..]))
             .map_err(|e| e.to_string())?
             .read_to_end(&mut payload)
             .map_err(|e| format!("decompressing: {e}"))?;
-        Ok(Slot { path: path.to_path_buf(), raw, zstd_at, payload })
+        Ok(Slot {
+            path: path.to_path_buf(),
+            raw,
+            zstd_at,
+            payload,
+        })
     }
 
     /// Decode the frame with the same zstd library and one-shot call the game's
@@ -255,8 +297,16 @@ impl Slot {
     /// Problems with the slot's checksums, empty when it is intact.
     pub fn verify(&self) -> Vec<String> {
         let mut out = Vec::new();
-        let window = u32_at(&self.raw, 4).map(|w| w as usize).filter(|&w| w > 0).unwrap_or(HDR_FNV_LEN);
-        if self.raw.get(HDR_FNV_START..HDR_FNV_START + window).map(fnv1a32) != u32_at(&self.raw, 8) {
+        let window = u32_at(&self.raw, 4)
+            .map(|w| w as usize)
+            .filter(|&w| w > 0)
+            .unwrap_or(HDR_FNV_LEN);
+        if self
+            .raw
+            .get(HDR_FNV_START..HDR_FNV_START + window)
+            .map(fnv1a32)
+            != u32_at(&self.raw, 8)
+        {
             out.push("header checksum mismatch".into());
         }
         if u32_at(&self.raw, 0x10C) != Some(fnv1_32(&self.payload)) {
@@ -273,14 +323,20 @@ impl Slot {
     /// written frame now matches the shape of the game's own frame.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.raw[..self.zstd_at].to_vec();
-        out.extend(zstd::bulk::compress(&self.payload, 3).unwrap_or_else(|_| raw_zstd_frame(&self.payload)));
+        out.extend(
+            zstd::bulk::compress(&self.payload, 3)
+                .unwrap_or_else(|_| raw_zstd_frame(&self.payload)),
+        );
         let n = out.len();
         out[0x100..0x104].copy_from_slice(&((n - 0x104) as u32).to_le_bytes());
         out[0x104..0x108].copy_from_slice(&MAGIC.to_le_bytes());
         out[0x108..0x10C].copy_from_slice(&((n - self.zstd_at) as u32).to_le_bytes());
         out[0x10C..0x110].copy_from_slice(&fnv1_32(&self.payload).to_le_bytes());
         out[0x110..0x114].copy_from_slice(&3u32.to_le_bytes());
-        let window = u32_at(&out, 4).map(|w| w as usize).filter(|&w| w > 0).unwrap_or(HDR_FNV_LEN);
+        let window = u32_at(&out, 4)
+            .map(|w| w as usize)
+            .filter(|&w| w > 0)
+            .unwrap_or(HDR_FNV_LEN);
         let sum = fnv1a32(&out[HDR_FNV_START..HDR_FNV_START + window]);
         out[8..12].copy_from_slice(&sum.to_le_bytes());
         out
@@ -293,7 +349,10 @@ impl Slot {
         let slot = Slot::from_bytes(path, bytes)?;
         let problems = slot.verify();
         if !problems.is_empty() {
-            return Err(format!("the {what} failed validation: {}", problems.join(", ")));
+            return Err(format!(
+                "the {what} failed validation: {}",
+                problems.join(", ")
+            ));
         }
         slot.native_check()?;
         Ok(slot)
@@ -318,7 +377,10 @@ impl Slot {
                 ));
             }
             if b.start < prev_end {
-                out.push(format!("block {} at 0x{:X} overlaps the block before it", b.name, b.start));
+                out.push(format!(
+                    "block {} at 0x{:X} overlaps the block before it",
+                    b.name, b.start
+                ));
             }
             prev_end = prev_end.max(b.end);
         }
@@ -336,7 +398,8 @@ impl Slot {
         // open and the save would otherwise be silently overwritten, and the
         // offsets this editor holds would no longer describe the file.
         if self.path.is_file() {
-            let on_disk = std::fs::read(&self.path).map_err(|e| format!("reading {}: {e}", self.path.display()))?;
+            let on_disk = std::fs::read(&self.path)
+                .map_err(|e| format!("reading {}: {e}", self.path.display()))?;
             if on_disk != self.raw {
                 return Err(format!(
                     "{} changed on disk since the editor opened it, so nothing was written. Close and reopen the slot to edit the current save",
@@ -381,13 +444,15 @@ impl Slot {
             // The first save's predecessor is `.orig`; every later save keeps
             // what it replaces as the next numbered backup, which the Saves
             // page already lists and restores.
-            crate::saves::keep_slot_backup(&self.path).map_err(|e| format!("keeping the previous save: {e}"))?;
+            crate::saves::keep_slot_backup(&self.path)
+                .map_err(|e| format!("keeping the previous save: {e}"))?;
         }
         // The bytes that are on disk right now, so a failed read-back can put them back exactly.
         let previous = self.raw.clone();
         let tmp = with_suffix(&self.path, ".tmp");
         std::fs::write(&tmp, &bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
+        std::fs::rename(&tmp, &self.path)
+            .map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
         // A written file is not a valid slot until it has been read back from disk and parsed. The checks above ran on the
         // bytes in memory; a short write, a failing disk or another program touching the file would not show up there. If
         // the read-back fails or holds a different payload, the bytes from before the save are put back, so a save either
@@ -436,11 +501,14 @@ impl Slot {
         let restored = Self::checked(&self.path, raw, "original copy")?;
         let before = with_suffix(&self.path, ".pre-restore");
         if self.path.is_file() {
-            std::fs::copy(&self.path, &before).map_err(|e| format!("keeping the edited slot: {e}"))?;
+            std::fs::copy(&self.path, &before)
+                .map_err(|e| format!("keeping the edited slot: {e}"))?;
         }
         let tmp = with_suffix(&self.path, ".tmp");
-        std::fs::write(&tmp, &restored.raw).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
+        std::fs::write(&tmp, &restored.raw)
+            .map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &self.path)
+            .map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
         let n = restored.raw.len();
         *self = restored;
         Ok(n)
@@ -448,11 +516,16 @@ impl Slot {
 
     pub fn blocks(&self) -> Vec<Block> {
         let p = &self.payload;
-        let Some(table) = u32_at(p, 0).map(ptr) else { return Vec::new() };
+        let Some(table) = u32_at(p, 0).map(ptr) else {
+            return Vec::new();
+        };
         if table == 0 || table >= p.len() {
             return Vec::new();
         }
-        let names: HashMap<u32, &str> = BLOCK_NAMES.iter().map(|n| (fnv1_32(n.as_bytes()), *n)).collect();
+        let names: HashMap<u32, &str> = BLOCK_NAMES
+            .iter()
+            .map(|n| (fnv1_32(n.as_bytes()), *n))
+            .collect();
         let mut out = Vec::new();
         let mut i = table;
         while i + 8 <= p.len() {
@@ -460,7 +533,14 @@ impl Slot {
             if (4..p.len().saturating_sub(4)).contains(&s) {
                 let e = ptr(u32_at(p, s).unwrap());
                 if s < e && e <= p.len() {
-                    out.push(Block { name: names.get(&h).map(|n| n.to_string()).unwrap_or(format!("#{h:08X}")), start: s, end: e });
+                    out.push(Block {
+                        name: names
+                            .get(&h)
+                            .map(|n| n.to_string())
+                            .unwrap_or(format!("#{h:08X}")),
+                        start: s,
+                        end: e,
+                    });
                 }
             }
             i += 8;
@@ -483,7 +563,11 @@ impl Slot {
     /// zero is refused: an empty row has no tag or item bytes, so turning a
     /// filled row into one would change the row's size and every pointer after
     /// it. Use the game to remove an item.
-    pub fn set_convoy_quantities(&mut self, c: &Convoy, quantities: &[u16]) -> Result<usize, String> {
+    pub fn set_convoy_quantities(
+        &mut self,
+        c: &Convoy,
+        quantities: &[u16],
+    ) -> Result<usize, String> {
         if quantities.len() != c.slots.len() {
             return Err("the convoy changed while it was being edited; reopen the slot".into());
         }
@@ -649,7 +733,8 @@ impl Slot {
     /// Offset of the player data (gold and the like), when the slot has it.
     fn user_data(&self) -> Option<usize> {
         let b = self.block("GameUserData")?;
-        (self.payload.get(b.start + 4) == Some(&23) && b.start + 4 + 19 <= self.payload.len()).then_some(b.start + 4)
+        (self.payload.get(b.start + 4) == Some(&23) && b.start + 4 + 19 <= self.payload.len())
+            .then_some(b.start + 4)
     }
 
     pub fn player(&self) -> Option<Player> {
@@ -720,7 +805,7 @@ impl Slot {
             && (1000..=3000).contains(&s.year)
             && (1..=12).contains(&s.month)
             && (1..=31).contains(&s.day))
-            .then_some(s)
+        .then_some(s)
     }
 
     /// Write the chapter and the in-game date in place.
@@ -733,7 +818,9 @@ impl Slot {
     /// branch, not to a save edit. The caller's save path then writes the frame
     /// and reads the file back, as with every other edit.
     pub fn set_story(&mut self, s: &Story) -> Result<(), String> {
-        let at = self.story_at().ok_or("this slot's header does not carry the story fields")?;
+        let at = self
+            .story_at()
+            .ok_or("this slot's header does not carry the story fields")?;
         if !(1..=99).contains(&s.chapter) {
             return Err("the chapter must be between 1 and 99".into());
         }
@@ -749,9 +836,9 @@ impl Slot {
         if s.route != self.payload[at + 0x0C] || s.part != self.payload[at + 0x0D] {
             return Err("the route and the part are shown but not written".into());
         }
-        let sch = self
-            .block("GameSchedule")
-            .ok_or("this slot has no GameSchedule block, so the other copy of the date cannot be found")?;
+        let sch = self.block("GameSchedule").ok_or(
+            "this slot has no GameSchedule block, so the other copy of the date cannot be found",
+        )?;
         if sch.start + 10 > self.payload.len() {
             return Err("the GameSchedule block is too short for the date".into());
         }
@@ -773,7 +860,9 @@ impl Slot {
     }
 
     pub fn set_player(&mut self, p: &Player) -> bool {
-        let Some(at) = self.user_data() else { return false };
+        let Some(at) = self.user_data() else {
+            return false;
+        };
         if at + 19 > self.payload.len() {
             return false;
         }
@@ -787,7 +876,9 @@ impl Slot {
     /// value. Only values already present are exposed; adding or removing an
     /// entry would resize the list and move every pointer after it.
     pub fn flag_maps(&self) -> Vec<FlagMap> {
-        let Some(b) = self.block("GameUserData") else { return Vec::new() };
+        let Some(b) = self.block("GameUserData") else {
+            return Vec::new();
+        };
         scan_flag_maps(&self.payload, b.start, b.end)
     }
 
@@ -803,12 +894,20 @@ impl Slot {
         let maps = self.flag_maps();
         for flag in flags {
             if !(0..=0x7FFF_FFFF).contains(&flag.value) {
-                return Err(format!("flag {:08x}: a value must be between 0 and 2147483647", flag.hash));
+                return Err(format!(
+                    "flag {:08x}: a value must be between 0 and 2147483647",
+                    flag.hash
+                ));
             }
-            let map = maps.get(flag.map).ok_or_else(|| format!("flag {:08x}: its list is no longer present", flag.hash))?;
+            let map = maps
+                .get(flag.map)
+                .ok_or_else(|| format!("flag {:08x}: its list is no longer present", flag.hash))?;
             let hits: Vec<&Flag> = map.flags.iter().filter(|f| f.hash == flag.hash).collect();
             if hits.len() != 1 || hits[0].value_at != flag.value_at || hits[0].wide != flag.wide {
-                return Err(format!("flag {:08x}: it is missing, duplicated or has moved; reopen the slot", flag.hash));
+                return Err(format!(
+                    "flag {:08x}: it is missing, duplicated or has moved; reopen the slot",
+                    flag.hash
+                ));
             }
             if !flag.wide && flag.value > 254 {
                 return Err(format!(
@@ -830,7 +929,14 @@ impl Slot {
     pub fn support_points(&self, ids: &Ids) -> Option<SupportTable> {
         let b = self.block("GameUserData")?;
         let known = ids.support_pair_hashes();
-        scan_support_table(&self.payload, b.start, b.end, &known, &ids.support_people, &ids.support_ids)
+        scan_support_table(
+            &self.payload,
+            b.start,
+            b.end,
+            &known,
+            &ids.support_people,
+            &ids.support_ids,
+        )
     }
 
     /// Write point values into the rows the editor returned. Every row is
@@ -842,7 +948,13 @@ impl Slot {
         }
         let end = table
             .at
-            .checked_add(table.points.len().checked_mul(12).ok_or("the support table is too large")?)
+            .checked_add(
+                table
+                    .points
+                    .len()
+                    .checked_mul(12)
+                    .ok_or("the support table is too large")?,
+            )
             .ok_or("the support table is too large")?;
         if end > self.payload.len() {
             return Err("the support table is outside the save payload".into());
@@ -852,9 +964,13 @@ impl Slot {
         // can be copied elsewhere in the payload, or left over from a slot the
         // editor has since replaced, and writing there would corrupt an
         // unrelated block.
-        let block = self.block("GameUserData").ok_or("this save has no GameUserData block")?;
+        let block = self
+            .block("GameUserData")
+            .ok_or("this save has no GameUserData block")?;
         if table.at < block.start || end > block.end {
-            return Err("the support table is not inside the GameUserData block; reopen the slot".into());
+            return Err(
+                "the support table is not inside the GameUserData block; reopen the slot".into(),
+            );
         }
         for (i, row) in table.points.iter().enumerate() {
             if row.points > SUPPORT_MAX_POINTS {
@@ -865,7 +981,9 @@ impl Slot {
             }
             let at = table.at + i * 12;
             if u32_at(&self.payload, at) != Some(row.hash) {
-                return Err("the support table changed while it was being edited; reopen the slot".into());
+                return Err(
+                    "the support table changed while it was being edited; reopen the slot".into(),
+                );
             }
         }
         for (i, row) in table.points.iter().enumerate() {
@@ -886,7 +1004,9 @@ impl Slot {
         }
         for o in 0..p.len().saturating_sub(80) {
             let person = u32_at(p, o).unwrap();
-            let Some(name) = ids.people.get(&person) else { continue };
+            let Some(name) = ids.people.get(&person) else {
+                continue;
+            };
             let class = u32_at(p, o + 4).unwrap();
             if !ids.classes.is_empty() && !ids.classes.contains_key(&class) {
                 continue;
@@ -925,10 +1045,15 @@ impl Slot {
         // The person id at `at` is never changed; the class id directly after
         // it is. Learned classes are a separate list and are deliberately not
         // rewritten: changing one does not rebuild the class history.
-        let class_at = u.at.checked_add(4).ok_or("the unit's class offset overflows")?;
+        let class_at =
+            u.at.checked_add(4)
+                .ok_or("the unit's class offset overflows")?;
         written += put(p, class_at, &u.class.to_le_bytes(), "the unit's class")?;
         for (i, v) in u.stats.iter().enumerate() {
-            let at = u.stats_at.checked_add(2 * i).ok_or("a stat offset overflows")?;
+            let at = u
+                .stats_at
+                .checked_add(2 * i)
+                .ok_or("a stat offset overflows")?;
             written += put(p, at, &v.to_le_bytes(), "a unit stat")?;
         }
         written += put(p, u.level_at, &[u.level], "the unit's level")?;
@@ -939,11 +1064,24 @@ impl Slot {
             written += put(p, o, &id.to_le_bytes(), "an item, spell or class id")?;
         }
         let total = (u.level.max(1) as u16 - 1) * 100 + u.exp.min(99) as u16;
-        let exp_at = u.level_at.checked_add(1).ok_or("the unit's experience offset overflows")?;
+        let exp_at = u
+            .level_at
+            .checked_add(1)
+            .ok_or("the unit's experience offset overflows")?;
         written += put(p, exp_at, &total.to_le_bytes(), "the unit's experience")?;
-        let hp_at = u.level_at.checked_add(5).ok_or("the unit's HP offset overflows")?;
+        let hp_at = u
+            .level_at
+            .checked_add(5)
+            .ok_or("the unit's HP offset overflows")?;
         match u.hp_width {
-            4 => written += put(p, hp_at, &(u.max_hp as u32).to_le_bytes(), "the unit's max HP")?,
+            4 => {
+                written += put(
+                    p,
+                    hp_at,
+                    &(u.max_hp as u32).to_le_bytes(),
+                    "the unit's max HP",
+                )?
+            }
             2 => written += put(p, hp_at, &u.max_hp.to_le_bytes(), "the unit's max HP")?,
             _ => written += put(p, hp_at, &[u.max_hp.min(255) as u8], "the unit's max HP")?,
         }
@@ -959,10 +1097,14 @@ fn with_suffix(p: &Path, s: &str) -> PathBuf {
 
 /// Write `bytes` at `at`, refusing an offset that does not fit the payload.
 fn put(p: &mut [u8], at: usize, bytes: &[u8], what: &str) -> Result<usize, String> {
-    let end = at.checked_add(bytes.len()).ok_or_else(|| format!("{what}: the offset overflows"))?;
+    let end = at
+        .checked_add(bytes.len())
+        .ok_or_else(|| format!("{what}: the offset overflows"))?;
     let len = p.len();
     p.get_mut(at..end)
-        .ok_or_else(|| format!("{what}: the offset {at} is outside the save payload ({len} bytes)"))?
+        .ok_or_else(|| {
+            format!("{what}: the offset {at} is outside the save payload ({len} bytes)")
+        })?
         .copy_from_slice(bytes);
     Ok(bytes.len())
 }
@@ -1006,9 +1148,7 @@ fn eshmel_variant_in(p: &[u8], start: usize, end: usize) -> Option<EshmelVariant
     let end = end.min(p.len());
     let mut at = start;
     while at + 15 <= end {
-        if p[at..at + 3] == [0x28, 0x08, 0x00]
-            && u32_at(p, at + 7) == Some(ESHMEL_PID)
-        {
+        if p[at..at + 3] == [0x28, 0x08, 0x00] && u32_at(p, at + 7) == Some(ESHMEL_PID) {
             let prf = u32_at(p, at + 11)?;
             if ESHMEL_MALE_PROFILES.contains(&prf) {
                 return Some(EshmelVariant::Male);
@@ -1127,10 +1267,22 @@ fn scan_flag_maps(p: &[u8], start: usize, end: usize) -> Vec<FlagMap> {
                     break;
                 }
                 let value = i32::from_le_bytes(p[at + 5..at + 9].try_into().unwrap());
-                flags.push(Flag { map: out.len(), hash, value_at: at + 5, wide: true, value });
+                flags.push(Flag {
+                    map: out.len(),
+                    hash,
+                    value_at: at + 5,
+                    wide: true,
+                    value,
+                });
                 at += 9;
             } else {
-                flags.push(Flag { map: out.len(), hash, value_at: at + 4, wide: false, value: p[at + 4] as i32 });
+                flags.push(Flag {
+                    map: out.len(),
+                    hash,
+                    value_at: at + 4,
+                    wide: false,
+                    value: p[at + 4] as i32,
+                });
                 at += 5;
             }
         }
@@ -1145,7 +1297,10 @@ fn scan_flag_maps(p: &[u8], start: usize, end: usize) -> Vec<FlagMap> {
 }
 
 fn count_flags(p: &[u8], start: usize, end: usize) -> Option<usize> {
-    let total: usize = scan_flag_maps(p, start, end).iter().map(|m| m.flags.len()).sum();
+    let total: usize = scan_flag_maps(p, start, end)
+        .iter()
+        .map(|m| m.flags.len())
+        .sum();
     (total > 0).then_some(total)
 }
 
@@ -1210,7 +1365,12 @@ fn write_flag(p: &mut [u8], flag: &Flag) -> Result<(), String> {
     let width = if flag.wide { 4 } else { 1 };
     let value = p
         .get_mut(flag.value_at..flag.value_at + width)
-        .ok_or_else(|| format!("flag {:08x}: its value is outside the save payload", flag.hash))?;
+        .ok_or_else(|| {
+            format!(
+                "flag {:08x}: its value is outside the save payload",
+                flag.hash
+            )
+        })?;
     if flag.wide {
         value.copy_from_slice(&flag.value.to_le_bytes());
     } else {
@@ -1258,11 +1418,17 @@ pub const SUPPORT_MAX_POINTS: u32 = 3200;
 pub const SUPPORT_LEVEL_POINTS: [u32; 4] = [400, 1400, 2400, 3200];
 
 pub fn support_level(points: u32) -> u8 {
-    1 + SUPPORT_LEVEL_POINTS.iter().filter(|&&need| points >= need).count() as u8
+    1 + SUPPORT_LEVEL_POINTS
+        .iter()
+        .filter(|&&need| points >= need)
+        .count() as u8
 }
 
 pub fn support_next_level(points: u32) -> Option<u32> {
-    SUPPORT_LEVEL_POINTS.iter().copied().find(|&need| points < need)
+    SUPPORT_LEVEL_POINTS
+        .iter()
+        .copied()
+        .find(|&need| points < need)
 }
 
 /// One `[u32 pair hash][u32 points][u32 extra]` support row. The pair hash is
@@ -1317,15 +1483,44 @@ pub struct Unit {
 
 /// Mastery keys, in the order the game stores them.
 pub const MASTERY_NAMES: [&str; 13] = [
-    "Sword", "Lance", "Axe", "Bow", "Fist", "Black magic", "White magic", "Other (7)", "Infantry", "Horse", "Armor", "Wing", "Flag",
+    "Sword",
+    "Lance",
+    "Axe",
+    "Bow",
+    "Fist",
+    "Black magic",
+    "White magic",
+    "Other (7)",
+    "Infantry",
+    "Horse",
+    "Armor",
+    "Wing",
+    "Flag",
 ];
 
 /// Experience at which each mastery grade starts.
-pub const GRADES: [(&str, u16); 12] =
-    [("E", 0), ("E+", 20), ("D", 35), ("D+", 80), ("C", 220), ("C+", 440), ("B", 690), ("B+", 910), ("A", 1215), ("A+", 1510), ("S", 1960), ("S+", 2560)];
+pub const GRADES: [(&str, u16); 12] = [
+    ("E", 0),
+    ("E+", 20),
+    ("D", 35),
+    ("D+", 80),
+    ("C", 220),
+    ("C+", 440),
+    ("B", 690),
+    ("B+", 910),
+    ("A", 1215),
+    ("A+", 1510),
+    ("S", 1960),
+    ("S+", 2560),
+];
 
 pub fn grade(exp: u16) -> &'static str {
-    GRADES.iter().rev().find(|(_, t)| exp >= *t).map(|(g, _)| *g).unwrap_or("E")
+    GRADES
+        .iter()
+        .rev()
+        .find(|(_, t)| exp >= *t)
+        .map(|(g, _)| *g)
+        .unwrap_or("E")
 }
 
 /// The mastery table after a record's HP: a count byte, then (u8 key, u16
@@ -1362,7 +1557,11 @@ fn find_masteries(p: &[u8], hp_at: usize) -> Option<(usize, Vec<(usize, u8, u16)
 /// bytes differ between real records, so they are preserved rather than
 /// validated; the ids must come from the loaded game data. Only existing ids
 /// are exposed for editing, because changing the count would resize the record.
-fn find_classes(p: &[u8], at: usize, classes: &HashMap<u32, String>) -> Option<(Vec<(usize, u32)>, usize)> {
+fn find_classes(
+    p: &[u8],
+    at: usize,
+    classes: &HashMap<u32, String>,
+) -> Option<(Vec<(usize, u32)>, usize)> {
     let n = *p.get(at)? as usize;
     if n == 0 || n > 64 || at + 1 + 6 * n > p.len() {
         return None;
@@ -1382,7 +1581,11 @@ fn find_classes(p: &[u8], at: usize, classes: &HashMap<u32, String>) -> Option<(
 /// The carried items and spells that follow the mastery table: a u32 marker,
 /// a zero byte, the item and spell counts, then entries tagged 0x41 (an item
 /// id) or 0x61 (an item id and 8 bytes of state, such as uses).
-fn find_items(p: &[u8], from: usize, ids: &HashMap<u32, String>) -> Option<(Vec<(usize, u32)>, Vec<(usize, u32)>)> {
+fn find_items(
+    p: &[u8],
+    from: usize,
+    ids: &HashMap<u32, String>,
+) -> Option<(Vec<(usize, u32)>, Vec<(usize, u32)>)> {
     for h in from..(from + 0x80).min(p.len().saturating_sub(7)) {
         let marker = u32_at(p, h)?;
         if !(1..0x0100_0000).contains(&marker) || p[h + 4] != 0 {
@@ -1442,7 +1645,9 @@ fn parse_unit(p: &[u8], o: usize, name: &str, class: u32, class_name: String) ->
     // The nine u16 stats, then up to four zero bytes, then the level byte, a
     // little past the person and class ids.
     for s in o + 16..o + 56 {
-        let stats: Vec<u16> = (0..9).map(|i| u16::from_le_bytes([p[s + 2 * i], p[s + 2 * i + 1]])).collect();
+        let stats: Vec<u16> = (0..9)
+            .map(|i| u16::from_le_bytes([p[s + 2 * i], p[s + 2 * i + 1]]))
+            .collect();
         if stats.iter().any(|&v| v > 255) {
             continue;
         }
@@ -1455,7 +1660,11 @@ fn parse_unit(p: &[u8], o: usize, name: &str, class: u32, class_name: String) ->
                 let level = p[b];
                 let raw = u16::from_le_bytes([p[b + 1], p[b + 2]]);
                 let into = raw as i32 - (level as i32 - 1) * 100;
-                let exp = if (0..=99).contains(&into) { into as u8 } else { (raw % 100) as u8 };
+                let exp = if (0..=99).contains(&into) {
+                    into as u8
+                } else {
+                    (raw % 100) as u8
+                };
                 return Some(Unit {
                     at: o,
                     name: name.to_string(),
@@ -1535,13 +1744,17 @@ impl Ids {
     /// then read the game's own English names for them.
     pub fn from_romfs(romfs: &Path) -> Ids {
         let mut ids = Ids::default();
-        let Ok(dir) = std::fs::read_dir(romfs.join("GameData")) else { return ids };
+        let Ok(dir) = std::fs::read_dir(romfs.join("GameData")) else {
+            return ids;
+        };
         for e in dir.flatten() {
             let path = e.path();
             if path.extension().and_then(|x| x.to_str()) != Some("bin") {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
             ids.harvest(&bytes);
             if path.file_name().and_then(|n| n.to_str()) == Some("Reliance.bin") {
                 ids.harvest_reliance(&bytes);
@@ -1598,7 +1811,10 @@ impl Ids {
             let mut i = 0;
             while let Some(k) = bytes[i..].windows(4).position(|w| w == prefix) {
                 let start = i + k;
-                let end = bytes[start..].iter().position(|&c| c == 0 || c < 0x20).map_or(bytes.len(), |n| start + n);
+                let end = bytes[start..]
+                    .iter()
+                    .position(|&c| c == 0 || c < 0x20)
+                    .map_or(bytes.len(), |n| start + n);
                 if let Ok(s) = std::str::from_utf8(&bytes[start..end]) {
                     if s.len() > 4 && s.len() < 96 {
                         let h = id_hash(s);
@@ -1645,7 +1861,10 @@ impl Ids {
         let mut out = HashMap::new();
         for a in 0..self.support_ids.len() {
             for b in a + 1..self.support_ids.len() {
-                out.insert(support_pair_hash(&self.support_ids[a], &self.support_ids[b]), (a, b));
+                out.insert(
+                    support_pair_hash(&self.support_ids[a], &self.support_ids[b]),
+                    (a, b),
+                );
             }
         }
         out
@@ -1703,14 +1922,15 @@ mod tests {
         p[start + 5..start + 7].copy_from_slice(&2u16.to_le_bytes());
         for (i, at) in [start + 7, start + 12].into_iter().enumerate() {
             p[at..at + 4].copy_from_slice(&(0x10 + i as u32).to_le_bytes());
-            p[at + 4] = 1;   // one byte of value
+            p[at + 4] = 1; // one byte of value
         }
         assert_eq!(super::count_flags(&p, start, next), Some(2));
 
         // A wide entry (0xFF marker and an i32) is nine bytes, not five.
         let wide_start = next;
         let wide_next = wide_start + 7 + 9;
-        p[wide_start..wide_start + 4].copy_from_slice(&((wide_next as u32 + 32) & 0x00FF_FFFF).to_le_bytes());
+        p[wide_start..wide_start + 4]
+            .copy_from_slice(&((wide_next as u32 + 32) & 0x00FF_FFFF).to_le_bytes());
         p[wide_start + 4] = 0;
         p[wide_start + 5..wide_start + 7].copy_from_slice(&1u16.to_le_bytes());
         p[wide_start + 11] = 0xFF;
@@ -1735,7 +1955,8 @@ mod tests {
         }
         let wide_start = next;
         let wide_next = wide_start + 7 + 9;
-        p[wide_start..wide_start + 4].copy_from_slice(&((wide_next as u32 + 32) & 0x00FF_FFFF).to_le_bytes());
+        p[wide_start..wide_start + 4]
+            .copy_from_slice(&((wide_next as u32 + 32) & 0x00FF_FFFF).to_le_bytes());
         p[wide_start + 4] = 0;
         p[wide_start + 5..wide_start + 7].copy_from_slice(&1u16.to_le_bytes());
         p[wide_start + 7..wide_start + 11].copy_from_slice(&0x20u32.to_le_bytes());
@@ -1745,9 +1966,23 @@ mod tests {
         let maps = super::scan_flag_maps(&p, start, wide_next);
         assert_eq!(maps.len(), 2);
         assert_eq!(maps[0].flags.len(), 2);
-        assert_eq!((maps[0].flags[0].hash, maps[0].flags[0].value, maps[0].flags[0].wide), (0x10, 1, false));
+        assert_eq!(
+            (
+                maps[0].flags[0].hash,
+                maps[0].flags[0].value,
+                maps[0].flags[0].wide
+            ),
+            (0x10, 1, false)
+        );
         assert_eq!((maps[0].flags[1].hash, maps[0].flags[1].value), (0x11, 2));
-        assert_eq!((maps[1].flags[0].hash, maps[1].flags[0].value, maps[1].flags[0].wide), (0x20, -5, true));
+        assert_eq!(
+            (
+                maps[1].flags[0].hash,
+                maps[1].flags[0].value,
+                maps[1].flags[0].wide
+            ),
+            (0x20, -5, true)
+        );
         assert_eq!(maps[1].flags[0].map, 1);
 
         let mut compact = maps[0].flags[0];
@@ -1757,11 +1992,17 @@ mod tests {
         let mut wide = maps[1].flags[0];
         wide.value = 123_456;
         super::write_flag(&mut p, &wide).unwrap();
-        assert_eq!(&p[wide.value_at..wide.value_at + 4], &123_456i32.to_le_bytes());
+        assert_eq!(
+            &p[wide.value_at..wide.value_at + 4],
+            &123_456i32.to_le_bytes()
+        );
 
         // A compact flag keeps its one-byte width; the value limit is enforced by set_flag_values before any write.
         compact.value = 255;
-        assert_eq!(super::scan_flag_maps(&p, start, wide_next)[0].flags[0].value, 7);
+        assert_eq!(
+            super::scan_flag_maps(&p, start, wide_next)[0].flags[0].value,
+            7
+        );
     }
 
     /// A payload with one GameUserData block holding two flag lists: two
@@ -1784,7 +2025,8 @@ mod tests {
         }
         let wide_start = next;
         let wide_next = wide_start + 7 + 9;
-        p[wide_start..wide_start + 4].copy_from_slice(&((wide_next as u32 + 32) & 0x00FF_FFFF).to_le_bytes());
+        p[wide_start..wide_start + 4]
+            .copy_from_slice(&((wide_next as u32 + 32) & 0x00FF_FFFF).to_le_bytes());
         p[wide_start + 4] = 0;
         p[wide_start + 5..wide_start + 7].copy_from_slice(&1u16.to_le_bytes());
         p[wide_start + 7..wide_start + 11].copy_from_slice(&0x20u32.to_le_bytes());
@@ -1832,8 +2074,14 @@ mod tests {
     #[test]
     fn support_pair_hashes_follow_the_reliance_names() {
         // The first canonical pair in Reliance.bin: Eshmel, Cai.
-        assert_eq!(super::support_pair_hash("イシュマール", "カイ"), 681_462_366);
-        assert_eq!(super::support_pair_hash("カイ", "イシュマール"), 1_497_386_334);
+        assert_eq!(
+            super::support_pair_hash("イシュマール", "カイ"),
+            681_462_366
+        );
+        assert_eq!(
+            super::support_pair_hash("カイ", "イシュマール"),
+            1_497_386_334
+        );
         assert_eq!(super::support_level(0), 1);
         assert_eq!(super::support_level(399), 1);
         assert_eq!(super::support_level(400), 2);
@@ -1859,7 +2107,10 @@ mod tests {
         edited.points[0].points = 3200;
         assert_eq!(slot.set_support_points(&edited).unwrap(), 6);
         assert_eq!(&slot.payload[start + 4..start + 8], &3200u32.to_le_bytes());
-        assert_eq!(&slot.payload[start + 8..start + 12], &table.points[0].extra.to_le_bytes());
+        assert_eq!(
+            &slot.payload[start + 8..start + 12],
+            &table.points[0].extra.to_le_bytes()
+        );
         edited.points[0].points = 3201;
         assert!(slot.set_support_points(&edited).is_err());
         edited.points[0].points = 1;
@@ -1878,8 +2129,10 @@ mod tests {
         let mut payload = vec![0u8; 0x400];
         let table_at = 0x20usize;
         payload[..4].copy_from_slice(&((table_at + 32) as u32).to_le_bytes());
-        payload[table_at..table_at + 4].copy_from_slice(&super::fnv1_32(b"GameUserData").to_le_bytes());
-        payload[table_at + 4..table_at + 8].copy_from_slice(&((0x40usize + 32) as u32).to_le_bytes());
+        payload[table_at..table_at + 4]
+            .copy_from_slice(&super::fnv1_32(b"GameUserData").to_le_bytes());
+        payload[table_at + 4..table_at + 8]
+            .copy_from_slice(&((0x40usize + 32) as u32).to_le_bytes());
         payload[0x40..0x44].copy_from_slice(&((0x180usize + 32) as u32).to_le_bytes());
         let inside = 0x48usize;
         let mut rows = Vec::new();
@@ -1891,7 +2144,8 @@ mod tests {
         payload[inside..inside + rows.len()].copy_from_slice(&rows);
         let outside = 0x300usize;
         payload[outside..outside + rows.len()].copy_from_slice(&rows);
-        let table = super::scan_support_table(&payload, 0x40, 0x180, &known, &names, &names).unwrap();
+        let table =
+            super::scan_support_table(&payload, 0x40, 0x180, &known, &names, &names).unwrap();
         (payload, table, outside)
     }
 
@@ -1910,12 +2164,18 @@ mod tests {
         let before = slot.payload.clone();
         let err = slot.set_support_points(&wrong).unwrap_err();
         assert!(err.contains("not inside the GameUserData block"), "{err}");
-        assert_eq!(slot.payload, before, "a refused support table must not write");
+        assert_eq!(
+            slot.payload, before,
+            "a refused support table must not write"
+        );
 
         let mut edited = table.clone();
         edited.points[0].points = 1234;
         assert_eq!(slot.set_support_points(&edited).unwrap(), 6);
-        assert_eq!(&slot.payload[table.at + 4..table.at + 8], &1234u32.to_le_bytes());
+        assert_eq!(
+            &slot.payload[table.at + 4..table.at + 8],
+            &1234u32.to_le_bytes()
+        );
     }
 
     #[test]
@@ -1924,7 +2184,10 @@ mod tests {
             let data: Vec<u8> = (0..n).map(|i| (i * 7 % 251) as u8).collect();
             let frame = raw_zstd_frame(&data);
             let mut out = Vec::new();
-            ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&frame[..])).unwrap().read_to_end(&mut out).unwrap();
+            ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&frame[..]))
+                .unwrap()
+                .read_to_end(&mut out)
+                .unwrap();
             assert_eq!(out, data, "{n} bytes");
         }
     }
@@ -1953,7 +2216,11 @@ mod tests {
     fn eshmel_portrait_profile_ids_are_the_game_data_hashes() {
         for (got, name) in ESHMEL_MALE_PROFILES
             .iter()
-            .zip(["PRF_イシュマール", "PRF_イシュマール（第二部）", "PRF_イシュマール（第三部）"])
+            .zip([
+                "PRF_イシュマール",
+                "PRF_イシュマール（第二部）",
+                "PRF_イシュマール（第三部）",
+            ])
             .chain(ESHMEL_FEMALE_PROFILES.iter().zip([
                 "PRF_イシュマール（女性）",
                 "PRF_イシュマール（第二部・女性）",
@@ -1972,13 +2239,19 @@ mod tests {
         }
         for prf in ESHMEL_FEMALE_PROFILES {
             let p = eshmel_profile_record(prf);
-            assert_eq!(eshmel_variant_in(&p, 0, p.len()), Some(EshmelVariant::Female));
+            assert_eq!(
+                eshmel_variant_in(&p, 0, p.len()),
+                Some(EshmelVariant::Female)
+            );
         }
         let unknown = eshmel_profile_record(0x1234_5678);
         assert_eq!(eshmel_variant_in(&unknown, 0, unknown.len()), None);
         let mut wrong_person = eshmel_profile_record(ESHMEL_FEMALE_PROFILES[0]);
         wrong_person[16..20].copy_from_slice(&0x1111_1111u32.to_le_bytes());
-        assert_eq!(eshmel_variant_in(&wrong_person, 0, wrong_person.len()), None);
+        assert_eq!(
+            eshmel_variant_in(&wrong_person, 0, wrong_person.len()),
+            None
+        );
         assert_eq!(eshmel_variant_in(&[0u8; 32], 0, 32), None);
     }
 
@@ -2047,7 +2320,10 @@ mod tests {
         let (rows, next) = find_classes(&p, at, &classes).expect("a two-entry class history");
         assert_eq!(next, at + 13);
         assert_eq!(rows, vec![(at + 1, 0x1111_1111), (at + 7, 0x2222_2222)]);
-        assert!(find_classes(&p, at, &HashMap::new()).is_none(), "unknown classes are not guessed at");
+        assert!(
+            find_classes(&p, at, &HashMap::new()).is_none(),
+            "unknown classes are not guessed at"
+        );
         let mut slot = super::Slot {
             path: std::path::PathBuf::from("Auto"),
             raw: Vec::new(),
@@ -2071,9 +2347,13 @@ mod tests {
             items: Vec::new(),
             spells: Vec::new(),
         };
-        slot.write_unit(&unit).expect("the class history is written");
+        slot.write_unit(&unit)
+            .expect("the class history is written");
         assert_eq!(&slot.payload[at + 1..at + 5], &0x1111_1111u32.to_le_bytes());
-        assert_eq!(&slot.payload[at + 7..at + 11], &0x2222_2222u32.to_le_bytes());
+        assert_eq!(
+            &slot.payload[at + 7..at + 11],
+            &0x2222_2222u32.to_le_bytes()
+        );
     }
 
     #[test]
@@ -2085,7 +2365,11 @@ mod tests {
         let convoy = Convoy {
             at: 0,
             count: 1,
-            slots: vec![ConvoySlot { qty_at: 7, tag_at: 9, item_at: 10 }],
+            slots: vec![ConvoySlot {
+                qty_at: 7,
+                tag_at: 9,
+                item_at: 10,
+            }],
         };
         let mut slot = super::Slot {
             path: std::path::PathBuf::from("Auto"),
@@ -2147,7 +2431,12 @@ mod tests {
         raw[..4].copy_from_slice(&super::MAGIC.to_le_bytes());
         let zstd_at = raw.len();
         raw.extend(super::raw_zstd_frame(payload));
-        let slot = super::Slot { path: std::path::PathBuf::from("Auto"), raw, zstd_at, payload: payload.to_vec() };
+        let slot = super::Slot {
+            path: std::path::PathBuf::from("Auto"),
+            raw,
+            zstd_at,
+            payload: payload.to_vec(),
+        };
         slot.to_bytes()
     }
 
@@ -2168,12 +2457,24 @@ mod tests {
         let raw = vec![0u8; 0x124];
         std::fs::write(&file, &raw).unwrap();
         let before = std::fs::read(&file).unwrap();
-        let mut slot = super::Slot { path: file.clone(), raw, zstd_at: 0x124, payload: vec![9; 4] };
+        let mut slot = super::Slot {
+            path: file.clone(),
+            raw,
+            zstd_at: 0x124,
+            payload: vec![9; 4],
+        };
         let err = slot.save().unwrap_err();
         assert!(err.contains("not a Fortune's Weave save slot"), "{err}");
-        assert_eq!(std::fs::read(&file).unwrap(), before, "the slot file must not change");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the slot file must not change"
+        );
         assert!(!super::with_suffix(&file, ".tmp").exists());
-        assert!(!super::with_suffix(&file, ".orig").exists(), "a refused save must not keep an original");
+        assert!(
+            !super::with_suffix(&file, ".orig").exists(),
+            "a refused save must not keep an original"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2227,7 +2528,12 @@ mod tests {
     fn a_header_without_the_marker_or_with_an_impossible_value_is_not_a_story() {
         let mut p = payload_with_story(4, 1449, 3, 1);
         p[0x100 + 8] = 0;
-        assert!(super::Slot { payload: p, ..slot_with_story(1, 1449, 1, 1) }.story().is_none());
+        assert!(super::Slot {
+            payload: p,
+            ..slot_with_story(1, 1449, 1, 1)
+        }
+        .story()
+        .is_none());
 
         // Month 13 cannot be a date, and chapter 0 cannot be a chapter.
         assert!(slot_with_story(4, 1449, 13, 1).story().is_none());
@@ -2248,8 +2554,15 @@ mod tests {
         let sch = slot.block("GameSchedule").unwrap().start;
         let header = slot.block("Header").unwrap().start;
         assert_eq!(slot.payload[header + 0x0E], 6);
-        assert_eq!(slot.payload[sch + 5..sch + 10], slot.payload[header + 0x16..header + 0x1B]);
-        assert_eq!(slot.payload[header + 0x1A], 0x0C, "the fifth date byte is not touched");
+        assert_eq!(
+            slot.payload[sch + 5..sch + 10],
+            slot.payload[header + 0x16..header + 0x1B]
+        );
+        assert_eq!(
+            slot.payload[header + 0x1A],
+            0x0C,
+            "the fifth date byte is not touched"
+        );
         assert_eq!(slot.story(), Some(story));
 
         slot.save().expect("the save verifies");
@@ -2266,10 +2579,19 @@ mod tests {
         let mut slot = slot_with_story(4, 1449, 3, 1);
         let story = slot.story().unwrap();
 
-        assert!(slot.set_story(&super::Story { month: 13, ..story }).is_err());
+        assert!(slot
+            .set_story(&super::Story { month: 13, ..story })
+            .is_err());
         assert!(slot.set_story(&super::Story { day: 0, ..story }).is_err());
-        assert!(slot.set_story(&super::Story { chapter: 0, ..story }).is_err());
-        assert!(slot.set_story(&super::Story { year: 999, ..story }).is_err());
+        assert!(slot
+            .set_story(&super::Story {
+                chapter: 0,
+                ..story
+            })
+            .is_err());
+        assert!(slot
+            .set_story(&super::Story { year: 999, ..story })
+            .is_err());
         // The route and the part belong to the story branch, not to a save edit.
         assert!(slot.set_story(&super::Story { route: 9, ..story }).is_err());
         assert!(slot.set_story(&super::Story { part: 0, ..story }).is_err());
@@ -2278,7 +2600,12 @@ mod tests {
         let sch = slot.block("GameSchedule").unwrap().start;
         slot.payload[sch + 7] = 9;
         let split = slot.payload.clone();
-        assert!(slot.set_story(&super::Story { chapter: 7, ..story }).is_err());
+        assert!(slot
+            .set_story(&super::Story {
+                chapter: 7,
+                ..story
+            })
+            .is_err());
         assert_eq!(slot.payload, split);
 
         // A slot without the schedule block cannot write the date at all.
@@ -2322,15 +2649,31 @@ mod tests {
             assert!(slot.set_player(&pl));
             slot.save().unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
             slot = super::Slot::open(&file).unwrap();
-            assert!(slot.verify().is_empty(), "cycle {cycle}: {:?}", slot.verify());
-            slot.native_check().unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
+            assert!(
+                slot.verify().is_empty(),
+                "cycle {cycle}: {:?}",
+                slot.verify()
+            );
+            slot.native_check()
+                .unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
             assert_eq!(slot.player().unwrap().gold, 1_000 + cycle, "cycle {cycle}");
             assert_eq!(slot.player().unwrap().karma, 50 + cycle, "cycle {cycle}");
-            assert_eq!(slot.blocks(), blocks, "cycle {cycle}: the block table moved");
-            assert!(slot.structure_problems().is_empty(), "cycle {cycle}: {:?}", slot.structure_problems());
+            assert_eq!(
+                slot.blocks(),
+                blocks,
+                "cycle {cycle}: the block table moved"
+            );
+            assert!(
+                slot.structure_problems().is_empty(),
+                "cycle {cycle}: {:?}",
+                slot.structure_problems()
+            );
         }
         assert!(super::with_suffix(&file, ".orig").is_file());
-        assert!(!super::with_suffix(&file, ".tmp").exists(), "no staging file is left behind");
+        assert!(
+            !super::with_suffix(&file, ".tmp").exists(),
+            "no staging file is left behind"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2352,9 +2695,17 @@ mod tests {
             slot = super::Slot::open(&file).unwrap();
         }
         let kept = crate::saves::slot_backups(&file);
-        assert_eq!(kept.len(), 3, "the original and one copy per later save: {kept:?}");
+        assert_eq!(
+            kept.len(),
+            3,
+            "the original and one copy per later save: {kept:?}"
+        );
         assert_eq!(std::fs::read(&kept[0]).unwrap(), original);
-        assert_eq!(std::fs::read(kept.last().unwrap()).unwrap(), replaced[2], "the newest backup is the state the last save replaced");
+        assert_eq!(
+            std::fs::read(kept.last().unwrap()).unwrap(),
+            replaced[2],
+            "the newest backup is the state the last save replaced"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2368,9 +2719,16 @@ mod tests {
         slot.payload.push(0);
         let err = slot.save().unwrap_err();
         assert!(err.contains("resized the object tree"), "{err}");
-        assert_eq!(std::fs::read(&file).unwrap(), before, "the slot file must not change");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the slot file must not change"
+        );
         assert!(!super::with_suffix(&file, ".tmp").exists());
-        assert!(!super::with_suffix(&file, ".orig").exists(), "a refused save must not keep an original");
+        assert!(
+            !super::with_suffix(&file, ".orig").exists(),
+            "a refused save must not keep an original"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2387,7 +2745,11 @@ mod tests {
         slot.set_player(&pl);
         let err = slot.save().unwrap_err();
         assert!(err.contains("changed on disk"), "{err}");
-        assert_eq!(std::fs::read(&file).unwrap(), newer, "the newer file is kept");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            newer,
+            "the newer file is kept"
+        );
         assert!(!super::with_suffix(&file, ".tmp").exists());
         assert!(!super::with_suffix(&file, ".orig").exists());
         let _ = std::fs::remove_dir_all(dir);
@@ -2398,7 +2760,11 @@ mod tests {
     fn block_table_damage_is_reported() {
         let (ok_dir, ok_file) = temp_slot("structure-ok", &payload_with_player(1, 0));
         let clean = super::Slot::open(&ok_file).unwrap();
-        assert!(clean.structure_problems().is_empty(), "{:?}", clean.structure_problems());
+        assert!(
+            clean.structure_problems().is_empty(),
+            "{:?}",
+            clean.structure_problems()
+        );
         let _ = std::fs::remove_dir_all(ok_dir);
 
         // A second entry whose block starts inside the first one: the table parses, but the regions overlap.
@@ -2409,7 +2775,10 @@ mod tests {
         p[0x120..0x124].copy_from_slice(&((0x1A0usize + 32) as u32).to_le_bytes());
         let (bad_dir, bad_file) = temp_slot("structure-bad", &p);
         let damaged = super::Slot::open(&bad_file).unwrap();
-        assert!(!damaged.structure_problems().is_empty(), "overlapping blocks must be reported");
+        assert!(
+            !damaged.structure_problems().is_empty(),
+            "overlapping blocks must be reported"
+        );
         let _ = std::fs::remove_dir_all(bad_dir);
     }
 
@@ -2499,7 +2868,10 @@ mod tests {
     fn harvests_ids() {
         let mut ids = Ids::default();
         ids.harvest("..PID_カイ\0JID_剣士\0IID_鉄の剣\0".as_bytes());
-        assert_eq!(ids.people.get(&id_hash("PID_カイ")).map(String::as_str), Some("カイ"));
+        assert_eq!(
+            ids.people.get(&id_hash("PID_カイ")).map(String::as_str),
+            Some("カイ")
+        );
         assert_eq!(ids.classes.len(), 1);
         assert_eq!(ids.items.len(), 1);
     }
@@ -2508,23 +2880,31 @@ mod tests {
     /// and survive a write unchanged apart from the frame.
     #[test]
     fn real_slots_round_trip() {
-        let Some(dir) = crate::config::Config::save_dir() else { return };
+        let Some(dir) = crate::config::Config::save_dir() else {
+            return;
+        };
         let dir = crate::saves::account_dir(&dir).join("000");
-        let Ok(entries) = std::fs::read_dir(&dir) else { return };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if p.extension().is_some() {
                 continue;
             }
             let Ok(slot) = Slot::open(&p) else { continue };
-            assert!(slot.verify().is_empty(), "{}: {:?}", p.display(), slot.verify());
+            assert!(
+                slot.verify().is_empty(),
+                "{}: {:?}",
+                p.display(),
+                slot.verify()
+            );
             let again = Slot::from_bytes(&p, slot.to_bytes()).unwrap();
             assert_eq!(again.payload, slot.payload);
             assert!(again.verify().is_empty());
         }
     }
 }
-
 
 #[cfg(test)]
 mod edits {
@@ -2538,7 +2918,9 @@ mod edits {
     #[test]
     #[ignore]
     fn real_saves_validate_and_survive_repeated_edits() {
-        let Some(save) = crate::config::Config::save_dir() else { return };
+        let Some(save) = crate::config::Config::save_dir() else {
+            return;
+        };
         let dir = crate::saves::account_dir(&save).join("000");
         let mut checked = 0usize;
         let mut target: Option<std::path::PathBuf> = None;
@@ -2551,7 +2933,11 @@ mod edits {
             .collect();
         entries.sort();
         for path in entries {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             if name.contains('.') {
                 continue; // .orig, .bakN, .tmp and friends are backups, not slots
             }
@@ -2579,7 +2965,11 @@ mod edits {
             );
             assert!(problems.is_empty(), "{name}: {problems:?}");
             assert!(native.is_ok(), "{name}: {native:?}");
-            assert!(slot.structure_problems().is_empty(), "{name}: {:?}", slot.structure_problems());
+            assert!(
+                slot.structure_problems().is_empty(),
+                "{name}: {:?}",
+                slot.structure_problems()
+            );
             if name.contains("Chapter") {
                 target = Some(path);
             }
@@ -2601,14 +2991,34 @@ mod edits {
             slot.set_player(&pl);
             slot.save().unwrap_or_else(|e| panic!("cycle {cycle}: {e}"));
             slot = super::Slot::open(&copy).unwrap();
-            assert!(slot.verify().is_empty(), "cycle {cycle}: {:?}", slot.verify());
+            assert!(
+                slot.verify().is_empty(),
+                "cycle {cycle}: {:?}",
+                slot.verify()
+            );
             slot.native_check().unwrap();
-            assert_eq!(slot.payload.len(), opened, "cycle {cycle}: the payload changed size");
-            assert_eq!(slot.blocks(), blocks, "cycle {cycle}: the block table moved");
-            assert_eq!(slot.player().unwrap().gold, start.wrapping_add(cycle), "cycle {cycle}");
+            assert_eq!(
+                slot.payload.len(),
+                opened,
+                "cycle {cycle}: the payload changed size"
+            );
+            assert_eq!(
+                slot.blocks(),
+                blocks,
+                "cycle {cycle}: the block table moved"
+            );
+            assert_eq!(
+                slot.player().unwrap().gold,
+                start.wrapping_add(cycle),
+                "cycle {cycle}"
+            );
             println!("repeat cycle {cycle}: gold {}", slot.player().unwrap().gold);
         }
-        println!("repeat: {} backup(s) kept {}", crate::saves::slot_backups(&copy).len(), crate::saves::slot_backups(&copy).len());
+        println!(
+            "repeat: {} backup(s) kept {}",
+            crate::saves::slot_backups(&copy).len(),
+            crate::saves::slot_backups(&copy).len()
+        );
         let _ = std::fs::remove_dir_all(copy_dir);
     }
 
@@ -2618,7 +3028,9 @@ mod edits {
     #[test]
     fn edits_survive_a_save() {
         let romfs = Path::new("E:/FEFW/romfs");
-        let Some(save) = crate::config::Config::save_dir() else { return };
+        let Some(save) = crate::config::Config::save_dir() else {
+            return;
+        };
         let auto = crate::saves::account_dir(&save).join("000").join("Auto");
         if !auto.is_file() || !romfs.is_dir() {
             return;
@@ -2661,11 +3073,17 @@ mod edits {
         pl.gold = 987_654;
         s.set_player(&pl);
         s.save().expect("the save verifies");
-        assert_eq!(std::fs::read(&file).unwrap(), s.to_bytes(), "the file holds the bytes the editor built");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            s.to_bytes(),
+            "the file holds the bytes the editor built"
+        );
         let reopened = super::Slot::open(&file).unwrap();
         assert_eq!(reopened.player().unwrap().gold, 987_654);
         assert!(reopened.verify().is_empty(), "{:?}", reopened.verify());
-        reopened.native_check().expect("the game's decoder accepts the file");
+        reopened
+            .native_check()
+            .expect("the game's decoder accepts the file");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2679,7 +3097,12 @@ mod edits {
             .expect("a unit with masteries and two items");
         let other = u.items[1].1;
         let &(class_at, old_class) = u.classes.first().expect("a class-history entry");
-        let new_class = ids.classes.keys().copied().find(|id| *id != old_class).unwrap_or(old_class);
+        let new_class = ids
+            .classes
+            .keys()
+            .copied()
+            .find(|id| *id != old_class)
+            .unwrap_or(old_class);
         u.classes[0].1 = new_class;
         u.masteries[0].2 = 2560;
         u.items[0].1 = other;
@@ -2701,8 +3124,13 @@ mod edits {
         s.set_flag_values(&[flag]).unwrap();
         // The table is the full cross-product of the RID list. Change one
         // existing row's points; the table is dense, so no other byte moves.
-        assert!(ids.support_ids.len() >= 2, "the fixture should provide support names");
-        let mut support_table = s.support_points(ids).expect("the support table is locatable");
+        assert!(
+            ids.support_ids.len() >= 2,
+            "the fixture should provide support names"
+        );
+        let mut support_table = s
+            .support_points(ids)
+            .expect("the support table is locatable");
         assert_eq!(
             support_table.points.len(),
             ids.support_ids.len() * (ids.support_ids.len() - 1) / 2
@@ -2719,7 +3147,10 @@ mod edits {
                 if slot.item_at == 0 {
                     0
                 } else {
-                    u16::from_le_bytes([s.payload[convoy.at + slot.qty_at], s.payload[convoy.at + slot.qty_at + 1]])
+                    u16::from_le_bytes([
+                        s.payload[convoy.at + slot.qty_at],
+                        s.payload[convoy.at + slot.qty_at + 1],
+                    ])
                 }
             })
             .collect();
@@ -2729,7 +3160,8 @@ mod edits {
             .position(|slot| slot.item_at != 0)
             .expect("a filled convoy row");
         quantities[index] = quantities[index].saturating_add(1).max(1);
-        s.set_convoy_quantities(&convoy, quantities.as_slice()).unwrap();
+        s.set_convoy_quantities(&convoy, quantities.as_slice())
+            .unwrap();
         s.save().unwrap();
         assert!(super::with_suffix(copy, ".orig").is_file());
         let again = super::Slot::open(copy).unwrap();
@@ -2744,8 +3176,14 @@ mod edits {
             .expect("the edited flag is still in its list");
         assert_eq!(flag_after.value, flag.value);
         let (at, hash) = support_edit;
-        let table = again.support_points(ids).expect("the support table is still locatable");
-        let row = table.points.iter().find(|p| p.at == at).expect("the edited support row is still there");
+        let table = again
+            .support_points(ids)
+            .expect("the support table is still locatable");
+        let row = table
+            .points
+            .iter()
+            .find(|p| p.at == at)
+            .expect("the edited support row is still there");
         assert_eq!((row.hash, row.points), (hash, super::SUPPORT_MAX_POINTS));
         let v = again.units(ids).into_iter().find(|x| x.at == u.at).unwrap();
         assert_eq!(v.masteries[0].2, 2560);
@@ -2780,10 +3218,14 @@ mod edits {
     fn synthetic_ids() -> Ids {
         let mut ids = Ids::default();
         ids.people.insert(super::id_hash("PID_Unit"), "Unit".into());
-        ids.classes.insert(super::id_hash("JID_Hero"), "Hero".into());
-        ids.classes.insert(super::id_hash("JID_Lord"), "Lord".into());
-        ids.items.insert(super::id_hash("IID_Sword"), "Sword".into());
-        ids.items.insert(super::id_hash("IID_Lance"), "Lance".into());
+        ids.classes
+            .insert(super::id_hash("JID_Hero"), "Hero".into());
+        ids.classes
+            .insert(super::id_hash("JID_Lord"), "Lord".into());
+        ids.items
+            .insert(super::id_hash("IID_Sword"), "Sword".into());
+        ids.items
+            .insert(super::id_hash("IID_Lance"), "Lance".into());
         ids.support_ids = ["A", "B", "C", "D"].iter().map(|s| s.to_string()).collect();
         ids.support_people = ids.support_ids.clone();
         ids
@@ -2831,7 +3273,8 @@ mod edits {
         let mut points = 100u32;
         for a in 0..names.len() {
             for b in a + 1..names.len() {
-                p[at..at + 4].copy_from_slice(&super::support_pair_hash(names[a], names[b]).to_le_bytes());
+                p[at..at + 4]
+                    .copy_from_slice(&super::support_pair_hash(names[a], names[b]).to_le_bytes());
                 p[at + 4..at + 8].copy_from_slice(&points.to_le_bytes());
                 at += 12;
                 points += 100;
@@ -2886,7 +3329,12 @@ mod edits {
         raw[..4].copy_from_slice(&super::MAGIC.to_le_bytes());
         let zstd_at = raw.len();
         raw.extend(super::raw_zstd_frame(payload));
-        let slot = super::Slot { path: std::path::PathBuf::from("Auto"), raw, zstd_at, payload: payload.to_vec() };
+        let slot = super::Slot {
+            path: std::path::PathBuf::from("Auto"),
+            raw,
+            zstd_at,
+            payload: payload.to_vec(),
+        };
         slot.to_bytes()
     }
 }
@@ -2898,8 +3346,13 @@ mod probe {
     #[test]
     #[ignore]
     fn print_story() {
-        let dir = crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
-        let mut paths: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+        let dir =
+            crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         paths.sort();
         for path in paths {
             let name = path.file_name().unwrap().to_string_lossy().to_string();
@@ -2929,7 +3382,8 @@ mod probe {
     #[test]
     #[ignore]
     fn edit_a_copy_of_the_real_auto() {
-        let dir = crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
+        let dir =
+            crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
         let tmp = std::env::temp_dir().join(format!("ew-story-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
@@ -2937,17 +3391,31 @@ mod probe {
         std::fs::copy(dir.join("Auto"), &copy).unwrap();
         let mut slot = super::Slot::open(&copy).unwrap();
         let before = slot.story().expect("the real Auto carries a story");
-        println!("before: {} chapter {} date {}", before.file_name().unwrap_or_default(), before.chapter, before.date());
+        println!(
+            "before: {} chapter {} date {}",
+            before.file_name().unwrap_or_default(),
+            before.chapter,
+            before.date()
+        );
         let mut edited = before;
         edited.chapter = before.chapter + 1;
         edited.day = if before.day == 1 { 2 } else { before.day - 1 };
         slot.set_story(&edited).unwrap();
         slot.save().unwrap();
         let back = super::Slot::open(&copy).unwrap();
-        println!("after:  {} chapter {} date {}", back.story().unwrap().file_name().unwrap_or_default(), back.story().unwrap().chapter, back.story().unwrap().date());
+        println!(
+            "after:  {} chapter {} date {}",
+            back.story().unwrap().file_name().unwrap_or_default(),
+            back.story().unwrap().chapter,
+            back.story().unwrap().date()
+        );
         assert_eq!(back.story(), Some(edited));
         assert!(back.verify().is_empty(), "{:?}", back.verify());
-        assert!(back.structure_problems().is_empty(), "{:?}", back.structure_problems());
+        assert!(
+            back.structure_problems().is_empty(),
+            "{:?}",
+            back.structure_problems()
+        );
         back.native_check().unwrap();
         println!("the written slot reads back with the edit and decodes natively");
         let _ = std::fs::remove_dir_all(tmp);
@@ -2958,15 +3426,61 @@ mod probe {
     #[ignore]
     fn print_units() {
         let ids = super::Ids::from_romfs(std::path::Path::new("E:/FEFW/romfs"));
-        let dir = crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
+        let dir =
+            crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
         let s = super::Slot::open(&dir.join("Auto")).unwrap();
         for u in s.units(&ids) {
-            println!("{} class {} lv{} hp{} at {} stats_at {} stats {:?} hp_width {}", u.name, ids.classes.get(&u.class).map(String::as_str).unwrap_or("?"), u.level, u.max_hp, u.at, u.stats_at, u.stats, u.hp_width);
-            println!("  bytes {:02x?}", &s.payload[u.at..(u.at + 64).min(s.payload.len())]);
-            println!("  masteries {:?}", u.masteries.iter().map(|(_, k, v)| format!("{}={v}({})", super::MASTERY_NAMES[*k as usize], super::grade(*v))).collect::<Vec<_>>());
-            println!("  classes {:?}", u.classes.iter().map(|(_, c)| ids.classes.get(c).cloned().unwrap_or_else(|| format!("{c:08x}"))).collect::<Vec<_>>());
-            println!("  items {:?}", u.items.iter().map(|(_, i)| ids.items.get(i).cloned().unwrap_or_default()).collect::<Vec<_>>());
-            println!("  spells {:?}", u.spells.iter().map(|(_, i)| ids.items.get(i).cloned().unwrap_or_default()).collect::<Vec<_>>());
+            println!(
+                "{} class {} lv{} hp{} at {} stats_at {} stats {:?} hp_width {}",
+                u.name,
+                ids.classes.get(&u.class).map(String::as_str).unwrap_or("?"),
+                u.level,
+                u.max_hp,
+                u.at,
+                u.stats_at,
+                u.stats,
+                u.hp_width
+            );
+            println!(
+                "  bytes {:02x?}",
+                &s.payload[u.at..(u.at + 64).min(s.payload.len())]
+            );
+            println!(
+                "  masteries {:?}",
+                u.masteries
+                    .iter()
+                    .map(|(_, k, v)| format!(
+                        "{}={v}({})",
+                        super::MASTERY_NAMES[*k as usize],
+                        super::grade(*v)
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            println!(
+                "  classes {:?}",
+                u.classes
+                    .iter()
+                    .map(|(_, c)| ids
+                        .classes
+                        .get(c)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{c:08x}")))
+                    .collect::<Vec<_>>()
+            );
+            println!(
+                "  items {:?}",
+                u.items
+                    .iter()
+                    .map(|(_, i)| ids.items.get(i).cloned().unwrap_or_default())
+                    .collect::<Vec<_>>()
+            );
+            println!(
+                "  spells {:?}",
+                u.spells
+                    .iter()
+                    .map(|(_, i)| ids.items.get(i).cloned().unwrap_or_default())
+                    .collect::<Vec<_>>()
+            );
         }
     }
 
@@ -2975,7 +3489,9 @@ mod probe {
     #[test]
     #[ignore]
     fn print_nup_units() {
-        let Ok(nup) = std::env::var("FEFW_NUP") else { return };
+        let Ok(nup) = std::env::var("FEFW_NUP") else {
+            return;
+        };
         let ids = super::Ids::from_nup(std::path::Path::new(&nup));
         println!(
             "people {} classes {} items {} skills {} text {}",
@@ -2987,7 +3503,9 @@ mod probe {
         );
         let save = std::path::PathBuf::from("E:/EmblemWeave/data/save");
         let dir = crate::saves::account_dir(&save).join("000");
-        let Ok(slot) = super::Slot::open(&dir.join("Auto")) else { return };
+        let Ok(slot) = super::Slot::open(&dir.join("Auto")) else {
+            return;
+        };
         for u in slot.units(&ids) {
             println!(
                 "{} class {} lv{} hp{}",
@@ -2998,7 +3516,10 @@ mod probe {
             );
             println!(
                 "  items {:?}",
-                u.items.iter().map(|(_, i)| ids.items.get(i).cloned().unwrap_or_default()).collect::<Vec<_>>()
+                u.items
+                    .iter()
+                    .map(|(_, i)| ids.items.get(i).cloned().unwrap_or_default())
+                    .collect::<Vec<_>>()
             );
         }
     }

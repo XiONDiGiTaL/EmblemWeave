@@ -78,10 +78,16 @@ fn ns_to_ticks(ns: u64) -> u64 {
 }
 
 fn block(resume: fn(&mut State) -> HostResult) -> HostResult {
-    HostResult::Block { resume, timed: false }
+    HostResult::Block {
+        resume,
+        timed: false,
+    }
 }
 fn block_timed(resume: fn(&mut State) -> HostResult) -> HostResult {
-    HostResult::Block { resume, timed: true }
+    HostResult::Block {
+        resume,
+        timed: true,
+    }
 }
 
 // ---- mutexes -------------------------------------------------------------------
@@ -97,7 +103,10 @@ fn block_timed(resume: fn(&mut State) -> HostResult) -> HostResult {
 struct Mutexes(std::collections::HashMap<u64, (u32, u32, u64)>);
 
 fn mutex_state(state: &mut State, m: u64) -> Result<(u32, u32, u64), HostResult> {
-    Ok(state.host.ext.with::<Mutexes, _>(|x| x.0.get(&m).copied().unwrap_or_default()))
+    Ok(state
+        .host
+        .ext
+        .with::<Mutexes, _>(|x| x.0.get(&m).copied().unwrap_or_default()))
 }
 
 /// Record a new depth and owner, keeping the mutex's recursive flag.
@@ -111,7 +120,10 @@ fn mutex_hold(state: &mut State, m: u64, depth: u32, owner: u64) {
 
 fn mutex_init(state: &mut State) -> HostResult {
     let (m, recursive) = (state.x[0], (state.x[1] & 1) as u32);
-    state.host.ext.with::<Mutexes, _>(|x| x.0.insert(m, (0, recursive, 0)));
+    state
+        .host
+        .ext
+        .with::<Mutexes, _>(|x| x.0.insert(m, (0, recursive, 0)));
     HostResult::Returned(0)
 }
 
@@ -334,7 +346,9 @@ fn sem_acquire(state: &mut State) -> HostResult {
 fn rw_read(state: &mut State) -> HostResult {
     let l = state.x[0];
     if t!(r32(state, l)) != RW_MAGIC {
-        return HostResult::Unavailable(format!("0x{l:x} is not an initialised reader/writer lock"));
+        return HostResult::Unavailable(format!(
+            "0x{l:x} is not an initialised reader/writer lock"
+        ));
     }
     if t!(r32(state, l + 8)) != 0 {
         return block(rw_read);
@@ -347,7 +361,9 @@ fn rw_read(state: &mut State) -> HostResult {
 fn rw_write(state: &mut State) -> HostResult {
     let l = state.x[0];
     if t!(r32(state, l)) != RW_MAGIC {
-        return HostResult::Unavailable(format!("0x{l:x} is not an initialised reader/writer lock"));
+        return HostResult::Unavailable(format!(
+            "0x{l:x} is not an initialised reader/writer lock"
+        ));
     }
     if t!(r32(state, l + 4)) != 0 || t!(r32(state, l + 8)) != 0 {
         return block(rw_write);
@@ -362,19 +378,36 @@ fn rw_write(state: &mut State) -> HostResult {
 /// size_t stackSize, int priority[, int idealCore])`. The game supplies the
 /// stack; the thread starts at `StartThread`.
 fn create_thread(state: &mut State) -> HostResult {
-    let (t, entry, arg, stack, size, prio) =
-        (state.x[0], state.x[1], state.x[2], state.x[3], state.x[4], state.x[5] as i32);
+    let (t, entry, arg, stack, size, prio) = (
+        state.x[0],
+        state.x[1],
+        state.x[2],
+        state.x[3],
+        state.x[4],
+        state.x[5] as i32,
+    );
     if t == 0 || entry == 0 || stack == 0 || size < 0x1000 {
         return HostResult::Unavailable(format!(
             "CreateThread(0x{t:x}, entry 0x{entry:x}, stack 0x{stack:x}+0x{size:x}) has a null or tiny argument"
         ));
     }
-    if stack.checked_add(size).is_none_or(|end| end as usize > state.mem.len()) {
-        return HostResult::Unavailable(format!("thread stack 0x{stack:x}+0x{size:x} is outside guest memory"));
+    if stack
+        .checked_add(size)
+        .is_none_or(|end| end as usize > state.mem.len())
+    {
+        return HostResult::Unavailable(format!(
+            "thread stack 0x{stack:x}+0x{size:x} is outside guest memory"
+        ));
     }
     state.host.threads.insert(
         t,
-        ThreadInfo { entry, arg, stack_top: (stack + size) & !0xF, priority: prio, ..Default::default() },
+        ThreadInfo {
+            entry,
+            arg,
+            stack_top: (stack + size) & !0xF,
+            priority: prio,
+            ..Default::default()
+        },
     );
     HostResult::Returned(0)
 }
@@ -411,7 +444,9 @@ fn destroy_thread(state: &mut State) -> HostResult {
             HostResult::Returned(0)
         }
         Some(_) => block(destroy_thread),
-        None => HostResult::Unavailable(format!("DestroyThread on 0x{t:x}, which was never created")),
+        None => {
+            HostResult::Unavailable(format!("DestroyThread on 0x{t:x}, which was never created"))
+        }
     }
 }
 
@@ -429,7 +464,14 @@ fn current_thread(state: &mut State) -> HostResult {
 
 fn thread_priority(state: &mut State) -> HostResult {
     let t = state.x[0];
-    HostResult::Returned(state.host.threads.get(&t).map(|i| i.priority as i64 as u64).unwrap_or(44))
+    HostResult::Returned(
+        state
+            .host
+            .threads
+            .get(&t)
+            .map(|i| i.priority as i64 as u64)
+            .unwrap_or(44),
+    )
 }
 
 fn change_priority(state: &mut State) -> HostResult {
@@ -493,7 +535,9 @@ fn timer_finalize(state: &mut State) -> HostResult {
 /// Fire the timer if its deadline has passed, then report whether it is set.
 fn timer_poll(state: &mut State, e: u64) -> Result<bool, HostResult> {
     if r32(state, e)? != TIMER_MAGIC {
-        return Err(HostResult::Unavailable(format!("0x{e:x} is not an initialised timer event")));
+        return Err(HostResult::Unavailable(format!(
+            "0x{e:x} is not an initialised timer event"
+        )));
     }
     if r32(state, e + 12)? != 0 {
         let next = r64(state, e + 16)?;
@@ -523,9 +567,15 @@ fn timer_start(state: &mut State, e: u64, first_ns: u64, period_ns: u64) -> Host
     if t!(r32(state, e)) != TIMER_MAGIC {
         return HostResult::Unavailable(format!("0x{e:x} is not an initialised timer event"));
     }
-    state.host.log.push(format!("os: timer 0x{e:x} armed, first {first_ns} ns, period {period_ns} ns"));
+    state.host.log.push(format!(
+        "os: timer 0x{e:x} armed, first {first_ns} ns, period {period_ns} ns"
+    ));
     t!(w32(state, e + 12, 1));
-    t!(w64(state, e + 16, now_ticks().saturating_add(ns_to_ticks(first_ns))));
+    t!(w64(
+        state,
+        e + 16,
+        now_ticks().saturating_add(ns_to_ticks(first_ns))
+    ));
     t!(w64(state, e + 24, ns_to_ticks(period_ns)));
     HostResult::Returned(0)
 }
@@ -554,7 +604,11 @@ fn timer_wait(state: &mut State) -> HostResult {
     let e = state.x[0];
     if !t!(timer_poll(state, e)) {
         let active = t!(r32(state, e + 12)) != 0;
-        return if active { block_timed(timer_wait) } else { block(timer_wait) };
+        return if active {
+            block_timed(timer_wait)
+        } else {
+            block(timer_wait)
+        };
     }
     t!(timer_consume(state, e));
     HostResult::Returned(0)
@@ -632,7 +686,9 @@ fn mw_link(state: &mut State) -> HostResult {
     });
     match linked {
         Some(()) => HostResult::Returned(0),
-        None => HostResult::Unavailable(format!("LinkMultiWaitHolder: holder 0x{holder:x} was never initialised")),
+        None => HostResult::Unavailable(format!(
+            "LinkMultiWaitHolder: holder 0x{holder:x} was never initialised"
+        )),
     }
 }
 
@@ -650,13 +706,17 @@ fn mw_unlink(state: &mut State) -> HostResult {
 
 fn mw_set_user_data(state: &mut State) -> HostResult {
     let (holder, data) = (state.x[0], state.x[1]);
-    multi(state, |m| m.holders.entry(holder).or_insert((0, 0, None)).1 = data);
+    multi(state, |m| {
+        m.holders.entry(holder).or_insert((0, 0, None)).1 = data
+    });
     HostResult::Returned(0)
 }
 
 fn mw_get_user_data(state: &mut State) -> HostResult {
     let holder = state.x[0];
-    HostResult::Returned(multi(state, |m| m.holders.get(&holder).map(|h| h.1).unwrap_or(0)))
+    HostResult::Returned(multi(state, |m| {
+        m.holders.get(&holder).map(|h| h.1).unwrap_or(0)
+    }))
 }
 
 /// `WaitAny(MultiWaitType*)`: the first linked holder whose object is
@@ -664,7 +724,14 @@ fn mw_get_user_data(state: &mut State) -> HostResult {
 fn mw_wait_any(state: &mut State) -> HostResult {
     let mw = state.x[0];
     let linked: Vec<(u64, u64)> = multi(state, |m| {
-        m.lists.get(&mw).map(|l| l.iter().filter_map(|h| m.holders.get(h).map(|x| (*h, x.0))).collect()).unwrap_or_default()
+        m.lists
+            .get(&mw)
+            .map(|l| {
+                l.iter()
+                    .filter_map(|h| m.holders.get(h).map(|x| (*h, x.0)))
+                    .collect()
+            })
+            .unwrap_or_default()
     });
     let mut timed = false;
     for (holder, object) in linked {
@@ -673,7 +740,11 @@ fn mw_wait_any(state: &mut State) -> HostResult {
         }
         timed |= t!(r32(state, object)) == TIMER_MAGIC;
     }
-    if timed { block_timed(mw_wait_any) } else { block(mw_wait_any) }
+    if timed {
+        block_timed(mw_wait_any)
+    } else {
+        block(mw_wait_any)
+    }
 }
 
 // ---- system events ----------------------------------------------------------
@@ -692,7 +763,12 @@ pub fn init_timer_event(state: &mut State, e: u64, auto_clear: bool) -> Result<(
     w64(state, e + 24, 0)
 }
 
-pub fn start_timer_event(state: &mut State, e: u64, first_ns: u64, period_ns: u64) -> Result<(), HostResult> {
+pub fn start_timer_event(
+    state: &mut State,
+    e: u64,
+    first_ns: u64,
+    period_ns: u64,
+) -> Result<(), HostResult> {
     match timer_start(state, e, first_ns, period_ns) {
         HostResult::Returned(_) => Ok(()),
         other => Err(other),
@@ -708,7 +784,11 @@ fn is_timer(state: &State, e: u64) -> Result<bool, HostResult> {
 }
 
 fn system_event_wait(state: &mut State) -> HostResult {
-    if t!(is_timer(state, state.x[0])) { timer_wait(state) } else { event_wait(state) }
+    if t!(is_timer(state, state.x[0])) {
+        timer_wait(state)
+    } else {
+        event_wait(state)
+    }
 }
 
 fn system_event_try_wait(state: &mut State) -> HostResult {
@@ -763,15 +843,24 @@ const MQ_MAGIC: u32 = u32::from_le_bytes(*b"EWMQ");
 
 fn mq(state: &State, q: u64) -> Result<(u32, u32, u32, u64), HostResult> {
     if r32(state, q)? != MQ_MAGIC {
-        return Err(HostResult::Unavailable(format!("0x{q:x} is not an initialised message queue")));
+        return Err(HostResult::Unavailable(format!(
+            "0x{q:x} is not an initialised message queue"
+        )));
     }
-    Ok((r32(state, q + 4)?, r32(state, q + 8)?, r32(state, q + 12)?, r64(state, q + 16)?))
+    Ok((
+        r32(state, q + 4)?,
+        r32(state, q + 8)?,
+        r32(state, q + 12)?,
+        r64(state, q + 16)?,
+    ))
 }
 
 fn mq_init(state: &mut State) -> HostResult {
     let (q, buf, count) = (state.x[0], state.x[1], state.x[2]);
     if count == 0 || buf == 0 {
-        return HostResult::Unavailable(format!("message queue 0x{q:x} given buffer 0x{buf:x} of {count} entries"));
+        return HostResult::Unavailable(format!(
+            "message queue 0x{q:x} given buffer 0x{buf:x} of {count} entries"
+        ));
     }
     t!(w32(state, q, MQ_MAGIC));
     t!(w32(state, q + 4, count as u32));
@@ -792,7 +881,12 @@ fn mq_push(state: &mut State, q: u64, msg: u64, jam: bool) -> Result<bool, HostR
     if used == cap {
         return Ok(false);
     }
-    let (slot, head) = if jam { let h = (head + cap - 1) % cap; (h, h) } else { ((head + used) % cap, head) };
+    let (slot, head) = if jam {
+        let h = (head + cap - 1) % cap;
+        (h, h)
+    } else {
+        ((head + used) % cap, head)
+    };
     w64(state, buf + slot as u64 * 8, msg)?;
     w32(state, q + 8, used + 1)?;
     w32(state, q + 12, head)?;
@@ -814,12 +908,20 @@ fn mq_pop(state: &mut State, out: u64, q: u64) -> Result<bool, HostResult> {
 
 fn mq_send(state: &mut State) -> HostResult {
     let (q, msg) = (state.x[0], state.x[1]);
-    if t!(mq_push(state, q, msg, false)) { HostResult::Returned(0) } else { block(mq_send) }
+    if t!(mq_push(state, q, msg, false)) {
+        HostResult::Returned(0)
+    } else {
+        block(mq_send)
+    }
 }
 
 fn mq_jam(state: &mut State) -> HostResult {
     let (q, msg) = (state.x[0], state.x[1]);
-    if t!(mq_push(state, q, msg, true)) { HostResult::Returned(0) } else { block(mq_jam) }
+    if t!(mq_push(state, q, msg, true)) {
+        HostResult::Returned(0)
+    } else {
+        block(mq_jam)
+    }
 }
 
 fn mq_try_send(state: &mut State) -> HostResult {
@@ -829,7 +931,11 @@ fn mq_try_send(state: &mut State) -> HostResult {
 
 fn mq_receive(state: &mut State) -> HostResult {
     let (out, q) = (state.x[0], state.x[1]);
-    if t!(mq_pop(state, out, q)) { HostResult::Returned(0) } else { block(mq_receive) }
+    if t!(mq_pop(state, out, q)) {
+        HostResult::Returned(0)
+    } else {
+        block(mq_receive)
+    }
 }
 
 fn mq_try_receive(state: &mut State) -> HostResult {
@@ -859,61 +965,261 @@ pub fn register(s: &mut HostServices) {
         s.register(name, *handler, claim);
     }
     let queues: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("_ZN2nn2os22InitializeMessageQueueEPNS0_16MessageQueueTypeEPmm", mq_init, "a ring in the game's buffer"),
-        ("_ZN2nn2os20FinalizeMessageQueueEPNS0_16MessageQueueTypeE", mq_finalize, "clears the tag"),
-        ("_ZN2nn2os16SendMessageQueueEPNS0_16MessageQueueTypeEm", mq_send, "blocks while the queue is full"),
-        ("_ZN2nn2os19ReceiveMessageQueueEPmPNS0_16MessageQueueTypeE", mq_receive, "blocks while the queue is empty"),
-        ("_ZN2nn2os27InitializeLightMessageQueueEPNS0_21LightMessageQueueTypeEPmm", mq_init, "a ring in the game's buffer"),
-        ("_ZN2nn2os25FinalizeLightMessageQueueEPNS0_21LightMessageQueueTypeE", mq_finalize, "clears the tag"),
-        ("_ZN2nn2os21SendLightMessageQueueEPNS0_21LightMessageQueueTypeEm", mq_send, "blocks while the queue is full"),
-        ("_ZN2nn2os24ReceiveLightMessageQueueEPmPNS0_21LightMessageQueueTypeE", mq_receive, "blocks while the queue is empty"),
+        (
+            "_ZN2nn2os22InitializeMessageQueueEPNS0_16MessageQueueTypeEPmm",
+            mq_init,
+            "a ring in the game's buffer",
+        ),
+        (
+            "_ZN2nn2os20FinalizeMessageQueueEPNS0_16MessageQueueTypeE",
+            mq_finalize,
+            "clears the tag",
+        ),
+        (
+            "_ZN2nn2os16SendMessageQueueEPNS0_16MessageQueueTypeEm",
+            mq_send,
+            "blocks while the queue is full",
+        ),
+        (
+            "_ZN2nn2os19ReceiveMessageQueueEPmPNS0_16MessageQueueTypeE",
+            mq_receive,
+            "blocks while the queue is empty",
+        ),
+        (
+            "_ZN2nn2os27InitializeLightMessageQueueEPNS0_21LightMessageQueueTypeEPmm",
+            mq_init,
+            "a ring in the game's buffer",
+        ),
+        (
+            "_ZN2nn2os25FinalizeLightMessageQueueEPNS0_21LightMessageQueueTypeE",
+            mq_finalize,
+            "clears the tag",
+        ),
+        (
+            "_ZN2nn2os21SendLightMessageQueueEPNS0_21LightMessageQueueTypeEm",
+            mq_send,
+            "blocks while the queue is full",
+        ),
+        (
+            "_ZN2nn2os24ReceiveLightMessageQueueEPmPNS0_21LightMessageQueueTypeE",
+            mq_receive,
+            "blocks while the queue is empty",
+        ),
     ];
     for (name, handler, claim) in queues {
         s.register(name, *handler, claim);
     }
-    s.register("_ZN2nn2os22TryReceiveMessageQueueEPmPNS0_16MessageQueueTypeE", mq_try_receive, "false when empty");
-    s.register("_ZN2nn2os19TrySendMessageQueueEPNS0_16MessageQueueTypeEm", mq_try_send, "false when full");
-    s.register("_ZN2nn2os15JamMessageQueueEPNS0_16MessageQueueTypeEm", mq_jam, "pushes at the front, blocking while full");
+    s.register(
+        "_ZN2nn2os22TryReceiveMessageQueueEPmPNS0_16MessageQueueTypeE",
+        mq_try_receive,
+        "false when empty",
+    );
+    s.register(
+        "_ZN2nn2os19TrySendMessageQueueEPNS0_16MessageQueueTypeEm",
+        mq_try_send,
+        "false when full",
+    );
+    s.register(
+        "_ZN2nn2os15JamMessageQueueEPNS0_16MessageQueueTypeEm",
+        mq_jam,
+        "pushes at the front, blocking while full",
+    );
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("_ZN2nn2os15InitializeMutexE", mutex_init, "owner-tracking mutex in the caller's object"),
-        ("_ZN2nn2os13FinalizeMutexE", mutex_finalize, "clears the tag"),
-        ("_ZN2nn2os9LockMutexE", mutex_lock, "blocks the calling guest thread while another thread holds it"),
-        ("_ZN2nn2os12TryLockMutexE", mutex_try_lock, "takes the mutex if free or already owned (recursive)"),
-        ("_ZN2nn2os11UnlockMutexE", mutex_unlock, "unlocking a mutex the thread does not hold is reported"),
-        ("_ZN2nn2os29IsMutexLockedByCurrentThreadE", mutex_locked_by_me, "compares the recorded owner"),
-        ("_ZN2nn2os27InitializeConditionVariableE", cv_init, "ticketed condition variable"),
-        ("_ZN2nn2os25FinalizeConditionVariableE", mutex_finalize, "clears the tag"),
-        ("_ZN2nn2os23SignalConditionVariableE", cv_signal, "releases the oldest waiter"),
-        ("_ZN2nn2os26BroadcastConditionVariableE", cv_broadcast, "releases every waiter"),
-        ("_ZN2nn2os21WaitConditionVariableE", cv_wait, "releases the mutex, waits for a signal, reacquires it"),
-        ("_ZN2nn2os26TimedWaitConditionVariableE", cv_timed_wait, "as Wait, returning Timeout once the deadline passes"),
-        ("_ZN2nn2os9WaitEventE", event_wait, "blocks until another thread signals the event"),
-        ("_ZN2nn2os14WaitLightEventE", light_event_wait, "blocks until another thread signals the light event"),
-        ("_ZN2nn2os16AcquireSemaphoreE", sem_acquire, "blocks while the count is zero"),
-        ("_ZN2nn2os15AcquireReadLockE", rw_read, "blocks while a writer holds the lock"),
-        ("_ZN2nn2os16AcquireWriteLockE", rw_write, "blocks while any reader or writer holds the lock"),
-        ("_ZN2nn2os12CreateThreadE", create_thread, "registers a guest thread on the game's own stack"),
-        ("_ZN2nn2os11StartThreadE", start_thread, "makes the thread runnable; the scheduler starts it at its entry"),
-        ("_ZN2nn2os10WaitThreadE", wait_thread, "blocks until the thread's function returns"),
-        ("_ZN2nn2os13DestroyThreadE", destroy_thread, "waits for the thread to exit, then forgets it"),
-        ("_ZN2nn2os13SetThreadNameE", set_thread_name, "records the name pointer"),
-        ("_ZN2nn2os20SetThreadNamePointerE", set_thread_name, "records the name pointer"),
-        ("_ZN2nn2os16GetCurrentThreadE", current_thread, "the ThreadType of the thread the scheduler is running"),
-        ("_ZN2nn2os17GetThreadPriorityE", thread_priority, "the priority given at creation"),
-        ("_ZN2nn2os24GetThreadCurrentPriorityE", thread_priority, "the priority given at creation"),
-        ("_ZN2nn2os20ChangeThreadPriorityE", change_priority, "records the new priority, returns the old one"),
-        ("_ZN2nn2os11YieldThreadE", yield_thread, "lets every other runnable thread run once"),
-        ("_ZN2nn2os11SleepThreadE", sleep_thread, "parks the thread until the host clock passes the deadline"),
-        ("_ZN2nn2os13GetSystemTickE", system_tick, "monotonic host clock at 19.2 MHz"),
-        ("_ZN2nn2os20InitializeTimerEventE", timer_init, "timer state in the caller's object"),
-        ("_ZN2nn2os18FinalizeTimerEventE", timer_finalize, "clears the tag"),
-        ("_ZN2nn2os23StartPeriodicTimerEventE", timer_start_periodic, "fires at first, then every period, on the host clock"),
-        ("_ZN2nn2os22StartOneShotTimerEventE", timer_start_oneshot, "fires once on the host clock"),
-        ("_ZN2nn2os14StopTimerEventE", timer_stop, "disarms the timer"),
-        ("_ZN2nn2os16SignalTimerEventE", timer_signal, "sets the event"),
-        ("_ZN2nn2os15ClearTimerEventE", timer_clear, "clears the event"),
-        ("_ZN2nn2os14WaitTimerEventE", timer_wait, "blocks until the timer fires or is signalled"),
-        ("_ZN2nn2os17TryWaitTimerEventE", timer_try_wait, "polls the timer"),
+        (
+            "_ZN2nn2os15InitializeMutexE",
+            mutex_init,
+            "owner-tracking mutex in the caller's object",
+        ),
+        (
+            "_ZN2nn2os13FinalizeMutexE",
+            mutex_finalize,
+            "clears the tag",
+        ),
+        (
+            "_ZN2nn2os9LockMutexE",
+            mutex_lock,
+            "blocks the calling guest thread while another thread holds it",
+        ),
+        (
+            "_ZN2nn2os12TryLockMutexE",
+            mutex_try_lock,
+            "takes the mutex if free or already owned (recursive)",
+        ),
+        (
+            "_ZN2nn2os11UnlockMutexE",
+            mutex_unlock,
+            "unlocking a mutex the thread does not hold is reported",
+        ),
+        (
+            "_ZN2nn2os29IsMutexLockedByCurrentThreadE",
+            mutex_locked_by_me,
+            "compares the recorded owner",
+        ),
+        (
+            "_ZN2nn2os27InitializeConditionVariableE",
+            cv_init,
+            "ticketed condition variable",
+        ),
+        (
+            "_ZN2nn2os25FinalizeConditionVariableE",
+            mutex_finalize,
+            "clears the tag",
+        ),
+        (
+            "_ZN2nn2os23SignalConditionVariableE",
+            cv_signal,
+            "releases the oldest waiter",
+        ),
+        (
+            "_ZN2nn2os26BroadcastConditionVariableE",
+            cv_broadcast,
+            "releases every waiter",
+        ),
+        (
+            "_ZN2nn2os21WaitConditionVariableE",
+            cv_wait,
+            "releases the mutex, waits for a signal, reacquires it",
+        ),
+        (
+            "_ZN2nn2os26TimedWaitConditionVariableE",
+            cv_timed_wait,
+            "as Wait, returning Timeout once the deadline passes",
+        ),
+        (
+            "_ZN2nn2os9WaitEventE",
+            event_wait,
+            "blocks until another thread signals the event",
+        ),
+        (
+            "_ZN2nn2os14WaitLightEventE",
+            light_event_wait,
+            "blocks until another thread signals the light event",
+        ),
+        (
+            "_ZN2nn2os16AcquireSemaphoreE",
+            sem_acquire,
+            "blocks while the count is zero",
+        ),
+        (
+            "_ZN2nn2os15AcquireReadLockE",
+            rw_read,
+            "blocks while a writer holds the lock",
+        ),
+        (
+            "_ZN2nn2os16AcquireWriteLockE",
+            rw_write,
+            "blocks while any reader or writer holds the lock",
+        ),
+        (
+            "_ZN2nn2os12CreateThreadE",
+            create_thread,
+            "registers a guest thread on the game's own stack",
+        ),
+        (
+            "_ZN2nn2os11StartThreadE",
+            start_thread,
+            "makes the thread runnable; the scheduler starts it at its entry",
+        ),
+        (
+            "_ZN2nn2os10WaitThreadE",
+            wait_thread,
+            "blocks until the thread's function returns",
+        ),
+        (
+            "_ZN2nn2os13DestroyThreadE",
+            destroy_thread,
+            "waits for the thread to exit, then forgets it",
+        ),
+        (
+            "_ZN2nn2os13SetThreadNameE",
+            set_thread_name,
+            "records the name pointer",
+        ),
+        (
+            "_ZN2nn2os20SetThreadNamePointerE",
+            set_thread_name,
+            "records the name pointer",
+        ),
+        (
+            "_ZN2nn2os16GetCurrentThreadE",
+            current_thread,
+            "the ThreadType of the thread the scheduler is running",
+        ),
+        (
+            "_ZN2nn2os17GetThreadPriorityE",
+            thread_priority,
+            "the priority given at creation",
+        ),
+        (
+            "_ZN2nn2os24GetThreadCurrentPriorityE",
+            thread_priority,
+            "the priority given at creation",
+        ),
+        (
+            "_ZN2nn2os20ChangeThreadPriorityE",
+            change_priority,
+            "records the new priority, returns the old one",
+        ),
+        (
+            "_ZN2nn2os11YieldThreadE",
+            yield_thread,
+            "lets every other runnable thread run once",
+        ),
+        (
+            "_ZN2nn2os11SleepThreadE",
+            sleep_thread,
+            "parks the thread until the host clock passes the deadline",
+        ),
+        (
+            "_ZN2nn2os13GetSystemTickE",
+            system_tick,
+            "monotonic host clock at 19.2 MHz",
+        ),
+        (
+            "_ZN2nn2os20InitializeTimerEventE",
+            timer_init,
+            "timer state in the caller's object",
+        ),
+        (
+            "_ZN2nn2os18FinalizeTimerEventE",
+            timer_finalize,
+            "clears the tag",
+        ),
+        (
+            "_ZN2nn2os23StartPeriodicTimerEventE",
+            timer_start_periodic,
+            "fires at first, then every period, on the host clock",
+        ),
+        (
+            "_ZN2nn2os22StartOneShotTimerEventE",
+            timer_start_oneshot,
+            "fires once on the host clock",
+        ),
+        (
+            "_ZN2nn2os14StopTimerEventE",
+            timer_stop,
+            "disarms the timer",
+        ),
+        (
+            "_ZN2nn2os16SignalTimerEventE",
+            timer_signal,
+            "sets the event",
+        ),
+        (
+            "_ZN2nn2os15ClearTimerEventE",
+            timer_clear,
+            "clears the event",
+        ),
+        (
+            "_ZN2nn2os14WaitTimerEventE",
+            timer_wait,
+            "blocks until the timer fires or is signalled",
+        ),
+        (
+            "_ZN2nn2os17TryWaitTimerEventE",
+            timer_try_wait,
+            "polls the timer",
+        ),
     ];
     for (name, handler, claim) in table {
         s.register_prefix(name, *handler, claim);
@@ -939,8 +1245,14 @@ mod tests {
         assert_eq!(mutex_lock(&mut s), HostResult::Returned(0));
         s.host.thread_object = 0xB000;
         s.x[0] = 0x100;
-        assert!(matches!(mutex_lock(&mut s), HostResult::Block { timed: false, .. }));
-        assert!(matches!(mutex_unlock(&mut s), HostResult::Unavailable(_)), "B does not own it");
+        assert!(matches!(
+            mutex_lock(&mut s),
+            HostResult::Block { timed: false, .. }
+        ));
+        assert!(
+            matches!(mutex_unlock(&mut s), HostResult::Unavailable(_)),
+            "B does not own it"
+        );
         s.host.thread_object = 0xA000;
         s.x[0] = 0x100;
         assert_eq!(mutex_unlock(&mut s), HostResult::Returned(0));
@@ -961,9 +1273,14 @@ mod tests {
         // Thread A waits: the mutex is released.
         s.x[0] = 0x200;
         s.x[1] = 0x100;
-        let HostResult::Block { resume, .. } = cv_wait(&mut s) else { panic!("should wait") };
+        let HostResult::Block { resume, .. } = cv_wait(&mut s) else {
+            panic!("should wait")
+        };
         let saved = s.x;
-        assert_eq!(u32::from_le_bytes(s.mem[0x104..0x108].try_into().unwrap()), 0);
+        assert_eq!(
+            u32::from_le_bytes(s.mem[0x104..0x108].try_into().unwrap()),
+            0
+        );
         // Thread B takes the mutex and signals.
         s.host.thread_object = 0xB000;
         s.x[0] = 0x100;
@@ -973,7 +1290,9 @@ mod tests {
         // A is released but must wait for the mutex B still holds.
         s.host.thread_object = 0xA000;
         s.x = saved;
-        let HostResult::Block { resume, .. } = resume(&mut s) else { panic!("mutex still held") };
+        let HostResult::Block { resume, .. } = resume(&mut s) else {
+            panic!("mutex still held")
+        };
         let saved = s.x;
         s.host.thread_object = 0xB000;
         s.x[0] = 0x100;
@@ -997,7 +1316,10 @@ mod tests {
         s.x[5] = 16;
         assert_eq!(create_thread(&mut s), HostResult::Returned(0));
         s.x[0] = 0x300;
-        assert!(matches!(wait_thread(&mut s), HostResult::Unavailable(_)), "never started");
+        assert!(
+            matches!(wait_thread(&mut s), HostResult::Unavailable(_)),
+            "never started"
+        );
         assert_eq!(start_thread(&mut s), HostResult::Returned(0));
         assert!(matches!(wait_thread(&mut s), HostResult::Block { .. }));
         s.host.threads.get_mut(&0x300).unwrap().exited = true;

@@ -38,10 +38,16 @@ fn texture(ctx: &egui::Context, png: &'static [u8]) -> Option<egui::TextureHandl
     if let Some(t) = map.get(&key) {
         return Some(t.clone());
     }
-    let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
+    let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
     let size = [decoded.width() as usize, decoded.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
-    let handle = ctx.load_texture(format!("logo-{key:x}"), pixels, egui::TextureOptions::LINEAR);
+    let handle = ctx.load_texture(
+        format!("logo-{key:x}"),
+        pixels,
+        egui::TextureOptions::LINEAR,
+    );
     map.insert(key, handle.clone());
     Some(handle)
 }
@@ -55,13 +61,20 @@ pub fn lockup(painter: &egui::Painter, rect: Rect, palette: &Palette) {
 /// transparent tint draws nothing; a translucent one lets the artwork sit
 /// behind content without competing with it.
 pub fn lockup_tinted(painter: &egui::Painter, rect: Rect, palette: &Palette, tint: Color32) {
-    let Some(tex) = texture(painter.ctx(), palette.logo) else { return };
+    let Some(tex) = texture(painter.ctx(), palette.logo) else {
+        return;
+    };
     let [w, h] = tex.size();
     let scale = (rect.width() / w as f32).min(rect.height() / h as f32);
     let size = Vec2::new(w as f32, h as f32) * scale;
     let at = Rect::from_center_size(rect.center(), size);
     if tint.a() > 100 {
-        glow(painter, at.center(), Vec2::new(size.x * 0.52, size.y * 0.62), palette.electric);
+        glow(
+            painter,
+            at.center(),
+            Vec2::new(size.x * 0.52, size.y * 0.62),
+            palette.electric,
+        );
     }
     let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     painter.image(tex.id(), at, uv, tint);
@@ -79,7 +92,10 @@ fn glow(p: &egui::Painter, centre: egui::Pos2, radius: Vec2, colour: Color32) {
         let a = (peak as f32 * (1.0 - t * t).powi(2)) as u8;
         for s in 0..segments {
             let ang = s as f32 / segments as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(centre + Vec2::new(ang.cos() * radius.x * t, ang.sin() * radius.y * t), Color32::from_rgba_unmultiplied(r, g, b, a));
+            mesh.colored_vertex(
+                centre + Vec2::new(ang.cos() * radius.x * t, ang.sin() * radius.y * t),
+                Color32::from_rgba_unmultiplied(r, g, b, a),
+            );
         }
     }
     let idx = |ring: u32, s: u32| 1 + (ring - 1) * segments + (s % segments);
@@ -88,7 +104,12 @@ fn glow(p: &egui::Painter, centre: egui::Pos2, radius: Vec2, colour: Color32) {
     }
     for ring in 1..rings {
         for s in 0..segments {
-            let (a, b, c, d) = (idx(ring, s), idx(ring, s + 1), idx(ring + 1, s), idx(ring + 1, s + 1));
+            let (a, b, c, d) = (
+                idx(ring, s),
+                idx(ring, s + 1),
+                idx(ring + 1, s),
+                idx(ring + 1, s + 1),
+            );
             mesh.add_triangle(a, b, c);
             mesh.add_triangle(b, d, c);
         }
@@ -98,7 +119,9 @@ fn glow(p: &egui::Painter, centre: egui::Pos2, radius: Vec2, colour: Color32) {
 
 /// Draw the square application icon into `rect`, fitted and centred.
 pub fn icon(painter: &egui::Painter, rect: Rect, tint: Color32) {
-    let Some(tex) = texture(painter.ctx(), ICON) else { return };
+    let Some(tex) = texture(painter.ctx(), ICON) else {
+        return;
+    };
     let [w, h] = tex.size();
     let scale = (rect.width() / w as f32).min(rect.height() / h as f32);
     let size = Vec2::new(w as f32, h as f32) * scale;
@@ -109,8 +132,11 @@ pub fn icon(painter: &egui::Painter, rect: Rect, tint: Color32) {
 
 /// The logo inline in a layout, sized by width.
 pub fn show_lockup(ui: &mut egui::Ui, palette: &Palette, width: f32) -> egui::Response {
-    let aspect = texture(ui.ctx(), palette.logo).map(|t| t.size()[1] as f32 / t.size()[0] as f32).unwrap_or(LOCKUP_ASPECT);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, width * aspect), egui::Sense::hover());
+    let aspect = texture(ui.ctx(), palette.logo)
+        .map(|t| t.size()[1] as f32 / t.size()[0] as f32)
+        .unwrap_or(LOCKUP_ASPECT);
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, width * aspect), egui::Sense::hover());
     lockup(ui.painter(), rect, palette);
     response
 }
@@ -133,10 +159,17 @@ mod tests {
         let img = image::load_from_memory(LOGO_ARCADE).unwrap().to_rgba8();
         assert!(img.width() > img.height() * 2);
         // Corners are transparent: no white background left.
-        for (x, y) in [(0, 0), (img.width() - 1, 0), (0, img.height() - 1), (img.width() - 1, img.height() - 1)] {
+        for (x, y) in [
+            (0, 0),
+            (img.width() - 1, 0),
+            (0, img.height() - 1),
+            (img.width() - 1, img.height() - 1),
+        ] {
             assert_eq!(img.get_pixel(x, y)[3], 0, "corner ({x}, {y})");
         }
         // No opaque near-white pixels remain anywhere.
-        assert!(!img.pixels().any(|p| p[3] > 200 && p[0] > 240 && p[1] > 240 && p[2] > 240));
+        assert!(!img
+            .pixels()
+            .any(|p| p[3] > 200 && p[0] > 240 && p[1] > 240 && p[2] > 240));
     }
 }

@@ -54,36 +54,56 @@ fn mib(bytes: u64) -> u64 {
 }
 
 #[cfg(windows)]
-fn platform_memory() -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+fn platform_memory() -> (
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+) {
     use windows_sys::Win32::System::SystemInformation::{
         GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     };
     unsafe {
         let mut status: MEMORYSTATUSEX = std::mem::zeroed();
         status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-        let (total, available, commit_limit, commit_free) = if GlobalMemoryStatusEx(&mut status) != 0 {
-            (
-                Some(mib(status.ullTotalPhys)),
-                Some(mib(status.ullAvailPhys)),
-                (status.ullTotalPageFile > 0).then(|| mib(status.ullTotalPageFile)),
-                (status.ullTotalPageFile > 0).then(|| mib(status.ullAvailPageFile)),
-            )
-        } else {
-            (None, None, None, None)
-        };
+        let (total, available, commit_limit, commit_free) =
+            if GlobalMemoryStatusEx(&mut status) != 0 {
+                (
+                    Some(mib(status.ullTotalPhys)),
+                    Some(mib(status.ullAvailPhys)),
+                    (status.ullTotalPageFile > 0).then(|| mib(status.ullTotalPageFile)),
+                    (status.ullTotalPageFile > 0).then(|| mib(status.ullAvailPageFile)),
+                )
+            } else {
+                (None, None, None, None)
+            };
         let mut kb: u64 = 0;
-        let installed = (GetPhysicallyInstalledSystemMemory(&mut kb) != 0 && kb > 0).then(|| kb / 1024);
+        let installed =
+            (GetPhysicallyInstalledSystemMemory(&mut kb) != 0 && kb > 0).then(|| kb / 1024);
         (installed, total, available, commit_limit, commit_free)
     }
 }
 
 #[cfg(not(windows))]
-fn platform_memory() -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+fn platform_memory() -> (
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+) {
     (None, None, None, None, None)
 }
 
 fn number_before(text: &str, unit: &str) -> Option<f64> {
-    text.split(unit).next()?.trim().split_whitespace().last()?.parse().ok()
+    text.split(unit)
+        .next()?
+        .trim()
+        .split_whitespace()
+        .last()?
+        .parse()
+        .ok()
 }
 
 /// The GPU facts the engine writes into `fefw.log`. Later lines win: the memory
@@ -129,7 +149,10 @@ pub fn gpu_from_log(text: &str) -> Option<Gpu> {
         }
         if let Some(rest) = line.split("video memory: ").nth(1) {
             if let Some((used, tail)) = rest.split_once(" GB in use of a ") {
-                if let (Ok(used), Some(budget)) = (used.trim().parse::<f64>(), number_before(tail, " GB budget")) {
+                if let (Ok(used), Some(budget)) = (
+                    used.trim().parse::<f64>(),
+                    number_before(tail, " GB budget"),
+                ) {
                     gpu.used_mb = Some((used * 1024.0).round() as u64);
                     gpu.budget_mb = Some((budget * 1024.0).round() as u64);
                     seen = true;
@@ -173,32 +196,50 @@ pub fn snapshot() -> Snapshot {
 /// just because it is a handheld. A discrete card with 32 GB of RAM and room
 /// does not get a warning. Unknown facts never become a warning.
 pub fn assess(s: &Snapshot) -> Assessment {
-    let mut a = Assessment { known: s.installed_mb.is_some() || s.total_mb.is_some() || s.gpu.is_some(), ..Assessment::default() };
+    let mut a = Assessment {
+        known: s.installed_mb.is_some() || s.total_mb.is_some() || s.gpu.is_some(),
+        ..Assessment::default()
+    };
     let installed = s.installed_mb.or(s.total_mb);
     let shared = s.gpu.as_ref().and_then(|g| g.shared);
     if shared == Some(true) {
         if let Some(mb) = installed.filter(|mb| *mb <= 16 * 1024) {
             a.recommend_low_memory = true;
-            a.reasons.push(format!("{} of installed memory is shared with the GPU", gb(mb)));
+            a.reasons.push(format!(
+                "{} of installed memory is shared with the GPU",
+                gb(mb)
+            ));
         }
-        if let Some(budget) = s.gpu.as_ref().and_then(|g| g.budget_mb).filter(|mb| *mb <= 12 * 1024) {
+        if let Some(budget) = s
+            .gpu
+            .as_ref()
+            .and_then(|g| g.budget_mb)
+            .filter(|mb| *mb <= 12 * 1024)
+        {
             a.recommend_low_memory = true;
-            a.reasons.push(format!("the OS video-memory budget is {}", gb(budget)));
+            a.reasons
+                .push(format!("the OS video-memory budget is {}", gb(budget)));
         }
     }
     if let Some(free) = s.available_mb.filter(|mb| *mb < 2048) {
         a.pressure = true;
-        a.reasons.push(format!("only {} of physical memory is free now", gb(free)));
+        a.reasons
+            .push(format!("only {} of physical memory is free now", gb(free)));
     }
     if let Some(free) = s.commit_free_mb.filter(|mb| *mb < 2048) {
         a.pressure = true;
-        a.reasons.push(format!("only {} of commit is free now", gb(free)));
+        a.reasons
+            .push(format!("only {} of commit is free now", gb(free)));
     }
     if let Some(g) = &s.gpu {
         if let (Some(used), Some(budget)) = (g.used_mb, g.budget_mb.filter(|b| *b > 0)) {
             if used.saturating_mul(100) >= budget.saturating_mul(90) {
                 a.pressure = true;
-                a.reasons.push(format!("the last run used {} of its {} video-memory budget", gb(used), gb(budget)));
+                a.reasons.push(format!(
+                    "the last run used {} of its {} video-memory budget",
+                    gb(used),
+                    gb(budget)
+                ));
             }
         }
     }
@@ -225,7 +266,10 @@ pub fn low_memory(g: &Graphics) -> Graphics {
         // absent; it fills the smaller picture without a vendor file.
         n.upscaling = "FSR 1.0".into();
     }
-    if matches!(n.upscaling.as_str(), "FSR 4.1.2" | "FSR 3.1" | "DLSS" | "DLAA" | "XeSS") {
+    if matches!(
+        n.upscaling.as_str(),
+        "FSR 4.1.2" | "FSR 3.1" | "DLSS" | "DLAA" | "XeSS"
+    ) {
         n.upscale_quality = "Performance".into();
     }
     n.frame_gen = "Off".into();
@@ -241,27 +285,51 @@ pub fn low_memory(g: &Graphics) -> Graphics {
 pub fn changes(before: &Graphics, after: &Graphics) -> Vec<String> {
     let mut out = Vec::new();
     if before.resolution != after.resolution {
-        out.push(format!("Output: {} (was {})", after.resolution, before.resolution));
+        out.push(format!(
+            "Output: {} (was {})",
+            after.resolution, before.resolution
+        ));
     }
     if (before.render_scale - after.render_scale).abs() > 0.001 {
-        out.push(format!("Render scale: {:.2}× (was {:.2}×)", after.render_scale, before.render_scale));
+        out.push(format!(
+            "Render scale: {:.2}× (was {:.2}×)",
+            after.render_scale, before.render_scale
+        ));
     }
     if before.scene_scale != after.scene_scale {
-        out.push(format!("Scene scale: {} % (was {} %)", after.scene_scale, before.scene_scale));
+        out.push(format!(
+            "Scene scale: {} % (was {} %)",
+            after.scene_scale, before.scene_scale
+        ));
     }
     if before.upscaling != after.upscaling {
-        out.push(format!("Upscaling: {} (was {})", after.upscaling, before.upscaling));
+        out.push(format!(
+            "Upscaling: {} (was {})",
+            after.upscaling, before.upscaling
+        ));
     }
     if before.upscale_quality != after.upscale_quality {
-        out.push(format!("Upscaler quality: {} (was {})", after.upscale_quality, before.upscale_quality));
+        out.push(format!(
+            "Upscaler quality: {} (was {})",
+            after.upscale_quality, before.upscale_quality
+        ));
     }
     if before.frame_gen != after.frame_gen {
-        out.push(format!("Frame generation: {} (was {})", after.frame_gen, before.frame_gen));
+        out.push(format!(
+            "Frame generation: {} (was {})",
+            after.frame_gen, before.frame_gen
+        ));
     }
     if before.astc_quality != after.astc_quality {
-        out.push(format!("Texture quality: {} (was {})", after.astc_quality, before.astc_quality));
+        out.push(format!(
+            "Texture quality: {} (was {})",
+            after.astc_quality, before.astc_quality
+        ));
     }
-    if before.compile_threads != after.compile_threads || before.compile_priority != after.compile_priority || before.compile_eco != after.compile_eco {
+    if before.compile_threads != after.compile_threads
+        || before.compile_priority != after.compile_priority
+        || before.compile_eco != after.compile_eco
+    {
         out.push(format!(
             "Shader compilation: {} thread{}, {} priority, efficiency mode {}",
             after.compile_threads,
@@ -284,7 +352,13 @@ mod tests {
             available_mb: Some(installed_mb / 2),
             commit_limit_mb: Some(installed_mb * 2),
             commit_free_mb: Some(installed_mb / 2),
-            gpu: Some(Gpu { name: "Test iGPU".into(), shared: Some(true), heap_mb: Some(11264), budget_mb: Some(budget_mb), used_mb: Some(budget_mb / 2) }),
+            gpu: Some(Gpu {
+                name: "Test iGPU".into(),
+                shared: Some(true),
+                heap_mb: Some(11264),
+                budget_mb: Some(budget_mb),
+                used_mb: Some(budget_mb / 2),
+            }),
         }
     }
 
@@ -310,7 +384,13 @@ mod tests {
             available_mb: Some(1400),
             commit_limit_mb: Some(65536),
             commit_free_mb: Some(1200),
-            gpu: Some(Gpu { name: "Discrete".into(), shared: Some(false), heap_mb: Some(20480), budget_mb: Some(19000), used_mb: Some(5000) }),
+            gpu: Some(Gpu {
+                name: "Discrete".into(),
+                shared: Some(false),
+                heap_mb: Some(20480),
+                budget_mb: Some(19000),
+                used_mb: Some(5000),
+            }),
         };
         let a = assess(&s);
         assert!(a.pressure && !a.recommend_low_memory, "{a:?}");
@@ -325,7 +405,13 @@ mod tests {
             available_mb: Some(12000),
             commit_limit_mb: Some(65536),
             commit_free_mb: Some(30000),
-            gpu: Some(Gpu { name: "Discrete".into(), shared: Some(false), heap_mb: Some(20480), budget_mb: Some(19000), used_mb: Some(5000) }),
+            gpu: Some(Gpu {
+                name: "Discrete".into(),
+                shared: Some(false),
+                heap_mb: Some(20480),
+                budget_mb: Some(19000),
+                used_mb: Some(5000),
+            }),
         };
         let a = assess(&s);
         assert!(!a.recommend_low_memory && !a.pressure, "{a:?}");

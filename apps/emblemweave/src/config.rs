@@ -213,19 +213,31 @@ impl Graphics {
             "2560 × 1440",
             "3840 × 2160",
         ];
-        if !RESOLUTIONS.iter().any(|r| r.eq_ignore_ascii_case(&self.resolution)) {
+        if !RESOLUTIONS
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&self.resolution))
+        {
             self.resolution = "Native display".into();
         } else {
-            let i = RESOLUTIONS.iter().position(|r| r.eq_ignore_ascii_case(&self.resolution)).unwrap_or(0);
+            let i = RESOLUTIONS
+                .iter()
+                .position(|r| r.eq_ignore_ascii_case(&self.resolution))
+                .unwrap_or(0);
             self.resolution = RESOLUTIONS[i].into();
         }
 
         // Display mode
         const DISPLAY_MODES: &[&str] = &["Windowed", "Borderless window", "Exclusive fullscreen"];
-        if !DISPLAY_MODES.iter().any(|m| m.eq_ignore_ascii_case(&self.display_mode)) {
+        if !DISPLAY_MODES
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(&self.display_mode))
+        {
             self.display_mode = "Borderless window".into();
         } else {
-            let i = DISPLAY_MODES.iter().position(|m| m.eq_ignore_ascii_case(&self.display_mode)).unwrap_or(1);
+            let i = DISPLAY_MODES
+                .iter()
+                .position(|m| m.eq_ignore_ascii_case(&self.display_mode))
+                .unwrap_or(1);
             self.display_mode = DISPLAY_MODES[i].into();
         }
 
@@ -237,7 +249,10 @@ impl Graphics {
         if !ASPECTS.iter().any(|a| a.eq_ignore_ascii_case(&self.aspect)) {
             self.aspect = "16:9".into();
         } else {
-            let i = ASPECTS.iter().position(|a| a.eq_ignore_ascii_case(&self.aspect)).unwrap_or(0);
+            let i = ASPECTS
+                .iter()
+                .position(|a| a.eq_ignore_ascii_case(&self.aspect))
+                .unwrap_or(0);
             self.aspect = ASPECTS[i].into();
         }
 
@@ -260,37 +275,67 @@ impl Graphics {
             "DLAA",
             "XeSS",
         ];
-        if !UPSCALERS.iter().any(|u| u.eq_ignore_ascii_case(&self.upscaling)) {
+        if !UPSCALERS
+            .iter()
+            .any(|u| u.eq_ignore_ascii_case(&self.upscaling))
+        {
             self.upscaling = "Off".into();
         } else {
-            let i = UPSCALERS.iter().position(|u| u.eq_ignore_ascii_case(&self.upscaling)).unwrap_or(0);
+            let i = UPSCALERS
+                .iter()
+                .position(|u| u.eq_ignore_ascii_case(&self.upscaling))
+                .unwrap_or(0);
             self.upscaling = UPSCALERS[i].into();
         }
 
         // Sharpening
         const SHARPENING: &[&str] = &["Off", "Low", "Default", "High"];
-        if !SHARPENING.iter().any(|s| s.eq_ignore_ascii_case(&self.sharpening)) {
+        if !SHARPENING
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&self.sharpening))
+        {
             self.sharpening = "Default".into();
         } else {
-            let i = SHARPENING.iter().position(|s| s.eq_ignore_ascii_case(&self.sharpening)).unwrap_or(2);
+            let i = SHARPENING
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(&self.sharpening))
+                .unwrap_or(2);
             self.sharpening = SHARPENING[i].into();
         }
 
         // Quality
         const QUALITIES: &[&str] = &["Original", "Enhanced"];
-        if !QUALITIES.iter().any(|q| q.eq_ignore_ascii_case(&self.quality)) {
+        if !QUALITIES
+            .iter()
+            .any(|q| q.eq_ignore_ascii_case(&self.quality))
+        {
             self.quality = "Original".into();
         } else {
-            let i = QUALITIES.iter().position(|q| q.eq_ignore_ascii_case(&self.quality)).unwrap_or(0);
+            let i = QUALITIES
+                .iter()
+                .position(|q| q.eq_ignore_ascii_case(&self.quality))
+                .unwrap_or(0);
             self.quality = QUALITIES[i].into();
         }
 
         // Upscale quality
-        const UPSCALE_QUALITIES: &[&str] = &["Native", "Quality", "Balanced", "Performance", "Ultra performance"];
-        if !UPSCALE_QUALITIES.iter().any(|q| q.eq_ignore_ascii_case(&self.upscale_quality)) {
+        const UPSCALE_QUALITIES: &[&str] = &[
+            "Native",
+            "Quality",
+            "Balanced",
+            "Performance",
+            "Ultra performance",
+        ];
+        if !UPSCALE_QUALITIES
+            .iter()
+            .any(|q| q.eq_ignore_ascii_case(&self.upscale_quality))
+        {
             self.upscale_quality = "Native".into();
         } else {
-            let i = UPSCALE_QUALITIES.iter().position(|q| q.eq_ignore_ascii_case(&self.upscale_quality)).unwrap_or(0);
+            let i = UPSCALE_QUALITIES
+                .iter()
+                .position(|q| q.eq_ignore_ascii_case(&self.upscale_quality))
+                .unwrap_or(0);
             self.upscale_quality = UPSCALE_QUALITIES[i].into();
         }
 
@@ -299,10 +344,16 @@ impl Graphics {
 
         // Frame generation
         const FRAME_GEN: &[&str] = &["Off", "DLSS Frame Generation", "FSR 3 Frame Generation"];
-        if !FRAME_GEN.iter().any(|f| f.eq_ignore_ascii_case(&self.frame_gen)) {
+        if !FRAME_GEN
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(&self.frame_gen))
+        {
             self.frame_gen = "Off".into();
         } else {
-            let i = FRAME_GEN.iter().position(|f| f.eq_ignore_ascii_case(&self.frame_gen)).unwrap_or(0);
+            let i = FRAME_GEN
+                .iter()
+                .position(|f| f.eq_ignore_ascii_case(&self.frame_gen))
+                .unwrap_or(0);
             self.frame_gen = FRAME_GEN[i].into();
         }
         // Frame generation needs a temporal upscaler to make the frames it
@@ -312,46 +363,83 @@ impl Graphics {
         }
 
         // DLSS upscaler replacement
-        const DLSS_UPSCALERS: &[&str] = &["Automatic", "TAAU", "DLSS", "FSR 4 / 3 (FidelityFX)", "XeSS", "Bilinear"];
-        if !DLSS_UPSCALERS.iter().any(|d| d.eq_ignore_ascii_case(&self.dlss_upscaler)) {
+        const DLSS_UPSCALERS: &[&str] = &[
+            "Automatic",
+            "TAAU",
+            "DLSS",
+            "FSR 4 / 3 (FidelityFX)",
+            "XeSS",
+            "Bilinear",
+        ];
+        if !DLSS_UPSCALERS
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(&self.dlss_upscaler))
+        {
             self.dlss_upscaler = "Automatic".into();
         } else {
-            let i = DLSS_UPSCALERS.iter().position(|d| d.eq_ignore_ascii_case(&self.dlss_upscaler)).unwrap_or(0);
+            let i = DLSS_UPSCALERS
+                .iter()
+                .position(|d| d.eq_ignore_ascii_case(&self.dlss_upscaler))
+                .unwrap_or(0);
             self.dlss_upscaler = DLSS_UPSCALERS[i].into();
         }
 
         // ASTC quality
         const ASTC_QUALITIES: &[&str] = &["High", "Fast", "Uncompressed"];
-        if !ASTC_QUALITIES.iter().any(|a| a.eq_ignore_ascii_case(&self.astc_quality)) {
+        if !ASTC_QUALITIES
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&self.astc_quality))
+        {
             self.astc_quality = "High".into();
         } else {
-            let i = ASTC_QUALITIES.iter().position(|a| a.eq_ignore_ascii_case(&self.astc_quality)).unwrap_or(0);
+            let i = ASTC_QUALITIES
+                .iter()
+                .position(|a| a.eq_ignore_ascii_case(&self.astc_quality))
+                .unwrap_or(0);
             self.astc_quality = ASTC_QUALITIES[i].into();
         }
 
         // GPU selection - accept any string (device name or category), but normalize known categories
         const GPU_CHOICES: &[&str] = &["Automatic", "Discrete", "Integrated"];
-        if GPU_CHOICES.iter().any(|g| g.eq_ignore_ascii_case(&self.gpu)) {
-            let i = GPU_CHOICES.iter().position(|g| g.eq_ignore_ascii_case(&self.gpu)).unwrap_or(0);
+        if GPU_CHOICES
+            .iter()
+            .any(|g| g.eq_ignore_ascii_case(&self.gpu))
+        {
+            let i = GPU_CHOICES
+                .iter()
+                .position(|g| g.eq_ignore_ascii_case(&self.gpu))
+                .unwrap_or(0);
             self.gpu = GPU_CHOICES[i].into();
         }
         // If it's a device name, leave it as-is (validated at apply time)
 
         // Present guard
         const PRESENT_GUARDS: &[&str] = &["Automatic", "Always on", "Off"];
-        if !PRESENT_GUARDS.iter().any(|p| p.eq_ignore_ascii_case(&self.present_guard)) {
+        if !PRESENT_GUARDS
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&self.present_guard))
+        {
             self.present_guard = "Automatic".into();
         } else {
-            let i = PRESENT_GUARDS.iter().position(|p| p.eq_ignore_ascii_case(&self.present_guard)).unwrap_or(0);
+            let i = PRESENT_GUARDS
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(&self.present_guard))
+                .unwrap_or(0);
             self.present_guard = PRESENT_GUARDS[i].into();
         }
 
         // Video decoder
         const VIDEO_DECODERS: &[&str] = &["dav1d (CPU)", "FFmpeg (libavcodec)"];
-        if !VIDEO_DECODERS.iter().any(|v| v.eq_ignore_ascii_case(&self.video_decoder)) {
+        if !VIDEO_DECODERS
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(&self.video_decoder))
+        {
             self.video_decoder = "dav1d (CPU)".into();
         } else {
-            let i = VIDEO_DECODERS.iter().position(|v| v.eq_ignore_ascii_case(&self.video_decoder)).unwrap_or(0);
+            let i = VIDEO_DECODERS
+                .iter()
+                .position(|v| v.eq_ignore_ascii_case(&self.video_decoder))
+                .unwrap_or(0);
             self.video_decoder = VIDEO_DECODERS[i].into();
         }
         if self.video_decoder == "dav1d (CPU)" {
@@ -363,10 +451,16 @@ impl Graphics {
 
         // Compile priority
         const COMPILE_PRIORITIES: &[&str] = &["Below normal", "Normal", "Idle"];
-        if !COMPILE_PRIORITIES.iter().any(|c| c.eq_ignore_ascii_case(&self.compile_priority)) {
+        if !COMPILE_PRIORITIES
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(&self.compile_priority))
+        {
             self.compile_priority = "Idle".into();
         } else {
-            let i = COMPILE_PRIORITIES.iter().position(|c| c.eq_ignore_ascii_case(&self.compile_priority)).unwrap_or(2);
+            let i = COMPILE_PRIORITIES
+                .iter()
+                .position(|c| c.eq_ignore_ascii_case(&self.compile_priority))
+                .unwrap_or(2);
             self.compile_priority = COMPILE_PRIORITIES[i].into();
         }
     }
@@ -496,25 +590,54 @@ impl Default for Performance {
 
 impl Performance {
     pub fn normalize(&mut self) {
-        const MODES: [&str; 5] = ["Automatic", "Conservative", "Balanced", "Aggressive", "Manual"];
-        const SCENES: [&str; 7] = ["Auto", "Exploration", "Crowded", "Combat", "Cinematic", "Menu", "Loading"];
+        const MODES: [&str; 5] = [
+            "Automatic",
+            "Conservative",
+            "Balanced",
+            "Aggressive",
+            "Manual",
+        ];
+        const SCENES: [&str; 7] = [
+            "Auto",
+            "Exploration",
+            "Crowded",
+            "Combat",
+            "Cinematic",
+            "Menu",
+            "Loading",
+        ];
         const RESIDENCY: [&str; 3] = ["Automatic", "On", "Off"];
         if !MODES.iter().any(|m| m.eq_ignore_ascii_case(&self.mode)) {
             self.mode = "Automatic".into();
         } else {
-            let i = MODES.iter().position(|m| m.eq_ignore_ascii_case(&self.mode)).unwrap_or(0);
+            let i = MODES
+                .iter()
+                .position(|m| m.eq_ignore_ascii_case(&self.mode))
+                .unwrap_or(0);
             self.mode = MODES[i].into();
         }
-        if !SCENES.iter().any(|s| s.eq_ignore_ascii_case(&self.scene_override)) {
+        if !SCENES
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&self.scene_override))
+        {
             self.scene_override = "Auto".into();
         } else {
-            let i = SCENES.iter().position(|s| s.eq_ignore_ascii_case(&self.scene_override)).unwrap_or(0);
+            let i = SCENES
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(&self.scene_override))
+                .unwrap_or(0);
             self.scene_override = SCENES[i].into();
         }
-        if !RESIDENCY.iter().any(|r| r.eq_ignore_ascii_case(&self.residency)) {
+        if !RESIDENCY
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&self.residency))
+        {
             self.residency = "Automatic".into();
         } else {
-            let i = RESIDENCY.iter().position(|r| r.eq_ignore_ascii_case(&self.residency)).unwrap_or(0);
+            let i = RESIDENCY
+                .iter()
+                .position(|r| r.eq_ignore_ascii_case(&self.residency))
+                .unwrap_or(0);
             self.residency = RESIDENCY[i].into();
         }
         self.target_fps = self.target_fps.clamp(24, 360);
@@ -596,10 +719,18 @@ impl Audio {
             self.eq_bands = eq_preset_bands(&self.eq_preset).to_vec();
         }
         for db in &mut self.eq_bands {
-            *db = if db.is_finite() { db.clamp(-12.0, 12.0) } else { 0.0 };
+            *db = if db.is_finite() {
+                db.clamp(-12.0, 12.0)
+            } else {
+                0.0
+            };
         }
         if let Some(db) = self.eq_preamp {
-            self.eq_preamp = Some(if db.is_finite() { db.clamp(-12.0, 12.0) } else { 0.0 });
+            self.eq_preamp = Some(if db.is_finite() {
+                db.clamp(-12.0, 12.0)
+            } else {
+                0.0
+            });
         }
     }
 }
@@ -615,12 +746,42 @@ pub type EqCurve = [f32; EQ_BAND_COUNT];
 /// engine's presets.
 pub const EQ_PRESETS: [(&str, &str, EqCurve, f32); 8] = [
     ("flat", "Flat", [0.0; EQ_BAND_COUNT], 0.0),
-    ("bass", "Bass", [7.0, 6.0, 5.0, 3.0, 1.0, 0.0, -1.0, -2.0, -3.0, -4.0], 0.0),
-    ("treble", "Treble", [-3.0, -2.0, -1.0, 0.0, 0.0, 1.0, 3.0, 5.0, 6.0, 7.0], 0.0),
-    ("vocal", "Vocal", [-4.0, -2.0, 0.0, 2.0, 4.0, 4.0, 3.0, 1.0, 0.0, -1.0], 0.0),
-    ("warm", "Warm", [3.0, 2.0, 1.0, 1.0, 0.0, 0.0, -1.0, -1.0, -2.0, -3.0], 0.0),
-    ("v-shape", "V-Shape", [6.0, 5.0, 3.0, 0.0, -2.0, -2.0, 0.0, 3.0, 5.0, 6.0], 0.0),
-    ("night", "Night", [-6.0, -4.0, -2.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 1.0], 0.0),
+    (
+        "bass",
+        "Bass",
+        [7.0, 6.0, 5.0, 3.0, 1.0, 0.0, -1.0, -2.0, -3.0, -4.0],
+        0.0,
+    ),
+    (
+        "treble",
+        "Treble",
+        [-3.0, -2.0, -1.0, 0.0, 0.0, 1.0, 3.0, 5.0, 6.0, 7.0],
+        0.0,
+    ),
+    (
+        "vocal",
+        "Vocal",
+        [-4.0, -2.0, 0.0, 2.0, 4.0, 4.0, 3.0, 1.0, 0.0, -1.0],
+        0.0,
+    ),
+    (
+        "warm",
+        "Warm",
+        [3.0, 2.0, 1.0, 1.0, 0.0, 0.0, -1.0, -1.0, -2.0, -3.0],
+        0.0,
+    ),
+    (
+        "v-shape",
+        "V-Shape",
+        [6.0, 5.0, 3.0, 0.0, -2.0, -2.0, 0.0, 3.0, 5.0, 6.0],
+        0.0,
+    ),
+    (
+        "night",
+        "Night",
+        [-6.0, -4.0, -2.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 1.0],
+        0.0,
+    ),
     (
         "headphones-boost",
         "Headphones Boost",
@@ -638,7 +799,6 @@ pub fn eq_preset_bands(key: &str) -> EqCurve {
         .map(|(_, _, curve, _)| *curve)
         .unwrap_or([0.0; EQ_BAND_COUNT])
 }
-
 
 /// The page label for a preset key. An unknown key is shown as Custom, which is
 /// what the F1 menu writes after a band is moved by hand.
@@ -803,8 +963,12 @@ impl InterfaceMode {
 
     pub fn detail(self) -> &'static str {
         match self {
-            InterfaceMode::Standard => "Play, setup, saves, mods and everyday graphics and audio settings.",
-            InterfaceMode::Advanced => "Everything in Standard, plus builds, diagnostics, logs and engine options.",
+            InterfaceMode::Standard => {
+                "Play, setup, saves, mods and everyday graphics and audio settings."
+            }
+            InterfaceMode::Advanced => {
+                "Everything in Standard, plus builds, diagnostics, logs and engine options."
+            }
         }
     }
 }
@@ -1025,7 +1189,7 @@ impl Config {
         match std::fs::read_to_string(&path) {
             Ok(text) => {
                 match serde_json::from_str::<Config>(&text) {
-                                        Ok(mut cfg) => {
+                    Ok(mut cfg) => {
                         apply_saved_mode(&text, &mut cfg);
                         cfg.audio.normalize();
                         cfg.performance.normalize();
@@ -1228,7 +1392,9 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{"theme":"emblem"}"#).unwrap();
         assert_eq!(cfg.build.cpu_variant, "auto");
 
-        let mut build = Build { cpu_variant: " V3 ".into() };
+        let mut build = Build {
+            cpu_variant: " V3 ".into(),
+        };
         build.normalize();
         assert_eq!(build.cpu_variant, "v3");
 
@@ -1260,7 +1426,10 @@ mod tests {
     #[test]
     fn show_debug_console_defaults_to_false() {
         let cfg = Config::default();
-        assert!(!cfg.show_debug_console, "show_debug_console should default to false");
+        assert!(
+            !cfg.show_debug_console,
+            "show_debug_console should default to false"
+        );
     }
 
     #[test]
@@ -1307,7 +1476,10 @@ mod tests {
         assert_eq!(g.aspect, "16:9");
         assert_eq!(g.render_scale, 1.0);
         assert_eq!(g.scene_scale, 25);
-        assert_eq!(g.frame_gen, "Off", "frame generation without an upscaler is not a valid request");
+        assert_eq!(
+            g.frame_gen, "Off",
+            "frame generation without an upscaler is not a valid request"
+        );
         assert_eq!(g.upscale_quality, "Native");
         assert_eq!(g.sharpening, "Default");
         assert_eq!(g.quality, "Original");
@@ -1351,7 +1523,10 @@ mod tests {
         assert!(!c.record_graphics_failure());
         assert!(!c.record_graphics_failure());
         assert!(c.record_graphics_failure());
-        assert!(!c.record_graphics_failure(), "the offer is not repeated for every later failure");
+        assert!(
+            !c.record_graphics_failure(),
+            "the offer is not repeated for every later failure"
+        );
         assert!(c.should_offer_safe_mode());
 
         c.graphics.render_scale = 0.75;

@@ -225,7 +225,11 @@ fn is_pe(path: &Path) -> bool {
 /// The version line at the top of the README (`ReWeaver v0.1.1 (beta)`).
 pub fn readme_version(path: &Path) -> Option<String> {
     let mut text = String::new();
-    std::fs::File::open(path).ok()?.take(4096).read_to_string(&mut text).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_string(&mut text)
+        .ok()?;
     let line = text.lines().next()?.trim();
     let rest = line.split_once("ReWeaver v").map(|(_, r)| r).or_else(|| {
         line.to_lowercase()
@@ -330,13 +334,15 @@ pub fn uninstall() -> Result<(), String> {
         return Err(crate::platform::NO_DATA_DIR.into());
     };
     if running() {
-        return Err("Close ReWeaver before removing it: Windows keeps a running program's files open.".into());
+        return Err(
+            "Close ReWeaver before removing it: Windows keeps a running program's files open."
+                .into(),
+        );
     }
     if !dir.exists() {
         return Ok(());
     }
-    std::fs::remove_dir_all(&dir)
-        .map_err(|e| format!("could not remove {}: {e}", dir.display()))
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("could not remove {}: {e}", dir.display()))
 }
 
 /// The latest current release on the official GameBanana page.
@@ -375,7 +381,10 @@ pub fn check_latest() -> Result<Release, String> {
     let mut best: Option<(crate::mods::GbFile, (u32, u32, u32), i32)> = None;
     if let Some(files) = v.get("_aFiles").and_then(|f| f.as_array()) {
         for f in files {
-            let archived = f.get("_bIsArchived").and_then(|b| b.as_bool()).unwrap_or(false);
+            let archived = f
+                .get("_bIsArchived")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false);
             if archived {
                 continue;
             }
@@ -405,7 +414,9 @@ pub fn check_latest() -> Result<Release, String> {
             }
             let better = match &best {
                 None => true,
-                Some((old, old_id, old_fit)) => (fit, id, file.date) > (*old_fit, *old_id, old.date),
+                Some((old, old_id, old_fit)) => {
+                    (fit, id, file.date) > (*old_fit, *old_id, old.date)
+                }
             };
             if better {
                 best = Some((file, id, fit));
@@ -439,7 +450,10 @@ pub fn check_latest() -> Result<Release, String> {
 /// carry Linux or ARM uploads; they must never win the update selection.
 fn platform_fit(name: &str) -> i32 {
     let n = name.to_ascii_lowercase();
-    if ["arm64", "aarch64", "linux", "macos", "osx", "darwin"].iter().any(|w| n.contains(w)) {
+    if ["arm64", "aarch64", "linux", "macos", "osx", "darwin"]
+        .iter()
+        .any(|w| n.contains(w))
+    {
         return -1;
     }
     let win = n.contains("win");
@@ -465,7 +479,11 @@ fn update_notes() -> Result<Vec<String>, String> {
                         continue;
                     }
                     let cat = string(item, "cat");
-                    out.push(if cat.is_empty() { text } else { format!("{cat}: {text}") });
+                    out.push(if cat.is_empty() {
+                        text
+                    } else {
+                        format!("{cat}: {text}")
+                    });
                 }
             }
         }
@@ -474,7 +492,10 @@ fn update_notes() -> Result<Vec<String>, String> {
 }
 
 fn string(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The tool id in a GameBanana link (`https://gamebanana.com/tools/24806`).
@@ -493,7 +514,8 @@ pub fn tool_id(link: &str) -> Option<u64> {
 
 fn md5_file(path: &Path) -> Result<String, String> {
     use md5::{Digest, Md5};
-    let mut f = std::fs::File::open(path).map_err(|e| format!("opening {}: {e}", path.display()))?;
+    let mut f =
+        std::fs::File::open(path).map_err(|e| format!("opening {}: {e}", path.display()))?;
     let mut hasher = Md5::new();
     let mut buf = vec![0u8; 1024 * 1024];
     loop {
@@ -550,15 +572,22 @@ fn download(url: &str, dest: &Path) -> Result<u64, String> {
 /// parent (`..`), an absolute path, a Windows device or a symbolic link are
 /// refused before anything is written.
 pub fn extract_zip(archive: &Path, to: &Path) -> Result<(), String> {
-    let file = std::fs::File::open(archive).map_err(|e| format!("opening {}: {e}", archive.display()))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("reading {}: {e}", archive.display()))?;
+    let file =
+        std::fs::File::open(archive).map_err(|e| format!("opening {}: {e}", archive.display()))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|e| format!("reading {}: {e}", archive.display()))?;
     if zip.len() > MAX_ENTRIES {
-        return Err(format!("the archive holds {} entries, more than expected", zip.len()));
+        return Err(format!(
+            "the archive holds {} entries, more than expected",
+            zip.len()
+        ));
     }
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let mut written = 0u64;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| format!("reading an archive entry: {e}"))?;
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| format!("reading an archive entry: {e}"))?;
         // 9.x makes the name fallible; a name that is not UTF-8 is refused rather
         // than shown lossily, so the message always names the entry that failed.
         let name = entry
@@ -568,7 +597,8 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<(), String> {
         // 9.x's enclosed_name() resolves an absolute name into a relative one, which
         // keeps the write inside the destination but silently changes where the entry
         // lands. An archive that names an absolute path is not the payload we expect.
-        if name.starts_with('/') || name.starts_with('\\') || name.as_bytes().get(1) == Some(&b':') {
+        if name.starts_with('/') || name.starts_with('\\') || name.as_bytes().get(1) == Some(&b':')
+        {
             return Err(format!("the archive contains an absolute path: {name}"));
         }
         let Some(rel) = entry.enclosed_name() else {
@@ -592,9 +622,7 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<(), String> {
         // limit and only then fail. The count after copying stays as the check for
         // a header that understates its entry.
         let declared = entry.size();
-        if declared > MAX_UNPACKED_BYTES
-            || written.saturating_add(declared) > MAX_UNPACKED_BYTES
-        {
+        if declared > MAX_UNPACKED_BYTES || written.saturating_add(declared) > MAX_UNPACKED_BYTES {
             return Err("the archive expands to more than expected".into());
         }
         if let Some(parent) = dest.parent() {
@@ -622,7 +650,12 @@ pub fn safe_zip_path(path: &Path) -> bool {
             Component::Normal(name) => {
                 any = true;
                 let text = name.to_string_lossy();
-                let stem = text.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+                let stem = text
+                    .split('.')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_uppercase();
                 if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
                     || ((stem.starts_with("COM") || stem.starts_with("LPT"))
                         && stem.len() == 4
@@ -652,8 +685,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         if meta.is_dir() {
             copy_tree(&src, &dst)?;
         } else {
-            std::fs::copy(&src, &dst)
-                .map_err(|e| format!("copying {}: {e}", src.display()))?;
+            std::fs::copy(&src, &dst).map_err(|e| format!("copying {}: {e}", src.display()))?;
         }
     }
     Ok(())
@@ -691,11 +723,15 @@ fn validate_payload(dir: &Path, release: &Release, min_exe: u64) -> Result<(), S
         ));
     }
     if !is_pe(&exe) {
-        return Err(format!("{EXE_NAME} in the archive is not a Windows executable"));
+        return Err(format!(
+            "{EXE_NAME} in the archive is not a Windows executable"
+        ));
     }
     let readme = dir.join(README);
     let Some(version) = readme_version(&readme) else {
-        return Err(format!("the archive does not contain a readable {README} version line"));
+        return Err(format!(
+            "the archive does not contain a readable {README} version line"
+        ));
     };
     let Some(id) = crate::updater::parse_version(&version) else {
         return Err(format!("the README names an unreadable version: {version}"));
@@ -716,7 +752,10 @@ fn carry_extra(old: &Path, new: &Path) -> Result<(), String> {
         .flatten()
     {
         let name = entry.file_name();
-        if known.iter().any(|k| name.to_string_lossy().eq_ignore_ascii_case(k)) {
+        if known
+            .iter()
+            .any(|k| name.to_string_lossy().eq_ignore_ascii_case(k))
+        {
             continue;
         }
         let (src, dst) = (entry.path(), new.join(&name));
@@ -746,7 +785,10 @@ fn install_staged_at(
     min_exe: u64,
 ) -> Result<Install, String> {
     if running {
-        return Err("Close ReWeaver before updating it: Windows keeps a running program's files open.".into());
+        return Err(
+            "Close ReWeaver before updating it: Windows keeps a running program's files open."
+                .into(),
+        );
     }
     validate_payload(payload, release, min_exe)?;
     std::fs::create_dir_all(tools).map_err(|e| e.to_string())?;
@@ -765,7 +807,9 @@ fn install_staged_at(
             file_id: release.file.id,
             md5: release.file.md5.clone(),
             exe_md5,
-            exe_bytes: std::fs::metadata(fresh.join(EXE_NAME)).map(|m| m.len()).unwrap_or(0),
+            exe_bytes: std::fs::metadata(fresh.join(EXE_NAME))
+                .map(|m| m.len())
+                .unwrap_or(0),
             installed_at: now(),
             source: release.page.clone(),
             archive: release.file.name.clone(),
@@ -811,7 +855,10 @@ fn install_staged_at(
 /// folder until its checksum, layout and README version all agree.
 pub fn install_release(release: &Release) -> Result<Install, String> {
     if running() {
-        return Err("Close ReWeaver before updating it: Windows keeps a running program's files open.".into());
+        return Err(
+            "Close ReWeaver before updating it: Windows keeps a running program's files open."
+                .into(),
+        );
     }
     let tools = tools_root().ok_or(crate::platform::NO_DATA_DIR)?;
     let dir = install_dir().ok_or(crate::platform::NO_DATA_DIR)?;
@@ -1097,10 +1144,8 @@ mod tests {
         let root = temp("entries");
         let archive = root.join("many.zip");
         let names: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("f{i}.txt")).collect();
-        let entries: Vec<(&str, &[u8])> = names
-            .iter()
-            .map(|n| (n.as_str(), b"x" as &[u8]))
-            .collect();
+        let entries: Vec<(&str, &[u8])> =
+            names.iter().map(|n| (n.as_str(), b"x" as &[u8])).collect();
         write_archive(&archive, &entries);
         let err = extract_zip(&archive, &root.join("out")).unwrap_err();
         assert!(err.contains("more than expected"), "{err}");
@@ -1109,7 +1154,11 @@ mod tests {
 
     #[test]
     fn absolute_and_windows_paths_are_refused() {
-        for name in ["/etc/evil.txt", "C:/Windows/evil.txt", "\\\\server\\share\\evil.txt"] {
+        for name in [
+            "/etc/evil.txt",
+            "C:/Windows/evil.txt",
+            "\\\\server\\share\\evil.txt",
+        ] {
             let root = temp("abs");
             let archive = root.join("abs.zip");
             write_archive(&archive, &[(name, b"no")]);
@@ -1150,7 +1199,10 @@ mod tests {
         std::fs::write(&archive, bytes).unwrap();
         let dest = root.join("out");
         let outcome = extract_zip(&archive, &dest);
-        assert!(!root.join("a.txt").exists(), "the local-header name escaped");
+        assert!(
+            !root.join("a.txt").exists(),
+            "the local-header name escaped"
+        );
         assert!(
             !root.parent().unwrap().join("a.txt").exists(),
             "the local-header name escaped above the test folder"
@@ -1177,7 +1229,10 @@ mod tests {
         let dest = root.join("out");
         let err = extract_zip(&archive, &dest).unwrap_err();
         assert!(err.contains("expands to more than expected"), "{err}");
-        assert!(!dest.join("ReWeaver.exe").exists(), "the oversized entry was written");
+        assert!(
+            !dest.join("ReWeaver.exe").exists(),
+            "the oversized entry was written"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1203,10 +1258,16 @@ mod tests {
         let found = install_staged_at(&fresh, &dir, &tools, &release("0.1.2"), false, 4).unwrap();
         assert_eq!(found.health, Health::Verified);
         assert_eq!(found.version_id, Some((0, 1, 2)));
-        assert!(dir.join("my-notes.txt").is_file(), "user files are preserved");
+        assert!(
+            dir.join("my-notes.txt").is_file(),
+            "user files are preserved"
+        );
         let recorded = found.manifest.as_ref().unwrap();
         assert_eq!(recorded.exe_md5, md5_file(&dir.join(EXE_NAME)).unwrap());
-        assert!(verify(&found).is_ok(), "the recorded executable checksum verifies");
+        assert!(
+            verify(&found).is_ok(),
+            "the recorded executable checksum verifies"
+        );
         // A changed executable must not keep claiming the recorded digest.
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -1214,7 +1275,10 @@ mod tests {
             .unwrap();
         use std::io::Write;
         f.write_all(b"changed").unwrap();
-        assert!(verify(&found).is_err(), "a changed executable fails verification");
+        assert!(
+            verify(&found).is_err(),
+            "a changed executable fails verification"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1250,14 +1314,19 @@ mod tests {
             Some(archive) => {
                 let archive = PathBuf::from(archive);
                 let md5 = md5_file(&archive).expect("hash the local archive");
-                assert_eq!(md5, release.file.md5, "the local archive is not the published one");
+                assert_eq!(
+                    md5, release.file.md5,
+                    "the local archive is not the published one"
+                );
                 let payload = work.join("payload");
                 extract_zip(&archive, &payload).expect("extract the official archive");
                 let payload = find_payload(&payload).expect("find ReWeaver.exe in the archive");
                 install_staged_at(&payload, &dir, &tools, &release, false, MIN_EXE_BYTES)
                     .expect("install the official release")
             }
-            None => install_release_at(&release, &dir, &tools).expect("install the official release"),
+            None => {
+                install_release_at(&release, &dir, &tools).expect("install the official release")
+            }
         };
         assert_eq!(found.health, Health::Verified);
         assert_eq!(found.version_id, Some(release.version_id));

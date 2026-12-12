@@ -91,7 +91,10 @@ fn run() -> Result<()> {
 
     let mut segment_bytes = Vec::new();
     for (addr, path) in &args.segments {
-        segment_bytes.push((*addr, std::fs::read(path).with_context(|| format!("reading {}", path.display()))?));
+        segment_bytes.push((
+            *addr,
+            std::fs::read(path).with_context(|| format!("reading {}", path.display()))?,
+        ));
     }
     let segments: Vec<(u64, &[u8])> = segment_bytes
         .iter()
@@ -130,7 +133,11 @@ fn run() -> Result<()> {
         unresolved_edges += func.unresolved_edges;
 
         if args.verbose {
-            println!("function 0x{start:x}: {} blocks, {} calls", func.blocks.len(), if func.has_calls { "yes" } else { "no" });
+            println!(
+                "function 0x{start:x}: {} blocks, {} calls",
+                func.blocks.len(),
+                if func.has_calls { "yes" } else { "no" }
+            );
             for block in &func.blocks {
                 let kinds: Vec<String> = block
                     .edges
@@ -140,13 +147,21 @@ fn run() -> Result<()> {
                         None => format!("{:?}", e.kind),
                     })
                     .collect();
-                println!("  block 0x{:x}: {} insns, edges [{}]", block.addr, block.insns.len(), kinds.join(", "));
+                println!(
+                    "  block 0x{:x}: {} insns, edges [{}]",
+                    block.addr,
+                    block.insns.len(),
+                    kinds.join(", ")
+                );
             }
         }
 
         for block in &func.blocks {
             for insn in &block.insns {
-                if matches!(insn.op, Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }) {
+                if matches!(
+                    insn.op,
+                    Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }
+                ) {
                     unsupported.insert(insn.addr, insn.word);
                 }
             }
@@ -169,7 +184,10 @@ fn run() -> Result<()> {
     }
 
     println!("entry:             0x{:x}", args.entry);
-    println!("reachable funcs:   {functions}{}", if truncated { " (capped)" } else { "" });
+    println!(
+        "reachable funcs:   {functions}{}",
+        if truncated { " (capped)" } else { "" }
+    );
     println!("reachable blocks:  {blocks}");
     println!("instructions:      {instructions}");
     println!("internal calls:    {call_edges}");

@@ -262,28 +262,138 @@ pub enum ImmKind {
 /// `scalar` forms operate on lane 0 and zero the rest of the register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum SimdOp {
-    DupElem { rd: u8, rn: u8, esize: u8, index: u8, q: bool },
-    DupGen { rd: u8, rn: u8, esize: u8, q: bool },
-    InsGen { rd: u8, rn: u8, esize: u8, index: u8 },
-    InsElem { rd: u8, rn: u8, esize: u8, dst: u8, src: u8 },
+    DupElem {
+        rd: u8,
+        rn: u8,
+        esize: u8,
+        index: u8,
+        q: bool,
+    },
+    DupGen {
+        rd: u8,
+        rn: u8,
+        esize: u8,
+        q: bool,
+    },
+    InsGen {
+        rd: u8,
+        rn: u8,
+        esize: u8,
+        index: u8,
+    },
+    InsElem {
+        rd: u8,
+        rn: u8,
+        esize: u8,
+        dst: u8,
+        src: u8,
+    },
     /// `umov`/`smov` (and `mov w0, v1.s[1]`).
-    ToGp { rd: u8, rn: u8, esize: u8, index: u8, signed: bool, is64: bool },
+    ToGp {
+        rd: u8,
+        rn: u8,
+        esize: u8,
+        index: u8,
+        signed: bool,
+        is64: bool,
+    },
     /// `mov s0, v1.s[3]`, the scalar `dup`.
-    DupScalar { rd: u8, rn: u8, esize: u8, index: u8 },
-    Ext { rd: u8, rn: u8, rm: u8, pos: u8, q: bool },
+    DupScalar {
+        rd: u8,
+        rn: u8,
+        esize: u8,
+        index: u8,
+    },
+    Ext {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        pos: u8,
+        q: bool,
+    },
     /// `movi`, `mvni`, `orr`, `bic` and vector `fmov` immediates. `imm` is the
     /// expanded 64-bit pattern, already inverted for `mvni`.
-    Imm { rd: u8, imm: u64, kind: ImmKind, q: bool },
-    Three { rd: u8, rn: u8, rm: u8, op: V3, esize: u8, q: bool, scalar: bool },
-    Two { rd: u8, rn: u8, op: V2, esize: u8, q: bool, scalar: bool },
-    Shift { rd: u8, rn: u8, op: VSh, esize: u8, shift: u8, q: bool, scalar: bool },
-    Long { rd: u8, rn: u8, rm: u8, op: VLong, signed: bool, esize: u8, q: bool },
-    Perm { rd: u8, rn: u8, rm: u8, op: VPerm, esize: u8, q: bool },
-    Elem { rd: u8, rn: u8, rm: u8, index: u8, op: VElem, esize: u8, q: bool, scalar: bool },
-    Across { rd: u8, rn: u8, op: VAcross, esize: u8, q: bool },
+    Imm {
+        rd: u8,
+        imm: u64,
+        kind: ImmKind,
+        q: bool,
+    },
+    Three {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        op: V3,
+        esize: u8,
+        q: bool,
+        scalar: bool,
+    },
+    Two {
+        rd: u8,
+        rn: u8,
+        op: V2,
+        esize: u8,
+        q: bool,
+        scalar: bool,
+    },
+    Shift {
+        rd: u8,
+        rn: u8,
+        op: VSh,
+        esize: u8,
+        shift: u8,
+        q: bool,
+        scalar: bool,
+    },
+    Long {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        op: VLong,
+        signed: bool,
+        esize: u8,
+        q: bool,
+    },
+    Perm {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        op: VPerm,
+        esize: u8,
+        q: bool,
+    },
+    Elem {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        index: u8,
+        op: VElem,
+        esize: u8,
+        q: bool,
+        scalar: bool,
+    },
+    Across {
+        rd: u8,
+        rn: u8,
+        op: VAcross,
+        esize: u8,
+        q: bool,
+    },
     /// Scalar pairwise: `addp d0, v1.2d`, `faddp s0, v1.2s`.
-    Pair { rd: u8, rn: u8, op: V3, esize: u8 },
-    Tbl { rd: u8, rn: u8, rm: u8, len: u8, tbx: bool, q: bool },
+    Pair {
+        rd: u8,
+        rn: u8,
+        op: V3,
+        esize: u8,
+    },
+    Tbl {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        len: u8,
+        tbx: bool,
+        q: bool,
+    },
 }
 
 /// Post-index writeback of a structure load or store.
@@ -369,7 +479,14 @@ pub fn decode(w: u32) -> Option<Op> {
     }
     if w & 0xBFE0_8C00 == 0x0E00_0000 {
         let len = ((w >> 13) & 3) as u8 + 1;
-        return s(SimdOp::Tbl { rd, rn, rm, len, tbx: (w >> 12) & 1 != 0, q });
+        return s(SimdOp::Tbl {
+            rd,
+            rn,
+            rm,
+            len,
+            tbx: (w >> 12) & 1 != 0,
+            q,
+        });
     }
     if w & 0xBF20_8C00 == 0x0E00_0800 {
         let op = match (w >> 12) & 7 {
@@ -384,7 +501,14 @@ pub fn decode(w: u32) -> Option<Op> {
         if size == 3 && !q {
             return None;
         }
-        return s(SimdOp::Perm { rd, rn, rm, op, esize: 1 << size, q });
+        return s(SimdOp::Perm {
+            rd,
+            rn,
+            rm,
+            op,
+            esize: 1 << size,
+            q,
+        });
     }
     if w & 0x9F20_0400 == 0x0E20_0400 {
         let opcode = ((w >> 11) & 31) as u8;
@@ -396,12 +520,22 @@ pub fn decode(w: u32) -> Option<Op> {
         if op.is_fp() && size & 1 == 1 && !q {
             return None;
         }
-        if matches!(op, V3::Mul | V3::Mla | V3::Mls | V3::SMaxP | V3::SMinP | V3::UMaxP | V3::UMinP)
-            && size == 3
+        if matches!(
+            op,
+            V3::Mul | V3::Mla | V3::Mls | V3::SMaxP | V3::SMinP | V3::UMaxP | V3::UMinP
+        ) && size == 3
         {
             return None;
         }
-        return s(SimdOp::Three { rd, rn, rm, op, esize, q, scalar: false });
+        return s(SimdOp::Three {
+            rd,
+            rn,
+            rm,
+            op,
+            esize,
+            q,
+            scalar: false,
+        });
     }
     if w & 0x9F20_0C00 == 0x0E20_0000 {
         if size == 3 {
@@ -418,17 +552,38 @@ pub fn decode(w: u32) -> Option<Op> {
             0xc => VLong::MulL,
             _ => return None,
         };
-        return s(SimdOp::Long { rd, rn, rm, op, signed: !u, esize: 2 << size, q });
+        return s(SimdOp::Long {
+            rd,
+            rn,
+            rm,
+            op,
+            signed: !u,
+            esize: 2 << size,
+            q,
+        });
     }
     if w & 0x9F3E_0C00 == 0x0E20_0800 {
         let opcode = ((w >> 12) & 31) as u8;
         let (op, esize) = two_misc(u, size, opcode)?;
         // A 64-bit vector of 64-bit lanes is reserved, except for the long and
         // narrow forms whose `esize` names the other operand's width.
-        if esize == 8 && !q && !matches!(op, V2::FCvtL | V2::SAddLp | V2::UAddLp | V2::Xtn | V2::FCvtN) {
+        if esize == 8
+            && !q
+            && !matches!(
+                op,
+                V2::FCvtL | V2::SAddLp | V2::UAddLp | V2::Xtn | V2::FCvtN
+            )
+        {
             return None;
         }
-        return s(SimdOp::Two { rd, rn, op, esize, q, scalar: false });
+        return s(SimdOp::Two {
+            rd,
+            rn,
+            op,
+            esize,
+            q,
+            scalar: false,
+        });
     }
     if w & 0x9F3E_0C00 == 0x0E30_0800 {
         let opcode = ((w >> 12) & 31) as u8;
@@ -441,18 +596,34 @@ pub fn decode(w: u32) -> Option<Op> {
             (false, 0x1a) => (VAcross::SMinV, 1 << size),
             (true, 0x1a) => (VAcross::UMinV, 1 << size),
             (false, 0x1b) => (VAcross::AddV, 1 << size),
-            (true, 0x0c) if size & 1 == 0 && q => {
-                (if a == 0 { VAcross::FMaxNmV } else { VAcross::FMinNmV }, 4)
-            }
-            (true, 0x0f) if size & 1 == 0 && q => {
-                (if a == 0 { VAcross::FMaxV } else { VAcross::FMinV }, 4)
-            }
+            (true, 0x0c) if size & 1 == 0 && q => (
+                if a == 0 {
+                    VAcross::FMaxNmV
+                } else {
+                    VAcross::FMinNmV
+                },
+                4,
+            ),
+            (true, 0x0f) if size & 1 == 0 && q => (
+                if a == 0 {
+                    VAcross::FMaxV
+                } else {
+                    VAcross::FMinV
+                },
+                4,
+            ),
             _ => return None,
         };
         if !(op as u8 >= 64) && (size == 3 || (size == 2 && !q)) {
             return None;
         }
-        return s(SimdOp::Across { rd, rn, op, esize, q });
+        return s(SimdOp::Across {
+            rd,
+            rn,
+            op,
+            esize,
+            q,
+        });
     }
 
     // ---- 0 Q U 0 1 1 1 1: modified immediate, shift, by element ----
@@ -474,7 +645,12 @@ pub fn decode(w: u32) -> Option<Op> {
             return None;
         }
         let index = (imm5 >> (tz + 1)) as u8;
-        return s(SimdOp::DupScalar { rd, rn, esize: 1 << tz, index });
+        return s(SimdOp::DupScalar {
+            rd,
+            rn,
+            esize: 1 << tz,
+            index,
+        });
     }
     if w & 0xDF3E_0C00 == 0x5E30_0800 {
         let opcode = ((w >> 12) & 31) as u8;
@@ -493,32 +669,80 @@ pub fn decode(w: u32) -> Option<Op> {
         let opcode = ((w >> 11) & 31) as u8;
         let op = three_same(u, size, opcode)?;
         let ok = match op {
-            V3::Add | V3::Sub | V3::CmEq | V3::CmGt | V3::CmGe | V3::CmHi | V3::CmHs | V3::CmTst
-            | V3::SShl | V3::UShl => size == 3,
-            V3::FMulX | V3::FCmEq | V3::FRecps | V3::FRsqrts | V3::FAbd | V3::FCmGe | V3::FCmGt
-            | V3::FAcGe | V3::FAcGt => true,
+            V3::Add
+            | V3::Sub
+            | V3::CmEq
+            | V3::CmGt
+            | V3::CmGe
+            | V3::CmHi
+            | V3::CmHs
+            | V3::CmTst
+            | V3::SShl
+            | V3::UShl => size == 3,
+            V3::FMulX
+            | V3::FCmEq
+            | V3::FRecps
+            | V3::FRsqrts
+            | V3::FAbd
+            | V3::FCmGe
+            | V3::FCmGt
+            | V3::FAcGe
+            | V3::FAcGt => true,
             _ => false,
         };
         if !ok {
             return None;
         }
         let esize = three_esize(op, size)?;
-        return s(SimdOp::Three { rd, rn, rm, op, esize, q: false, scalar: true });
+        return s(SimdOp::Three {
+            rd,
+            rn,
+            rm,
+            op,
+            esize,
+            q: false,
+            scalar: true,
+        });
     }
     if w & 0xDF3E_0C00 == 0x5E20_0800 {
         let opcode = ((w >> 12) & 31) as u8;
         let (op, esize) = two_misc(u, size, opcode)?;
         let ok = match op {
-            V2::CmGt0 | V2::CmGe0 | V2::CmEq0 | V2::CmLe0 | V2::CmLt0 | V2::Abs | V2::Neg => size == 3,
-            V2::FCmGt0 | V2::FCmGe0 | V2::FCmEq0 | V2::FCmLe0 | V2::FCmLt0 | V2::FCvtNs
-            | V2::FCvtPs | V2::FCvtMs | V2::FCvtZs | V2::FCvtAs | V2::FCvtNu | V2::FCvtPu
-            | V2::FCvtMu | V2::FCvtZu | V2::FCvtAu | V2::SCvtF | V2::UCvtF | V2::FRecpE | V2::FRsqrtE => true,
+            V2::CmGt0 | V2::CmGe0 | V2::CmEq0 | V2::CmLe0 | V2::CmLt0 | V2::Abs | V2::Neg => {
+                size == 3
+            }
+            V2::FCmGt0
+            | V2::FCmGe0
+            | V2::FCmEq0
+            | V2::FCmLe0
+            | V2::FCmLt0
+            | V2::FCvtNs
+            | V2::FCvtPs
+            | V2::FCvtMs
+            | V2::FCvtZs
+            | V2::FCvtAs
+            | V2::FCvtNu
+            | V2::FCvtPu
+            | V2::FCvtMu
+            | V2::FCvtZu
+            | V2::FCvtAu
+            | V2::SCvtF
+            | V2::UCvtF
+            | V2::FRecpE
+            | V2::FRsqrtE => true,
             _ => false,
         };
         if !ok {
             return None;
         }
-        return s(SimdOp::Two { rd, rn, op, esize, q: false, scalar: true });
+        return s(SimdOp::Two {
+            rd,
+            rn,
+            op,
+            esize,
+            q: false,
+            scalar: true,
+        });
     }
     if w & 0xDF80_0400 == 0x5F00_0400 && (w >> 19) & 15 != 0 {
         return decode_shift(w, rd, rn, false, u, true).map(Op::Simd);
@@ -688,15 +912,36 @@ fn decode_copy(w: u32, rd: u8, rn: u8, q: bool, op: bool) -> Option<SimdOp> {
     let esize = 1u8 << tz;
     let index = (imm5 >> (tz + 1)) as u8;
     match (op, imm4) {
-        (false, 0) if !(esize == 8 && !q) => Some(SimdOp::DupElem { rd, rn, esize, index, q }),
+        (false, 0) if !(esize == 8 && !q) => Some(SimdOp::DupElem {
+            rd,
+            rn,
+            esize,
+            index,
+            q,
+        }),
         (false, 1) if !(esize == 8 && !q) => Some(SimdOp::DupGen { rd, rn, esize, q }),
-        (false, 5) if esize < 8 && (q || esize < 4) => {
-            Some(SimdOp::ToGp { rd, rn, esize, index, signed: true, is64: q })
-        }
-        (false, 7) if (q && esize == 8) || (!q && esize < 8) => {
-            Some(SimdOp::ToGp { rd, rn, esize, index, signed: false, is64: q })
-        }
-        (false, 3) if q => Some(SimdOp::InsGen { rd, rn, esize, index }),
+        (false, 5) if esize < 8 && (q || esize < 4) => Some(SimdOp::ToGp {
+            rd,
+            rn,
+            esize,
+            index,
+            signed: true,
+            is64: q,
+        }),
+        (false, 7) if (q && esize == 8) || (!q && esize < 8) => Some(SimdOp::ToGp {
+            rd,
+            rn,
+            esize,
+            index,
+            signed: false,
+            is64: q,
+        }),
+        (false, 3) if q => Some(SimdOp::InsGen {
+            rd,
+            rn,
+            esize,
+            index,
+        }),
         (true, _) if q => Some(SimdOp::InsElem {
             rd,
             rn,
@@ -813,7 +1058,15 @@ fn decode_shift(w: u32, rd: u8, rn: u8, q: bool, u: bool, scalar: bool) -> Optio
     if !scalar && es == 8 && !q && !matches!(op, VSh::Shrn | VSh::SShll | VSh::UShll) {
         return None;
     }
-    Some(SimdOp::Shift { rd, rn, op, esize, shift, q, scalar })
+    Some(SimdOp::Shift {
+        rd,
+        rn,
+        op,
+        esize,
+        shift,
+        q,
+        scalar,
+    })
 }
 
 fn decode_elem(w: u32, rd: u8, rn: u8, q: bool, u: bool, scalar: bool) -> Option<SimdOp> {
@@ -840,7 +1093,16 @@ fn decode_elem(w: u32, rd: u8, rn: u8, q: bool, u: bool, scalar: bool) -> Option
             return None;
         }
         let rm = ((m << 4) | rm4) as u8;
-        return Some(SimdOp::Elem { rd, rn, rm, index, op, esize, q, scalar });
+        return Some(SimdOp::Elem {
+            rd,
+            rn,
+            rm,
+            index,
+            op,
+            esize,
+            q,
+            scalar,
+        });
     }
     if scalar {
         return None;
@@ -860,7 +1122,16 @@ fn decode_elem(w: u32, rd: u8, rn: u8, q: bool, u: bool, scalar: bool) -> Option
         2 => (4u8, (h << 1 | l) as u8, ((m << 4) | rm4) as u8),
         _ => return None,
     };
-    Some(SimdOp::Elem { rd, rn, rm, index, op, esize, q, scalar: false })
+    Some(SimdOp::Elem {
+        rd,
+        rn,
+        rm,
+        index,
+        op,
+        esize,
+        q,
+        scalar: false,
+    })
 }
 
 fn decode_multi(w: u32) -> Option<SimdMem> {
@@ -896,7 +1167,11 @@ fn decode_multi(w: u32) -> Option<SimdMem> {
         post: Post::None,
     };
     if post_form {
-        m.post = if rm == 31 { Post::Imm(m.transfer_bytes() as u8) } else { Post::Reg(rm) };
+        m.post = if rm == 31 {
+            Post::Imm(m.transfer_bytes() as u8)
+        } else {
+            Post::Reg(rm)
+        };
     }
     Some(m)
 }
@@ -935,7 +1210,11 @@ fn decode_single(w: u32) -> Option<SimdMem> {
         post: Post::None,
     };
     if post_form {
-        m.post = if rm == 31 { Post::Imm(m.transfer_bytes() as u8) } else { Post::Reg(rm) };
+        m.post = if rm == 31 {
+            Post::Imm(m.transfer_bytes() as u8)
+        } else {
+            Post::Reg(rm)
+        };
     }
     Some(m)
 }
@@ -1153,7 +1432,13 @@ macro_rules! fp_width {
                     return n;
                 }
                 if a == b {
-                    return if a.is_sign_negative() && b.is_sign_negative() { a } else if a == 0.0 { 0.0 } else { a };
+                    return if a.is_sign_negative() && b.is_sign_negative() {
+                        a
+                    } else if a == 0.0 {
+                        0.0
+                    } else {
+                        a
+                    };
                 }
                 if a > b {
                     a
@@ -1166,7 +1451,11 @@ macro_rules! fp_width {
                     return n;
                 }
                 if a == b {
-                    return if a == 0.0 && (a.is_sign_negative() || b.is_sign_negative()) { -0.0 } else { a };
+                    return if a == 0.0 && (a.is_sign_negative() || b.is_sign_negative()) {
+                        -0.0
+                    } else {
+                        a
+                    };
                 }
                 if a < b {
                     a
@@ -1230,7 +1519,14 @@ macro_rules! fp_width {
 }
 
 fp_width!(f32w, f32, u32, 0x0040_0000, 0x7FC0_0000, 0x7F80_0000);
-fp_width!(f64w, f64, u64, 0x0008_0000_0000_0000, 0x7FF8_0000_0000_0000, 0x7FF0_0000_0000_0000);
+fp_width!(
+    f64w,
+    f64,
+    u64,
+    0x0008_0000_0000_0000,
+    0x7FF8_0000_0000_0000,
+    0x7FF0_0000_0000_0000
+);
 
 /// Dispatch a width-generic FP expression over 4- or 8-byte lanes.
 /// Arm `RecipEstimate`: `a` is 256..511, the result 256..511.
@@ -1242,7 +1538,11 @@ fn recip_estimate_table(a: u64) -> u64 {
 
 /// Arm `RecipSqrtEstimate`: `a` is 128..511, the result 256..511.
 fn rsqrt_estimate_table(a: u64) -> u64 {
-    let a = if a < 256 { a * 2 + 1 } else { ((a >> 1) << 1) * 2 + 2 };
+    let a = if a < 256 {
+        a * 2 + 1
+    } else {
+        ((a >> 1) << 1) * 2 + 2
+    };
     let mut b = 512u64;
     while a * (b + 1) * (b + 1) < (1 << 28) {
         b += 1;
@@ -1265,7 +1565,11 @@ fn fp_fields(es: usize, a: u64) -> (u64, i64, u64) {
 fn estimate_special(es: usize, a: u64, rsqrt: bool) -> Option<u64> {
     let (sign, exp, frac) = fp_fields(es, a);
     let max_exp = if es == 4 { 0xFF } else { 0x7FF };
-    let (inf, qbit, dnan) = if es == 4 { (0x7F80_0000u64, 0x40_0000u64, 0x7FC0_0000u64) } else { (0x7FF0_0000_0000_0000, 1 << 51, 0x7FF8_0000_0000_0000) };
+    let (inf, qbit, dnan) = if es == 4 {
+        (0x7F80_0000u64, 0x40_0000u64, 0x7FC0_0000u64)
+    } else {
+        (0x7FF0_0000_0000_0000, 1 << 51, 0x7FF8_0000_0000_0000)
+    };
     let sign_bit = sign << (es * 8 - 1);
     let bits = if es == 4 { a & 0xFFFF_FFFF } else { a };
     if exp == max_exp && frac != 0 {
@@ -1275,7 +1579,15 @@ fn estimate_special(es: usize, a: u64, rsqrt: bool) -> Option<u64> {
         return Some(sign_bit | inf);
     }
     if exp == max_exp {
-        return Some(if rsqrt { if sign == 1 { dnan } else { 0 } } else { sign_bit });
+        return Some(if rsqrt {
+            if sign == 1 {
+                dnan
+            } else {
+                0
+            }
+        } else {
+            sign_bit
+        });
     }
     if rsqrt && sign == 1 {
         return Some(dnan);
@@ -1331,7 +1643,11 @@ pub(crate) fn rsqrt_estimate(es: usize, a: u64) -> u64 {
         }
         frac = (frac << 1) & 0xF_FFFF_FFFF_FFFF;
     }
-    let scaled = if exp & 1 == 0 { (1 << 8) | ((frac >> 44) & 0xFF) } else { (1 << 7) | ((frac >> 45) & 0x7F) };
+    let scaled = if exp & 1 == 0 {
+        (1 << 8) | ((frac >> 44) & 0xFF)
+    } else {
+        (1 << 7) | ((frac >> 45) & 0x7F)
+    };
     let estimate = rsqrt_estimate_table(scaled) & 0xFF;
     if es == 4 {
         let result_exp = ((380 - exp).div_euclid(2)) as u64;
@@ -1371,11 +1687,41 @@ fn fp3(op: V3, es: usize, a: u64, b: u64, d: u64) -> u64 {
             V3::FMls => m::b(m::muladd(z, m::neg(x), y)),
             V3::FAbd => m::b(m::abs(m::sub(x, y))),
             V3::FMulX => m::b(m::mulx(x, y)),
-            V3::FCmEq => if x == y { t } else { 0 },
-            V3::FCmGe => if x >= y { t } else { 0 },
-            V3::FCmGt => if x > y { t } else { 0 },
-            V3::FAcGe => if m::abs(x) >= m::abs(y) { t } else { 0 },
-            V3::FAcGt => if m::abs(x) > m::abs(y) { t } else { 0 },
+            V3::FCmEq => {
+                if x == y {
+                    t
+                } else {
+                    0
+                }
+            }
+            V3::FCmGe => {
+                if x >= y {
+                    t
+                } else {
+                    0
+                }
+            }
+            V3::FCmGt => {
+                if x > y {
+                    t
+                } else {
+                    0
+                }
+            }
+            V3::FAcGe => {
+                if m::abs(x) >= m::abs(y) {
+                    t
+                } else {
+                    0
+                }
+            }
+            V3::FAcGt => {
+                if m::abs(x) > m::abs(y) {
+                    t
+                } else {
+                    0
+                }
+            }
             V3::FRecps => m::b(m::recps(x, y)),
             V3::FRsqrts => m::b(m::rsqrts(x, y)),
             _ => unreachable!("integer op in fp3"),
@@ -1402,14 +1748,62 @@ fn int3(op: V3, es: usize, a: u64, b: u64, d: u64) -> u64 {
         V3::Bsl => (d & a) | (!d & b),
         V3::Bit => (d & !b) | (a & b),
         V3::Bif => (d & b) | (a & !b),
-        V3::CmEq => if a == b { t } else { 0 },
-        V3::CmGt => if sa > sb { t } else { 0 },
-        V3::CmGe => if sa >= sb { t } else { 0 },
-        V3::CmHi => if a > b { t } else { 0 },
-        V3::CmHs => if a >= b { t } else { 0 },
-        V3::CmTst => if a & b != 0 { t } else { 0 },
-        V3::SMax | V3::SMaxP => if sa >= sb { a } else { b },
-        V3::SMin | V3::SMinP => if sa <= sb { a } else { b },
+        V3::CmEq => {
+            if a == b {
+                t
+            } else {
+                0
+            }
+        }
+        V3::CmGt => {
+            if sa > sb {
+                t
+            } else {
+                0
+            }
+        }
+        V3::CmGe => {
+            if sa >= sb {
+                t
+            } else {
+                0
+            }
+        }
+        V3::CmHi => {
+            if a > b {
+                t
+            } else {
+                0
+            }
+        }
+        V3::CmHs => {
+            if a >= b {
+                t
+            } else {
+                0
+            }
+        }
+        V3::CmTst => {
+            if a & b != 0 {
+                t
+            } else {
+                0
+            }
+        }
+        V3::SMax | V3::SMaxP => {
+            if sa >= sb {
+                a
+            } else {
+                b
+            }
+        }
+        V3::SMin | V3::SMinP => {
+            if sa <= sb {
+                a
+            } else {
+                b
+            }
+        }
         V3::UMax | V3::UMaxP => a.max(b),
         V3::UMin | V3::UMinP => a.min(b),
         V3::SAbd => (sa as i128 - sb as i128).unsigned_abs() as u64,
@@ -1450,7 +1844,11 @@ fn three(op: V3, es: usize, a: u64, b: u64, d: u64) -> u64 {
 fn fp_to_int(es: usize, v: u64, mode: u8, unsigned: bool, fbits: u32) -> u64 {
     // Scaling by a power of two is exact, so doing it in f64 matches the
     // architecture's single rounding.
-    let x = if es == 4 { f32::from_bits(v as u32) as f64 } else { f64::from_bits(v) };
+    let x = if es == 4 {
+        f32::from_bits(v as u32) as f64
+    } else {
+        f64::from_bits(v)
+    };
     if x.is_nan() {
         return 0;
     }
@@ -1473,7 +1871,11 @@ fn fp_to_int(es: usize, v: u64, mode: u8, unsigned: bool, fbits: u32) -> u64 {
 fn int_to_fp(es: usize, v: u64, unsigned: bool, fbits: u32) -> u64 {
     let scale = 2f64.powi(-(fbits as i32));
     if es == 4 {
-        let x = if unsigned { v as u32 as f64 } else { v as u32 as i32 as f64 };
+        let x = if unsigned {
+            v as u32 as f64
+        } else {
+            v as u32 as i32 as f64
+        };
         ((x * scale) as f32).to_bits() as u64
     } else if fbits == 0 {
         (if unsigned { v as f64 } else { v as i64 as f64 }).to_bits()
@@ -1490,7 +1892,9 @@ fn two(op: V2, es: usize, a: u64) -> u64 {
         V2::Cnt => (a as u8).count_ones() as u64,
         V2::Not => !a & mask(es),
         V2::Rbit => (a as u8).reverse_bits() as u64,
-        V2::Clz => ((a << (64 - bits)) | if bits < 64 { 1u64 << (63 - bits) } else { 0 }).leading_zeros().min(bits) as u64,
+        V2::Clz => ((a << (64 - bits)) | if bits < 64 { 1u64 << (63 - bits) } else { 0 })
+            .leading_zeros()
+            .min(bits) as u64,
         V2::Cls => {
             let s = sx(a, es);
             let v = if s < 0 { !s as u64 } else { s as u64 };
@@ -1499,11 +1903,41 @@ fn two(op: V2, es: usize, a: u64) -> u64 {
         }
         V2::Abs => (sx(a, es).wrapping_abs() as u64) & mask(es),
         V2::Neg => (sx(a, es).wrapping_neg() as u64) & mask(es),
-        V2::CmGt0 => if sx(a, es) > 0 { t } else { 0 },
-        V2::CmGe0 => if sx(a, es) >= 0 { t } else { 0 },
-        V2::CmEq0 => if a & mask(es) == 0 { t } else { 0 },
-        V2::CmLe0 => if sx(a, es) <= 0 { t } else { 0 },
-        V2::CmLt0 => if sx(a, es) < 0 { t } else { 0 },
+        V2::CmGt0 => {
+            if sx(a, es) > 0 {
+                t
+            } else {
+                0
+            }
+        }
+        V2::CmGe0 => {
+            if sx(a, es) >= 0 {
+                t
+            } else {
+                0
+            }
+        }
+        V2::CmEq0 => {
+            if a & mask(es) == 0 {
+                t
+            } else {
+                0
+            }
+        }
+        V2::CmLe0 => {
+            if sx(a, es) <= 0 {
+                t
+            } else {
+                0
+            }
+        }
+        V2::CmLt0 => {
+            if sx(a, es) < 0 {
+                t
+            } else {
+                0
+            }
+        }
         V2::FAbs => fpw!(es, |m| m::b(m::abs(m::f(a)))),
         V2::FNeg => fpw!(es, |m| m::b(m::neg(m::f(a)))),
         V2::FSqrt => fpw!(es, |m| m::b(m::sqrt(m::f(a)))),
@@ -1579,7 +2013,13 @@ fn reduce(vals: &[u64], f: &dyn Fn(u64, u64) -> u64) -> u64 {
 /// Execute a register-only SIMD instruction.
 pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
     match *op {
-        SimdOp::DupElem { rd, rn, esize, index, q } => {
+        SimdOp::DupElem {
+            rd,
+            rn,
+            esize,
+            index,
+            q,
+        } => {
             let es = esize as usize;
             let e = vget(st, rn).get(index as usize, es);
             let width = if q { 16 } else { 8 };
@@ -1599,18 +2039,40 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
             }
             vput(st, rd, r, width);
         }
-        SimdOp::InsGen { rd, rn, esize, index } => {
+        SimdOp::InsGen {
+            rd,
+            rn,
+            esize,
+            index,
+        } => {
             let mut r = vget(st, rd);
-            r.set(index as usize, esize as usize, gp(st, rn) & mask(esize as usize));
+            r.set(
+                index as usize,
+                esize as usize,
+                gp(st, rn) & mask(esize as usize),
+            );
             vput(st, rd, r, 16);
         }
-        SimdOp::InsElem { rd, rn, esize, dst, src } => {
+        SimdOp::InsElem {
+            rd,
+            rn,
+            esize,
+            dst,
+            src,
+        } => {
             let e = vget(st, rn).get(src as usize, esize as usize);
             let mut r = vget(st, rd);
             r.set(dst as usize, esize as usize, e);
             vput(st, rd, r, 16);
         }
-        SimdOp::ToGp { rd, rn, esize, index, signed, is64 } => {
+        SimdOp::ToGp {
+            rd,
+            rn,
+            esize,
+            index,
+            signed,
+            is64,
+        } => {
             let es = esize as usize;
             let e = vget(st, rn).get(index as usize, es);
             let v = if signed { sx(e, es) as u64 } else { e };
@@ -1619,7 +2081,12 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                 st.x[rd as usize] = v;
             }
         }
-        SimdOp::DupScalar { rd, rn, esize, index } => {
+        SimdOp::DupScalar {
+            rd,
+            rn,
+            esize,
+            index,
+        } => {
             let es = esize as usize;
             let e = vget(st, rn).get(index as usize, es);
             let mut r = Vr([0; 16]);
@@ -1650,21 +2117,47 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
             }
             vput(st, rd, r, width);
         }
-        SimdOp::Three { rd, rn, rm, op, esize, q, scalar } => {
+        SimdOp::Three {
+            rd,
+            rn,
+            rm,
+            op,
+            esize,
+            q,
+            scalar,
+        } => {
             let es = esize as usize;
-            let width = if scalar { es } else if q { 16 } else { 8 };
+            let width = if scalar {
+                es
+            } else if q {
+                16
+            } else {
+                8
+            };
             let lanes = width / es;
             let (n, m, d) = (vget(st, rn), vget(st, rm), vget(st, rd));
             let mut r = Vr([0; 16]);
             if op.is_pairwise() {
                 let half = lanes / 2;
                 for i in 0..half {
-                    r.set(i, es, three(op, es, n.get(2 * i, es), n.get(2 * i + 1, es), 0));
-                    r.set(half + i, es, three(op, es, m.get(2 * i, es), m.get(2 * i + 1, es), 0));
+                    r.set(
+                        i,
+                        es,
+                        three(op, es, n.get(2 * i, es), n.get(2 * i + 1, es), 0),
+                    );
+                    r.set(
+                        half + i,
+                        es,
+                        three(op, es, m.get(2 * i, es), m.get(2 * i + 1, es), 0),
+                    );
                 }
             } else {
                 for i in 0..lanes {
-                    r.set(i, es, three(op, es, n.get(i, es), m.get(i, es), d.get(i, es)));
+                    r.set(
+                        i,
+                        es,
+                        three(op, es, n.get(i, es), m.get(i, es), d.get(i, es)),
+                    );
                 }
             }
             vput(st, rd, r, width);
@@ -1676,7 +2169,14 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
             r.set(0, es, three(op, es, n.get(0, es), n.get(1, es), 0));
             vput(st, rd, r, es);
         }
-        SimdOp::Two { rd, rn, op, esize, q, scalar } => {
+        SimdOp::Two {
+            rd,
+            rn,
+            op,
+            esize,
+            q,
+            scalar,
+        } => {
             let es = esize as usize;
             let n = vget(st, rn);
             match op {
@@ -1702,7 +2202,11 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                     let base = if q { lanes } else { 0 };
                     for i in 0..lanes {
                         let wide = n.get(i, es * 2);
-                        let v = if op == V2::FCvtN { f64_to_f32_bits(wide) } else { wide & mask(es) };
+                        let v = if op == V2::FCvtN {
+                            f64_to_f32_bits(wide)
+                        } else {
+                            wide & mask(es)
+                        };
                         r.set(base + i, es, v);
                     }
                     vput(st, rd, r, if q { 16 } else { 8 });
@@ -1731,7 +2235,13 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                     }
                 }
                 _ => {
-                    let width = if scalar { es } else if q { 16 } else { 8 };
+                    let width = if scalar {
+                        es
+                    } else if q {
+                        16
+                    } else {
+                        8
+                    };
                     let mut r = Vr([0; 16]);
                     for i in 0..width / es {
                         r.set(i, es, two(op, es, n.get(i, es)));
@@ -1740,7 +2250,15 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                 }
             }
         }
-        SimdOp::Shift { rd, rn, op, esize, shift, q, scalar } => {
+        SimdOp::Shift {
+            rd,
+            rn,
+            op,
+            esize,
+            shift,
+            q,
+            scalar,
+        } => {
             let es = esize as usize;
             let sh = shift as u32;
             let n = vget(st, rn);
@@ -1763,13 +2281,23 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                     let mut r = Vr([0; 16]);
                     for i in 0..lanes {
                         let x = n.get(base + i, half);
-                        let v = if op == VSh::SShll { sx(x, half) as u64 } else { x };
+                        let v = if op == VSh::SShll {
+                            sx(x, half) as u64
+                        } else {
+                            x
+                        };
                         r.set(i, es, (v << sh) & mask(es));
                     }
                     vput(st, rd, r, 16);
                 }
                 _ => {
-                    let width = if scalar { es } else if q { 16 } else { 8 };
+                    let width = if scalar {
+                        es
+                    } else if q {
+                        16
+                    } else {
+                        8
+                    };
                     let bits = 8 * es as u32;
                     let mut r = Vr([0; 16]);
                     for i in 0..width / es {
@@ -1807,7 +2335,15 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                 }
             }
         }
-        SimdOp::Long { rd, rn, rm, op, signed, esize, q } => {
+        SimdOp::Long {
+            rd,
+            rn,
+            rm,
+            op,
+            signed,
+            esize,
+            q,
+        } => {
             let es = esize as usize;
             let half = es / 2;
             let lanes = 16 / es;
@@ -1841,28 +2377,74 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
             }
             vput(st, rd, r, 16);
         }
-        SimdOp::Perm { rd, rn, rm, op, esize, q } => {
+        SimdOp::Perm {
+            rd,
+            rn,
+            rm,
+            op,
+            esize,
+            q,
+        } => {
             let es = esize as usize;
             let width = if q { 16 } else { 8 };
             let lanes = width / es;
             let half = lanes / 2;
             let (n, m) = (vget(st, rn), vget(st, rm));
-            let cat = |i: usize| if i < lanes { n.get(i, es) } else { m.get(i - lanes, es) };
+            let cat = |i: usize| {
+                if i < lanes {
+                    n.get(i, es)
+                } else {
+                    m.get(i - lanes, es)
+                }
+            };
             let mut r = Vr([0; 16]);
             for i in 0..lanes {
                 let v = match op {
                     VPerm::Uzp1 => cat(2 * i),
                     VPerm::Uzp2 => cat(2 * i + 1),
-                    VPerm::Trn1 => if i % 2 == 0 { n.get(i, es) } else { m.get(i - 1, es) },
-                    VPerm::Trn2 => if i % 2 == 0 { n.get(i + 1, es) } else { m.get(i, es) },
-                    VPerm::Zip1 => if i % 2 == 0 { n.get(i / 2, es) } else { m.get(i / 2, es) },
-                    VPerm::Zip2 => if i % 2 == 0 { n.get(half + i / 2, es) } else { m.get(half + i / 2, es) },
+                    VPerm::Trn1 => {
+                        if i % 2 == 0 {
+                            n.get(i, es)
+                        } else {
+                            m.get(i - 1, es)
+                        }
+                    }
+                    VPerm::Trn2 => {
+                        if i % 2 == 0 {
+                            n.get(i + 1, es)
+                        } else {
+                            m.get(i, es)
+                        }
+                    }
+                    VPerm::Zip1 => {
+                        if i % 2 == 0 {
+                            n.get(i / 2, es)
+                        } else {
+                            m.get(i / 2, es)
+                        }
+                    }
+                    VPerm::Zip2 => {
+                        if i % 2 == 0 {
+                            n.get(half + i / 2, es)
+                        } else {
+                            m.get(half + i / 2, es)
+                        }
+                    }
                 };
                 r.set(i, es, v);
             }
             vput(st, rd, r, width);
         }
-        SimdOp::Elem { rd, rn, rm, index, op, esize, q, scalar } => {
+        SimdOp::Elem {
+            rd,
+            rn,
+            rm,
+            index,
+            op,
+            esize,
+            q,
+            scalar,
+        } => {
             let es = esize as usize;
             let (n, mreg, d) = (vget(st, rn), vget(st, rm), vget(st, rd));
             let e = mreg.get(index as usize, es);
@@ -1885,7 +2467,13 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                     vput(st, rd, r, 16);
                 }
                 _ => {
-                    let width = if scalar { es } else if q { 16 } else { 8 };
+                    let width = if scalar {
+                        es
+                    } else if q {
+                        16
+                    } else {
+                        8
+                    };
                     for i in 0..width / es {
                         let (a, old) = (n.get(i, es), d.get(i, es));
                         let v = match op {
@@ -1900,16 +2488,26 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
                 }
             }
         }
-        SimdOp::Across { rd, rn, op, esize, q } => {
+        SimdOp::Across {
+            rd,
+            rn,
+            op,
+            esize,
+            q,
+        } => {
             let es = esize as usize;
             let width = if q { 16 } else { 8 };
             let n = vget(st, rn);
             let vals: Vec<u64> = (0..width / es).map(|i| n.get(i, es)).collect();
             let (v, out) = match op {
-                VAcross::AddV => (vals.iter().fold(0u64, |a, &b| a.wrapping_add(b)) & mask(es), es),
-                VAcross::SAddLv => {
-                    (vals.iter().fold(0i64, |a, &b| a + sx(b, es)) as u64 & mask(es * 2), es * 2)
-                }
+                VAcross::AddV => (
+                    vals.iter().fold(0u64, |a, &b| a.wrapping_add(b)) & mask(es),
+                    es,
+                ),
+                VAcross::SAddLv => (
+                    vals.iter().fold(0i64, |a, &b| a + sx(b, es)) as u64 & mask(es * 2),
+                    es * 2,
+                ),
                 VAcross::UAddLv => (vals.iter().sum::<u64>() & mask(es * 2), es * 2),
                 VAcross::SMaxV => (*vals.iter().max_by_key(|&&x| sx(x, es)).unwrap(), es),
                 VAcross::SMinV => (*vals.iter().min_by_key(|&&x| sx(x, es)).unwrap(), es),
@@ -1924,7 +2522,14 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
             r.set(0, out, v);
             vput(st, rd, r, out);
         }
-        SimdOp::Tbl { rd, rn, rm, len, tbx, q } => {
+        SimdOp::Tbl {
+            rd,
+            rn,
+            rm,
+            len,
+            tbx,
+            q,
+        } => {
             let width = if q { 16 } else { 8 };
             let mut table = Vec::with_capacity(16 * len as usize);
             for k in 0..len {
@@ -1950,7 +2555,11 @@ pub fn exec(st: &mut State, op: &SimdOp) -> Result<(), String> {
 
 /// Execute a structure load or store.
 pub fn exec_mem(st: &mut State, m: &SimdMem) -> Result<(), String> {
-    let base = if m.rn == 31 { st.sp } else { st.x[m.rn as usize] };
+    let base = if m.rn == 31 {
+        st.sp
+    } else {
+        st.x[m.rn as usize]
+    };
     let es = m.esize as usize;
     let mut addr = base;
     match m.shape {
@@ -2040,25 +2649,82 @@ mod tests {
         // mov v1.s[2], v0.s[2]: the word that stopped the boot.
         assert_eq!(
             simd(0x6E14_4401),
-            SimdOp::InsElem { rd: 1, rn: 0, esize: 4, dst: 2, src: 2 }
+            SimdOp::InsElem {
+                rd: 1,
+                rn: 0,
+                esize: 4,
+                dst: 2,
+                src: 2
+            }
         );
         // mov v0.s[3], wzr
-        assert_eq!(simd(0x4E1C_1FE0), SimdOp::InsGen { rd: 0, rn: 31, esize: 4, index: 3 });
+        assert_eq!(
+            simd(0x4E1C_1FE0),
+            SimdOp::InsGen {
+                rd: 0,
+                rn: 31,
+                esize: 4,
+                index: 3
+            }
+        );
         // faddp v1.2s, v1.2s, v1.2s
         assert_eq!(
             simd(0x2E21_D421),
-            SimdOp::Three { rd: 1, rn: 1, rm: 1, op: V3::FAddP, esize: 4, q: false, scalar: false }
+            SimdOp::Three {
+                rd: 1,
+                rn: 1,
+                rm: 1,
+                op: V3::FAddP,
+                esize: 4,
+                q: false,
+                scalar: false
+            }
         );
         // fmul v2.2s, v2.2s, v3.2s
-        assert!(matches!(simd(0x2E23_DC42), SimdOp::Three { op: V3::FMul, .. }));
+        assert!(matches!(
+            simd(0x2E23_DC42),
+            SimdOp::Three { op: V3::FMul, .. }
+        ));
         // ext v1.16b, v0.16b, v0.16b, #8
-        assert_eq!(simd(0x6E00_4001), SimdOp::Ext { rd: 1, rn: 0, rm: 0, pos: 8, q: true });
+        assert_eq!(
+            simd(0x6E00_4001),
+            SimdOp::Ext {
+                rd: 1,
+                rn: 0,
+                rm: 0,
+                pos: 8,
+                q: true
+            }
+        );
         // fmul v1.4s, v1.4s, v0.s[0]
-        assert!(matches!(simd(0x4F80_9021), SimdOp::Elem { op: VElem::FMul, index: 0, esize: 4, .. }));
+        assert!(matches!(
+            simd(0x4F80_9021),
+            SimdOp::Elem {
+                op: VElem::FMul,
+                index: 0,
+                esize: 4,
+                ..
+            }
+        ));
         // mov s0, v0.s[3]
-        assert_eq!(simd(0x5E1C_0400), SimdOp::DupScalar { rd: 0, rn: 0, esize: 4, index: 3 });
+        assert_eq!(
+            simd(0x5E1C_0400),
+            SimdOp::DupScalar {
+                rd: 0,
+                rn: 0,
+                esize: 4,
+                index: 3
+            }
+        );
         // ucvtf s0, s0
-        assert!(matches!(simd(0x7E21_D800), SimdOp::Two { op: V2::UCvtF, scalar: true, .. }));
+        assert!(matches!(
+            simd(0x7E21_D800),
+            SimdOp::Two {
+                op: V2::UCvtF,
+                scalar: true,
+                ..
+            }
+        ));
         match dec(0x4D40_8100, 0) {
             Op::SimdMem(m) => {
                 assert_eq!(m.shape, Shape::Lane(2));
@@ -2092,7 +2758,10 @@ mod tests {
 
     #[test]
     fn invalid_operations_produce_the_arm_default_nan() {
-        assert_eq!(f32w::b(f32w::sub(f32::INFINITY, f32::INFINITY)), 0x7FC0_0000);
+        assert_eq!(
+            f32w::b(f32w::sub(f32::INFINITY, f32::INFINITY)),
+            0x7FC0_0000
+        );
         assert_eq!(f64w::b(f64w::sqrt(-1.0)), 0x7FF8_0000_0000_0000);
         // A signalling NaN outranks a quiet one in the second operand.
         let snan = f32::from_bits(0x7F80_0001);
@@ -2110,17 +2779,32 @@ mod tests {
         // movi v0.4s, #0x1, lsl #8 is 0x4f002420; orr v0.4s, #0xff is 0x4f0717e0
         assert_eq!(
             simd(0x4F00_2420),
-            SimdOp::Imm { rd: 0, imm: 0x0000_0100_0000_0100, kind: ImmKind::Mov, q: true }
+            SimdOp::Imm {
+                rd: 0,
+                imm: 0x0000_0100_0000_0100,
+                kind: ImmKind::Mov,
+                q: true
+            }
         );
         // fmov v0.4s, #1.0 is 0x4f03f600
         assert_eq!(
             simd(0x4F03_F600),
-            SimdOp::Imm { rd: 0, imm: 0x3F80_0000_3F80_0000, kind: ImmKind::Mov, q: true }
+            SimdOp::Imm {
+                rd: 0,
+                imm: 0x3F80_0000_3F80_0000,
+                kind: ImmKind::Mov,
+                q: true
+            }
         );
         // mvni v0.4s, #0 is 0x6f000400 -> all ones
         assert_eq!(
             simd(0x6F00_0400),
-            SimdOp::Imm { rd: 0, imm: u64::MAX, kind: ImmKind::Mov, q: true }
+            SimdOp::Imm {
+                rd: 0,
+                imm: u64::MAX,
+                kind: ImmKind::Mov,
+                q: true
+            }
         );
     }
 
@@ -2171,7 +2855,10 @@ mod estimate_tests {
         let mut bad = 0;
         for line in text.lines() {
             let f: Vec<&str> = line.split_whitespace().collect();
-            let (a, want) = (u64::from_str_radix(f[1], 16).unwrap(), u64::from_str_radix(f[2], 16).unwrap());
+            let (a, want) = (
+                u64::from_str_radix(f[1], 16).unwrap(),
+                u64::from_str_radix(f[2], 16).unwrap(),
+            );
             let got = match f[0] {
                 "recpe_s" => recip_estimate(4, a),
                 "rsqrte_s" => rsqrt_estimate(4, a),

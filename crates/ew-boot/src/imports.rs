@@ -98,7 +98,10 @@ impl ImportTable {
 
     /// Slot address to symbol name, for reporting.
     pub fn by_slot(&self) -> BTreeMap<u64, String> {
-        self.jumps.iter().map(|i| (i.slot, i.name.clone())).collect()
+        self.jumps
+            .iter()
+            .map(|i| (i.slot, i.name.clone()))
+            .collect()
     }
 
     pub fn name_at(&self, slot: u64) -> Option<&str> {
@@ -145,7 +148,8 @@ impl<'a> View<'a> {
     }
 
     fn u16(&self, addr: u64) -> Option<u16> {
-        self.slice(addr, 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+        self.slice(addr, 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
     }
 
     fn u32(&self, addr: u64) -> Option<u32> {
@@ -205,7 +209,9 @@ pub fn read(module: &Module) -> ImportTable {
     for i in 0..256u64 {
         let at = dynamic + i * 16;
         let (Some(tag), Some(value)) = (view.u64(at), view.u64(at + 8)) else {
-            table.notes.push(format!("dynamic array truncated at 0x{at:x}"));
+            table
+                .notes
+                .push(format!("dynamic array truncated at 0x{at:x}"));
             break;
         };
         if tag == DT_NULL {
@@ -226,7 +232,9 @@ pub fn read(module: &Module) -> ImportTable {
     let syment = tags.get(&DT_SYMENT).copied().unwrap_or(24);
 
     let (Some(symtab), Some(strtab)) = (table.symtab, table.strtab) else {
-        table.notes.push("dynamic table has no symbol or string table".to_string());
+        table
+            .notes
+            .push("dynamic table has no symbol or string table".to_string());
         return table;
     };
     if syment != 24 {
@@ -255,12 +263,18 @@ pub fn read(module: &Module) -> ImportTable {
                 continue;
             }
             if let Some(name) = symbol_name(symbol) {
-                table.jumps.push(Import { slot: offset, name, reloc });
+                table.jumps.push(Import {
+                    slot: offset,
+                    name,
+                    reloc,
+                });
             }
         }
         table.jumps.sort_by_key(|i| i.slot);
     } else {
-        table.notes.push("no jump-slot relocation table".to_string());
+        table
+            .notes
+            .push("no jump-slot relocation table".to_string());
     }
 
     // The general relocation table names the data symbols (C++ vtables and
@@ -281,7 +295,9 @@ pub fn read(module: &Module) -> ImportTable {
                 }
                 1025 | 257 if symbol != 0 => {
                     table.data_imports += 1;
-                    if let (Some(offset), Some(addend), Some(name)) = (view.u64(at), view.u64(at + 16), symbol_name(symbol)) {
+                    if let (Some(offset), Some(addend), Some(name)) =
+                        (view.u64(at), view.u64(at + 16), symbol_name(symbol))
+                    {
                         table.data_binds.push((offset, name, addend));
                     }
                 }
@@ -296,7 +312,9 @@ pub fn read(module: &Module) -> ImportTable {
     if let (Some(relr), Some(size)) = (tags.get(&DT_RELR).copied(), tags.get(&DT_RELRSZ).copied()) {
         let mut cursor = 0u64;
         for i in 0..size / 8 {
-            let Some(entry) = view.u64(relr + i * 8) else { break };
+            let Some(entry) = view.u64(relr + i * 8) else {
+                break;
+            };
             if entry & 1 == 0 {
                 table.relr.push(entry);
                 cursor = entry + 8;
@@ -317,7 +335,10 @@ pub fn read(module: &Module) -> ImportTable {
     }
     table.init = tags.get(&DT_INIT).copied();
     table.fini = tags.get(&DT_FINI).copied();
-    if let (Some(at), Some(size)) = (tags.get(&DT_INIT_ARRAY).copied(), tags.get(&DT_INIT_ARRAYSZ).copied()) {
+    if let (Some(at), Some(size)) = (
+        tags.get(&DT_INIT_ARRAY).copied(),
+        tags.get(&DT_INIT_ARRAYSZ).copied(),
+    ) {
         table.init_array = Some((at, size / 8));
     }
 
@@ -332,25 +353,37 @@ pub fn read(module: &Module) -> ImportTable {
         Some(count) => {
             for i in 1..count.min(1 << 20) {
                 let at = symtab + i * syment;
-                let (Some(info), Some(shndx), Some(value), Some(size)) =
-                    (view.u8(at + 4), view.u16(at + 6), view.u64(at + 8), view.u64(at + 16))
-                else {
+                let (Some(info), Some(shndx), Some(value), Some(size)) = (
+                    view.u8(at + 4),
+                    view.u16(at + 6),
+                    view.u64(at + 8),
+                    view.u64(at + 16),
+                ) else {
                     break;
                 };
                 if shndx == 0 || value == 0 {
                     continue;
                 }
                 if let Some(name) = symbol_name(i) {
-                    table.exports.push(Export { addr: value, size, name, kind: info & 0xF });
+                    table.exports.push(Export {
+                        addr: value,
+                        size,
+                        name,
+                        kind: info & 0xF,
+                    });
                 }
             }
             table.exports.sort_by_key(|e| e.addr);
         }
-        None => table.notes.push("symbol count unknown; exports not read".to_string()),
+        None => table
+            .notes
+            .push("symbol count unknown; exports not read".to_string()),
     }
 
     if tags.get(&DT_HASH).is_none() && table.jumps.is_empty() {
-        table.notes.push("no symbol hash table to validate names against".to_string());
+        table
+            .notes
+            .push("no symbol hash table to validate names against".to_string());
     }
 
     table
@@ -414,7 +447,7 @@ mod tests {
         // symbols at 0xA0: index 1 has name offset 8 in strtab
         let sym = 0xA0 + 24;
         ro[sym..sym + 4].copy_from_slice(&8u32.to_le_bytes()); // name at strtab+8
-        // strtab at 0x200
+                                                               // strtab at 0x200
         ro[0x200..0x200 + 4].copy_from_slice(b"\0nn\0");
         let name = b"nn::os::Test";
         ro[0x208..0x208 + name.len()].copy_from_slice(name);

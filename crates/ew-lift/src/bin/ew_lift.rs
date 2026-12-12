@@ -6,7 +6,7 @@
 use anyhow::{bail, Context, Result};
 use ew_lift::{
     decode, dispatch_header, emit_campaign, emit_harness, emit_module, interpreter, lift_function,
-    lift_text_in, Op, LiftOptions, RUNTIME_HEADER,
+    lift_text_in, LiftOptions, Op, RUNTIME_HEADER,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -74,9 +74,7 @@ fn run() -> Result<()> {
             }
             "--segment" => {
                 let v = value(&mut it, "--segment")?;
-                let (addr, path) = v
-                    .split_once(':')
-                    .context("--segment expects ADDR:PATH")?;
+                let (addr, path) = v.split_once(':').context("--segment expects ADDR:PATH")?;
                 let addr = u64::from_str_radix(addr.trim_start_matches("0x"), 16)
                     .context("--segment address must be hex")?;
                 args.segments.push((addr, PathBuf::from(path)));
@@ -118,8 +116,8 @@ fn run() -> Result<()> {
 
     let mut segment_bytes = Vec::new();
     for (addr, path) in &args.segments {
-        let bytes = std::fs::read(path)
-            .with_context(|| format!("reading segment {}", path.display()))?;
+        let bytes =
+            std::fs::read(path).with_context(|| format!("reading segment {}", path.display()))?;
         segment_bytes.push((*addr, bytes));
     }
     let segments: Vec<(u64, &[u8])> = segment_bytes
@@ -140,7 +138,10 @@ fn run() -> Result<()> {
     )?;
 
     println!("module:            {}", report.module);
-    println!("text:              {} bytes ({} words)", report.text_bytes, report.text_words);
+    println!(
+        "text:              {} bytes ({} words)",
+        report.text_bytes, report.text_words
+    );
     println!(
         "decode coverage:   {:.2}% of {} real words ({} padding, {} unsupported)",
         report.decode_coverage * 100.0,
@@ -155,7 +156,10 @@ fn run() -> Result<()> {
     );
     println!("basic blocks:      {}", report.blocks_lifted);
     println!("instructions:      {}", report.instructions_lifted);
-    println!("jump tables:       {} ({} targets)", report.jump_tables, report.jump_table_targets);
+    println!(
+        "jump tables:       {} ({} targets)",
+        report.jump_tables, report.jump_table_targets
+    );
     println!("unresolved edges:  {}", report.unresolved_edges);
     println!(
         "partial functions: {} budget, {} unterminated block, {} indirect",
@@ -182,7 +186,11 @@ fn run() -> Result<()> {
         if let Some(f) = target {
             let path = args.out.join("harness.c");
             std::fs::write(&path, emit_harness(&args.module, f))?;
-            println!("harness:           {} (guest 0x{:x})", path.display(), f.addr);
+            println!(
+                "harness:           {} (guest 0x{:x})",
+                path.display(),
+                f.addr
+            );
         } else {
             println!("harness:           no pure-leaf block available");
         }
@@ -194,16 +202,18 @@ fn run() -> Result<()> {
             None => println!("interpret:         no pure-leaf block available"),
             Some(f) => {
                 let mut st = interpreter::State::patterned();
-                interpreter::run_function(&mut st, f, 100_000).map_err(|e| {
-                    anyhow::anyhow!("interpreting guest 0x{:x}: {e}", f.addr)
-                })?;
+                interpreter::run_function(&mut st, f, 100_000)
+                    .map_err(|e| anyhow::anyhow!("interpreting guest 0x{:x}: {e}", f.addr))?;
                 println!(
                     "interpret:         guest 0x{:x} ({} blocks, {} instructions)",
                     f.addr,
                     f.blocks.len(),
                     f.insn_count()
                 );
-                println!("  halted={} pc=0x{:x} nzcv=0x{:x}", st.halted, st.pc, st.nzcv);
+                println!(
+                    "  halted={} pc=0x{:x} nzcv=0x{:x}",
+                    st.halted, st.pc, st.nzcv
+                );
                 for i in 0..8 {
                     println!("  x{i}=0x{:x}", st.x[i]);
                 }
@@ -214,7 +224,10 @@ fn run() -> Result<()> {
     if let Some(wanted) = args.simd_campaign {
         let (cases, expected, skipped) = build_simd_campaign(&text, wanted);
         let c_path = args.out.join("simd_campaign.c");
-        std::fs::write(&c_path, ew_lift::emit_simd_campaign(&cases, SIMD_SEEDS_PER_CASE))?;
+        std::fs::write(
+            &c_path,
+            ew_lift::emit_simd_campaign(&cases, SIMD_SEEDS_PER_CASE),
+        )?;
         std::fs::write(args.out.join("simd_expected.txt"), expected)?;
         println!(
             "simd campaign:     {} distinct encodings x {} states in {} ({} skipped: reference faulted)",
@@ -269,7 +282,10 @@ fn simd_state(seed: u32) -> interpreter::State {
 }
 
 fn state_line(addr: u64, st: &interpreter::State) -> String {
-    let mut line = format!("fn=0x{addr:x} halted={} pc={:x} nzcv={:x}", st.halted as u32, st.pc, st.nzcv);
+    let mut line = format!(
+        "fn=0x{addr:x} halted={} pc={:x} nzcv={:x}",
+        st.halted as u32, st.pc, st.nzcv
+    );
     for i in 0..31 {
         line.push_str(&format!(" x{i}={:x}", st.x[i]));
     }
@@ -376,7 +392,10 @@ fn print_families(text: &[u8]) {
         if word == 0 {
             continue;
         }
-        if matches!(decode(word, 0), Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }) {
+        if matches!(
+            decode(word, 0),
+            Op::Unsupported { .. } | Op::UnsupportedBitfield { .. }
+        ) {
             total += 1;
             *words.entry(word).or_insert(0) += 1;
             let entry = families.entry((word >> 24) & 0x7F).or_default();
@@ -388,10 +407,7 @@ fn print_families(text: &[u8]) {
     rows.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
     println!("unsupported by group (bits 30:24):");
     for (family, (count, words)) in rows.into_iter().take(20) {
-        let (word, seen) = words
-            .into_iter()
-            .max_by_key(|(_, n)| *n)
-            .unwrap_or((0, 0));
+        let (word, seen) = words.into_iter().max_by_key(|(_, n)| *n).unwrap_or((0, 0));
         println!(
             "  family 0x{family:02x}  {count:>9} words ({:.1}%)  common 0x{word:08x} x{seen}",
             count as f64 * 100.0 / total.max(1) as f64

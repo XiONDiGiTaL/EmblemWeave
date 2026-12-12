@@ -65,12 +65,15 @@ macro_rules! d2 {
 }
 
 f1!(
-    cosf, sinf, tanf, acosf, asinf, atanf, sqrtf, fabsf, floorf, ceilf, truncf, roundf, rintf, expf,
-    logf, log2f, log10f, cbrtf, exp2f, sinhf, coshf, tanhf, asinhf, acoshf, atanhf, expm1f, log1pf,
-    erff, erfcf, tgammaf, lgammaf, j0f, j1f, y0f, y1f
+    cosf, sinf, tanf, acosf, asinf, atanf, sqrtf, fabsf, floorf, ceilf, truncf, roundf, rintf,
+    expf, logf, log2f, log10f, cbrtf, exp2f, sinhf, coshf, tanhf, asinhf, acoshf, atanhf, expm1f,
+    log1pf, erff, erfcf, tgammaf, lgammaf, j0f, j1f, y0f, y1f
 );
 f2!(powf, atan2f, fmodf, fmaxf, fminf, copysignf, hypotf, remainderf, nextafterf, fdimf);
-d1!(cos, sin, tan, acos, asin, atan, sqrt, fabs, floor, ceil, trunc, round, exp, exp2, log, log2, log10);
+d1!(
+    cos, sin, tan, acos, asin, atan, sqrt, fabs, floor, ceil, trunc, round, exp, exp2, log, log2,
+    log10
+);
 d2!(pow, fmod, atan2);
 
 /// `logbf`, written as musl writes it (the libm crate does not carry it).
@@ -151,25 +154,89 @@ fn ynf(s: &mut State) -> HostResult {
 /// Register the C math family the module imports.
 pub fn register(services: &mut HostServices) {
     let table: &[(&str, fn(&mut State) -> HostResult)] = &[
-        ("cosf", cosf), ("sinf", sinf), ("tanf", tanf), ("acosf", acosf), ("asinf", asinf),
-        ("atanf", atanf), ("sqrtf", sqrtf), ("fabsf", fabsf), ("floorf", floorf), ("ceilf", ceilf),
-        ("truncf", truncf), ("roundf", roundf), ("rintf", rintf), ("expf", expf), ("logf", logf),
-        ("log2f", log2f), ("log10f", log10f), ("cbrtf", cbrtf), ("exp2f", exp2f), ("sinhf", sinhf),
-        ("coshf", coshf), ("tanhf", tanhf), ("asinhf", asinhf), ("acoshf", acoshf), ("atanhf", atanhf),
-        ("expm1f", expm1f), ("log1pf", log1pf), ("logbf", logbf), ("erff", erff), ("erfcf", erfcf),
-        ("tgammaf", tgammaf), ("lgammaf", lgammaf), ("j0f", j0f), ("j1f", j1f), ("y0f", y0f),
-        ("y1f", y1f), ("jnf", jnf), ("ynf", ynf), ("powf", powf), ("atan2f", atan2f), ("fmodf", fmodf),
-        ("fmaxf", fmaxf), ("fminf", fminf), ("copysignf", copysignf), ("hypotf", hypotf),
-        ("remainderf", remainderf), ("nextafterf", nextafterf), ("fdimf", fdimf), ("fmaf", fmaf),
-        ("ldexpf", ldexpf), ("scalbnf", scalbnf), ("ilogbf", ilogbf), ("frexpf", frexpf),
-        ("modff", modff), ("remquof", remquof), ("nanf", nanf), ("cos", cos), ("sin", sin),
-        ("tan", tan), ("acos", acos), ("asin", asin), ("atan", atan), ("sqrt", sqrt), ("fabs", fabs),
-        ("floor", floor), ("ceil", ceil), ("trunc", trunc), ("round", round), ("exp", exp),
-        ("exp2", exp2), ("log", log), ("log2", log2), ("log10", log10), ("pow", pow), ("fmod", fmod),
+        ("cosf", cosf),
+        ("sinf", sinf),
+        ("tanf", tanf),
+        ("acosf", acosf),
+        ("asinf", asinf),
+        ("atanf", atanf),
+        ("sqrtf", sqrtf),
+        ("fabsf", fabsf),
+        ("floorf", floorf),
+        ("ceilf", ceilf),
+        ("truncf", truncf),
+        ("roundf", roundf),
+        ("rintf", rintf),
+        ("expf", expf),
+        ("logf", logf),
+        ("log2f", log2f),
+        ("log10f", log10f),
+        ("cbrtf", cbrtf),
+        ("exp2f", exp2f),
+        ("sinhf", sinhf),
+        ("coshf", coshf),
+        ("tanhf", tanhf),
+        ("asinhf", asinhf),
+        ("acoshf", acoshf),
+        ("atanhf", atanhf),
+        ("expm1f", expm1f),
+        ("log1pf", log1pf),
+        ("logbf", logbf),
+        ("erff", erff),
+        ("erfcf", erfcf),
+        ("tgammaf", tgammaf),
+        ("lgammaf", lgammaf),
+        ("j0f", j0f),
+        ("j1f", j1f),
+        ("y0f", y0f),
+        ("y1f", y1f),
+        ("jnf", jnf),
+        ("ynf", ynf),
+        ("powf", powf),
+        ("atan2f", atan2f),
+        ("fmodf", fmodf),
+        ("fmaxf", fmaxf),
+        ("fminf", fminf),
+        ("copysignf", copysignf),
+        ("hypotf", hypotf),
+        ("remainderf", remainderf),
+        ("nextafterf", nextafterf),
+        ("fdimf", fdimf),
+        ("fmaf", fmaf),
+        ("ldexpf", ldexpf),
+        ("scalbnf", scalbnf),
+        ("ilogbf", ilogbf),
+        ("frexpf", frexpf),
+        ("modff", modff),
+        ("remquof", remquof),
+        ("nanf", nanf),
+        ("cos", cos),
+        ("sin", sin),
+        ("tan", tan),
+        ("acos", acos),
+        ("asin", asin),
+        ("atan", atan),
+        ("sqrt", sqrt),
+        ("fabs", fabs),
+        ("floor", floor),
+        ("ceil", ceil),
+        ("trunc", trunc),
+        ("round", round),
+        ("exp", exp),
+        ("exp2", exp2),
+        ("log", log),
+        ("log2", log2),
+        ("log10", log10),
+        ("pow", pow),
+        ("fmod", fmod),
         ("atan2", atan2),
     ];
     for (name, handler) in table {
-        services.register(name, *handler, "musl libm (via the libm crate), arguments in s/d registers, result in v0");
+        services.register(
+            name,
+            *handler,
+            "musl libm (via the libm crate), arguments in s/d registers, result in v0",
+        );
     }
 }
 
@@ -207,7 +274,10 @@ mod tests {
         s.x[0] = 0x100;
         frexpf(&mut s);
         assert_eq!(f32::from_bits(s.v[0][0] as u32), 0.5);
-        assert_eq!(i32::from_le_bytes(s.mem[0x100..0x104].try_into().unwrap()), 4);
+        assert_eq!(
+            i32::from_le_bytes(s.mem[0x100..0x104].try_into().unwrap()),
+            4
+        );
     }
 
     #[test]

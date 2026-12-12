@@ -93,7 +93,10 @@ fn run() -> Result<()> {
             "--entry" => args.entry = Some(hex(&value(&mut it, "--entry")?)?),
             "--max-steps" => args.max_steps = value(&mut it, "--max-steps")?.parse()?,
             "--max-seconds" => args.max_seconds = Some(value(&mut it, "--max-seconds")?.parse()?),
-            "--watch" => args.watch.push(u64::from_str_radix(value(&mut it, "--watch")?.trim_start_matches("0x"), 16)?),
+            "--watch" => args.watch.push(u64::from_str_radix(
+                value(&mut it, "--watch")?.trim_start_matches("0x"),
+                16,
+            )?),
             "--trace" => args.trace = value(&mut it, "--trace")?.parse()?,
             "--x0" => args.x0 = hex(&value(&mut it, "--x0")?)?,
             "--json" => args.json = Some(PathBuf::from(value(&mut it, "--json")?)),
@@ -102,7 +105,8 @@ fn run() -> Result<()> {
             "--all-calls" => args.all_calls = true,
             "--press" => {
                 let v = value(&mut it, "--press")?;
-                args.presses.push(ew_boot::hid::parse_press(&v).map_err(anyhow::Error::msg)?);
+                args.presses
+                    .push(ew_boot::hid::parse_press(&v).map_err(anyhow::Error::msg)?);
             }
             "--romfs" => args.romfs = Some(PathBuf::from(value(&mut it, "--romfs")?)),
             "--native" => args.native = Some(PathBuf::from(value(&mut it, "--native")?)),
@@ -119,14 +123,19 @@ fn run() -> Result<()> {
             "--nacp" => args.nacp = Some(PathBuf::from(value(&mut it, "--nacp")?)),
             "--language" => args.language = Some(value(&mut it, "--language")?),
             "--snapshot-at" => args.snapshot_at = Some(hex(&value(&mut it, "--snapshot-at")?)?),
-            "--snapshot-dir" => args.snapshot_dir = Some(PathBuf::from(value(&mut it, "--snapshot-dir")?)),
-            "--snapshot-steps" => args.snapshot_steps = value(&mut it, "--snapshot-steps")?.parse()?,
+            "--snapshot-dir" => {
+                args.snapshot_dir = Some(PathBuf::from(value(&mut it, "--snapshot-dir")?))
+            }
+            "--snapshot-steps" => {
+                args.snapshot_steps = value(&mut it, "--snapshot-steps")?.parse()?
+            }
             "--dump" => {
                 let v = value(&mut it, "--dump")?;
-                let (addr, count) = v
-                    .split_once(':')
-                    .context("--dump expects ADDR:COUNT")?;
-                args.dump = Some((hex(addr)?, count.parse().context("--dump count must be a number")?));
+                let (addr, count) = v.split_once(':').context("--dump expects ADDR:COUNT")?;
+                args.dump = Some((
+                    hex(addr)?,
+                    count.parse().context("--dump count must be a number")?,
+                ));
             }
             "-h" | "--help" => {
                 println!(
@@ -169,8 +178,9 @@ fn run() -> Result<()> {
         (None, Some(text)) => {
             let read = |p: &Option<PathBuf>| -> Result<Vec<u8>> {
                 match p {
-                    Some(path) => std::fs::read(path)
-                        .with_context(|| format!("reading {}", path.display())),
+                    Some(path) => {
+                        std::fs::read(path).with_context(|| format!("reading {}", path.display()))
+                    }
                     None => Ok(Vec::new()),
                 }
             };
@@ -198,7 +208,10 @@ fn run() -> Result<()> {
     if let Some(filter) = &args.imports {
         for export in &module.imports.exports {
             if export.name.contains(filter.as_str()) {
-                println!("export 0x{:08x}  {:6}  {}", export.addr, export.size, export.name);
+                println!(
+                    "export 0x{:08x}  {:6}  {}",
+                    export.addr, export.size, export.name
+                );
             }
         }
         let mut shown = 0usize;
@@ -208,7 +221,10 @@ fn run() -> Result<()> {
                 shown += 1;
             }
         }
-        println!("{shown} of {} named imports contain `{filter}`", module.imports.jumps.len());
+        println!(
+            "{shown} of {} named imports contain `{filter}`",
+            module.imports.jumps.len()
+        );
         return Ok(());
     }
 
@@ -236,8 +252,15 @@ fn run() -> Result<()> {
     for (name, addr) in &sequence {
         println!("  then:            0x{addr:x} ({name})");
     }
-    println!("imports:           {} named jump slots", module.imports.jumps.len());
-    println!("relocations:       {} relative, {} relr", module.imports.relatives.len(), module.imports.relr.len());
+    println!(
+        "imports:           {} named jump slots",
+        module.imports.jumps.len()
+    );
+    println!(
+        "relocations:       {} relative, {} relr",
+        module.imports.relatives.len(),
+        module.imports.relr.len()
+    );
 
     let mut settings = std::collections::BTreeMap::new();
     if let Some(path) = &args.nacp {
@@ -246,7 +269,10 @@ fn run() -> Result<()> {
                 println!("title:             {title} {version} (control.nacp)");
                 settings.insert("display_version".to_string(), version);
             }
-            None => println!("title:             {} is not a control.nacp", path.display()),
+            None => println!(
+                "title:             {} is not a control.nacp",
+                path.display()
+            ),
         }
     }
     if let Some(lang) = &args.language {
@@ -256,10 +282,18 @@ fn run() -> Result<()> {
         window: args.window.clone(),
         settings,
         snapshot_at: args.snapshot_at,
-        snapshot_dir: args.snapshot_at.map(|_| args.snapshot_dir.clone().unwrap_or_else(|| PathBuf::from("build/snapshot"))),
+        snapshot_dir: args.snapshot_at.map(|_| {
+            args.snapshot_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("build/snapshot"))
+        }),
         snapshot_steps: args.snapshot_steps,
         romfs: args.romfs.clone(),
-        save_dir: Some(args.save.clone().unwrap_or_else(|| PathBuf::from("build/save"))),
+        save_dir: Some(
+            args.save
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("build/save")),
+        ),
         entry,
         max_steps: args.max_steps,
         watch: args.watch.clone(),
@@ -286,7 +320,12 @@ fn run() -> Result<()> {
         native: match &args.native {
             Some(p) => {
                 let n = ew_boot::native::Native::load(p).map_err(|e| anyhow::anyhow!(e))?;
-                println!("native:            {} ({} functions, {} blocks)", p.display(), n.functions, n.blocks());
+                println!(
+                    "native:            {} ({} functions, {} blocks)",
+                    p.display(),
+                    n.functions,
+                    n.blocks()
+                );
                 Some(std::sync::Arc::new(n))
             }
             None => None,
@@ -310,7 +349,10 @@ fn run() -> Result<()> {
     println!("steps:             {}", report.steps);
     println!("function entries:  {}", report.dispatches);
     if args.native.is_some() {
-        println!("native entries:    {} ({} handed to the interpreter)", report.native_dispatches, report.native_halts);
+        println!(
+            "native entries:    {} ({} handed to the interpreter)",
+            report.native_dispatches, report.native_halts
+        );
     }
     println!("distinct funcs:    {}", report.distinct_functions);
     println!(
@@ -341,19 +383,49 @@ fn run() -> Result<()> {
         }
     }
     if let Ok(path) = std::env::var("EW_PROC_SLOTS") {
-        let text: String = report.proc_slots.iter().map(|(a, n)| format!("{a:x} {n}
-")).collect();
+        let text: String = report
+            .proc_slots
+            .iter()
+            .map(|(a, n)| {
+                format!(
+                    "{a:x} {n}
+"
+                )
+            })
+            .collect();
         let _ = std::fs::write(path, text);
     }
     if !report.recent.is_empty() {
         println!("last events before the stop:");
-        for line in report.recent.iter().rev().take(40).collect::<Vec<_>>().into_iter().rev() {
+        for line in report
+            .recent
+            .iter()
+            .rev()
+            .take(40)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
             println!("  {line}");
         }
     }
-    println!("phases completed:  {}", if report.phases.is_empty() { "none".to_string() } else { report.phases.join(", ") });
-    println!("relocated slots:   {} changed by the loader", report.relocations_changed);
-    println!("stopped:           {} (during {})", report.stop.describe(), report.phase);
+    println!(
+        "phases completed:  {}",
+        if report.phases.is_empty() {
+            "none".to_string()
+        } else {
+            report.phases.join(", ")
+        }
+    );
+    println!(
+        "relocated slots:   {} changed by the loader",
+        report.relocations_changed
+    );
+    println!(
+        "stopped:           {} (during {})",
+        report.stop.describe(),
+        report.phase
+    );
     if let Stop::Unsupported { pc, word } = report.stop {
         println!("  blocked at       0x{pc:x} (word 0x{word:08x})");
     }
@@ -361,8 +433,15 @@ fn run() -> Result<()> {
     if !report.import_calls.is_empty() {
         println!();
         println!("imports reached:");
-        for i in report.import_calls.iter().take(if args.all_calls { usize::MAX } else { 12 }) {
-            println!("  {:<64} {:>6} call(s) from 0x{:x}", i.name, i.calls, i.first_from);
+        for i in report
+            .import_calls
+            .iter()
+            .take(if args.all_calls { usize::MAX } else { 12 })
+        {
+            println!(
+                "  {:<64} {:>6} call(s) from 0x{:x}",
+                i.name, i.calls, i.first_from
+            );
         }
     }
 

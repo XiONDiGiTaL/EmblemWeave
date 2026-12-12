@@ -108,7 +108,13 @@ impl Inventory {
         let mut extensions: Vec<ExtStat> = exts.into_values().collect();
         extensions.sort_by(|a, b| b.files.cmp(&a.files).then_with(|| a.ext.cmp(&b.ext)));
 
-        Ok(Inventory { root: root.to_path_buf(), total_files, total_bytes, dirs, extensions })
+        Ok(Inventory {
+            root: root.to_path_buf(),
+            total_files,
+            total_bytes,
+            dirs,
+            extensions,
+        })
     }
 }
 
@@ -141,11 +147,21 @@ pub fn identify(payload: &[u8], name_hint: &str) -> FormatGuess {
         return FormatGuess::new("zstd", "Zstandard stream (standard)", false);
     }
     match () {
-        _ if payload.starts_with(b"FRES") => FormatGuess::new("bfres", "NintendoWare BFRES resource", false),
-        _ if payload.starts_with(b"Gfx2") => FormatGuess::new("bfres2", "NintendoWare BFRES (Switch 2) resource", false),
-        _ if payload.starts_with(b"MsgStdBn") => FormatGuess::new("msbt", "Nintendo text message archive", false),
-        _ if payload.starts_with(b"MsgPrjBn") => FormatGuess::new("msbt_project", "Nintendo message project", false),
-        _ if payload.starts_with(b"BNTX") => FormatGuess::new("bntx", "NintendoWare texture container", false),
+        _ if payload.starts_with(b"FRES") => {
+            FormatGuess::new("bfres", "NintendoWare BFRES resource", false)
+        }
+        _ if payload.starts_with(b"Gfx2") => {
+            FormatGuess::new("bfres2", "NintendoWare BFRES (Switch 2) resource", false)
+        }
+        _ if payload.starts_with(b"MsgStdBn") => {
+            FormatGuess::new("msbt", "Nintendo text message archive", false)
+        }
+        _ if payload.starts_with(b"MsgPrjBn") => {
+            FormatGuess::new("msbt_project", "Nintendo message project", false)
+        }
+        _ if payload.starts_with(b"BNTX") => {
+            FormatGuess::new("bntx", "NintendoWare texture container", false)
+        }
         _ if payload.starts_with(b"FSAR") || payload.starts_with(b"BFSAR") => {
             FormatGuess::new("bfsar", "NintendoWare sound archive", false)
         }
@@ -272,7 +288,10 @@ mod tests {
     fn identifies_common_magics() {
         assert_eq!(identify(b"FRES\0\0\0\0", "x.bfres").id, "bfres");
         assert_eq!(identify(b"MsgStdBn", "x.msbt").id, "msbt");
-        assert_eq!(identify(&[0x28, 0xb5, 0x2f, 0xfd, 0, 0], "x.zst").id, "zstd");
+        assert_eq!(
+            identify(&[0x28, 0xb5, 0x2f, 0xfd, 0, 0], "x.zst").id,
+            "zstd"
+        );
         assert_eq!(identify(b"\x1a\x45\xdf\xa3rest", "x.webm").id, "webm");
         assert_eq!(identify(b"", "x.opus").id, "opus_bank");
         assert_eq!(identify(b"????", "x.weird").id, "unknown");

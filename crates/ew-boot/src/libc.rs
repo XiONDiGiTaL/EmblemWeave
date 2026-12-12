@@ -86,11 +86,19 @@ fn strncat(s: &mut State) -> HostResult {
 
 fn toupper(s: &mut State) -> HostResult {
     let c = s.x[0] as i32;
-    HostResult::Returned(if (b'a' as i32..=b'z' as i32).contains(&c) { c - 32 } else { c } as u32 as u64)
+    HostResult::Returned(if (b'a' as i32..=b'z' as i32).contains(&c) {
+        c - 32
+    } else {
+        c
+    } as u32 as u64)
 }
 fn tolower(s: &mut State) -> HostResult {
     let c = s.x[0] as i32;
-    HostResult::Returned(if (b'A' as i32..=b'Z' as i32).contains(&c) { c + 32 } else { c } as u32 as u64)
+    HostResult::Returned(if (b'A' as i32..=b'Z' as i32).contains(&c) {
+        c + 32
+    } else {
+        c
+    } as u32 as u64)
 }
 fn islower(s: &mut State) -> HostResult {
     HostResult::Returned((b'a' as u64..=b'z' as u64).contains(&(s.x[0] & 0xFFFF_FFFF)) as u64)
@@ -146,7 +154,10 @@ fn parse_int(b: &[u8], base: u32) -> (bool, u128, bool, usize) {
     }
     let mut base = base;
     let hex_prefix = i + 1 < b.len() && b[i] == b'0' && (b[i + 1] | 0x20) == b'x';
-    if (base == 0 || base == 16) && hex_prefix && b.get(i + 2).is_some_and(|c| c.is_ascii_hexdigit()) {
+    if (base == 0 || base == 16)
+        && hex_prefix
+        && b.get(i + 2).is_some_and(|c| c.is_ascii_hexdigit())
+    {
         base = 16;
         i += 2;
     } else if base == 0 {
@@ -160,10 +171,13 @@ fn parse_int(b: &[u8], base: u32) -> (bool, u128, bool, usize) {
             Some(d) if d < base => d,
             _ => break,
         };
-        v = v.checked_mul(base as u128).and_then(|x| x.checked_add(d as u128)).unwrap_or_else(|| {
-            overflow = true;
-            u128::MAX
-        });
+        v = v
+            .checked_mul(base as u128)
+            .and_then(|x| x.checked_add(d as u128))
+            .unwrap_or_else(|| {
+                overflow = true;
+                u128::MAX
+            });
         i += 1;
     }
     if i == start {
@@ -196,7 +210,11 @@ fn strtol_like(s: &mut State, signed: bool) -> HostResult {
         let limit = if neg { 1u128 << 63 } else { (1u128 << 63) - 1 };
         if overflow || mag > limit {
             t!(set_errno(s, ERANGE));
-            if neg { i64::MIN as u64 } else { i64::MAX as u64 }
+            if neg {
+                i64::MIN as u64
+            } else {
+                i64::MAX as u64
+            }
         } else if neg {
             (mag as i128).wrapping_neg() as u64
         } else {
@@ -237,8 +255,16 @@ fn parse_float(b: &[u8]) -> Option<(f64, usize)> {
     if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
         i += 1;
     }
-    let rest: Vec<u8> = b[i..].iter().take(8).map(|c| c.to_ascii_lowercase()).collect();
-    for (word, value) in [(&b"infinity"[..], f64::INFINITY), (b"inf", f64::INFINITY), (b"nan", f64::NAN)] {
+    let rest: Vec<u8> = b[i..]
+        .iter()
+        .take(8)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    for (word, value) in [
+        (&b"infinity"[..], f64::INFINITY),
+        (b"inf", f64::INFINITY),
+        (b"nan", f64::NAN),
+    ] {
         if rest.starts_with(word) {
             let neg = b[start] == b'-';
             return Some((if neg { -value } else { value }, i + word.len()));
@@ -409,7 +435,11 @@ fn fmt_float(v: f64, conv: u8, prec: Option<usize>, alt: bool) -> String {
     let mag = v.abs();
     if !mag.is_finite() {
         let t = if mag.is_nan() { "nan" } else { "inf" };
-        return if upper { t.to_uppercase() } else { t.to_string() };
+        return if upper {
+            t.to_uppercase()
+        } else {
+            t.to_string()
+        };
     }
     let p = prec.unwrap_or(6);
     let exp_form = |p: usize| {
@@ -420,7 +450,11 @@ fn fmt_float(v: f64, conv: u8, prec: Option<usize>, alt: bool) -> String {
     let mut s = match lower {
         b'f' => {
             let s = format!("{mag:.p$}");
-            if alt && p == 0 { format!("{s}.") } else { s }
+            if alt && p == 0 {
+                format!("{s}.")
+            } else {
+                s
+            }
         }
         b'e' => exp_form(p),
         _ => {
@@ -464,7 +498,8 @@ fn format(s: &mut State, fmt: &[u8], va: &mut Va) -> Result<Vec<u8>, HostResult>
             continue;
         }
         i += 1;
-        let (mut left, mut plus, mut space, mut alt, mut zero) = (false, false, false, false, false);
+        let (mut left, mut plus, mut space, mut alt, mut zero) =
+            (false, false, false, false, false);
         while i < fmt.len() {
             match fmt[i] {
                 b'-' => left = true,
@@ -518,7 +553,17 @@ fn format(s: &mut State, fmt: &[u8], va: &mut Va) -> Result<Vec<u8>, HostResult>
         }
         let Some(&conv) = fmt.get(i) else { break };
         i += 1;
-        let sign_of = |neg: bool| if neg { "-" } else if plus { "+" } else if space { " " } else { "" };
+        let sign_of = |neg: bool| {
+            if neg {
+                "-"
+            } else if plus {
+                "+"
+            } else if space {
+                " "
+            } else {
+                ""
+            }
+        };
         match conv {
             b'%' => out.push(b'%'),
             b'd' | b'i' => {
@@ -545,8 +590,20 @@ fn format(s: &mut State, fmt: &[u8], va: &mut Va) -> Result<Vec<u8>, HostResult>
             }
             b'u' | b'x' | b'X' | b'o' | b'p' => {
                 let raw = va.int(s)?;
-                let (conv, prec, alt) = if conv == b'p' { (b'x', Some(prec.unwrap_or(0).max(16)), true) } else { (conv, prec, alt) };
-                let v = if conv == b'p' || bits >= 64 { raw } else if bits == 8 { raw as u8 as u64 } else if bits == 16 { raw as u16 as u64 } else { raw as u32 as u64 };
+                let (conv, prec, alt) = if conv == b'p' {
+                    (b'x', Some(prec.unwrap_or(0).max(16)), true)
+                } else {
+                    (conv, prec, alt)
+                };
+                let v = if conv == b'p' || bits >= 64 {
+                    raw
+                } else if bits == 8 {
+                    raw as u8 as u64
+                } else if bits == 16 {
+                    raw as u16 as u64
+                } else {
+                    raw as u32 as u64
+                };
                 let mut digits = match conv {
                     b'u' => v.to_string(),
                     b'x' => format!("{v:x}"),
@@ -577,7 +634,11 @@ fn format(s: &mut State, fmt: &[u8], va: &mut Va) -> Result<Vec<u8>, HostResult>
             }
             b's' => {
                 let p = va.int(s)?;
-                let mut text = if p == 0 { b"(null)".to_vec() } else { cstr(s, p)? };
+                let mut text = if p == 0 {
+                    b"(null)".to_vec()
+                } else {
+                    cstr(s, p)?
+                };
                 if let Some(pr) = prec {
                     text.truncate(pr);
                 }
@@ -585,7 +646,9 @@ fn format(s: &mut State, fmt: &[u8], va: &mut Va) -> Result<Vec<u8>, HostResult>
             }
             b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
                 if bits == 128 {
-                    return Err(HostResult::Unavailable("printf of long double is not implemented".into()));
+                    return Err(HostResult::Unavailable(
+                        "printf of long double is not implemented".into(),
+                    ));
                 }
                 let v = va.double(s)?;
                 let neg = v.is_sign_negative() && !v.is_nan();
@@ -638,13 +701,21 @@ fn emit(s: &mut State, buf: u64, cap: Option<u64>, text: &[u8]) -> HostResult {
 
 fn sprintf(s: &mut State) -> HostResult {
     let (buf, fmt) = (s.x[0], t!(cstr(s, s.x[1])));
-    let mut va = Va::Regs { gr: 2, vr: 0, stack: s.sp };
+    let mut va = Va::Regs {
+        gr: 2,
+        vr: 0,
+        stack: s.sp,
+    };
     let text = t!(format(s, &fmt, &mut va));
     emit(s, buf, None, &text)
 }
 fn snprintf(s: &mut State) -> HostResult {
     let (buf, cap, fmt) = (s.x[0], s.x[1], t!(cstr(s, s.x[2])));
-    let mut va = Va::Regs { gr: 3, vr: 0, stack: s.sp };
+    let mut va = Va::Regs {
+        gr: 3,
+        vr: 0,
+        stack: s.sp,
+    };
     let text = t!(format(s, &fmt, &mut va));
     emit(s, buf, Some(cap), &text)
 }
@@ -672,7 +743,11 @@ fn vsnprintf(s: &mut State) -> HostResult {
 fn sscanf(s: &mut State) -> HostResult {
     let input = t!(cstr(s, s.x[0]));
     let fmt = t!(cstr(s, s.x[1]));
-    let mut va = Va::Regs { gr: 2, vr: 0, stack: s.sp };
+    let mut va = Va::Regs {
+        gr: 2,
+        vr: 0,
+        stack: s.sp,
+    };
     let (mut i, mut k, mut assigned) = (0usize, 0usize, 0u64);
     let mut matched_any = false;
     while k < fmt.len() {
@@ -685,7 +760,12 @@ fn sscanf(s: &mut State) -> HostResult {
             continue;
         }
         if f != b'%' || fmt.get(k + 1) == Some(&b'%') {
-            let want = if f == b'%' { k += 1; b'%' } else { f };
+            let want = if f == b'%' {
+                k += 1;
+                b'%'
+            } else {
+                f
+            };
             if input.get(i) != Some(&want) {
                 break;
             }
@@ -707,7 +787,9 @@ fn sscanf(s: &mut State) -> HostResult {
         loop {
             match fmt.get(k) {
                 Some(b'h') => bits = if bits == 16 { 8 } else { 16 },
-                Some(b'l') | Some(b'j') | Some(b'z') | Some(b't') => bits = if bits == 64 { 64 } else { 64 },
+                Some(b'l') | Some(b'j') | Some(b'z') | Some(b't') => {
+                    bits = if bits == 64 { 64 } else { 64 }
+                }
                 Some(b'L') => bits = 128,
                 _ => break,
             }
@@ -720,7 +802,13 @@ fn sscanf(s: &mut State) -> HostResult {
                 i += 1;
             }
         }
-        let field_end = |i: usize| if width == 0 { input.len() } else { (i + width).min(input.len()) };
+        let field_end = |i: usize| {
+            if width == 0 {
+                input.len()
+            } else {
+                (i + width).min(input.len())
+            }
+        };
         let end = field_end(i);
         match conv {
             b'd' | b'i' | b'u' | b'x' | b'X' | b'o' => {
@@ -737,7 +825,11 @@ fn sscanf(s: &mut State) -> HostResult {
                 i += used;
                 matched_any = true;
                 if !suppress {
-                    let v = if neg { (mag as u64).wrapping_neg() } else { mag as u64 };
+                    let v = if neg {
+                        (mag as u64).wrapping_neg()
+                    } else {
+                        mag as u64
+                    };
                     let p = t!(va.int(s));
                     let bytes = match bits {
                         8 => vec![v as u8],
@@ -751,7 +843,9 @@ fn sscanf(s: &mut State) -> HostResult {
             }
             b'f' | b'e' | b'g' | b'E' | b'G' | b'a' => {
                 let Some((v, used)) = parse_float(&input[i..end]) else {
-                    return HostResult::Unavailable("sscanf of a hexadecimal float is not implemented".into());
+                    return HostResult::Unavailable(
+                        "sscanf of a hexadecimal float is not implemented".into(),
+                    );
                 };
                 if used == 0 {
                     break;
@@ -760,7 +854,11 @@ fn sscanf(s: &mut State) -> HostResult {
                 matched_any = true;
                 if !suppress {
                     let p = t!(va.int(s));
-                    let bytes = if bits == 64 { v.to_le_bytes().to_vec() } else { (v as f32).to_le_bytes().to_vec() };
+                    let bytes = if bits == 64 {
+                        v.to_le_bytes().to_vec()
+                    } else {
+                        (v as f32).to_le_bytes().to_vec()
+                    };
                     t!(write_bytes(s, p, &bytes));
                     assigned += 1;
                 }
@@ -807,7 +905,10 @@ fn sscanf(s: &mut State) -> HostResult {
                     k += 1;
                 }
                 while k < fmt.len() && fmt[k] != b']' {
-                    if fmt[k] == b'-' && !set.is_empty() && fmt.get(k + 1).is_some_and(|&c| c != b']') {
+                    if fmt[k] == b'-'
+                        && !set.is_empty()
+                        && fmt.get(k + 1).is_some_and(|&c| c != b']')
+                    {
                         let (a, z) = (*set.last().unwrap(), fmt[k + 1]);
                         set.extend(a..=z);
                         k += 2;
@@ -840,7 +941,10 @@ fn sscanf(s: &mut State) -> HostResult {
                 }
             }
             other => {
-                return HostResult::Unavailable(format!("sscanf conversion %{} is not implemented", other as char))
+                return HostResult::Unavailable(format!(
+                    "sscanf conversion %{} is not implemented",
+                    other as char
+                ))
             }
         }
     }
@@ -857,7 +961,9 @@ fn fopen(s: &mut State) -> HostResult {
     let path = String::from_utf8_lossy(&t!(cstr(s, s.x[0]))).into_owned();
     let mode = String::from_utf8_lossy(&t!(cstr(s, s.x[1]))).into_owned();
     if mode.contains(['w', 'a', '+']) {
-        return HostResult::Unavailable(format!("fopen(\"{path}\", \"{mode}\"): writing through stdio is not implemented"));
+        return HostResult::Unavailable(format!(
+            "fopen(\"{path}\", \"{mode}\"): writing through stdio is not implemented"
+        ));
     }
     let (host, _) = t!(crate::fs::resolve(s, &path));
     if !host.is_file() {
@@ -872,8 +978,18 @@ fn fopen(s: &mut State) -> HostResult {
 }
 
 fn file_of(s: &State, h: u64) -> Result<(std::path::PathBuf, u64), HostResult> {
-    let (path, _) = s.host.files.get(&h).cloned().ok_or_else(|| HostResult::Unavailable(format!("FILE* 0x{h:x} is not open")))?;
-    let pos = s.host.named.get(&format!("filepos:{h:x}")).copied().unwrap_or(0);
+    let (path, _) = s
+        .host
+        .files
+        .get(&h)
+        .cloned()
+        .ok_or_else(|| HostResult::Unavailable(format!("FILE* 0x{h:x} is not open")))?;
+    let pos = s
+        .host
+        .named
+        .get(&format!("filepos:{h:x}"))
+        .copied()
+        .unwrap_or(0);
     Ok((path, pos))
 }
 
@@ -891,10 +1007,16 @@ fn fread(s: &mut State) -> HostResult {
     if let Err(e) = r {
         return HostResult::Unavailable(format!("fread {}: {e}", path.display()));
     }
-    let whole = if size == 0 { 0 } else { bytes.len() as u64 / size };
+    let whole = if size == 0 {
+        0
+    } else {
+        bytes.len() as u64 / size
+    };
     bytes.truncate((whole * size) as usize);
     t!(write_bytes(s, buf, &bytes));
-    s.host.named.insert(format!("filepos:{h:x}"), pos + bytes.len() as u64);
+    s.host
+        .named
+        .insert(format!("filepos:{h:x}"), pos + bytes.len() as u64);
     HostResult::Returned(whole)
 }
 
@@ -958,9 +1080,12 @@ fn pthread_cond_clockwait(s: &mut State) -> HostResult {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
             let rel = abs_ns.saturating_sub(now);
-            crate::threads::now_ticks() + ((rel * crate::threads::TICK_FREQ as u128) / 1_000_000_000) as u64
+            crate::threads::now_ticks()
+                + ((rel * crate::threads::TICK_FREQ as u128) / 1_000_000_000) as u64
         }
-        other => return HostResult::Unavailable(format!("pthread_cond_clockwait on clock {other}")),
+        other => {
+            return HostResult::Unavailable(format!("pthread_cond_clockwait on clock {other}"))
+        }
     };
     t!(crate::threads::cv_enter(s));
     s.x[3] = deadline;
@@ -978,7 +1103,10 @@ fn clockwait_resume(s: &mut State) -> HostResult {
         s.x[6] = ETIMEDOUT;
         return crate::threads::cv_relock(s);
     }
-    HostResult::Block { resume: clockwait_resume, timed: true }
+    HostResult::Block {
+        resume: clockwait_resume,
+        timed: true,
+    }
 }
 
 /// `std::thread::detach()`: the thread runs on by itself. A `std::thread`
@@ -988,7 +1116,9 @@ fn clockwait_resume(s: &mut State) -> HostResult {
 fn std_thread_detach(s: &mut State) -> HostResult {
     let this = s.x[0];
     if t!(r64(s, this)) == 0 {
-        return HostResult::Unavailable("std::thread::detach on a thread that is not joinable".into());
+        return HostResult::Unavailable(
+            "std::thread::detach on a thread that is not joinable".into(),
+        );
     }
     t!(write_bytes(s, this, &0u64.to_le_bytes()));
     HostResult::Returned(0)
@@ -998,7 +1128,9 @@ fn std_thread_detach(s: &mut State) -> HostResult {
 fn std_thread_destroy(s: &mut State) -> HostResult {
     let this = s.x[0];
     if t!(r64(s, this)) != 0 {
-        return HostResult::Unavailable("a joinable std::thread was destroyed, which calls std::terminate".into());
+        return HostResult::Unavailable(
+            "a joinable std::thread was destroyed, which calls std::terminate".into(),
+        );
     }
     HostResult::Returned(0)
 }
@@ -1025,11 +1157,24 @@ fn pthread_setspecific(s: &mut State) -> HostResult {
 /// 1 MiB stack from the host arena, started immediately.
 fn pthread_create(s: &mut State) -> HostResult {
     let (out, start, arg) = (s.x[0], s.x[2], s.x[3]);
-    let object = t!(s.host.allocate(0x200, 0x100).map_err(HostResult::Unavailable));
-    let stack = t!(s.host.allocate(1 << 20, 0x1000).map_err(HostResult::Unavailable));
+    let object = t!(s
+        .host
+        .allocate(0x200, 0x100)
+        .map_err(HostResult::Unavailable));
+    let stack = t!(s
+        .host
+        .allocate(1 << 20, 0x1000)
+        .map_err(HostResult::Unavailable));
     s.host.threads.insert(
         object,
-        ThreadInfo { entry: start, arg, stack_top: stack + (1 << 20), priority: 44, started: true, ..Default::default() },
+        ThreadInfo {
+            entry: start,
+            arg,
+            stack_top: stack + (1 << 20),
+            priority: 44,
+            started: true,
+            ..Default::default()
+        },
     );
     s.host.thread_starts += 1;
     t!(write_bytes(s, out, &object.to_le_bytes()));
@@ -1048,7 +1193,11 @@ fn rand(s: &mut State) -> HostResult {
 }
 
 fn assert_fail(s: &mut State) -> HostResult {
-    let text = |a: u64| c_string(s, a, 512).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let text = |a: u64| {
+        c_string(s, a, 512)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default()
+    };
     HostResult::Unavailable(format!(
         "the game failed an assertion: `{}` at {}:{} in {}",
         text(s.x[0]),
@@ -1059,7 +1208,11 @@ fn assert_fail(s: &mut State) -> HostResult {
 }
 
 fn setlocale(s: &mut State) -> HostResult {
-    let wanted = if s.x[1] == 0 { Vec::new() } else { t!(cstr(s, s.x[1])) };
+    let wanted = if s.x[1] == 0 {
+        Vec::new()
+    } else {
+        t!(cstr(s, s.x[1]))
+    };
     if !(wanted.is_empty() || wanted == b"C" || wanted == b"POSIX") {
         return HostResult::Returned(0);
     }
@@ -1085,7 +1238,10 @@ fn fesetenv(s: &mut State) -> HostResult {
     if p != u64::MAX {
         let fpcr = t!(r32(s, p));
         if fpcr & (3 << 22) != 0 {
-            return HostResult::Unavailable(format!("fesetenv selects rounding mode {}, and only round-to-nearest is modelled", (fpcr >> 22) & 3));
+            return HostResult::Unavailable(format!(
+                "fesetenv selects rounding mode {}, and only round-to-nearest is modelled",
+                (fpcr >> 22) & 3
+            ));
         }
     }
     HostResult::Returned(0)
@@ -1098,7 +1254,9 @@ fn fesetenv(s: &mut State) -> HostResult {
 fn fesetround(s: &mut State) -> HostResult {
     let mode = s.x[0] as u32;
     if mode & !0x0700_0000 != 0 {
-        return HostResult::Unavailable(format!("fesetround(0x{mode:x}): only round-to-nearest is modelled"));
+        return HostResult::Unavailable(format!(
+            "fesetround(0x{mode:x}): only round-to-nearest is modelled"
+        ));
     }
     HostResult::Returned(0)
 }
@@ -1111,7 +1269,11 @@ fn zstd_trace(_s: &mut State) -> HostResult {
 
 pub fn register(s: &mut HostServices) {
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("__errno_location", errno_location, "a per-thread errno word"),
+        (
+            "__errno_location",
+            errno_location,
+            "a per-thread errno word",
+        ),
         ("strcat", strcat, "standard C"),
         ("strncat", strncat, "standard C"),
         ("toupper", toupper, "C locale"),
@@ -1121,42 +1283,126 @@ pub fn register(s: &mut HostServices) {
         ("abs", abs, "standard C, abs(INT_MIN) wraps as musl does"),
         ("strcasecmp", strcasecmp, "C locale"),
         ("wmemchr", wmemchr, "32-bit wchar_t"),
-        ("strtol", strtol, "C semantics: base prefixes, saturation with ERANGE"),
-        ("strtoul", strtoul, "C semantics: negation wraps, saturation with ERANGE"),
-        ("strtoull", strtoul, "C semantics: negation wraps, saturation with ERANGE"),
+        (
+            "strtol",
+            strtol,
+            "C semantics: base prefixes, saturation with ERANGE",
+        ),
+        (
+            "strtoul",
+            strtoul,
+            "C semantics: negation wraps, saturation with ERANGE",
+        ),
+        (
+            "strtoull",
+            strtoul,
+            "C semantics: negation wraps, saturation with ERANGE",
+        ),
         ("atoi", atoi, "strtol without error reporting"),
         ("strtod", strtod, "decimal, inf and nan; correctly rounded"),
         ("strtof", strtof, "decimal, inf and nan; ERANGE on overflow"),
         ("atof", atof, "strtod without an end pointer"),
         ("sprintf", sprintf, "musl printf semantics, AAPCS64 varargs"),
-        ("snprintf", snprintf, "musl printf semantics, AAPCS64 varargs"),
-        ("vsnprintf", vsnprintf, "musl printf semantics, AAPCS64 va_list"),
+        (
+            "snprintf",
+            snprintf,
+            "musl printf semantics, AAPCS64 varargs",
+        ),
+        (
+            "vsnprintf",
+            vsnprintf,
+            "musl printf semantics, AAPCS64 va_list",
+        ),
         ("sscanf", sscanf, "integers, floats, strings, sets and %n"),
         ("fopen", fopen, "read-only stdio over the nn::fs mounts"),
-        ("fread", fread, "reads from the host file at the stream position"),
+        (
+            "fread",
+            fread,
+            "reads from the host file at the stream position",
+        ),
         ("fseek", fseek, "SEEK_SET, SEEK_CUR, SEEK_END"),
         ("ftell", ftell, "the stream position"),
         ("fclose", fclose, "releases the stream"),
-        ("pthread_mutex_lock", pthread_mutex_lock, "the scheduler's blocking mutex"),
-        ("pthread_mutex_unlock", pthread_mutex_unlock, "the scheduler's blocking mutex"),
-        ("pthread_cond_broadcast", pthread_cond_broadcast, "the scheduler's condition variable"),
-        ("pthread_cond_clockwait", pthread_cond_clockwait, "timed wait on the monotonic or realtime clock"),
-        ("pthread_key_create", pthread_key_create, "a thread-local slot"),
-        ("pthread_getspecific", pthread_getspecific, "the calling thread's slot value"),
-        ("pthread_setspecific", pthread_setspecific, "the calling thread's slot value"),
-        ("pthread_create", pthread_create, "a guest thread with a 1 MiB stack from the host arena"),
-        ("_ZNSt3__16thread6detachEv", std_thread_detach, "host threads need no joining; the handle is cleared"),
-        ("_ZNSt3__16threadD1Ev", std_thread_destroy, "a joinable thread terminates, as std::thread does"),
+        (
+            "pthread_mutex_lock",
+            pthread_mutex_lock,
+            "the scheduler's blocking mutex",
+        ),
+        (
+            "pthread_mutex_unlock",
+            pthread_mutex_unlock,
+            "the scheduler's blocking mutex",
+        ),
+        (
+            "pthread_cond_broadcast",
+            pthread_cond_broadcast,
+            "the scheduler's condition variable",
+        ),
+        (
+            "pthread_cond_clockwait",
+            pthread_cond_clockwait,
+            "timed wait on the monotonic or realtime clock",
+        ),
+        (
+            "pthread_key_create",
+            pthread_key_create,
+            "a thread-local slot",
+        ),
+        (
+            "pthread_getspecific",
+            pthread_getspecific,
+            "the calling thread's slot value",
+        ),
+        (
+            "pthread_setspecific",
+            pthread_setspecific,
+            "the calling thread's slot value",
+        ),
+        (
+            "pthread_create",
+            pthread_create,
+            "a guest thread with a 1 MiB stack from the host arena",
+        ),
+        (
+            "_ZNSt3__16thread6detachEv",
+            std_thread_detach,
+            "host threads need no joining; the handle is cleared",
+        ),
+        (
+            "_ZNSt3__16threadD1Ev",
+            std_thread_destroy,
+            "a joinable thread terminates, as std::thread does",
+        ),
         ("rand", rand, "musl's 64-bit LCG"),
-        ("__assert_fail", assert_fail, "a failed assertion stops the run with its text"),
+        (
+            "__assert_fail",
+            assert_fail,
+            "a failed assertion stops the run with its text",
+        ),
         ("setlocale", setlocale, "only the C locale exists"),
-        ("fegetenv", fegetenv, "default environment: round to nearest, no traps"),
+        (
+            "fegetenv",
+            fegetenv,
+            "default environment: round to nearest, no traps",
+        ),
         ("fesetenv", fesetenv, "accepted for round-to-nearest"),
         ("fesetround", fesetround, "accepted for round-to-nearest"),
-        ("ZSTD_trace_compress_begin", zstd_trace, "no tracer installed"),
+        (
+            "ZSTD_trace_compress_begin",
+            zstd_trace,
+            "no tracer installed",
+        ),
         ("ZSTD_trace_compress_end", zstd_trace, "no tracer installed"),
-        ("ZSTD_trace_decompress_begin", zstd_trace, "no tracer installed"),
-        ("ZSTD_trace_decompress_end", zstd_trace, "no tracer installed"),
+        (
+            "ZSTD_trace_decompress_begin",
+            zstd_trace,
+            "no tracer installed",
+        ),
+        (
+            "ZSTD_trace_decompress_end",
+            zstd_trace,
+            "no tracer installed",
+        ),
     ];
     for (name, handler, claim) in table {
         s.register(name, *handler, claim);
@@ -1180,7 +1426,11 @@ mod tests {
         let mut s = State::default();
         s.host.alloc_next = 0x80000;
         s.host.alloc_end = 0x90000;
-        put(&mut s, 0x100, "%d|%5s|%-4x|%08.3f|%e|%g|%g|%p|%%|%c|%+i|%.0f");
+        put(
+            &mut s,
+            0x100,
+            "%d|%5s|%-4x|%08.3f|%e|%g|%g|%p|%%|%c|%+i|%.0f",
+        );
         s.x[0] = 0x1000;
         s.x[1] = 0x100;
         s.x[2] = (-42i64) as u64;
@@ -1251,9 +1501,18 @@ mod tests {
         s.x[4] = 0x408;
         s.x[5] = 0x410;
         assert_eq!(sscanf(&mut s), HostResult::Returned(4));
-        assert_eq!(u32::from_le_bytes(s.mem[0x400..0x404].try_into().unwrap()), 2);
-        assert_eq!(u32::from_le_bytes(s.mem[0x404..0x408].try_into().unwrap()), 0x12);
-        assert_eq!(f32::from_le_bytes(s.mem[0x408..0x40C].try_into().unwrap()), 3.5);
+        assert_eq!(
+            u32::from_le_bytes(s.mem[0x400..0x404].try_into().unwrap()),
+            2
+        );
+        assert_eq!(
+            u32::from_le_bytes(s.mem[0x404..0x408].try_into().unwrap()),
+            0x12
+        );
+        assert_eq!(
+            f32::from_le_bytes(s.mem[0x408..0x40C].try_into().unwrap()),
+            3.5
+        );
         assert_eq!(get(&s, 0x410), "name");
     }
 
@@ -1262,6 +1521,9 @@ mod tests {
         let mut s = State::default();
         // musl: seed 0 -> 1 -> 6364136223846793006 ...; outputs seed >> 33.
         assert_eq!(rand(&mut s), HostResult::Returned(0));
-        assert_eq!(rand(&mut s), HostResult::Returned(6_364_136_223_846_793_006u64 >> 33));
+        assert_eq!(
+            rand(&mut s),
+            HostResult::Returned(6_364_136_223_846_793_006u64 >> 33)
+        );
     }
 }

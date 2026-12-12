@@ -15,7 +15,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::build_versioning::{BuildVersionManager, BuildIdentity};
+use crate::build_versioning::{BuildIdentity, BuildVersionManager};
 
 /// Object type in the store
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -154,8 +154,7 @@ impl ObjectLiftStoreManager {
     pub fn new(object_config: ObjectStoreConfig, lift_config: LiftStoreConfig) -> Result<Self> {
         fs::create_dir_all(&object_config.store_root)
             .context("Failed to create object store root")?;
-        fs::create_dir_all(&lift_config.store_root)
-            .context("Failed to create lift store root")?;
+        fs::create_dir_all(&lift_config.store_root).context("Failed to create lift store root")?;
 
         // Create subdirectories for sharding (first 2 chars of hash)
         for i in 0..256 {
@@ -167,13 +166,19 @@ impl ObjectLiftStoreManager {
         let lift_index_path = lift_config.store_root.join("lift_index.json");
 
         let objects = if object_index_path.exists() {
-            let content = fs::read_to_string(&object_index_path)
-                .context("Failed to read object index")?;
+            let content =
+                fs::read_to_string(&object_index_path).context("Failed to read object index")?;
             match serde_json::from_str(&content) {
                 Ok(obj) => obj,
                 Err(e) => {
-                    eprintln!("Warning: Failed to parse object index: {}. Starting fresh.", e);
-                    let _ = fs::rename(&object_index_path, object_index_path.with_extension("json.corrupted"));
+                    eprintln!(
+                        "Warning: Failed to parse object index: {}. Starting fresh.",
+                        e
+                    );
+                    let _ = fs::rename(
+                        &object_index_path,
+                        object_index_path.with_extension("json.corrupted"),
+                    );
                     HashMap::new()
                 }
             }
@@ -182,13 +187,19 @@ impl ObjectLiftStoreManager {
         };
 
         let lifts = if lift_index_path.exists() {
-            let content = fs::read_to_string(&lift_index_path)
-                .context("Failed to read lift index")?;
+            let content =
+                fs::read_to_string(&lift_index_path).context("Failed to read lift index")?;
             match serde_json::from_str(&content) {
                 Ok(l) => l,
                 Err(e) => {
-                    eprintln!("Warning: Failed to parse lift index: {}. Starting fresh.", e);
-                    let _ = fs::rename(&lift_index_path, lift_index_path.with_extension("json.corrupted"));
+                    eprintln!(
+                        "Warning: Failed to parse lift index: {}. Starting fresh.",
+                        e
+                    );
+                    let _ = fs::rename(
+                        &lift_index_path,
+                        lift_index_path.with_extension("json.corrupted"),
+                    );
                     HashMap::new()
                 }
             }
@@ -251,7 +262,10 @@ impl ObjectLiftStoreManager {
 
         // Create metadata
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let extension = source_path.extension().and_then(|e| e.to_str()).map(|s| s.to_string());
+        let extension = source_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_string());
         let mime_type = Self::guess_mime_type(source_path, &extension);
 
         let meta = ObjectMeta {
@@ -314,22 +328,25 @@ impl ObjectLiftStoreManager {
     /// Guess MIME type from path and extension
     fn guess_mime_type(path: &Path, extension: &Option<String>) -> Option<String> {
         let ext = extension.as_deref().unwrap_or("");
-        Some(match ext.to_lowercase().as_str() {
-            "exe" => "application/x-msdownload",
-            "dll" | "so" | "dylib" => "application/x-sharedlib",
-            "o" | "obj" => "application/x-object",
-            "pdb" => "application/x-pdb",
-            "lib" | "a" => "application/x-archive",
-            "json" => "application/json",
-            "toml" => "application/toml",
-            "txt" | "log" => "text/plain",
-            "rs" => "text/x-rust",
-            "c" | "h" => "text/x-c",
-            "cpp" | "hpp" | "cc" | "cxx" => "text/x-c++",
-            "cmake" => "text/x-cmake",
-            "ninja" => "text/x-ninja",
-            _ => "application/octet-stream",
-        }.to_string())
+        Some(
+            match ext.to_lowercase().as_str() {
+                "exe" => "application/x-msdownload",
+                "dll" | "so" | "dylib" => "application/x-sharedlib",
+                "o" | "obj" => "application/x-object",
+                "pdb" => "application/x-pdb",
+                "lib" | "a" => "application/x-archive",
+                "json" => "application/json",
+                "toml" => "application/toml",
+                "txt" | "log" => "text/plain",
+                "rs" => "text/x-rust",
+                "c" | "h" => "text/x-c",
+                "cpp" | "hpp" | "cc" | "cxx" => "text/x-c++",
+                "cmake" => "text/x-cmake",
+                "ninja" => "text/x-ninja",
+                _ => "application/octet-stream",
+            }
+            .to_string(),
+        )
     }
 
     /// Get object path in store
@@ -344,7 +361,8 @@ impl ObjectLiftStoreManager {
 
     /// Retrieve an object to a destination path
     pub fn retrieve_object(&mut self, sha256: &str, dest_path: &Path) -> Result<()> {
-        let source = self.get_object_path(sha256)
+        let source = self
+            .get_object_path(sha256)
             .ok_or_else(|| anyhow!("Object not found: {}", sha256))?;
 
         if self.object_config.enable_hardlinks {
@@ -505,7 +523,9 @@ impl ObjectLiftStoreManager {
         if self.object_config.max_objects > 0 && objects.len() > self.object_config.max_objects {
             let excess = objects.len() - self.object_config.max_objects;
             for obj in objects.iter().take(excess) {
-                if obj.ref_count <= self.object_config.min_ref_count && !to_remove.contains(&obj.sha256) {
+                if obj.ref_count <= self.object_config.min_ref_count
+                    && !to_remove.contains(&obj.sha256)
+                {
                     to_remove.push(obj.sha256.clone());
                     total_size = total_size.saturating_sub(obj.size_bytes);
                 }
@@ -518,7 +538,9 @@ impl ObjectLiftStoreManager {
                 if total_size <= self.object_config.max_total_size {
                     break;
                 }
-                if obj.ref_count <= self.object_config.min_ref_count && !to_remove.contains(&obj.sha256) {
+                if obj.ref_count <= self.object_config.min_ref_count
+                    && !to_remove.contains(&obj.sha256)
+                {
                     to_remove.push(obj.sha256.clone());
                     total_size = total_size.saturating_sub(obj.size_bytes);
                 }
@@ -529,7 +551,11 @@ impl ObjectLiftStoreManager {
         let mut removed = 0;
         for sha256 in to_remove {
             if let Some(meta) = self.objects.remove(&sha256) {
-                let path = self.object_config.store_root.join(&meta.sha256[..2]).join(&sha256);
+                let path = self
+                    .object_config
+                    .store_root
+                    .join(&meta.sha256[..2])
+                    .join(&sha256);
                 if path.exists() {
                     let _ = fs::remove_file(&path);
                 }
@@ -690,7 +716,8 @@ pub fn store_build_artifacts_on_promote(
     version_manager: &BuildVersionManager,
     build_timestamp: u64,
 ) -> Result<Vec<String>> {
-    let build = version_manager.list_versions()
+    let build = version_manager
+        .list_versions()
         .into_iter()
         .find(|v| v.timestamp_unix == build_timestamp);
 
@@ -749,7 +776,9 @@ mod tests {
         let test_file = dir.path().join("test.exe");
         fs::write(&test_file, b"fake executable content").unwrap();
 
-        let hash = store.store_object(&test_file, ObjectType::Artifact, Some(12345)).unwrap();
+        let hash = store
+            .store_object(&test_file, ObjectType::Artifact, Some(12345))
+            .unwrap();
         assert_eq!(hash.len(), 64); // SHA-256 hex
 
         let meta = store.objects.get(&hash).unwrap();
@@ -767,8 +796,12 @@ mod tests {
         let test_file = dir.path().join("test.exe");
         fs::write(&test_file, b"same content").unwrap();
 
-        let hash1 = store.store_object(&test_file, ObjectType::Artifact, Some(100)).unwrap();
-        let hash2 = store.store_object(&test_file, ObjectType::Artifact, Some(200)).unwrap();
+        let hash1 = store
+            .store_object(&test_file, ObjectType::Artifact, Some(100))
+            .unwrap();
+        let hash2 = store
+            .store_object(&test_file, ObjectType::Artifact, Some(200))
+            .unwrap();
 
         assert_eq!(hash1, hash2); // Same content = same hash
 
@@ -808,22 +841,28 @@ mod tests {
         let dir = tempdir().unwrap();
         let input_file = dir.path().join("input.cpp");
         fs::write(&input_file, b"int main() {}").unwrap();
-        let input_hash = store.store_object(&input_file, ObjectType::Source, Some(100)).unwrap();
+        let input_hash = store
+            .store_object(&input_file, ObjectType::Source, Some(100))
+            .unwrap();
 
         let output_file = dir.path().join("output.o");
         fs::write(&output_file, b"object code").unwrap();
-        let output_hash = store.store_object(&output_file, ObjectType::Intermediate, Some(100)).unwrap();
+        let output_hash = store
+            .store_object(&output_file, ObjectType::Intermediate, Some(100))
+            .unwrap();
 
         // Record lift
-        let lift_hash = store.record_lift(
-            "compile_main".to_string(),
-            vec![input_hash],
-            vec![output_hash],
-            "clang-cl -c input.cpp -o output.o".to_string(),
-            dir.path().to_string_lossy().to_string(),
-            HashMap::new(),
-            100,
-        ).unwrap();
+        let lift_hash = store
+            .record_lift(
+                "compile_main".to_string(),
+                vec![input_hash],
+                vec![output_hash],
+                "clang-cl -c input.cpp -o output.o".to_string(),
+                dir.path().to_string_lossy().to_string(),
+                HashMap::new(),
+                100,
+            )
+            .unwrap();
 
         assert_eq!(lift_hash.len(), 64);
 
@@ -841,21 +880,27 @@ mod tests {
         let dir = tempdir().unwrap();
         let input_file = dir.path().join("input.cpp");
         fs::write(&input_file, b"int main() {}").unwrap();
-        let input_hash = store.store_object(&input_file, ObjectType::Source, Some(100)).unwrap();
+        let input_hash = store
+            .store_object(&input_file, ObjectType::Source, Some(100))
+            .unwrap();
 
         let output_file = dir.path().join("output.o");
         fs::write(&output_file, b"object code").unwrap();
-        let output_hash = store.store_object(&output_file, ObjectType::Intermediate, Some(100)).unwrap();
+        let output_hash = store
+            .store_object(&output_file, ObjectType::Intermediate, Some(100))
+            .unwrap();
 
-        let lift_hash = store.record_lift(
-            "compile_main".to_string(),
-            vec![input_hash.clone()],
-            vec![output_hash],
-            "clang-cl -c input.cpp -o output.o".to_string(),
-            dir.path().to_string_lossy().to_string(),
-            HashMap::new(),
-            100,
-        ).unwrap();
+        let lift_hash = store
+            .record_lift(
+                "compile_main".to_string(),
+                vec![input_hash.clone()],
+                vec![output_hash],
+                "clang-cl -c input.cpp -o output.o".to_string(),
+                dir.path().to_string_lossy().to_string(),
+                HashMap::new(),
+                100,
+            )
+            .unwrap();
 
         // Same inputs - can reuse
         assert!(store.can_reuse_lift(&lift_hash, std::slice::from_ref(&input_hash)));
@@ -863,7 +908,9 @@ mod tests {
         // Different inputs - cannot reuse
         let other_file = dir.path().join("other.cpp");
         fs::write(&other_file, b"void foo() {}").unwrap();
-        let other_hash = store.store_object(&other_file, ObjectType::Source, Some(100)).unwrap();
+        let other_hash = store
+            .store_object(&other_file, ObjectType::Source, Some(100))
+            .unwrap();
         assert!(!store.can_reuse_lift(&lift_hash, &[other_hash]));
     }
 
@@ -876,7 +923,9 @@ mod tests {
         let test_file = dir.path().join("test.exe");
         fs::write(&test_file, b"content").unwrap();
 
-        store.store_object(&test_file, ObjectType::Artifact, Some(100)).unwrap();
+        store
+            .store_object(&test_file, ObjectType::Artifact, Some(100))
+            .unwrap();
 
         let stats = store.get_object_stats();
         assert_eq!(stats.total_objects, 1);
@@ -913,13 +962,16 @@ mod phase_d_tests {
     #[test]
     fn test_corrupted_object_index_recovery() {
         let (object_config, lift_config) = create_test_configs();
-        let mut store = ObjectLiftStoreManager::new(object_config.clone(), lift_config.clone()).unwrap();
+        let mut store =
+            ObjectLiftStoreManager::new(object_config.clone(), lift_config.clone()).unwrap();
 
         let dir = tempdir().unwrap();
         let test_file = dir.path().join("test.exe");
         fs::write(&test_file, b"executable content").unwrap();
 
-        store.store_object(&test_file, ObjectType::Artifact, Some(100)).unwrap();
+        store
+            .store_object(&test_file, ObjectType::Artifact, Some(100))
+            .unwrap();
         assert_eq!(store.objects.len(), 1);
 
         // Corrupt the object index file
@@ -934,26 +986,33 @@ mod phase_d_tests {
     #[test]
     fn test_corrupted_lift_index_recovery() {
         let (object_config, lift_config) = create_test_configs();
-        let mut store = ObjectLiftStoreManager::new(object_config.clone(), lift_config.clone()).unwrap();
+        let mut store =
+            ObjectLiftStoreManager::new(object_config.clone(), lift_config.clone()).unwrap();
 
         let dir = tempdir().unwrap();
         let input_file = dir.path().join("input.cpp");
         fs::write(&input_file, b"int main() {}").unwrap();
-        let input_hash = store.store_object(&input_file, ObjectType::Source, Some(100)).unwrap();
+        let input_hash = store
+            .store_object(&input_file, ObjectType::Source, Some(100))
+            .unwrap();
 
         let output_file = dir.path().join("output.o");
         fs::write(&output_file, b"object code").unwrap();
-        let output_hash = store.store_object(&output_file, ObjectType::Intermediate, Some(100)).unwrap();
+        let output_hash = store
+            .store_object(&output_file, ObjectType::Intermediate, Some(100))
+            .unwrap();
 
-        store.record_lift(
-            "compile_main".to_string(),
-            vec![input_hash],
-            vec![output_hash],
-            "clang-cl -c input.cpp -o output.o".to_string(),
-            dir.path().to_string_lossy().to_string(),
-            HashMap::new(),
-            100,
-        ).unwrap();
+        store
+            .record_lift(
+                "compile_main".to_string(),
+                vec![input_hash],
+                vec![output_hash],
+                "clang-cl -c input.cpp -o output.o".to_string(),
+                dir.path().to_string_lossy().to_string(),
+                HashMap::new(),
+                100,
+            )
+            .unwrap();
         assert_eq!(store.lifts.len(), 1);
 
         // Corrupt the lift index file
@@ -975,7 +1034,9 @@ mod phase_d_tests {
         let test_file = dir.path().join("test.exe");
         fs::write(&test_file, b"original content").unwrap();
 
-        let hash = store.store_object(&test_file, ObjectType::Artifact, Some(100)).unwrap();
+        let hash = store
+            .store_object(&test_file, ObjectType::Artifact, Some(100))
+            .unwrap();
 
         // Verify content matches hash
         let meta = store.objects.get(&hash).unwrap();
@@ -999,9 +1060,15 @@ mod phase_d_tests {
         fs::write(&test_file, b"shared library").unwrap();
 
         // Store same object for multiple builds
-        let hash1 = store.store_object(&test_file, ObjectType::Artifact, Some(100)).unwrap();
-        let hash2 = store.store_object(&test_file, ObjectType::Artifact, Some(200)).unwrap();
-        let hash3 = store.store_object(&test_file, ObjectType::Artifact, Some(300)).unwrap();
+        let hash1 = store
+            .store_object(&test_file, ObjectType::Artifact, Some(100))
+            .unwrap();
+        let hash2 = store
+            .store_object(&test_file, ObjectType::Artifact, Some(200))
+            .unwrap();
+        let hash3 = store
+            .store_object(&test_file, ObjectType::Artifact, Some(300))
+            .unwrap();
 
         assert_eq!(hash1, hash2);
         assert_eq!(hash2, hash3);
@@ -1030,7 +1097,9 @@ mod phase_d_tests {
         let test_file = dir.path().join("test.exe");
         fs::write(&test_file, b"executable content").unwrap();
 
-        let hash = store.store_object(&test_file, ObjectType::Artifact, Some(100)).unwrap();
+        let hash = store
+            .store_object(&test_file, ObjectType::Artifact, Some(100))
+            .unwrap();
 
         // On Windows, if hardlinks not supported, should fall back to copy
         let content_path = object_config_clone.store_root.join(&hash[0..2]).join(&hash);
@@ -1049,21 +1118,27 @@ mod phase_d_tests {
         let dir = tempdir().unwrap();
         let input_file = dir.path().join("input.cpp");
         fs::write(&input_file, b"int main() {}").unwrap();
-        let input_hash = store.store_object(&input_file, ObjectType::Source, Some(100)).unwrap();
+        let input_hash = store
+            .store_object(&input_file, ObjectType::Source, Some(100))
+            .unwrap();
 
         let output_file = dir.path().join("output.o");
         fs::write(&output_file, b"object code").unwrap();
-        let output_hash = store.store_object(&output_file, ObjectType::Intermediate, Some(100)).unwrap();
+        let output_hash = store
+            .store_object(&output_file, ObjectType::Intermediate, Some(100))
+            .unwrap();
 
-        let lift_hash = store.record_lift(
-            "compile_main".to_string(),
-            vec![input_hash.clone()],
-            vec![output_hash],
-            "clang-cl -c input.cpp -o output.o".to_string(),
-            dir.path().to_string_lossy().to_string(),
-            HashMap::new(),
-            100,
-        ).unwrap();
+        let lift_hash = store
+            .record_lift(
+                "compile_main".to_string(),
+                vec![input_hash.clone()],
+                vec![output_hash],
+                "clang-cl -c input.cpp -o output.o".to_string(),
+                dir.path().to_string_lossy().to_string(),
+                HashMap::new(),
+                100,
+            )
+            .unwrap();
 
         // Same inputs - valid
         assert!(store.can_reuse_lift(&lift_hash, std::slice::from_ref(&input_hash)));
@@ -1072,7 +1147,9 @@ mod phase_d_tests {
 
         // Modify input - should invalidate
         fs::write(&input_file, b"int main() { return 0; }").unwrap();
-        let new_input_hash = store.store_object(&input_file, ObjectType::Source, Some(200)).unwrap();
+        let new_input_hash = store
+            .store_object(&input_file, ObjectType::Source, Some(200))
+            .unwrap();
 
         // Can't reuse with new input hash
         assert!(!store.can_reuse_lift(&lift_hash, &[new_input_hash]));
@@ -1088,12 +1165,16 @@ mod phase_d_tests {
         // Add referenced object
         let ref_file = dir.path().join("referenced.exe");
         fs::write(&ref_file, b"referenced").unwrap();
-        let ref_hash = store.store_object(&ref_file, ObjectType::Artifact, Some(100)).unwrap();
+        let ref_hash = store
+            .store_object(&ref_file, ObjectType::Artifact, Some(100))
+            .unwrap();
 
         // Add unreferenced object (ref_count = 0)
         let unref_file = dir.path().join("unreferenced.dll");
         fs::write(&unref_file, b"unreferenced").unwrap();
-        let unref_hash = store.store_object(&unref_file, ObjectType::Artifact, Some(100)).unwrap();
+        let unref_hash = store
+            .store_object(&unref_file, ObjectType::Artifact, Some(100))
+            .unwrap();
         // Manually set ref_count to 0
         if let Some(meta) = store.objects.get_mut(&unref_hash) {
             meta.ref_count = 0;
@@ -1117,37 +1198,47 @@ mod phase_d_tests {
         let dir = tempdir().unwrap();
         let input_file = dir.path().join("input.cpp");
         fs::write(&input_file, b"int main() {}").unwrap();
-        let input_hash = store.store_object(&input_file, ObjectType::Source, Some(100)).unwrap();
+        let input_hash = store
+            .store_object(&input_file, ObjectType::Source, Some(100))
+            .unwrap();
 
         let output_file = dir.path().join("output.o");
         fs::write(&output_file, b"object code").unwrap();
-        let output_hash = store.store_object(&output_file, ObjectType::Intermediate, Some(100)).unwrap();
+        let output_hash = store
+            .store_object(&output_file, ObjectType::Intermediate, Some(100))
+            .unwrap();
 
         // Valid lift
-        let valid_lift = store.record_lift(
-            "valid_compile".to_string(),
-            vec![input_hash.clone()],
-            vec![output_hash.clone()],
-            "clang-cl -c input.cpp -o output.o".to_string(),
-            dir.path().to_string_lossy().to_string(),
-            HashMap::new(),
-            100,
-        ).unwrap();
+        let valid_lift = store
+            .record_lift(
+                "valid_compile".to_string(),
+                vec![input_hash.clone()],
+                vec![output_hash.clone()],
+                "clang-cl -c input.cpp -o output.o".to_string(),
+                dir.path().to_string_lossy().to_string(),
+                HashMap::new(),
+                100,
+            )
+            .unwrap();
 
         // Invalid lift (different inputs)
         let other_file = dir.path().join("other.cpp");
         fs::write(&other_file, b"void foo() {}").unwrap();
-        let other_hash = store.store_object(&other_file, ObjectType::Source, Some(100)).unwrap();
+        let other_hash = store
+            .store_object(&other_file, ObjectType::Source, Some(100))
+            .unwrap();
 
-        let invalid_lift = store.record_lift(
-            "invalid_compile".to_string(),
-            vec![other_hash],
-            vec![output_hash],
-            "clang-cl -c other.cpp -o output.o".to_string(),
-            dir.path().to_string_lossy().to_string(),
-            HashMap::new(),
-            100,
-        ).unwrap();
+        let invalid_lift = store
+            .record_lift(
+                "invalid_compile".to_string(),
+                vec![other_hash],
+                vec![output_hash],
+                "clang-cl -c other.cpp -o output.o".to_string(),
+                dir.path().to_string_lossy().to_string(),
+                HashMap::new(),
+                100,
+            )
+            .unwrap();
 
         // Manually mark as invalid
         if let Some(lift) = store.lifts.get_mut(&invalid_lift) {

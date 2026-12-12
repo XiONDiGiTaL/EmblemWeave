@@ -92,12 +92,20 @@ fn scripted(frame: u64) -> u64 {
 /// Parse `BUTTON@FRAME` or `BUTTON@FRAME+FRAMES` (held for 10 frames unless
 /// given); several buttons join with `+` before the `@`, as in `A+B@600`.
 pub fn parse_press(text: &str) -> Result<Press, String> {
-    let (names, when) = text.split_once('@').ok_or_else(|| format!("{text}: expected BUTTON@FRAME"))?;
+    let (names, when) = text
+        .split_once('@')
+        .ok_or_else(|| format!("{text}: expected BUTTON@FRAME"))?;
     let (start, frames) = match when.split_once('+') {
-        Some((s, f)) => (s, f.parse::<u64>().map_err(|_| format!("{text}: bad frame count"))?),
+        Some((s, f)) => (
+            s,
+            f.parse::<u64>()
+                .map_err(|_| format!("{text}: bad frame count"))?,
+        ),
         None => (when, 10),
     };
-    let start = start.parse::<u64>().map_err(|_| format!("{text}: bad start frame"))?;
+    let start = start
+        .parse::<u64>()
+        .map_err(|_| format!("{text}: bad start frame"))?;
     let mut buttons = 0;
     for name in names.split('+') {
         buttons |= match name.to_ascii_uppercase().as_str() {
@@ -118,7 +126,11 @@ pub fn parse_press(text: &str) -> Result<Press, String> {
             other => return Err(format!("{text}: unknown button {other}")),
         };
     }
-    Ok(Press { buttons, start, frames })
+    Ok(Press {
+        buttons,
+        start,
+        frames,
+    })
 }
 
 /// Set the controller state from a front end (a window's keyboard, say). Once
@@ -226,7 +238,10 @@ mod xinput {
             (DPAD_LEFT, button::LEFT),
             (DPAD_RIGHT, button::RIGHT),
         ];
-        let mut buttons = map.iter().filter(|(x, _)| g.buttons & x != 0).fold(0, |b, (_, n)| b | n);
+        let mut buttons = map
+            .iter()
+            .filter(|(x, _)| g.buttons & x != 0)
+            .fold(0, |b, (_, n)| b | n);
         if g.left_trigger > 0x40 {
             buttons |= button::ZL;
         }
@@ -235,9 +250,27 @@ mod xinput {
         }
         let left = (axis(g.lx), axis(g.ly));
         let right = (axis(g.rx), axis(g.ry));
-        buttons |= stick_bits(left.0, left.1, button::STICK_L_LEFT, button::STICK_L_UP, button::STICK_L_RIGHT, button::STICK_L_DOWN);
-        buttons |= stick_bits(right.0, right.1, button::STICK_R_LEFT, button::STICK_R_UP, button::STICK_R_RIGHT, button::STICK_R_DOWN);
-        Some(Pad { buttons, left, right })
+        buttons |= stick_bits(
+            left.0,
+            left.1,
+            button::STICK_L_LEFT,
+            button::STICK_L_UP,
+            button::STICK_L_RIGHT,
+            button::STICK_L_DOWN,
+        );
+        buttons |= stick_bits(
+            right.0,
+            right.1,
+            button::STICK_R_LEFT,
+            button::STICK_R_UP,
+            button::STICK_R_RIGHT,
+            button::STICK_R_DOWN,
+        );
+        Some(Pad {
+            buttons,
+            left,
+            right,
+        })
     }
 }
 
@@ -402,23 +435,53 @@ mod tests {
 
     #[test]
     fn presses_parse() {
-        assert_eq!(parse_press("A@600"), Ok(Press { buttons: button::A, start: 600, frames: 10 }));
-        assert_eq!(parse_press("a+plus@5+3"), Ok(Press { buttons: button::A | button::PLUS, start: 5, frames: 3 }));
+        assert_eq!(
+            parse_press("A@600"),
+            Ok(Press {
+                buttons: button::A,
+                start: 600,
+                frames: 10
+            })
+        );
+        assert_eq!(
+            parse_press("a+plus@5+3"),
+            Ok(Press {
+                buttons: button::A | button::PLUS,
+                start: 5,
+                frames: 3
+            })
+        );
         assert!(parse_press("Q@1").is_err());
         assert!(parse_press("A").is_err());
     }
 
     #[test]
     fn player_one_reports_the_front_end_state() {
-        set_input(Some(Pad { buttons: button::A | button::PLUS, left: (0x7FFF, 0), right: (0, 0) }));
-        let mut s = State { mem: vec![0; 0x1000], ..State::default() };
+        set_input(Some(Pad {
+            buttons: button::A | button::PLUS,
+            left: (0x7FFF, 0),
+            right: (0, 0),
+        }));
+        let mut s = State {
+            mem: vec![0; 0x1000],
+            ..State::default()
+        };
         s.mem[0x100..0x104].copy_from_slice(&NPAD_NO1.to_le_bytes());
         s.x[0] = 0x200;
         s.x[1] = 0x100;
         assert_eq!(get_full_key_state(&mut s), HostResult::Returned(0));
-        assert_eq!(u64::from_le_bytes(s.mem[0x208..0x210].try_into().unwrap()), button::A | button::PLUS);
-        assert_eq!(i32::from_le_bytes(s.mem[0x210..0x214].try_into().unwrap()), 0x7FFF);
-        assert_eq!(u32::from_le_bytes(s.mem[0x220..0x224].try_into().unwrap()) & ATTR_CONNECTED, ATTR_CONNECTED);
+        assert_eq!(
+            u64::from_le_bytes(s.mem[0x208..0x210].try_into().unwrap()),
+            button::A | button::PLUS
+        );
+        assert_eq!(
+            i32::from_le_bytes(s.mem[0x210..0x214].try_into().unwrap()),
+            0x7FFF
+        );
+        assert_eq!(
+            u32::from_le_bytes(s.mem[0x220..0x224].try_into().unwrap()) & ATTR_CONNECTED,
+            ATTR_CONNECTED
+        );
         set_input(None);
     }
 }

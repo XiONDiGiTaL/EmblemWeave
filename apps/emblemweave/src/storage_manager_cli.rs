@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use crate::storage_manager::{
-    StorageManager, StorageCleanupConfig, UnifiedStorageStats, CleanupResult,
+    CleanupResult, StorageCleanupConfig, StorageManager, UnifiedStorageStats,
 };
 
 #[derive(Parser)]
@@ -178,7 +178,12 @@ pub fn run(cli: Cli) -> Result<()> {
             println!("Done.");
         }
 
-        Commands::StoreBuild { dir, build_ts, config: build_config, git_commit } => {
+        Commands::StoreBuild {
+            dir,
+            build_ts,
+            config: build_config,
+            git_commit,
+        } => {
             println!("Storing build artifacts for build {}...", build_ts);
 
             // Create a minimal BuildIdentity for storage purposes
@@ -229,21 +234,32 @@ pub fn run(cli: Cli) -> Result<()> {
 fn print_stats_table(stats: &UnifiedStorageStats) {
     println!("Unified Storage Statistics");
     println!("==========================");
-    println!("Collected: {}", chrono::DateTime::from_timestamp(stats.collected_unix as i64, 0)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| "unknown".to_string()));
+    println!(
+        "Collected: {}",
+        chrono::DateTime::from_timestamp(stats.collected_unix as i64, 0)
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    );
     println!();
 
     // Aggregate
     println!("Aggregate:");
-    println!("  Total size:     {} ({:.2} GB)", format_size(stats.total.total_size_bytes), stats.total.total_size_bytes as f64 / 1_073_741_824.0);
+    println!(
+        "  Total size:     {} ({:.2} GB)",
+        format_size(stats.total.total_size_bytes),
+        stats.total.total_size_bytes as f64 / 1_073_741_824.0
+    );
     println!("  Total items:    {}", stats.total.total_items);
     println!();
 
     // Per system
     for (key, sys) in &stats.total.by_system {
         println!("{}:", sys.name);
-        println!("  Size:           {} ({:.2} GB)", format_size(sys.size_bytes), sys.size_bytes as f64 / 1_073_741_824.0);
+        println!(
+            "  Size:           {} ({:.2} GB)",
+            format_size(sys.size_bytes),
+            sys.size_bytes as f64 / 1_073_741_824.0
+        );
         println!("  Items:          {}", sys.item_count);
         println!("  Percentage:     {:.1}%", sys.percentage);
         println!();
@@ -257,15 +273,24 @@ fn print_stats_table(stats: &UnifiedStorageStats) {
         println!("  Failed:              {}", bv.failed_versions);
         println!("  Current:             {:?}", bv.current_version);
         println!("  Previous:            {:?}", bv.previous_version);
-        println!("  Staging size:        {}", format_size(bv.staging_size_bytes));
-        println!("  Versions size:       {}", format_size(bv.versions_size_bytes));
+        println!(
+            "  Staging size:        {}",
+            format_size(bv.staging_size_bytes)
+        );
+        println!(
+            "  Versions size:       {}",
+            format_size(bv.versions_size_bytes)
+        );
         println!();
     }
 
     if let Some(pc) = &stats.pipeline_cache {
         println!("Pipeline Cache Detail:");
         println!("  Total caches:        {}", pc.total_caches);
-        println!("  Total size:          {}", format_size(pc.total_size_bytes));
+        println!(
+            "  Total size:          {}",
+            format_size(pc.total_size_bytes)
+        );
         println!("  By GPU:              {}", pc.by_gpu.len());
         println!();
     }
@@ -273,7 +298,10 @@ fn print_stats_table(stats: &UnifiedStorageStats) {
     if let Some(os) = &stats.object_store {
         println!("Object Store Detail:");
         println!("  Total objects:       {}", os.total_objects);
-        println!("  Total size:          {}", format_size(os.total_size_bytes));
+        println!(
+            "  Total size:          {}",
+            format_size(os.total_size_bytes)
+        );
         println!("  Total refs:          {}", os.total_refs);
         println!("  Unreferenced:        {}", os.unreferenced_objects);
         println!();
@@ -284,7 +312,10 @@ fn print_stats_table(stats: &UnifiedStorageStats) {
         println!("  Total lifts:         {}", ls.total_lifts);
         println!("  Valid lifts:         {}", ls.valid_lifts);
         println!("  Invalid lifts:       {}", ls.invalid_lifts);
-        println!("  Total output size:   {}", format_size(ls.total_output_size_bytes));
+        println!(
+            "  Total output size:   {}",
+            format_size(ls.total_output_size_bytes)
+        );
         println!();
     }
 
@@ -292,7 +323,10 @@ fn print_stats_table(stats: &UnifiedStorageStats) {
         println!("Hard-link Store Detail:");
         println!("  Unique content:      {}", hl.total_unique_content);
         println!("  Total references:    {}", hl.total_references);
-        println!("  Total size:          {}", format_size(hl.total_size_bytes));
+        println!(
+            "  Total size:          {}",
+            format_size(hl.total_size_bytes)
+        );
         println!("  Deduplication ratio: {:.2}", hl.deduplication_ratio);
         println!();
     }
@@ -302,9 +336,12 @@ fn print_cleanup_result(result: &CleanupResult) {
     println!("Cleanup Result");
     println!("==============");
     println!("Dry run:         {}", result.dry_run);
-    println!("Timestamp:       {}", chrono::DateTime::from_timestamp(result.timestamp_unix as i64, 0)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| "unknown".to_string()));
+    println!(
+        "Timestamp:       {}",
+        chrono::DateTime::from_timestamp(result.timestamp_unix as i64, 0)
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    );
     println!("Bytes freed:     {}", format_size(result.bytes_freed));
     println!();
 

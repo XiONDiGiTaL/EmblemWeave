@@ -15,10 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::build_versioning::{BuildVersionManager, BuildVersioningConfig, BuildIdentity};
-use crate::pipeline_cache::{PipelineCacheManager, PipelineCacheConfig, PipelineCacheStats};
-use crate::object_store::{ObjectLiftStoreManager, ObjectStoreConfig, LiftStoreConfig, ObjectStoreStats, LiftStoreStats};
-use crate::romfs_store::{HardLinkStoreManager, HardLinkStoreConfig, HardLinkStoreStats};
+use crate::build_versioning::{BuildIdentity, BuildVersionManager, BuildVersioningConfig};
+use crate::object_store::{
+    LiftStoreConfig, LiftStoreStats, ObjectLiftStoreManager, ObjectStoreConfig, ObjectStoreStats,
+};
+use crate::pipeline_cache::{PipelineCacheConfig, PipelineCacheManager, PipelineCacheStats};
+use crate::romfs_store::{HardLinkStoreConfig, HardLinkStoreManager, HardLinkStoreStats};
 
 /// Unified storage statistics across all storage systems
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,10 +115,10 @@ impl Default for StorageCleanupConfig {
             min_successful_versions: 3,
             max_versions: 20,
             max_pipeline_cache_size: 5 * 1024 * 1024 * 1024, // 5 GB
-            max_object_store_size: 10 * 1024 * 1024 * 1024,   // 10 GB
-            max_lift_store_size: 5 * 1024 * 1024 * 1024,      // 5 GB
+            max_object_store_size: 10 * 1024 * 1024 * 1024,  // 10 GB
+            max_lift_store_size: 5 * 1024 * 1024 * 1024,     // 5 GB
             max_hardlink_store_size: 20 * 1024 * 1024 * 1024, // 20 GB
-            min_free_space: 10 * 1024 * 1024 * 1024,          // 10 GB
+            min_free_space: 10 * 1024 * 1024 * 1024,         // 10 GB
             auto_cleanup: false,
             dry_run: false,
         }
@@ -215,7 +217,9 @@ impl StorageManager {
             *borrowed = Some(BuildVersionManager::new(version_config)?);
         }
         // This is safe because we just ensured it's Some
-        Ok(std::cell::RefMut::map(borrowed, |opt| opt.as_mut().unwrap()))
+        Ok(std::cell::RefMut::map(borrowed, |opt| {
+            opt.as_mut().unwrap()
+        }))
     }
 
     /// Get or create pipeline cache manager
@@ -231,7 +235,9 @@ impl StorageManager {
             };
             *borrowed = Some(PipelineCacheManager::new(cache_config)?);
         }
-        Ok(std::cell::RefMut::map(borrowed, |opt| opt.as_mut().unwrap()))
+        Ok(std::cell::RefMut::map(borrowed, |opt| {
+            opt.as_mut().unwrap()
+        }))
     }
 
     /// Get or create object store manager
@@ -254,7 +260,9 @@ impl StorageManager {
             };
             *borrowed = Some(ObjectLiftStoreManager::new(object_config, lift_config)?);
         }
-        Ok(std::cell::RefMut::map(borrowed, |opt| opt.as_mut().unwrap()))
+        Ok(std::cell::RefMut::map(borrowed, |opt| {
+            opt.as_mut().unwrap()
+        }))
     }
 
     /// Get or create hard-link store manager
@@ -271,7 +279,9 @@ impl StorageManager {
             };
             *borrowed = Some(HardLinkStoreManager::new(config)?);
         }
-        Ok(std::cell::RefMut::map(borrowed, |opt| opt.as_mut().unwrap()))
+        Ok(std::cell::RefMut::map(borrowed, |opt| {
+            opt.as_mut().unwrap()
+        }))
     }
 
     /// Collect unified storage statistics
@@ -298,8 +308,14 @@ impl StorageManager {
 
             let (staging_size, versions_size) = self.calculate_version_sizes()?;
 
-            let successful = list.iter().filter(|v| v.status == crate::build_versioning::BuildStatus::Success).count();
-            let failed = list.iter().filter(|v| v.status == crate::build_versioning::BuildStatus::Failed).count();
+            let successful = list
+                .iter()
+                .filter(|v| v.status == crate::build_versioning::BuildStatus::Success)
+                .count();
+            let failed = list
+                .iter()
+                .filter(|v| v.status == crate::build_versioning::BuildStatus::Failed)
+                .count();
 
             let build_versions_stats = BuildVersionsStats {
                 total_versions: list.len(),
@@ -312,12 +328,15 @@ impl StorageManager {
                 versions_size_bytes: versions_size,
             };
 
-            stats.total.by_system.insert("build_versions".to_string(), SystemStats {
-                name: "Build Versions".to_string(),
-                size_bytes: build_versions_stats.total_size_bytes,
-                item_count: build_versions_stats.total_versions,
-                percentage: 0.0, // Will be calculated later
-            });
+            stats.total.by_system.insert(
+                "build_versions".to_string(),
+                SystemStats {
+                    name: "Build Versions".to_string(),
+                    size_bytes: build_versions_stats.total_size_bytes,
+                    item_count: build_versions_stats.total_versions,
+                    percentage: 0.0, // Will be calculated later
+                },
+            );
 
             stats.build_versions = Some(build_versions_stats);
         }
@@ -325,12 +344,15 @@ impl StorageManager {
         // Pipeline cache stats
         if let Ok(pcm) = self.get_pipeline_cache_manager() {
             let cache_stats = pcm.get_stats();
-            stats.total.by_system.insert("pipeline_cache".to_string(), SystemStats {
-                name: "Pipeline Cache".to_string(),
-                size_bytes: cache_stats.total_size_bytes,
-                item_count: cache_stats.total_caches,
-                percentage: 0.0,
-            });
+            stats.total.by_system.insert(
+                "pipeline_cache".to_string(),
+                SystemStats {
+                    name: "Pipeline Cache".to_string(),
+                    size_bytes: cache_stats.total_size_bytes,
+                    item_count: cache_stats.total_caches,
+                    percentage: 0.0,
+                },
+            );
             stats.pipeline_cache = Some(cache_stats);
         }
 
@@ -339,18 +361,24 @@ impl StorageManager {
             let obj_stats = om.get_object_stats();
             let lift_stats = om.get_lift_stats();
 
-            stats.total.by_system.insert("object_store".to_string(), SystemStats {
-                name: "Object Store".to_string(),
-                size_bytes: obj_stats.total_size_bytes,
-                item_count: obj_stats.total_objects,
-                percentage: 0.0,
-            });
-            stats.total.by_system.insert("lift_store".to_string(), SystemStats {
-                name: "Lift Store".to_string(),
-                size_bytes: lift_stats.total_output_size_bytes,
-                item_count: lift_stats.total_lifts,
-                percentage: 0.0,
-            });
+            stats.total.by_system.insert(
+                "object_store".to_string(),
+                SystemStats {
+                    name: "Object Store".to_string(),
+                    size_bytes: obj_stats.total_size_bytes,
+                    item_count: obj_stats.total_objects,
+                    percentage: 0.0,
+                },
+            );
+            stats.total.by_system.insert(
+                "lift_store".to_string(),
+                SystemStats {
+                    name: "Lift Store".to_string(),
+                    size_bytes: lift_stats.total_output_size_bytes,
+                    item_count: lift_stats.total_lifts,
+                    percentage: 0.0,
+                },
+            );
 
             stats.object_store = Some(obj_stats);
             stats.lift_store = Some(lift_stats);
@@ -359,12 +387,15 @@ impl StorageManager {
         // Hard-link store stats
         if let Ok(hm) = self.get_hardlink_store_manager() {
             let hl_stats = hm.get_stats();
-            stats.total.by_system.insert("hardlink_store".to_string(), SystemStats {
-                name: "Hard-link Store".to_string(),
-                size_bytes: hl_stats.total_size_bytes,
-                item_count: hl_stats.total_unique_content,
-                percentage: 0.0,
-            });
+            stats.total.by_system.insert(
+                "hardlink_store".to_string(),
+                SystemStats {
+                    name: "Hard-link Store".to_string(),
+                    size_bytes: hl_stats.total_size_bytes,
+                    item_count: hl_stats.total_unique_content,
+                    percentage: 0.0,
+                },
+            );
             stats.hardlink_store = Some(hl_stats);
         }
 
@@ -437,7 +468,9 @@ impl StorageManager {
         if let Ok(mut vm) = self.get_version_manager() {
             if !dry_run {
                 let removed = vm.cleanup_old_versions()?;
-                result.items_removed.insert("build_versions".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("build_versions".to_string(), removed);
             }
         }
 
@@ -445,7 +478,9 @@ impl StorageManager {
         if let Ok(mut pcm) = self.get_pipeline_cache_manager() {
             if !dry_run {
                 let removed = pcm.cleanup()?;
-                result.items_removed.insert("pipeline_cache".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("pipeline_cache".to_string(), removed);
             }
         }
 
@@ -453,7 +488,9 @@ impl StorageManager {
         if let Ok(mut om) = self.get_object_store_manager() {
             if !dry_run {
                 let removed = om.cleanup_objects()?;
-                result.items_removed.insert("object_store".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("object_store".to_string(), removed);
             }
         }
 
@@ -461,7 +498,9 @@ impl StorageManager {
         if let Ok(mut om) = self.get_object_store_manager() {
             if !dry_run {
                 let removed = om.cleanup_lifts()?;
-                result.items_removed.insert("lift_store".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("lift_store".to_string(), removed);
             }
         }
 
@@ -469,7 +508,9 @@ impl StorageManager {
         if let Ok(mut hm) = self.get_hardlink_store_manager() {
             if !dry_run {
                 let removed = hm.cleanup()?;
-                result.items_removed.insert("hardlink_store".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("hardlink_store".to_string(), removed);
             }
         }
 
@@ -509,7 +550,9 @@ impl StorageManager {
         if let Ok(mut vm) = self.get_version_manager() {
             if !dry_run {
                 let removed = vm.cleanup_old_versions()?;
-                result.items_removed.insert("build_versions".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("build_versions".to_string(), removed);
             }
         }
 
@@ -517,7 +560,9 @@ impl StorageManager {
         if let Ok(mut pcm) = self.get_pipeline_cache_manager() {
             if !dry_run {
                 let removed = pcm.cleanup()?;
-                result.items_removed.insert("pipeline_cache".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("pipeline_cache".to_string(), removed);
             }
         }
 
@@ -525,7 +570,9 @@ impl StorageManager {
         if let Ok(mut om) = self.get_object_store_manager() {
             if !dry_run {
                 let removed = om.cleanup_objects()?;
-                result.items_removed.insert("object_store".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("object_store".to_string(), removed);
             }
         }
 
@@ -533,7 +580,9 @@ impl StorageManager {
         if let Ok(mut om) = self.get_object_store_manager() {
             if !dry_run {
                 let removed = om.cleanup_lifts()?;
-                result.items_removed.insert("lift_store".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("lift_store".to_string(), removed);
             }
         }
 
@@ -541,7 +590,9 @@ impl StorageManager {
         if let Ok(mut hm) = self.get_hardlink_store_manager() {
             if !dry_run {
                 let removed = hm.cleanup()?;
-                result.items_removed.insert("hardlink_store".to_string(), removed);
+                result
+                    .items_removed
+                    .insert("hardlink_store".to_string(), removed);
             }
         }
 
@@ -563,21 +614,33 @@ impl StorageManager {
         // Store in object store
         if let Ok(mut om) = self.get_object_store_manager() {
             if let Ok(vm) = self.get_version_manager() {
-                let _ = crate::object_store::store_build_artifacts_on_promote(&mut *om, &*vm, build_clone.timestamp_unix);
+                let _ = crate::object_store::store_build_artifacts_on_promote(
+                    &mut *om,
+                    &*vm,
+                    build_clone.timestamp_unix,
+                );
             }
         }
 
         // Build RomFS in hard-link store
         if let Ok(mut hm) = self.get_hardlink_store_manager() {
             if let Ok(vm) = self.get_version_manager() {
-                let _ = crate::romfs_store::build_romfs_on_promote(&mut *hm, &*vm, build_clone.timestamp_unix);
+                let _ = crate::romfs_store::build_romfs_on_promote(
+                    &mut *hm,
+                    &*vm,
+                    build_clone.timestamp_unix,
+                );
             }
         }
 
         // Migrate pipeline cache for this build
         if let Ok(mut pcm) = self.get_pipeline_cache_manager() {
             if let Ok(vm) = self.get_version_manager() {
-                let _ = crate::pipeline_cache::migrate_cache_on_promote(&*vm, &mut *pcm, build_clone.timestamp_unix);
+                let _ = crate::pipeline_cache::migrate_cache_on_promote(
+                    &*vm,
+                    &mut *pcm,
+                    build_clone.timestamp_unix,
+                );
             }
         }
 
@@ -597,7 +660,10 @@ fn existing_parent(path: &Path) -> Result<PathBuf> {
     let mut probe = path.to_path_buf();
     while !probe.exists() {
         if !probe.pop() {
-            return Err(anyhow::anyhow!("no existing folder above {}", path.display()));
+            return Err(anyhow::anyhow!(
+                "no existing folder above {}",
+                path.display()
+            ));
         }
     }
     Ok(probe)
@@ -650,7 +716,11 @@ pub(crate) fn disk_space(path: &Path) -> Result<(u64, u64)> {
                 std::io::Error::last_os_error()
             ));
         }
-        let unit = if stat.f_frsize == 0 { stat.f_bsize } else { stat.f_frsize } as u64;
+        let unit = if stat.f_frsize == 0 {
+            stat.f_bsize
+        } else {
+            stat.f_frsize
+        } as u64;
         Ok((
             (stat.f_bavail as u64).saturating_mul(unit),
             (stat.f_blocks as u64).saturating_mul(unit),
@@ -712,10 +782,12 @@ mod tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         // Just verify creation works
-        assert!(manager.versions_root.exists() || !manager.versions_root.exists()); // Either is fine
+        assert!(manager.versions_root.exists() || !manager.versions_root.exists());
+        // Either is fine
     }
 
     #[test]
@@ -730,7 +802,8 @@ mod tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let stats = manager.collect_stats().unwrap();
 
@@ -779,7 +852,8 @@ mod tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let result = manager.cleanup().unwrap();
 
@@ -800,7 +874,8 @@ mod tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let report_path = dir.path().join("storage_report.json");
         manager.export_report(&report_path).unwrap();
@@ -817,11 +892,11 @@ mod tests {
 #[cfg(test)]
 mod phase_d_tests {
     use super::*;
-    use tempfile::tempdir;
     use crate::build_versioning::{BuildIdentity, BuildStatus};
     use crate::object_store::ObjectType;
     use crate::toolchain_manager::{BuildConfig, ConcurrencyInfo};
     use chrono::Utc;
+    use tempfile::tempdir;
 
     fn create_test_config() -> StorageCleanupConfig {
         StorageCleanupConfig {
@@ -879,7 +954,7 @@ mod phase_d_tests {
         if let Some(uuid) = device_uuid {
             data[16..32].copy_from_slice(uuid);
         } else {
-            data[16..32].copy_from_slice(&[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+            data[16..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
         }
         data[32..48].copy_from_slice(&[0xAA; 16]);
         data[40] = unique_suffix; // Make each cache unique
@@ -900,7 +975,8 @@ mod phase_d_tests {
                 dir.path().join("object_store"),
                 dir.path().join("lift_store"),
                 dir.path().join("hardlink_store"),
-            ).unwrap();
+            )
+            .unwrap();
 
             // Access all managers to create index files
             let _ = manager.collect_stats().unwrap();
@@ -910,7 +986,10 @@ mod phase_d_tests {
         let pipeline_index = dir.path().join("pipeline_cache").join("inventory.json");
         let object_index = dir.path().join("object_store").join("object_index.json");
         let lift_index = dir.path().join("lift_store").join("lift_index.json");
-        let hardlink_index = dir.path().join("hardlink_store").join("hardlink_index.json");
+        let hardlink_index = dir
+            .path()
+            .join("hardlink_store")
+            .join("hardlink_index.json");
 
         fs::write(&pipeline_index, b"corrupted json").unwrap();
         fs::write(&object_index, b"corrupted json").unwrap();
@@ -925,7 +1004,8 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let stats = manager2.collect_stats().unwrap();
 
@@ -954,14 +1034,16 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         // Add content to all stores
         // Object store
         if let Ok(mut om) = manager.get_object_store_manager() {
             let test_file = dir.path().join("test_obj.txt");
             fs::write(&test_file, b"test object").unwrap();
-            om.store_object(&test_file, ObjectType::Artifact, None).unwrap();
+            om.store_object(&test_file, ObjectType::Artifact, None)
+                .unwrap();
         }
 
         // Lift store - record a lift using record_lift API
@@ -969,11 +1051,15 @@ mod phase_d_tests {
             // First store some objects to use as inputs/outputs
             let input_file = dir.path().join("input.c");
             fs::write(&input_file, b"int main() {}").unwrap();
-            let input_hash = om.store_object(&input_file, ObjectType::Source, None).unwrap();
+            let input_hash = om
+                .store_object(&input_file, ObjectType::Source, None)
+                .unwrap();
 
             let output_file = dir.path().join("output.o");
             fs::write(&output_file, b"compiled object").unwrap();
-            let output_hash = om.store_object(&output_file, ObjectType::Artifact, None).unwrap();
+            let output_hash = om
+                .store_object(&output_file, ObjectType::Artifact, None)
+                .unwrap();
 
             // Record lift
             om.record_lift(
@@ -984,18 +1070,20 @@ mod phase_d_tests {
                 dir.path().to_string_lossy().to_string(),
                 std::collections::HashMap::new(),
                 1234567890,
-            ).unwrap();
+            )
+            .unwrap();
         }
 
         // Pipeline cache - create cache files in subdirectories with pipeline_cache.bin
         if let Ok(mut pcm) = manager.get_pipeline_cache_manager() {
-            let gpu_uuid = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
+            let gpu_uuid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
             let subdir = dir.path().join("pipeline_cache").join("gpu1_cache_0");
             fs::create_dir_all(&subdir).unwrap();
             let cache_file = subdir.join("pipeline_cache.bin");
             let data = create_test_cache_data(Some(&gpu_uuid), 0);
             fs::write(&cache_file, &data).unwrap();
-            pcm.scan_caches(&[dir.path().join("pipeline_cache")]).unwrap();
+            pcm.scan_caches(&[dir.path().join("pipeline_cache")])
+                .unwrap();
         }
 
         // Hard-link store - use content larger than min_hardlink_size (4096 bytes)
@@ -1032,25 +1120,28 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         // Add known amounts to each store
         // Object store: 1 object of 100 bytes
         if let Ok(mut om) = manager.get_object_store_manager() {
             let test_file = dir.path().join("obj.txt");
             fs::write(&test_file, b"x".repeat(100)).unwrap();
-            om.store_object(&test_file, ObjectType::Artifact, None).unwrap();
+            om.store_object(&test_file, ObjectType::Artifact, None)
+                .unwrap();
         }
 
         // Pipeline cache: 1 cache of 200 bytes
         if let Ok(mut pcm) = manager.get_pipeline_cache_manager() {
-            let gpu_uuid = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
+            let gpu_uuid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
             let subdir = dir.path().join("pipeline_cache").join("gpu1_cache_0");
             fs::create_dir_all(&subdir).unwrap();
             let cache_file = subdir.join("pipeline_cache.bin");
             let data = create_test_cache_data(Some(&gpu_uuid), 0);
             fs::write(&cache_file, &data).unwrap();
-            pcm.scan_caches(&[dir.path().join("pipeline_cache")]).unwrap();
+            pcm.scan_caches(&[dir.path().join("pipeline_cache")])
+                .unwrap();
         }
 
         // Hard-link store: 1 content of 5000 bytes (> min_hardlink_size of 4096)
@@ -1074,7 +1165,11 @@ mod phase_d_tests {
 
         // Total percentage should sum to ~100%
         let total_pct: f64 = stats.total.by_system.values().map(|s| s.percentage).sum();
-        assert!((total_pct - 100.0).abs() < 0.01, "Percentages should sum to 100%, got {}", total_pct);
+        assert!(
+            (total_pct - 100.0).abs() < 0.01,
+            "Percentages should sum to 100%, got {}",
+            total_pct
+        );
     }
 
     #[test]
@@ -1089,7 +1184,8 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let build = create_test_build(1234567890);
 
@@ -1119,13 +1215,15 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         // Add some content
         if let Ok(mut om) = manager.get_object_store_manager() {
             let test_file = dir.path().join("test.txt");
             fs::write(&test_file, b"test").unwrap();
-            om.store_object(&test_file, ObjectType::Artifact, None).unwrap();
+            om.store_object(&test_file, ObjectType::Artifact, None)
+                .unwrap();
         }
 
         let result = manager.dry_run_cleanup().unwrap();
@@ -1146,7 +1244,11 @@ mod phase_d_tests {
         // Two statvfs calls, not one: another process can write to the filesystem between them (CI runs
         // share a disk), so compare within a tolerance instead of for exact equality.
         let again = get_free_space(dir.path()).unwrap();
-        assert_ne!(again, u64::MAX, "the wrapper must not fall back to the old stub");
+        assert_ne!(
+            again,
+            u64::MAX,
+            "the wrapper must not fall back to the old stub"
+        );
         let tolerance = (free / 100).max(16 * 1024 * 1024);
         assert!(
             again.abs_diff(free) <= tolerance,
@@ -1180,7 +1282,8 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let result = manager.cleanup().unwrap();
 
@@ -1188,7 +1291,10 @@ mod phase_d_tests {
         // Note: get_free_space may fail on some paths, in which case the check is skipped
         // We verify the logic works by checking if we get the expected error
         if !result.errors.is_empty() {
-            assert!(result.errors.iter().any(|e| e.contains("Insufficient free space")));
+            assert!(result
+                .errors
+                .iter()
+                .any(|e| e.contains("Insufficient free space")));
         } else {
             // get_free_space may have failed (e.g., on temp path), which is acceptable
             // The important thing is the cleanup logic doesn't crash
@@ -1207,7 +1313,8 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let report_path = dir.path().join("report.json");
         manager.export_report(&report_path).unwrap();
@@ -1244,14 +1351,16 @@ mod phase_d_tests {
                 dir.path().join("object_store"),
                 dir.path().join("lift_store"),
                 dir.path().join("hardlink_store"),
-            ).unwrap();
+            )
+            .unwrap();
 
             // Use explicit block to limit RefMut lifetime
             {
                 let mut om = manager.get_object_store_manager().unwrap();
                 let test_file = dir.path().join("persist.txt");
                 fs::write(&test_file, b"persistent").unwrap();
-                om.store_object(&test_file, ObjectType::Artifact, None).unwrap();
+                om.store_object(&test_file, ObjectType::Artifact, None)
+                    .unwrap();
             }
             // RefMut dropped here, before manager goes out of scope
         }
@@ -1268,7 +1377,8 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let stats = manager2.collect_stats().unwrap();
         // Should not crash, object store should be empty due to corruption
@@ -1288,7 +1398,8 @@ mod phase_d_tests {
             dir.path().join("object_store"),
             dir.path().join("lift_store"),
             dir.path().join("hardlink_store"),
-        ).unwrap();
+        )
+        .unwrap();
 
         // Access multiple stores sequentially (simulating concurrent-like access)
         // This tests RefCell borrow handling
@@ -1297,18 +1408,20 @@ mod phase_d_tests {
         if let Ok(mut om) = manager.get_object_store_manager() {
             let test_file = dir.path().join("obj1.txt");
             fs::write(&test_file, b"obj1").unwrap();
-            om.store_object(&test_file, ObjectType::Artifact, None).unwrap();
+            om.store_object(&test_file, ObjectType::Artifact, None)
+                .unwrap();
         }
 
         // Pipeline cache - create cache in subdir with pipeline_cache.bin
         if let Ok(mut pcm) = manager.get_pipeline_cache_manager() {
-            let gpu_uuid = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
+            let gpu_uuid = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
             let subdir = dir.path().join("pipeline_cache").join("gpu1_cache_0");
             fs::create_dir_all(&subdir).unwrap();
             let cache_file = subdir.join("pipeline_cache.bin");
             let data = create_test_cache_data(Some(&gpu_uuid), 0);
             fs::write(&cache_file, &data).unwrap();
-            pcm.scan_caches(&[dir.path().join("pipeline_cache")]).unwrap();
+            pcm.scan_caches(&[dir.path().join("pipeline_cache")])
+                .unwrap();
         }
 
         // Hard-link store - use content larger than min_hardlink_size (4096 bytes)

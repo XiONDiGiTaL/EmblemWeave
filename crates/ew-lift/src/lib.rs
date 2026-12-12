@@ -20,11 +20,11 @@ pub mod simd;
 
 pub use aarch64::{decode, Cond, DataOp2, Extend, LogicalOp, MemMode, Op, Shift};
 pub use interpreter::{HostArena, Program, State, Transfer};
-pub use jump_table::JumpTable;
 pub use interpreter::{StepRecord, ThreadInfo};
+pub use jump_table::JumpTable;
 pub use lift::{
-    dispatch_header, emit_campaign, emit_harness, emit_module, emit_simd_campaign, simd_seed_vector,
-    RUNTIME_HEADER,
+    dispatch_header, emit_campaign, emit_harness, emit_module, emit_simd_campaign,
+    simd_seed_vector, RUNTIME_HEADER,
 };
 pub use scan::{
     discover_starts, discover_starts_in, lift_function, lift_function_in, Block, Edge, EdgeKind,
@@ -134,8 +134,12 @@ pub fn lift_text_in(
     let mut boundaries = scan::call_targets(text);
     boundaries.extend(scan::prologue_starts(text, 262_144));
 
-    let candidates =
-        discover_starts_in(text, segments, opts.entry, opts.max_functions.saturating_mul(8).max(64));
+    let candidates = discover_starts_in(
+        text,
+        segments,
+        opts.entry,
+        opts.max_functions.saturating_mul(8).max(64),
+    );
     let candidate_count = candidates.len();
 
     let mut sorted: Vec<u64> = candidates.clone();
@@ -227,7 +231,10 @@ mod tests {
             0x0000_0000, // 0x0c: unsupported
             0xD65F03C0,  // 0x10: ret
         ]);
-        let opts = LiftOptions { module: "synthetic".into(), ..Default::default() };
+        let opts = LiftOptions {
+            module: "synthetic".into(),
+            ..Default::default()
+        };
         let (report, funcs) = lift_text(&text, &opts);
         assert_eq!(report.text_words, 5);
         assert_eq!(report.padding_words, 1);
@@ -244,12 +251,18 @@ mod tests {
     #[test]
     fn atomic_add_returns_the_old_value() {
         let text = words_to_bytes(&[0xF829_0108, 0xD65F03C0]);
-        let opts = LiftOptions { module: "t".into(), ..Default::default() };
+        let opts = LiftOptions {
+            module: "t".into(),
+            ..Default::default()
+        };
         let (_, funcs) = lift_text(&text, &opts);
         let c = emit_module("t", &funcs);
         assert!(c.contains("ew_u64 new_ = old_ + v_;"), "{c}");
         assert!(c.contains("ew_u64 v_ = (EW_R(cpu, 9, 0)) & ~0ULL;"), "{c}");
-        assert!(c.contains("old_);"), "the destination gets the old value: {c}");
+        assert!(
+            c.contains("old_);"),
+            "the destination gets the old value: {c}"
+        );
     }
 
     /// Differential test: the interpreter and the emitter share only the decoder.
@@ -259,8 +272,8 @@ mod tests {
             0xAA02_03E0, // 0x00: mov x0, x2
             0xB500_0040, // 0x04: cbnz x0, 0x0c
             0xAA03_03E0, // 0x08: mov x0, x3
-            0xD65F03C0, // 0x0c: ret
-            0xD65F03C0, // 0x10: ret (unreached)
+            0xD65F03C0,  // 0x0c: ret
+            0xD65F03C0,  // 0x10: ret (unreached)
         ]);
         let f = lift_function(&text, 0, 256).unwrap();
         assert!(f.complete);

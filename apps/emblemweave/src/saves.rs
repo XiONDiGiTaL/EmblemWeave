@@ -161,7 +161,10 @@ pub fn launcher_sources(save_dir: &Path) -> Vec<Found> {
         ));
     }
     if let Some(exe) = crate::platform::exe_dir() {
-        roots.push(("EmblemWeave (this install)".into(), exe.join("data").join("save")));
+        roots.push((
+            "EmblemWeave (this install)".into(),
+            exe.join("data").join("save"),
+        ));
         if let Some(parent) = exe.parent() {
             if let Ok(entries) = std::fs::read_dir(parent) {
                 for e in entries.flatten() {
@@ -872,8 +875,7 @@ fn stage_import(
     let meta = target.with_extension("meta");
     let mut meta_created = false;
     let staged = (|| -> Result<Vec<StagedFile>, String> {
-        std::fs::create_dir_all(&stage)
-            .map_err(|e| format!("creating the staging folder: {e}"))?;
+        std::fs::create_dir_all(&stage).map_err(|e| format!("creating the staging folder: {e}"))?;
         import_test_pause("staging");
         // Preserve anything already in an empty account folder. A saved account
         // is left active and is not copied into the stage.
@@ -980,7 +982,8 @@ fn verify_stage(from: &Path, flat: bool, stage: &Path) -> Result<Vec<StagedFile>
         let entries = std::fs::read_dir(&dir)
             .map_err(|e| format!("reading {} for verification: {e}", dir.display()))?;
         for entry in entries {
-            let entry = entry.map_err(|e| format!("reading {} for verification: {e}", dir.display()))?;
+            let entry =
+                entry.map_err(|e| format!("reading {} for verification: {e}", dir.display()))?;
             let src = entry.path();
             if src.is_dir() {
                 if !flat {
@@ -1031,8 +1034,8 @@ fn verify_stage(from: &Path, flat: bool, stage: &Path) -> Result<Vec<StagedFile>
 
 fn file_sha256(path: &Path) -> Result<(u64, [u8; 32]), String> {
     use sha2::{Digest, Sha256};
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("opening {}: {e}", path.display()))?;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("opening {}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -1090,7 +1093,11 @@ fn restore_tree(from: &Path, to: &Path) -> Result<(), String> {
     }
     if let Err(e) = std::fs::rename(&tmp, to) {
         let _ = std::fs::remove_dir_all(&tmp);
-        return Err(format!("restoring {} to {}: {e}", from.display(), to.display()));
+        return Err(format!(
+            "restoring {} to {}: {e}",
+            from.display(),
+            to.display()
+        ));
     }
     Ok(())
 }
@@ -1159,7 +1166,9 @@ fn verify_recorded_stage(state: &ImportState) -> Result<(), String> {
     for file in &state.files {
         let rel = Path::new(&file.path);
         if rel.is_absolute()
-            || rel.components().any(|c| matches!(c, std::path::Component::ParentDir))
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             return Err("the import record names an unsafe path".into());
         }
@@ -1454,8 +1463,15 @@ pub fn find_orphan_saves(save_dir: &Path) -> Vec<OrphanSave> {
         if !path.is_dir() || path == target {
             continue;
         }
-        let label = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if matches!(label.to_ascii_lowercase().as_str(), "account" | "profiles" | "backups") {
+        let label = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if matches!(
+            label.to_ascii_lowercase().as_str(),
+            "account" | "profiles" | "backups"
+        ) {
             continue;
         }
         let Some(save) = save_below(&path) else {
@@ -1650,7 +1666,10 @@ pub fn describe_save_state(title_id: u64) -> String {
         }
     }
     for path in survey.empty {
-        s.push_str(&format!("emulator folder with no save: {}\n", path.display()));
+        s.push_str(&format!(
+            "emulator folder with no save: {}\n",
+            path.display()
+        ));
     }
     s
 }
@@ -1719,7 +1738,10 @@ pub fn save_inventory(save_dir: &Path, title_id: u64) -> String {
         if has_save(&account) { "yes" } else { "no" }
     ));
     if let Some(nested) = save_below(&account).filter(|p| p.as_path() != account.as_path()) {
-        s.push_str(&format!("  nested save: {}\n", shown_path(save_dir, &nested)));
+        s.push_str(&format!(
+            "  nested save: {}\n",
+            shown_path(save_dir, &nested)
+        ));
     }
     s.push_str(&format!(
         "  slots={} files={} bytes={} newest={}\n",
@@ -1887,7 +1909,10 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
         ));
     }
     if total > entries.len() {
-        s.push_str(&format!("  ... {} more files not listed\n", total - entries.len()));
+        s.push_str(&format!(
+            "  ... {} more files not listed\n",
+            total - entries.len()
+        ));
     }
 
     // Whether each file the game reads is actually a save the launcher and the
@@ -1916,7 +1941,11 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
                 let verify = slot.verify();
                 s.push_str(&format!(
                     "  {name} size={size} parse=ok verify={} native={}\n",
-                    if verify.is_empty() { "ok".to_string() } else { verify.join("; ") },
+                    if verify.is_empty() {
+                        "ok".to_string()
+                    } else {
+                        verify.join("; ")
+                    },
                     match slot.native_check() {
                         Ok(()) => "ok".to_string(),
                         Err(e) => e,
@@ -1927,7 +1956,10 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
         }
     }
     if slot_files.len() > 40 {
-        s.push_str(&format!("  ... {} more slots not checked\n", slot_files.len() - 40));
+        s.push_str(&format!(
+            "  ... {} more slots not checked\n",
+            slot_files.len() - 40
+        ));
     }
 
     // A decided commit or an uncommitted work folder is the runtime's journal
@@ -1936,7 +1968,9 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
     let mut pending = 0usize;
     if let (Some(parent), Some(stem)) = (
         account.parent(),
-        account.file_name().map(|n| n.to_string_lossy().into_owned()),
+        account
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned()),
     ) {
         let mut names: Vec<String> = std::fs::read_dir(parent)
             .into_iter()
@@ -1945,8 +1979,10 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let tail = name.strip_prefix(&stem)?.to_string();
-                (tail.starts_with(".commit") || tail.starts_with(".work.") || tail.starts_with(".journal."))
-                    .then_some(name)
+                (tail.starts_with(".commit")
+                    || tail.starts_with(".work.")
+                    || tail.starts_with(".journal."))
+                .then_some(name)
             })
             .collect();
         names.sort();
@@ -1954,8 +1990,13 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
             pending += 1;
             let path = parent.join(name);
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
-            s.push_str(&format!("  {name} size={size} modified={}\n", when(modified)));
+            let modified = std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok());
+            s.push_str(&format!(
+                "  {name} size={size} modified={}\n",
+                when(modified)
+            ));
         }
     }
     if pending == 0 {
@@ -3308,13 +3349,11 @@ fn game_slot_paths(save_dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_file())
         .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|name| {
-                    stamped_slot_name(name).is_none()
-                        && is_slot_candidate(p)
-                        && is_recoverable_slot(name)
-                })
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                stamped_slot_name(name).is_none()
+                    && is_slot_candidate(p)
+                    && is_recoverable_slot(name)
+            })
         })
         .collect();
     paths.sort();
@@ -3378,7 +3417,9 @@ pub struct SaveCheck {
 static LAST_SAVE_CHECK: Mutex<Option<SaveCheck>> = Mutex::new(None);
 
 fn save_checks() -> std::sync::MutexGuard<'static, Option<SaveCheck>> {
-    LAST_SAVE_CHECK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    LAST_SAVE_CHECK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The pre-Play check this launcher session ran last, if Play was pressed.
@@ -3412,10 +3453,7 @@ pub fn current_save_check(save_dir: &Path) -> SaveCheck {
 /// Keep the verdicts from the one pre-Play scan for this session's report
 /// bundle. `promoted` names stamped slots repaired after that scan; each is
 /// inspected once and added, so the normal path never reads every slot again.
-pub fn remember_save_check(
-    mut slots: Vec<SlotVerdict>,
-    promoted: &[RepairedSlot],
-) -> SaveCheck {
+pub fn remember_save_check(mut slots: Vec<SlotVerdict>, promoted: &[RepairedSlot]) -> SaveCheck {
     for r in promoted {
         if let Some(verdict) = SlotVerdict::inspect(&r.to) {
             slots.push(verdict);
@@ -3572,7 +3610,11 @@ pub fn recover_stamped_slot(path: &Path) -> Result<Option<PathBuf>, String> {
         .map_err(|e| format!("copying {} to {}: {e}", path.display(), tmp.display()))?;
     if let Err(e) = std::fs::rename(&tmp, &to) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("renaming {} to {}: {e}", tmp.display(), to.display()));
+        return Err(format!(
+            "renaming {} to {}: {e}",
+            tmp.display(),
+            to.display()
+        ));
     }
     Ok(Some(to))
 }
@@ -3821,11 +3863,7 @@ mod tests {
     }
 
     /// Rewrite the recovery sidecar to model a kill at a later commit step.
-    fn write_state(
-        pending: &PendingImport,
-        backup: Option<PathBuf>,
-        old_target: Option<PathBuf>,
-    ) {
+    fn write_state(pending: &PendingImport, backup: Option<PathBuf>, old_target: Option<PathBuf>) {
         let state = ImportState {
             stage: pending.stage.clone(),
             backup,
@@ -3887,10 +3925,7 @@ mod tests {
             &current,
         );
         assert_eq!(found.len(), 1);
-        assert_eq!(
-            found[0].path,
-            appdata.join("account").join(DEFAULT_USER)
-        );
+        assert_eq!(found[0].path, appdata.join("account").join(DEFAULT_USER));
 
         // The root in use is not offered as a source of itself.
         let found = launcher_sources_from(
@@ -3908,7 +3943,10 @@ mod tests {
         let checkout = install.join("engine").join("fefw-recomp");
         let save = install.join("data").join("save");
         std::fs::create_dir_all(&checkout).unwrap();
-        assert_eq!(remembered_install_root(&checkout.display().to_string()), None);
+        assert_eq!(
+            remembered_install_root(&checkout.display().to_string()),
+            None
+        );
         std::fs::create_dir_all(&save).unwrap();
         assert_eq!(
             remembered_install_root(&checkout.display().to_string()),
@@ -3925,10 +3963,7 @@ mod tests {
             &save.join("account").join("ANOTHERUSER").join("000/Auto"),
             "a save the game does not read",
         );
-        let found = launcher_sources_from(
-            &[("This root".to_string(), save.clone())],
-            &save,
-        );
+        let found = launcher_sources_from(&[("This root".to_string(), save.clone())], &save);
         assert!(found.is_empty(), "{found:?}");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -3967,9 +4002,9 @@ mod tests {
 
         let found = find_orphan_saves(&save);
         assert!(
-            found
-                .iter()
-                .any(|o| o.path.ends_with("1795393583") && o.files == 1 && o.description.contains("Save folder")),
+            found.iter().any(|o| o.path.ends_with("1795393583")
+                && o.files == 1
+                && o.description.contains("Save folder")),
             "the root save is named: {found:?}"
         );
         assert!(
@@ -3999,7 +4034,11 @@ mod tests {
         let error = adopt_orphan_save(&orphan, &save, FALLBACK_TITLE_ID, "1").unwrap_err();
         assert!(!error.is_empty(), "the page can show why it failed");
         assert!(missing.parent().is_some_and(|p| !p.exists()));
-        assert_eq!(std::fs::read(&current).unwrap(), before, "current save untouched");
+        assert_eq!(
+            std::fs::read(&current).unwrap(),
+            before,
+            "current save untouched"
+        );
         assert!(
             !save.join("backups").exists(),
             "a failed import must not create a backup or move the current save"
@@ -4018,7 +4057,10 @@ mod tests {
         write(&save.join("notes/000/changelog.md"), "also not a save");
 
         let found = find_orphan_saves(&save);
-        assert!(found.is_empty(), "no folder without a slot is offered: {found:?}");
+        assert!(
+            found.is_empty(),
+            "no folder without a slot is offered: {found:?}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4064,14 +4106,22 @@ mod tests {
             "a fresh install with no recoverable save is not blocked"
         );
         write(&save.join("profiles/Kept/000/Auto"), "profile");
-        write(&save.join("backups/100-profile-Gone/000/Auto"), "profile backup");
         write(
-            &save.join("backups/200-import/account").join(DEFAULT_USER).join("000/Auto"),
+            &save.join("backups/100-profile-Gone/000/Auto"),
+            "profile backup",
+        );
+        write(
+            &save
+                .join("backups/200-import/account")
+                .join(DEFAULT_USER)
+                .join("000/Auto"),
             "whole backup",
         );
 
         let found = recoverable_saves(&save);
-        assert!(found.iter().any(|r| r.kind == RecoveryKind::Profile && r.name == "Kept"));
+        assert!(found
+            .iter()
+            .any(|r| r.kind == RecoveryKind::Profile && r.name == "Kept"));
         assert!(found.iter().any(|r| r.kind == RecoveryKind::ProfileBackup));
         assert!(found.iter().any(|r| r.kind == RecoveryKind::SaveBackup));
         let note = empty_namespace_blocker(&save).expect("a missing account folder is refused");
@@ -4128,7 +4178,8 @@ mod tests {
         ensure_account_meta(&save, FALLBACK_TITLE_ID).unwrap();
         store_profile(&save, "Run A", "1").unwrap();
         write(
-            &save.join("backups/1795525256-import/account")
+            &save
+                .join("backups/1795525256-import/account")
                 .join(DEFAULT_USER)
                 .join("000/Auto"),
             secret,
@@ -4155,7 +4206,10 @@ mod tests {
             text.matches("slots=1").count() >= 3,
             "the account, profile and backup each report their slot count:\n{text}"
         );
-        assert!(!text.contains(secret), "save contents must never enter the report");
+        assert!(
+            !text.contains(secret),
+            "save contents must never enter the report"
+        );
         assert!(
             !text.contains(&save.to_string_lossy().into_owned()),
             "a public diagnostic must not expose the local save path:\n{text}"
@@ -4205,7 +4259,10 @@ mod tests {
         let root = temp("manifest-slots");
         let save = root.join("save");
         let account = account_dir(&save);
-        write_bytes(&account.join("000/Auto"), &valid_slot(b"a readable autosave"));
+        write_bytes(
+            &account.join("000/Auto"),
+            &valid_slot(b"a readable autosave"),
+        );
         ensure_account_meta(&save, FALLBACK_TITLE_ID).unwrap();
         write_bytes(&account.with_extension("commit"), b"W x\nR y\n");
 
@@ -4261,8 +4318,7 @@ mod tests {
         let root = temp("profile-yuzu");
         let save = root.join("save");
         // A yuzu-family save: `<nand>/user/save/<save id>/<profile>/<title>/000/...`.
-        let src = root
-            .join("yuzu/nand/user/save/0000000000000000/5A3C/04007EF01F8AE000");
+        let src = root.join("yuzu/nand/user/save/0000000000000000/5A3C/04007EF01F8AE000");
         let slot = valid_slot(b"a run from yuzu");
         write_bytes(&src.join("000/Auto"), &slot);
         write(&src.join("000/Global"), "global");
@@ -4281,10 +4337,8 @@ mod tests {
             "an existing profile is not replaced"
         );
         assert_eq!(
-            std::fs::read_to_string(
-                save.join("account").join(DEFAULT_USER).join("000/Auto")
-            )
-            .unwrap(),
+            std::fs::read_to_string(save.join("account").join(DEFAULT_USER).join("000/Auto"))
+                .unwrap(),
             "the current save",
             "importing a profile does not load it"
         );
@@ -4497,7 +4551,10 @@ mod tests {
         write(&user.join("keep.txt"), "keep me");
 
         let pending = stage_import(&src, false, &user, &save, FALLBACK_TITLE_ID, "1").unwrap();
-        let old = pending.old_target.clone().expect("the empty account is planned");
+        let old = pending
+            .old_target
+            .clone()
+            .expect("the empty account is planned");
         assert_eq!(
             std::fs::read_to_string(user.join("keep.txt")).unwrap(),
             "keep me",
@@ -4704,7 +4761,11 @@ mod tests {
         let backup_path = remove_profile(&save, &ps[0], "2").unwrap();
         assert!(profiles(&save).is_empty());
         // Verify backup exists with expected name pattern
-        let backup_name = backup_path.file_name().unwrap().to_string_lossy().to_string();
+        let backup_name = backup_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         assert!(backup_name.contains("-profile-Test Profile"));
         // Restore profile from backup
         let restored = restore_profile(&save, &backup_name).unwrap();
@@ -4716,7 +4777,10 @@ mod tests {
         assert_eq!(ps[0].name, "Test Profile");
         // Verify backup is gone
         let backups = crate::saves::backups(&save);
-        let profile_backups: Vec<_> = backups.iter().filter(|b| b.name.contains("-profile-")).collect();
+        let profile_backups: Vec<_> = backups
+            .iter()
+            .filter(|b| b.name.contains("-profile-"))
+            .collect();
         assert!(profile_backups.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -4733,7 +4797,11 @@ mod tests {
         store_profile(&save, "Test Profile", "1").unwrap();
         let ps = profiles(&save);
         let backup_path = remove_profile(&save, &ps[0], "2").unwrap();
-        let backup_name = backup_path.file_name().unwrap().to_string_lossy().to_string();
+        let backup_name = backup_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         // Create another profile with the same name
         store_profile(&save, "Test Profile", "3").unwrap();
         assert_eq!(profiles(&save).len(), 1);
@@ -4746,7 +4814,10 @@ mod tests {
         assert_eq!(profiles(&save)[0].name, "Test Profile");
         // Backup should still exist
         let backups = crate::saves::backups(&save);
-        let profile_backups: Vec<_> = backups.iter().filter(|b| b.name.contains("-profile-")).collect();
+        let profile_backups: Vec<_> = backups
+            .iter()
+            .filter(|b| b.name.contains("-profile-"))
+            .collect();
         assert_eq!(profile_backups.len(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -4807,14 +4878,21 @@ mod tests {
         store_profile(&save, "Test Profile", "1").unwrap();
         let ps = profiles(&save);
         let backup_path = remove_profile(&save, &ps[0], "2").unwrap();
-        let backup_name = backup_path.file_name().unwrap().to_string_lossy().to_string();
+        let backup_name = backup_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         // Create another profile with the same name to force collision
         store_profile(&save, "Test Profile", "3").unwrap();
         let result = restore_profile(&save, &backup_name);
         assert!(result.is_err());
         // Backup should still exist
         let backups = crate::saves::backups(&save);
-        let profile_backups: Vec<_> = backups.iter().filter(|b| b.name.contains("-profile-")).collect();
+        let profile_backups: Vec<_> = backups
+            .iter()
+            .filter(|b| b.name.contains("-profile-"))
+            .collect();
         assert_eq!(profile_backups.len(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -4866,7 +4944,11 @@ mod tests {
         assert!(original_files >= 3);
         // Move profile to backups
         let backup_path = remove_profile(&save, &ps[0], "2").unwrap();
-        let backup_name = backup_path.file_name().unwrap().to_string_lossy().to_string();
+        let backup_name = backup_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         assert!(profiles(&save).is_empty());
         // Restore profile
         let restored = restore_profile(&save, &backup_name).unwrap();
@@ -4877,14 +4959,26 @@ mod tests {
         assert!(restored.path.join("000/Manual").exists());
         assert!(restored.path.join("DEFAULT_USER.meta").exists());
         // Verify file contents
-        assert_eq!(std::fs::read_to_string(restored.path.join("000/Auto")).unwrap(), "autosave data");
-        assert_eq!(std::fs::read_to_string(restored.path.join("000/Manual")).unwrap(), "manual save data");
-        assert_eq!(std::fs::read_to_string(restored.path.join("DEFAULT_USER.meta")).unwrap(), "meta data");
+        assert_eq!(
+            std::fs::read_to_string(restored.path.join("000/Auto")).unwrap(),
+            "autosave data"
+        );
+        assert_eq!(
+            std::fs::read_to_string(restored.path.join("000/Manual")).unwrap(),
+            "manual save data"
+        );
+        assert_eq!(
+            std::fs::read_to_string(restored.path.join("DEFAULT_USER.meta")).unwrap(),
+            "meta data"
+        );
         // Verify file count matches
         assert_eq!(restored.files, original_files);
         // Verify backup is gone
         let backups = crate::saves::backups(&save);
-        let profile_backups: Vec<_> = backups.iter().filter(|b| b.name.contains("-profile-")).collect();
+        let profile_backups: Vec<_> = backups
+            .iter()
+            .filter(|b| b.name.contains("-profile-"))
+            .collect();
         assert!(profile_backups.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -5058,8 +5152,16 @@ mod tests {
         let repaired = repair_backup_named_slots(&save).unwrap();
         assert_eq!(repaired.len(), 1, "the stamped autosave is reported");
         assert_eq!(repaired[0].to, dir.join("Auto"));
-        assert_eq!(std::fs::read(dir.join("Auto")).unwrap(), bytes, "the game gets the same bytes");
-        assert_eq!(std::fs::read(&stamped).unwrap(), bytes, "the stamped file is left in place");
+        assert_eq!(
+            std::fs::read(dir.join("Auto")).unwrap(),
+            bytes,
+            "the game gets the same bytes"
+        );
+        assert_eq!(
+            std::fs::read(&stamped).unwrap(),
+            bytes,
+            "the stamped file is left in place"
+        );
 
         assert!(
             repair_backup_named_slots(&save).unwrap().is_empty(),
@@ -5091,8 +5193,16 @@ mod tests {
             .unwrap()
             .expect("the stamped slot is recovered");
         assert_eq!(to, dir.join("Auto"));
-        assert_eq!(std::fs::read(&to).unwrap(), bytes, "the game reads the same bytes");
-        assert_eq!(std::fs::read(&stamped).unwrap(), bytes, "the original is left in place");
+        assert_eq!(
+            std::fs::read(&to).unwrap(),
+            bytes,
+            "the game reads the same bytes"
+        );
+        assert_eq!(
+            std::fs::read(&stamped).unwrap(),
+            bytes,
+            "the original is left in place"
+        );
         assert!(
             recover_stamped_slot(&stamped).unwrap().is_none(),
             "an existing slot always wins"
@@ -5113,10 +5223,16 @@ mod tests {
         let bytes = valid_slot(b"route progress");
         write_bytes(&stamped, &bytes);
 
-        let to = recover_stamped_slot(&stamped).unwrap().expect("the route file is recovered");
+        let to = recover_stamped_slot(&stamped)
+            .unwrap()
+            .expect("the route file is recovered");
         assert_eq!(to, dir.join("Route_Ism"));
         assert_eq!(std::fs::read(&to).unwrap(), bytes);
-        assert_eq!(std::fs::read(&stamped).unwrap(), bytes, "the original stays");
+        assert_eq!(
+            std::fs::read(&stamped).unwrap(),
+            bytes,
+            "the original stays"
+        );
         assert!(
             recover_stamped_slot(&stamped).unwrap().is_none(),
             "the restored name now wins"
@@ -5170,12 +5286,19 @@ mod tests {
         // The temporary name is taken by a folder, so the copy cannot start.
         std::fs::create_dir(dir.join("Auto.emblemweave-recovering")).unwrap();
 
-        assert!(recover_stamped_slot(&stamped).is_err(), "the failure is reported");
+        assert!(
+            recover_stamped_slot(&stamped).is_err(),
+            "the failure is reported"
+        );
         assert!(
             !dir.join("Auto").exists(),
             "no partial Auto is left for the game to open"
         );
-        assert_eq!(std::fs::read(&stamped).unwrap(), bytes, "the original is untouched");
+        assert_eq!(
+            std::fs::read(&stamped).unwrap(),
+            bytes,
+            "the original is untouched"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5201,7 +5324,10 @@ mod tests {
         assert!(parsed.native_check().is_err());
 
         assert!(repair_backup_named_slots(&save).unwrap().is_empty());
-        assert!(!dir.join("Auto").exists(), "a corrupt backup must not become Auto");
+        assert!(
+            !dir.join("Auto").exists(),
+            "a corrupt backup must not become Auto"
+        );
         assert!(stamped.is_file(), "the stamped file is left where it was");
         assert!(recover_stamped_slot(&stamped).unwrap().is_none());
         let _ = std::fs::remove_dir_all(root);
@@ -5222,7 +5348,10 @@ mod tests {
         );
 
         assert!(repair_backup_named_slots(&save).unwrap().is_empty());
-        assert!(!dir.join("Manual").exists(), "a corrupt backup must not become Manual");
+        assert!(
+            !dir.join("Manual").exists(),
+            "a corrupt backup must not become Manual"
+        );
         assert!(stamped.is_file(), "the stamped file is left where it was");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -5247,7 +5376,9 @@ mod tests {
         write_bytes(&chapter, &chapter_bytes);
         write_bytes(&global, b"global data");
         let meta = account_meta_path(&save);
-        let meta_bytes = meta_text(FALLBACK_TITLE_ID, DEFAULT_USER).unwrap().into_bytes();
+        let meta_bytes = meta_text(FALLBACK_TITLE_ID, DEFAULT_USER)
+            .unwrap()
+            .into_bytes();
         write_bytes(&meta, &meta_bytes);
 
         // Saves page: "Move to backups" renames the file with the stamp.
@@ -5259,23 +5390,45 @@ mod tests {
         write_bytes(&dir.join("1795325701-Auto"), &std::fs::read(&kept).unwrap());
         assert!(!auto.exists(), "the game still opens no autosave");
         assert!(
-            slots(&save).iter().any(|(p, _)| p == &dir.join("1795325701-Auto")),
+            slots(&save)
+                .iter()
+                .any(|(p, _)| p == &dir.join("1795325701-Auto")),
             "the launcher lists the file it has to offer to recover"
         );
 
         // Play (or the page's Recover) repairs it before the game starts.
         let repaired = repair_backup_named_slots(&save).unwrap();
         assert_eq!(repaired.len(), 1, "the moved-back autosave is recovered");
-        assert_eq!(std::fs::read(&auto).unwrap(), auto_bytes, "the same playthrough opens");
+        assert_eq!(
+            std::fs::read(&auto).unwrap(),
+            auto_bytes,
+            "the same playthrough opens"
+        );
         assert_eq!(
             std::fs::read(dir.join("1795325701-Auto")).unwrap(),
             auto_bytes,
             "the moved-back file is left in place"
         );
-        assert_eq!(std::fs::read(&chapter).unwrap(), chapter_bytes, "the chapters are untouched");
-        assert_eq!(std::fs::read(&global).unwrap(), b"global data", "Global is untouched");
-        assert_eq!(std::fs::read(&meta).unwrap(), meta_bytes, "the account metadata is untouched");
-        assert_eq!(std::fs::read(&kept).unwrap(), auto_bytes, "the backups copy is not consumed");
+        assert_eq!(
+            std::fs::read(&chapter).unwrap(),
+            chapter_bytes,
+            "the chapters are untouched"
+        );
+        assert_eq!(
+            std::fs::read(&global).unwrap(),
+            b"global data",
+            "Global is untouched"
+        );
+        assert_eq!(
+            std::fs::read(&meta).unwrap(),
+            meta_bytes,
+            "the account metadata is untouched"
+        );
+        assert_eq!(
+            std::fs::read(&kept).unwrap(),
+            auto_bytes,
+            "the backups copy is not consumed"
+        );
         assert!(
             repair_backup_named_slots(&save).unwrap().is_empty(),
             "a restart finds nothing left to repair"
@@ -5415,7 +5568,9 @@ mod tests {
         let meta = account_meta_path(&save);
         write_bytes(
             &meta,
-            meta_text(FALLBACK_TITLE_ID, DEFAULT_USER).unwrap().as_bytes(),
+            meta_text(FALLBACK_TITLE_ID, DEFAULT_USER)
+                .unwrap()
+                .as_bytes(),
         );
 
         let backup = save.join("backups").join("1795393583");
@@ -5433,7 +5588,9 @@ mod tests {
             modified: None,
         };
         let restored = restore_backup_verified(&save, &b, FALLBACK_TITLE_ID, "1795394000").unwrap();
-        let kept = restored.backup.expect("the stamped account save is kept in backups");
+        let kept = restored
+            .backup
+            .expect("the stamped account save is kept in backups");
         assert_eq!(
             std::fs::read(kept.join("000").join("1795325701-Auto")).unwrap(),
             auto_bytes
@@ -5475,7 +5632,10 @@ mod tests {
         // Names the game does not open are left alone even though they parse:
         // `Global` has its own format and `Notes` is not a slot at all.
         write_bytes(&dir.join("1795325701-Notes"), &valid_slot(b"not a slot"));
-        write_bytes(&dir.join("1795325701-Global"), &valid_slot(b"global in a slot shape"));
+        write_bytes(
+            &dir.join("1795325701-Global"),
+            &valid_slot(b"global in a slot shape"),
+        );
         // A stamped file that does not parse is not promoted either.
         write_bytes(&dir.join("1795325702-Auto"), b"not a save");
 
@@ -5512,8 +5672,14 @@ mod tests {
             newer,
             "the newest move is the save that opens"
         );
-        assert!(dir.join("1795325701-Auto").is_file(), "the older copy stays where it was");
-        assert!(dir.join("1795393583-Auto").is_file(), "the recovered original stays where it was");
+        assert!(
+            dir.join("1795325701-Auto").is_file(),
+            "the older copy stays where it was"
+        );
+        assert!(
+            dir.join("1795393583-Auto").is_file(),
+            "the recovered original stays where it was"
+        );
         assert!(
             repair_backup_named_slots(&save).unwrap().is_empty(),
             "a restart finds nothing left to recover"
@@ -5618,7 +5784,10 @@ mod tests {
         let save = root.join("save");
         let dir = account_dir(&save).join("000");
         write_bytes(&dir.join("Auto"), &valid_slot(b"autosave"));
-        write_bytes(&dir.join("Chapter_Led_1_1"), &valid_slot(b"healthy chapter"));
+        write_bytes(
+            &dir.join("Chapter_Led_1_1"),
+            &valid_slot(b"healthy chapter"),
+        );
         let mut chapter = valid_slot(b"damaged chapter");
         chapter.truncate(chapter.len() - 3);
         write_bytes(&dir.join("Chapter_Ism_0_2"), &chapter);
@@ -5669,13 +5838,19 @@ mod tests {
                 "the reason for {name} is written beside it"
             );
         }
-        assert!(dir.join("Auto").is_file(), "a healthy autosave is left alone");
+        assert!(
+            dir.join("Auto").is_file(),
+            "a healthy autosave is left alone"
+        );
         assert!(
             dir.join("Chapter_Led_1_1").is_file(),
             "a healthy chapter save is left alone"
         );
         assert!(dir.join("Global").is_file(), "Global is not a slot");
-        assert!(dir.join("notes").is_file(), "an unrelated file is not moved");
+        assert!(
+            dir.join("notes").is_file(),
+            "an unrelated file is not moved"
+        );
         assert!(
             moved_slots(&check_and_quarantine_slots(&save, "457").unwrap()).is_empty(),
             "a second Play does not find the moved files"
@@ -5695,7 +5870,10 @@ mod tests {
         let text = save_check_text(&check);
         assert!(text.contains("Chapter_Ism_0_2: DAMAGED"), "{text}");
         assert!(text.contains("Route_Ism: DAMAGED"), "{text}");
-        assert!(text.contains("moved to backups before Play: Route_Ism ->"), "{text}");
+        assert!(
+            text.contains("moved to backups before Play: Route_Ism ->"),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5723,7 +5901,10 @@ mod tests {
         let raw = slot_with_frame(payload, frame);
         let parsed = crate::savefile::Slot::from_bytes(&auto, raw.clone()).unwrap();
         assert_eq!(parsed.payload, payload, "the payload still decodes");
-        assert!(parsed.verify().is_empty(), "the slot's own checksums still pass");
+        assert!(
+            parsed.verify().is_empty(),
+            "the slot's own checksums still pass"
+        );
         assert!(
             parsed.native_check().is_err(),
             "native zstd rejects the damaged frame checksum"
@@ -5758,14 +5939,20 @@ mod tests {
 
         let parsed = crate::savefile::Slot::from_bytes(&auto, raw.clone()).unwrap();
         assert!(parsed.verify().is_empty(), "the frame starts intact");
-        assert!(parsed.native_check().is_ok(), "the frame decodes before the length is damaged");
+        assert!(
+            parsed.native_check().is_ok(),
+            "the frame decodes before the length is damaged"
+        );
 
         // The length the game passes to zstd sits outside the header checksum;
         // shortening it must not be mistaken for a readable frame.
         let declared = u32::from_le_bytes([raw[0x108], raw[0x109], raw[0x10A], raw[0x10B]]);
         raw[0x108..0x10C].copy_from_slice(&(declared / 2).max(1).to_le_bytes());
         let parsed = crate::savefile::Slot::from_bytes(&auto, raw.clone()).unwrap();
-        assert!(parsed.verify().is_empty(), "the slot's own checksums still pass");
+        assert!(
+            parsed.verify().is_empty(),
+            "the slot's own checksums still pass"
+        );
         assert!(
             parsed.native_check().is_err(),
             "native zstd must see the truncated frame the game would read"
@@ -5840,15 +6027,18 @@ mod tests {
         assert!(by_name("Route_Ism").ok, "Route_* is a slot the game opens");
         assert!(!by_name("Chapter_Ism_0_2").ok);
         assert!(!by_name("Chapter_Ism_0_2").detail.is_empty());
-        assert!(verdicts
-            .iter()
-            .all(|v| v.file != "Global" && v.file != "notes" && !v.file.starts_with("1795325701-")));
+        assert!(verdicts.iter().all(|v| v.file != "Global"
+            && v.file != "notes"
+            && !v.file.starts_with("1795325701-")));
         assert_eq!(
             current_save_check(&save).slots,
             verdicts,
             "the report-time scan answers the same way"
         );
-        assert!(dir.join("Chapter_Ism_0_2").is_file(), "the check only reads");
+        assert!(
+            dir.join("Chapter_Ism_0_2").is_file(),
+            "the check only reads"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5870,11 +6060,23 @@ mod tests {
         assert!(result.stop.is_some(), "damaged Auto stops Play");
         assert!(result.repaired.is_empty());
         let check = last_save_check().expect("the one snapshot is recorded");
-        assert_eq!(check.slots.len(), 2, "Auto plus the chapter save: {:?}", check.slots);
-        let auto = check.slots.iter().find(|v| v.file == "Auto").expect("Auto has a verdict");
+        assert_eq!(
+            check.slots.len(),
+            2,
+            "Auto plus the chapter save: {:?}",
+            check.slots
+        );
+        let auto = check
+            .slots
+            .iter()
+            .find(|v| v.file == "Auto")
+            .expect("Auto has a verdict");
         assert!(!auto.ok);
         assert!(!auto.detail.is_empty(), "the reason is kept");
-        assert!(check.slots.iter().any(|v| v.file == "Chapter_Led_1_1" && v.ok));
+        assert!(check
+            .slots
+            .iter()
+            .any(|v| v.file == "Chapter_Led_1_1" && v.ok));
         let kept = auto.kept.as_deref().expect("the move is recorded");
         assert!(kept.starts_with("backups/"), "{kept}");
         assert!(
@@ -5891,10 +6093,16 @@ mod tests {
         assert!(text.contains("slots: 2 (1 ok, 1 damaged)"), "{text}");
         assert!(text.contains("Auto: DAMAGED"), "{text}");
         assert!(text.contains("Chapter_Led_1_1: ok"), "{text}");
-        assert!(text.contains("moved to backups before Play: Auto ->"), "{text}");
+        assert!(
+            text.contains("moved to backups before Play: Auto ->"),
+            "{text}"
+        );
         assert!(text.contains("Global: not a slot"), "{text}");
         assert!(text.contains("no save data deleted"), "{text}");
-        assert!(!text.contains(&root.to_string_lossy().to_string()), "{text}");
+        assert!(
+            !text.contains(&root.to_string_lossy().to_string()),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5912,7 +6120,12 @@ mod tests {
         assert!(result.stop.is_none());
         assert!(result.repaired.is_empty());
         let check = last_save_check().expect("the one snapshot is recorded");
-        assert_eq!(check.slots.len(), 2, "one verdict per slot, not a doubled scan: {:?}", check.slots);
+        assert_eq!(
+            check.slots.len(),
+            2,
+            "one verdict per slot, not a doubled scan: {:?}",
+            check.slots
+        );
         assert!(check.slots.iter().all(|v| v.ok && v.kept.is_none()));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -5953,7 +6166,10 @@ mod tests {
         let mut damaged = valid_slot(b"payload");
         damaged.truncate(damaged.len() - 2);
         write_bytes(&dir.join("Auto"), &damaged);
-        write_bytes(&save.join("backups"), b"a file where the backups folder should be");
+        write_bytes(
+            &save.join("backups"),
+            b"a file where the backups folder should be",
+        );
 
         let result = preflight_saves(&save, "12");
         let stop = result.stop.as_deref().expect("the failed move stops Play");
@@ -5982,7 +6198,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("Chapter_1_1.emblemweave-recovering")).unwrap();
 
         let result = preflight_saves(&save, "13");
-        let stop = result.stop.as_deref().expect("the failed repair stops Play");
+        let stop = result
+            .stop
+            .as_deref()
+            .expect("the failed repair stops Play");
         assert!(stop.contains("could not be restored"), "{stop}");
         assert!(result.repaired.is_empty());
         let check = last_save_check().expect("the one snapshot is recorded");
@@ -6393,19 +6612,37 @@ mod tests {
         let loaded = load_profile_verified(&save, &empty, FALLBACK_TITLE_ID, "100").unwrap();
         assert_eq!(loaded.files, 0);
         assert!(user.is_dir(), "the empty account folder is created");
-        assert!(!user.join("000").exists(), "the game sees no slot and starts a new game");
+        assert!(
+            !user.join("000").exists(),
+            "the game sees no slot and starts a new game"
+        );
 
         let backup = loaded.backup.clone().expect("the old save must be kept");
-        assert_eq!(std::fs::read_to_string(backup.join("000/000.bin")).unwrap(), "old slot");
-        assert_eq!(std::fs::read_to_string(backup.join("000/header.bin")).unwrap(), "old header");
+        assert_eq!(
+            std::fs::read_to_string(backup.join("000/000.bin")).unwrap(),
+            "old slot"
+        );
+        assert_eq!(
+            std::fs::read_to_string(backup.join("000/header.bin")).unwrap(),
+            "old header"
+        );
 
         // The page lists the backup and its "Restore" button calls this.
         let listed = backups(&save);
-        let b = listed.iter().find(|b| b.path == backup).expect("backup is listed");
+        let b = listed
+            .iter()
+            .find(|b| b.path == backup)
+            .expect("backup is listed");
         let restored = restore_backup_verified(&save, b, FALLBACK_TITLE_ID, "200").unwrap();
         assert_eq!(restored.files, 2);
-        assert_eq!(std::fs::read_to_string(user.join("000/000.bin")).unwrap(), "old slot");
-        assert_eq!(std::fs::read_to_string(user.join("000/header.bin")).unwrap(), "old header");
+        assert_eq!(
+            std::fs::read_to_string(user.join("000/000.bin")).unwrap(),
+            "old slot"
+        );
+        assert_eq!(
+            std::fs::read_to_string(user.join("000/header.bin")).unwrap(),
+            "old header"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -6424,10 +6661,16 @@ mod tests {
         write(&bad.join("000/junk.meta"), "metadata");
 
         let listed = backups(&save);
-        let b = listed.iter().find(|b| b.name == "300").expect("backup is listed");
+        let b = listed
+            .iter()
+            .find(|b| b.name == "300")
+            .expect("backup is listed");
         let err = restore_backup_verified(&save, b, FALLBACK_TITLE_ID, "400").unwrap_err();
         assert!(err.contains("did not match"), "unexpected error: {err}");
-        assert_eq!(std::fs::read_to_string(user.join("000/000.bin")).unwrap(), "current");
+        assert_eq!(
+            std::fs::read_to_string(user.join("000/000.bin")).unwrap(),
+            "current"
+        );
         assert!(bad.is_dir(), "the backup that failed verification is kept");
         let _ = std::fs::remove_dir_all(root);
     }

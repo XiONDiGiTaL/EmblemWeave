@@ -52,24 +52,30 @@ impl Drop for Gpu {
 }
 
 fn version(v: u32) -> (u32, u32, u32) {
-    (vk::api_version_major(v), vk::api_version_minor(v), vk::api_version_patch(v))
+    (
+        vk::api_version_major(v),
+        vk::api_version_minor(v),
+        vk::api_version_patch(v),
+    )
 }
 
 impl Gpu {
     /// Create the instance and the logical device. Prefers a discrete GPU,
     /// then an integrated one, and requires Vulkan 1.3 and a graphics queue.
     pub fn new() -> Result<Gpu, String> {
-        let entry = unsafe { ash::Entry::load() }.map_err(|e| format!("the Vulkan loader could not be opened: {e}"))?;
+        let entry = unsafe { ash::Entry::load() }
+            .map_err(|e| format!("the Vulkan loader could not be opened: {e}"))?;
         let app = vk::ApplicationInfo::default()
             .application_name(c"EmblemWeave")
             .application_version(vk::make_api_version(0, 0, 1, 0))
             .engine_name(c"EmblemWeave NVN")
             .api_version(vk::API_VERSION_1_3);
         let create = vk::InstanceCreateInfo::default().application_info(&app);
-        let instance =
-            unsafe { entry.create_instance(&create, None) }.map_err(|e| format!("vkCreateInstance failed: {e}"))?;
+        let instance = unsafe { entry.create_instance(&create, None) }
+            .map_err(|e| format!("vkCreateInstance failed: {e}"))?;
 
-        let candidates = unsafe { instance.enumerate_physical_devices() }.map_err(|e| e.to_string())?;
+        let candidates =
+            unsafe { instance.enumerate_physical_devices() }.map_err(|e| e.to_string())?;
         let rank = |t: vk::PhysicalDeviceType| match t {
             vk::PhysicalDeviceType::DISCRETE_GPU => 0,
             vk::PhysicalDeviceType::INTEGRATED_GPU => 1,
@@ -82,10 +88,15 @@ impl Gpu {
                 continue;
             }
             let families = unsafe { instance.get_physical_device_queue_family_properties(pd) };
-            let Some(qf) = families.iter().position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)) else {
+            let Some(qf) = families.iter().position(|f| {
+                f.queue_flags
+                    .contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
+            }) else {
                 continue;
             };
-            let better = best.as_ref().is_none_or(|(_, b, _)| rank(props.device_type) < rank(b.device_type));
+            let better = best
+                .as_ref()
+                .is_none_or(|(_, b, _)| rank(props.device_type) < rank(b.device_type));
             if better {
                 best = Some((pd, props, qf as u32));
             }
@@ -96,9 +107,15 @@ impl Gpu {
         };
 
         let priorities = [1.0f32];
-        let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];
-        let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true);
-        let create = vk::DeviceCreateInfo::default().queue_create_infos(&queues).push_next(&mut v13);
+        let queues = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(queue_family)
+            .queue_priorities(&priorities)];
+        let mut v13 = vk::PhysicalDeviceVulkan13Features::default()
+            .dynamic_rendering(true)
+            .synchronization2(true);
+        let create = vk::DeviceCreateInfo::default()
+            .queue_create_infos(&queues)
+            .push_next(&mut v13);
         let device = match unsafe { instance.create_device(physical, &create, None) } {
             Ok(d) => d,
             Err(e) => {
@@ -111,8 +128,13 @@ impl Gpu {
         let mut driver_props = vk::PhysicalDeviceDriverProperties::default();
         let mut props2 = vk::PhysicalDeviceProperties2::default().push_next(&mut driver_props);
         unsafe { instance.get_physical_device_properties2(physical, &mut props2) };
-        let driver = driver_props.driver_name_as_c_str().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
-        let name = unsafe { CStr::from_ptr(props.device_name.as_ptr()) }.to_string_lossy().into_owned();
+        let driver = driver_props
+            .driver_name_as_c_str()
+            .map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = unsafe { CStr::from_ptr(props.device_name.as_ptr()) }
+            .to_string_lossy()
+            .into_owned();
         let info = DeviceInfo {
             name,
             vendor_id: props.vendor_id,
@@ -124,7 +146,14 @@ impl Gpu {
             min_uniform_alignment: props.limits.min_uniform_buffer_offset_alignment,
             min_storage_alignment: props.limits.min_storage_buffer_offset_alignment,
         };
-        Ok(Gpu { _entry: entry, instance, physical, device, queue, info })
+        Ok(Gpu {
+            _entry: entry,
+            instance,
+            physical,
+            device,
+            queue,
+            info,
+        })
     }
 }
 

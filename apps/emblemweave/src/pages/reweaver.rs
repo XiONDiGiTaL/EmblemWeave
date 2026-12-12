@@ -66,7 +66,10 @@ impl Ui {
     /// appear, change and disappear as the files do, without a stat walk on
     /// every frame.
     pub fn refresh(&mut self) {
-        if self.seen.is_none_or(|at| at.elapsed() > Duration::from_secs(2)) {
+        if self
+            .seen
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(2))
+        {
             self.install = reweaver::detect();
             self.settings = reweaver::settings();
             self.seen = Some(Instant::now());
@@ -240,10 +243,16 @@ impl Ui {
 pub fn section(ui: &mut egui::Ui, p: &Palette, state: &mut Ui) {
     state.poll(ui.ctx());
     state.refresh();
-    let Some(install) = state.install.clone() else { return };
+    let Some(install) = state.install.clone() else {
+        return;
+    };
     if !state.auto_checked && !state.busy() && install.compatible() {
         state.auto_checked = true;
-        let checked = install.manifest.as_ref().map(|m| m.last_checked).unwrap_or(0);
+        let checked = install
+            .manifest
+            .as_ref()
+            .map(|m| m.last_checked)
+            .unwrap_or(0);
         if checked == 0 || now().saturating_sub(checked) > 6 * 3600 {
             state.start_check(ui.ctx(), true);
         }
@@ -372,7 +381,9 @@ fn controls(ui: &mut egui::Ui, p: &Palette, install: &Install, state: &mut Ui, a
     let running = reweaver::running();
     let can_open = install.compatible() && install.health != Health::Incomplete;
     let release = state.release.clone();
-    let newer = release.as_ref().is_some_and(|r| install.update_available(r));
+    let newer = release
+        .as_ref()
+        .is_some_and(|r| install.update_available(r));
     let same = release.as_ref().is_some_and(|r| install.same_as(r));
     let needs_repair = install.health != Health::Verified;
 
@@ -529,7 +540,16 @@ fn health(ui: &mut egui::Ui, p: &Palette, install: &Install) {
 
 fn details(ui: &mut egui::Ui, p: &Palette, install: &Install, state: &mut Ui) {
     ui.add_space(theme::SPACE_S);
-    widgets::kv(ui, p, "Installed version", if install.version.is_empty() { "unknown" } else { &install.version });
+    widgets::kv(
+        ui,
+        p,
+        "Installed version",
+        if install.version.is_empty() {
+            "unknown"
+        } else {
+            &install.version
+        },
+    );
     widgets::kv(ui, p, "Install folder", &install.dir.display().to_string());
     if let Some(manifest) = &install.manifest {
         widgets::kv(ui, p, "Archive", &manifest.archive);
@@ -606,11 +626,13 @@ fn release_area(ui: &mut egui::Ui, p: &Palette, release: &Release) {
         .id_salt("reweaver-release-notes")
         .default_open(false)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                for note in &release.notes {
-                    ui.label(RichText::new(format!("• {note}")).size(11.5).color(p.body));
-                }
-            });
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    for note in &release.notes {
+                        ui.label(RichText::new(format!("• {note}")).size(11.5).color(p.body));
+                    }
+                });
         });
     }
 }

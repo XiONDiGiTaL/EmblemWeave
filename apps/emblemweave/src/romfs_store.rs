@@ -13,7 +13,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::build_versioning::{BuildVersionManager, BuildIdentity};
+use crate::build_versioning::{BuildIdentity, BuildVersionManager};
 use crate::object_store::{ObjectLiftStoreManager, ObjectType};
 
 /// RomFS file entry
@@ -115,8 +115,7 @@ pub struct HardLinkStoreManager {
 impl HardLinkStoreManager {
     /// Create a new hard-link store manager
     pub fn new(config: HardLinkStoreConfig) -> Result<Self> {
-        fs::create_dir_all(&config.store_root)
-            .context("Failed to create hard-link store root")?;
+        fs::create_dir_all(&config.store_root).context("Failed to create hard-link store root")?;
 
         // Create shard directories (first 2 chars of hash)
         for i in 0..256 {
@@ -126,8 +125,8 @@ impl HardLinkStoreManager {
 
         let index_path = config.store_root.join("hardlink_index.json");
         let content_index = if index_path.exists() {
-            let content = fs::read_to_string(&index_path)
-                .context("Failed to read hard-link index")?;
+            let content =
+                fs::read_to_string(&index_path).context("Failed to read hard-link index")?;
             match serde_json::from_str(&content) {
                 Ok(index) => index,
                 Err(_) => {
@@ -203,14 +202,19 @@ impl HardLinkStoreManager {
 
     /// Create a hard-link (or copy) from store to destination
     pub fn link_to(&self, sha256: &str, dest_path: &Path) -> Result<bool> {
-        let entry = self.content_index.get(sha256)
+        let entry = self
+            .content_index
+            .get(sha256)
             .ok_or_else(|| anyhow!("Content not found: {}", sha256))?;
 
         let shard = &sha256[..2];
         let store_path = self.config.store_root.join(shard).join(sha256);
 
         if !store_path.exists() {
-            return Err(anyhow!("Stored content not found: {}", store_path.display()));
+            return Err(anyhow!(
+                "Stored content not found: {}",
+                store_path.display()
+            ));
         }
 
         // Ensure destination directory exists
@@ -228,7 +232,10 @@ impl HardLinkStoreManager {
                         fs::copy(&store_path, dest_path)?;
                         success = true;
                     } else {
-                        return Err(anyhow!("Failed to hard link, copy fallback disabled: {}", e));
+                        return Err(anyhow!(
+                            "Failed to hard link, copy fallback disabled: {}",
+                            e
+                        ));
                     }
                 }
             }
@@ -246,7 +253,11 @@ impl HardLinkStoreManager {
     }
 
     /// Build a RomFS image from a directory using hard-link store
-    pub fn build_romfs(&mut self, source_dir: &Path, build: &BuildIdentity) -> Result<RomfsMetadata> {
+    pub fn build_romfs(
+        &mut self,
+        source_dir: &Path,
+        build: &BuildIdentity,
+    ) -> Result<RomfsMetadata> {
         let mut entries = Vec::new();
         let mut total_size = 0u64;
         let mut unique_hashes = std::collections::HashSet::new();
@@ -258,7 +269,8 @@ impl HardLinkStoreManager {
 
             if path.is_file() {
                 // Get relative path
-                let rel_path = path.strip_prefix(source_dir)?
+                let rel_path = path
+                    .strip_prefix(source_dir)?
                     .to_string_lossy()
                     .to_string()
                     .replace('\\', "/");
@@ -427,7 +439,11 @@ impl HardLinkStoreManager {
     pub fn get_stats(&self) -> HardLinkStoreStats {
         let total_size: u64 = self.content_index.values().map(|e| e.size_bytes).sum();
         let total_refs: u32 = self.content_index.values().map(|e| e.ref_count).sum();
-        let single_ref = self.content_index.values().filter(|e| e.ref_count == 1).count();
+        let single_ref = self
+            .content_index
+            .values()
+            .filter(|e| e.ref_count == 1)
+            .count();
 
         HardLinkStoreStats {
             total_unique_content: self.content_index.len(),
@@ -489,7 +505,11 @@ impl HardLinkStoreManager {
         let mut removed = 0;
         for sha256 in to_remove {
             if let Some(entry) = self.content_index.remove(&sha256) {
-                let path = self.config.store_root.join(&entry.sha256[..2]).join(&sha256);
+                let path = self
+                    .config
+                    .store_root
+                    .join(&entry.sha256[..2])
+                    .join(&sha256);
                 if path.exists() {
                     let _ = fs::remove_file(&path);
                 }
@@ -533,7 +553,8 @@ pub fn build_romfs_on_promote(
     version_manager: &BuildVersionManager,
     build_timestamp: u64,
 ) -> Result<Option<RomfsMetadata>> {
-    let build = version_manager.list_versions()
+    let build = version_manager
+        .list_versions()
         .into_iter()
         .find(|v| v.timestamp_unix == build_timestamp);
 
@@ -557,13 +578,14 @@ fn remove_file_force(path: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         // Try to remove read-only attribute using Windows API
-        use std::os::windows::ffi::OsStrExt;
         use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
         let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
         unsafe {
             // FILE_ATTRIBUTE_NORMAL = 0x80, FILE_ATTRIBUTE_READONLY = 0x1
             // We try to set to normal (clears readonly)
-            let _ = windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(wide.as_ptr(), 0x80);
+            let _ =
+                windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(wide.as_ptr(), 0x80);
         }
     }
     fs::remove_file(path)?;
@@ -742,9 +764,9 @@ mod tests {
 
         assert_eq!(stats.total_files, 4);
         assert_eq!(stats.unique_files, 3); // 3 unique contents (same, same, different, small)
-        // On Windows without Developer Mode, hardlinks may not work; copy should work
-        // But in some test environments, even copy may fail due to permissions.
-        // Accept either hardlink, copy, or at least no failure (dedup attempted)
+                                           // On Windows without Developer Mode, hardlinks may not work; copy should work
+                                           // But in some test environments, even copy may fail due to permissions.
+                                           // Accept either hardlink, copy, or at least no failure (dedup attempted)
         assert!(
             stats.hardlinked + stats.copied >= 1 || stats.failed <= 1,
             "Expected at least one deduplication (hardlink or copy), got hardlinked={}, copied={}, failed={}",
@@ -1028,5 +1050,5 @@ mod phase_d_tests {
     }
 }
 
-use crate::toolchain_manager::{ConcurrencyInfo, BuildConfig};
 use crate::build_versioning::BuildStatus;
+use crate::toolchain_manager::{BuildConfig, ConcurrencyInfo};

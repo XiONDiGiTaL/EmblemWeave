@@ -29,8 +29,6 @@ pub mod alloc;
 pub mod audio;
 pub mod audio_update;
 pub mod codec;
-pub mod prepo;
-pub mod movie;
 pub mod cxx;
 pub mod fs;
 pub mod gfx;
@@ -42,7 +40,9 @@ pub mod kernel;
 pub mod libc;
 pub mod lmem;
 pub mod math;
+pub mod movie;
 pub mod native;
+pub mod prepo;
 
 /// A fast hasher for the run loop's integer keys (guest addresses and call
 /// ids): a multiply and a rotate, as rustc's own FxHash. The standard
@@ -73,12 +73,12 @@ impl std::hash::Hasher for FastHasher {
 pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
 pub type FastSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
 pub mod nvn;
+pub mod nvn_cmd;
 pub mod nvn_mem;
+pub mod nvn_prog;
+pub mod nvn_state;
 pub mod nvn_tex;
 pub mod nvn_win;
-pub mod nvn_cmd;
-pub mod nvn_state;
-pub mod nvn_prog;
 pub mod pmr;
 pub mod sched;
 pub mod services;
@@ -107,16 +107,26 @@ const PAGE: u64 = 0x1000;
 /// Main-module imports a library may satisfy: the C++ standard library, whose
 /// code is pure and self-contained. Everything else stays with the host
 /// services, which name what they do not provide.
-pub const LIBRARY_PREFIXES: &[&str] =
-    &[
-        "_ZNSt3__1", "_ZNKSt3__1", "_ZSt", "_ZTVNSt3__1", "_ZTINSt3__1", "_ZTSNSt3__1",
-        "_ZN2nn4util", "_ZNK2nn4util",
-        "_ZN2nn3hid20ControllerSupportArg",
-        "_ZN2nn5audio", "_ZNK2nn5audio",
-        "_ZN2nn5codec", "_ZNK2nn5codec",
-        "__cxa_demangle", "__dynamic_cast", "qsort",
-        "_ZNSt13exception_ptr", "_ZNKSt13exception_ptr",
-    ];
+pub const LIBRARY_PREFIXES: &[&str] = &[
+    "_ZNSt3__1",
+    "_ZNKSt3__1",
+    "_ZSt",
+    "_ZTVNSt3__1",
+    "_ZTINSt3__1",
+    "_ZTSNSt3__1",
+    "_ZN2nn4util",
+    "_ZNK2nn4util",
+    "_ZN2nn3hid20ControllerSupportArg",
+    "_ZN2nn5audio",
+    "_ZNK2nn5audio",
+    "_ZN2nn5codec",
+    "_ZNK2nn5codec",
+    "__cxa_demangle",
+    "__dynamic_cast",
+    "qsort",
+    "_ZNSt13exception_ptr",
+    "_ZNKSt13exception_ptr",
+];
 
 /// Where a library module sits in guest memory.
 struct Placed<'a> {
@@ -183,7 +193,12 @@ impl Module {
     }
 
     /// A module from decompressed segments, with its dynamic tables read.
-    pub fn from_segments(name: &str, text: Vec<u8>, rodata: Vec<u8>, data: Vec<u8>) -> Result<Module> {
+    pub fn from_segments(
+        name: &str,
+        text: Vec<u8>,
+        rodata: Vec<u8>,
+        data: Vec<u8>,
+    ) -> Result<Module> {
         if text.len() % 4 != 0 {
             bail!("text segment length {} is not a multiple of 4", text.len());
         }
@@ -432,10 +447,17 @@ impl Stop {
     pub fn describe(&self) -> String {
         match self {
             Stop::EntryReturned => "the entry function returned".to_string(),
-            Stop::Deadlock { waits } => format!("deadlock: every guest thread is waiting ({waits})"),
+            Stop::Deadlock { waits } => {
+                format!("deadlock: every guest thread is waiting ({waits})")
+            }
             Stop::AllThreadsExited => "every guest thread exited".to_string(),
             Stop::Cancelled => "cancelled by the user".to_string(),
-            Stop::LeftText { pc, from, segment, word } => {
+            Stop::LeftText {
+                pc,
+                from,
+                segment,
+                word,
+            } => {
                 let mut s = format!("left the text segment at 0x{pc:x} (from 0x{from:x})");
                 match segment {
                     Some(seg) => s.push_str(&format!(", inside {seg}")),
@@ -459,7 +481,11 @@ impl Stop {
             Stop::Blocked { import, from, .. } => {
                 format!("called {import} at 0x{from:x}, which the runtime does not implement")
             }
-            Stop::HostFault { import, from, message } => {
+            Stop::HostFault {
+                import,
+                from,
+                message,
+            } => {
                 format!("host {import} failed at 0x{from:x}: {message}")
             }
         }
@@ -595,7 +621,11 @@ pub fn boot_with(
             Placed { module: m, base }
         })
         .collect();
-    let image_end = if placed.is_empty() { align_up(module.image_end(), PAGE) } else { next_base };
+    let image_end = if placed.is_empty() {
+        align_up(module.image_end(), PAGE)
+    } else {
+        next_base
+    };
     // Every symbol each module defines, at its loaded address. The main module
     // comes first, so a symbol it defines (operator new, for one) wins.
     let mut symbols: HashMap<String, u64> = HashMap::new();
@@ -608,23 +638,37 @@ pub fn boot_with(
         }
     }
     let library_symbol = |name: &str| -> Option<u64> {
-        if module.imports.export(name).is_some() || !LIBRARY_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        if module.imports.export(name).is_some()
+            || !LIBRARY_PREFIXES.iter().any(|p| name.starts_with(p))
+        {
             return None;
         }
-        placed.iter().find_map(|p| p.module.imports.export(name).map(|a| p.base + a))
+        placed
+            .iter()
+            .find_map(|p| p.module.imports.export(name).map(|a| p.base + a))
     };
     // Main imports the host does not serve go to a library when one has them.
     let main_binds: Vec<Option<u64>> = module
         .imports
         .jumps
         .iter()
-        .map(|j| if services.get(&j.name).is_some() { None } else { library_symbol(&j.name) })
+        .map(|j| {
+            if services.get(&j.name).is_some() {
+                None
+            } else {
+                library_symbol(&j.name)
+            }
+        })
         .collect();
     // Library imports: another module's symbol, or a host stub by name.
     let mut lib_binds: Vec<(u64, Option<u64>, String)> = Vec::new();
     for p in &placed {
         for j in &p.module.imports.jumps {
-            let target = if services.get(&j.name).is_some() { None } else { symbols.get(&j.name).copied() };
+            let target = if services.get(&j.name).is_some() {
+                None
+            } else {
+                symbols.get(&j.name).copied()
+            };
             lib_binds.push((p.base + j.slot, target, j.name.clone()));
         }
     }
@@ -637,7 +681,12 @@ pub fn boot_with(
         .iter()
         .map(|j| j.name.clone())
         .chain(pmr::SYNTHETIC.iter().map(|n| n.to_string()))
-        .chain(lib_binds.iter().filter(|b| b.1.is_none()).map(|b| b.2.clone()))
+        .chain(
+            lib_binds
+                .iter()
+                .filter(|b| b.1.is_none())
+                .map(|b| b.2.clone()),
+        )
         .collect();
     let stub_bytes = align_up((names.len() as u64 + 1 + DYNAMIC_STUBS) * 16, PAGE);
     let stub_base = image_end;
@@ -708,7 +757,9 @@ pub fn boot_with(
     }
     // Named data pointers between modules (vtables, typeinfo, globals).
     let mut data_bound = 0u64;
-    for (base, m) in std::iter::once((0u64, module)).chain(placed.iter().map(|p| (p.base, p.module))) {
+    for (base, m) in
+        std::iter::once((0u64, module)).chain(placed.iter().map(|p| (p.base, p.module)))
+    {
         for (slot, name, addend) in &m.imports.data_binds {
             if let Some(a) = symbols.get(name) {
                 write_u64(&mut memory, base + slot, a + addend);
@@ -733,7 +784,10 @@ pub fn boot_with(
         .map(|(i, _)| (stub_base + i as u64 * 16, i))
         .collect();
 
-    let mut state = State { mem: memory, ..State::default() };
+    let mut state = State {
+        mem: memory,
+        ..State::default()
+    };
     // The heap doubles as the page arena the `nn::os` memory services hand out
     // from, so an allocation is real guest memory the interpreter can load from.
     state.host.alloc_next = heap_base;
@@ -753,20 +807,32 @@ pub fn boot_with(
     let synthetic_stubs: Vec<u64> = (0..pmr::SYNTHETIC.len())
         .map(|i| stub_base + (jumps.len() + i) as u64 * 16)
         .collect();
-    let exports: Vec<(&str, Option<u64>)> = ["_Znwm", "_ZnwmSt11align_val_t", "_ZdlPv", "_ZdlPvSt11align_val_t"]
-        .iter()
-        .map(|n| (*n, module.imports.export(n)))
-        .collect();
+    let exports: Vec<(&str, Option<u64>)> = [
+        "_Znwm",
+        "_ZnwmSt11align_val_t",
+        "_ZdlPv",
+        "_ZdlPvSt11align_val_t",
+    ]
+    .iter()
+    .map(|n| (*n, module.imports.export(n)))
+    .collect();
     // Every symbol the module defines is available to host services that
     // forward into the game's own code (operator new, for one).
     for e in &module.imports.exports {
-        state.host.named.insert(format!("export.{}", e.name), e.addr);
+        state
+            .host
+            .named
+            .insert(format!("export.{}", e.name), e.addr);
     }
     // Library exports too, where the main module does not define the name, so
     // a host service can observe a call and then forward it to the library.
     for p in &placed {
         for e in &p.module.imports.exports {
-            state.host.named.entry(format!("export.{}", e.name)).or_insert(p.base + e.addr);
+            state
+                .host
+                .named
+                .entry(format!("export.{}", e.name))
+                .or_insert(p.base + e.addr);
         }
     }
     if let Err(e) = pmr::install(&mut state, &synthetic_stubs, &exports) {
@@ -778,20 +844,46 @@ pub fn boot_with(
     state.pc = opts.entry;
 
     // Code of every module, at its loaded address, for the recompiler.
-    let code_end = placed.iter().map(|p| p.base + p.module.text.len() as u64).max().unwrap_or(0).max(text.len() as u64);
-    let code_buf: Vec<u8> = if placed.is_empty() { Vec::new() } else { state.mem[..code_end as usize].to_vec() };
+    let code_end = placed
+        .iter()
+        .map(|p| p.base + p.module.text.len() as u64)
+        .max()
+        .unwrap_or(0)
+        .max(text.len() as u64);
+    let code_buf: Vec<u8> = if placed.is_empty() {
+        Vec::new()
+    } else {
+        state.mem[..code_end as usize].to_vec()
+    };
     let main_text = text;
-    let text: &[u8] = if placed.is_empty() { main_text } else { &code_buf };
+    let text: &[u8] = if placed.is_empty() {
+        main_text
+    } else {
+        &code_buf
+    };
     let code_ranges: Vec<(u64, u64)> = std::iter::once((0u64, main_text.len() as u64))
-        .chain(placed.iter().map(|p| (p.base, p.base + p.module.text.len() as u64)))
+        .chain(
+            placed
+                .iter()
+                .map(|p| (p.base, p.base + p.module.text.len() as u64)),
+        )
         .collect();
     // A faulting branch can hand this a program counter near the top of the
     // address space, so the four bytes it needs are subtracted rather than
     // added: adding would overflow and wrap into a range that looks valid.
-    let in_code = |pc: u64| pc % 4 == 0 && code_ranges.iter().any(|&(lo, hi)| pc >= lo && hi.saturating_sub(pc) >= 4);
+    let in_code = |pc: u64| {
+        pc % 4 == 0
+            && code_ranges
+                .iter()
+                .any(|&(lo, hi)| pc >= lo && hi.saturating_sub(pc) >= 4)
+    };
     let mut boundaries = scan::call_targets(main_text);
     for p in &placed {
-        boundaries.extend(scan::call_targets(&p.module.text).into_iter().map(|t| t + p.base));
+        boundaries.extend(
+            scan::call_targets(&p.module.text)
+                .into_iter()
+                .map(|t| t + p.base),
+        );
     }
     let mut segments: Vec<(u64, &[u8])> = vec![
         (module.rodata_addr, module.rodata.as_slice()),
@@ -812,7 +904,8 @@ pub fn boot_with(
     let mut skip_native: Option<u64> = None;
     // EW_NATIVE_CHECK=1: every native call is also tried on the side and
     // compared with the interpreter, which stays the one that runs.
-    let native_check = opts.native.is_some() && std::env::var("EW_NATIVE_CHECK").is_ok_and(|v| v != "0");
+    let native_check =
+        opts.native.is_some() && std::env::var("EW_NATIVE_CHECK").is_ok_and(|v| v != "0");
     let mut native_compared = 0u64;
     let mut check_start: Option<native::Regs>;
     let mut calls = 0u64;
@@ -864,7 +957,12 @@ pub fn boot_with(
     let lib_inits: Vec<(String, u64)> = placed
         .iter()
         .filter(|_| opts.init_libraries)
-        .filter_map(|p| p.module.imports.init.map(|i| (format!("{} init", p.module.name), p.base + i)))
+        .filter_map(|p| {
+            p.module
+                .imports
+                .init
+                .map(|i| (format!("{} init", p.module.name), p.base + i))
+        })
         .collect();
     if let Some((first, rest)) = lib_inits.split_first() {
         queue.push_front((phase.clone(), opts.entry));
@@ -883,7 +981,11 @@ pub fn boot_with(
     };
     state.host.threads.insert(
         main_object,
-        ew_lift::ThreadInfo { started: true, priority: 44, ..Default::default() },
+        ew_lift::ThreadInfo {
+            started: true,
+            priority: 44,
+            ..Default::default()
+        },
     );
     // The main thread's thread-local region, holding its kernel handle.
     match sched::new_tls(&mut state, sched::handle_for(0), main_object) {
@@ -907,7 +1009,11 @@ pub fn boot_with(
                 Err(sched::NoRunnable::Deadlock(waits)) => break Stop::Deadlock { waits },
                 Err(sched::NoRunnable::AllExited) => break Stop::AllThreadsExited,
                 Err(sched::NoRunnable::Fault { call, message }) => {
-                    break Stop::HostFault { import: call, from: 0, message }
+                    break Stop::HostFault {
+                        import: call,
+                        from: 0,
+                        message,
+                    }
                 }
             }
         };
@@ -921,7 +1027,11 @@ pub fn boot_with(
             if let Some(p) = &opts.progress {
                 p.store(state.steps, std::sync::atomic::Ordering::Relaxed);
             }
-            if opts.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            if opts
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+            {
                 break Stop::Cancelled;
             }
         }
@@ -940,8 +1050,13 @@ pub fn boot_with(
                 let stubs: String = names
                     .iter()
                     .enumerate()
-                    .map(|(i, n)| format!("{:x} {n}
-", stub_base + i as u64 * 16))
+                    .map(|(i, n)| {
+                        format!(
+                            "{:x} {n}
+",
+                            stub_base + i as u64 * 16
+                        )
+                    })
                     .collect();
                 std::fs::write(dir.join("stubs.txt"), stubs)?;
                 state.step_log = Some(Vec::new());
@@ -979,10 +1094,14 @@ pub fn boot_with(
         let call = match resolved.get(&pc) {
             Some(&(id, handler)) => Some((id, handler)),
             None => {
-                let dyn_index = (pc >= state.host.dyn_base && pc < state.host.dyn_base + state.host.dyn_capacity * 16)
+                let dyn_index = (pc >= state.host.dyn_base
+                    && pc < state.host.dyn_base + state.host.dyn_capacity * 16)
                     .then(|| ((pc - state.host.dyn_base) / 16) as usize)
                     .filter(|i| *i < state.host.dyn_stubs.len());
-                let id = stub_index.get(&pc).map(|&i| i as u32).or(dyn_index.map(|i| (names.len() + i) as u32));
+                let id = stub_index
+                    .get(&pc)
+                    .map(|&i| i as u32)
+                    .or(dyn_index.map(|i| (names.len() + i) as u32));
                 id.map(|id| {
                     let name = call_name(&names, &state.host.dyn_stubs, id);
                     let entry = (id, services.get(&name));
@@ -1029,7 +1148,11 @@ pub fn boot_with(
                         continue;
                     }
                     HostResult::Unavailable(message) => {
-                        break Stop::HostFault { import: name!(), from, message }
+                        break Stop::HostFault {
+                            import: name!(),
+                            from,
+                            message,
+                        }
                     }
                     HostResult::Jump(target) => {
                         host_calls += 1;
@@ -1038,14 +1161,30 @@ pub fn boot_with(
                         continue;
                     }
                     HostResult::Block { resume, timed } => {
-                        event!(Event::Block { thread: sched.current_object(), call: id, args: [args[0], args[1]] });
+                        event!(Event::Block {
+                            thread: sched.current_object(),
+                            call: id,
+                            args: [args[0], args[1]]
+                        });
                         host_calls += 1;
                         adopt!();
                         let call = name!();
-                        switch_or_stop!(sched::Status::Blocked { resume, timed, return_to, call });
+                        switch_or_stop!(sched::Status::Blocked {
+                            resume,
+                            timed,
+                            return_to,
+                            call
+                        });
                     }
                 },
-                None => break Stop::Blocked { import: name!(), pc, from, args },
+                None => {
+                    break Stop::Blocked {
+                        import: name!(),
+                        pc,
+                        from,
+                        args,
+                    }
+                }
             }
         }
         if pc == unresolved_stub {
@@ -1065,12 +1204,21 @@ pub fn boot_with(
             };
         }
 
-        let native_fn = if skip_native.take() == Some(pc) { None } else { opts.native.as_ref().and_then(|n| n.get(pc)) };
+        let native_fn = if skip_native.take() == Some(pc) {
+            None
+        } else {
+            opts.native.as_ref().and_then(|n| n.get(pc))
+        };
         if (native_fn.is_none() || native_check) && !cache.contains_key(&pc) {
             let built = cfg::build(text, &segments, pc, opts.max_insns, &boundaries);
             match built {
                 Some(func) => {
-                    cache.insert(pc, Cached { compiled: ew_lift::interpreter::Compiled::new(&func) });
+                    cache.insert(
+                        pc,
+                        Cached {
+                            compiled: ew_lift::interpreter::Compiled::new(&func),
+                        },
+                    );
                 }
                 None => {
                     break Stop::Fault {
@@ -1084,10 +1232,15 @@ pub fn boot_with(
         if let Some(&(func, thread)) = watch_returns.get(&pc) {
             if thread == sched.current_object() {
                 watch_returns.remove(&pc);
-                let inner = hle::read_bytes(&state, state.x[0].wrapping_add(8), 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).unwrap_or(0);
+                let inner = hle::read_bytes(&state, state.x[0].wrapping_add(8), 8)
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                    .unwrap_or(0);
                 state.host.log.push(format!(
                     "watch 0x{func:x} returned x0 0x{:x} x1 0x{:x}; [x0]: {}; [[x0+8]]: {}",
-                    state.x[0], state.x[1], peek_qwords(&state, state.x[0]), peek_qwords(&state, inner)
+                    state.x[0],
+                    state.x[1],
+                    peek_qwords(&state, state.x[0]),
+                    peek_qwords(&state, inner)
                 ));
             }
         }
@@ -1101,7 +1254,11 @@ pub fn boot_with(
                     sched.current_object(), state.x[0], state.x[1], state.x[2], state.x[3], state.x[4], state.x[30].wrapping_sub(4), peek_qwords(&state, state.x[0])
                 ));
                 // EW_PEEK=addr,addr: memory to show at every watch hit.
-                for addr in std::env::var("EW_PEEK").unwrap_or_default().split(',').filter_map(|a| u64::from_str_radix(a.trim().trim_start_matches("0x"), 16).ok()) {
+                for addr in std::env::var("EW_PEEK")
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter_map(|a| u64::from_str_radix(a.trim().trim_start_matches("0x"), 16).ok())
+                {
                     let line = format!("  peek 0x{addr:x}: {}", peek_qwords(&state, addr));
                     state.host.log.push(line);
                 }
@@ -1113,7 +1270,11 @@ pub fn boot_with(
         dispatches += 1;
 
         let steps_before = state.steps;
-        let budget = if sched.runnable_others() { sched::QUANTUM as usize } else { 1 << 20 };
+        let budget = if sched.runnable_others() {
+            sched::QUANTUM as usize
+        } else {
+            1 << 20
+        };
         let outcome = match (native_fn, opts.native.as_ref()) {
             (Some(f), Some(n)) if native_check => {
                 // The registers at entry, for narrowing down a difference.
@@ -1124,16 +1285,26 @@ pub fn boot_with(
                 check_start = Some(native::Regs::of(&state));
                 let trial = n.trial(f, &mut state, budget as u64);
                 state.undo_log = Some(Vec::new());
-                let outcome = cache.get(&pc).expect("cached above").compiled.run_traced(&mut state, budget);
+                let outcome = cache
+                    .get(&pc)
+                    .expect("cached above")
+                    .compiled
+                    .run_traced(&mut state, budget);
                 let after = native::Regs::of(&state);
-                let comparable = !matches!(trial.exit, native::Exit::Halt(_) | native::Exit::Budget) && trial.regs.pc == after.pc && outcome.as_ref().map_or(state.svc.is_some(), |_| true);
+                let comparable =
+                    !matches!(trial.exit, native::Exit::Halt(_) | native::Exit::Budget)
+                        && trial.regs.pc == after.pc
+                        && outcome.as_ref().map_or(state.svc.is_some(), |_| true);
                 if comparable {
                     native_compared += 1;
                     let mut diff = trial.regs.diff(&after);
                     for (a, b) in &trial.writes {
                         let real = state.mem.get(*a as usize).copied();
                         if real != Some(*b) && diff.len() < 12 {
-                            diff.push(format!("memory 0x{a:x}: native {b:02x} interpreter {:02x}", real.unwrap_or(0)));
+                            diff.push(format!(
+                                "memory 0x{a:x}: native {b:02x} interpreter {:02x}",
+                                real.unwrap_or(0)
+                            ));
                         }
                     }
                     if diff.is_empty() {
@@ -1170,12 +1341,19 @@ pub fn boot_with(
                                 }
                                 state.undo_log = Some(Vec::new());
                                 let steps0 = state.steps;
-                                let _ = cache.get(&pc).expect("cached above").compiled.run_traced(&mut state, t.executed as usize);
+                                let _ = cache
+                                    .get(&pc)
+                                    .expect("cached above")
+                                    .compiled
+                                    .run_traced(&mut state, t.executed as usize);
                                 let interp = native::Regs::of(&state);
                                 let mut d = t.regs.diff(&interp);
                                 for (a, v) in &t.writes {
                                     if state.mem.get(*a as usize) != Some(v) && d.len() < 12 {
-                                        d.push(format!("memory 0x{a:x}: native {v:02x} interpreter {:02x}", state.mem.get(*a as usize).copied().unwrap_or(0)));
+                                        d.push(format!(
+                                            "memory 0x{a:x}: native {v:02x} interpreter {:02x}",
+                                            state.mem.get(*a as usize).copied().unwrap_or(0)
+                                        ));
                                     }
                                 }
                                 state.undo();
@@ -1209,9 +1387,14 @@ pub fn boot_with(
             (Some(f), Some(n)) => {
                 native_dispatches += 1;
                 match n.run(f, &mut state, budget as u64) {
-                    native::Exit::Left => Ok(Some(ew_lift::interpreter::Transfer { from: pc, to: state.pc })),
+                    native::Exit::Left => Ok(Some(ew_lift::interpreter::Transfer {
+                        from: pc,
+                        to: state.pc,
+                    })),
                     native::Exit::Svc => Err("supervisor call".to_string()),
-                    native::Exit::Budget => Err(format!("step budget {budget} exhausted in function 0x{pc:x}")),
+                    native::Exit::Budget => Err(format!(
+                        "step budget {budget} exhausted in function 0x{pc:x}"
+                    )),
                     native::Exit::Fault(m) => Err(m),
                     native::Exit::Halt(_) => {
                         // Something the library cannot run: the interpreter
@@ -1223,7 +1406,11 @@ pub fn boot_with(
                     }
                 }
             }
-            _ => cache.get(&pc).expect("cached above").compiled.run_traced(&mut state, budget),
+            _ => cache
+                .get(&pc)
+                .expect("cached above")
+                .compiled
+                .run_traced(&mut state, budget),
         };
         hot.get_mut(&pc).expect("inserted above").1 += state.steps - steps_before;
         stack_low = stack_low.min(state.sp);
@@ -1240,29 +1427,53 @@ pub fn boot_with(
                 match services.get(&name) {
                     Some(handler) => match handler(&mut state) {
                         HostResult::Returned(value) => {
-                            note!("[0x{:x}] {name} = 0x{value:x} at 0x{at:x}", sched.current_object());
+                            note!(
+                                "[0x{:x}] {name} = 0x{value:x} at 0x{at:x}",
+                                sched.current_object()
+                            );
                             host_calls += 1;
                             state.x[0] = value;
                             state.pc = at + 4;
                             continue;
                         }
-                        HostResult::Unavailable(message) => break Stop::HostFault { import: name, from: at, message },
+                        HostResult::Unavailable(message) => {
+                            break Stop::HostFault {
+                                import: name,
+                                from: at,
+                                message,
+                            }
+                        }
                         HostResult::Jump(target) => {
                             state.pc = target;
                             continue;
                         }
                         HostResult::Block { resume, timed } => {
                             host_calls += 1;
-                            switch_or_stop!(sched::Status::Blocked { resume, timed, return_to: at + 4, call: name });
+                            switch_or_stop!(sched::Status::Blocked {
+                                resume,
+                                timed,
+                                return_to: at + 4,
+                                call: name
+                            });
                         }
                     },
-                    None => break Stop::Blocked { import: name, pc: at, from: at, args: [0; 8] },
+                    None => {
+                        break Stop::Blocked {
+                            import: name,
+                            pc: at,
+                            from: at,
+                            args: [0; 8],
+                        }
+                    }
                 }
             }
             Err(message) => {
                 let at = state.pc;
                 if message.starts_with("unsupported instruction") {
-                    break Stop::Unsupported { pc: at, word: word_at(text, at) };
+                    break Stop::Unsupported {
+                        pc: at,
+                        word: word_at(text, at),
+                    };
                 }
                 if message.starts_with("step budget") {
                     // A spin-wait on another thread: give the others a turn.
@@ -1295,23 +1506,37 @@ pub fn boot_with(
                     }
                 };
                 if kind != "branch" {
-                    event!(Event::Transfer { kind, from: t.from, to: t.to });
+                    event!(Event::Transfer {
+                        kind,
+                        from: t.from,
+                        to: t.to
+                    });
                 }
                 if trace.len() < opts.trace {
                     trace.push(format!("{kind} 0x{:x} -> 0x{:x}", t.from, t.to));
                 }
                 if !in_code(t.to) && externals.len() < 64 {
-                    externals.push(TransferRecord { from: t.from, to: t.to, kind });
+                    externals.push(TransferRecord {
+                        from: t.from,
+                        to: t.to,
+                        kind,
+                    });
                 }
             }
         }
 
         if state.halted {
-            break Stop::Halted { pc: state.pc, reason: state.halt_reason.clone() };
+            break Stop::Halted {
+                pc: state.pc,
+                reason: state.halt_reason.clone(),
+            };
         }
         // A run that made no progress and did not move control would spin here.
         if state.steps == steps_before && state.pc == pc {
-            break Stop::Fault { pc, message: "no progress at this address".to_string() };
+            break Stop::Fault {
+                pc,
+                message: "no progress at this address".to_string(),
+            };
         }
     };
 
@@ -1331,12 +1556,18 @@ pub fn boot_with(
     }
 
     for (id, (count, first)) in call_counts {
-        let e = import_calls.entry(call_name(&names, &state.host.dyn_stubs, id)).or_insert((0, first));
+        let e = import_calls
+            .entry(call_name(&names, &state.host.dyn_stubs, id))
+            .or_insert((0, first));
         e.0 += count;
     }
     let mut hot_list: Vec<HotFunction> = hot
         .into_iter()
-        .map(|(addr, (entries, instructions))| HotFunction { addr, entries, instructions })
+        .map(|(addr, (entries, instructions))| HotFunction {
+            addr,
+            entries,
+            instructions,
+        })
         .collect();
     hot_list.sort_by_key(|h| std::cmp::Reverse(h.instructions));
     hot_list.truncate(12);
@@ -1363,15 +1594,25 @@ pub fn boot_with(
         import_count: jumps.len(),
         import_calls: import_calls
             .into_iter()
-            .map(|(name, (calls, first_from))| ImportCall { name, calls, first_from })
+            .map(|(name, (calls, first_from))| ImportCall {
+                name,
+                calls,
+                first_from,
+            })
             .collect(),
-        bss_bytes: module.bss_end.unwrap_or(0).saturating_sub(module.bss_start.unwrap_or(0)),
+        bss_bytes: module
+            .bss_end
+            .unwrap_or(0)
+            .saturating_sub(module.bss_start.unwrap_or(0)),
         host_calls,
         host_implemented: services.len(),
         phases,
         phase,
         relocations_changed: relocated,
-        recent: recent.iter().map(|e| e.render(&names, &state.host.dyn_stubs)).collect(),
+        recent: recent
+            .iter()
+            .map(|e| e.render(&names, &state.host.dyn_stubs))
+            .collect(),
         host_log: state.host.log.clone(),
         resolved: state.host.dyn_stubs.clone(),
         proc_slots: {
@@ -1383,7 +1624,13 @@ pub fn boot_with(
                     let o = a as usize;
                     let v = u64::from_le_bytes(state.mem[o..o + 8].try_into().ok()?);
                     (base != 0 && v >= base && v < base + cap * 16 && (v - base) % 16 == 0)
-                        .then(|| state.host.dyn_stubs.get(((v - base) / 16) as usize).map(|n| (a, n.clone())))
+                        .then(|| {
+                            state
+                                .host
+                                .dyn_stubs
+                                .get(((v - base) / 16) as usize)
+                                .map(|n| (a, n.clone()))
+                        })
                         .flatten()
                 })
                 .collect()
@@ -1395,8 +1642,12 @@ pub fn boot_with(
 }
 
 fn write_u64(memory: &mut [u8], addr: u64, value: u64) {
-    let Ok(off) = usize::try_from(addr) else { return };
-    let Some(end) = off.checked_add(8) else { return };
+    let Ok(off) = usize::try_from(addr) else {
+        return;
+    };
+    let Some(end) = off.checked_add(8) else {
+        return;
+    };
     if end <= memory.len() {
         memory[off..end].copy_from_slice(&value.to_le_bytes());
     }
@@ -1417,14 +1668,14 @@ fn segment_at(module: &Module, addr: u64) -> Option<String> {
 }
 
 fn read_word_at(module: &Module, addr: u64) -> Option<u64> {
-    let (base, bytes) = if addr >= module.rodata_addr && addr < module.rodata_addr + module.rodata.len() as u64
-    {
-        (module.rodata_addr, module.rodata.as_slice())
-    } else if addr >= module.data_addr && addr < module.data_addr + module.data.len() as u64 {
-        (module.data_addr, module.data.as_slice())
-    } else {
-        return None;
-    };
+    let (base, bytes) =
+        if addr >= module.rodata_addr && addr < module.rodata_addr + module.rodata.len() as u64 {
+            (module.rodata_addr, module.rodata.as_slice())
+        } else if addr >= module.data_addr && addr < module.data_addr + module.data.len() as u64 {
+            (module.data_addr, module.data.as_slice())
+        } else {
+            return None;
+        };
     let off = (addr - base) as usize;
     let end = (off + 8).min(bytes.len());
     if end - off < 8 {
@@ -1435,18 +1686,35 @@ fn read_word_at(module: &Module, addr: u64) -> Option<u64> {
     Some(u64::from_le_bytes(buf))
 }
 
-
 /// The name of a host call by id (see the run loop).
 fn call_name(names: &[String], dyn_stubs: &[String], id: u32) -> String {
     let id = id as usize;
-    names.get(id).cloned().or_else(|| dyn_stubs.get(id - names.len().min(id)).cloned()).unwrap_or_default()
+    names
+        .get(id)
+        .cloned()
+        .or_else(|| dyn_stubs.get(id - names.len().min(id)).cloned())
+        .unwrap_or_default()
 }
 
 /// One of the last events before a stop, as data.
 enum Event {
-    Transfer { kind: &'static str, from: u64, to: u64 },
-    Host { thread: u64, call: u32, args: [u64; 4], value: u64, from: u64 },
-    Block { thread: u64, call: u32, args: [u64; 2] },
+    Transfer {
+        kind: &'static str,
+        from: u64,
+        to: u64,
+    },
+    Host {
+        thread: u64,
+        call: u32,
+        args: [u64; 4],
+        value: u64,
+        from: u64,
+    },
+    Block {
+        thread: u64,
+        call: u32,
+        args: [u64; 2],
+    },
     Text(String),
 }
 
@@ -1454,7 +1722,13 @@ impl Event {
     fn render(&self, names: &[String], dyn_stubs: &[String]) -> String {
         match self {
             Event::Transfer { kind, from, to } => format!("{kind} 0x{from:x} -> 0x{to:x}"),
-            Event::Host { thread, call, args, value, from } => format!(
+            Event::Host {
+                thread,
+                call,
+                args,
+                value,
+                from,
+            } => format!(
                 "[0x{thread:x}] {}(0x{:x}, 0x{:x}, 0x{:x}, 0x{:x}) = 0x{value:x} from 0x{from:x}",
                 call_name(names, dyn_stubs, *call),
                 args[0],
@@ -1463,7 +1737,12 @@ impl Event {
                 args[3]
             ),
             Event::Block { thread, call, args } => {
-                format!("[0x{thread:x}] {}(0x{:x}, 0x{:x}) blocks", call_name(names, dyn_stubs, *call), args[0], args[1])
+                format!(
+                    "[0x{thread:x}] {}(0x{:x}, 0x{:x}) blocks",
+                    call_name(names, dyn_stubs, *call),
+                    args[0],
+                    args[1]
+                )
             }
             Event::Text(t) => t.clone(),
         }
@@ -1485,8 +1764,8 @@ mod tests {
             words_to_bytes(&[
                 0x9100_0400, // 0x00: add x0, x0, #1
                 0xB500_0041, // 0x04: cbnz x1, 0x0c
-                0xD65F03C0, // 0x08: ret
-                0xD65F03C0, // 0x0c: ret
+                0xD65F03C0,  // 0x08: ret
+                0xD65F03C0,  // 0x0c: ret
             ]),
             Vec::new(),
             Vec::new(),
@@ -1496,9 +1775,17 @@ mod tests {
     #[test]
     fn entry_return_is_reported_as_such() {
         let m = tiny_module();
-        let opts = BootOptions { entry: 0, max_steps: 100, ..Default::default() };
+        let opts = BootOptions {
+            entry: 0,
+            max_steps: 100,
+            ..Default::default()
+        };
         let report = boot(&m, &opts).unwrap();
-        assert!(matches!(report.stop, Stop::EntryReturned), "{:?}", report.stop);
+        assert!(
+            matches!(report.stop, Stop::EntryReturned),
+            "{:?}",
+            report.stop
+        );
         assert_eq!(report.steps, 3, "two instructions then the ret");
         assert_eq!(report.distinct_functions, 1);
     }
@@ -1506,8 +1793,17 @@ mod tests {
     #[test]
     fn leaving_the_text_segment_names_the_address() {
         // bl 0x100 (outside this four word module)
-        let m = Module::new("test", words_to_bytes(&[0x9400_0040]), Vec::new(), Vec::new());
-        let opts = BootOptions { entry: 0, max_steps: 100, ..Default::default() };
+        let m = Module::new(
+            "test",
+            words_to_bytes(&[0x9400_0040]),
+            Vec::new(),
+            Vec::new(),
+        );
+        let opts = BootOptions {
+            entry: 0,
+            max_steps: 100,
+            ..Default::default()
+        };
         let report = boot(&m, &opts).unwrap();
         match report.stop {
             Stop::LeftText { pc, from, .. } => {
@@ -1521,10 +1817,23 @@ mod tests {
 
     #[test]
     fn unsupported_instruction_stops_the_run() {
-        let m = Module::new("test", words_to_bytes(&[0x0000_0000]), Vec::new(), Vec::new());
-        let opts = BootOptions { entry: 0, max_steps: 100, ..Default::default() };
+        let m = Module::new(
+            "test",
+            words_to_bytes(&[0x0000_0000]),
+            Vec::new(),
+            Vec::new(),
+        );
+        let opts = BootOptions {
+            entry: 0,
+            max_steps: 100,
+            ..Default::default()
+        };
         let report = boot(&m, &opts).unwrap();
-        assert!(matches!(report.stop, Stop::Unsupported { pc: 0, .. }), "{:?}", report.stop);
+        assert!(
+            matches!(report.stop, Stop::Unsupported { pc: 0, .. }),
+            "{:?}",
+            report.stop
+        );
     }
 
     #[test]
@@ -1544,7 +1853,11 @@ mod tests {
         let mut text2 = words_to_bytes(&[0x0000_0001, 0x1008]);
         text2.resize(0x44, 0);
         let m2 = Module::new("test", text2, vec![0u8; 0x10], Vec::new());
-        assert_eq!(m2.entry_hint(), 0x40, "flag word, rodata pointer, then code");
+        assert_eq!(
+            m2.entry_hint(),
+            0x40,
+            "flag word, rodata pointer, then code"
+        );
     }
 
     #[test]
@@ -1566,11 +1879,20 @@ mod tests {
             Vec::new(),
             Vec::new(),
         );
-        let opts = BootOptions { entry: 0, max_steps: 100, x0: 0, ..Default::default() };
+        let opts = BootOptions {
+            entry: 0,
+            max_steps: 100,
+            x0: 0,
+            ..Default::default()
+        };
         let mut report = boot(&m, &opts).unwrap();
         // x1 defaults to 0, which is mapped text, so the read succeeds and the
         // run returns normally. Confirm no fault is invented.
-        assert!(matches!(report.stop, Stop::EntryReturned), "{:?}", report.stop);
+        assert!(
+            matches!(report.stop, Stop::EntryReturned),
+            "{:?}",
+            report.stop
+        );
         report.trace.clear();
     }
 }
@@ -1603,6 +1925,11 @@ fn write_snapshot(state: &State, text_bytes: u64, dir: &std::path::Path) -> std:
 /// Six words of guest memory from `addr`, for `--watch` lines.
 fn peek_qwords(state: &State, addr: u64) -> String {
     hle::read_bytes(state, addr, 48)
-        .map(|b| b.chunks(8).map(|c| format!("{:x}", u64::from_le_bytes(c.try_into().unwrap()))).collect::<Vec<_>>().join(" "))
+        .map(|b| {
+            b.chunks(8)
+                .map(|c| format!("{:x}", u64::from_le_bytes(c.try_into().unwrap())))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .unwrap_or_else(|_| "-".to_string())
 }

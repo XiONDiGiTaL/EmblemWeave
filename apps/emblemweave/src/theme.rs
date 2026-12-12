@@ -121,7 +121,14 @@ pub enum Scheme {
 }
 
 impl Scheme {
-    pub const ALL: [Scheme; 6] = [Scheme::Xion, Scheme::Arcade, Scheme::Fe, Scheme::Ember, Scheme::Verdant, Scheme::Frost];
+    pub const ALL: [Scheme; 6] = [
+        Scheme::Xion,
+        Scheme::Arcade,
+        Scheme::Fe,
+        Scheme::Ember,
+        Scheme::Verdant,
+        Scheme::Frost,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -404,8 +411,16 @@ const NUNITO_BOLD: &[u8] = include_bytes!("../assets/fonts/Nunito-700.ttf");
 /// covers. A missing system font changes the look, never the ability to render.
 pub fn configure_fonts(ctx: &egui::Context, language: crate::i18n::Language) {
     let mut fonts = egui::FontDefinitions::default();
-    let base_prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let base_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let base_prop = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let base_mono = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
 
     for (key, bytes) in [
         ("baloo_semibold", BALOO_SEMIBOLD),
@@ -414,29 +429,64 @@ pub fn configure_fonts(ctx: &egui::Context, language: crate::i18n::Language) {
         ("nunito_semibold", NUNITO_SEMIBOLD),
         ("nunito_bold", NUNITO_BOLD),
     ] {
-        fonts
-            .font_data
-            .insert(key.to_owned(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+        fonts.font_data.insert(
+            key.to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(bytes)),
+        );
     }
 
     let mut load = |key: &str, candidates: &[&str]| -> Option<String> {
         let bytes = candidates.iter().find_map(|p| std::fs::read(p).ok())?;
-        fonts.font_data.insert(key.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            key.to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
         Some(key.to_owned())
     };
     let win = |f: &str| format!(r"C:\Windows\Fonts\{f}");
     // Segoe stays behind the bundled faces for the symbols neither Baloo 2 nor
     // Nunito draws (arrows, box glyphs, Georgian and the like), and the mono
     // face is still the system's: a wordmark is display type, an address is not.
-    let sans = load("sans", &[&win("segoeui.ttf"), "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]);
-    let mono = load("mono", &[&win("CascadiaMono.ttf"), &win("consola.ttf"), "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]);
+    let sans = load(
+        "sans",
+        &[
+            &win("segoeui.ttf"),
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ],
+    );
+    let mono = load(
+        "mono",
+        &[
+            &win("CascadiaMono.ttf"),
+            &win("consola.ttf"),
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        ],
+    );
 
     // CJK, last in every family. The game's own names (units, items, classes)
     // come from its data in Japanese, and the launcher's Chinese catalog needs
     // Simplified Chinese glyphs. Put the selected language's face first, then
     // keep the other as a fallback so mixed game data still renders.
-    let japanese = load("cjk_jp", &[&win("NotoSansJP-Regular.otf"), &win("YuGothM.ttc"), &win("meiryo.ttc"), &win("msgothic.ttc"), "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]);
-    let chinese = load("cjk_zh", &[&win("msyh.ttc"), &win("msyhbd.ttc"), &win("simhei.ttf"), &win("simsun.ttc"), "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]);
+    let japanese = load(
+        "cjk_jp",
+        &[
+            &win("NotoSansJP-Regular.otf"),
+            &win("YuGothM.ttc"),
+            &win("meiryo.ttc"),
+            &win("msgothic.ttc"),
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ],
+    );
+    let chinese = load(
+        "cjk_zh",
+        &[
+            &win("msyh.ttc"),
+            &win("msyhbd.ttc"),
+            &win("simhei.ttf"),
+            &win("simsun.ttc"),
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ],
+    );
     let cjk: Vec<String> = match language {
         crate::i18n::Language::Chinese => [chinese, japanese],
         crate::i18n::Language::Japanese => [japanese, chinese],
@@ -451,11 +501,33 @@ pub fn configure_fonts(ctx: &egui::Context, language: crate::i18n::Language) {
         first.into_iter().chain(rest.iter().cloned()).collect()
     };
     let prop = chain(Some("nunito".to_owned()), &chain(sans.clone(), &base_prop));
-    fonts.families.insert(FontFamily::Proportional, prop.clone());
-    fonts.families.insert(FontFamily::Monospace, chain(mono, &base_mono));
-    fonts.families.insert(display_family(), chain(Some("baloo_semibold".to_owned()), &chain(Some("nunito_semibold".to_owned()), &prop)));
-    fonts.families.insert(display_bold_family(), chain(Some("baloo_bold".to_owned()), &chain(Some("baloo_semibold".to_owned()), &prop)));
-    fonts.families.insert(semibold_family(), chain(Some("nunito_semibold".to_owned()), &chain(Some("nunito".to_owned()), &prop)));
+    fonts
+        .families
+        .insert(FontFamily::Proportional, prop.clone());
+    fonts
+        .families
+        .insert(FontFamily::Monospace, chain(mono, &base_mono));
+    fonts.families.insert(
+        display_family(),
+        chain(
+            Some("baloo_semibold".to_owned()),
+            &chain(Some("nunito_semibold".to_owned()), &prop),
+        ),
+    );
+    fonts.families.insert(
+        display_bold_family(),
+        chain(
+            Some("baloo_bold".to_owned()),
+            &chain(Some("baloo_semibold".to_owned()), &prop),
+        ),
+    );
+    fonts.families.insert(
+        semibold_family(),
+        chain(
+            Some("nunito_semibold".to_owned()),
+            &chain(Some("nunito".to_owned()), &prop),
+        ),
+    );
     ctx.set_fonts(fonts);
 }
 
@@ -477,7 +549,12 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     v.error_fg_color = p.bad;
     v.window_corner_radius = RADIUS_M.into();
     v.menu_corner_radius = RADIUS_S.into();
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 12], blur: 30, spread: 0, color: Color32::from_black_alpha(190) };
+    v.popup_shadow = egui::epaint::Shadow {
+        offset: [0, 12],
+        blur: 30,
+        spread: 0,
+        color: Color32::from_black_alpha(190),
+    };
     v.window_shadow = v.popup_shadow;
 
     let w = &mut v.widgets;
@@ -500,7 +577,13 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     w.open.bg_fill = p.panel_hi;
     w.open.weak_bg_fill = p.panel_hi;
     w.open.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
-    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+    for state in [
+        &mut w.noninteractive,
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.open,
+    ] {
         state.corner_radius = RADIUS_S.into();
     }
     v.selection.bg_fill = alpha(p.accent, 110);
@@ -519,9 +602,17 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     // the reading styles go up half a point; headings are Baloo 2, which needs
     // no help at all.
     style.text_styles.insert(TextStyle::Heading, display(20.0));
-    style.text_styles.insert(TextStyle::Body, FontId::new(14.5, FontFamily::Proportional));
-    style.text_styles.insert(TextStyle::Button, FontId::new(14.0, FontFamily::Proportional));
-    style.text_styles.insert(TextStyle::Small, FontId::new(12.5, FontFamily::Proportional));
+    style
+        .text_styles
+        .insert(TextStyle::Body, FontId::new(14.5, FontFamily::Proportional));
+    style.text_styles.insert(
+        TextStyle::Button,
+        FontId::new(14.0, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        TextStyle::Small,
+        FontId::new(12.5, FontFamily::Proportional),
+    );
     style.text_styles.insert(TextStyle::Monospace, mono(12.5));
     style.animation_time = 0.18;
     ctx.set_global_style(style);
@@ -571,7 +662,11 @@ mod tests {
     fn every_scheme_has_its_own_colourway() {
         let mut seen = std::collections::HashSet::new();
         for s in Scheme::ALL {
-            assert!(seen.insert(s.palette().logo.as_ptr()), "{} reuses another scheme's artwork", s.label());
+            assert!(
+                seen.insert(s.palette().logo.as_ptr()),
+                "{} reuses another scheme's artwork",
+                s.label()
+            );
         }
     }
 
@@ -581,10 +676,22 @@ mod tests {
     fn fe_is_royal_blue_and_gold_over_a_washed_rail() {
         let fe = Scheme::Fe.palette();
         let x = Scheme::Xion.palette();
-        assert!(fe.bg.b() > fe.bg.r() + 8 && fe.bg.b() > fe.bg.g() + 4, "FE's background should be blue");
-        assert!(fe.accent.b() > fe.accent.r() + 40, "FE's accent should be royal blue");
-        assert!(fe.accent_hi.r() > fe.accent_hi.b() + 40, "FE's highlight should be gold");
-        assert!(fe.ink.r() > 240 && fe.ink.g() > 240 && fe.ink.b() > 250, "FE's text should be white");
+        assert!(
+            fe.bg.b() > fe.bg.r() + 8 && fe.bg.b() > fe.bg.g() + 4,
+            "FE's background should be blue"
+        );
+        assert!(
+            fe.accent.b() > fe.accent.r() + 40,
+            "FE's accent should be royal blue"
+        );
+        assert!(
+            fe.accent_hi.r() > fe.accent_hi.b() + 40,
+            "FE's highlight should be gold"
+        );
+        assert!(
+            fe.ink.r() > 240 && fe.ink.g() > 240 && fe.ink.b() > 250,
+            "FE's text should be white"
+        );
         assert!(fe.nav_glow.a() > 60, "the FE rail should glow");
         assert_eq!(x.nav_glow.a(), 0, "XiØN's rail stays plain");
         assert_ne!(fe.bg, x.bg);

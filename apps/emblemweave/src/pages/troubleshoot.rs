@@ -22,7 +22,8 @@ pub struct Ui {
     /// The external fallback builds, measured away from the UI thread because
     /// a build tree can be large.
     pub scratch: Option<Result<Vec<crate::engine::ExternalBuild>, String>>,
-    pub scratch_scan: Option<std::sync::mpsc::Receiver<Result<Vec<crate::engine::ExternalBuild>, String>>>,
+    pub scratch_scan:
+        Option<std::sync::mpsc::Receiver<Result<Vec<crate::engine::ExternalBuild>, String>>>,
 }
 
 #[cfg(windows)]
@@ -47,7 +48,8 @@ fn poll_scratch_scan(app: &mut App, ctx: &egui::Context) {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            app.trouble_ui.scratch = Some(Err("The build scratch scan stopped unexpectedly.".into()));
+            app.trouble_ui.scratch =
+                Some(Err("The build scratch scan stopped unexpectedly.".into()));
         }
     }
 }
@@ -69,8 +71,16 @@ fn scratch_folders(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     widgets::section(ui, p, "Build scratch folders", |ui| {
         if let Some(base) = &base {
             ui.horizontal_wrapped(|ui| {
-                ui.label(crate::i18n::text("External fallback builds are kept under:").size(12.0).color(p.muted));
-                ui.label(egui::RichText::new(base.display().to_string()).font(theme::mono(11.5)).color(p.body));
+                ui.label(
+                    crate::i18n::text("External fallback builds are kept under:")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+                ui.label(
+                    egui::RichText::new(base.display().to_string())
+                        .font(theme::mono(11.5))
+                        .color(p.body),
+                );
                 if widgets::button(ui, p, "Open", true).clicked() {
                     open = Some(base.clone());
                 }
@@ -79,7 +89,13 @@ fn scratch_folders(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 }
             });
         } else {
-            ui.label(crate::i18n::text("LOCALAPPDATA is not set, so the external build folder cannot be listed.").size(12.5).color(p.warn));
+            ui.label(
+                crate::i18n::text(
+                    "LOCALAPPDATA is not set, so the external build folder cannot be listed.",
+                )
+                .size(12.5)
+                .color(p.warn),
+            );
         }
         ui.label(
             crate::i18n::text("These are only created when Windows refuses the short build junction. Each one belongs to the checkout named in its .source marker; removing one never touches the checkout, the normal build, saves or mods. The next fallback build recreates it.")
@@ -88,15 +104,27 @@ fn scratch_folders(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         );
         ui.add_space(theme::SPACE_S);
         if scanning {
-            ui.label(crate::i18n::text("Measuring the fallback builds…").size(12.5).color(p.body));
+            ui.label(
+                crate::i18n::text("Measuring the fallback builds…")
+                    .size(12.5)
+                    .color(p.body),
+            );
         } else {
             match &result {
                 None => {}
                 Some(Err(e)) => {
-                    ui.label(crate::i18n::text(format!("The fallback builds could not be listed: {e}")).size(12.5).color(p.warn));
+                    ui.label(
+                        crate::i18n::text(format!("The fallback builds could not be listed: {e}"))
+                            .size(12.5)
+                            .color(p.warn),
+                    );
                 }
                 Some(Ok(builds)) if builds.is_empty() => {
-                    ui.label(crate::i18n::text("No external fallback build folders are present.").size(12.5).color(p.muted));
+                    ui.label(
+                        crate::i18n::text("No external fallback build folders are present.")
+                            .size(12.5)
+                            .color(p.muted),
+                    );
                 }
                 Some(Ok(builds)) => {
                     for build in builds {
@@ -152,32 +180,75 @@ fn scratch_folders(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
 
 fn tool_status() -> (Tone, String) {
     let Some(rows) = deps::cached() else {
-        return (Tone::Neutral, "Still checking the build tools on this PC.".into());
+        return (
+            Tone::Neutral,
+            "Still checking the build tools on this PC.".into(),
+        );
     };
     let blocking = deps::blocking(&rows);
     if blocking.is_empty() {
-        let optional = rows.iter().filter(|r| matches!(r.status, Status::NotNeeded { .. })).count();
-        (Tone::Ok, if optional == 0 { "Everything needed to build is installed.".into() } else { format!("Everything needed is installed; {optional} optional item(s) are not needed here.") })
+        let optional = rows
+            .iter()
+            .filter(|r| matches!(r.status, Status::NotNeeded { .. }))
+            .count();
+        (
+            Tone::Ok,
+            if optional == 0 {
+                "Everything needed to build is installed.".into()
+            } else {
+                format!("Everything needed is installed; {optional} optional item(s) are not needed here.")
+            },
+        )
     } else {
         let names: Vec<&str> = blocking.iter().map(|r| r.dep.name).collect();
-        (Tone::Bad, format!("Missing or too old: {}. Open Requirements for the one-line installs.", names.join(", ")))
+        (
+            Tone::Bad,
+            format!(
+                "Missing or too old: {}. Open Requirements for the one-line installs.",
+                names.join(", ")
+            ),
+        )
     }
 }
 
 fn data_status(app: &App) -> (Tone, String) {
     match app.game.worst() {
-        crate::gamedata::Severity::Ok | crate::gamedata::Severity::Info => (Tone::Ok, "The game files needed for a build were found.".into()),
-        crate::gamedata::Severity::Warn => (Tone::Warn, app.game.attention_line().unwrap_or_else(|| "The game files need attention.".into())),
-        crate::gamedata::Severity::Error => (Tone::Bad, app.game.attention_line().unwrap_or_else(|| "The game files are incomplete.".into())),
+        crate::gamedata::Severity::Ok | crate::gamedata::Severity::Info => (
+            Tone::Ok,
+            "The game files needed for a build were found.".into(),
+        ),
+        crate::gamedata::Severity::Warn => (
+            Tone::Warn,
+            app.game
+                .attention_line()
+                .unwrap_or_else(|| "The game files need attention.".into()),
+        ),
+        crate::gamedata::Severity::Error => (
+            Tone::Bad,
+            app.game
+                .attention_line()
+                .unwrap_or_else(|| "The game files are incomplete.".into()),
+        ),
     }
 }
 
-fn row(ui: &mut egui::Ui, p: &theme::Palette, tone: Tone, title: &str, detail: &str, action: Option<&str>) -> bool {
+fn row(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    tone: Tone,
+    title: &str,
+    detail: &str,
+    action: Option<&str>,
+) -> bool {
     let mut clicked = false;
     ui.horizontal_top(|ui| {
         widgets::status_dot(ui, p, tone);
         ui.vertical(|ui| {
-            ui.label(crate::i18n::text(title).font(theme::semibold(13.5)).color(p.ink));
+            ui.label(
+                crate::i18n::text(title)
+                    .font(theme::semibold(13.5))
+                    .color(p.ink),
+            );
             ui.label(crate::i18n::text(detail).size(12.5).color(p.body));
         });
         if let Some(label) = action {
@@ -220,23 +291,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let logs = crate::jobs::newest_log();
     let log_text = logs
         .as_ref()
-        .map(|p| {
-            crate::i18n::tr_args("Newest log: {path}", &[("path", p.display().to_string())])
-        })
+        .map(|p| crate::i18n::tr_args("Newest log: {path}", &[("path", p.display().to_string())]))
         .unwrap_or_else(|| "No task logs have been written yet.".into());
     let save_dir = crate::config::Config::save_dir();
     let save_text = save_dir
         .as_ref()
-        .map(|p| {
-            crate::i18n::tr_args("Save folder: {path}", &[("path", p.display().to_string())])
-        })
+        .map(|p| crate::i18n::tr_args("Save folder: {path}", &[("path", p.display().to_string())]))
         .unwrap_or_else(|| "The launcher's data folder is not set.".into());
 
     widgets::section(ui, &p, "Start here", |ui| {
-        if row(ui, &p, data_tone, "Game files", &data_text, Some("Game Setup")) {
+        if row(
+            ui,
+            &p,
+            data_tone,
+            "Game files",
+            &data_text,
+            Some("Game Setup"),
+        ) {
             app.open(Page::Setup);
         }
-        if row(ui, &p, tools_tone, "Build tools", &tools_text, Some("Requirements")) {
+        if row(
+            ui,
+            &p,
+            tools_tone,
+            "Build tools",
+            &tools_text,
+            Some("Requirements"),
+        ) {
             app.open(Page::Requirements);
         }
         if row(
@@ -245,15 +326,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if built { Tone::Ok } else { Tone::Neutral },
             "Game build",
             &built_text,
-            if built { Some("Overview") } else { Some("Build") },
+            if built {
+                Some("Overview")
+            } else {
+                Some("Build")
+            },
         ) {
             if built {
                 app.open(Page::Overview);
-            } else if app.game.exefs.is_some() && (app.game.romfs.is_some() || app.game.nup.is_some()) {
+            } else if app.game.exefs.is_some()
+                && (app.game.romfs.is_some() || app.game.nup.is_some())
+            {
                 app.start(JobKind::Engine);
             } else {
                 app.open(Page::Setup);
-                app.notify("Choose your game data first; the build uses your own dump.", Tone::Warn);
+                app.notify(
+                    "Choose your game data first; the build uses your own dump.",
+                    Tone::Warn,
+                );
             }
         }
         if let Some(latest) = crate::crash_report::latest() {
@@ -262,7 +352,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "crash report".into());
             let detail = format!("{name} — review it, attach it to a new issue, or copy it. Nothing has been uploaded.");
-            if row(ui, &p, Tone::Warn, "Crash report ready", &detail, Some("Report an issue")) {
+            if row(
+                ui,
+                &p,
+                Tone::Warn,
+                "Crash report ready",
+                &detail,
+                Some("Report an issue"),
+            ) {
                 app.trouble_ui.open_report = true;
                 ui.ctx().request_repaint();
             }
@@ -290,8 +387,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if std::mem::take(&mut app.trouble_ui.open_report) {
         // A fresh navigation gives the drawer a fresh id, so writing its state is
         // what makes "Open Troubleshooter" land on the report instead of a fold.
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(("section-drawer", drawer_id.as_str())), true));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(("section-drawer", drawer_id.as_str())), true)
+        });
     }
     widgets::section_drawer(
         ui,
@@ -387,7 +485,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if profiles.is_none() {
             // The scan is on a worker; repaint until it lands so the buttons do
             // not stay disabled until the next unrelated interaction.
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
         }
         ui.label(
             crate::i18n::text(
@@ -431,7 +530,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     profiles.as_deref().unwrap_or_default(),
                 );
                 ui.ctx().copy_text(text);
-                app.notify(crate::i18n::tr("Graphics diagnostics copied to the clipboard"), Tone::Ok);
+                app.notify(
+                    crate::i18n::tr("Graphics diagnostics copied to the clipboard"),
+                    Tone::Ok,
+                );
             }
             if widgets::button(ui, &p, "Save graphics diagnostics", ready).clicked() {
                 if let Some(path) = rfd::FileDialog::new()
@@ -467,7 +569,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let _ = std::process::Command::new("explorer").arg(dir).spawn();
                 } else {
                     app.notify(
-                        crate::i18n::tr("The run folder is not available yet. Build or start the game once."),
+                        crate::i18n::tr(
+                            "The run folder is not available yet. Build or start the game once.",
+                        ),
                         Tone::Warn,
                     );
                 }
@@ -485,24 +589,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         } else {
             ui.add_space(theme::SPACE_XS);
-            ui.label(crate::i18n::text("No automatic crash report has been written yet.").size(11.5).color(p.muted));
+            ui.label(
+                crate::i18n::text("No automatic crash report has been written yet.")
+                    .size(11.5)
+                    .color(p.muted),
+            );
         }
     });
 
     #[cfg(windows)]
     scratch_folders(app, ui, &p);
 
-    widgets::section(ui, &p, "The graphics device was lost at startup (#72)", |ui| {
-        ui.label(
+    widgets::section(
+        ui,
+        &p,
+        "The graphics device was lost at startup (#72)",
+        |ui| {
+            ui.label(
             crate::i18n::text(
                 "If the game stops in its first seconds and the report says GPU DEVICE LOST with present mode immediate, and the GPU is an Intel one (Iris Xe, UHD, Core Ultra or Arc), Intel's Windows driver reset the device on the immediate present path. It is not a missing game file: the engine avoids that path on Intel graphics that share system memory. Install the newest Intel graphics driver, and press Rebuild once after a launcher update so the built game carries the fix.",
             )
             .size(12.5)
             .color(p.body),
         );
-        ui.add_space(theme::SPACE_S);
-        let safe = app.config.graphics.present_guard == "Always on";
-        ui.horizontal_wrapped(|ui| {
+            ui.add_space(theme::SPACE_S);
+            let safe = app.config.graphics.present_guard == "Always on";
+            ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &p, if safe { "Safe present mode is on" } else { "Use the safe present mode" }, !safe)
                 .on_hover_text(crate::i18n::tr("Uses mailbox instead of immediate presentation on every GPU. The same switch is on Graphics > Display > Present mode safeguard; Off puts immediate back."))
                 .clicked()
@@ -517,15 +629,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.open(Page::Graphics);
             }
         });
-        ui.add_space(theme::SPACE_S);
-        ui.label(
+            ui.add_space(theme::SPACE_S);
+            ui.label(
             crate::i18n::text(
                 "By hand, `[gfx] present_guard = on` in fefw.ini (or present_mode = mailbox) does the same. The game log line `the present-mode guard replaced immediate with ...` says when the engine acted.",
             )
             .size(12.0)
             .color(p.muted),
         );
-    });
+        },
+    );
 
     widgets::section(ui, &p, "Long sessions and memory", |ui| {
         ui.label(
@@ -566,10 +679,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &p, "Open Troubleshooting", true).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/XiONDiGiTaL/EmblemWeave/blob/main/docs/TROUBLESHOOTING.md"));
+                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/XiONDiGiTaL/EmblemWeave/blob/main/docs/TROUBLESHOOTING.md",
+                ));
             }
             if widgets::button(ui, &p, "Open the issue tracker", true).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/XiONDiGiTaL/EmblemWeave/issues"));
+                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/XiONDiGiTaL/EmblemWeave/issues",
+                ));
             }
         });
     });

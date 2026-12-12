@@ -87,12 +87,20 @@ impl Category {
     pub fn description(self) -> &'static str {
         match self {
             Category::Bug => "Something in the launcher or game does not work as expected.",
-            Category::BuildFailed => "Building the game stops with an error or produces no executable.",
+            Category::BuildFailed => {
+                "Building the game stops with an error or produces no executable."
+            }
             Category::Installation => "Setting up EmblemWeave, its tools, or the game data failed.",
-            Category::Launcher => "The launcher will not open, a page is broken, or a setting will not stick.",
+            Category::Launcher => {
+                "The launcher will not open, a page is broken, or a setting will not stick."
+            }
             Category::Crash => "The game or runtime closes, freezes, or stops responding.",
-            Category::Performance => "Frame rate, stutter, loading, or memory use is worse than it should be.",
-            Category::Compatibility => "A GPU, driver, game version, or Windows setup does not work.",
+            Category::Performance => {
+                "Frame rate, stutter, loading, or memory use is worse than it should be."
+            }
+            Category::Compatibility => {
+                "A GPU, driver, game version, or Windows setup does not work."
+            }
             Category::FeatureRequest => "Ask for functionality that does not exist yet.",
             Category::Enhancement => "Improve something that already exists.",
             Category::Inquiry => "Ask how to do something, or for information you could not find.",
@@ -157,7 +165,11 @@ impl Category {
     pub fn asks_when_started(self) -> bool {
         matches!(
             self,
-            Category::Bug | Category::Crash | Category::Performance | Category::Compatibility | Category::Other
+            Category::Bug
+                | Category::Crash
+                | Category::Performance
+                | Category::Compatibility
+                | Category::Other
         )
     }
 }
@@ -173,7 +185,12 @@ pub enum Frequency {
 }
 
 impl Frequency {
-    pub const ALL: [Frequency; 4] = [Frequency::NotSure, Frequency::Always, Frequency::Sometimes, Frequency::Once];
+    pub const ALL: [Frequency; 4] = [
+        Frequency::NotSure,
+        Frequency::Always,
+        Frequency::Sometimes,
+        Frequency::Once,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -247,74 +264,272 @@ pub struct FieldSpec {
 }
 
 const fn spec(field: Field, label: &'static str, hint: &'static str, rows: u8) -> FieldSpec {
-    FieldSpec { field, label, hint, rows }
+    FieldSpec {
+        field,
+        label,
+        hint,
+        rows,
+    }
 }
 
 pub fn fields(category: Category) -> Vec<FieldSpec> {
     match category {
         Category::Bug => vec![
-            spec(Field::Steps, "Steps to reproduce", "One step per line. Start from opening the launcher.", 4),
-            spec(Field::Expected, "Expected behavior", "What should have happened?", 2),
-            spec(Field::Actual, "Actual behavior", "What happened instead? Include the exact error if there is one.", 3),
-            spec(Field::Error, "Error message or code", "Paste it exactly. Screenshots can go in Attachments below.", 2),
-            spec(Field::Tried, "What have you already tried?", "Rebuild, safe graphics, another driver, a new save: what changed the result?", 3),
+            spec(
+                Field::Steps,
+                "Steps to reproduce",
+                "One step per line. Start from opening the launcher.",
+                4,
+            ),
+            spec(
+                Field::Expected,
+                "Expected behavior",
+                "What should have happened?",
+                2,
+            ),
+            spec(
+                Field::Actual,
+                "Actual behavior",
+                "What happened instead? Include the exact error if there is one.",
+                3,
+            ),
+            spec(
+                Field::Error,
+                "Error message or code",
+                "Paste it exactly. Screenshots can go in Attachments below.",
+                2,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Rebuild, safe graphics, another driver, a new save: what changed the result?",
+                3,
+            ),
         ],
         Category::BuildFailed => vec![
-            spec(Field::BuildOperation, "Which build operation failed?", "Building the game, repairing it, preparing shaders, or another step.", 2),
-            spec(Field::Toolchain, "Compiler / toolchain", "From Requirements or Diagnostics, if known.", 2),
-            spec(Field::BuildConfig, "Build configuration", "Release/Debug, CPU variant, and any settings you changed.", 2),
-            spec(Field::FirstError, "First meaningful error", "The first error line, not the cascade after it.", 4),
-            spec(Field::BuildPreviously, "Did the build previously succeed?", "Yes, no, or not sure. If yes, what changed since then?", 2),
-            spec(Field::Tried, "What have you already tried?", "Reinstalling tools, a clean rebuild, a different drive.", 3),
+            spec(
+                Field::BuildOperation,
+                "Which build operation failed?",
+                "Building the game, repairing it, preparing shaders, or another step.",
+                2,
+            ),
+            spec(
+                Field::Toolchain,
+                "Compiler / toolchain",
+                "From Requirements or Diagnostics, if known.",
+                2,
+            ),
+            spec(
+                Field::BuildConfig,
+                "Build configuration",
+                "Release/Debug, CPU variant, and any settings you changed.",
+                2,
+            ),
+            spec(
+                Field::FirstError,
+                "First meaningful error",
+                "The first error line, not the cascade after it.",
+                4,
+            ),
+            spec(
+                Field::BuildPreviously,
+                "Did the build previously succeed?",
+                "Yes, no, or not sure. If yes, what changed since then?",
+                2,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Reinstalling tools, a clean rebuild, a different drive.",
+                3,
+            ),
         ],
         Category::Installation => vec![
-            spec(Field::Error, "Error message or code", "Paste the exact message from the installer or launcher.", 3),
-            spec(Field::Tried, "What have you already tried?", "Reinstalling, a different folder, running as administrator.", 3),
+            spec(
+                Field::Error,
+                "Error message or code",
+                "Paste the exact message from the installer or launcher.",
+                3,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Reinstalling, a different folder, running as administrator.",
+                3,
+            ),
         ],
         Category::Launcher => vec![
-            spec(Field::Steps, "Steps to reproduce", "Which page or button, and what you did just before it happened.", 4),
-            spec(Field::Expected, "Expected behavior", "What should the launcher have done?", 2),
-            spec(Field::Actual, "Actual behavior", "What happened instead? Include any message.", 3),
-            spec(Field::Error, "Error message or code", "Paste it exactly, if the launcher showed one.", 2),
-            spec(Field::Tried, "What have you already tried?", "Restarting the launcher, resetting a setting, reopening the page.", 3),
+            spec(
+                Field::Steps,
+                "Steps to reproduce",
+                "Which page or button, and what you did just before it happened.",
+                4,
+            ),
+            spec(
+                Field::Expected,
+                "Expected behavior",
+                "What should the launcher have done?",
+                2,
+            ),
+            spec(
+                Field::Actual,
+                "Actual behavior",
+                "What happened instead? Include any message.",
+                3,
+            ),
+            spec(
+                Field::Error,
+                "Error message or code",
+                "Paste it exactly, if the launcher showed one.",
+                2,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Restarting the launcher, resetting a setting, reopening the page.",
+                3,
+            ),
         ],
         Category::Crash => vec![
-            spec(Field::Steps, "Steps to reproduce", "What were you doing before the crash or freeze?", 4),
-            spec(Field::Error, "Error message or code", "Paste the last lines or the code shown by the game.", 3),
-            spec(Field::Tried, "What have you already tried?", "Safe graphics, a rebuild, another save or shader cache.", 3),
+            spec(
+                Field::Steps,
+                "Steps to reproduce",
+                "What were you doing before the crash or freeze?",
+                4,
+            ),
+            spec(
+                Field::Error,
+                "Error message or code",
+                "Paste the last lines or the code shown by the game.",
+                3,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Safe graphics, a rebuild, another save or shader cache.",
+                3,
+            ),
         ],
         Category::Performance => vec![
-            spec(Field::Steps, "Where does it happen?", "Scene, menu, resolution, and what you were doing.", 4),
-            spec(Field::Expected, "Expected performance", "The frame rate or loading time you expected, if you know.", 2),
-            spec(Field::Actual, "Actual performance", "The frame rate, stutter pattern, or loading time you saw.", 3),
-            spec(Field::Tried, "What have you already tried?", "Graphics settings, upscaler, frame limit, driver update.", 3),
+            spec(
+                Field::Steps,
+                "Where does it happen?",
+                "Scene, menu, resolution, and what you were doing.",
+                4,
+            ),
+            spec(
+                Field::Expected,
+                "Expected performance",
+                "The frame rate or loading time you expected, if you know.",
+                2,
+            ),
+            spec(
+                Field::Actual,
+                "Actual performance",
+                "The frame rate, stutter pattern, or loading time you saw.",
+                3,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Graphics settings, upscaler, frame limit, driver update.",
+                3,
+            ),
         ],
         Category::Compatibility => vec![
-            spec(Field::Steps, "What are you trying to run?", "Game version, GPU, driver, Windows version, or another setup.", 4),
-            spec(Field::Actual, "What happens instead?", "The symptom, error, or unsupported-device message.", 3),
-            spec(Field::Error, "Error message or code", "Paste the exact message if one appears.", 2),
-            spec(Field::Tried, "What have you already tried?", "Driver versions, another GPU, a different game version.", 3),
+            spec(
+                Field::Steps,
+                "What are you trying to run?",
+                "Game version, GPU, driver, Windows version, or another setup.",
+                4,
+            ),
+            spec(
+                Field::Actual,
+                "What happens instead?",
+                "The symptom, error, or unsupported-device message.",
+                3,
+            ),
+            spec(
+                Field::Error,
+                "Error message or code",
+                "Paste the exact message if one appears.",
+                2,
+            ),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Driver versions, another GPU, a different game version.",
+                3,
+            ),
         ],
         Category::FeatureRequest => vec![
-            spec(Field::ProblemSolved, "What problem would it solve?", "Describe the need, not only the proposed control.", 3),
-            spec(Field::ExpectedWork, "How would you expect it to work?", "A rough flow is enough.", 3),
+            spec(
+                Field::ProblemSolved,
+                "What problem would it solve?",
+                "Describe the need, not only the proposed control.",
+                3,
+            ),
+            spec(
+                Field::ExpectedWork,
+                "How would you expect it to work?",
+                "A rough flow is enough.",
+                3,
+            ),
         ],
         Category::Enhancement => vec![
-            spec(Field::PreferredBehavior, "What behavior would you prefer?", "Describe the change you want.", 3),
-            spec(Field::WhyUseful, "Why would the change be useful?", "Who benefits, and in which situation?", 3),
+            spec(
+                Field::PreferredBehavior,
+                "What behavior would you prefer?",
+                "Describe the change you want.",
+                3,
+            ),
+            spec(
+                Field::WhyUseful,
+                "Why would the change be useful?",
+                "Who benefits, and in which situation?",
+                3,
+            ),
         ],
         Category::Inquiry => vec![
-            spec(Field::Tried, "What have you already tried?", "Pages you read and steps you attempted.", 3),
-            spec(Field::InfoNeeded, "What information do you need?", "Ask the specific question you want answered.", 3),
+            spec(
+                Field::Tried,
+                "What have you already tried?",
+                "Pages you read and steps you attempted.",
+                3,
+            ),
+            spec(
+                Field::InfoNeeded,
+                "What information do you need?",
+                "Ask the specific question you want answered.",
+                3,
+            ),
         ],
         Category::Documentation => vec![
-            spec(Field::DocLocation, "Where is the documentation?", "Page title, link, or the file you were reading.", 2),
-            spec(Field::Expected, "What did you expect it to say?", "The missing or corrected information.", 3),
-            spec(Field::InfoNeeded, "What would have helped?", "The wording or example that would have unblocked you.", 3),
+            spec(
+                Field::DocLocation,
+                "Where is the documentation?",
+                "Page title, link, or the file you were reading.",
+                2,
+            ),
+            spec(
+                Field::Expected,
+                "What did you expect it to say?",
+                "The missing or corrected information.",
+                3,
+            ),
+            spec(
+                Field::InfoNeeded,
+                "What would have helped?",
+                "The wording or example that would have unblocked you.",
+                3,
+            ),
         ],
-        Category::Other => vec![
-            spec(Field::Tried, "What have you already tried?", "Anything a developer should know before replying.", 3),
-        ],
+        Category::Other => vec![spec(
+            Field::Tried,
+            "What have you already tried?",
+            "Anything a developer should know before replying.",
+            3,
+        )],
     }
 }
 
@@ -424,7 +639,11 @@ impl AttachmentKind {
     }
 
     fn for_path(path: &Path) -> AttachmentKind {
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         match ext.as_str() {
             "log" => AttachmentKind::Log,
             "txt" => AttachmentKind::Text,
@@ -449,9 +668,19 @@ pub struct Attachment {
 impl Attachment {
     pub fn is_warning_name(&self) -> bool {
         let n = self.name.to_ascii_lowercase();
-        ["token", "password", "passwd", "secret", "credential", ".env", ".key", ".pem", ".pfx"]
-            .iter()
-            .any(|m| n.contains(m))
+        [
+            "token",
+            "password",
+            "passwd",
+            "secret",
+            "credential",
+            ".env",
+            ".key",
+            ".pem",
+            ".pfx",
+        ]
+        .iter()
+        .any(|m| n.contains(m))
     }
 }
 
@@ -470,16 +699,35 @@ pub fn add_attachment(draft: &mut Draft, path: &Path) -> AddResult {
         Ok(_) => return bad(format!("{} is not a file.", path.display())),
         Err(e) => return bad(format!("Could not read {}: {e}", path.display())),
     };
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     const BLOCKED: &[&str] = &[
-        "exe", "dll", "sys", "msi", "bat", "cmd", "ps1", "com", "scr", "lnk", "pif", "reg", "kdbx", "pfx", "p12",
-        "env", "key", "pem", "crt", "cer", "ovpn",
+        "exe", "dll", "sys", "msi", "bat", "cmd", "ps1", "com", "scr", "lnk", "pif", "reg", "kdbx",
+        "pfx", "p12", "env", "key", "pem", "crt", "cer", "ovpn",
     ];
-    let leaf = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    let leaf = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     const BLOCKED_NAMES: &[&str] = &[
-        ".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".git-credentials", ".npmrc", ".netrc", "credentials",
+        ".env",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        ".git-credentials",
+        ".npmrc",
+        ".netrc",
+        "credentials",
     ];
-    if BLOCKED.contains(&ext.as_str()) || BLOCKED_NAMES.contains(&leaf.as_str()) || leaf.starts_with(".env.") {
+    if BLOCKED.contains(&ext.as_str())
+        || BLOCKED_NAMES.contains(&leaf.as_str())
+        || leaf.starts_with(".env.")
+    {
         return bad(format!(
             "{} is a program or credential file. Attach a log, screenshot, archive, or text file instead.",
             path.display()
@@ -497,7 +745,9 @@ pub fn add_attachment(draft: &mut Draft, path: &Path) -> AddResult {
         ));
     }
     if draft.attachments.len() >= MAX_ATTACHMENTS {
-        return bad(format!("A report can carry at most {MAX_ATTACHMENTS} files. Remove one first."));
+        return bad(format!(
+            "A report can carry at most {MAX_ATTACHMENTS} files. Remove one first."
+        ));
     }
     let total: u64 = draft.attachments.iter().map(|a| a.size).sum();
     if total + meta.len() > MAX_TOTAL_BYTES {
@@ -507,15 +757,27 @@ pub fn add_attachment(draft: &mut Draft, path: &Path) -> AddResult {
             fmt_size(MAX_TOTAL_BYTES)
         ));
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
     let same_path = |a: &Attachment| match (a.path.canonicalize(), path.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a.path == path,
     };
-    if let Some(existing) = draft.attachments.iter().find(|a| same_path(a) || (a.name == name && a.size == meta.len())) {
+    if let Some(existing) = draft
+        .attachments
+        .iter()
+        .find(|a| same_path(a) || (a.name == name && a.size == meta.len()))
+    {
         return AddResult::Duplicate(format!("{} is already attached.", existing.name));
     }
-    let attachment = Attachment { path: path.to_path_buf(), name, size: meta.len(), kind: AttachmentKind::for_path(path) };
+    let attachment = Attachment {
+        path: path.to_path_buf(),
+        name,
+        size: meta.len(),
+        kind: AttachmentKind::for_path(path),
+    };
     draft.attachments.push(attachment.clone());
     AddResult::Added(attachment)
 }
@@ -532,7 +794,13 @@ pub struct Diagnostics {
 
 impl Default for Diagnostics {
     fn default() -> Self {
-        Diagnostics { application: true, system: true, build: true, runtime: true, logs: true }
+        Diagnostics {
+            application: true,
+            system: true,
+            build: true,
+            runtime: true,
+            logs: true,
+        }
     }
 }
 
@@ -584,13 +852,22 @@ impl Default for Draft {
 
 impl Draft {
     pub fn category_label(&self) -> &'static str {
-        self.category.map(Category::label).unwrap_or("Choose a category")
+        self.category
+            .map(Category::label)
+            .unwrap_or("Choose a category")
     }
 
     pub fn summary(&self) -> String {
         let files = self.attachments.len();
-        let attachments = if files == 1 { "1 attachment".into() } else { format!("{files} attachments") };
-        if self.title.trim().is_empty() && self.description.trim().is_empty() && self.category.is_none() {
+        let attachments = if files == 1 {
+            "1 attachment".into()
+        } else {
+            format!("{files} attachments")
+        };
+        if self.title.trim().is_empty()
+            && self.description.trim().is_empty()
+            && self.category.is_none()
+        {
             "Not started".into()
         } else {
             format!("{} · {}", self.category_label(), attachments)
@@ -633,13 +910,17 @@ pub fn validate(draft: &Draft) -> Validation {
     let mut v = Validation::default();
     let title = draft.title.trim();
     if title.is_empty() {
-        v.errors.push("Add a title that says what went wrong.".into());
+        v.errors
+            .push("Add a title that says what went wrong.".into());
     } else if title.chars().count() < 4 {
         v.errors.push("The title is too short to be useful.".into());
     } else if title.chars().count() > 160 {
-        v.errors.push("The title is longer than 160 characters; shorten it to the main symptom.".into());
+        v.errors.push(
+            "The title is longer than 160 characters; shorten it to the main symptom.".into(),
+        );
     } else if title.chars().count() < 12 {
-        v.warnings.push("A more specific title makes the issue easier to find and triage.".into());
+        v.warnings
+            .push("A more specific title makes the issue easier to find and triage.".into());
     }
     if draft.category.is_none() {
         v.errors.push("Choose an issue category.".into());
@@ -648,32 +929,50 @@ pub fn validate(draft: &Draft) -> Validation {
     if description.is_empty() {
         v.errors.push("Description: say what happened.".into());
     } else if description.chars().count() < 30 {
-        v.warnings.push("The description is very short; include what you expected and what happened.".into());
+        v.warnings.push(
+            "The description is very short; include what you expected and what happened.".into(),
+        );
     }
     if draft.category == Some(Category::Bug) && draft.details.steps.trim().is_empty() {
-        v.warnings.push("Bug reports without steps to reproduce are much harder to act on.".into());
+        v.warnings
+            .push("Bug reports without steps to reproduce are much harder to act on.".into());
     }
     if draft.category == Some(Category::BuildFailed) {
         let has_log = draft.attachments.iter().any(|a| {
-            matches!(a.kind, AttachmentKind::Log | AttachmentKind::Archive | AttachmentKind::Diagnostic)
+            matches!(
+                a.kind,
+                AttachmentKind::Log | AttachmentKind::Archive | AttachmentKind::Diagnostic
+            )
         });
         if draft.details.first_error.trim().is_empty() && !has_log {
-            v.warnings.push("Add the first build error or a build log so the failure can be diagnosed.".into());
+            v.warnings.push(
+                "Add the first build error or a build log so the failure can be diagnosed.".into(),
+            );
         }
     }
     for a in &draft.attachments {
         if !a.path.is_file() {
-            v.errors.push(format!("Attachment {} no longer exists; remove it or choose it again.", a.name));
+            v.errors.push(format!(
+                "Attachment {} no longer exists; remove it or choose it again.",
+                a.name
+            ));
         }
     }
     if !draft.diagnostics.any() {
-        v.warnings.push("No diagnostic information is included; developers may have to ask for it.".into());
+        v.warnings.push(
+            "No diagnostic information is included; developers may have to ask for it.".into(),
+        );
     }
     if draft.attachments.is_empty() {
-        v.warnings.push("No files are attached. Logs or a screenshot often answer the first question.".into());
+        v.warnings.push(
+            "No files are attached. Logs or a screenshot often answer the first question.".into(),
+        );
     }
     if draft.diagnostics.logs {
-        v.warnings.push("The recent log can contain local paths or account names; review it before submitting.".into());
+        v.warnings.push(
+            "The recent log can contain local paths or account names; review it before submitting."
+                .into(),
+        );
     }
     for hit in sensitive_hits(&user_text(draft)) {
         v.warnings.push(format!(
@@ -684,7 +983,10 @@ pub fn validate(draft: &Draft) -> Validation {
 }
 
 fn user_text(draft: &Draft) -> String {
-    let mut text = format!("{}\n{}\n{}\n", draft.title, draft.description, draft.started);
+    let mut text = format!(
+        "{}\n{}\n{}\n",
+        draft.title, draft.description, draft.started
+    );
     for f in [
         Field::Steps,
         Field::Expected,
@@ -718,7 +1020,16 @@ fn user_text(draft: &Draft) -> String {
 fn sensitive_hits(text: &str) -> Vec<&'static str> {
     let lower = text.to_ascii_lowercase();
     let mut hits = Vec::new();
-    for needle in ["password", "passwd", "api key", "apikey", "access token", "bearer ", "authorization:", "-----begin"] {
+    for needle in [
+        "password",
+        "passwd",
+        "api key",
+        "apikey",
+        "access token",
+        "bearer ",
+        "authorization:",
+        "-----begin",
+    ] {
         if lower.contains(needle) {
             hits.push(needle);
         }
@@ -757,9 +1068,17 @@ impl Facts {
         if sel.system {
             let cpu = crate::cpu::probe().brand;
             f.system = if cpu.trim().is_empty() {
-                format!("{} {} (processor name unavailable)", crate::platform::name(), std::env::consts::ARCH)
+                format!(
+                    "{} {} (processor name unavailable)",
+                    crate::platform::name(),
+                    std::env::consts::ARCH
+                )
             } else {
-                format!("{} {} · CPU: {cpu}", crate::platform::name(), std::env::consts::ARCH)
+                format!(
+                    "{} {} · CPU: {cpu}",
+                    crate::platform::name(),
+                    std::env::consts::ARCH
+                )
             };
         }
         if sel.build {
@@ -771,7 +1090,10 @@ impl Facts {
                 b.push_str(&format!("Title ID: {id:016X}\n"));
             }
             b.push_str(&format!("Game data: {:?}\n", app.game.worst()));
-            b.push_str(&format!("Built game ready: {}\n", if crate::engine::ready() { "yes" } else { "no" }));
+            b.push_str(&format!(
+                "Built game ready: {}\n",
+                if crate::engine::ready() { "yes" } else { "no" }
+            ));
             if let Some((built, now)) = crate::engine::stale_build() {
                 b.push_str(&format!(
                     "Build folder made by {}, launcher is {}\n",
@@ -816,7 +1138,10 @@ impl Facts {
             if let Some(report) = app.last_pipeline.as_ref().and_then(|p| p.report.as_ref()) {
                 r.push_str(&format!(
                     "Recompiler: {} functions ({} complete), {:.2}% decode coverage, {} blocks\n",
-                    report.lifted_functions, report.complete_functions, report.decode_coverage * 100.0, report.blocks_lifted
+                    report.lifted_functions,
+                    report.complete_functions,
+                    report.decode_coverage * 100.0,
+                    report.blocks_lifted
                 ));
             }
             f.runtime = r.trim_end().to_string();
@@ -848,7 +1173,10 @@ fn section(out: &mut String, title: &str, body: &str) {
 fn steps_markdown(text: &str) -> String {
     let mut out = String::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if line.starts_with('-') || line.starts_with('*') || line.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        if line.starts_with('-')
+            || line.starts_with('*')
+            || line.chars().next().is_some_and(|c| c.is_ascii_digit())
+        {
             out.push_str(line);
         } else {
             out.push_str("- ");
@@ -874,79 +1202,171 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
     if let Some(c) = category {
         match c {
             Category::Bug => {
-                section(&mut out, "Steps to Reproduce", &steps_markdown(&draft.details.steps));
+                section(
+                    &mut out,
+                    "Steps to Reproduce",
+                    &steps_markdown(&draft.details.steps),
+                );
                 section(&mut out, "Expected Behavior", &draft.details.expected);
                 section(&mut out, "Actual Behavior", &draft.details.actual);
                 if !draft.details.error.trim().is_empty() {
-                    section(&mut out, "Error Message / Code", &format!("```text\n{}\n```", draft.details.error.trim()));
+                    section(
+                        &mut out,
+                        "Error Message / Code",
+                        &format!("```text\n{}\n```", draft.details.error.trim()),
+                    );
                 }
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::BuildFailed => {
                 section(&mut out, "Build Operation", &draft.details.build_operation);
                 section(&mut out, "Toolchain", &draft.details.toolchain);
                 section(&mut out, "Build Configuration", &draft.details.build_config);
                 if !draft.details.first_error.trim().is_empty() {
-                    section(&mut out, "First Meaningful Error", &format!("```text\n{}\n```", draft.details.first_error.trim()));
+                    section(
+                        &mut out,
+                        "First Meaningful Error",
+                        &format!("```text\n{}\n```", draft.details.first_error.trim()),
+                    );
                 }
-                section(&mut out, "Previously Successful", &draft.details.build_previously);
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Previously Successful",
+                    &draft.details.build_previously,
+                );
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::Installation => {
                 if !draft.details.error.trim().is_empty() {
-                    section(&mut out, "Error Message / Code", &format!("```text\n{}\n```", draft.details.error.trim()));
+                    section(
+                        &mut out,
+                        "Error Message / Code",
+                        &format!("```text\n{}\n```", draft.details.error.trim()),
+                    );
                 }
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::Launcher => {
-                section(&mut out, "Steps to Reproduce", &steps_markdown(&draft.details.steps));
+                section(
+                    &mut out,
+                    "Steps to Reproduce",
+                    &steps_markdown(&draft.details.steps),
+                );
                 section(&mut out, "Expected Behavior", &draft.details.expected);
                 section(&mut out, "Actual Behavior", &draft.details.actual);
                 if !draft.details.error.trim().is_empty() {
-                    section(&mut out, "Error Message / Code", &format!("```text\n{}\n```", draft.details.error.trim()));
+                    section(
+                        &mut out,
+                        "Error Message / Code",
+                        &format!("```text\n{}\n```", draft.details.error.trim()),
+                    );
                 }
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::Crash => {
-                section(&mut out, "Steps to Reproduce", &steps_markdown(&draft.details.steps));
+                section(
+                    &mut out,
+                    "Steps to Reproduce",
+                    &steps_markdown(&draft.details.steps),
+                );
                 if !draft.details.error.trim().is_empty() {
-                    section(&mut out, "Error Message / Code", &format!("```text\n{}\n```", draft.details.error.trim()));
+                    section(
+                        &mut out,
+                        "Error Message / Code",
+                        &format!("```text\n{}\n```", draft.details.error.trim()),
+                    );
                 }
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::Performance => {
-                section(&mut out, "Where It Happens", &steps_markdown(&draft.details.steps));
+                section(
+                    &mut out,
+                    "Where It Happens",
+                    &steps_markdown(&draft.details.steps),
+                );
                 section(&mut out, "Expected Performance", &draft.details.expected);
                 section(&mut out, "Actual Performance", &draft.details.actual);
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::Compatibility => {
                 section(&mut out, "What I Am Trying To Run", &draft.details.steps);
                 section(&mut out, "What Happens Instead", &draft.details.actual);
                 if !draft.details.error.trim().is_empty() {
-                    section(&mut out, "Error Message / Code", &format!("```text\n{}\n```", draft.details.error.trim()));
+                    section(
+                        &mut out,
+                        "Error Message / Code",
+                        &format!("```text\n{}\n```", draft.details.error.trim()),
+                    );
                 }
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
             Category::FeatureRequest => {
-                section(&mut out, "Problem This Solves", &draft.details.problem_solved);
+                section(
+                    &mut out,
+                    "Problem This Solves",
+                    &draft.details.problem_solved,
+                );
                 section(&mut out, "How It Could Work", &draft.details.expected_work);
             }
             Category::Enhancement => {
-                section(&mut out, "Preferred Behavior", &draft.details.preferred_behavior);
+                section(
+                    &mut out,
+                    "Preferred Behavior",
+                    &draft.details.preferred_behavior,
+                );
                 section(&mut out, "Why It Is Useful", &draft.details.why_useful);
             }
             Category::Inquiry => {
-                section(&mut out, "What I Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "What I Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
                 section(&mut out, "Information Needed", &draft.details.info_needed);
             }
             Category::Documentation => {
                 section(&mut out, "Location", &draft.details.doc_location);
                 section(&mut out, "What I Expected", &draft.details.expected);
-                section(&mut out, "What Would Have Helped", &draft.details.info_needed);
+                section(
+                    &mut out,
+                    "What Would Have Helped",
+                    &draft.details.info_needed,
+                );
             }
             Category::Other => {
-                section(&mut out, "Already Tried", &steps_markdown(&draft.details.tried));
+                section(
+                    &mut out,
+                    "Already Tried",
+                    &steps_markdown(&draft.details.tried),
+                );
             }
         }
     }
@@ -959,7 +1379,10 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
         environment.push_str(&format!("- System: {}\n", facts.system));
     }
     if !draft.details.game_version.trim().is_empty() {
-        environment.push_str(&format!("- Game version: {}\n", draft.details.game_version.trim()));
+        environment.push_str(&format!(
+            "- Game version: {}\n",
+            draft.details.game_version.trim()
+        ));
     }
     if !facts.game.is_empty() {
         environment.push_str(&format!("- Game: {}\n", facts.game));
@@ -968,7 +1391,10 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
         environment.push_str(&format!("- Hardware: {}\n", draft.details.hardware.trim()));
     }
     if !draft.details.build_config.trim().is_empty() {
-        environment.push_str(&format!("- Build configuration: {}\n", draft.details.build_config.trim()));
+        environment.push_str(&format!(
+            "- Build configuration: {}\n",
+            draft.details.build_config.trim()
+        ));
     }
     section(&mut out, "Environment", &environment);
 
@@ -980,10 +1406,15 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
         details.push_str(&format!("### Runtime\n\n{}\n\n", facts.runtime));
     }
     if draft.diagnostics.logs && !facts.logs.is_empty() {
-        details.push_str(&format!("### Recent build log\n\n```text\n{}\n```\n\n", facts.logs));
+        details.push_str(&format!(
+            "### Recent build log\n\n```text\n{}\n```\n\n",
+            facts.logs
+        ));
     }
     if !details.trim().is_empty() {
-        out.push_str("\n## Diagnostics\n\n<details>\n<summary>Collected by EmblemWeave</summary>\n\n");
+        out.push_str(
+            "\n## Diagnostics\n\n<details>\n<summary>Collected by EmblemWeave</summary>\n\n",
+        );
         out.push_str(details.trim_end());
         out.push_str("\n\n</details>\n");
     }
@@ -991,7 +1422,12 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
     if !draft.attachments.is_empty() {
         let mut files = String::new();
         for a in &draft.attachments {
-            files.push_str(&format!("- `{}` — {}, {}\n", a.name, fmt_size(a.size), a.kind.label()));
+            files.push_str(&format!(
+                "- `{}` — {}, {}\n",
+                a.name,
+                fmt_size(a.size),
+                a.kind.label()
+            ));
         }
         files.push_str(
             "\n> These files are not uploaded by EmblemWeave. Drag them into this issue before submitting.\n",
@@ -1014,7 +1450,11 @@ pub struct Preview {
 
 pub fn preview(draft: &Draft, facts: &Facts) -> Preview {
     Preview {
-        title: if draft.title.trim().is_empty() { "Untitled report".into() } else { draft.title.trim().to_string() },
+        title: if draft.title.trim().is_empty() {
+            "Untitled report".into()
+        } else {
+            draft.title.trim().to_string()
+        },
         category: draft.category_label(),
         github_label: draft.category.and_then(Category::github_label),
         markdown: markdown(draft, facts),
@@ -1049,7 +1489,9 @@ fn encode(input: &str) -> String {
     let mut out = String::new();
     for b in input.as_bytes() {
         match *b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
             b' ' => out.push_str("%20"),
             b'\n' => out.push_str("%0A"),
             b'\r' => out.push_str("%0D"),
@@ -1060,7 +1502,10 @@ fn encode(input: &str) -> String {
 }
 
 fn stamp() -> u128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
 }
 
 pub fn draft_path(dir: &Path) -> PathBuf {
@@ -1071,7 +1516,8 @@ pub fn save_draft(dir: &Path, draft: &Draft) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let path = draft_path(dir);
     let tmp = path.with_extension("json.tmp");
-    let text = serde_json::to_string_pretty(draft).map_err(|e| format!("serialising the draft: {e}"))?;
+    let text =
+        serde_json::to_string_pretty(draft).map_err(|e| format!("serialising the draft: {e}"))?;
     std::fs::write(&tmp, text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
     Ok(path)
@@ -1090,7 +1536,8 @@ pub fn prepare_handoff(root: &Path, draft: &Draft, markdown: &str) -> Result<Pat
     std::fs::write(dir.join("issue.md"), markdown).map_err(|e| format!("writing issue.md: {e}"))?;
     let files = dir.join("attachments");
     if !draft.attachments.is_empty() {
-        std::fs::create_dir_all(&files).map_err(|e| format!("creating {}: {e}", files.display()))?;
+        std::fs::create_dir_all(&files)
+            .map_err(|e| format!("creating {}: {e}", files.display()))?;
         for a in &draft.attachments {
             // A draft is local state, but it is still not trusted to choose a path
             // outside the handoff folder: only the leaf name is used.
@@ -1103,8 +1550,14 @@ pub fn prepare_handoff(root: &Path, draft: &Draft, markdown: &str) -> Result<Pat
             // instead of letting the second copy overwrite the first.
             let mut dest = files.join(safe);
             if dest.exists() {
-                let stem = Path::new(safe).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-                let ext = Path::new(safe).extension().and_then(|s| s.to_str()).unwrap_or("");
+                let stem = Path::new(safe)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("file");
+                let ext = Path::new(safe)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
                 for n in 2..1000 {
                     let candidate = if ext.is_empty() {
                         files.join(format!("{stem}-{n}"))
@@ -1123,7 +1576,9 @@ pub fn prepare_handoff(root: &Path, draft: &Draft, markdown: &str) -> Result<Pat
     }
     let mut readme = String::new();
     readme.push_str("EmblemWeave issue handoff\n=========================\n\n");
-    readme.push_str("EmblemWeave has NOT submitted an issue. This folder only holds the prepared report.\n\n");
+    readme.push_str(
+        "EmblemWeave has NOT submitted an issue. This folder only holds the prepared report.\n\n",
+    );
     readme.push_str("1. The GitHub new-issue page was opened in your browser.\n");
     readme.push_str("2. Paste issue.md into the description if the page did not receive it.\n");
     readme.push_str("3. Drag every file from the attachments folder into the issue.\n");
@@ -1132,7 +1587,8 @@ pub fn prepare_handoff(root: &Path, draft: &Draft, markdown: &str) -> Result<Pat
     if draft.attachments.is_empty() {
         readme.push_str("No files were attached to this report.\n");
     }
-    std::fs::write(dir.join("README.txt"), readme).map_err(|e| format!("writing README.txt: {e}"))?;
+    std::fs::write(dir.join("README.txt"), readme)
+        .map_err(|e| format!("writing README.txt: {e}"))?;
     Ok(dir)
 }
 
@@ -1149,7 +1605,8 @@ mod tests {
         let mut d = Draft::default();
         d.category = Some(category);
         d.title = "The game stops when the second chapter loads".into();
-        d.description = "Starting chapter two ends the runtime with a GPU device lost message.".into();
+        d.description =
+            "Starting chapter two ends the runtime with a GPU device lost message.".into();
         d
     }
 
@@ -1168,9 +1625,19 @@ mod tests {
     fn every_category_has_a_unique_label_and_a_known_label_mapping() {
         let mut labels = std::collections::HashSet::new();
         for c in Category::ALL {
-            assert!(labels.insert(c.label()), "duplicate category label {}", c.label());
+            assert!(
+                labels.insert(c.label()),
+                "duplicate category label {}",
+                c.label()
+            );
             assert!(!c.description().is_empty());
-            assert!(c.github_label().is_none_or(|l| ["bug", "enhancement", "question", "documentation"].contains(&l)));
+            assert!(c.github_label().is_none_or(|l| [
+                "bug",
+                "enhancement",
+                "question",
+                "documentation"
+            ]
+            .contains(&l)));
         }
         assert_eq!(Category::Crash.github_label(), Some("bug"));
         assert_eq!(Category::FeatureRequest.github_label(), Some("enhancement"));
@@ -1179,14 +1646,26 @@ mod tests {
 
     #[test]
     fn conditional_fields_follow_the_category() {
-        let bug: Vec<&str> = fields(Category::Bug).iter().map(|f| f.field.key()).collect();
+        let bug: Vec<&str> = fields(Category::Bug)
+            .iter()
+            .map(|f| f.field.key())
+            .collect();
         assert!(bug.contains(&"steps") && bug.contains(&"expected") && bug.contains(&"actual"));
         assert!(!bug.contains(&"first_error"));
-        let build: Vec<&str> = fields(Category::BuildFailed).iter().map(|f| f.field.key()).collect();
+        let build: Vec<&str> = fields(Category::BuildFailed)
+            .iter()
+            .map(|f| f.field.key())
+            .collect();
         assert!(build.contains(&"first_error") && build.contains(&"toolchain"));
-        let request: Vec<&str> = fields(Category::FeatureRequest).iter().map(|f| f.field.key()).collect();
+        let request: Vec<&str> = fields(Category::FeatureRequest)
+            .iter()
+            .map(|f| f.field.key())
+            .collect();
         assert!(request.contains(&"problem_solved") && !request.contains(&"steps"));
-        let inquiry: Vec<&str> = fields(Category::Inquiry).iter().map(|f| f.field.key()).collect();
+        let inquiry: Vec<&str> = fields(Category::Inquiry)
+            .iter()
+            .map(|f| f.field.key())
+            .collect();
         assert!(inquiry.contains(&"info_needed"));
         assert!(!Category::FeatureRequest.asks_for_frequency());
     }
@@ -1214,7 +1693,10 @@ mod tests {
         b.details.first_error.clear();
         let v = validate(&b);
         assert!(v.ok());
-        assert!(v.warnings.iter().any(|w| w.contains("build log") || w.contains("build error")));
+        assert!(v
+            .warnings
+            .iter()
+            .any(|w| w.contains("build log") || w.contains("build error")));
     }
 
     #[test]
@@ -1306,16 +1788,25 @@ mod tests {
         std::fs::write(&log, "hello").unwrap();
         let mut d = Draft::default();
         assert!(matches!(add_attachment(&mut d, &log), AddResult::Added(_)));
-        assert!(matches!(add_attachment(&mut d, &log), AddResult::Duplicate(_)));
+        assert!(matches!(
+            add_attachment(&mut d, &log),
+            AddResult::Duplicate(_)
+        ));
         assert_eq!(d.attachments.len(), 1);
 
         let exe = dir.path().join("tool.exe");
         std::fs::write(&exe, b"MZ").unwrap();
-        assert!(matches!(add_attachment(&mut d, &exe), AddResult::Rejected(_)));
+        assert!(matches!(
+            add_attachment(&mut d, &exe),
+            AddResult::Rejected(_)
+        ));
 
         let empty = dir.path().join("empty.txt");
         std::fs::write(&empty, "").unwrap();
-        assert!(matches!(add_attachment(&mut d, &empty), AddResult::Rejected(_)));
+        assert!(matches!(
+            add_attachment(&mut d, &empty),
+            AddResult::Rejected(_)
+        ));
         assert_eq!(d.attachments.len(), 1);
     }
 
@@ -1328,11 +1819,17 @@ mod tests {
         std::fs::write(&image, b"\x89PNG\r\n").unwrap();
         let mut d = Draft::default();
         assert!(matches!(add_attachment(&mut d, &zip), AddResult::Added(_)));
-        assert!(matches!(add_attachment(&mut d, &image), AddResult::Added(_)));
+        assert!(matches!(
+            add_attachment(&mut d, &image),
+            AddResult::Added(_)
+        ));
         assert_eq!(d.attachments[0].kind, AttachmentKind::Archive);
         assert_eq!(d.attachments[1].kind, AttachmentKind::Image);
         let out = prepare_handoff(dir.path(), &d, "body").unwrap();
-        assert_eq!(std::fs::read(out.join("attachments/report.zip")).unwrap(), b"PK\x03\x04 not really a zip");
+        assert_eq!(
+            std::fs::read(out.join("attachments/report.zip")).unwrap(),
+            b"PK\x03\x04 not really a zip"
+        );
         // The archive is copied as one file; nothing is extracted beside it.
         assert!(!out.join("attachments/report").exists());
     }
@@ -1430,13 +1927,20 @@ mod tests {
         let src = dir.path().join("game.log");
         std::fs::write(&src, "log body").unwrap();
         let mut d = filled(Category::Bug);
-        d.attachments.push(Attachment { path: src, name: "game.log".into(), size: 8, kind: AttachmentKind::Log });
+        d.attachments.push(Attachment {
+            path: src,
+            name: "game.log".into(),
+            size: 8,
+            kind: AttachmentKind::Log,
+        });
         let out = prepare_handoff(dir.path(), &d, "## Summary\n\nbody\n").unwrap();
         assert!(out.join("issue.md").is_file());
         assert!(out.join("attachments/game.log").is_file());
         let readme = std::fs::read_to_string(out.join("README.txt")).unwrap();
         assert!(readme.contains("NOT submitted"));
-        assert!(!readme.to_ascii_lowercase().contains("successfully submitted"));
+        assert!(!readme
+            .to_ascii_lowercase()
+            .contains("successfully submitted"));
     }
 
     #[test]

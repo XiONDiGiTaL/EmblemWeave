@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::toolchain_manager::{BuildConfig, BuildEventEmitter, ConcurrencyInfo};
 use crate::process::hidden;
+use crate::toolchain_manager::{BuildConfig, BuildEventEmitter, ConcurrencyInfo};
 
 /// Build versioning configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,9 +153,15 @@ impl BuildVersionManager {
                     }
                 }
                 Err(e) => {
-                    eprintln!("Warning: Failed to parse build versions metadata: {}. Starting fresh.", e);
+                    eprintln!(
+                        "Warning: Failed to parse build versions metadata: {}. Starting fresh.",
+                        e
+                    );
                     // Optionally backup corrupted file
-                    let _ = fs::rename(&self.metadata_file, self.metadata_file.with_extension("json.corrupted"));
+                    let _ = fs::rename(
+                        &self.metadata_file,
+                        self.metadata_file.with_extension("json.corrupted"),
+                    );
                 }
             }
         }
@@ -224,13 +230,19 @@ impl BuildVersionManager {
 
     /// Get the staging directory for a build identity
     pub fn get_staging_dir(&self, identity: &BuildIdentity) -> PathBuf {
-        self.versions_root
-            .join(format!("{}-{}-{}", identity.timestamp_unix, identity.config.to_lowercase(), identity.git_commit_short))
+        self.versions_root.join(format!(
+            "{}-{}-{}",
+            identity.timestamp_unix,
+            identity.config.to_lowercase(),
+            identity.git_commit_short
+        ))
     }
 
     /// Get the staging directory by timestamp
     pub fn get_staging_dir_by_timestamp(&self, timestamp_unix: u64) -> Option<PathBuf> {
-        self.versions.get(&timestamp_unix).map(|v| self.get_staging_dir(v))
+        self.versions
+            .get(&timestamp_unix)
+            .map(|v| self.get_staging_dir(v))
     }
 
     /// Complete a build (success or failure)
@@ -246,7 +258,11 @@ impl BuildVersionManager {
             None => return Ok(None),
         };
 
-        identity.status = if success { BuildStatus::Success } else { BuildStatus::Failed };
+        identity.status = if success {
+            BuildStatus::Success
+        } else {
+            BuildStatus::Failed
+        };
         identity.duration_ms = Some(duration_ms);
         identity.error = error;
 
@@ -257,11 +273,15 @@ impl BuildVersionManager {
 
     /// Validate a build before promotion
     pub fn validate_build(&self, timestamp_unix: u64) -> Result<ValidationResult> {
-        let identity = self.versions.get(&timestamp_unix)
+        let identity = self
+            .versions
+            .get(&timestamp_unix)
             .ok_or_else(|| anyhow!("Build version not found: {}", timestamp_unix))?;
 
         let staging_dir = self.get_staging_dir(identity);
-        let build_dir = staging_dir.join("build").join(identity.config.to_lowercase());
+        let build_dir = staging_dir
+            .join("build")
+            .join(identity.config.to_lowercase());
 
         if !build_dir.exists() {
             return Ok(ValidationResult {
@@ -292,7 +312,10 @@ impl BuildVersionManager {
                     output.push_str(&String::from_utf8_lossy(&out.stderr));
                     if !out.status.success() {
                         passed = false;
-                        output.push_str(&format!("\nValidation failed with exit code: {}", out.status.code().unwrap_or(-1)));
+                        output.push_str(&format!(
+                            "\nValidation failed with exit code: {}",
+                            out.status.code().unwrap_or(-1)
+                        ));
                     }
                 }
                 Err(e) => {
@@ -320,7 +343,9 @@ impl BuildVersionManager {
                         output.push_str(&String::from_utf8_lossy(&out.stderr));
                         if !out.status.success() {
                             // Some executables don't support --help, that's OK
-                            output.push_str("(Executable ran, exit code non-zero but that may be expected)\n");
+                            output.push_str(
+                                "(Executable ran, exit code non-zero but that may be expected)\n",
+                            );
                         }
                     }
                     Err(e) => {
@@ -359,7 +384,9 @@ impl BuildVersionManager {
 
     /// Promote a build to "current" (atomic with validation)
     pub fn promote_build(&mut self, timestamp_unix: u64) -> Result<BuildIdentity> {
-        let mut identity = self.versions.get(&timestamp_unix)
+        let mut identity = self
+            .versions
+            .get(&timestamp_unix)
             .ok_or_else(|| anyhow!("Build version not found: {}", timestamp_unix))?
             .clone();
 
@@ -432,7 +459,9 @@ impl BuildVersionManager {
 
     /// Rollback to a previous successful build
     pub fn rollback(&mut self, timestamp_unix: u64) -> Result<BuildIdentity> {
-        let mut identity = self.versions.get(&timestamp_unix)
+        let mut identity = self
+            .versions
+            .get(&timestamp_unix)
             .ok_or_else(|| anyhow!("Build version not found: {}", timestamp_unix))?
             .clone();
 
@@ -442,7 +471,10 @@ impl BuildVersionManager {
 
         let staging_dir = self.get_staging_dir(&identity);
         if !staging_dir.exists() {
-            return Err(anyhow!("Build staging directory no longer exists: {}", staging_dir.display()));
+            return Err(anyhow!(
+                "Build staging directory no longer exists: {}",
+                staging_dir.display()
+            ));
         }
 
         let target_dir = self.versions_root.join("current_build");
@@ -567,9 +599,14 @@ impl BuildVersionManager {
 
     /// Get successful build versions (newest first)
     pub fn list_successful_versions(&self) -> Vec<BuildIdentity> {
-        let mut versions: Vec<BuildIdentity> = self.versions
+        let mut versions: Vec<BuildIdentity> = self
+            .versions
             .values()
-            .filter(|v| v.status == BuildStatus::Success || v.status == BuildStatus::Promoted || v.status == BuildStatus::RolledBack)
+            .filter(|v| {
+                v.status == BuildStatus::Success
+                    || v.status == BuildStatus::Promoted
+                    || v.status == BuildStatus::RolledBack
+            })
             .cloned()
             .collect();
         versions.sort_by(|a, b| b.timestamp_unix.cmp(&a.timestamp_unix));
@@ -605,7 +642,8 @@ impl BuildVersionManager {
             }
 
             // Never remove the last N successful builds
-            let successful_after = successful.iter()
+            let successful_after = successful
+                .iter()
                 .filter(|v| v.timestamp_unix != version.timestamp_unix)
                 .count();
 
@@ -614,8 +652,14 @@ impl BuildVersionManager {
             }
 
             // Never remove current or previous
-            let is_current = self.get_current().map(|c| c.timestamp_unix == version.timestamp_unix).unwrap_or(false);
-            let is_previous = self.get_previous().map(|p| p.timestamp_unix == version.timestamp_unix).unwrap_or(false);
+            let is_current = self
+                .get_current()
+                .map(|c| c.timestamp_unix == version.timestamp_unix)
+                .unwrap_or(false);
+            let is_previous = self
+                .get_previous()
+                .map(|p| p.timestamp_unix == version.timestamp_unix)
+                .unwrap_or(false);
 
             if is_current || is_previous {
                 continue;
@@ -681,7 +725,9 @@ impl BuildVersionManager {
                                 let identity_path = entry.path().join("build_identity.json");
                                 if identity_path.exists() {
                                     if let Ok(content) = fs::read_to_string(&identity_path) {
-                                        if let Ok(identity) = serde_json::from_str::<BuildIdentity>(&content) {
+                                        if let Ok(identity) =
+                                            serde_json::from_str::<BuildIdentity>(&content)
+                                        {
                                             self.versions.insert(timestamp_unix, identity);
                                         }
                                     }
@@ -707,7 +753,10 @@ impl BuildVersionManager {
             let staging_dir = self.get_staging_dir(version);
             if staging_dir.exists() {
                 version_count += 1;
-                if version.status == BuildStatus::Success || version.status == BuildStatus::Promoted || version.status == BuildStatus::RolledBack {
+                if version.status == BuildStatus::Success
+                    || version.status == BuildStatus::Promoted
+                    || version.status == BuildStatus::RolledBack
+                {
                     successful_count += 1;
                 }
                 total_bytes += dir_size(&staging_dir)?;
@@ -795,7 +844,12 @@ impl VersionedBuildEventEmitter {
         )
     }
 
-    pub fn complete_build(&self, success: bool, duration_ms: u64, error: Option<String>) -> Result<()> {
+    pub fn complete_build(
+        &self,
+        success: bool,
+        duration_ms: u64,
+        error: Option<String>,
+    ) -> Result<()> {
         if let Some(ts) = *self.current_timestamp.lock().unwrap() {
             let mut vm = self.version_manager.lock().unwrap();
             vm.complete_build(ts, success, duration_ms, error)?;
@@ -845,127 +899,10 @@ mod tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build-1".to_string(),
-            "abcdef123456".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
-
-        assert_eq!(identity.status, BuildStatus::InProgress);
-        assert_eq!(mgr.list_versions().len(), 1);
-
-        // Complete successfully
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
-        let versions = mgr.list_versions();
-        assert_eq!(versions[0].status, BuildStatus::Success);
-        assert_eq!(versions[0].duration_ms, Some(50000));
-    }
-
-    #[test]
-    fn test_promote_and_rollback() {
-        let config = create_test_config();
-        let mut mgr = BuildVersionManager::new(config).unwrap();
-
-        let identity = mgr.start_build(
-            "test-build-1".to_string(),
-            "abcdef123456".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
-
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
-
-        // Create a dummy build directory structure for promotion
-        let staging_dir = mgr.get_staging_dir(&identity);
-        let build_dir = staging_dir.join("build").join("release");
-        fs::create_dir_all(&build_dir).unwrap();
-        fs::write(build_dir.join("nxrt_gfx_demo.exe"), b"dummy").unwrap();
-
-        let promoted = mgr.promote_build(identity.timestamp_unix).unwrap();
-        assert_eq!(promoted.status, BuildStatus::Promoted);
-        assert!(mgr.get_current().is_some());
-
-        // Start another build
-        let identity2 = mgr.start_build(
-            "test-build-2".to_string(),
-            "fedcba654321".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
-
-        mgr.complete_build(identity2.timestamp_unix, true, 60000, None).unwrap();
-        let staging_dir2 = mgr.get_staging_dir(&identity2);
-        let build_dir2 = staging_dir2.join("build").join("release");
-        fs::create_dir_all(&build_dir2).unwrap();
-        fs::write(build_dir2.join("nxrt_gfx_demo.exe"), b"dummy2").unwrap();
-
-        mgr.promote_build(identity2.timestamp_unix).unwrap();
-
-        // Now rollback to previous
-        let rolled_back = mgr.rollback(identity.timestamp_unix).unwrap();
-        assert_eq!(rolled_back.status, BuildStatus::RolledBack);
-        assert_eq!(mgr.get_current().unwrap().timestamp_unix, identity.timestamp_unix);
-    }
-
-    #[test]
-    fn test_cleanup_safety() {
-        let config = create_test_config();
-        let mut mgr = BuildVersionManager::new(config).unwrap();
-
-        // Create 5 successful builds with small delays to ensure unique timestamps
-        for i in 0..5 {
-            let identity = mgr.start_build(
-                format!("test-build-{}", i),
-                format!("commit{}", i),
+        let identity = mgr
+            .start_build(
+                "test-build-1".to_string(),
+                "abcdef123456".to_string(),
                 "Release".to_string(),
                 "fingerprint".to_string(),
                 ConcurrencyInfo {
@@ -984,9 +921,141 @@ mod tests {
                     target: "Release".to_string(),
                     features: vec![],
                 },
-            ).unwrap();
+            )
+            .unwrap();
 
-            mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        assert_eq!(identity.status, BuildStatus::InProgress);
+        assert_eq!(mgr.list_versions().len(), 1);
+
+        // Complete successfully
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
+        let versions = mgr.list_versions();
+        assert_eq!(versions[0].status, BuildStatus::Success);
+        assert_eq!(versions[0].duration_ms, Some(50000));
+    }
+
+    #[test]
+    fn test_promote_and_rollback() {
+        let config = create_test_config();
+        let mut mgr = BuildVersionManager::new(config).unwrap();
+
+        let identity = mgr
+            .start_build(
+                "test-build-1".to_string(),
+                "abcdef123456".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
+
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
+
+        // Create a dummy build directory structure for promotion
+        let staging_dir = mgr.get_staging_dir(&identity);
+        let build_dir = staging_dir.join("build").join("release");
+        fs::create_dir_all(&build_dir).unwrap();
+        fs::write(build_dir.join("nxrt_gfx_demo.exe"), b"dummy").unwrap();
+
+        let promoted = mgr.promote_build(identity.timestamp_unix).unwrap();
+        assert_eq!(promoted.status, BuildStatus::Promoted);
+        assert!(mgr.get_current().is_some());
+
+        // Start another build
+        let identity2 = mgr
+            .start_build(
+                "test-build-2".to_string(),
+                "fedcba654321".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
+
+        mgr.complete_build(identity2.timestamp_unix, true, 60000, None)
+            .unwrap();
+        let staging_dir2 = mgr.get_staging_dir(&identity2);
+        let build_dir2 = staging_dir2.join("build").join("release");
+        fs::create_dir_all(&build_dir2).unwrap();
+        fs::write(build_dir2.join("nxrt_gfx_demo.exe"), b"dummy2").unwrap();
+
+        mgr.promote_build(identity2.timestamp_unix).unwrap();
+
+        // Now rollback to previous
+        let rolled_back = mgr.rollback(identity.timestamp_unix).unwrap();
+        assert_eq!(rolled_back.status, BuildStatus::RolledBack);
+        assert_eq!(
+            mgr.get_current().unwrap().timestamp_unix,
+            identity.timestamp_unix
+        );
+    }
+
+    #[test]
+    fn test_cleanup_safety() {
+        let config = create_test_config();
+        let mut mgr = BuildVersionManager::new(config).unwrap();
+
+        // Create 5 successful builds with small delays to ensure unique timestamps
+        for i in 0..5 {
+            let identity = mgr
+                .start_build(
+                    format!("test-build-{}", i),
+                    format!("commit{}", i),
+                    "Release".to_string(),
+                    "fingerprint".to_string(),
+                    ConcurrencyInfo {
+                        total_memory_mb: 32768,
+                        available_memory_mb: 16384,
+                        cpu_cores: 16,
+                        estimated_per_job_mb: 1500,
+                        calculated_jobs: 8,
+                        reserved_memory_mb: 2048,
+                    },
+                    BuildConfig {
+                        jobs: 8,
+                        memory_limit_mb: None,
+                        sccache_enabled: false,
+                        incremental: false,
+                        target: "Release".to_string(),
+                        features: vec![],
+                    },
+                )
+                .unwrap();
+
+            mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+                .unwrap();
             let staging_dir = mgr.get_staging_dir(&identity);
             let build_dir = staging_dir.join("build").join("release");
             fs::create_dir_all(&build_dir).unwrap();
@@ -1002,30 +1071,33 @@ mod tests {
         assert_eq!(mgr.list_versions().len(), 5);
 
         // Add 6th build (exceeds max_versions)
-        let identity = mgr.start_build(
-            "test-build-5".to_string(),
-            "commit5".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build-5".to_string(),
+                "commit5".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
         let staging_dir = mgr.get_staging_dir(&identity);
         let build_dir = staging_dir.join("build").join("release");
         fs::create_dir_all(&build_dir).unwrap();
@@ -1064,28 +1136,30 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build-interrupted".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build-interrupted".to_string(),
+                "commit123".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
         let versions = mgr.list_versions();
         assert_eq!(versions.len(), 1);
@@ -1093,7 +1167,10 @@ mod phase_d_tests {
 
         let result = mgr.promote_build(identity.timestamp_unix);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Cannot promote failed build"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Cannot promote failed build"));
     }
 
     #[test]
@@ -1101,34 +1178,45 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build-fail".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build-fail".to_string(),
+                "commit123".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity.timestamp_unix, false, 10000, Some("compilation error".to_string())).unwrap();
+        mgr.complete_build(
+            identity.timestamp_unix,
+            false,
+            10000,
+            Some("compilation error".to_string()),
+        )
+        .unwrap();
 
         let result = mgr.promote_build(identity.timestamp_unix);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Cannot promote failed build"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Cannot promote failed build"));
     }
 
     #[test]
@@ -1136,34 +1224,40 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build-validation-fail".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build-validation-fail".to_string(),
+                "commit123".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
 
         let result = mgr.promote_build(identity.timestamp_unix);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Build validation failed"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Build validation failed"));
     }
 
     #[test]
@@ -1171,30 +1265,33 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build-atomic".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build-atomic".to_string(),
+                "commit123".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
         let staging_dir = mgr.get_staging_dir(&identity);
         let build_dir = staging_dir.join("build").join("release");
         fs::create_dir_all(&build_dir).unwrap();
@@ -1214,30 +1311,33 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config.clone()).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build-metadata".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build-metadata".to_string(),
+                "commit123".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
 
         fs::write(&mgr.metadata_file, b"invalid json").unwrap();
 
@@ -1250,72 +1350,87 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity1 = mgr.start_build(
-            "build-1".to_string(),
-            "commit1".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity1 = mgr
+            .start_build(
+                "build-1".to_string(),
+                "commit1".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity1.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity1.timestamp_unix, true, 50000, None)
+            .unwrap();
         let staging1 = mgr.get_staging_dir(&identity1);
         let build1 = staging1.join("build").join("release");
         fs::create_dir_all(&build1).unwrap();
         fs::write(build1.join("nxrt_gfx_demo.exe"), b"build1").unwrap();
         mgr.promote_build(identity1.timestamp_unix).unwrap();
 
-        let identity2 = mgr.start_build(
-            "build-2".to_string(),
-            "commit2".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity2 = mgr
+            .start_build(
+                "build-2".to_string(),
+                "commit2".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity2.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity2.timestamp_unix, true, 50000, None)
+            .unwrap();
         let staging2 = mgr.get_staging_dir(&identity2);
         let build2 = staging2.join("build").join("release");
         fs::create_dir_all(&build2).unwrap();
         fs::write(build2.join("nxrt_gfx_demo.exe"), b"build2").unwrap();
         mgr.promote_build(identity2.timestamp_unix).unwrap();
 
-        assert_eq!(mgr.get_current().unwrap().timestamp_unix, identity2.timestamp_unix);
+        assert_eq!(
+            mgr.get_current().unwrap().timestamp_unix,
+            identity2.timestamp_unix
+        );
 
         mgr.rollback(identity1.timestamp_unix).unwrap();
 
-        assert_eq!(mgr.get_current().unwrap().timestamp_unix, identity1.timestamp_unix);
-        assert_eq!(mgr.get_previous().unwrap().timestamp_unix, identity2.timestamp_unix);
+        assert_eq!(
+            mgr.get_current().unwrap().timestamp_unix,
+            identity1.timestamp_unix
+        );
+        assert_eq!(
+            mgr.get_previous().unwrap().timestamp_unix,
+            identity2.timestamp_unix
+        );
     }
 
     #[test]
@@ -1323,30 +1438,33 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let identity = mgr.start_build(
-            "test-build".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
+        let identity = mgr
+            .start_build(
+                "test-build".to_string(),
+                "commit123".to_string(),
+                "Release".to_string(),
+                "fingerprint".to_string(),
+                ConcurrencyInfo {
+                    total_memory_mb: 32768,
+                    available_memory_mb: 16384,
+                    cpu_cores: 16,
+                    estimated_per_job_mb: 1500,
+                    calculated_jobs: 8,
+                    reserved_memory_mb: 2048,
+                },
+                BuildConfig {
+                    jobs: 8,
+                    memory_limit_mb: None,
+                    sccache_enabled: false,
+                    incremental: false,
+                    target: "Release".to_string(),
+                    features: vec![],
+                },
+            )
+            .unwrap();
 
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
         let staging_dir = mgr.get_staging_dir(&identity);
         let build_dir = staging_dir.join("build").join("release");
         fs::create_dir_all(&build_dir).unwrap();
@@ -1374,9 +1492,54 @@ mod phase_d_tests {
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
         for i in 0..5 {
-            let identity = mgr.start_build(
-                format!("build-{}", i),
-                format!("commit{}", i),
+            let identity = mgr
+                .start_build(
+                    format!("build-{}", i),
+                    format!("commit{}", i),
+                    "Release".to_string(),
+                    "fingerprint".to_string(),
+                    ConcurrencyInfo {
+                        total_memory_mb: 32768,
+                        available_memory_mb: 16384,
+                        cpu_cores: 16,
+                        estimated_per_job_mb: 1500,
+                        calculated_jobs: 8,
+                        reserved_memory_mb: 2048,
+                    },
+                    BuildConfig {
+                        jobs: 8,
+                        memory_limit_mb: None,
+                        sccache_enabled: false,
+                        incremental: false,
+                        target: "Release".to_string(),
+                        features: vec![],
+                    },
+                )
+                .unwrap();
+
+            mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+                .unwrap();
+            let staging = mgr.get_staging_dir(&identity);
+            let build = staging.join("build").join("release");
+            fs::create_dir_all(&build).unwrap();
+            fs::write(build.join("nxrt_gfx_demo.exe"), b"dummy").unwrap();
+            mgr.promote_build(identity.timestamp_unix).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let versions = mgr.list_versions();
+        assert!(versions.len() >= 3);
+    }
+
+    #[test]
+    fn test_build_identity_persistence() {
+        let config = create_test_config();
+        let mut mgr = BuildVersionManager::new(config.clone()).unwrap();
+
+        let identity = mgr
+            .start_build(
+                "test-persistence".to_string(),
+                "commit123".to_string(),
                 "Release".to_string(),
                 "fingerprint".to_string(),
                 ConcurrencyInfo {
@@ -1395,50 +1558,11 @@ mod phase_d_tests {
                     target: "Release".to_string(),
                     features: vec![],
                 },
-            ).unwrap();
+            )
+            .unwrap();
 
-            mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
-            let staging = mgr.get_staging_dir(&identity);
-            let build = staging.join("build").join("release");
-            fs::create_dir_all(&build).unwrap();
-            fs::write(build.join("nxrt_gfx_demo.exe"), b"dummy").unwrap();
-            mgr.promote_build(identity.timestamp_unix).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-
-        let versions = mgr.list_versions();
-        assert!(versions.len() >= 3);
-    }
-
-    #[test]
-    fn test_build_identity_persistence() {
-        let config = create_test_config();
-        let mut mgr = BuildVersionManager::new(config.clone()).unwrap();
-
-        let identity = mgr.start_build(
-            "test-persistence".to_string(),
-            "commit123".to_string(),
-            "Release".to_string(),
-            "fingerprint".to_string(),
-            ConcurrencyInfo {
-                total_memory_mb: 32768,
-                available_memory_mb: 16384,
-                cpu_cores: 16,
-                estimated_per_job_mb: 1500,
-                calculated_jobs: 8,
-                reserved_memory_mb: 2048,
-            },
-            BuildConfig {
-                jobs: 8,
-                memory_limit_mb: None,
-                sccache_enabled: false,
-                incremental: false,
-                target: "Release".to_string(),
-                features: vec![],
-            },
-        ).unwrap();
-
-        mgr.complete_build(identity.timestamp_unix, true, 50000, None).unwrap();
+        mgr.complete_build(identity.timestamp_unix, true, 50000, None)
+            .unwrap();
 
         let mgr2 = BuildVersionManager::new(config).unwrap();
         let versions = mgr2.list_versions();
@@ -1453,7 +1577,10 @@ mod phase_d_tests {
         let config = create_test_config();
         let mut mgr = BuildVersionManager::new(config).unwrap();
 
-        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
 
         let id1 = BuildIdentity {
             build_id: "build-1".to_string(),
@@ -1497,10 +1624,18 @@ mod phase_d_tests {
 
         assert_eq!(mgr.list_versions().len(), 2);
 
-        mgr.complete_build(id1.timestamp_unix, true, 50000, None).unwrap();
-        assert_eq!(mgr.versions.get(&id1.timestamp_unix).unwrap().status, BuildStatus::Success);
+        mgr.complete_build(id1.timestamp_unix, true, 50000, None)
+            .unwrap();
+        assert_eq!(
+            mgr.versions.get(&id1.timestamp_unix).unwrap().status,
+            BuildStatus::Success
+        );
 
-        mgr.complete_build(id2.timestamp_unix, true, 50000, None).unwrap();
-        assert_eq!(mgr.versions.get(&id2.timestamp_unix).unwrap().status, BuildStatus::Success);
+        mgr.complete_build(id2.timestamp_unix, true, 50000, None)
+            .unwrap();
+        assert_eq!(
+            mgr.versions.get(&id2.timestamp_unix).unwrap().status,
+            BuildStatus::Success
+        );
     }
 }

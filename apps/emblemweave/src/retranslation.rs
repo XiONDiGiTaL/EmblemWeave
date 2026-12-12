@@ -54,7 +54,10 @@ impl Variant {
     pub fn named(text: &str) -> Option<Variant> {
         let t = text.to_ascii_lowercase();
         let squashed: String = t.chars().filter(|c| c.is_alphanumeric()).collect();
-        if squashed.contains("nohonorific") || t.contains("no honorific") || t.contains("no-honorific") {
+        if squashed.contains("nohonorific")
+            || t.contains("no honorific")
+            || t.contains("no-honorific")
+        {
             return Some(Variant::NoHonorifics);
         }
         (squashed.contains("honorific")).then_some(Variant::Honorifics)
@@ -89,21 +92,33 @@ impl Shape {
 /// The variant a copy is, from what the launcher recorded, else its title,
 /// folder or the archive it came from.
 pub fn variant_of(m: &Mod) -> Option<Variant> {
-    [m.info.variant.as_str(), m.info.title.as_str(), m.info.file_name.as_str(), m.name.as_str()]
-        .into_iter()
-        .find_map(Variant::named)
+    [
+        m.info.variant.as_str(),
+        m.info.title.as_str(),
+        m.info.file_name.as_str(),
+        m.name.as_str(),
+    ]
+    .into_iter()
+    .find_map(Variant::named)
 }
 
 /// Whether the name of a copy says it is the UNBURGER release, so an
 /// incomplete one can be reported as such instead of guessed at.
 pub fn named(m: &Mod) -> bool {
-    [m.info.title.as_str(), m.info.file_name.as_str(), m.name.as_str(), m.info.author.as_str()]
-        .into_iter()
-        .any(|t| t.to_ascii_lowercase().contains("unburger"))
+    [
+        m.info.title.as_str(),
+        m.info.file_name.as_str(),
+        m.name.as_str(),
+        m.info.author.as_str(),
+    ]
+    .into_iter()
+    .any(|t| t.to_ascii_lowercase().contains("unburger"))
 }
 
 fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         let Ok(t) = e.file_type() else { continue };
@@ -114,7 +129,11 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
             walk(&p, base, out);
         } else if t.is_file() {
             if let Ok(rel) = p.strip_prefix(base) {
-                out.push(rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase());
+                out.push(
+                    rel.to_string_lossy()
+                        .replace('\\', "/")
+                        .to_ascii_lowercase(),
+                );
             }
         }
     }
@@ -122,13 +141,16 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
 
 /// A `.msbt` message table, compressed (`.msbt.zst`) or not.
 fn is_message(rel: &str) -> bool {
-    let Some(rest) = rel.strip_prefix("msg/") else { return false };
+    let Some(rest) = rel.strip_prefix("msg/") else {
+        return false;
+    };
     rest.contains('/') && (rest.ends_with(".msbt") || rest.ends_with(".msbt.zst"))
 }
 
 /// A layout archive (`.arc`, or `.arc.zst` as the game stores it).
 fn is_layout(rel: &str) -> bool {
-    rel.starts_with("layout/") && (rel.ends_with(".arc") || rel.ends_with(".arc.zst") || rel.ends_with(".arc.pack"))
+    rel.starts_with("layout/")
+        && (rel.ends_with(".arc") || rel.ends_with(".arc.zst") || rel.ends_with(".arc.pack"))
 }
 
 /// Whether a file name is an ExeFS patch.
@@ -174,7 +196,14 @@ pub fn shape_of(paths: &[String], variant: Option<Variant>) -> Option<Shape> {
     if messages < MIN_MESSAGES || messages * 2 < total {
         return None;
     }
-    Some(Shape { variant, build, patches, messages, layouts, other })
+    Some(Shape {
+        variant,
+        build,
+        patches,
+        messages,
+        layouts,
+        other,
+    })
 }
 
 /// What a mod's files say it is, when they say it is this kind of translation
@@ -190,10 +219,15 @@ pub fn inspect(m: &Mod) -> Option<Shape> {
     walk(&root, &root, &mut files);
     let mut paths: Vec<String> = files.into_iter().map(|f| format!("romfs/{f}")).collect();
     for dir in mods::exefs_dirs(&m.path) {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             if e.file_type().is_ok_and(|t| t.is_file()) {
-                paths.push(format!("exefs/{}", e.file_name().to_string_lossy().to_ascii_lowercase()));
+                paths.push(format!(
+                    "exefs/{}",
+                    e.file_name().to_string_lossy().to_ascii_lowercase()
+                ));
             }
         }
     }
@@ -208,9 +242,14 @@ pub fn variant_to_record(c: &crate::mods::Choice, info: &crate::mods::Info) -> O
     if !shape_of(&c.paths, None)?.complete() {
         return None;
     }
-    [info.variant.as_str(), info.title.as_str(), info.file_name.as_str(), c.label.as_str()]
-        .into_iter()
-        .find_map(Variant::named)
+    [
+        info.variant.as_str(),
+        info.title.as_str(),
+        info.file_name.as_str(),
+        c.label.as_str(),
+    ]
+    .into_iter()
+    .find_map(Variant::named)
 }
 
 /// Whether two build IDs name the same build: the 40-hex form and its 32-hex
@@ -311,13 +350,20 @@ pub fn findings(installed: &[Mod], game_build: Option<&str>) -> Vec<Finding> {
     // is the step that would leave the game half translated.
     for (m, s) in &all {
         if !s.complete() && named(m) {
-            out.push(Finding::Incomplete { mod_name: m.info.title.clone() });
+            out.push(Finding::Incomplete {
+                mod_name: m.info.title.clone(),
+            });
         }
     }
     // A copy that says UNBURGER but is not the release's layout is named as
     // that, not taken for a variant it cannot prove it is.
-    for m in installed.iter().filter(|m| named(m) && inspect(m).is_none()) {
-        out.push(Finding::NotRecognised { mod_name: m.info.title.clone() });
+    for m in installed
+        .iter()
+        .filter(|m| named(m) && inspect(m).is_none())
+    {
+        out.push(Finding::NotRecognised {
+            mod_name: m.info.title.clone(),
+        });
     }
 
     let mut by_variant: Vec<(Variant, Vec<&Mod>)> = Vec::new();
@@ -327,7 +373,9 @@ pub fn findings(installed: &[Mod], game_build: Option<&str>) -> Vec<Finding> {
             // grouped with another, but only one that names the release is
             // worth a warning: a plain message mod is not a broken UNBURGER.
             if named(m) {
-                out.push(Finding::UnknownVariant { mod_name: m.info.title.clone() });
+                out.push(Finding::UnknownVariant {
+                    mod_name: m.info.title.clone(),
+                });
             }
             continue;
         };
@@ -377,9 +425,11 @@ pub fn variant_pairs(findings: &[Finding]) -> Vec<(String, String)> {
     findings
         .iter()
         .filter_map(|f| match f {
-            Finding::BothVariants { honorifics, no_honorifics, .. } => {
-                Some((honorifics.clone(), no_honorifics.clone()))
-            }
+            Finding::BothVariants {
+                honorifics,
+                no_honorifics,
+                ..
+            } => Some((honorifics.clone(), no_honorifics.clone())),
             _ => None,
         })
         .collect()
@@ -391,9 +441,9 @@ pub fn variant_pairs(findings: &[Finding]) -> Vec<(String, String)> {
 /// hundreds of message tables the pair shares. One variant must be switched
 /// off instead.
 pub fn variant_shared(c: &mods::Conflict, pairs: &[(String, String)]) -> bool {
-    pairs.iter().any(|(a, b)| {
-        c.mods.iter().any(|m| m == a) && c.mods.iter().any(|m| m == b)
-    })
+    pairs
+        .iter()
+        .any(|(a, b)| c.mods.iter().any(|m| m == a) && c.mods.iter().any(|m| m == b))
 }
 
 /// How many paths two copies replace in common, so the warning names a count
@@ -420,7 +470,10 @@ fn shared_files(a: &Mod, b: &Mod) -> usize {
 pub fn switch(installed: &[Mod], to: Variant) -> Result<Vec<String>, String> {
     let mut changed = Vec::new();
     let mut failed = Vec::new();
-    let copies: Vec<(&Mod, Shape)> = installed.iter().filter_map(|m| inspect(m).map(|s| (m, s))).collect();
+    let copies: Vec<(&Mod, Shape)> = installed
+        .iter()
+        .filter_map(|m| inspect(m).map(|s| (m, s)))
+        .collect();
     if !copies.iter().any(|(_, s)| s.variant == Some(to)) {
         return Err(format!("no installed copy is the {} variant", to.label()));
     }
@@ -451,7 +504,8 @@ mod tests {
     const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ew-retranslation-{name}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("ew-retranslation-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -465,32 +519,56 @@ mod tests {
         let msg = folder.join("romfs/Msg/USen");
         std::fs::create_dir_all(&msg).unwrap();
         for i in 0..messages {
-            std::fs::write(msg.join(format!("{i:03}_Test.msbt.zst")), [0x28, 0xB5, 0x2F, 0xFD, i as u8]).unwrap();
+            std::fs::write(
+                msg.join(format!("{i:03}_Test.msbt.zst")),
+                [0x28, 0xB5, 0x2F, 0xFD, i as u8],
+            )
+            .unwrap();
         }
         std::fs::create_dir_all(folder.join("romfs/Layout/Textures")).unwrap();
-        std::fs::write(folder.join("romfs/Layout/Textures/Common.arc.zst"), [1, 2, 3]).unwrap();
+        std::fs::write(
+            folder.join("romfs/Layout/Textures/Common.arc.zst"),
+            [1, 2, 3],
+        )
+        .unwrap();
         std::fs::create_dir_all(folder.join("romfs/Sound")).unwrap();
         std::fs::write(folder.join("romfs/Sound/V_EN.bin"), [4, 5]).unwrap();
         if let Some(build) = ips {
             std::fs::create_dir_all(folder.join("exefs")).unwrap();
-            std::fs::write(folder.join(format!("exefs/{build}.ips")), b"IPS32\x00\x00\x01\x00\x00\x01\x00EEOF").unwrap();
+            std::fs::write(
+                folder.join(format!("exefs/{build}.ips")),
+                b"IPS32\x00\x00\x01\x00\x00\x01\x00EEOF",
+            )
+            .unwrap();
         }
         folder
     }
 
     fn listed(root: &Path, name: &str) -> Mod {
-        mods::list(root).into_iter().find(|m| m.name == name).expect("the copy is installed")
+        mods::list(root)
+            .into_iter()
+            .find(|m| m.name == name)
+            .expect("the copy is installed")
     }
 
     #[test]
     fn names_the_two_variants() {
-        assert_eq!(Variant::named("FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.1.0-public-test"), Some(Variant::Honorifics));
+        assert_eq!(
+            Variant::named("FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.1.0-public-test"),
+            Some(Variant::Honorifics)
+        );
         assert_eq!(
             Variant::named("FEFW-UNBURGER-No-Honorifics-build-fefw-patch-v1-mod-0.1.0-public-test"),
             Some(Variant::NoHonorifics)
         );
-        assert_eq!(Variant::named("UNBURGER No Honorifics"), Some(Variant::NoHonorifics));
-        assert_eq!(Variant::named("FEFW-UNBURGER-NoHonorifics"), Some(Variant::NoHonorifics));
+        assert_eq!(
+            Variant::named("UNBURGER No Honorifics"),
+            Some(Variant::NoHonorifics)
+        );
+        assert_eq!(
+            Variant::named("FEFW-UNBURGER-NoHonorifics"),
+            Some(Variant::NoHonorifics)
+        );
         assert_eq!(Variant::named("FEFW-UNBURGER"), None);
         assert_eq!(Variant::named("Translation"), None);
     }
@@ -521,7 +599,11 @@ mod tests {
         copy(&d, "Menu fix", 3, None);
         let list = mods::list(&d);
         for m in &list {
-            assert!(inspect(m).is_none(), "{} was taken for a translation", m.name);
+            assert!(
+                inspect(m).is_none(),
+                "{} was taken for a translation",
+                m.name
+            );
         }
         assert!(findings(&list, Some(BID)).is_empty());
     }
@@ -536,9 +618,11 @@ mod tests {
         let both = f
             .iter()
             .find_map(|x| match x {
-                Finding::BothVariants { honorifics, no_honorifics, files } => {
-                    Some((honorifics.clone(), no_honorifics.clone(), *files))
-                }
+                Finding::BothVariants {
+                    honorifics,
+                    no_honorifics,
+                    files,
+                } => Some((honorifics.clone(), no_honorifics.clone(), *files)),
                 _ => None,
             })
             .expect("both switched-on variants are reported");
@@ -546,7 +630,11 @@ mod tests {
         assert_eq!(both.1, "FEFW-UNBURGER-No-Honorifics");
         assert_eq!(both.2, 22, "20 messages, the layout and the voice table");
         // The message names both variants and says what to do.
-        let (label, detail) = f.iter().find(|x| matches!(x, Finding::BothVariants { .. })).unwrap().message();
+        let (label, detail) = f
+            .iter()
+            .find(|x| matches!(x, Finding::BothVariants { .. }))
+            .unwrap()
+            .message();
         assert!(label.contains("Both") && detail.contains("Switch one off"));
     }
 
@@ -560,16 +648,38 @@ mod tests {
         let changed = switch(&list, Variant::NoHonorifics).unwrap();
         assert_eq!(changed.len(), 1);
         let after = mods::list(&d);
-        let nohon = after.iter().find(|m| m.name == "FEFW-UNBURGER-No-Honorifics").unwrap();
-        let hon = after.iter().find(|m| m.name == "FEFW-UNBURGER-Honorifics").unwrap();
+        let nohon = after
+            .iter()
+            .find(|m| m.name == "FEFW-UNBURGER-No-Honorifics")
+            .unwrap();
+        let hon = after
+            .iter()
+            .find(|m| m.name == "FEFW-UNBURGER-Honorifics")
+            .unwrap();
         assert!(nohon.enabled && !hon.enabled);
-        assert!(d.join("_FEFW-UNBURGER-Honorifics/romfs/Msg/USen/000_Test.msbt.zst").is_file());
-        assert!(findings(&after, Some(BID)).is_empty(), "one variant on is not a clash");
+        assert!(d
+            .join("_FEFW-UNBURGER-Honorifics/romfs/Msg/USen/000_Test.msbt.zst")
+            .is_file());
+        assert!(
+            findings(&after, Some(BID)).is_empty(),
+            "one variant on is not a clash"
+        );
         // The other way round, and the copy that is off says which variant it is.
         switch(&after, Variant::Honorifics).unwrap();
         let back = mods::list(&d);
-        assert!(back.iter().find(|m| m.name == "FEFW-UNBURGER-Honorifics").unwrap().enabled);
-        assert!(!back.iter().find(|m| m.name == "FEFW-UNBURGER-No-Honorifics").unwrap().enabled);
+        assert!(
+            back.iter()
+                .find(|m| m.name == "FEFW-UNBURGER-Honorifics")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !back
+                .iter()
+                .find(|m| m.name == "FEFW-UNBURGER-No-Honorifics")
+                .unwrap()
+                .enabled
+        );
         assert!(switch(&back, Variant::Honorifics).unwrap().is_empty());
     }
 
@@ -582,14 +692,19 @@ mod tests {
         let list = mods::list(&d);
         let f = findings(&list, Some(BID));
         assert!(f.iter().any(|x| matches!(x, Finding::Twice { .. })));
-        assert!(f.iter().any(|x| matches!(x, Finding::UnknownVariant { .. })));
+        assert!(f
+            .iter()
+            .any(|x| matches!(x, Finding::UnknownVariant { .. })));
         let (label, detail) = f
             .iter()
             .find(|x| matches!(x, Finding::Twice { .. }))
             .unwrap()
             .message();
         assert!(label.contains("installed twice"), "{label}");
-        assert!(detail.contains("UNBURGER Honorifics") && detail.contains("remove one copy"), "{detail}");
+        assert!(
+            detail.contains("UNBURGER Honorifics") && detail.contains("remove one copy"),
+            "{detail}"
+        );
     }
 
     #[test]
@@ -598,11 +713,16 @@ mod tests {
         copy(&d, "UNBURGER-honorifics", 20, Some(OTHER));
         let m = listed(&d, "UNBURGER-honorifics");
         let f = findings(std::slice::from_ref(&m), Some(BID));
-        let wrong = f.iter().find(|x| matches!(x, Finding::WrongBuild { .. })).expect("the build is compared");
+        let wrong = f
+            .iter()
+            .find(|x| matches!(x, Finding::WrongBuild { .. }))
+            .expect("the build is compared");
         let (_, detail) = wrong.message();
         assert!(detail.contains(OTHER) && detail.contains(BID) && detail.contains("1.0"));
         // No game code prepared yet: the version is not guessed at.
-        assert!(!findings(std::slice::from_ref(&m), None).iter().any(|x| matches!(x, Finding::WrongBuild { .. })));
+        assert!(!findings(std::slice::from_ref(&m), None)
+            .iter()
+            .any(|x| matches!(x, Finding::WrongBuild { .. })));
 
         let d2 = temp("incomplete");
         copy(&d2, "FEFW-UNBURGER-No-Honorifics", 20, None);
@@ -617,7 +737,10 @@ mod tests {
             .unwrap()
             .message();
         assert!(label.contains("code patch is missing"), "{label}");
-        assert!(detail.contains("ExeFS") && detail.contains("Install the whole archive again"), "{detail}");
+        assert!(
+            detail.contains("ExeFS") && detail.contains("Install the whole archive again"),
+            "{detail}"
+        );
         // An unnamed message-only mod is a different kind of mod, not a broken release.
         let d3 = temp("unnamed");
         copy(&d3, "Message fix", 20, None);
@@ -635,26 +758,50 @@ mod tests {
         let installed = mods::install_from(
             &staged,
             &mods_dir,
-            &Info { title: "FEFW-UNBURGER-No-Honorifics".into(), ..Info::default() },
+            &Info {
+                title: "FEFW-UNBURGER-No-Honorifics".into(),
+                ..Info::default()
+            },
         )
         .expect("the copy installs");
-        assert_eq!(installed.mods, vec!["FEFW-UNBURGER-No-Honorifics".to_string()]);
-        let m = mods::list(&mods_dir).into_iter().next().expect("it is listed");
+        assert_eq!(
+            installed.mods,
+            vec!["FEFW-UNBURGER-No-Honorifics".to_string()]
+        );
+        let m = mods::list(&mods_dir)
+            .into_iter()
+            .next()
+            .expect("it is listed");
         assert_eq!(m.info.variant, "No Honorifics");
         let manifest = std::fs::read_to_string(m.path.join("emblemweave.json")).unwrap();
-        assert!(manifest.contains("\"variant\": \"No Honorifics\""), "{manifest}");
+        assert!(
+            manifest.contains("\"variant\": \"No Honorifics\""),
+            "{manifest}"
+        );
         // The folder and the title no longer say which variant this is.
         std::fs::rename(&m.path, mods_dir.join("Retranslation")).unwrap();
-        let mut after = mods::list(&mods_dir).into_iter().next().expect("it is listed after the rename");
+        let mut after = mods::list(&mods_dir)
+            .into_iter()
+            .next()
+            .expect("it is listed after the rename");
         after.info.title = "Retranslation".into();
         assert_eq!(after.info.variant, "No Honorifics");
         assert_eq!(variant_of(&after), Some(Variant::NoHonorifics));
         // It still clashes with the Honorifics copy, from what was recorded.
         let hon = copy(&d, "FEFW-UNBURGER-Honorifics", 20, Some(BID));
-        mods::install_from(&hon, &mods_dir, &Info { title: "FEFW-UNBURGER-Honorifics".into(), ..Info::default() })
-            .expect("the other variant installs");
+        mods::install_from(
+            &hon,
+            &mods_dir,
+            &Info {
+                title: "FEFW-UNBURGER-Honorifics".into(),
+                ..Info::default()
+            },
+        )
+        .expect("the other variant installs");
         let list = mods::list(&mods_dir);
-        assert!(findings(&list, Some(BID)).iter().any(|f| matches!(f, Finding::BothVariants { .. })));
+        assert!(findings(&list, Some(BID))
+            .iter()
+            .any(|f| matches!(f, Finding::BothVariants { .. })));
     }
 
     /// Both variants share every message table. The page must not start a
@@ -669,13 +816,20 @@ mod tests {
         let pairs = variant_pairs(&findings(&list, Some(BID)));
         assert_eq!(pairs.len(), 1);
         let shared = mods::conflicts(&list);
-        assert_eq!(shared.len(), 22, "20 messages, the layout and the voice table");
+        assert_eq!(
+            shared.len(),
+            22,
+            "20 messages, the layout and the voice table"
+        );
         assert!(
             shared.iter().all(|c| variant_shared(c, &pairs)),
             "every file the two variants share is one to leave to a switch"
         );
         assert!(!variant_shared(
-            &mods::Conflict { file: "msg/usen/a.msbt.zst".into(), mods: vec!["A".into(), "B".into()] },
+            &mods::Conflict {
+                file: "msg/usen/a.msbt.zst".into(),
+                mods: vec!["A".into(), "B".into()]
+            },
             &pairs
         ));
         // With one variant off nothing is shared, so nothing is skipped.
@@ -698,10 +852,18 @@ mod tests {
             copy(&d, name, 20, Some(BID));
             let m = listed(&d, name);
             assert!(m.enabled, "{name} is on after it is installed");
-            assert_eq!(variant_of(&m), Some(variant), "{name} is the variant its name says");
+            assert_eq!(
+                variant_of(&m),
+                Some(variant),
+                "{name} is the variant its name says"
+            );
             let s = inspect(&m).expect("the layout is the release's");
             assert_eq!(s.variant, Some(variant), "{name}");
-            assert_eq!(s.build.as_deref(), Some(BID), "{name}: the patch names the build it needs");
+            assert_eq!(
+                s.build.as_deref(),
+                Some(BID),
+                "{name}: the patch names the build it needs"
+            );
             assert!(s.complete());
             assert!(
                 findings(std::slice::from_ref(&m), Some(BID)).is_empty(),
@@ -711,13 +873,18 @@ mod tests {
             let wrong = f
                 .iter()
                 .find_map(|x| match x {
-                    Finding::WrongBuild { for_build, game_build, .. } => {
-                        Some((for_build.as_str(), game_build.as_str()))
-                    }
+                    Finding::WrongBuild {
+                        for_build,
+                        game_build,
+                        ..
+                    } => Some((for_build.as_str(), game_build.as_str())),
                     _ => None,
                 })
                 .expect("another game build is reported");
-            assert_eq!(wrong.0, BID, "the required build is the one the patch names");
+            assert_eq!(
+                wrong.0, BID,
+                "the required build is the one the patch names"
+            );
             assert_eq!(wrong.1, OTHER);
         }
     }
@@ -739,19 +906,40 @@ mod tests {
             "the buttons name the two copies the clash found"
         );
         for (to, on, off) in [
-            (Variant::Honorifics, "FEFW-UNBURGER-Honorifics", "FEFW-UNBURGER-No-Honorifics"),
-            (Variant::NoHonorifics, "FEFW-UNBURGER-No-Honorifics", "FEFW-UNBURGER-Honorifics"),
+            (
+                Variant::Honorifics,
+                "FEFW-UNBURGER-Honorifics",
+                "FEFW-UNBURGER-No-Honorifics",
+            ),
+            (
+                Variant::NoHonorifics,
+                "FEFW-UNBURGER-No-Honorifics",
+                "FEFW-UNBURGER-Honorifics",
+            ),
         ] {
             switch(&mods::list(&d), to).unwrap();
             let after = mods::list(&d);
-            let active: Vec<&str> = after.iter().filter(|m| m.enabled).map(|m| m.name.as_str()).collect();
-            assert_eq!(active, vec![on], "{} leaves only its own copy on", to.label());
+            let active: Vec<&str> = after
+                .iter()
+                .filter(|m| m.enabled)
+                .map(|m| m.name.as_str())
+                .collect();
+            assert_eq!(
+                active,
+                vec![on],
+                "{} leaves only its own copy on",
+                to.label()
+            );
             assert!(
-                d.join(format!("_{off}/romfs/Msg/USen/000_Test.msbt.zst")).is_file(),
+                d.join(format!("_{off}/romfs/Msg/USen/000_Test.msbt.zst"))
+                    .is_file(),
                 "{} has no file in play",
                 to.label()
             );
-            assert!(findings(&after, Some(BID)).is_empty(), "one variant on is no clash");
+            assert!(
+                findings(&after, Some(BID)).is_empty(),
+                "one variant on is no clash"
+            );
         }
     }
 
@@ -779,7 +967,8 @@ mod tests {
         assert!(label.contains("not the UNBURGER release layout"), "{label}");
         assert!(detail.contains("UNBURGER Honorifics (broken)"), "{detail}");
         assert!(
-            !f.iter().any(|x| matches!(x, Finding::BothVariants { .. } | Finding::Twice { .. })),
+            !f.iter()
+                .any(|x| matches!(x, Finding::BothVariants { .. } | Finding::Twice { .. })),
             "nothing is claimed to be two copies of a variant it does not name"
         );
         // A name that gives a variant is still not enough: the files must be
@@ -799,7 +988,13 @@ mod tests {
             report: crate::modclass::Report::default(),
         };
         assert_eq!(
-            variant_to_record(&c, &Info { title: "UNBURGER Honorifics".into(), ..Info::default() }),
+            variant_to_record(
+                &c,
+                &Info {
+                    title: "UNBURGER Honorifics".into(),
+                    ..Info::default()
+                }
+            ),
             None,
             "no code patch: the install records no variant"
         );
@@ -807,12 +1002,24 @@ mod tests {
         c.paths = paths;
         c.label = "UNBURGER Retranslation".into();
         assert_eq!(
-            variant_to_record(&c, &Info { title: "UNBURGER Retranslation".into(), ..Info::default() }),
+            variant_to_record(
+                &c,
+                &Info {
+                    title: "UNBURGER Retranslation".into(),
+                    ..Info::default()
+                }
+            ),
             None,
             "its name gives no variant"
         );
         assert_eq!(
-            variant_to_record(&c, &Info { title: "UNBURGER Honorifics".into(), ..Info::default() }),
+            variant_to_record(
+                &c,
+                &Info {
+                    title: "UNBURGER Honorifics".into(),
+                    ..Info::default()
+                }
+            ),
             Some(Variant::Honorifics)
         );
     }
@@ -860,10 +1067,20 @@ mod tests {
                 .find(|e| e.path().is_dir())
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .expect("the archive's folder");
-            assert!(title.contains("Honorifics"), "the release names its variant: {title}");
-            let info = Info { title, ..Info::default() };
+            assert!(
+                title.contains("Honorifics"),
+                "the release names its variant: {title}"
+            );
+            let info = Info {
+                title,
+                ..Info::default()
+            };
             let prepared = mods::prepare(&stage, info.clone()).expect("the archive is a mod");
-            assert_eq!(prepared.choices.len(), 1, "{info:?}: one romfs and one exefs");
+            assert_eq!(
+                prepared.choices.len(),
+                1,
+                "{info:?}: one romfs and one exefs"
+            );
             assert!(!prepared.unusable_exefs);
             let installed = mods::finish(&prepared, &[0], &mods_dir).expect("it installs");
             assert_eq!(installed.mods.len(), 1);
@@ -876,7 +1093,11 @@ mod tests {
             assert!(m.enabled, "{}: a new install is on", m.info.title);
             let s = inspect(&m).expect("the installed copy is recognised");
             assert_eq!(s.messages, 519, "the release's message tables");
-            assert_eq!(s.build.as_deref(), Some(BID), "its patch is named after game build 1.0");
+            assert_eq!(
+                s.build.as_deref(),
+                Some(BID),
+                "its patch is named after game build 1.0"
+            );
             let variant = s.variant.expect("the release names its variant");
             assert_eq!(variant, Variant::named(&m.name).unwrap());
             assert_eq!(
@@ -885,43 +1106,75 @@ mod tests {
                 "the installed emblemweave.json records the variant"
             );
             assert!(m.path.join("romfs/Msg/USen/Chapter.msbt.zst").is_file());
-            assert!(m.path.join("romfs/Layout/Textures/Common.arc.zst").is_file());
+            assert!(m
+                .path
+                .join("romfs/Layout/Textures/Common.arc.zst")
+                .is_file());
             assert!(m.path.join("romfs/Sound/V_EN.bin").is_file());
             assert!(m.path.join(format!("exefs/{BID}.ips")).is_file());
             if let Ok(romfs) = std::env::var("EW_FEFW_ROMFS") {
                 let base = Path::new(&romfs);
                 let mut files = Vec::new();
                 walk(&m.path.join("romfs"), &m.path.join("romfs"), &mut files);
-                let added: Vec<&String> = files.iter().filter(|f| !base.join(f).is_file()).collect();
-                assert!(added.is_empty(), "files with no game path to replace: {added:?}");
+                let added: Vec<&String> =
+                    files.iter().filter(|f| !base.join(f).is_file()).collect();
+                assert!(
+                    added.is_empty(),
+                    "files with no game path to replace: {added:?}"
+                );
             }
         }
         let list = mods::list(&mods_dir);
         let hon = list
             .iter()
-            .find(|m| !m.info.title.contains("No-Honorifics") && m.info.title.contains("Honorifics"))
+            .find(|m| {
+                !m.info.title.contains("No-Honorifics") && m.info.title.contains("Honorifics")
+            })
             .unwrap();
-        let nohon = list.iter().find(|m| m.info.title.contains("No-Honorifics")).unwrap();
+        let nohon = list
+            .iter()
+            .find(|m| m.info.title.contains("No-Honorifics"))
+            .unwrap();
         assert_eq!(variant_of(hon), Some(Variant::Honorifics));
         assert_eq!(variant_of(nohon), Some(Variant::NoHonorifics));
         // Both are on after two separate installs: the clash is reported.
         let f = findings(&list, Some(BID));
         assert!(
-            f.iter().any(|x| matches!(x, Finding::BothVariants { files, .. } if *files > 500)),
+            f.iter()
+                .any(|x| matches!(x, Finding::BothVariants { files, .. } if *files > 500)),
             "the two variants replace the same files: {f:?}"
         );
         // Each switch leaves exactly the chosen variant on, with its own paths.
-        for (to, expected) in [(Variant::NoHonorifics, nohon.info.title.clone()), (Variant::Honorifics, hon.info.title.clone())] {
+        for (to, expected) in [
+            (Variant::NoHonorifics, nohon.info.title.clone()),
+            (Variant::Honorifics, hon.info.title.clone()),
+        ] {
             switch(&mods::list(&mods_dir), to).unwrap();
             let after = mods::list(&mods_dir);
-            let on: Vec<&str> = after.iter().filter(|m| m.enabled).map(|m| m.info.title.as_str()).collect();
-            assert_eq!(on, vec![expected.as_str()], "{} is the only variant on", to.label());
-            assert!(findings(&after, Some(BID)).is_empty(), "{} alone is no clash", to.label());
+            let on: Vec<&str> = after
+                .iter()
+                .filter(|m| m.enabled)
+                .map(|m| m.info.title.as_str())
+                .collect();
+            assert_eq!(
+                on,
+                vec![expected.as_str()],
+                "{} is the only variant on",
+                to.label()
+            );
+            assert!(
+                findings(&after, Some(BID)).is_empty(),
+                "{} alone is no clash",
+                to.label()
+            );
         }
         let after = mods::list(&mods_dir);
         // The real patch names the build it needs, and no other.
         let ins_wrong = crate::patches::inspect(&mods_dir, Some(OTHER.to_string()), Some(24 << 20));
-        assert!(!ins_wrong.can_build(), "a patch for another build must be refused");
+        assert!(
+            !ins_wrong.can_build(),
+            "a patch for another build must be refused"
+        );
         let wrong = findings(&after, Some(OTHER));
         assert!(
             wrong.iter().any(|f| matches!(f, Finding::WrongBuild { for_build, .. } if for_build.eq_ignore_ascii_case(BID))),
@@ -931,7 +1184,11 @@ mod tests {
         let ins = crate::patches::inspect(&mods_dir, Some(BID.to_string()), Some(24 << 20));
         assert!(ins.can_build(), "{:?}", ins.errors());
         assert_eq!(ins.patches.len(), 1);
-        assert_eq!(ins.patches[0].records.len(), 3, "the IPS32 has three records");
+        assert_eq!(
+            ins.patches[0].records.len(),
+            3,
+            "the IPS32 has three records"
+        );
         // Two extracted archives and their copies: leave nothing behind.
         let _ = std::fs::remove_dir_all(&d);
     }

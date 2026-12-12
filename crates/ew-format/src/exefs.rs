@@ -29,7 +29,9 @@ impl ModuleEntry {
 
     /// Decompressed footprint of the module.
     pub fn image_size(&self) -> u64 {
-        self.text_size as u64 + self.rodata_size as u64 + self.data_size as u64
+        self.text_size as u64
+            + self.rodata_size as u64
+            + self.data_size as u64
             + self.bss_size as u64
     }
 }
@@ -120,7 +122,11 @@ impl ExeFs {
             (rank, m.file_name.clone())
         });
 
-        Ok(ExeFs { root: root.to_path_buf(), modules, has_npdm })
+        Ok(ExeFs {
+            root: root.to_path_buf(),
+            modules,
+            has_npdm,
+        })
     }
 
     /// Parse the NPDM that accompanies the modules, if present.

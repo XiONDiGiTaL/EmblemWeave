@@ -46,7 +46,8 @@ pub fn name() -> &'static str {
 /// process list that often is more work than the answer changes. A game that starts or exits is
 /// noticed within that half second.
 pub fn game_running() -> bool {
-    static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =
+        std::sync::Mutex::new(None);
     const TTL: std::time::Duration = std::time::Duration::from_millis(500);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, running)) = *cache {
@@ -145,12 +146,20 @@ pub fn build_unsupported_reason() -> String {
 /// name is the same so a future port can read a folder made by hand).
 pub fn data_root_from(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
     if WINDOWS {
-        return env("APPDATA").filter(|s| !s.is_empty()).map(|s| std::path::PathBuf::from(s).join("EmblemWeave"));
+        return env("APPDATA")
+            .filter(|s| !s.is_empty())
+            .map(|s| std::path::PathBuf::from(s).join("EmblemWeave"));
     }
     env("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .map(|s| std::path::PathBuf::from(s).join("EmblemWeave"))
-        .or_else(|| env("HOME").filter(|s| !s.is_empty()).map(|s| std::path::PathBuf::from(s).join(".config").join("EmblemWeave")))
+        .or_else(|| {
+            env("HOME").filter(|s| !s.is_empty()).map(|s| {
+                std::path::PathBuf::from(s)
+                    .join(".config")
+                    .join("EmblemWeave")
+            })
+        })
 }
 
 /// The file beside the executable that turns portable mode on.
@@ -161,10 +170,11 @@ pub const PORTABLE_MARKER: &str = "portable.txt";
 /// unzipped folder with that one empty file in it can be moved, copied or carried on a stick as one piece, and no
 /// other copy on the PC sees its saves or its cache.
 pub fn portable_root(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let marker = std::fs::read_dir(exe_dir)
-        .ok()?
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(PORTABLE_MARKER));
+    let marker = std::fs::read_dir(exe_dir).ok()?.flatten().any(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(PORTABLE_MARKER)
+    });
     marker.then(|| exe_dir.join("data"))
 }
 
@@ -194,7 +204,10 @@ pub fn adopt_portable_on_first_run() -> Option<std::path::PathBuf> {
 /// Switch this copy to keeping everything beside the program, the way the About page's button does: the marker goes in, and the saves
 /// that the profile already holds are copied across so the player's progress comes with them. The game folder and the build output are
 /// not copied: they are rebuilt in the new folder by the next build, and the old ones are left where they were.
-pub fn set_portable(exe_dir: &std::path::Path, on: bool) -> Result<Option<std::path::PathBuf>, String> {
+pub fn set_portable(
+    exe_dir: &std::path::Path,
+    on: bool,
+) -> Result<Option<std::path::PathBuf>, String> {
     set_portable_for(exe_dir, on, &|k| std::env::var(k).ok())
 }
 
@@ -279,7 +292,9 @@ fn set_portable_marker(exe_dir: &std::path::Path, on: bool) -> Result<(), String
 
 /// The folder the launcher's copy was started from, for portable mode.
 pub fn exe_dir() -> Option<std::path::PathBuf> {
-    std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf()))
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
 }
 
 /// `data_root_from` against this process's environment, unless this copy is portable.
@@ -339,7 +354,9 @@ pub(crate) fn data_root_forgets() -> usize {
 /// copy. Saves, settings, logs and builds all go there, so the launcher moves, backs up and uninstalls them with the
 /// game. It wins over portable mode: beside the program is the launcher's install folder.
 pub fn launcher_data_from(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
-    env("RECOMPLAUNCHER_DATA").filter(|s| !s.trim().is_empty()).map(std::path::PathBuf::from)
+    env("RECOMPLAUNCHER_DATA")
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
 }
 
 /// Where this copy keeps its settings, saves, logs and builds.
@@ -435,12 +452,14 @@ mod native_drag {
         DragDetect, GetAsyncKeyState, ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, EnumWindows, GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW,
-        GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, IsZoomed, RegisterWindowMessageW,
-        SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT,
-        HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, SM_CXDRAG, SM_CYDRAG, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOZORDER, WINDOWPLACEMENT, WM_CAPTURECHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST,
-        WM_NCLBUTTONDOWN, WM_PAINT, WM_SIZING, WS_MAXIMIZE,
+        CallWindowProcW, DefWindowProcW, EnumWindows, GetClassNameW, GetClientRect, GetCursorPos,
+        GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible, IsZoomed, RegisterWindowMessageW, SendMessageW,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_STYLE, HTBOTTOM,
+        HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+        SM_CXDRAG, SM_CYDRAG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, WINDOWPLACEMENT,
+        WM_CAPTURECHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONUP, WM_MOUSEMOVE,
+        WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_SIZING, WS_MAXIMIZE,
     };
 
     /// Per-window DWM transitions. Windows animates a maximize/restore over
@@ -491,7 +510,11 @@ mod native_drag {
     fn launcher_log(line: &str) {
         let dir = crate::jobs::log_dir().unwrap_or_else(std::env::temp_dir);
         let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("launcher.log")) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("launcher.log"))
+        {
             let _ = writeln!(file, "{line}");
         }
         #[cfg(debug_assertions)]
@@ -503,7 +526,9 @@ mod native_drag {
         if cached != 0 {
             return cached;
         }
-        let name: Vec<u16> = "Windhawk_Unsubclass_slick-window-arrangement\0".encode_utf16().collect();
+        let name: Vec<u16> = "Windhawk_Unsubclass_slick-window-arrangement\0"
+            .encode_utf16()
+            .collect();
         let message = RegisterWindowMessageW(name.as_ptr());
         if message != 0 {
             SLICK_UNSUBCLASS_MESSAGE.store(message, Ordering::Relaxed);
@@ -608,7 +633,13 @@ mod native_drag {
         let original = ORIGINAL.load(Ordering::Relaxed);
         if original != 0 {
             let original: WndProc = std::mem::transmute(original);
-            CallWindowProcW(Some(original), hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, lparam);
+            CallWindowProcW(
+                Some(original),
+                hwnd,
+                WM_NCLBUTTONDOWN,
+                HTCAPTION as WPARAM,
+                lparam,
+            );
         } else {
             DefWindowProcW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, lparam);
         }
@@ -658,7 +689,12 @@ mod native_drag {
         MAXIMIZED_PRESS.store(true, Ordering::Relaxed);
     }
 
-    unsafe extern "system" fn hit_test(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn hit_test(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         // A caption press starts Windows' modal move loop. Any other
         // non-client press (an edge or corner) is a resize, whose frames must
         // keep coming, so clear the intent there.
@@ -785,11 +821,16 @@ mod native_drag {
                 }
                 let top = (crate::theme::TOPBAR_HEIGHT * scale).round() as i32;
                 let left = (CAPTION_LEFT.load(Ordering::Relaxed) as f32 * scale).round() as i32;
-                let right = client.right - (CAPTION_RIGHT.load(Ordering::Relaxed) as f32 * scale).round() as i32;
+                let right = client.right
+                    - (CAPTION_RIGHT.load(Ordering::Relaxed) as f32 * scale).round() as i32;
                 let brand_left = (BRAND_LEFT.load(Ordering::Relaxed) as f32 * scale).round() as i32;
-                let brand_right = (BRAND_RIGHT.load(Ordering::Relaxed) as f32 * scale).round() as i32;
+                let brand_right =
+                    (BRAND_RIGHT.load(Ordering::Relaxed) as f32 * scale).round() as i32;
                 let in_band = |start: i32, end: i32| point.x >= start && point.x < end;
-                if point.y >= 0 && point.y < top && (in_band(left, right) || in_band(brand_left, brand_right)) {
+                if point.y >= 0
+                    && point.y < top
+                    && (in_band(left, right) || in_band(brand_left, brand_right))
+                {
                     return HTCAPTION as LRESULT;
                 }
             }
@@ -838,9 +879,11 @@ mod native_drag {
                 return;
             }
             let mut title = [0u16; 64];
-            let title_len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
+            let title_len =
+                GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
             let mut class = [0u16; 64];
-            let class_len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+            let class_len =
+                GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
             let original = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
@@ -882,7 +925,11 @@ mod native_drag {
             let transitions_line = format!(
                 "DwmSetWindowAttribute(TRANSITIONS_FORCEDISABLED) hr=0x{:08X} ({})",
                 transitions_hr as u32,
-                if transitions_hr >= 0 { "success" } else { "failed" }
+                if transitions_hr >= 0 {
+                    "success"
+                } else {
+                    "failed"
+                }
             );
             launcher_log(&transitions_line);
             crate::crash::note(&transitions_line);
@@ -900,7 +947,11 @@ mod native_drag {
             launcher_log(&format!(
                 "DwmSetWindowAttribute(WINDOW_CORNER_PREFERENCE) hr=0x{:08X} ({})",
                 corner_hr as u32,
-                if corner_hr >= 0 { "success" } else { "unsupported or failed" }
+                if corner_hr >= 0 {
+                    "success"
+                } else {
+                    "unsupported or failed"
+                }
             ));
             INSTALLED.store(true, Ordering::Relaxed);
         }
@@ -948,8 +999,16 @@ mod native_drag {
         fn the_middle_of_the_window_is_not_an_edge() {
             let (w, h, e) = (1440, 900, 7);
             assert_eq!(edge_at(700, 450, w, h, e), None);
-            assert_eq!(edge_at(700, 22, w, h, e), None, "the caption band is not a resize edge");
-            assert_eq!(edge_at(-10, 450, w, h, e), None, "a point outside the client is not claimed");
+            assert_eq!(
+                edge_at(700, 22, w, h, e),
+                None,
+                "the caption band is not a resize edge"
+            );
+            assert_eq!(
+                edge_at(-10, 450, w, h, e),
+                None,
+                "a point outside the client is not claimed"
+            );
             assert_eq!(edge_at(700, h + 10, w, h, e), None);
         }
     }
@@ -960,20 +1019,37 @@ mod tests {
     use super::*;
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
     }
 
     #[test]
     fn the_data_folder_is_appdata_on_windows_and_xdg_elsewhere() {
         let win = data_root_from(&env_of(&[("APPDATA", "/home/x/.config")]));
         if WINDOWS {
-            assert_eq!(win.unwrap(), std::path::PathBuf::from("/home/x/.config/EmblemWeave"));
+            assert_eq!(
+                win.unwrap(),
+                std::path::PathBuf::from("/home/x/.config/EmblemWeave")
+            );
         }
-        let xdg = data_root_from(&env_of(&[("XDG_CONFIG_HOME", "/home/x/cfg"), ("HOME", "/home/x")]));
+        let xdg = data_root_from(&env_of(&[
+            ("XDG_CONFIG_HOME", "/home/x/cfg"),
+            ("HOME", "/home/x"),
+        ]));
         let home = data_root_from(&env_of(&[("HOME", "/home/x")]));
         if !WINDOWS {
-            assert_eq!(xdg.unwrap(), std::path::PathBuf::from("/home/x/cfg/EmblemWeave"));
-            assert_eq!(home.unwrap(), std::path::PathBuf::from("/home/x/.config/EmblemWeave"));
+            assert_eq!(
+                xdg.unwrap(),
+                std::path::PathBuf::from("/home/x/cfg/EmblemWeave")
+            );
+            assert_eq!(
+                home.unwrap(),
+                std::path::PathBuf::from("/home/x/.config/EmblemWeave")
+            );
         }
         assert!(data_root_from(&env_of(&[])).is_none());
     }
@@ -989,7 +1065,8 @@ mod tests {
 
     #[test]
     fn the_storage_mode_prefers_the_launcher_over_portable_and_profile() {
-        let dir = std::env::temp_dir().join(format!("emblemweave-storage-mode-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("emblemweave-storage-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(PORTABLE_MARKER), b"").unwrap();
@@ -1006,7 +1083,10 @@ mod tests {
             launcher,
             StorageMode::Launcher(std::path::PathBuf::from("/games/Emblem Weave/recompdata"))
         );
-        assert!(launcher.is_launcher_managed(), "the launcher owns the folder, not the marker");
+        assert!(
+            launcher.is_launcher_managed(),
+            "the launcher owns the folder, not the marker"
+        );
 
         // A blank launcher variable leaves the marker in charge.
         let portable = storage_mode_from(
@@ -1024,12 +1104,16 @@ mod tests {
         if WINDOWS {
             assert_eq!(
                 profile,
-                StorageMode::Profile(Some(std::path::PathBuf::from("/home/x/AppData/Roaming/EmblemWeave")))
+                StorageMode::Profile(Some(std::path::PathBuf::from(
+                    "/home/x/AppData/Roaming/EmblemWeave"
+                )))
             );
         } else {
             assert_eq!(
                 profile,
-                StorageMode::Profile(Some(std::path::PathBuf::from("/home/x/.config/EmblemWeave")))
+                StorageMode::Profile(Some(std::path::PathBuf::from(
+                    "/home/x/.config/EmblemWeave"
+                )))
             );
         }
         assert!(!profile.is_launcher_managed());
@@ -1038,7 +1122,10 @@ mod tests {
 
     #[test]
     fn portable_storage_refuses_to_touch_a_launcher_managed_copy() {
-        let dir = std::env::temp_dir().join(format!("emblemweave-portable-launcher-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "emblemweave-portable-launcher-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -1049,7 +1136,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("RecompLauncher"), "{err}");
-        assert!(!dir.join(PORTABLE_MARKER).exists(), "no marker may be written");
+        assert!(
+            !dir.join(PORTABLE_MARKER).exists(),
+            "no marker may be written"
+        );
         assert!(!dir.join("data").exists(), "no data folder may be created");
 
         // Turning it off must not remove or create anything either.
@@ -1066,7 +1156,8 @@ mod tests {
 
     #[test]
     fn a_portable_marker_beside_the_exe_moves_every_folder_next_to_it() {
-        let dir = std::env::temp_dir().join(format!("emblemweave-portable-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("emblemweave-portable-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(portable_root(&dir), None, "no marker, no portable mode");
@@ -1078,7 +1169,8 @@ mod tests {
 
     #[test]
     fn the_button_writes_the_marker_and_creates_the_data_folder() {
-        let dir = std::env::temp_dir().join(format!("emblemweave-portable-set-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("emblemweave-portable-set-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(portable_root(&dir), None);
@@ -1105,7 +1197,10 @@ mod tests {
             {
                 // Linux builds natively when clang, CMake, Ninja and Python are on PATH;
                 // the test runner installs them, another host may not have them.
-                assert_eq!(build_supported(), crate::linux::native_toolchain_available());
+                assert_eq!(
+                    build_supported(),
+                    crate::linux::native_toolchain_available()
+                );
                 assert!(build_unsupported_reason().contains("clang"));
             }
             #[cfg(not(target_os = "linux"))]
@@ -1127,18 +1222,29 @@ mod tests {
         let engine_before = crate::engine::forgets();
         set_portable_marker(&dir, true).unwrap();
         assert!(dir.join(PORTABLE_MARKER).is_file());
-        assert!(data_root_forgets() > data_before, "the data folder was left cached");
-        assert!(crate::engine::forgets() > engine_before, "the engine checkout was left cached");
+        assert!(
+            data_root_forgets() > data_before,
+            "the data folder was left cached"
+        );
+        assert!(
+            crate::engine::forgets() > engine_before,
+            "the engine checkout was left cached"
+        );
 
         // Turning it off moves the settings folder back, so it invalidates the same two answers.
         let data_before = data_root_forgets();
         let engine_before = crate::engine::forgets();
         set_portable_marker(&dir, false).unwrap();
         assert!(!dir.join(PORTABLE_MARKER).is_file());
-        assert!(data_root_forgets() > data_before, "the data folder was left cached");
-        assert!(crate::engine::forgets() > engine_before, "the engine checkout was left cached");
+        assert!(
+            data_root_forgets() > data_before,
+            "the data folder was left cached"
+        );
+        assert!(
+            crate::engine::forgets() > engine_before,
+            "the engine checkout was left cached"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

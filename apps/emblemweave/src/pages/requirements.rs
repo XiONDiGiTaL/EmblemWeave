@@ -32,7 +32,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         widgets::section(ui, &p, "Checking this PC", |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(15.0).color(p.accent));
-                ui.label(crate::i18n::text("Preparing the build-tool report…").font(theme::semibold(13.0)).color(p.ink));
+                ui.label(
+                    crate::i18n::text("Preparing the build-tool report…")
+                        .font(theme::semibold(13.0))
+                        .color(p.ink),
+                );
             });
             ui.add_space(7.0);
             widgets::progress_bar(ui, &p, None);
@@ -47,16 +51,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .color(p.body),
             );
             for (name, detail) in [
-                ("Build tools", "The compiler, linker and build generator used for the native game."),
-                ("Python environment", "The bridge that decodes the game's compressed main module."),
-                ("Packaged helpers", "The shader translator shipped with this release, where present."),
+                (
+                    "Build tools",
+                    "The compiler, linker and build generator used for the native game.",
+                ),
+                (
+                    "Python environment",
+                    "The bridge that decodes the game's compressed main module.",
+                ),
+                (
+                    "Packaged helpers",
+                    "The shader translator shipped with this release, where present.",
+                ),
             ] {
                 ui.add_space(4.0);
                 widgets::status_line(ui, &p, Tone::Neutral, name, detail);
             }
             if widgets::button(ui, &p, "Check now", true).clicked() {
                 let rows = deps::refresh();
-                app.notify(deps::summary(&rows), if deps::blocking(&rows).is_empty() { Tone::Ok } else { Tone::Warn });
+                app.notify(
+                    deps::summary(&rows),
+                    if deps::blocking(&rows).is_empty() {
+                        Tone::Ok
+                    } else {
+                        Tone::Warn
+                    },
+                );
             }
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         });
@@ -71,7 +91,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     if fetch.running {
         widgets::section(ui, &p, "Preparing build tools", |ui| {
-            widgets::status_line(ui, &p, Tone::Neutral, "Downloading automatically", &fetch.line);
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Neutral,
+                "Downloading automatically",
+                &fetch.line,
+            );
             ui.add_space(4.0);
             widgets::progress_bar(ui, &p, Some(fetch.fraction));
             ui.label(
@@ -84,7 +110,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else if !all_ready {
         if let Some(error) = &fetch.error {
             widgets::section(ui, &p, "Preparing build tools", |ui| {
-                widgets::error_note(ui, &p, &format!("The automatic tool download did not finish: {error}"));
+                widgets::error_note(
+                    ui,
+                    &p,
+                    &format!("The automatic tool download did not finish: {error}"),
+                );
                 ui.label(
                     crate::i18n::text("Press Check again to retry, or install the remaining tools below. The log is in tools/fetch.log.")
                         .size(11.0)
@@ -152,7 +182,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         for line in &manual {
             ui.add_space(3.0);
-            ui.label(crate::i18n::text(format!("• {line}")).size(11.5).color(p.body));
+            ui.label(
+                crate::i18n::text(format!("• {line}"))
+                    .size(11.5)
+                    .color(p.body),
+            );
         }
         if cfg!(windows) && deps::row(&rows, "sdk").is_some_and(|r| r.blocking()) {
             ui.add_space(2.0);
@@ -189,15 +223,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
         ui.add_space(5.0);
         for (name, path) in [
-            ("Settings, saves, mods and logs", crate::config::Config::dir()),
+            (
+                "Settings, saves, mods and logs",
+                crate::config::Config::dir(),
+            ),
             ("Engine sources and build", crate::engine::root()),
             ("The game's run folder", crate::engine::run_dir()),
         ] {
             ui.horizontal_wrapped(|ui| {
-                ui.label(crate::i18n::text(format!("{name}:")).size(11.0).color(p.muted));
+                ui.label(
+                    crate::i18n::text(format!("{name}:"))
+                        .size(11.0)
+                        .color(p.muted),
+                );
                 match path {
-                    Some(path) => ui.label(crate::i18n::text(path.display().to_string()).size(11.0).monospace().color(p.ink)),
-                    None => ui.label(crate::i18n::text("not selected yet").size(11.0).color(p.muted)),
+                    Some(path) => ui.label(
+                        crate::i18n::text(path.display().to_string())
+                            .size(11.0)
+                            .monospace()
+                            .color(p.ink),
+                    ),
+                    None => ui.label(
+                        crate::i18n::text("not selected yet")
+                            .size(11.0)
+                            .color(p.muted),
+                    ),
                 };
             });
         }
@@ -223,7 +273,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         &p,
         "dependencies",
         "All dependencies",
-        if all_ready { "everything found" } else { "detailed matrix" },
+        if all_ready {
+            "everything found"
+        } else {
+            "detailed matrix"
+        },
         false,
         |ui| {
             // The distinction people trip over: a release that bundles the
@@ -231,12 +285,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             for key in ["dotnet-sdk", "sdk"] {
                 if let Some(r) = deps::row(&rows, key) {
                     if matches!(r.status, Status::NotNeeded { .. }) {
-                        let _ = widgets::pending_note(ui, &p, &format!("{}: {}", r.dep.name, r.status.detail()));
+                        let _ = widgets::pending_note(
+                            ui,
+                            &p,
+                            &format!("{}: {}", r.dep.name, r.status.detail()),
+                        );
                     }
                 }
             }
-            for stage in [Stage::Decode, Stage::Recompile, Stage::Build, Stage::Translate] {
-                let stage_rows: Vec<&Row> = rows.iter().filter(|r| r.dep.stages.contains(&stage)).collect();
+            for stage in [
+                Stage::Decode,
+                Stage::Recompile,
+                Stage::Build,
+                Stage::Translate,
+            ] {
+                let stage_rows: Vec<&Row> = rows
+                    .iter()
+                    .filter(|r| r.dep.stages.contains(&stage))
+                    .collect();
                 if stage_rows.is_empty() {
                     continue;
                 }
@@ -258,12 +324,28 @@ fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
     let tone = tone(status);
     ui.horizontal_wrapped(|ui| {
         widgets::status_dot(ui, p, tone);
-        ui.label(crate::i18n::text(row.dep.name).font(theme::semibold(12.5)).color(p.ink));
+        ui.label(
+            crate::i18n::text(row.dep.name)
+                .font(theme::semibold(12.5))
+                .color(p.ink),
+        );
         widgets::pill(ui, p, status.label(), tone);
         if let Some(min) = row.dep.min {
-            ui.label(crate::i18n::text(format!("needs {min}")).size(11.0).color(p.muted));
+            ui.label(
+                crate::i18n::text(format!("needs {min}"))
+                    .size(11.0)
+                    .color(p.muted),
+            );
         }
-        ui.label(crate::i18n::text(if row.required { "required" } else { "optional here" }).size(10.5).color(p.muted));
+        ui.label(
+            crate::i18n::text(if row.required {
+                "required"
+            } else {
+                "optional here"
+            })
+            .size(10.5)
+            .color(p.muted),
+        );
     });
     ui.horizontal_top(|ui| {
         ui.add_space(14.0);
@@ -298,6 +380,10 @@ fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
     });
     ui.add_space(7.0);
     let line = ui.available_rect_before_wrap();
-    ui.painter().hline(line.x_range(), line.top(), egui::Stroke::new(1.0_f32, theme::alpha(p.line, 100)));
+    ui.painter().hline(
+        line.x_range(),
+        line.top(),
+        egui::Stroke::new(1.0_f32, theme::alpha(p.line, 100)),
+    );
     ui.add_space(6.0);
 }

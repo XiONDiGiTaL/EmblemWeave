@@ -22,12 +22,19 @@ fn main() {
         let nso = Nso::parse(&bytes)?;
         let out = std::path::Path::new(&args[1]);
         std::fs::create_dir_all(out)?;
-        for (kind, file) in [(SegmentKind::Text, "text.bin"), (SegmentKind::Rodata, "rodata.bin"), (SegmentKind::Data, "data.bin")] {
+        for (kind, file) in [
+            (SegmentKind::Text, "text.bin"),
+            (SegmentKind::Rodata, "rodata.bin"),
+            (SegmentKind::Data, "data.bin"),
+        ] {
             let seg = nso.decompress_segment(kind)?;
             std::fs::write(out.join(file), &seg)?;
             println!("{:<7} {} bytes", kind.as_str(), seg.len());
         }
-        println!("module  {} bss 0x{:x}", nso.header.module_name, nso.header.bss_size);
+        println!(
+            "module  {} bss 0x{:x}",
+            nso.header.module_name, nso.header.bss_size
+        );
         Ok(())
     };
     if let Err(e) = run() {

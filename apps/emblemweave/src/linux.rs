@@ -29,7 +29,9 @@ pub fn native_toolchain_available() -> bool {
     ["clang", "clang++", "cmake", "ninja", "bash"]
         .iter()
         .all(|t| find_on_path(t).is_some())
-        && find_on_path("python3").or_else(|| find_on_path("python")).is_some()
+        && find_on_path("python3")
+            .or_else(|| find_on_path("python"))
+            .is_some()
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -75,7 +77,10 @@ pub fn is_native_exe(path: &Path) -> bool {
 fn run_logged(ctx: &crate::jobs::Ctx, label: &str, cmd: &mut Command) -> Result<(), String> {
     ctx.log(format!("{label}: {cmd:?}"));
     let out = cmd.output().map_err(|e| format!("{label}: {e}"))?;
-    for line in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()) {
+    for line in String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .chain(String::from_utf8_lossy(&out.stderr).lines())
+    {
         if !line.trim().is_empty() {
             ctx.log(line);
         }
@@ -219,10 +224,7 @@ fn build_linux_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<(), String
         }
         let refs = root.join("work").join("refs").join("ryubing");
         let mut stage = Command::new("bash");
-        stage
-            .current_dir(root)
-            .arg(&setup)
-            .arg(&refs);
+        stage.current_dir(root).arg(&setup).arg(&refs);
         run_logged(ctx, "stage shader translator sources", &mut stage)?;
     }
 
@@ -234,7 +236,10 @@ fn build_linux_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<(), String
     })?;
     let project = shaders.join("harness").join("SpirvHarness.csproj");
     if !project.is_file() {
-        return Err(format!("the shader translator project is missing: {}", project.display()));
+        return Err(format!(
+            "the shader translator project is missing: {}",
+            project.display()
+        ));
     }
     let out = shaders.join("prebuilt").join("linux-x64");
     std::fs::create_dir_all(&out).map_err(|e| format!("creating {}: {e}", out.display()))?;
@@ -274,7 +279,10 @@ fn build_linux_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<(), String
         ));
     }
     make_executable(&exe)?;
-    ctx.log(format!("published the shader translator: {}", exe.display()));
+    ctx.log(format!(
+        "published the shader translator: {}",
+        exe.display()
+    ));
     Ok(())
 }
 
@@ -311,7 +319,10 @@ fn ensure_shader_corpus(
         .join("ampere")
         .join("extract_corpus.py");
     if !extractor.is_file() {
-        return Err(format!("the shader corpus extractor is missing: {}", extractor.display()));
+        return Err(format!(
+            "the shader corpus extractor is missing: {}",
+            extractor.display()
+        ));
     }
     let main = exefs.join("main");
     ctx.log(format!(
@@ -467,18 +478,26 @@ pub fn build_native(
     let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
     let build = data.join("build/native-fefw");
     let game_build = build.join("game");
-    std::fs::create_dir_all(&game_build).map_err(|e| format!("creating {}: {e}", game_build.display()))?;
+    std::fs::create_dir_all(&game_build)
+        .map_err(|e| format!("creating {}: {e}", game_build.display()))?;
     let python = python_for(root)?;
     let script = root.join("recomp/scripts/build_game.sh");
     if !script.is_file() {
-        return Err(format!("The engine build script is missing: {}", script.display()));
+        return Err(format!(
+            "The engine build script is missing: {}",
+            script.display()
+        ));
     }
     if !exefs.is_dir() || !romfs.is_dir() {
         return Err("Choose the ExeFS and RomFS folders on Game Setup before building.".into());
     }
 
     ctx.start(0);
-    ctx.end(0, StageStatus::Done, format!("python3: {}", python.display()));
+    ctx.end(
+        0,
+        StageStatus::Done,
+        format!("python3: {}", python.display()),
+    );
 
     ctx.start(1);
     let prepare = root.join("tools/nso/prepare_exefs.py");
@@ -499,7 +518,10 @@ pub fn build_native(
         run_logged(ctx, "prepare ExeFS", &mut cmd)?;
         ctx.end(1, StageStatus::Done, "ExeFS prepared");
     } else {
-        return Err(format!("The ExeFS preparation tool is missing: {}", prepare.display()));
+        return Err(format!(
+            "The ExeFS preparation tool is missing: {}",
+            prepare.display()
+        ));
     }
 
     ctx.start(2);
@@ -510,7 +532,10 @@ pub fn build_native(
         .env("NX_BUILD", &build)
         .env("NX_GAME_BUILD", &game_build)
         .env("NX_PYTHON", &python)
-        .env("FEFW_CPU_VARIANT", forced_cpu.map(|c| c.key()).unwrap_or("fma"));
+        .env(
+            "FEFW_CPU_VARIANT",
+            forced_cpu.map(|c| c.key()).unwrap_or("fma"),
+        );
     run_logged(ctx, "native build", &mut cmd)?;
     if ctx.cancelled() {
         return Err("Build cancelled.".into());
@@ -518,11 +543,18 @@ pub fn build_native(
     ctx.end(2, StageStatus::Done, "lifted modules compiled");
 
     ctx.start(3);
-    ctx.end(3, StageStatus::Done, "ASTC to BC7 transcoder built from source");
+    ctx.end(
+        3,
+        StageStatus::Done,
+        "ASTC to BC7 transcoder built from source",
+    );
     ctx.start(4);
     let exe = game_build.join("fefw");
     if !exe.is_file() {
-        return Err(format!("The native build finished without producing {}", exe.display()));
+        return Err(format!(
+            "The native build finished without producing {}",
+            exe.display()
+        ));
     }
     ctx.end(4, StageStatus::Done, format!("{}", exe.display()));
 
@@ -531,7 +563,10 @@ pub fn build_native(
     let detail = if harness.built_here {
         format!("published {}", harness.program.display())
     } else if harness.through_dotnet {
-        format!("using the translator built here: {}", harness.program.display())
+        format!(
+            "using the translator built here: {}",
+            harness.program.display()
+        )
     } else {
         format!("using {}", harness.program.display())
     };
@@ -555,7 +590,11 @@ pub fn build_native(
         config.paths.dlc = dlc.display().to_string();
     }
     ensure_run_config_native(root, &run_dir, &config)?;
-    ctx.end(7, StageStatus::Done, format!("{}", run_dir.join("fefw.ini").display()));
+    ctx.end(
+        7,
+        StageStatus::Done,
+        format!("{}", run_dir.join("fefw.ini").display()),
+    );
     Ok(crate::jobs::JobResult::Engine(run_dir))
 }
 
@@ -607,18 +646,25 @@ pub fn words(s: &str) -> Vec<String> {
 
 /// Whether `name` is on PATH.
 fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
 /// The `NAME=value` words that precede the runner program, as a shell allows.
 fn split_assignments(runner: &[String]) -> (Vec<(String, String)>, &[String]) {
     let n = runner
         .iter()
-        .take_while(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('/')))
+        .take_while(|w| {
+            w.split_once('=')
+                .is_some_and(|(k, _)| !k.is_empty() && !k.contains('/'))
+        })
         .count();
     let assignments = runner[..n]
         .iter()
-        .filter_map(|w| w.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .filter_map(|w| {
+            w.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
         .collect();
     (assignments, &runner[n..])
 }
@@ -628,7 +674,11 @@ fn vdf_values(text: &str, key: &str) -> Vec<String> {
     let quoted = format!("\"{key}\"");
     text.lines()
         .filter_map(|l| l.trim().strip_prefix(quoted.as_str()))
-        .filter_map(|rest| rest.trim().strip_prefix('"').and_then(|v| v.strip_suffix('"')))
+        .filter_map(|rest| {
+            rest.trim()
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+        })
         .map(|v| v.replace("\\\\", "\\"))
         .collect()
 }
@@ -650,7 +700,9 @@ pub fn steam_libraries() -> Option<(PathBuf, Vec<PathBuf>)> {
             continue;
         };
         let mut libs: Vec<PathBuf> = Vec::new();
-        for lib in std::iter::once(root.clone()).chain(vdf_values(&text, "path").into_iter().map(PathBuf::from)) {
+        for lib in std::iter::once(root.clone())
+            .chain(vdf_values(&text, "path").into_iter().map(PathBuf::from))
+        {
             let Ok(lib) = std::fs::canonicalize(lib) else {
                 continue;
             };
@@ -691,7 +743,10 @@ fn pick_proton(libs: &[PathBuf]) -> Option<PathBuf> {
             }
         }
     }
-    found.into_iter().max_by_key(|(n, _)| rank(n)).map(|(_, p)| p)
+    found
+        .into_iter()
+        .max_by_key(|(n, _)| rank(n))
+        .map(|(_, p)| p)
 }
 
 /// Steam's Proton as runner words, including the Steam Linux Runtime entry
@@ -714,11 +769,16 @@ fn steam_proton() -> Option<Vec<String>> {
     let manifest = std::fs::read_to_string(pdir.join("toolmanifest.vdf")).unwrap_or_default();
     if let Some(appid) = vdf_values(&manifest, "require_tool_appid").first() {
         for lib in &libs {
-            let acf = std::fs::read_to_string(lib.join(format!("steamapps/appmanifest_{appid}.acf"))).unwrap_or_default();
+            let acf =
+                std::fs::read_to_string(lib.join(format!("steamapps/appmanifest_{appid}.acf")))
+                    .unwrap_or_default();
             let Some(dir) = vdf_values(&acf, "installdir").into_iter().next() else {
                 continue;
             };
-            let entry = lib.join("steamapps/common").join(&dir).join("_v2-entry-point");
+            let entry = lib
+                .join("steamapps/common")
+                .join(&dir)
+                .join("_v2-entry-point");
             if entry.is_file() {
                 runner.extend([s(&entry), "--verb=waitforexitandrun".into(), "--".into()]);
                 break;
@@ -789,7 +849,9 @@ pub fn runner(setting: &str) -> Result<Vec<String>, String> {
 
 fn is_umu(runner: &[String]) -> bool {
     let (_, words) = split_assignments(runner);
-    words.first().is_some_and(|w| Path::new(w).file_name().is_some_and(|n| n == "umu-run"))
+    words
+        .first()
+        .is_some_and(|w| Path::new(w).file_name().is_some_and(|n| n == "umu-run"))
 }
 
 /// A host path written so the Windows runtime inside Wine can open it. Proton
@@ -836,7 +898,12 @@ pub fn container_mounts(dirs: &[PathBuf], home: Option<&Path>) -> Option<String>
         out.retain(|k| !k.starts_with(d));
         out.push(d);
     }
-    (!out.is_empty()).then(|| out.iter().map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>().join(":"))
+    (!out.is_empty()).then(|| {
+        out.iter()
+            .map(|d| d.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(":")
+    })
 }
 
 /// The host folders named by a run configuration.
@@ -856,7 +923,11 @@ fn ini_dirs(ini: &Path) -> Vec<PathBuf> {
         let key = key.trim().to_ascii_lowercase();
         let wanted = matches!(
             (section.as_str(), key.as_str()),
-            ("fs", "exefs") | ("fs", "romfs") | ("fs", "romfs_overlay") | ("fs", "mods") | ("aoc", "dir")
+            ("fs", "exefs")
+                | ("fs", "romfs")
+                | ("fs", "romfs_overlay")
+                | ("fs", "mods")
+                | ("aoc", "dir")
         );
         if wanted {
             if let Some(p) = host_path(value) {
@@ -875,7 +946,10 @@ fn ini_dirs(ini: &Path) -> Vec<PathBuf> {
 fn set_ini_key(text: &str, section: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let header = format!("[{section}]");
-    let Some(start) = lines.iter().position(|l| l.trim().eq_ignore_ascii_case(&header)) else {
+    let Some(start) = lines
+        .iter()
+        .position(|l| l.trim().eq_ignore_ascii_case(&header))
+    else {
         lines.push(String::new());
         lines.push(header);
         lines.push(format!("{key} = {value}"));
@@ -907,7 +981,13 @@ pub fn ensure_run_config(
     dir: &Path,
     config: &crate::config::Config,
 ) -> Result<(), String> {
-    ensure_run_config_with(root, dir, config, wine_path, "The Windows engine reads these paths inside Proton.")
+    ensure_run_config_with(
+        root,
+        dir,
+        config,
+        wine_path,
+        "The Windows engine reads these paths inside Proton.",
+    )
 }
 
 /// The native executable reads Linux paths directly, so no `Z:` translation is
@@ -1096,7 +1176,10 @@ pub fn start(
         let mut dirs = ini_dirs(&ini);
         dirs.push(dir.to_path_buf());
         dirs.push(launcher_root.to_path_buf());
-        if let Some(mounts) = container_mounts(&dirs, std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
+        if let Some(mounts) = container_mounts(
+            &dirs,
+            std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+        ) {
             cmd.env("STEAM_COMPAT_MOUNTS", mounts);
         }
     }
@@ -1124,14 +1207,22 @@ pub enum Node {
 }
 
 fn cstr<'a>(d: &'a [u8], i: &mut usize) -> Result<&'a [u8], String> {
-    let end = d[*i..].iter().position(|&b| b == 0).ok_or("shortcuts.vdf: unterminated string")? + *i;
+    let end = d[*i..]
+        .iter()
+        .position(|&b| b == 0)
+        .ok_or("shortcuts.vdf: unterminated string")?
+        + *i;
     let s = &d[*i..end];
     *i = end + 1;
     Ok(s)
 }
 
 fn take<const N: usize>(d: &[u8], i: &mut usize) -> Result<[u8; N], String> {
-    let b: [u8; N] = d.get(*i..*i + N).ok_or("shortcuts.vdf: cut short")?.try_into().unwrap();
+    let b: [u8; N] = d
+        .get(*i..*i + N)
+        .ok_or("shortcuts.vdf: cut short")?
+        .try_into()
+        .unwrap();
     *i += N;
     Ok(b)
 }
@@ -1205,7 +1296,10 @@ fn get<'a>(map: &'a [(Vec<u8>, Node)], key: &str) -> Option<&'a Node> {
 }
 
 fn set(map: &mut Vec<(Vec<u8>, Node)>, key: &str, value: Node) {
-    match map.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key.as_bytes())) {
+    match map
+        .iter_mut()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key.as_bytes()))
+    {
         Some(e) => e.1 = value,
         None => map.push((key.as_bytes().to_vec(), value)),
     }
@@ -1223,7 +1317,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         c ^= b as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            c = if c & 1 != 0 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -1322,7 +1420,10 @@ fn steam_running() -> bool {
         return false;
     };
     entries.flatten().any(|e| {
-        e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()).is_some()
+        e.file_name()
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some()
             && std::fs::read_to_string(e.path().join("comm"))
                 .map(|c| c.trim() == "steam")
                 .unwrap_or(false)
@@ -1357,13 +1458,16 @@ fn update_file(path: &Path, exe: &Path, start_dir: &Path) -> Result<bool, String
     let existed = upsert(&mut top, exe, start_dir)?;
     let backup = path.with_extension("vdf.emblemweave-backup");
     if let (Some(d), false) = (&old, backup.exists()) {
-        std::fs::write(&backup, d).map_err(|e| format!("cannot back up {}: {e}", path.display()))?;
+        std::fs::write(&backup, d)
+            .map_err(|e| format!("cannot back up {}: {e}", path.display()))?;
     }
     let tmp = path.with_extension("vdf.tmp");
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
-    std::fs::write(&tmp, write(&top)).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, write(&top))
+        .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
     Ok(existed)
 }
@@ -1383,7 +1487,8 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
         return Err("The game's folder has a \" in its path, which a Steam shortcut cannot hold. Move it to a folder without one."
             .into());
     }
-    let (root, _) = steam_libraries().ok_or("Steam was not found (no ~/.steam/steam or ~/.local/share/Steam).")?;
+    let (root, _) = steam_libraries()
+        .ok_or("Steam was not found (no ~/.steam/steam or ~/.local/share/Steam).")?;
     let accts = accounts(&root);
     if accts.is_empty() {
         return Err("Steam has no signed-in account on this PC yet. Start Steam and sign in once, then press Add to Steam."
@@ -1400,7 +1505,10 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
         let started = Instant::now();
         while steam_running() {
             if started.elapsed() > Duration::from_secs(45) {
-                return Err("Steam did not close. Quit it from its menu and press Add to Steam again.".into());
+                return Err(
+                    "Steam did not close. Quit it from its menu and press Add to Steam again."
+                        .into(),
+                );
             }
             std::thread::sleep(Duration::from_millis(300));
         }
@@ -1415,7 +1523,9 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
     }
     if was_running && std::env::var_os("EMBLEMWEAVE_NO_STEAM_RESTART").is_none() {
         let mut c = steam_command(flatpak);
-        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         let _ = c.spawn();
     }
     if !failed.is_empty() {
@@ -1443,7 +1553,12 @@ mod tests {
     use super::*;
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
     }
 
     #[test]
@@ -1465,14 +1580,20 @@ mod tests {
         assert_eq!(xdg, Some(PathBuf::from("/home/x/data/EmblemWeave/proton")));
 
         let home = proton_prefix_from(None, &env_of(&[("HOME", "/home/x")]));
-        assert_eq!(home, Some(PathBuf::from("/home/x/.local/share/EmblemWeave/proton")));
+        assert_eq!(
+            home,
+            Some(PathBuf::from("/home/x/.local/share/EmblemWeave/proton"))
+        );
 
         // A relative XDG_DATA_HOME is ignored, as it was before this change.
         let relative = proton_prefix_from(
             None,
             &env_of(&[("XDG_DATA_HOME", "relative"), ("HOME", "/home/x")]),
         );
-        assert_eq!(relative, Some(PathBuf::from("/home/x/.local/share/EmblemWeave/proton")));
+        assert_eq!(
+            relative,
+            Some(PathBuf::from("/home/x/.local/share/EmblemWeave/proton"))
+        );
 
         assert_eq!(proton_prefix_from(None, &env_of(&[])), None);
     }
@@ -1488,17 +1609,23 @@ mod tests {
             ["/s/Proton - Experimental/proton", "waitforexitandrun"]
         );
         assert_eq!(words(r#"/a\ b/wine '' x"#), ["/a b/wine", "", "x"]);
-        assert_eq!(
-            words(r#""C:\games" "a\"b""#),
-            [r"C:\games", r#"a"b"#]
-        );
+        assert_eq!(words(r#""C:\games" "a\"b""#), [r"C:\games", r#"a"b"#]);
     }
 
     #[test]
     fn host_paths_are_written_for_wine() {
-        assert_eq!(wine_path(Path::new("/home/deck/Games/fefw")), "Z:/home/deck/Games/fefw");
-        assert_eq!(host_path("Z:/home/deck/x").unwrap(), PathBuf::from("/home/deck/x"));
-        assert_eq!(host_path("z:\\home\\deck\\x").unwrap(), PathBuf::from("/home/deck/x"));
+        assert_eq!(
+            wine_path(Path::new("/home/deck/Games/fefw")),
+            "Z:/home/deck/Games/fefw"
+        );
+        assert_eq!(
+            host_path("Z:/home/deck/x").unwrap(),
+            PathBuf::from("/home/deck/x")
+        );
+        assert_eq!(
+            host_path("z:\\home\\deck\\x").unwrap(),
+            PathBuf::from("/home/deck/x")
+        );
         assert_eq!(host_path("C:/Users/x"), None);
     }
 
@@ -1515,7 +1642,10 @@ mod tests {
         std::fs::write(&exe, b"#! /bin/sh\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
         make_executable(&exe).unwrap();
-        assert_ne!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o111, 0);
+        assert_ne!(
+            std::fs::metadata(&exe).unwrap().permissions().mode() & 0o111,
+            0
+        );
     }
 
     #[test]
@@ -1536,7 +1666,10 @@ mod tests {
             panic!()
         };
         assert_eq!(string_of(entry, "StartDir"), "\"/home/deck/other\"");
-        assert_eq!(string_of(entry, "LaunchOptions"), "%command% --ini fefw.ini");
+        assert_eq!(
+            string_of(entry, "LaunchOptions"),
+            "%command% --ini fefw.ini"
+        );
         assert!(matches!(get(entry, "appid"), Some(Node::Int(id)) if id & 0x8000_0000 != 0));
     }
 
@@ -1552,9 +1685,18 @@ mod tests {
             p("/mnt/sd/x"),
             p("/run/media/me/sd"),
         ];
-        assert_eq!(container_mounts(&dirs, Some(&home)).as_deref(), Some("/cracks/ROMs"));
-        assert_eq!(container_mounts(&[p("/home/me/a"), p("/media/b"), p("/a:b")], Some(&home)), None);
-        assert_eq!(container_mounts(&[p("/games/r"), p("/srv/d")], None).as_deref(), Some("/games/r:/srv/d"));
+        assert_eq!(
+            container_mounts(&dirs, Some(&home)).as_deref(),
+            Some("/cracks/ROMs")
+        );
+        assert_eq!(
+            container_mounts(&[p("/home/me/a"), p("/media/b"), p("/a:b")], Some(&home)),
+            None
+        );
+        assert_eq!(
+            container_mounts(&[p("/games/r"), p("/srv/d")], None).as_deref(),
+            Some("/games/r:/srv/d")
+        );
     }
 
     #[test]

@@ -61,16 +61,41 @@ fn work_buffer_size(_state: &mut State) -> HostResult {
 /// `Initialize{,Hardware}OpusDecoder(decoder, rate, channels, buffer, size, ...)`.
 fn initialize(state: &mut State) -> HostResult {
     let (d, rate, channels) = (state.x[0], state.x[1] as u32, state.x[2] as u32);
-    with(state, |m| m.insert(d, Decoder { rate, channels, streams: 1, stereo: (channels == 2) as u32 }));
+    with(state, |m| {
+        m.insert(
+            d,
+            Decoder {
+                rate,
+                channels,
+                streams: 1,
+                stereo: (channels == 2) as u32,
+            },
+        )
+    });
     HostResult::Returned(OK)
 }
 
 /// `Initialize{,Hardware}OpusMultiStreamDecoder(decoder, rate, channels,
 /// totalStreams, stereoStreams, mapping, buffer, size, ...)`.
 fn initialize_multi(state: &mut State) -> HostResult {
-    let (d, rate, channels, streams, stereo) =
-        (state.x[0], state.x[1] as u32, state.x[2] as u32, state.x[3] as u32, state.x[4] as u32);
-    with(state, |m| m.insert(d, Decoder { rate, channels, streams, stereo }));
+    let (d, rate, channels, streams, stereo) = (
+        state.x[0],
+        state.x[1] as u32,
+        state.x[2] as u32,
+        state.x[3] as u32,
+        state.x[4] as u32,
+    );
+    with(state, |m| {
+        m.insert(
+            d,
+            Decoder {
+                rate,
+                channels,
+                streams,
+                stereo,
+            },
+        )
+    });
     HostResult::Returned(OK)
 }
 
@@ -108,8 +133,9 @@ fn stereo_streams(state: &mut State) -> HostResult {
 /// `Decode*Interleaved(decoder, size_t* consumed, int* samples, int16* out,
 /// size_t outSize, const void* in, size_t inSize)`: one packet.
 fn decode(state: &mut State) -> HostResult {
-    let (d, consumed, samples_out, out, out_size, input, in_size) =
-        (state.x[0], state.x[1], state.x[2], state.x[3], state.x[4], state.x[5], state.x[6]);
+    let (d, consumed, samples_out, out, out_size, input, in_size) = (
+        state.x[0], state.x[1], state.x[2], state.x[3], state.x[4], state.x[5], state.x[6],
+    );
     let Some(dec) = with(state, |m| m.get(&d).copied()) else {
         return HostResult::Unavailable(format!("Opus decoder 0x{d:x} was never initialised"));
     };
@@ -183,7 +209,11 @@ pub fn register(s: &mut HostServices) {
         ("_ZN2nn5codec44DecodeOpusMultiStreamInterleavedWithHardwareEPNS0_34HardwareOpusMultiStreamDecoderTypeEPmPiPsmPKvm", decode),
     ];
     for (name, handler) in table {
-        s.register(name, *handler, "Opus on the host: correct sample counts, decoded as silence until mixing lands");
+        s.register(
+            name,
+            *handler,
+            "Opus on the host: correct sample counts, decoded as silence until mixing lands",
+        );
     }
 }
 

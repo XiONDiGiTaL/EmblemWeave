@@ -20,11 +20,7 @@ const MAX_LOG_COPY: u64 = 8 * 1024 * 1024;
 const MAX_REPORT_ENTRIES: usize = 400;
 
 /// The expected diagnostic files that should be present in a valid report.
-const EXPECTED_REPORT_FILES: &[&str] = &[
-    "report.txt",
-    "environment.txt",
-    "config.json",
-];
+const EXPECTED_REPORT_FILES: &[&str] = &["report.txt", "environment.txt", "config.json"];
 
 /// Validates a generated report archive.
 /// Returns (is_valid, validation_message, sha256_checksum).
@@ -51,7 +47,9 @@ pub fn validate_report(path: &Path) -> (bool, String, Option<String>) {
     };
 
     // Verify it's a readable ZIP archive with expected contents
-    let is_zip = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let is_zip = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     if is_zip {
         match validate_zip_contents(path) {
             Ok(files) => {
@@ -61,9 +59,17 @@ pub fn validate_report(path: &Path) -> (bool, String, Option<String>) {
                     .copied()
                     .collect();
                 if missing.is_empty() {
-                    (true, format!("Valid ZIP archive ({})", fmt_size(size)), sha256)
+                    (
+                        true,
+                        format!("Valid ZIP archive ({})", fmt_size(size)),
+                        sha256,
+                    )
                 } else {
-                    (false, format!("ZIP missing expected files: {}", missing.join(", ")), sha256)
+                    (
+                        false,
+                        format!("ZIP missing expected files: {}", missing.join(", ")),
+                        sha256,
+                    )
                 }
             }
             Err(e) => (false, format!("Invalid ZIP archive: {e}"), sha256),
@@ -76,9 +82,20 @@ pub fn validate_report(path: &Path) -> (bool, String, Option<String>) {
             .copied()
             .collect();
         if missing.is_empty() {
-            (true, format!("Valid report folder ({})", fmt_size(size)), sha256)
+            (
+                true,
+                format!("Valid report folder ({})", fmt_size(size)),
+                sha256,
+            )
         } else {
-            (false, format!("Report folder missing expected files: {}", missing.join(", ")), sha256)
+            (
+                false,
+                format!(
+                    "Report folder missing expected files: {}",
+                    missing.join(", ")
+                ),
+                sha256,
+            )
         }
     }
 }
@@ -86,13 +103,15 @@ pub fn validate_report(path: &Path) -> (bool, String, Option<String>) {
 /// Calculate SHA-256 checksum of a file.
 fn calculate_sha256(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    use std::io::{Read, BufReader};
+    use std::io::{BufReader, Read};
     let file = std::fs::File::open(path).map_err(|e| format!("opening file: {e}"))?;
     let mut reader = BufReader::new(file);
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 8192];
     loop {
-        let n = reader.read(&mut buffer).map_err(|e| format!("reading file: {e}"))?;
+        let n = reader
+            .read(&mut buffer)
+            .map_err(|e| format!("reading file: {e}"))?;
         if n == 0 {
             break;
         }
@@ -113,7 +132,9 @@ fn validate_zip_contents(path: &Path) -> Result<Vec<String>, String> {
     }
     let mut files = Vec::new();
     for i in 0..archive.len() {
-        let file = archive.by_index(i).map_err(|e| format!("reading ZIP entry {i}: {e}"))?;
+        let file = archive
+            .by_index(i)
+            .map_err(|e| format!("reading ZIP entry {i}: {e}"))?;
         let name = file
             .name()
             .map(|n| n.into_owned())
@@ -126,17 +147,28 @@ fn validate_zip_contents(path: &Path) -> Result<Vec<String>, String> {
 fn stamp() -> String {
     // Milliseconds, not seconds: two reports made in the same second must not
     // share a folder and mix their files.
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     format!("{ms}")
 }
 
 fn printable_time() -> String {
     // UTC without a date crate: enough to tell two reports apart and match a
     // log's timestamps.
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let day = secs / 86_400;
     let s = secs % 86_400;
-    format!("day {day}, {:02}:{:02}:{:02} UTC", s / 3600, s % 3600 / 60, s % 60)
+    format!(
+        "day {day}, {:02}:{:02}:{:02} UTC",
+        s / 3600,
+        s % 3600 / 60,
+        s % 60
+    )
 }
 
 /// Add a folder and everything under it to a real zip archive. Names use `/`
@@ -165,17 +197,22 @@ fn add_tree(zw: &mut zip::ZipWriter<std::fs::File>, dir: &Path, rel: &Path) -> s
 }
 
 fn write_zip(root: &Path, zip_path: &Path, top: &str) -> Result<(), String> {
-    let file = std::fs::File::create(zip_path).map_err(|e| format!("creating {}: {e}", zip_path.display()))?;
+    let file = std::fs::File::create(zip_path)
+        .map_err(|e| format!("creating {}: {e}", zip_path.display()))?;
     let mut zw = zip::ZipWriter::new(file);
     if let Err(e) = add_tree(&mut zw, root, Path::new(top)) {
         let _ = zw.finish();
         return Err(format!("writing {}: {e}", zip_path.display()));
     }
-    zw.finish().map(|_| ()).map_err(|e| format!("finishing {}: {e}", zip_path.display()))
+    zw.finish()
+        .map(|_| ())
+        .map_err(|e| format!("finishing {}: {e}", zip_path.display()))
 }
 
 fn copy_file(src: &Path, dst: &Path) {
-    let Ok(meta) = std::fs::metadata(src) else { return };
+    let Ok(meta) = std::fs::metadata(src) else {
+        return;
+    };
     if !meta.is_file() {
         return;
     }
@@ -186,7 +223,9 @@ fn copy_file(src: &Path, dst: &Path) {
     }
     // A huge log is still useful at its end. Take the last 8 MiB so the bundle
     // stays attachable instead of silently leaving the failure out.
-    let Ok(mut file) = std::fs::File::open(src) else { return };
+    let Ok(mut file) = std::fs::File::open(src) else {
+        return;
+    };
     use std::io::{Read, Seek, SeekFrom, Write};
     if file.seek(SeekFrom::End(-(MAX_LOG_COPY as i64))).is_err() {
         return;
@@ -196,13 +235,16 @@ fn copy_file(src: &Path, dst: &Path) {
         return;
     }
     if let Ok(mut out) = std::fs::File::create(dst) {
-        let _ = out.write_all(b"[report: this log was longer than 8 MiB; only its end is included]\n");
+        let _ =
+            out.write_all(b"[report: this log was longer than 8 MiB; only its end is included]\n");
         let _ = out.write_all(&buf);
     }
 }
 
 fn newest_files(dir: &Path, ext: Option<&str>, limit: usize) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut files: Vec<(SystemTime, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
@@ -211,11 +253,18 @@ fn newest_files(dir: &Path, ext: Option<&str>, limit: usize) -> Vec<PathBuf> {
                 return None;
             }
             if let Some(ext) = ext {
-                if !p.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(ext)) {
+                if !p
+                    .extension()
+                    .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(ext))
+                {
                     return None;
                 }
             }
-            let t = e.metadata().ok().and_then(|m| m.modified().ok()).unwrap_or(UNIX_EPOCH);
+            let t = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(UNIX_EPOCH);
             Some((t, p))
         })
         .collect();
@@ -227,14 +276,21 @@ fn game_summary(app: &App) -> String {
     let mut s = String::new();
     s.push_str(&format!("game data verdict: {:?}\n", app.game.worst()));
     for check in &app.game.checks {
-        s.push_str(&format!("  {:?} {}: {}\n", check.severity, check.label, check.detail));
+        s.push_str(&format!(
+            "  {:?} {}: {}\n",
+            check.severity, check.label, check.detail
+        ));
     }
     s.push_str(&format!(
         "launcher ready to play: {}\n",
         if crate::engine::ready() { "yes" } else { "no" }
     ));
     if let Some((built, now)) = crate::engine::stale_build() {
-        s.push_str(&format!("build folder: made by {}, launcher is {}\n", built.unwrap_or_else(|| "an older release".into()), now));
+        s.push_str(&format!(
+            "build folder: made by {}, launcher is {}\n",
+            built.unwrap_or_else(|| "an older release".into()),
+            now
+        ));
     }
     s
 }
@@ -270,7 +326,9 @@ fn runtime_summary(app: &App) -> String {
 /// Build the report bundle. Returns the `.zip` when the archive was written,
 /// otherwise the folder beside it.
 pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
-    let root = Config::dir().ok_or(crate::platform::NO_DATA_DIR)?.join("reports");
+    let root = Config::dir()
+        .ok_or(crate::platform::NO_DATA_DIR)?
+        .join("reports");
     std::fs::create_dir_all(&root).map_err(|e| format!("creating {}: {e}", root.display()))?;
     let stamp = stamp();
     let name = format!("emblemweave-report-{stamp}");
@@ -281,11 +339,21 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     text.push_str("EmblemWeave diagnostic report\n");
     text.push_str("============================\n\n");
     text.push_str(&format!("generated: {}\n", printable_time()));
-    text.push_str(&format!("version: {} ({})\n", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV")));
-    text.push_str(&format!("platform: {} {}\n", std::env::consts::OS, std::env::consts::ARCH));
+    text.push_str(&format!(
+        "version: {} ({})\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("EW_GIT_REV")
+    ));
+    text.push_str(&format!(
+        "platform: {} {}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
     text.push_str(&format!(
         "data folder: {}\n",
-        Config::dir().map(|p| p.display().to_string()).unwrap_or_else(|| "(not set)".into())
+        Config::dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "(not set)".into())
     ));
     let storage = crate::platform::storage_mode();
     text.push_str(&format!(
@@ -305,13 +373,19 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     ));
     text.push_str(&format!(
         "logs: {}\n",
-        crate::jobs::log_dir().map(|p| p.display().to_string()).unwrap_or_else(|| "(not set)".into())
+        crate::jobs::log_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "(not set)".into())
     ));
     if let Some(dir) = crate::engine::run_dir() {
         text.push_str(&format!("run folder: {}\n", dir.display()));
     }
     text.push_str("\n== what the player wrote ==\n");
-    text.push_str(if note.trim().is_empty() { "(no note)\n" } else { note.trim() });
+    text.push_str(if note.trim().is_empty() {
+        "(no note)\n"
+    } else {
+        note.trim()
+    });
     text.push_str("\n\n== game ==\n");
     text.push_str(&game_summary(app));
     text.push_str(&runtime_summary(app));
@@ -323,10 +397,7 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     // Where every save on this PC is, whether the game can read it, and which one is unread. This answers the first
     // question of a save report even when the reporter never attaches the ZIP (issue #79).
     text.push_str("\n== saves (issue #79) ==\n");
-    let title = app
-        .game
-        .title_id
-        .unwrap_or(crate::saves::FALLBACK_TITLE_ID);
+    let title = app.game.title_id.unwrap_or(crate::saves::FALLBACK_TITLE_ID);
     text.push_str(&crate::saves::describe_save_state(title));
     // One verdict per slot, both from the last pre-Play guard and from the files
     // as they are at report time (issue #77). The pre-Play snapshot still names
@@ -342,7 +413,9 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     }
     if let Some(save_dir) = Config::save_dir() {
         text.push_str("\ncurrent files (at report time):\n");
-        text.push_str(&crate::saves::save_check_text(&crate::saves::current_save_check(&save_dir)));
+        text.push_str(&crate::saves::save_check_text(
+            &crate::saves::current_save_check(&save_dir),
+        ));
     } else {
         text.push_str("current files: no save folder is configured\n");
     }
@@ -377,7 +450,14 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     }
     if let Some(dir) = crate::engine::run_dir() {
         let dst = work.join("game");
-        for name in ["fefw.log", "fefw.ini", "controls.ini", "fefw_freeze.txt", "fefw_fatal.txt", "fefw_crash.txt"] {
+        for name in [
+            "fefw.log",
+            "fefw.ini",
+            "controls.ini",
+            "fefw_freeze.txt",
+            "fefw_fatal.txt",
+            "fefw_crash.txt",
+        ] {
             copy_file(&dir.join(name), &dst.join(name));
         }
     }
@@ -403,7 +483,9 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     if crate::crash::reports_dir().is_some() {
         let dst = work.join("crash");
         for report in crate::crash::reports().into_iter().take(3) {
-            let Some(name) = report.file_name() else { continue };
+            let Some(name) = report.file_name() else {
+                continue;
+            };
             let target = dst.join(name);
             let _ = std::fs::create_dir_all(&target);
             for entry in std::fs::read_dir(&report).into_iter().flatten().flatten() {
@@ -418,8 +500,11 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     }
     // `diagnostics_text` carries the environment, the build-tool state and the
     // tail of the newest logs even when the files above could not be copied.
-    std::fs::write(work.join("environment.txt"), crate::crash::diagnostics_text())
-        .map_err(|e| format!("writing environment: {e}"))?;
+    std::fs::write(
+        work.join("environment.txt"),
+        crate::crash::diagnostics_text(),
+    )
+    .map_err(|e| format!("writing environment: {e}"))?;
 
     let zip = root.join(format!("{name}.zip"));
     match write_zip(&work, &zip, &name) {
@@ -439,7 +524,9 @@ fn encode(input: &str) -> String {
     let mut out = String::new();
     for b in input.as_bytes() {
         match *b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
             b' ' => out.push_str("%20"),
             b'\n' => out.push_str("%0A"),
             b'\r' => out.push_str("%0D"),
@@ -452,13 +539,24 @@ fn encode(input: &str) -> String {
 /// A ready-to-open GitHub issue. The body names the bundle but never puts a
 /// local path in the URL; the player attaches the file from the page.
 pub fn issue_url(app: &App, note: &str, report: Option<&Path>) -> String {
-    let first = note.lines().find(|l| !l.trim().is_empty()).unwrap_or("EmblemWeave issue");
+    let first = note
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("EmblemWeave issue");
     let title: String = first.chars().take(90).collect();
     let mut body = String::new();
     body.push_str("### What happened\n\n");
-    body.push_str(if note.trim().is_empty() { "<!-- describe what you saw, and what you expected -->" } else { note.trim() });
+    body.push_str(if note.trim().is_empty() {
+        "<!-- describe what you saw, and what you expected -->"
+    } else {
+        note.trim()
+    });
     body.push_str("\n\n### Build\n\n");
-    body.push_str(&format!("- EmblemWeave {} ({})\n", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV")));
+    body.push_str(&format!(
+        "- EmblemWeave {} ({})\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("EW_GIT_REV")
+    ));
     body.push_str(&format!("- Windows {}", std::env::consts::ARCH));
     body.push_str(&format!(
         "- Game data: {:?}\n- Built game: {}\n",
@@ -482,8 +580,15 @@ pub fn issue_url(app: &App, note: &str, report: Option<&Path>) -> String {
 /// A one-line answer for the page's status area.
 pub fn describe(path: &Path) -> String {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-        format!("{} ({}), attach this file to the issue", path.display(), fmt_size(size))
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
+        format!(
+            "{} ({}), attach this file to the issue",
+            path.display(),
+            fmt_size(size)
+        )
     } else {
         format!("{} (folder; zip it before attaching)", path.display())
     }
@@ -491,7 +596,10 @@ pub fn describe(path: &Path) -> String {
 
 /// The colour a report path uses: a zip is ready, a folder needs one more step.
 pub fn tone(path: &Path) -> Tone {
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
         Tone::Ok
     } else {
         Tone::Warn
@@ -504,7 +612,8 @@ mod tests {
 
     #[test]
     fn the_report_archive_is_a_real_zip() {
-        let root = std::env::temp_dir().join(format!("ew-report-{}-{}", std::process::id(), stamp()));
+        let root =
+            std::env::temp_dir().join(format!("ew-report-{}-{}", std::process::id(), stamp()));
         let work = root.join("emblemweave-report-test");
         std::fs::create_dir_all(work.join("logs")).unwrap();
         std::fs::write(work.join("report.txt"), "report\n").unwrap();
@@ -513,8 +622,12 @@ mod tests {
         write_zip(&work, &zip, "emblemweave-report-test").unwrap();
 
         let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
-        assert!(archive.by_name("emblemweave-report-test/report.txt").is_ok());
-        assert!(archive.by_name("emblemweave-report-test/logs/job.log").is_ok());
+        assert!(archive
+            .by_name("emblemweave-report-test/report.txt")
+            .is_ok());
+        assert!(archive
+            .by_name("emblemweave-report-test/logs/job.log")
+            .is_ok());
         drop(archive);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -524,7 +637,8 @@ mod tests {
     #[test]
     fn a_zip_with_too_many_entries_is_refused() {
         use std::io::Write;
-        let root = std::env::temp_dir().join(format!("ew-report-many-{}-{}", std::process::id(), stamp()));
+        let root =
+            std::env::temp_dir().join(format!("ew-report-many-{}-{}", std::process::id(), stamp()));
         std::fs::create_dir_all(&root).unwrap();
         let zip = root.join("many.zip");
         {

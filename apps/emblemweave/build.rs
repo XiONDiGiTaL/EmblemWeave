@@ -63,9 +63,15 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico")
             .set("ProductName", "EmblemWeave")
-            .set("FileDescription", "EmblemWeave: native PC recompilation launcher")
+            .set(
+                "FileDescription",
+                "EmblemWeave: native PC recompilation launcher",
+            )
             .set("CompanyName", "XiØN")
-            .set("LegalCopyright", "XiØN. Not affiliated with Nintendo or Intelligent Systems.");
+            .set(
+                "LegalCopyright",
+                "XiØN. Not affiliated with Nintendo or Intelligent Systems.",
+            );
         if let Err(e) = res.compile() {
             println!("cargo:warning=could not embed the Windows resources: {e}");
         }

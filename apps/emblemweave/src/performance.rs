@@ -22,13 +22,19 @@ pub fn values(p: &Performance) -> BTreeMap<String, String> {
     d.insert("perf.target_fps".into(), p.target_fps.to_string());
     d.insert("perf.stability".into(), b(p.stability).into());
     d.insert("perf.scene_profiles".into(), b(p.scene_profiles).into());
-    d.insert("perf.scene_override".into(), p.scene_override.to_ascii_lowercase());
+    d.insert(
+        "perf.scene_override".into(),
+        p.scene_override.to_ascii_lowercase(),
+    );
     d.insert("perf.adaptive_mip".into(), b(p.adaptive_mip).into());
     d.insert("perf.max_mip_bias".into(), format!("{:.2}", p.max_mip_bias));
     d.insert("nvn.staging_ring_mb".into(), p.staging_ring_mb.to_string());
     d.insert("nvn.pool_upload_ms".into(), p.pool_upload_ms.to_string());
     d.insert("nvn.tex_prep".into(), b(p.tex_prep).into());
-    d.insert("nvn.tex_prep_threads".into(), p.tex_prep_threads.to_string());
+    d.insert(
+        "nvn.tex_prep_threads".into(),
+        p.tex_prep_threads.to_string(),
+    );
     d.insert("nvn.tex_prep_mb".into(), p.tex_prep_mb.to_string());
     d.insert(
         "gfx.residency".into(),
@@ -39,7 +45,10 @@ pub fn values(p: &Performance) -> BTreeMap<String, String> {
         }
         .into(),
     );
-    d.insert("gfx.residency_percent".into(), p.residency_percent.to_string());
+    d.insert(
+        "gfx.residency_percent".into(),
+        p.residency_percent.to_string(),
+    );
     d.insert("nvn.lean_draws".into(), b(p.lean_draws).into());
     d.insert("nvn.prewarm".into(), b(p.prewarm).into());
     d.insert("nvn.gpl".into(), b(p.gpl).into());
@@ -72,10 +81,12 @@ pub fn apply_reshade_theme() -> Result<String, String> {
     let path = reshade_ini().ok_or_else(|| {
         "ReShade.ini was not found next to the game executable; install ReShade for this game first".to_string()
     })?;
-    let original = std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let original =
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let backup = path.with_extension("ini.xion-backup");
     if !backup.exists() {
-        std::fs::write(&backup, &original).map_err(|e| format!("write {}: {e}", backup.display()))?;
+        std::fs::write(&backup, &original)
+            .map_err(|e| format!("write {}: {e}", backup.display()))?;
     }
 
     let text = [0.925, 0.929, 0.937, 1.0]; // #ECEDEF
@@ -154,7 +165,12 @@ pub fn apply_reshade_theme() -> Result<String, String> {
     let mut out = original;
     out = crate::engine::set_ini_key(&out, "STYLE", "StyleIndex", "4");
     out = crate::engine::set_ini_key(&out, "STYLE", "Alpha", "1.000000");
-    out = crate::engine::set_ini_key(&out, "STYLE", "ColFPSText", "0.475000,0.659000,1.000000,1.000000");
+    out = crate::engine::set_ini_key(
+        &out,
+        "STYLE",
+        "ColFPSText",
+        "0.475000,0.659000,1.000000,1.000000",
+    );
     for (key, c) in colors {
         let value = format!("{:.6},{:.6},{:.6},{:.6}", c[0], c[1], c[2], c[3]);
         out = crate::engine::set_ini_key(&out, "STYLE", key, &value);
@@ -240,12 +256,21 @@ mod tests {
         assert_eq!(d.get("perf.enabled").map(String::as_str), Some("1"));
         assert_eq!(d.get("perf.mode").map(String::as_str), Some("automatic"));
         assert_eq!(d.get("perf.target_fps").map(String::as_str), Some("60"));
-        assert_eq!(d.get("nvn.staging_ring_mb").map(String::as_str), Some("256"));
+        assert_eq!(
+            d.get("nvn.staging_ring_mb").map(String::as_str),
+            Some("256")
+        );
         assert_eq!(d.get("nvn.pool_upload_ms").map(String::as_str), Some("6"));
         assert_eq!(d.get("nvn.tex_prep").map(String::as_str), Some("1"));
         assert_eq!(d.get("gfx.residency").map(String::as_str), Some("auto"));
-        assert_eq!(d.get("gfx.residency_percent").map(String::as_str), Some("80"));
-        assert!(!d.contains_key("nvn.gpl_threads"), "Graphics owns the shared shader worker cap");
+        assert_eq!(
+            d.get("gfx.residency_percent").map(String::as_str),
+            Some("80")
+        );
+        assert!(
+            !d.contains_key("nvn.gpl_threads"),
+            "Graphics owns the shared shader worker cap"
+        );
     }
 
     #[test]
@@ -254,7 +279,10 @@ mod tests {
         let fonts = dir.join("Fonts");
         std::fs::create_dir_all(&fonts).unwrap();
         std::fs::write(fonts.join("segoeui.ttf"), "font").unwrap();
-        assert_eq!(windows_font_from(&dir, "segoeui.ttf"), Some(fonts.join("segoeui.ttf")));
+        assert_eq!(
+            windows_font_from(&dir, "segoeui.ttf"),
+            Some(fonts.join("segoeui.ttf"))
+        );
         assert_eq!(windows_font_from(&dir, "missing.ttf"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -268,13 +296,19 @@ mod tests {
         p.normalize();
         let d = values(&p);
         assert_eq!(d.get("perf.mode").map(String::as_str), Some("aggressive"));
-        assert_eq!(d.get("perf.scene_override").map(String::as_str), Some("crowded"));
+        assert_eq!(
+            d.get("perf.scene_override").map(String::as_str),
+            Some("crowded")
+        );
         assert_eq!(d.get("gfx.residency").map(String::as_str), Some("off"));
     }
 
     #[test]
     fn frame_history_is_read_and_older_snapshots_still_load() {
-        let status = RuntimeStatus { frame_history_ms: vec![16.7, 33.4, 16.7], ..RuntimeStatus::default() };
+        let status = RuntimeStatus {
+            frame_history_ms: vec![16.7, 33.4, 16.7],
+            ..RuntimeStatus::default()
+        };
         let text = serde_json::to_string(&status).unwrap();
         let read: RuntimeStatus = serde_json::from_str(&text).unwrap();
         assert_eq!(read.frame_history_ms, vec![16.7, 33.4, 16.7]);

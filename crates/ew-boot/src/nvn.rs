@@ -35,12 +35,17 @@ fn nvn<R>(state: &State, f: impl FnOnce(&mut Nvn) -> R) -> R {
 
 pub(crate) fn set_field(state: &State, obj: u64, field: &'static str, v: u64) {
     nvn(state, |n| {
-        n.fields.entry(obj).or_default().insert(field.to_string(), v);
+        n.fields
+            .entry(obj)
+            .or_default()
+            .insert(field.to_string(), v);
     })
 }
 
 pub(crate) fn field(state: &State, obj: u64, field: &'static str) -> Option<u64> {
-    nvn(state, |n| n.fields.get(&obj).and_then(|m| m.get(field).copied()))
+    nvn(state, |n| {
+        n.fields.get(&obj).and_then(|m| m.get(field).copied())
+    })
 }
 
 pub(crate) fn w32(state: &mut State, addr: u64, v: u32) -> Result<(), HostResult> {
@@ -61,7 +66,12 @@ pub(crate) fn called(state: &State) -> String {
         return String::new();
     }
     let i = ((pc - state.host.dyn_base) / 16) as usize;
-    state.host.dyn_stubs.get(i).map(|n| n.trim_start_matches("nvn:").to_string()).unwrap_or_default()
+    state
+        .host
+        .dyn_stubs
+        .get(i)
+        .map(|n| n.trim_start_matches("nvn:").to_string())
+        .unwrap_or_default()
 }
 
 /// A pure state setter: records its arguments against the object so a later
@@ -88,7 +98,9 @@ fn read_state(state: &mut State) -> HostResult {
     let name = called(state);
     let obj = state.x[0];
     let set = name.replacen("Get", "Set", 1);
-    match nvn(state, |n| n.state.get(&obj).and_then(|m| m.get(&set)).map(|a| a[0])) {
+    match nvn(state, |n| {
+        n.state.get(&obj).and_then(|m| m.get(&set)).map(|a| a[0])
+    }) {
         Some(v) => HostResult::Returned(v),
         None => HostResult::Unavailable(format!("{name} read state the game never set with {set}")),
     }
@@ -96,7 +108,9 @@ fn read_state(state: &mut State) -> HostResult {
 
 /// First argument a builder setter recorded, if the game called it.
 fn recorded(state: &State, obj: u64, setter: &str) -> Option<u64> {
-    nvn(state, |n| n.state.get(&obj).and_then(|m| m.get(setter)).map(|a| a[0]))
+    nvn(state, |n| {
+        n.state.get(&obj).and_then(|m| m.get(setter)).map(|a| a[0])
+    })
 }
 
 fn align_up(v: u64, a: u64) -> u64 {
@@ -119,7 +133,10 @@ fn adopt_builder(state: &mut State, obj: u64, builder: u64, kind: &'static str) 
     nvn(state, |n| {
         let from = n.state.get(&builder).cloned().unwrap_or_default();
         n.state.insert(obj, from);
-        n.fields.entry(obj).or_default().insert("kind".into(), kind_id(kind));
+        n.fields
+            .entry(obj)
+            .or_default()
+            .insert("kind".into(), kind_id(kind));
     });
 }
 
@@ -149,7 +166,10 @@ fn queue_initialize(state: &mut State) -> HostResult {
         return HostResult::Returned(NVN_FALSE);
     }
     adopt_builder(state, q, b, "queue");
-    state.host.log.push(format!("gfx: NVN queue 0x{q:x} created"));
+    state
+        .host
+        .log
+        .push(format!("gfx: NVN queue 0x{q:x} created"));
     HostResult::Returned(NVN_TRUE)
 }
 
@@ -161,9 +181,16 @@ fn queue_initialize(state: &mut State) -> HostResult {
 /// the game reads them in.
 fn dlss_get_optimal_settings(state: &mut State) -> HostResult {
     let b = state.x[0];
-    let out = nvn(state, |n| n.state.get(&b).and_then(|m| m.get("nvnDlssNetworkBuilderSetOutputResolution")).cloned());
+    let out = nvn(state, |n| {
+        n.state
+            .get(&b)
+            .and_then(|m| m.get("nvnDlssNetworkBuilderSetOutputResolution"))
+            .cloned()
+    });
     let Some(out) = out else {
-        return HostResult::Unavailable("nvnDlssNetworkBuilderGetOptimalSettings before SetOutputResolution".into());
+        return HostResult::Unavailable(
+            "nvnDlssNetworkBuilderGetOptimalSettings before SetOutputResolution".into(),
+        );
     };
     let (w, h) = (((out[0] as u32) / 2).max(1), ((out[1] as u32) / 2).max(1));
     let ptrs: Vec<u64> = state.x[1..7].to_vec();
@@ -190,7 +217,10 @@ fn dlss_initialize(state: &mut State) -> HostResult {
     let (net, b) = (state.x[0], state.x[1]);
     adopt_builder(state, net, b, "dlss");
     let res = recorded(state, b, "nvnDlssNetworkBuilderSetOutputResolution");
-    state.host.log.push(format!("gfx: upscaler 0x{net:x} for output width {}", res.unwrap_or(0)));
+    state.host.log.push(format!(
+        "gfx: upscaler 0x{net:x} for output width {}",
+        res.unwrap_or(0)
+    ));
     HostResult::Returned(NVN_TRUE)
 }
 
@@ -204,7 +234,9 @@ fn ok_zero(_state: &mut State) -> HostResult {
 
 /// `nvnDeviceGetCurrentTimestampInNanoseconds(device)`: the host clock.
 fn device_timestamp_now(_state: &mut State) -> HostResult {
-    HostResult::Returned(crate::threads::now_ticks().saturating_mul(1_000_000_000) / crate::threads::TICK_FREQ)
+    HostResult::Returned(
+        crate::threads::now_ticks().saturating_mul(1_000_000_000) / crate::threads::TICK_FREQ,
+    )
 }
 
 /// `nvnDeviceGetTimestampInNanoseconds(device, const NVNcounterData*)`: the
@@ -219,7 +251,12 @@ fn device_timestamp_of(state: &mut State) -> HostResult {
 /// `nvnDeviceGenerateDebugDomainId(device, const char*)`: a fresh id.
 fn device_debug_domain(state: &mut State) -> HostResult {
     let id = nvn(state, |n| {
-        let e = n.fields.entry(0).or_default().entry("debug_domain".into()).or_insert(0);
+        let e = n
+            .fields
+            .entry(0)
+            .or_default()
+            .entry("debug_domain".into())
+            .or_insert(0);
         *e += 1;
         *e
     });
@@ -262,7 +299,10 @@ fn device_initialize(state: &mut State) -> HostResult {
             HostResult::Returned(NVN_TRUE)
         }
         Err(e) => {
-            state.host.log.push(format!("gfx: NVN device could not be created: {e}"));
+            state
+                .host
+                .log
+                .push(format!("gfx: NVN device could not be created: {e}"));
             HostResult::Returned(NVN_FALSE)
         }
     }
@@ -296,7 +336,10 @@ fn device_property(id: u32) -> Option<(u64, &'static str)> {
         // The API version the driver reports. The game's own startup code reads
         // both and discards them (0x5d00c), so these identify the host layer
         // rather than claim a particular console driver.
-        0 => (55, "API major version reported by the EmblemWeave NVN layer"),
+        0 => (
+            55,
+            "API major version reported by the EmblemWeave NVN layer",
+        ),
         1 => (0, "API minor version reported by the EmblemWeave NVN layer"),
         // The NVN device-info numbering. The game's own use confirms the
         // entries it has read so far (19 and 20 align its command and control
@@ -368,55 +411,165 @@ fn device_get_integer(state: &mut State) -> HostResult {
 
 pub fn register(s: &mut HostServices) {
     let table: &[(&str, fn(&mut State) -> HostResult, &'static str)] = &[
-        ("nvn:nvnDeviceBuilderSetDefaults", device_builder_set_defaults, "builder state kept on the host"),
-        ("nvn:nvnDeviceBuilderSetFlags", device_builder_set_flags, "builder state kept on the host"),
-        ("nvn:nvnDeviceBuilderGetFlags", device_builder_get_flags, "builder state kept on the host"),
-        ("nvn:nvnDeviceInitialize", device_initialize, "true only when the host Vulkan device exists"),
-        ("nvn:nvnDeviceGetFlags", device_get_flags, "flags the device was created with"),
-        ("nvn:nvnDeviceGetInteger", device_get_integer, "answers only properties the host has established"),
+        (
+            "nvn:nvnDeviceBuilderSetDefaults",
+            device_builder_set_defaults,
+            "builder state kept on the host",
+        ),
+        (
+            "nvn:nvnDeviceBuilderSetFlags",
+            device_builder_set_flags,
+            "builder state kept on the host",
+        ),
+        (
+            "nvn:nvnDeviceBuilderGetFlags",
+            device_builder_get_flags,
+            "builder state kept on the host",
+        ),
+        (
+            "nvn:nvnDeviceInitialize",
+            device_initialize,
+            "true only when the host Vulkan device exists",
+        ),
+        (
+            "nvn:nvnDeviceGetFlags",
+            device_get_flags,
+            "flags the device was created with",
+        ),
+        (
+            "nvn:nvnDeviceGetInteger",
+            device_get_integer,
+            "answers only properties the host has established",
+        ),
     ];
     for (name, handler, claim) in table {
         s.register(name, *handler, claim);
     }
-    s.register("nvn:nvnDlssNetworkBuilderGetOptimalSettings", dlss_get_optimal_settings, "half the output resolution for the host upscaler");
-    s.register("nvn:nvnDlssNetworkBuilderGetStorageSize", dlss_storage_size, "one page; the host upscaler keeps its state on the host");
-    s.register("nvn:nvnDlssNetworkInitialize", dlss_initialize, "a host upscaler");
-    s.register("nvn:nvnDlssNetworkResize", ok_true, "the host upscaler takes any size");
+    s.register(
+        "nvn:nvnDlssNetworkBuilderGetOptimalSettings",
+        dlss_get_optimal_settings,
+        "half the output resolution for the host upscaler",
+    );
+    s.register(
+        "nvn:nvnDlssNetworkBuilderGetStorageSize",
+        dlss_storage_size,
+        "one page; the host upscaler keeps its state on the host",
+    );
+    s.register(
+        "nvn:nvnDlssNetworkInitialize",
+        dlss_initialize,
+        "a host upscaler",
+    );
+    s.register(
+        "nvn:nvnDlssNetworkResize",
+        ok_true,
+        "the host upscaler takes any size",
+    );
     s.register("nvn:nvnDlssNetworkFinalize", ok_zero, "nothing to release");
-    s.register_prefix("nvn:nvnDlssParametersSet", record_state, "upscaler parameters recorded on the host");
+    s.register_prefix(
+        "nvn:nvnDlssParametersSet",
+        record_state,
+        "upscaler parameters recorded on the host",
+    );
     for name in DEVICE_HINTS {
-        s.register(&format!("nvn:nvnDevice{name}"), ok_zero, "a hint or debug setting with no effect on host results");
+        s.register(
+            &format!("nvn:nvnDevice{name}"),
+            ok_zero,
+            "a hint or debug setting with no effect on host results",
+        );
     }
-    s.register("nvn:nvnDeviceGetCurrentTimestampInNanoseconds", device_timestamp_now, "the host clock");
-    s.register("nvn:nvnDeviceGetTimestampInNanoseconds", device_timestamp_of, "the report's own timestamp");
-    s.register("nvn:nvnDeviceGenerateDebugDomainId", device_debug_domain, "a fresh id per call");
-    s.register("nvn:nvnDeviceIsExternalDebuggerAttached", ok_zero, "no debugger is attached");
-    s.register("nvn:nvnQueueBuilderGetQueueMemorySize", queue_builder_get_queue_memory_size, "sum of the queue's memory areas, page aligned");
-    s.register("nvn:nvnQueueInitialize", queue_initialize, "a host queue on the Vulkan device");
+    s.register(
+        "nvn:nvnDeviceGetCurrentTimestampInNanoseconds",
+        device_timestamp_now,
+        "the host clock",
+    );
+    s.register(
+        "nvn:nvnDeviceGetTimestampInNanoseconds",
+        device_timestamp_of,
+        "the report's own timestamp",
+    );
+    s.register(
+        "nvn:nvnDeviceGenerateDebugDomainId",
+        device_debug_domain,
+        "a fresh id per call",
+    );
+    s.register(
+        "nvn:nvnDeviceIsExternalDebuggerAttached",
+        ok_zero,
+        "no debugger is attached",
+    );
+    s.register(
+        "nvn:nvnQueueBuilderGetQueueMemorySize",
+        queue_builder_get_queue_memory_size,
+        "sum of the queue's memory areas, page aligned",
+    );
+    s.register(
+        "nvn:nvnQueueInitialize",
+        queue_initialize,
+        "a host queue on the Vulkan device",
+    );
     for name in STATE_SETTERS {
-        s.register(&format!("nvn:nvn{name}"), record_state, "pure state setter recorded on the host");
+        s.register(
+            &format!("nvn:nvn{name}"),
+            record_state,
+            "pure state setter recorded on the host",
+        );
     }
     for name in STATE_GETTERS {
-        s.register(&format!("nvn:nvn{name}"), read_state, "returns what the matching setter recorded");
+        s.register(
+            &format!("nvn:nvn{name}"),
+            read_state,
+            "returns what the matching setter recorded",
+        );
     }
     for kind in BUILDERS {
-        s.register_prefix(&format!("nvn:nvn{kind}BuilderSet"), record_state, "builder state recorded on the host");
-        s.register_prefix(&format!("nvn:nvn{kind}BuilderGet"), read_state, "returns what the matching builder setter recorded");
+        s.register_prefix(
+            &format!("nvn:nvn{kind}BuilderSet"),
+            record_state,
+            "builder state recorded on the host",
+        );
+        s.register_prefix(
+            &format!("nvn:nvn{kind}BuilderGet"),
+            read_state,
+            "returns what the matching builder setter recorded",
+        );
     }
     for kind in LABELLED {
-        s.register(&format!("nvn:nvn{kind}SetDebugLabel"), set_debug_label, "debug labels kept for diagnostics");
+        s.register(
+            &format!("nvn:nvn{kind}SetDebugLabel"),
+            set_debug_label,
+            "debug labels kept for diagnostics",
+        );
     }
 }
 
 /// Builders: objects whose setters only accumulate state until an
 /// `Initialize` consumes it. Computed builder queries (storage sizes and the
 /// like) are registered by exact name and take precedence.
-const BUILDERS: &[&str] =
-    &["Buffer", "Event", "MemoryPool", "Program", "Queue", "Sampler", "Window", "DlssNetwork"];
+const BUILDERS: &[&str] = &[
+    "Buffer",
+    "Event",
+    "MemoryPool",
+    "Program",
+    "Queue",
+    "Sampler",
+    "Window",
+    "DlssNetwork",
+];
 
 const LABELLED: &[&str] = &[
-    "Buffer", "CommandBuffer", "Device", "MemoryPool", "Program", "Queue", "SamplerPool", "Sampler", "Sync",
-    "TexturePool", "Texture", "Window",
+    "Buffer",
+    "CommandBuffer",
+    "Device",
+    "MemoryPool",
+    "Program",
+    "Queue",
+    "SamplerPool",
+    "Sampler",
+    "Sync",
+    "TexturePool",
+    "Texture",
+    "Window",
 ];
 
 /// Procedures whose whole effect is the state they set on their object.

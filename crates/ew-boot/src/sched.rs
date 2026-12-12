@@ -99,7 +99,12 @@ impl Context {
 pub enum Status {
     Ready,
     /// Parked in a host service. `return_to` is the caller's return address.
-    Blocked { resume: Handler, timed: bool, return_to: u64, call: String },
+    Blocked {
+        resume: Handler,
+        timed: bool,
+        return_to: u64,
+        call: String,
+    },
     Exited,
 }
 
@@ -131,7 +136,11 @@ pub enum NoRunnable {
 impl Scheduler {
     pub fn new(main_object: u64, state: &State) -> Scheduler {
         Scheduler {
-            threads: vec![Thread { object: main_object, ctx: Context::save(state), status: Status::Ready }],
+            threads: vec![Thread {
+                object: main_object,
+                ctx: Context::save(state),
+                status: Status::Ready,
+            }],
             current: 0,
             slice_start: state.steps,
             switches: 0,
@@ -153,7 +162,9 @@ impl Scheduler {
             .host
             .threads
             .iter()
-            .filter(|(object, info)| info.started && !info.exited && !self.threads.iter().any(|t| t.object == **object))
+            .filter(|(object, info)| {
+                info.started && !info.exited && !self.threads.iter().any(|t| t.object == **object)
+            })
             .map(|(&object, info)| (object, info.arg, info.stack_top, info.entry))
             .collect();
         for (object, arg, stack_top, entry) in fresh {
@@ -170,7 +181,11 @@ impl Scheduler {
             ctx.fpcr = 0;
             ctx.fpsr = 0;
             ctx.tpidrro = new_tls(state, handle_for(self.created), object).unwrap_or(0);
-            self.threads.push(Thread { object, ctx, status: Status::Ready });
+            self.threads.push(Thread {
+                object,
+                ctx,
+                status: Status::Ready,
+            });
             self.created += 1;
         }
     }
@@ -201,7 +216,12 @@ impl Scheduler {
                         self.enter(state, i);
                         return Ok(());
                     }
-                    Status::Blocked { resume, timed, return_to, call } => {
+                    Status::Blocked {
+                        resume,
+                        timed,
+                        return_to,
+                        call,
+                    } => {
                         any_live = true;
                         self.threads[i].ctx.load(state);
                         state.host.thread_object = self.threads[i].object;
@@ -222,7 +242,12 @@ impl Scheduler {
                             HostResult::Block { resume, timed: t } => {
                                 any_timed |= t;
                                 self.threads[i].ctx = Context::save(state);
-                                self.threads[i].status = Status::Blocked { resume, timed: t, return_to, call };
+                                self.threads[i].status = Status::Blocked {
+                                    resume,
+                                    timed: t,
+                                    return_to,
+                                    call,
+                                };
                             }
                             HostResult::Unavailable(message) => {
                                 return Err(NoRunnable::Fault { call, message });
@@ -241,7 +266,11 @@ impl Scheduler {
             // Only the clock can release a thread now. Sleep briefly instead of
             // spinning, then look again.
             idle_rounds += 1;
-            std::thread::sleep(std::time::Duration::from_micros(if idle_rounds < 64 { 100 } else { 1000 }));
+            std::thread::sleep(std::time::Duration::from_micros(if idle_rounds < 64 {
+                100
+            } else {
+                1000
+            }));
         }
     }
 
@@ -262,7 +291,11 @@ impl Scheduler {
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let pc = if i == self.current { state.pc } else { t.ctx.pc };
+                let pc = if i == self.current {
+                    state.pc
+                } else {
+                    t.ctx.pc
+                };
                 let what = match &t.status {
                     _ if i == self.current => "running".to_string(),
                     Status::Ready => "ready".to_string(),
@@ -271,7 +304,12 @@ impl Scheduler {
                     }
                     Status::Exited => "exited".to_string(),
                 };
-                let entry = state.host.threads.get(&t.object).map(|i| i.entry).unwrap_or(0);
+                let entry = state
+                    .host
+                    .threads
+                    .get(&t.object)
+                    .map(|i| i.entry)
+                    .unwrap_or(0);
                 // Callers, from the frame-pointer chain: the return address of
                 // the blocked call, then each saved link register.
                 let (mut fp, ret) = match &t.status {
@@ -281,18 +319,27 @@ impl Scheduler {
                 };
                 let read = |a: u64| {
                     let o = a as usize;
-                    state.mem.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                    state
+                        .mem
+                        .get(o..o + 8)
+                        .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
                 };
                 let mut chain = vec![format!("0x{ret:x}")];
                 for _ in 0..10 {
-                    let (Some(next), Some(lr)) = (read(fp), read(fp.wrapping_add(8))) else { break };
+                    let (Some(next), Some(lr)) = (read(fp), read(fp.wrapping_add(8))) else {
+                        break;
+                    };
                     if lr == 0 || next <= fp {
                         break;
                     }
                     chain.push(format!("0x{lr:x}"));
                     fp = next;
                 }
-                format!("thread 0x{:x} (entry 0x{entry:x}) {what}, pc 0x{pc:x}, callers {}", t.object, chain.join(" < "))
+                format!(
+                    "thread 0x{:x} (entry 0x{entry:x}) {what}, pc 0x{pc:x}, callers {}",
+                    t.object,
+                    chain.join(" < ")
+                )
             })
             .collect()
     }

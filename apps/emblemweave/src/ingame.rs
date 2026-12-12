@@ -45,7 +45,20 @@ pub struct Ingame {
 
 impl Default for Ingame {
     fn default() -> Self {
-        Ingame { open: false, tab: Tab::Quick, running: false, branded: None, fps: None, log_from: 0, last_check: Instant::now() - Duration::from_secs(10), key_down: false, pad_down: false, paused: false, confirm_stop: false, shot_at: None }
+        Ingame {
+            open: false,
+            tab: Tab::Quick,
+            running: false,
+            branded: None,
+            fps: None,
+            log_from: 0,
+            last_check: Instant::now() - Duration::from_secs(10),
+            key_down: false,
+            pad_down: false,
+            paused: false,
+            confirm_stop: false,
+            shot_at: None,
+        }
     }
 }
 
@@ -156,7 +169,10 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             }
         }
         if app.ingame.running && !was {
-            app.notify("Game started: press F10, or Back + RB on a controller, for the EmblemWeave menu", Tone::Ok);
+            app.notify(
+                "Game started: press F10, or Back + RB on a controller, for the EmblemWeave menu",
+                Tone::Ok,
+            );
         }
         if !app.ingame.running {
             app.ingame.open = false;
@@ -252,9 +268,15 @@ fn display(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
             }
         });
         ui.add_space(6.0);
-        let mut w: u32 = ini_get(&ini, "display", "render_width").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let mut h: u32 = ini_get(&ini, "display", "render_height").and_then(|v| v.parse().ok()).unwrap_or(0);
-        ui.label(crate::i18n::text("Picture size (0 = the window's size when the game starts):"));
+        let mut w: u32 = ini_get(&ini, "display", "render_width")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let mut h: u32 = ini_get(&ini, "display", "render_height")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        ui.label(crate::i18n::text(
+            "Picture size (0 = the window's size when the game starts):",
+        ));
         ui.horizontal(|ui| {
             let a = ui.add(egui::DragValue::new(&mut w).range(0..=7680).suffix(" wide"));
             let b = ui.add(egui::DragValue::new(&mut h).range(0..=4320).suffix(" high"));
@@ -269,7 +291,11 @@ fn display(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                 }
             }
         });
-        ui.label(crate::i18n::text("The picture size applies the next time the game starts.").size(12.0).color(p.muted));
+        ui.label(
+            crate::i18n::text("The picture size applies the next time the game starts.")
+                .size(12.0)
+                .color(p.muted),
+        );
     });
     widgets::section(ui, p, "Frame rate counter", |ui| {
         let mut on = ini_get(&ini, "fps", "show").as_deref() == Some("1");
@@ -286,13 +312,21 @@ fn controls(ui: &mut egui::Ui, p: &crate::theme::Palette) {
     widgets::section(ui, p, "Controls", |ui| {
         ui.label(crate::i18n::text("Keyboard and controller buttons can be rebound in the game's own settings: press F1 in the game, then Controls. The launcher's Controls page holds EmblemWeave's own bindings."));
         ui.add_space(6.0);
-        egui::Grid::new("default-keys").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-            for (k, what) in [("F10, or Back + RB", "this menu"), ("F1", "the game's own settings"), ("F2", "frame rate counter"), ("Alt+Enter", "window / full screen")] {
-                ui.label(crate::i18n::text(k).font(theme::mono(13.0)).color(p.ink));
-                ui.label(what);
-                ui.end_row();
-            }
-        });
+        egui::Grid::new("default-keys")
+            .num_columns(2)
+            .spacing([16.0, 4.0])
+            .show(ui, |ui| {
+                for (k, what) in [
+                    ("F10, or Back + RB", "this menu"),
+                    ("F1", "the game's own settings"),
+                    ("F2", "frame rate counter"),
+                    ("Alt+Enter", "window / full screen"),
+                ] {
+                    ui.label(crate::i18n::text(k).font(theme::mono(13.0)).color(p.ink));
+                    ui.label(what);
+                    ui.end_row();
+                }
+            });
     });
 }
 
@@ -323,7 +357,9 @@ fn game_log_len() -> u64 {
 fn refresh_title(pid: u32, ingame: &mut Ingame) {
     use std::io::{Read, Seek, SeekFrom};
     let Some(path) = game_log_path() else { return };
-    let Ok(meta) = std::fs::metadata(&path) else { return };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return;
+    };
     let len = meta.len();
     if ingame.log_from == 0 || len < ingame.log_from {
         ingame.log_from = len;
@@ -338,8 +374,13 @@ fn refresh_title(pid: u32, ingame: &mut Ingame) {
         }
     }
     ingame.log_from = len;
-    let Some(n) = text.rsplit("gfx: fps ").next() else { return };
-    let n = n.split(|c: char| !(c.is_ascii_digit() || c == '.')).next().unwrap_or_default();
+    let Some(n) = text.rsplit("gfx: fps ").next() else {
+        return;
+    };
+    let n = n
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .next()
+        .unwrap_or_default();
     let Ok(fps) = n.parse::<f32>() else { return };
     if ingame.fps != Some(fps) {
         ingame.fps = Some(fps);
@@ -355,9 +396,16 @@ fn refresh_title(_pid: u32, _ingame: &mut Ingame) {}
 pub mod session {
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::*;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
-    use windows_sys::Win32::System::Threading::{OpenProcess, OpenThread, ResumeThread, SuspendThread, TerminateProcess, PROCESS_TERMINATE, THREAD_SUSPEND_RESUME};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenThread, ResumeThread, SuspendThread, TerminateProcess, PROCESS_TERMINATE,
+        THREAD_SUSPEND_RESUME,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+    };
 
     fn threads(pid: u32) -> Vec<u32> {
         let mut out = Vec::new();
@@ -390,7 +438,11 @@ pub mod session {
                 if h.is_null() {
                     continue;
                 }
-                let r = if pause { SuspendThread(h) } else { ResumeThread(h) };
+                let r = if pause {
+                    SuspendThread(h)
+                } else {
+                    ResumeThread(h)
+                };
                 if r != u32::MAX {
                     n += 1;
                 }
@@ -436,7 +488,11 @@ pub mod session {
 
     /// The game's largest visible window.
     pub fn window(pid: u32) -> Option<HWND> {
-        let mut f = Find { pid, best: std::ptr::null_mut(), area: 0 };
+        let mut f = Find {
+            pid,
+            best: std::ptr::null_mut(),
+            area: 0,
+        };
         unsafe { EnumWindows(Some(each), &mut f as *mut Find as LPARAM) };
         (!f.best.is_null()).then_some(f.best)
     }
@@ -454,14 +510,33 @@ pub mod session {
     /// window carries its own icon otherwise. Returns whether a window was
     /// found.
     pub fn brand(pid: u32, title: &str) -> bool {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{LoadImageW, SendMessageW, SetWindowTextW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            LoadImageW, SendMessageW, SetWindowTextW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+            LR_LOADFROMFILE, WM_SETICON,
+        };
         let Some(w) = window(pid) else { return false };
-        let Some(path) = icon_file() else { return false };
+        let Some(path) = icon_file() else {
+            return false;
+        };
         use std::os::windows::ffi::OsStrExt;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         unsafe {
-            let big = LoadImageW(std::ptr::null_mut(), wide.as_ptr(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
-            let small = LoadImageW(std::ptr::null_mut(), wide.as_ptr(), IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+            let big = LoadImageW(
+                std::ptr::null_mut(),
+                wide.as_ptr(),
+                IMAGE_ICON,
+                32,
+                32,
+                LR_LOADFROMFILE,
+            );
+            let small = LoadImageW(
+                std::ptr::null_mut(),
+                wide.as_ptr(),
+                IMAGE_ICON,
+                16,
+                16,
+                LR_LOADFROMFILE,
+            );
             if !big.is_null() {
                 SendMessageW(w, WM_SETICON, ICON_BIG as usize, big as isize);
             }
@@ -520,7 +595,15 @@ pub mod session {
             info.bmiHeader.biBitCount = 32;
             info.bmiHeader.biCompression = BI_RGB;
             let mut px = vec![0u8; (width * height * 4) as usize];
-            let got = GetDIBits(mem, bmp, 0, height as u32, px.as_mut_ptr() as _, &mut info, DIB_RGB_COLORS);
+            let got = GetDIBits(
+                mem,
+                bmp,
+                0,
+                height as u32,
+                px.as_mut_ptr() as _,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
             SelectObject(mem, old);
             DeleteObject(bmp);
             DeleteDC(mem);
@@ -533,7 +616,10 @@ pub mod session {
                 c[3] = 255;
             }
             // An all-black picture means the window could not draw itself here.
-            if px.chunks_exact(4).all(|c| c[0] == 0 && c[1] == 0 && c[2] == 0) {
+            if px
+                .chunks_exact(4)
+                .all(|c| c[0] == 0 && c[1] == 0 && c[2] == 0)
+            {
                 return None;
             }
             Some((width as u32, height as u32, px))
@@ -543,7 +629,11 @@ pub mod session {
 
 /// Where screenshots go: Pictures\EmblemWeave.
 pub fn screenshot_dir() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Pictures").join("EmblemWeave")
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join("Pictures")
+        .join("EmblemWeave")
 }
 
 fn game_pid() -> Option<u32> {
@@ -625,7 +715,11 @@ fn session_bar(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette, ctx:
             }
         });
         if app.ingame.paused {
-            ui.label(crate::i18n::text("Paused: the game and its sound are frozen until you resume.").size(12.0).color(p.muted));
+            ui.label(
+                crate::i18n::text("Paused: the game and its sound are frozen until you resume.")
+                    .size(12.0)
+                    .color(p.muted),
+            );
         }
     }
 }
@@ -637,15 +731,24 @@ mod tests {
     #[ignore]
     fn live_brand() {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW;
-        let pid = crate::cheats::process::find(crate::cheats::GAME_EXE).expect("start the game first");
-        assert!(super::session::brand(pid, "EmblemWeave — Fire Emblem: Fortune's Weave"));
+        let pid =
+            crate::cheats::process::find(crate::cheats::GAME_EXE).expect("start the game first");
+        assert!(super::session::brand(
+            pid,
+            "EmblemWeave — Fire Emblem: Fortune's Weave"
+        ));
         let w = super::session::window(pid).unwrap();
         let mut buf = [0u16; 256];
         let n = unsafe { GetWindowTextW(w, buf.as_mut_ptr(), 256) } as usize;
         println!("title now: {}", String::from_utf16_lossy(&buf[..n]));
         std::thread::sleep(std::time::Duration::from_millis(500));
-        if let (Some((w, h, px)), Ok(out)) = (super::session::capture(pid), std::env::var("EW_SHOT")) {
-            image::RgbaImage::from_raw(w, h, px).unwrap().save(out).unwrap();
+        if let (Some((w, h, px)), Ok(out)) =
+            (super::session::capture(pid), std::env::var("EW_SHOT"))
+        {
+            image::RgbaImage::from_raw(w, h, px)
+                .unwrap()
+                .save(out)
+                .unwrap();
         }
     }
 }

@@ -128,10 +128,19 @@ fn game_data(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, rescan: &mut 
             Pick::Dump,
         );
         ui.horizontal(|ui| {
-            if widgets::button(ui, p, "Detect again", app.running(JobKind::Detect).is_none()).clicked() {
+            if widgets::button(
+                ui,
+                p,
+                "Detect again",
+                app.running(JobKind::Detect).is_none(),
+            )
+            .clicked()
+            {
                 *rescan = true;
             }
-            if app.running(JobKind::Detect).is_some() && widgets::button(ui, p, "Cancel", true).clicked() {
+            if app.running(JobKind::Detect).is_some()
+                && widgets::button(ui, p, "Cancel", true).clicked()
+            {
                 app.confirm = Some(crate::Confirm::CancelJob(JobKind::Detect));
             }
             if let Some(job) = app.running(JobKind::Detect) {
@@ -140,9 +149,13 @@ fn game_data(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, rescan: &mut 
                     ui.spinner();
                 } else {
                     ui.label(
-                        crate::i18n::text(format!("{} of {}", crate::fmt_size(copied), crate::fmt_size(total)))
-                            .size(12.5)
-                            .color(p.body),
+                        crate::i18n::text(format!(
+                            "{} of {}",
+                            crate::fmt_size(copied),
+                            crate::fmt_size(total)
+                        ))
+                        .size(12.5)
+                        .color(p.body),
                     );
                 }
             }
@@ -150,7 +163,8 @@ fn game_data(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, rescan: &mut 
         // A package is unpacked before anything else can be checked: show how
         // far that has got and how much of it is left.
         if let Some(job) = app.running(JobKind::Detect) {
-            let (copied, total, message) = job.snapshot(|pr| (pr.copied, pr.total, pr.message.clone()));
+            let (copied, total, message) =
+                job.snapshot(|pr| (pr.copied, pr.total, pr.message.clone()));
             if total > 0 {
                 ui.add_space(theme::SPACE_XS);
                 widgets::progress_bar(ui, p, Some(copied as f32 / total.max(1) as f32));
@@ -158,18 +172,56 @@ fn game_data(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, rescan: &mut 
                 ui.add_space(theme::SPACE_XS);
             }
         }
-        egui::CollapsingHeader::new(crate::i18n::text("Individual locations").color(p.body)).show(ui, |ui| {
-            ui.label(
-                crate::i18n::text("Leave empty to detect from the game folder.")
-                    .size(12.5)
-                    .color(p.muted),
-            );
-            *rescan |= path_row(ui, p, "ExeFS", &mut app.config.paths.exefs, "folder containing main, sdk, main.npdm", Pick::Folder);
-            *rescan |= path_row(ui, p, "RomFS", &mut app.config.paths.romfs, "folder containing Fs.bin.zst and the asset folders", Pick::Folder);
-            *rescan |= path_row(ui, p, "Add-on content", &mut app.config.paths.dlc, "folder with <title id>/<n>/romfs packs (optional)", Pick::Folder);
-            *rescan |= path_row(ui, p, "control.nacp", &mut app.config.paths.nacp, "the title metadata file", Pick::Nacp);
-            *rescan |= path_row(ui, p, "Decoded module", &mut app.config.paths.decoded, "folder with text.bin, rodata.bin, data.bin", Pick::Folder);
-        });
+        egui::CollapsingHeader::new(crate::i18n::text("Individual locations").color(p.body)).show(
+            ui,
+            |ui| {
+                ui.label(
+                    crate::i18n::text("Leave empty to detect from the game folder.")
+                        .size(12.5)
+                        .color(p.muted),
+                );
+                *rescan |= path_row(
+                    ui,
+                    p,
+                    "ExeFS",
+                    &mut app.config.paths.exefs,
+                    "folder containing main, sdk, main.npdm",
+                    Pick::Folder,
+                );
+                *rescan |= path_row(
+                    ui,
+                    p,
+                    "RomFS",
+                    &mut app.config.paths.romfs,
+                    "folder containing Fs.bin.zst and the asset folders",
+                    Pick::Folder,
+                );
+                *rescan |= path_row(
+                    ui,
+                    p,
+                    "Add-on content",
+                    &mut app.config.paths.dlc,
+                    "folder with <title id>/<n>/romfs packs (optional)",
+                    Pick::Folder,
+                );
+                *rescan |= path_row(
+                    ui,
+                    p,
+                    "control.nacp",
+                    &mut app.config.paths.nacp,
+                    "the title metadata file",
+                    Pick::Nacp,
+                );
+                *rescan |= path_row(
+                    ui,
+                    p,
+                    "Decoded module",
+                    &mut app.config.paths.decoded,
+                    "folder with text.bin, rodata.bin, data.bin",
+                    Pick::Folder,
+                );
+            },
+        );
     });
 }
 
@@ -223,7 +275,10 @@ fn profile(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             "Profile name",
             "The local user. Its account identifier, and so the save data, derive from it.",
             |ui| {
-                ui.add(egui::TextEdit::singleline(&mut app.config.system.user_name).desired_width(200.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.config.system.user_name)
+                        .desired_width(200.0),
+                );
             },
         );
     });
@@ -247,7 +302,11 @@ fn region(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     .width(200.0)
                     .show_ui(ui, |ui| {
                         for (code, name) in LANGUAGES {
-                            ui.selectable_value(&mut app.config.system.language, code.to_string(), format!("{name}  ({code})"));
+                            ui.selectable_value(
+                                &mut app.config.system.language,
+                                code.to_string(),
+                                format!("{name}  ({code})"),
+                            );
                         }
                     });
             },
@@ -305,7 +364,10 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::RichText::new(if count == 0 {
                     "No add-on packs found".to_string()
                 } else {
-                    format!("{count} add-on pack{} detected", if count == 1 { "" } else { "s" })
+                    format!(
+                        "{count} add-on pack{} detected",
+                        if count == 1 { "" } else { "s" }
+                    )
                 })
                 .font(theme::semibold(13.5))
                 .color(if count == 0 { p.muted } else { p.ink }),
@@ -328,7 +390,9 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         let (zone, zone_response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.0), egui::Sense::hover());
         let hovering_files = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        let over_zone = zone_response.hover_pos().is_some_and(|pos| zone.contains(pos));
+        let over_zone = zone_response
+            .hover_pos()
+            .is_some_and(|pos| zone.contains(pos));
         draw_drop_zone(ui, p, zone, hovering_files && over_zone, busy);
         if over_zone && !busy {
             if let Some(path) = take_dropped(ui) {
@@ -404,7 +468,13 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
 
 fn draw_drop_zone(ui: &egui::Ui, p: &theme::Palette, rect: egui::Rect, hot: bool, busy: bool) {
     let painter = ui.painter();
-    let fill = if hot { theme::alpha(p.accent, 26) } else if busy { p.panel } else { p.bg_deep };
+    let fill = if hot {
+        theme::alpha(p.accent, 26)
+    } else if busy {
+        p.panel
+    } else {
+        p.bg_deep
+    };
     painter.rect_filled(rect, egui::CornerRadius::same(theme::RADIUS_S), fill);
     let stroke = if hot { p.accent_hi } else { p.line_strong };
     painter.rect_stroke(
@@ -438,8 +508,12 @@ fn draw_drop_zone(ui: &egui::Ui, p: &theme::Palette, rect: egui::Rect, hot: bool
 
 /// The first path dropped on the zone this frame.
 fn take_dropped(ui: &egui::Ui) -> Option<std::path::PathBuf> {
-    let dropped = ui.ctx().input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
-    dropped.into_iter().find_map(|f| Some(f.path().to_path_buf()))
+    let dropped = ui
+        .ctx()
+        .input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+    dropped
+        .into_iter()
+        .find_map(|f| Some(f.path().to_path_buf()))
 }
 
 fn open_folder(dir: &std::path::Path) {
@@ -466,12 +540,19 @@ fn pack_row(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, pack: &crate::
     let open = app.dlc_ui.open.as_ref() == Some(&key);
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(pack.title()).font(theme::semibold(13.5)).color(p.ink));
+        ui.label(
+            egui::RichText::new(pack.title())
+                .font(theme::semibold(13.5))
+                .color(p.ink),
+        );
         widgets::pill(ui, p, "Installed", Tone::Ok);
         ui.label(
-            egui::RichText::new(format!("{:016X}", u64::from_str_radix(&pack.id, 16).unwrap_or(0)))
-                .font(theme::mono(11.5))
-                .color(p.muted),
+            egui::RichText::new(format!(
+                "{:016X}",
+                u64::from_str_radix(&pack.id, 16).unwrap_or(0)
+            ))
+            .font(theme::mono(11.5))
+            .color(p.muted),
         );
         ui.label(
             egui::RichText::new(format!(
@@ -490,12 +571,37 @@ fn pack_row(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, pack: &crate::
     });
     if open {
         let index = pack.index.as_ref();
-        widgets::kv(ui, p, "Content folder", if pack.slot.is_empty() { "<id>/romfs" } else { "<id>/<n>/romfs" });
+        widgets::kv(
+            ui,
+            p,
+            "Content folder",
+            if pack.slot.is_empty() {
+                "<id>/romfs"
+            } else {
+                "<id>/<n>/romfs"
+            },
+        );
         if !pack.slot.is_empty() {
             widgets::kv(ui, p, "Content index", &pack.slot);
         }
-        widgets::kv(ui, p, "Contents name", index.map(|i| i.contents.as_str()).filter(|s| !s.is_empty()).unwrap_or("not in the index"));
-        widgets::kv(ui, p, "Release name", index.map(|i| i.release.as_str()).filter(|s| !s.is_empty()).unwrap_or("not in the index"));
+        widgets::kv(
+            ui,
+            p,
+            "Contents name",
+            index
+                .map(|i| i.contents.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("not in the index"),
+        );
+        widgets::kv(
+            ui,
+            p,
+            "Release name",
+            index
+                .map(|i| i.release.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("not in the index"),
+        );
         widgets::kv(
             ui,
             p,
@@ -533,14 +639,28 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     .striped(true)
                     .show(ui, |ui| {
                         for h in ["File", "Module", "Compression", "Image size", "Status"] {
-                            ui.label(crate::i18n::text(h).font(theme::semibold(12.0)).color(p.muted));
+                            ui.label(
+                                crate::i18n::text(h)
+                                    .font(theme::semibold(12.0))
+                                    .color(p.muted),
+                            );
                         }
                         ui.end_row();
                         for m in &exefs.modules {
-                            ui.label(crate::i18n::text(&m.file_name).font(theme::mono(12.5)).color(p.ink));
+                            ui.label(
+                                crate::i18n::text(&m.file_name)
+                                    .font(theme::mono(12.5))
+                                    .color(p.ink),
+                            );
                             ui.label(crate::i18n::text(&m.module_name).color(p.body));
                             ui.label(crate::i18n::text(m.compressions.join(" + ")).color(p.body));
-                            ui.label(crate::i18n::text(format!("{:.1} MiB", m.image_size() as f64 / 1048576.0)).font(theme::mono(12.5)));
+                            ui.label(
+                                crate::i18n::text(format!(
+                                    "{:.1} MiB",
+                                    m.image_size() as f64 / 1048576.0
+                                ))
+                                .font(theme::mono(12.5)),
+                            );
                             let (t, tone) = if m.file_name == "main" {
                                 ("game code", Tone::Accent)
                             } else if m.is_zbic() {
@@ -569,16 +689,28 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 for s in &app.game.segments {
                     let tone = if s.ok() { Tone::Ok } else { Tone::Bad };
                     let detail = match (s.actual, s.declared) {
-                        (Some(a), Some(d)) if a == d => format!("{} bytes, matches the header", crate::fmt_count(a)),
-                        (Some(a), Some(d)) => format!("{} bytes, header declares {}", crate::fmt_count(a), crate::fmt_count(d)),
+                        (Some(a), Some(d)) if a == d => {
+                            format!("{} bytes, matches the header", crate::fmt_count(a))
+                        }
+                        (Some(a), Some(d)) => format!(
+                            "{} bytes, header declares {}",
+                            crate::fmt_count(a),
+                            crate::fmt_count(d)
+                        ),
                         (None, _) => "missing".to_string(),
-                        (Some(a), None) => format!("{} bytes, no header to compare", crate::fmt_count(a)),
+                        (Some(a), None) => {
+                            format!("{} bytes, no header to compare", crate::fmt_count(a))
+                        }
                     };
                     widgets::status_line(ui, p, tone, s.name, &detail);
                 }
                 ui.add_space(theme::SPACE_S);
                 let busy = app.running(JobKind::Decode).is_some();
-                let label = if app.game.decoded.is_some() { "Decode again" } else { "Decode main module" };
+                let label = if app.game.decoded.is_some() {
+                    "Decode again"
+                } else {
+                    "Decode main module"
+                };
                 if widgets::button(ui, p, label, app.game.exefs.is_some() && !busy)
                     .on_hover_text(crate::i18n::tr("Runs the ZBIC bridge, which is built into the launcher and needs Python's zbic package. Output goes to %APPDATA%\\EmblemWeave\\work; your dump is only read."))
                     .clicked()
@@ -602,20 +734,33 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 ui,
                 p,
                 "Engine",
-                &engine.as_ref().map(|r| r.display().to_string()).unwrap_or_else(|| "not found".into()),
+                &engine
+                    .as_ref()
+                    .map(|r| r.display().to_string())
+                    .unwrap_or_else(|| "not found".into()),
             );
             ui.label(crate::i18n::text("Keep one engine folder anywhere on disk: a new launcher then reuses it instead of a full rebuild.").size(12.5).color(p.muted));
             let engine_path_id = egui::Id::new("setup-engine-path");
-            let mut typed = ui.ctx().data(|d| d.get_temp::<String>(engine_path_id)).unwrap_or_default();
+            let mut typed = ui
+                .ctx()
+                .data(|d| d.get_temp::<String>(engine_path_id))
+                .unwrap_or_default();
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut typed).hint_text(crate::i18n::tr("…/engine/fefw-recomp")).desired_width(340.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut typed)
+                        .hint_text(crate::i18n::tr("…/engine/fefw-recomp"))
+                        .desired_width(340.0),
+                );
                 if widgets::button(ui, p, "Use this path", true).clicked() {
                     let text = typed.trim().to_string();
                     if text.is_empty() {
                         app.notify("Paste the engine folder path first.", Tone::Warn);
                     } else {
                         match crate::engine::remember_root(std::path::Path::new(&text)) {
-                            Ok(root) => app.notify(format!("Using the engine in {}", root.display()), Tone::Ok),
+                            Ok(root) => app.notify(
+                                format!("Using the engine in {}", root.display()),
+                                Tone::Ok,
+                            ),
                             Err(e) => app.notify(e, Tone::Bad),
                         }
                     }
@@ -624,13 +769,22 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui.ctx().data_mut(|d| d.insert_temp(engine_path_id, typed));
             ui.horizontal(|ui| {
                 if widgets::button(ui, p, "Use another engine folder…", true).clicked() {
-                    if let Some(dir) = rfd::FileDialog::new().set_title("Choose an engine folder (engine\\fefw-recomp)").pick_folder() {
+                    if let Some(dir) = rfd::FileDialog::new()
+                        .set_title("Choose an engine folder (engine\\fefw-recomp)")
+                        .pick_folder()
+                    {
                         match crate::engine::remember_root(&dir) {
-                            Ok(root) => app.notify(format!("Using the engine in {}", root.display()), Tone::Ok),
+                            Ok(root) => app.notify(
+                                format!("Using the engine in {}", root.display()),
+                                Tone::Ok,
+                            ),
                             Err(e) => app.notify(e, Tone::Bad),
                         }
                     } else {
-                        app.notify("The folder picker did not open. Paste the path above instead.", Tone::Warn);
+                        app.notify(
+                            "The folder picker did not open. Paste the path above instead.",
+                            Tone::Warn,
+                        );
                     }
                 }
                 if let Some(root) = &engine {
@@ -677,7 +831,10 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                         });
                 },
             );
-            if let (Some(forced), Some(best)) = (crate::cpu::forced(&app.config.build.cpu_variant), automatic_best) {
+            if let (Some(forced), Some(best)) = (
+                crate::cpu::forced(&app.config.build.cpu_variant),
+                automatic_best,
+            ) {
                 if !crate::cpu::supports(best, forced) {
                     ui.label(
                         egui::RichText::new(format!(
@@ -701,18 +858,40 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         "how the game's memory and boot test are limited",
         false,
         |ui| {
-            widgets::setting_row(ui, p, "Instruction budget", "A boot test stops after this many guest instructions.", |ui| {
-                let mut millions = (app.config.runtime.max_steps / 1_000_000) as f32;
-                if widgets::Slider::new(&mut millions, 1.0..=2000.0).suffix(" M").logarithmic(true).show(ui, p).changed() {
-                    app.config.runtime.max_steps = millions.round() as u64 * 1_000_000;
-                }
-            });
-            widgets::setting_row(ui, p, "Guest heap", "Memory reserved for the game's heap, committed only as used.", |ui| {
-                let mut heap = app.config.runtime.heap_mib as f32;
-                if widgets::Slider::new(&mut heap, 256.0..=8192.0).suffix(" MiB").logarithmic(true).show(ui, p).changed() {
-                    app.config.runtime.heap_mib = heap.round() as u64;
-                }
-            });
+            widgets::setting_row(
+                ui,
+                p,
+                "Instruction budget",
+                "A boot test stops after this many guest instructions.",
+                |ui| {
+                    let mut millions = (app.config.runtime.max_steps / 1_000_000) as f32;
+                    if widgets::Slider::new(&mut millions, 1.0..=2000.0)
+                        .suffix(" M")
+                        .logarithmic(true)
+                        .show(ui, p)
+                        .changed()
+                    {
+                        app.config.runtime.max_steps = millions.round() as u64 * 1_000_000;
+                    }
+                },
+            );
+            widgets::setting_row(
+                ui,
+                p,
+                "Guest heap",
+                "Memory reserved for the game's heap, committed only as used.",
+                |ui| {
+                    let mut heap = app.config.runtime.heap_mib as f32;
+                    if widgets::Slider::new(&mut heap, 256.0..=8192.0)
+                        .suffix(" MiB")
+                        .logarithmic(true)
+                        .show(ui, p)
+                        .changed()
+                    {
+                        app.config.runtime.heap_mib = heap.round() as u64;
+                    }
+                },
+            );
         },
     );
 
@@ -724,11 +903,21 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         "what it does while the game runs",
         false,
         |ui| {
-            widgets::setting_row(ui, p, "Minimize on play", "Hide EmblemWeave while the game is running; restore it from the taskbar.", |ui| {
-                widgets::toggle(ui, p, &mut app.config.minimize_on_play);
-            });
+            widgets::setting_row(
+                ui,
+                p,
+                "Minimize on play",
+                "Hide EmblemWeave while the game is running; restore it from the taskbar.",
+                |ui| {
+                    widgets::toggle(ui, p, &mut app.config.minimize_on_play);
+                },
+            );
             ui.add_space(theme::SPACE_XS);
-            ui.label(crate::i18n::text("Saving, importing and the save editor are on the Saves page.").size(12.5).color(p.muted));
+            ui.label(
+                crate::i18n::text("Saving, importing and the save editor are on the Saves page.")
+                    .size(12.5)
+                    .color(p.muted),
+            );
         },
     );
 
@@ -752,10 +941,20 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             }
             ui.add_space(theme::SPACE_XS);
             if let Some(dir) = crate::config::Config::dir() {
-                widgets::kv(ui, p, "This copy keeps settings and saves in", &dir.display().to_string());
+                widgets::kv(
+                    ui,
+                    p,
+                    "This copy keeps settings and saves in",
+                    &dir.display().to_string(),
+                );
             }
             if let Some(root) = crate::engine::root() {
-                widgets::kv(ui, p, "The engine and its build", &root.display().to_string());
+                widgets::kv(
+                    ui,
+                    p,
+                    "The engine and its build",
+                    &root.display().to_string(),
+                );
             }
         },
     );
@@ -798,7 +997,12 @@ pub(crate) fn saves_section(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::
                     &format!("{} (differs from above)", effective.display()),
                 );
             } else {
-                widgets::kv(ui, p, "Effective (fefw.ini)", &effective.display().to_string());
+                widgets::kv(
+                    ui,
+                    p,
+                    "Effective (fefw.ini)",
+                    &effective.display().to_string(),
+                );
             }
         }
         widgets::kv(
@@ -828,16 +1032,34 @@ pub(crate) fn saves_section(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::
         let found = app.saves_ui.sources.clone();
 
         ui.horizontal(|ui| {
-            ui.label(crate::i18n::text("Emulator saves").font(theme::semibold(13.0)).color(p.ink));
-            if widgets::button(ui, p, "Scan again", true).on_hover_text(crate::i18n::tr("Looks in Switch emulator save folders")).clicked() {
+            ui.label(
+                crate::i18n::text("Emulator saves")
+                    .font(theme::semibold(13.0))
+                    .color(p.ink),
+            );
+            if widgets::button(ui, p, "Scan again", true)
+                .on_hover_text(crate::i18n::tr("Looks in Switch emulator save folders"))
+                .clicked()
+            {
                 let survey = crate::saves::survey_here(title);
                 app.saves_ui.sources = survey.saves;
                 app.saves_ui.empty_sources = survey.empty;
                 app.saves_ui.sources_title = Some(title);
                 app.saves_ui.sources_at = now;
             }
-            if !found.is_empty() && widgets::primary_button(ui, p, "Import newest", true).on_hover_text(crate::i18n::tr("Imports the most recently written emulator save above")).clicked() {
-                message = Some(import_notice(crate::saves::import(&found[0].path, &save_dir, title, &stamp())));
+            if !found.is_empty()
+                && widgets::primary_button(ui, p, "Import newest", true)
+                    .on_hover_text(crate::i18n::tr(
+                        "Imports the most recently written emulator save above",
+                    ))
+                    .clicked()
+            {
+                message = Some(import_notice(crate::saves::import(
+                    &found[0].path,
+                    &save_dir,
+                    title,
+                    &stamp(),
+                )));
             }
         });
         if found.is_empty() {

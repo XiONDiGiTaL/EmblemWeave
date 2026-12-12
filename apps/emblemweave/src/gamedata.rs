@@ -512,7 +512,11 @@ pub fn overlay_identity(nup_path: &Path) -> Result<OverlayIdentity, String> {
         ));
     };
     // fefw.ini spells the path with `/`, the build with `\`; both must give one key, or Play re-checks the overlay forever.
-    let shown = nup_path.components().collect::<PathBuf>().display().to_string();
+    let shown = nup_path
+        .components()
+        .collect::<PathBuf>()
+        .display()
+        .to_string();
     let modified = std::fs::metadata(nup_path)
         .and_then(|m| m.modified())
         .ok()
@@ -832,7 +836,10 @@ pub fn unpack_addons(nup_path: &Path, base: u64, dest: &Path) -> Result<usize, S
     unpack_nup_addons(&nup, base, dest, &mut |_, _| {}, &|| false)?;
     let ids = scan_dlc(dest, base);
     if ids.is_empty() {
-        return Err(format!("{} holds no add-on packages for this game", nup_path.display()));
+        return Err(format!(
+            "{} holds no add-on packages for this game",
+            nup_path.display()
+        ));
     }
     Ok(ids.len())
 }
@@ -907,8 +914,9 @@ fn unpack_package_addons(
 fn exefs_copy_matches(dir: &Path, files: &[(String, u64, [u8; 32])]) -> bool {
     files.iter().all(|(name, size, sha)| {
         safe_relative(dir, name).is_some_and(|path| {
-            std::fs::read(path)
-                .is_ok_and(|data| data.len() as u64 == *size && Sha256::digest(&data)[..] == sha[..])
+            std::fs::read(path).is_ok_and(|data| {
+                data.len() as u64 == *size && Sha256::digest(&data)[..] == sha[..]
+            })
         })
     })
 }
@@ -1049,7 +1057,9 @@ impl Source {
                 let app = known_program_id()
                     .and_then(|id| nx.application(id))
                     .or_else(|| (nx.applications().len() == 1).then_some(0))
-                    .ok_or_else(|| format!("{} holds no application for this game", path.display()))?;
+                    .ok_or_else(|| {
+                        format!("{} holds no application for this game", path.display())
+                    })?;
                 let snapshot = nx
                     .current(app)
                     .ok_or_else(|| format!("{} holds no snapshot for this game", path.display()))?;
@@ -1159,12 +1169,16 @@ impl Source {
             let Some(path) = safe_relative(&staging, name) else {
                 return Err(abandon(
                     &staging,
-                    format!("{} names an unsafe ExeFS path {name:?}", self.path.display()),
+                    format!(
+                        "{} names an unsafe ExeFS path {name:?}",
+                        self.path.display()
+                    ),
                 ));
             };
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| abandon(&staging, format!("creating {}: {e}", parent.display())))?;
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    abandon(&staging, format!("creating {}: {e}", parent.display()))
+                })?;
             }
             let bytes = self.read(entry)?;
             std::fs::write(&path, bytes)
@@ -1220,7 +1234,10 @@ fn replace_dir(staging: &Path, live: &Path) -> Result<(), String> {
     }
     if let Err(e) = std::fs::rename(staging, live) {
         let _ = std::fs::rename(&old, live);
-        return Err(format!("putting the restored ExeFS at {}: {e}", live.display()));
+        return Err(format!(
+            "putting the restored ExeFS at {}: {e}",
+            live.display()
+        ));
     }
     let _ = std::fs::remove_dir_all(&old);
     Ok(())
@@ -1829,7 +1846,13 @@ fn use_package(
     }
     // Add-on content is optional: a package with none clears an older unpack,
     // and a failure leaves the base game usable but never a partial DLC folder.
-    match unpack_package_addons(&package, program.title_id, &dir.join("dlc"), progress, cancelled) {
+    match unpack_package_addons(
+        &package,
+        program.title_id,
+        &dir.join("dlc"),
+        progress,
+        cancelled,
+    ) {
         Ok(AddonOutcome::Ready) => {}
         Ok(AddonOutcome::Cancelled) => g.checks.push(Check::new(
             Severity::Info,
@@ -2515,7 +2538,10 @@ mod tests {
     #[test]
     fn a_typographic_colon_in_the_title_is_the_same_game() {
         assert_eq!(canonical_title("Fire Emblem꞉ Fortune's Weave"), TITLE_NAME);
-        assert_eq!(canonical_title("  Fire Emblem: Fortune's Weave  "), TITLE_NAME);
+        assert_eq!(
+            canonical_title("  Fire Emblem: Fortune's Weave  "),
+            TITLE_NAME
+        );
         assert_ne!(canonical_title("Fire Emblem: Three Houses"), TITLE_NAME);
     }
 
@@ -2649,7 +2675,10 @@ mod tests {
     /// A zstd frame with one raw block: `ruzstd` decodes it back to `payload`. The tests need a package `Nup::read` accepts, without
     /// depending on an encoder.
     fn zstd_raw(payload: &[u8]) -> Vec<u8> {
-        assert!(payload.len() < 256, "the test frame uses a one-byte content size");
+        assert!(
+            payload.len() < 256,
+            "the test frame uses a one-byte content size"
+        );
         let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x20, payload.len() as u8];
         let block = ((payload.len() as u32) << 3) | 1; // last block, raw, this size
         frame.extend_from_slice(&block.to_le_bytes()[..3]);
@@ -2720,8 +2749,7 @@ mod tests {
         toc[child_at..child_at + 4].copy_from_slice(&1u32.to_le_bytes()); // root -> romfs
         for i in 0..n_file {
             let at_child = child_at + (1 + i) * 4;
-            toc[at_child..at_child + 4]
-                .copy_from_slice(&(n_dir as u32 + i as u32).to_le_bytes());
+            toc[at_child..at_child + 4].copy_from_slice(&(n_dir as u32 + i as u32).to_le_bytes());
         }
         toc[pool_off..].copy_from_slice(&pool);
 
@@ -3109,10 +3137,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ew-restore-crash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let work = dir.join("work");
-        let exefs = work
-            .join("nup")
-            .join("04007EF01F8AE000-v0")
-            .join("exefs");
+        let exefs = work.join("nup").join("04007EF01F8AE000-v0").join("exefs");
         std::fs::create_dir_all(&exefs).unwrap();
         // The crash window: the old copy was moved aside and the process died
         // before the rebuilt one was put in place.
@@ -3135,10 +3160,7 @@ mod tests {
         let work = dir.join("work");
         // The launcher names a .nup copy by the version it was made from; this
         // folder names v1 while the selected package is v0.
-        let exefs = work
-            .join("nup")
-            .join("04007EF01F8AE000-v1")
-            .join("exefs");
+        let exefs = work.join("nup").join("04007EF01F8AE000-v1").join("exefs");
         std::fs::create_dir_all(&exefs).unwrap();
         std::fs::write(exefs.join("main"), b"NSO0PATC").unwrap();
 
@@ -3226,7 +3248,11 @@ mod tests {
             &mut |_, _| {},
             &|| false,
         );
-        assert!(g.dlc.is_none(), "a stale add-on folder survived: {:?}", g.checks);
+        assert!(
+            g.dlc.is_none(),
+            "a stale add-on folder survived: {:?}",
+            g.checks
+        );
         assert!(!dest.exists(), "the failed unpack left {}", dest.display());
 
         let _ = std::fs::remove_dir_all(&dump);
@@ -3304,7 +3330,10 @@ mod tests {
     /// detection path to dump and find its `main`.
     fn nsp_exefs_nca() -> Vec<u8> {
         nsp_program_nca(
-            &[("main", b"main-bytes".to_vec()), ("main.npdm", b"npdm".to_vec())],
+            &[
+                ("main", b"main-bytes".to_vec()),
+                ("main.npdm", b"npdm".to_vec()),
+            ],
             0x0400_7EF0_1F8A_E000,
         )
     }
@@ -3313,7 +3342,10 @@ mod tests {
     /// `.nup` tests put in a package, so a package form is detected from the same
     /// module bytes.
     fn nsp_program_nca(exefs_files: &[(&str, Vec<u8>)], title: u64) -> Vec<u8> {
-        let files: Vec<(&str, &[u8])> = exefs_files.iter().map(|(name, bytes)| (*name, bytes.as_slice())).collect();
+        let files: Vec<(&str, &[u8])> = exefs_files
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
         let exefs = nsp_pfs0(&files);
         let section_at = 0xc00u64;
         let data_at = 0x200u64;
@@ -3337,8 +3369,16 @@ mod tests {
     /// A plaintext program NCA that carries an ExeFS *and* a RomFS, as a base
     /// game's program NCA does: `nsp`/`xci` detection reads both from it. Section
     /// 0 is the RomFS, section 1 the ExeFS, each with its own 0x200-byte header.
-    fn nsp_game_nca(exefs_files: &[(&str, Vec<u8>)], romfs_name: &str, romfs_data: &[u8], title: u64) -> Vec<u8> {
-        let files: Vec<(&str, &[u8])> = exefs_files.iter().map(|(name, bytes)| (*name, bytes.as_slice())).collect();
+    fn nsp_game_nca(
+        exefs_files: &[(&str, Vec<u8>)],
+        romfs_name: &str,
+        romfs_data: &[u8],
+        title: u64,
+    ) -> Vec<u8> {
+        let files: Vec<(&str, &[u8])> = exefs_files
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
         let exefs = nsp_pfs0(&files);
         // The RomFS half is the one the data-NCA fixture builds; take its IVFC
         // header and level bytes instead of writing the tree a second time.
@@ -3346,7 +3386,8 @@ mod tests {
         let level_off = 0x200u64;
         let romfs_len = u64::from_le_bytes(data_nca[0x420..0x428].try_into().unwrap());
         let ivfc = &data_nca[0x400..0x600];
-        let romfs = &data_nca[(0xc00 + level_off) as usize..(0xc00 + level_off + romfs_len) as usize];
+        let romfs =
+            &data_nca[(0xc00 + level_off) as usize..(0xc00 + level_off + romfs_len) as usize];
 
         let section_at = 0xc00u64;
         let romfs_section = (level_off + romfs_len + 0x1ff) & !0x1ff;
@@ -3360,7 +3401,8 @@ mod tests {
         nca[0x208..0x210].copy_from_slice(&end.to_le_bytes());
         nca[0x210..0x218].copy_from_slice(&title.to_le_bytes());
         nca[0x240..0x244].copy_from_slice(&((section_at / 0x200) as u32).to_le_bytes());
-        nca[0x244..0x248].copy_from_slice(&(((section_at + romfs_section) / 0x200) as u32).to_le_bytes());
+        nca[0x244..0x248]
+            .copy_from_slice(&(((section_at + romfs_section) / 0x200) as u32).to_le_bytes());
         nca[0x250..0x254].copy_from_slice(&((exefs_at / 0x200) as u32).to_le_bytes());
         nca[0x254..0x258].copy_from_slice(&((end / 0x200) as u32).to_le_bytes());
         nca[0x400..0x600].copy_from_slice(ivfc);
@@ -3512,10 +3554,7 @@ mod tests {
         let nsp_size = std::fs::metadata(&nsp_path).unwrap().len();
         let xci_size = std::fs::metadata(&xci_path).unwrap().len();
 
-        for (kind, path, size) in [
-            ("nsp", &nsp_path, nsp_size),
-            ("xci", &xci_path, xci_size),
-        ] {
+        for (kind, path, size) in [("nsp", &nsp_path, nsp_size), ("xci", &xci_path, xci_size)] {
             let dump = Config::work_dir()
                 .expect("work dir")
                 .join(kind)
@@ -3538,8 +3577,16 @@ mod tests {
                 &mut |_, _| {},
                 &|| false,
             );
-            assert!(g.dlc.is_none(), "{kind}: a stale add-on folder survived: {:?}", g.checks);
-            assert!(!dest.exists(), "{kind}: the failed unpack left {}", dest.display());
+            assert!(
+                g.dlc.is_none(),
+                "{kind}: a stale add-on folder survived: {:?}",
+                g.checks
+            );
+            assert!(
+                !dest.exists(),
+                "{kind}: the failed unpack left {}",
+                dest.display()
+            );
             assert!(
                 g.checks.iter().any(|c| {
                     c.label == "Add-on content" && c.detail.contains("could not unpack")
@@ -3591,10 +3638,26 @@ mod tests {
                 &mut |_, _| {},
                 &|| false,
             );
-            assert!(g.exefs.is_some(), "{kind}: the base game was not detected: {:?}", g.checks);
-            assert!(g.romfs.is_some(), "{kind}: the base dump was not kept: {:?}", g.checks);
-            assert!(g.dlc.is_none(), "{kind}: an encrypted add-on was served: {:?}", g.checks);
-            assert!(!dest.exists(), "{kind}: the failed unpack left {}", dest.display());
+            assert!(
+                g.exefs.is_some(),
+                "{kind}: the base game was not detected: {:?}",
+                g.checks
+            );
+            assert!(
+                g.romfs.is_some(),
+                "{kind}: the base dump was not kept: {:?}",
+                g.checks
+            );
+            assert!(
+                g.dlc.is_none(),
+                "{kind}: an encrypted add-on was served: {:?}",
+                g.checks
+            );
+            assert!(
+                !dest.exists(),
+                "{kind}: the failed unpack left {}",
+                dest.display()
+            );
             assert!(
                 g.checks.iter().any(|c| {
                     c.label == "Add-on content" && c.detail.contains("could not unpack")
@@ -3786,7 +3849,10 @@ mod tests {
         // Create a .nup with a deeply nested packed file path
         write_overlay_nup(
             &nup,
-            &[("Animation/AC/MV0002/AC_MV0002_01_CD_107_Face.matanimb", b"MATANIMB\n")],
+            &[(
+                "Animation/AC/MV0002/AC_MV0002_01_CD_107_Face.matanimb",
+                b"MATANIMB\n",
+            )],
         );
         assert_eq!(packed_romfs(&nup), Some((1, 9)));
 
@@ -3811,7 +3877,8 @@ mod tests {
     /// A packed file with multiple levels of nesting must have all parent directories created.
     #[test]
     fn romfs_overlay_creates_multiple_nested_parent_directories() {
-        let dir = std::env::temp_dir().join(format!("ew-overlay-multi-nested-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ew-overlay-multi-nested-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let nup = dir.join("game.nup");
@@ -3835,11 +3902,22 @@ mod tests {
         // Verify all files were written at the correct nested paths
         assert!(dest.join("a/b/c/d/e/file1.bin").is_file());
         assert!(dest.join("x/y/z/file2.bin").is_file());
-        assert!(dest.join("alpha/beta/gamma/delta/epsilon/file3.bin").is_file());
+        assert!(dest
+            .join("alpha/beta/gamma/delta/epsilon/file3.bin")
+            .is_file());
 
-        assert_eq!(std::fs::read(dest.join("a/b/c/d/e/file1.bin")).unwrap(), b"FILE1\n");
-        assert_eq!(std::fs::read(dest.join("x/y/z/file2.bin")).unwrap(), b"FILE2\n");
-        assert_eq!(std::fs::read(dest.join("alpha/beta/gamma/delta/epsilon/file3.bin")).unwrap(), b"FILE3\n");
+        assert_eq!(
+            std::fs::read(dest.join("a/b/c/d/e/file1.bin")).unwrap(),
+            b"FILE1\n"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("x/y/z/file2.bin")).unwrap(),
+            b"FILE2\n"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("alpha/beta/gamma/delta/epsilon/file3.bin")).unwrap(),
+            b"FILE3\n"
+        );
 
         // Verify parent directories exist
         assert!(dest.join("a/b/c/d/e").is_dir());
@@ -3853,7 +3931,10 @@ mod tests {
     #[test]
     fn container_paths_cannot_escape_the_destination() {
         let root = std::env::temp_dir().join("ew-safe-relative");
-        assert_eq!(safe_relative(&root, "a/b/c.bin"), Some(root.join("a/b/c.bin")));
+        assert_eq!(
+            safe_relative(&root, "a/b/c.bin"),
+            Some(root.join("a/b/c.bin"))
+        );
         let absolute = std::env::temp_dir().join("abs.bin");
         for bad in [
             "../evil.bin",
@@ -3876,8 +3957,8 @@ mod tests {
 
         /// The build ID of the dump the engine's `BUILDS` table was tested with, where an NSO header holds it.
         const BUILD_ID: [u8; 20] = [
-            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01, 0x2F, 0x8E, 0xB2, 0xEC,
-            0xFE, 0x77,
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01,
+            0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77,
         ];
         /// Deliberately not the retail title id: `use_nup` extracts into the work folder under the package's title and
         /// version, and a test must never land where a real dump's copy lives.
@@ -3886,7 +3967,8 @@ mod tests {
         const PATCH_TITLE_ID: u64 = 0x0400_7EF0_1F8A_5E02;
 
         fn scratch(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir().join(format!("ew-same-game-{name}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("ew-same-game-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             dir
@@ -3961,8 +4043,12 @@ mod tests {
             for i in 0..n_file {
                 children.push(n_dir + i);
             }
-            let toc_size =
-                0x30 + 0x40 + n_dir as usize * 0x18 + n_file as usize * 0x50 + children.len() * 4 + pool.len();
+            let toc_size = 0x30
+                + 0x40
+                + n_dir as usize * 0x18
+                + n_file as usize * 0x50
+                + children.len() * 4
+                + pool.len();
             let data_off = (0x80 + toc_size + 0x7F) & !0x7F;
 
             let mut data = Vec::new();
@@ -4029,7 +4115,11 @@ mod tests {
                 toc.extend_from_slice(&c.to_le_bytes());
             }
             toc.extend_from_slice(&pool);
-            assert_eq!(toc.len(), toc_size, "the test's table of contents is laid out wrong");
+            assert_eq!(
+                toc.len(),
+                toc_size,
+                "the test's table of contents is laid out wrong"
+            );
 
             let mut head = vec![0u8; 0x80];
             head[..4].copy_from_slice(b"NUP\x01");
@@ -4068,7 +4158,11 @@ mod tests {
             for (i, slot) in table.iter_mut().enumerate() {
                 let mut c = i as u32;
                 for _ in 0..8 {
-                    c = if c & 1 != 0 { 0x82F6_3B78 ^ (c >> 1) } else { c >> 1 };
+                    c = if c & 1 != 0 {
+                        0x82F6_3B78 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
                 }
                 *slot = c;
             }
@@ -4360,7 +4454,9 @@ mod tests {
 
         /// Removes what detection unpacked for `ids`, so a test leaves no copy behind.
         fn forget(ids: [u64; 4]) {
-            let Some(work) = Config::work_dir() else { return };
+            let Some(work) = Config::work_dir() else {
+                return;
+            };
             let _ = std::fs::remove_dir_all(work.join("nup").join(format!("{:016X}-v1", ids[0])));
             let _ = std::fs::remove_dir_all(work.join("nx").join(format!("{:016X}-v1", ids[3])));
             for (kind, id) in [("nsp", ids[1]), ("xci", ids[2])] {
@@ -4440,7 +4536,11 @@ mod tests {
                     "a {name} and the same dump as a folder were described as different games: {:?}",
                     g.checks
                 );
-                assert_eq!(card(&from_folder), card(&g), "{name}: the Game build check differs");
+                assert_eq!(
+                    card(&from_folder),
+                    card(&g),
+                    "{name}: the Game build check differs"
+                );
             }
             forget(ids);
             let _ = std::fs::remove_dir_all(&dir);
@@ -4474,7 +4574,8 @@ mod tests {
                     .unwrap_or_else(|| panic!("{name}: no ExeFS: {:?}", g.checks))
                     .join("main");
                 assert_eq!(
-                    std::fs::read(&main).unwrap_or_else(|e| panic!("{name} {}: {e}", main.display())),
+                    std::fs::read(&main)
+                        .unwrap_or_else(|e| panic!("{name} {}: {e}", main.display())),
                     main_module(),
                     "{name} handed the build different module bytes"
                 );
@@ -4488,7 +4589,12 @@ mod tests {
                 assert!(ins.can_build(), "{name}: {:?}", ins.errors());
                 let applied = crate::patches::apply(&ins, &copy).unwrap();
                 assert_eq!(applied.count, 2, "{name} did not write both records");
-                outcomes.push((*name, ins.fingerprint(), applied.patched_sha256, std::fs::read(&copy).unwrap()));
+                outcomes.push((
+                    *name,
+                    ins.fingerprint(),
+                    applied.patched_sha256,
+                    std::fs::read(&copy).unwrap(),
+                ));
             }
             let (first, first_fingerprint, first_sha, first_bytes) = &outcomes[0];
             for (name, fingerprint, sha, bytes) in &outcomes[1..] {
@@ -4496,8 +4602,14 @@ mod tests {
                     first_fingerprint, fingerprint,
                     "the patch fingerprint of {name} and {first} differs, so one would rebuild and the other would not"
                 );
-                assert_eq!(first_sha, sha, "the patched bytes of {name} and {first} differ");
-                assert_eq!(first_bytes, bytes, "{name} and {first} were patched differently");
+                assert_eq!(
+                    first_sha, sha,
+                    "the patched bytes of {name} and {first} differ"
+                );
+                assert_eq!(
+                    first_bytes, bytes,
+                    "{name} and {first} were patched differently"
+                );
             }
             assert_eq!(&first_bytes[0x120..0x124], &[0x90, 0x90, 0x90, 0x90]);
             assert_eq!(first_bytes[0x12C], 0xC3);

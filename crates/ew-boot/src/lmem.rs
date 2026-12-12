@@ -32,9 +32,17 @@ fn load(state: &State, at: u64) -> Result<Head, HostResult> {
     let b = read_bytes(state, at, 48)?;
     let w = |i: usize| u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap());
     if w(0) != MAGIC {
-        return Err(HostResult::Unavailable(format!("0x{at:x} is not a frame heap this host created")));
+        return Err(HostResult::Unavailable(format!(
+            "0x{at:x} is not a frame heap this host created"
+        )));
     }
-    Ok(Head { start: w(1), end: w(2), head: w(3), tail: w(4), option: w(5) })
+    Ok(Head {
+        start: w(1),
+        end: w(2),
+        head: w(3),
+        tail: w(4),
+        option: w(5),
+    })
 }
 
 fn store(state: &mut State, at: u64, h: Head) -> Result<(), HostResult> {
@@ -49,7 +57,13 @@ fn create(state: &mut State, head_at: u64, start: u64, size: u64, option: u64) -
     if start == 0 || size == 0 {
         return HostResult::Returned(0);
     }
-    let h = Head { start, end: start + size, head: start, tail: start + size, option };
+    let h = Head {
+        start,
+        end: start + size,
+        head: start,
+        tail: start + size,
+        option,
+    };
     match store(state, head_at, h) {
         Ok(()) => HostResult::Returned(head_at),
         Err(e) => e,
@@ -143,11 +157,27 @@ fn free(state: &mut State) -> HostResult {
 }
 
 pub fn register(s: &mut HostServices) {
-    s.register("_ZN2nn4lmem15CreateFrameHeapEPvmiPNS0_6detail8HeapHeadE", create_with_head, "frame heap state kept in the caller's HeapHead");
-    s.register("_ZN2nn4lmem15CreateFrameHeapEPvmi", create_in_place, "head placed at the start of the region, as nnSdk does");
-    s.register("_ZN2nn4lmem16DestroyFrameHeapEPNS0_6detail8HeapHeadE", destroy, "clears the tag; the memory stays the caller's");
+    s.register(
+        "_ZN2nn4lmem15CreateFrameHeapEPvmiPNS0_6detail8HeapHeadE",
+        create_with_head,
+        "frame heap state kept in the caller's HeapHead",
+    );
+    s.register(
+        "_ZN2nn4lmem15CreateFrameHeapEPvmi",
+        create_in_place,
+        "head placed at the start of the region, as nnSdk does",
+    );
+    s.register(
+        "_ZN2nn4lmem16DestroyFrameHeapEPNS0_6detail8HeapHeadE",
+        destroy,
+        "clears the tag; the memory stays the caller's",
+    );
     s.register("_ZN2nn4lmem21AllocateFromFrameHeapEPNS0_6detail8HeapHeadEmi", allocate, "head-up for positive alignment, tail-down for negative; null when full; ZeroClear honoured");
-    s.register("_ZN2nn4lmem15FreeToFrameHeapEPNS0_6detail8HeapHeadENS0_8FreeModeE", free, "releases the head side, the tail side, or both");
+    s.register(
+        "_ZN2nn4lmem15FreeToFrameHeapEPNS0_6detail8HeapHeadENS0_8FreeModeE",
+        free,
+        "releases the head side, the tail side, or both",
+    );
 }
 
 #[cfg(test)]
@@ -176,7 +206,11 @@ mod tests {
         s.x[0] = 0x100;
         s.x[1] = 0x2000;
         s.x[2] = 4;
-        assert_eq!(allocate(&mut s), HostResult::Returned(0), "full heap returns null");
+        assert_eq!(
+            allocate(&mut s),
+            HostResult::Returned(0),
+            "full heap returns null"
+        );
 
         s.x[0] = 0x100;
         s.x[1] = 3;

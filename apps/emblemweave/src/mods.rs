@@ -75,7 +75,10 @@ fn is_zero(n: &u64) -> bool {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Write `info` into a mod's `emblemweave.json`, keeping any keys an author
@@ -90,7 +93,17 @@ pub fn write_info(folder: &Path, info: &Info) -> Result<(), String> {
     let ours = serde_json::to_value(info).map_err(|e| e.to_string())?;
     let obj = v.as_object_mut().expect("an object");
     // Fields that are now empty are dropped, so a cleared skip really clears.
-    for k in ["file_id", "file_name", "file_date", "installed", "variant", "skip_update", "no_updates", "shipped", "extras"] {
+    for k in [
+        "file_id",
+        "file_name",
+        "file_date",
+        "installed",
+        "variant",
+        "skip_update",
+        "no_updates",
+        "shipped",
+        "extras",
+    ] {
         obj.remove(k);
     }
     if let Some(o) = ours.as_object() {
@@ -98,7 +111,8 @@ pub fn write_info(folder: &Path, info: &Info) -> Result<(), String> {
             obj.insert(k.clone(), x.clone());
         }
     }
-    std::fs::write(&file, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| format!("writing {}: {e}", file.display()))
+    std::fs::write(&file, serde_json::to_string_pretty(&v).unwrap_or_default())
+        .map_err(|e| format!("writing {}: {e}", file.display()))
 }
 
 /// A `plugin.json`, as Trinity's plugin layer and the NXP loaders write it.
@@ -161,7 +175,10 @@ impl Kind {
 
     /// Whether the engine can load something from this folder.
     pub fn playable(self) -> bool {
-        matches!(self, Kind::RomFs | Kind::Code | Kind::Patch | Kind::Combined | Kind::Runtime)
+        matches!(
+            self,
+            Kind::RomFs | Kind::Code | Kind::Patch | Kind::Combined | Kind::Runtime
+        )
     }
 
     /// What a folder holds, from what the scanner found in it. A folder with
@@ -172,7 +189,10 @@ impl Kind {
             (true, false, false) => Kind::RomFs,
             (false, true, false) => Kind::Code,
             (false, false, true) => Kind::Patch,
-            (true, true, true) | (true, true, false) | (true, false, true) | (false, true, true) => Kind::Combined,
+            (true, true, true)
+            | (true, true, false)
+            | (true, false, true)
+            | (false, true, true) => Kind::Combined,
             (false, false, false) if manifests => Kind::MetadataOnly,
             (false, false, false) => Kind::Empty,
         }
@@ -244,13 +264,12 @@ impl Mod {
         !self.is_trinity_core()
             && self.has_code
             && (self.api == Api::Trinity
-                || self
-                    .plugin
-                    .as_ref()
-                    .is_some_and(|p| p.dependencies.iter().any(|d| {
+                || self.plugin.as_ref().is_some_and(|p| {
+                    p.dependencies.iter().any(|d| {
                         let d = d.to_ascii_lowercase();
                         d.contains("trinity") || d == "nxp" || d == "nxp.nxmod"
-                    })))
+                    })
+                }))
     }
 
     /// The version to show: the plugin manifest's, else the launcher's record.
@@ -279,7 +298,9 @@ fn read_dlls(exefs: &[PathBuf]) -> (bool, bool) {
     let mut nxmod = false;
     let mut nxp = false;
     for dir in exefs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if !kind(&e).is_some_and(|t| t.is_file())
@@ -287,7 +308,9 @@ fn read_dlls(exefs: &[PathBuf]) -> (bool, bool) {
             {
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(&p) else { continue };
+            let Ok(meta) = std::fs::metadata(&p) else {
+                continue;
+            };
             if meta.len() > CAP {
                 continue;
             }
@@ -316,16 +339,23 @@ fn extras_of(folder: &Path) -> Vec<String> {
     let manifest = std::fs::read_to_string(folder.join("emblemweave.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    let Some(manifest) = manifest else { return Vec::new() };
+    let Some(manifest) = manifest else {
+        return Vec::new();
+    };
     if let Some(extras) = manifest.get("extras").and_then(|e| e.as_array()) {
-        return extras.iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
+        return extras
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect();
     }
     // An installed copy always has the launcher's manifest; an unzipped folder without one is
     // looked through as before, even when it has a `romfs` folder.
     if !folder.join("romfs").is_dir() && !folder.join("exefs").is_dir() {
         return Vec::new();
     }
-    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for e in entries.flatten() {
         let Some(t) = kind(&e) else { continue };
@@ -353,7 +383,11 @@ fn exefs_has(dir: &Path, exts: &[&str]) -> bool {
         .map(|d| {
             d.flatten().any(|e| {
                 let p = e.path();
-                kind(&e).is_some_and(|t| t.is_file()) && p.extension().is_some_and(|x| exts.iter().any(|w| x.to_string_lossy().eq_ignore_ascii_case(w)))
+                kind(&e).is_some_and(|t| t.is_file())
+                    && p.extension().is_some_and(|x| {
+                        exts.iter()
+                            .any(|w| x.to_string_lossy().eq_ignore_ascii_case(w))
+                    })
             })
         })
         .unwrap_or(false)
@@ -364,7 +398,11 @@ fn exefs_has(dir: &Path, exts: &[&str]) -> bool {
 fn exefs_has_patches(dir: &Path) -> bool {
     exefs_has(dir, &["ips", "ips32", "pchtxt"])
         || std::fs::read_dir(dir)
-            .map(|d| d.flatten().filter(|e| kind(e).is_some_and(|t| t.is_dir())).any(|e| exefs_has_patches(&e.path())))
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| kind(e).is_some_and(|t| t.is_dir()))
+                    .any(|e| exefs_has_patches(&e.path()))
+            })
             .unwrap_or(false)
 }
 
@@ -405,13 +443,21 @@ fn kind(e: &std::fs::DirEntry) -> Option<std::fs::FileType> {
 
 /// `skip`: top-level folders of `root` not to look in (an installed mod's extras).
 fn find_named(root: &Path, name: &str, depth: usize, skip: &[String], out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         if kind(&e).is_some_and(|t| t.is_dir()) {
-            if p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name)) {
+            if p.file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+            {
                 out.push(p);
-            } else if depth > 0 && !skip.iter().any(|s| e.file_name().to_string_lossy().eq_ignore_ascii_case(s)) {
+            } else if depth > 0
+                && !skip
+                    .iter()
+                    .any(|s| e.file_name().to_string_lossy().eq_ignore_ascii_case(s))
+            {
                 find_named(&p, name, depth - 1, &[], out);
             }
         }
@@ -420,7 +466,9 @@ fn find_named(root: &Path, name: &str, depth: usize, skip: &[String], out: &mut 
 
 pub fn list(mods: &Path) -> Vec<Mod> {
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(mods) else { return out };
+    let Ok(entries) = std::fs::read_dir(mods) else {
+        return out;
+    };
     for e in entries.flatten() {
         let path = e.path();
         if !path.is_dir() {
@@ -436,7 +484,10 @@ pub fn list(mods: &Path) -> Vec<Mod> {
         let info = std::fs::read_to_string(path.join("emblemweave.json"))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_else(|| Info { title: name.clone(), ..Info::default() });
+            .unwrap_or_else(|| Info {
+                title: name.clone(),
+                ..Info::default()
+            });
         let (mut r, mut x) = (Vec::new(), Vec::new());
         let extras = extras_of(&path);
         find_named(&path, "romfs", 3, &extras, &mut r);
@@ -449,11 +500,17 @@ pub fn list(mods: &Path) -> Vec<Mod> {
             .ok()
             .and_then(|t| serde_json::from_str::<Plugin>(&t).ok())
             .filter(|p| !p.id.is_empty() || !p.name.is_empty() || !p.version.is_empty());
-        let (nxmod, nxp) = if has_code { read_dlls(&x) } else { (false, false) };
+        let (nxmod, nxp) = if has_code {
+            read_dlls(&x)
+        } else {
+            (false, false)
+        };
         let api = if plugin.as_ref().is_some_and(|p| {
             p.abi.is_some()
                 || p.id.to_ascii_lowercase().contains("trinity")
-                || p.capabilities.iter().any(|c| c.to_ascii_lowercase().starts_with("nxp."))
+                || p.capabilities
+                    .iter()
+                    .any(|c| c.to_ascii_lowercase().starts_with("nxp."))
         }) || nxp
         {
             Api::Trinity
@@ -462,7 +519,12 @@ pub fn list(mods: &Path) -> Vec<Mod> {
         } else {
             Api::Unknown
         };
-        let mut kind = Kind::of(!r.is_empty(), has_code, has_patches, has_plugin_manifest || has_mod_manifest);
+        let mut kind = Kind::of(
+            !r.is_empty(),
+            has_code,
+            has_patches,
+            has_plugin_manifest || has_mod_manifest,
+        );
         if plugin.as_ref().is_some_and(|p| {
             p.id.eq_ignore_ascii_case("org.xion.trinity.core")
                 || (p.name.eq_ignore_ascii_case("Trinity Core") && has_code)
@@ -475,7 +537,11 @@ pub fn list(mods: &Path) -> Vec<Mod> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let installed_at = if info.installed > 0 { info.installed } else { written };
+        let installed_at = if info.installed > 0 {
+            info.installed
+        } else {
+            written
+        };
         out.push(Mod {
             files: crate::saves::summary(&path).0,
             path,
@@ -500,7 +566,11 @@ pub fn list(mods: &Path) -> Vec<Mod> {
 
 pub fn set_enabled(m: &Mod, on: bool) -> Result<PathBuf, String> {
     let parent = m.path.parent().ok_or("no parent folder")?;
-    let to = parent.join(if on { m.name.clone() } else { format!("_{}", m.name) });
+    let to = parent.join(if on {
+        m.name.clone()
+    } else {
+        format!("_{}", m.name)
+    });
     if to == m.path {
         return Ok(to);
     }
@@ -565,7 +635,9 @@ fn romfs_of(m: &Mod) -> Option<PathBuf> {
 }
 
 fn walk_rel(dir: &Path, base: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         let Some(t) = kind(&e) else { continue };
@@ -625,16 +697,39 @@ pub fn apply_profile(list: &[Mod], want: &[String]) -> (usize, Vec<String>) {
 
 /// A folder name safe on Windows.
 pub fn clean_name(s: &str) -> String {
-    let t: String = s.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
-    let t = t.trim().trim_matches('.').trim_start_matches(['_', '-']).trim().to_string();
+    let t: String = s
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let t = t
+        .trim()
+        .trim_matches('.')
+        .trim_start_matches(['_', '-'])
+        .trim()
+        .to_string();
     // Windows refuses a name that ends in a dot or a space, and cutting at 80 can leave one.
-    let t: String = t.chars().take(80).collect::<String>().trim_end_matches(['.', ' ']).to_string();
+    let t: String = t
+        .chars()
+        .take(80)
+        .collect::<String>()
+        .trim_end_matches(['.', ' '])
+        .to_string();
     if t.is_empty() {
         return "mod".into();
     }
     // `CON`, `NUL`, `COM1`… are devices on Windows, with or without an extension.
     let (stem, rest) = t.split_at(t.find('.').unwrap_or(t.len()));
-    if is_device(stem) { format!("{stem}_{rest}") } else { t }
+    if is_device(stem) {
+        format!("{stem}_{rest}")
+    } else {
+        t
+    }
 }
 
 fn hidden(cmd: &mut Command) -> &mut Command {
@@ -655,19 +750,35 @@ fn system_tool(name: &str) -> PathBuf {
     }
     #[cfg(windows)]
     {
-        let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let sys = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         let p = sys.join("System32").join(name);
-        if p.is_file() { p } else { PathBuf::from(name) }
+        if p.is_file() {
+            p
+        } else {
+            PathBuf::from(name)
+        }
     }
 }
 
 fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    let out = hidden(Command::new(system_tool("tar.exe")).arg("-xf").arg(archive).arg("-C").arg(to))
-        .output()
-        .map_err(|e| format!("running tar: {e}"))?;
+    let out = hidden(
+        Command::new(system_tool("tar.exe"))
+            .arg("-xf")
+            .arg(archive)
+            .arg("-C")
+            .arg(to),
+    )
+    .output()
+    .map_err(|e| format!("running tar: {e}"))?;
     if !out.status.success() && !only_unreadable_names(&String::from_utf8_lossy(&out.stderr)) {
-        return Err(format!("could not unpack {}: {}", archive.display(), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "could not unpack {}: {}",
+            archive.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(())
 }
@@ -700,14 +811,20 @@ pub fn check_listing(names: &str, verbose: &str) -> Result<(), String> {
     for name in names.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         entries += 1;
         if entries > MAX_ARCHIVE_ENTRIES {
-            return Err(format!("it holds more than {MAX_ARCHIVE_ENTRIES} files, which is not a mod"));
+            return Err(format!(
+                "it holds more than {MAX_ARCHIVE_ENTRIES} files, which is not a mod"
+            ));
         }
         let path = name.replace('\\', "/");
         if path.starts_with('/') || (path.len() >= 2 && path.as_bytes()[1] == b':') {
-            return Err(format!("\"{name}\" is an absolute path, not a file inside the mod"));
+            return Err(format!(
+                "\"{name}\" is an absolute path, not a file inside the mod"
+            ));
         }
         if path.split('/').any(|part| part == "..") {
-            return Err(format!("\"{name}\" points outside the folder it is unpacked into"));
+            return Err(format!(
+                "\"{name}\" points outside the folder it is unpacked into"
+            ));
         }
     }
     let mut bytes = 0u64;
@@ -720,7 +837,11 @@ pub fn check_listing(names: &str, verbose: &str) -> Result<(), String> {
                 line.split_whitespace().last().unwrap_or(line)
             ));
         }
-        if let Some(size) = line.split_whitespace().nth(4).and_then(|s| s.parse::<u64>().ok()) {
+        if let Some(size) = line
+            .split_whitespace()
+            .nth(4)
+            .and_then(|s| s.parse::<u64>().ok())
+        {
             bytes = bytes.saturating_add(size);
             if bytes > MAX_ARCHIVE_BYTES {
                 return Err(format!(
@@ -737,7 +858,12 @@ pub fn check_listing(names: &str, verbose: &str) -> Result<(), String> {
 fn check_archive(archive: &Path) -> Result<(), String> {
     let names = tar_listing(archive, "-tf")?;
     let verbose = tar_listing(archive, "-tvf")?;
-    check_listing(&names, &verbose).map_err(|e| format!("{}: {e}", archive.file_name().unwrap_or_default().to_string_lossy()))
+    check_listing(&names, &verbose).map_err(|e| {
+        format!(
+            "{}: {e}",
+            archive.file_name().unwrap_or_default().to_string_lossy()
+        )
+    })
 }
 
 /// Windows' `tar.exe` (bsdtar) cannot create an entry whose name it cannot read
@@ -747,7 +873,9 @@ fn check_archive(archive: &Path) -> Result<(), String> {
 fn only_unreadable_names(stderr: &str) -> bool {
     let mut skipped = 0;
     for line in stderr.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if line.contains("Archive entry has empty or unreadable filename") && line.ends_with("skipping") {
+        if line.contains("Archive entry has empty or unreadable filename")
+            && line.ends_with("skipping")
+        {
             skipped += 1;
         } else if !line.contains("Error exit delayed from previous errors") {
             return false;
@@ -758,7 +886,10 @@ fn only_unreadable_names(stderr: &str) -> bool {
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+    for e in std::fs::read_dir(from)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let (s, d) = (e.path(), to.join(e.file_name()));
         let Some(t) = kind(&e) else { continue };
         if t.is_dir() {
@@ -772,7 +903,20 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Top-level RomFS folders of this game, used to recognise a mod packed
 /// without a `romfs` folder.
-const ROMFS_TOP: &[&str] = &["Animation", "Character", "Effect", "Font", "GameData", "Graphics", "Layout", "Map", "Movie", "Msg", "Sound", "Shader"];
+const ROMFS_TOP: &[&str] = &[
+    "Animation",
+    "Character",
+    "Effect",
+    "Font",
+    "GameData",
+    "Graphics",
+    "Layout",
+    "Map",
+    "Movie",
+    "Msg",
+    "Sound",
+    "Shader",
+];
 
 /// What an install did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -887,7 +1031,10 @@ impl Prepared {
             return Some(0);
         }
         if !info.variant.is_empty() {
-            return self.choices.iter().position(|c| c.label.eq_ignore_ascii_case(&info.variant));
+            return self
+                .choices
+                .iter()
+                .position(|c| c.label.eq_ignore_ascii_case(&info.variant));
         }
         // Installed by this launcher with no variant: the download had one, now several. An
         // install time alone does not say so: Skip records one on a copy from an older launcher.
@@ -895,8 +1042,17 @@ impl Prepared {
             return None;
         }
         let t = info.title.to_lowercase();
-        let hits: Vec<usize> = (0..self.choices.len()).filter(|&i| !self.choices[i].label.is_empty() && t.contains(&self.choices[i].label.to_lowercase())).collect();
-        if hits.len() == 1 { Some(hits[0]) } else { None }
+        let hits: Vec<usize> = (0..self.choices.len())
+            .filter(|&i| {
+                !self.choices[i].label.is_empty()
+                    && t.contains(&self.choices[i].label.to_lowercase())
+            })
+            .collect();
+        if hits.len() == 1 {
+            Some(hits[0])
+        } else {
+            None
+        }
     }
 
     /// The download's variants are builds of one mod for different platforms
@@ -921,7 +1077,9 @@ impl Prepared {
         if named_platforms(chosen.iter().copied()) >= 2 {
             return true;
         }
-        self.clashes.iter().any(|(a, b)| picks.contains(a) && picks.contains(b))
+        self.clashes
+            .iter()
+            .any(|(a, b)| picks.contains(a) && picks.contains(b))
     }
 }
 
@@ -929,11 +1087,15 @@ impl Prepared {
 /// so a large shared game file is never read into memory whole.
 fn same_bytes(x: &Path, y: &Path) -> bool {
     use std::io::Read;
-    let (Ok(mx), Ok(my)) = (std::fs::metadata(x), std::fs::metadata(y)) else { return false };
+    let (Ok(mx), Ok(my)) = (std::fs::metadata(x), std::fs::metadata(y)) else {
+        return false;
+    };
     if mx.len() != my.len() {
         return false;
     }
-    let (Ok(mut fx), Ok(mut fy)) = (std::fs::File::open(x), std::fs::File::open(y)) else { return false };
+    let (Ok(mut fx), Ok(mut fy)) = (std::fs::File::open(x), std::fs::File::open(y)) else {
+        return false;
+    };
     let (mut bx, mut by) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
     loop {
         let n = match fx.read(&mut bx) {
@@ -952,10 +1114,17 @@ fn find_clashes(choices: &[Choice]) -> Vec<(usize, usize)> {
     let file_of = |c: &Choice, rel: &str| -> Option<PathBuf> {
         // `paths` are lower case; find the real file by walking the same folder.
         let (top, rest) = rel.split_once('/')?;
-        let base = if top == "romfs" { c.romfs.as_ref()? } else { c.exefs.as_ref()? };
+        let base = if top == "romfs" {
+            c.romfs.as_ref()?
+        } else {
+            c.exefs.as_ref()?
+        };
         let mut cur = base.clone();
         for part in rest.split('/') {
-            let hit = std::fs::read_dir(&cur).ok()?.flatten().find(|e| e.file_name().to_string_lossy().to_lowercase() == part)?;
+            let hit = std::fs::read_dir(&cur)
+                .ok()?
+                .flatten()
+                .find(|e| e.file_name().to_string_lossy().to_lowercase() == part)?;
             cur = hit.path();
         }
         Some(cur)
@@ -984,7 +1153,9 @@ fn find_clashes(choices: &[Choice]) -> Vec<(usize, usize)> {
 
 /// How many of these variants name a platform, by folder names.
 fn named_platforms<'a>(choices: impl Iterator<Item = &'a Choice>) -> usize {
-    choices.filter(|c| c.fit != 0 || platform_label(&c.label)).count()
+    choices
+        .filter(|c| c.fit != 0 || platform_label(&c.label))
+        .count()
 }
 
 /// A variant's folder name that names a platform: anything `fit` scores,
@@ -992,7 +1163,13 @@ fn named_platforms<'a>(choices: impl Iterator<Item = &'a Choice>) -> usize {
 /// words in mod names too (`Switch`, `Windows`).
 pub fn platform_label(label: &str) -> bool {
     let l = label.to_lowercase();
-    fit(&l) != 0 || l.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "switch" | "nx" | "console" | "windows" | "win64" | "linux" | "steam" | "desktop"))
+    fit(&l) != 0
+        || l.split(|c: char| !c.is_alphanumeric()).any(|w| {
+            matches!(
+                w,
+                "switch" | "nx" | "console" | "windows" | "win64" | "linux" | "steam" | "desktop"
+            )
+        })
 }
 
 /// How well a file or folder name fits this PC build of the game. Mod pages
@@ -1001,7 +1178,10 @@ pub fn platform_label(label: &str) -> bool {
 pub fn fit(text: &str) -> i32 {
     let t = text.to_lowercase();
     // Whole words, so "Weapon Switch", "NPC" or "Sweden" do not count.
-    let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
     let has = |w: &str| words.contains(&w);
     let mut n = 0;
     for (w, score) in [
@@ -1071,13 +1251,26 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         let mut root = staged.to_path_buf();
         for _ in 0..3 {
             let looks = std::fs::read_dir(&root)
-                .map(|d| d.flatten().any(|e| ROMFS_TOP.iter().any(|t| e.file_name().to_string_lossy().eq_ignore_ascii_case(t))))
+                .map(|d| {
+                    d.flatten().any(|e| {
+                        ROMFS_TOP
+                            .iter()
+                            .any(|t| e.file_name().to_string_lossy().eq_ignore_ascii_case(t))
+                    })
+                })
                 .unwrap_or(false);
             if looks {
                 romfs.push(root.clone());
                 break;
             }
-            let subdirs: Vec<PathBuf> = std::fs::read_dir(&root).map(|d| d.flatten().filter(|e| kind(e).is_some_and(|t| t.is_dir())).map(|e| e.path()).collect()).unwrap_or_default();
+            let subdirs: Vec<PathBuf> = std::fs::read_dir(&root)
+                .map(|d| {
+                    d.flatten()
+                        .filter(|e| kind(e).is_some_and(|t| t.is_dir()))
+                        .map(|e| e.path())
+                        .collect()
+                })
+                .unwrap_or_default();
             if subdirs.len() != 1 {
                 break;
             }
@@ -1088,7 +1281,11 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     find_named(staged, "exefs", 4, &[], &mut exefs);
     exefs.sort();
     let code: Vec<PathBuf> = exefs.iter().filter(|e| is_code_exefs(e)).cloned().collect();
-    let patches: Vec<PathBuf> = exefs.iter().filter(|e| exefs_has_patches(e)).cloned().collect();
+    let patches: Vec<PathBuf> = exefs
+        .iter()
+        .filter(|e| exefs_has_patches(e))
+        .cloned()
+        .collect();
     // An `exefs` with only an executable or a DLL without an entry point is
     // looked at too, so the review can say it is not installed.
     let content: Vec<PathBuf> = exefs
@@ -1108,7 +1305,15 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     let mut units: Vec<(Option<PathBuf>, Option<PathBuf>)> = if romfs.is_empty() {
         content.iter().map(|x| (None, Some(x.clone()))).collect()
     } else {
-        romfs.iter().map(|r| (Some(r.clone()), content.iter().find(|x| pairs(r, x)).cloned())).collect()
+        romfs
+            .iter()
+            .map(|r| {
+                (
+                    Some(r.clone()),
+                    content.iter().find(|x| pairs(r, x)).cloned(),
+                )
+            })
+            .collect()
     };
     if !romfs.is_empty() {
         for x in &content {
@@ -1122,7 +1327,10 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     let parts: Vec<Vec<String>> = units
         .iter()
         .map(|(r, x)| {
-            let key = r.as_ref().or(x.as_ref()).expect("a unit has a romfs or an exefs");
+            let key = r
+                .as_ref()
+                .or(x.as_ref())
+                .expect("a unit has a romfs or an exefs");
             let wrapped = key.file_name().is_some_and(|n| {
                 let n = n.to_string_lossy();
                 // `romfs/` and the recomp layout's `g0-data/` are wrappers around a mod folder; a bare RomFS folder
@@ -1134,7 +1342,13 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
             } else {
                 key.parent().map(Path::to_path_buf).unwrap_or_default()
             };
-            home.strip_prefix(staged).map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+            home.strip_prefix(staged)
+                .map(|p| {
+                    p.components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
         })
         .collect();
     let labels = labels(&parts);
@@ -1143,7 +1357,13 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     let homes: Vec<Option<PathBuf>> = units
         .iter()
         .map(|(r, x)| match (r, x) {
-            (Some(r), _) if !r.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("romfs")) => None,
+            (Some(r), _)
+                if !r
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("romfs")) =>
+            {
+                None
+            }
             (Some(p), _) | (None, Some(p)) => p.parent().map(Path::to_path_buf),
             (None, None) => None,
         })
@@ -1154,7 +1374,12 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         .iter()
         .enumerate()
         .map(|(i, h)| {
-            h.as_ref().is_some_and(|h| units.iter().enumerate().any(|(j, (r, x))| j != i && r.iter().chain(x).any(|p| p.starts_with(h))))
+            h.as_ref().is_some_and(|h| {
+                units
+                    .iter()
+                    .enumerate()
+                    .any(|(j, (r, x))| j != i && r.iter().chain(x).any(|p| p.starts_with(h)))
+            })
         })
         .collect();
     let choices = units
@@ -1174,7 +1399,13 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
             paths.sort();
             paths.dedup();
             // An NRO plugin only runs on an emulator's plugin loader.
-            let nro = if names.iter().any(|n| n.ends_with(".nro")) && !names.iter().any(|n| n.ends_with(".dll")) { -3 } else { 0 };
+            let nro = if names.iter().any(|n| n.ends_with(".nro"))
+                && !names.iter().any(|n| n.ends_with(".dll"))
+            {
+                -3
+            } else {
+                0
+            };
             let (extras, extras_error) = match home.map(|h| extra_entries(&h, ambiguous)) {
                 Some(Ok(e)) => (e, None),
                 Some(Err(e)) => (Vec::new(), Some(e)),
@@ -1187,7 +1418,17 @@ pub fn analyse(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
                     .and_then(|f| std::fs::read(f).ok())
                     .is_some_and(|b| crate::modclass::dll_has_entry(&b))
             });
-            Choice { fit: fit(&parts.join("/")) + nro, label, romfs: r, exefs: x, files: names.len(), paths, extras, extras_error, report }
+            Choice {
+                fit: fit(&parts.join("/")) + nro,
+                label,
+                romfs: r,
+                exefs: x,
+                files: names.len(),
+                paths,
+                extras,
+                extras_error,
+                report,
+            }
         })
         .collect::<Vec<_>>();
     if choices.is_empty() || choices.iter().all(|c| !c.report.installable()) {
@@ -1216,17 +1457,32 @@ fn labels(parts: &[Vec<String>]) -> Vec<String> {
         return vec![String::new(); parts.len()];
     }
     let mut common = 0;
-    while parts.iter().all(|p| p.len() > common) && parts.iter().all(|p| p[common].eq_ignore_ascii_case(&parts[0][common])) {
+    while parts.iter().all(|p| p.len() > common)
+        && parts
+            .iter()
+            .all(|p| p[common].eq_ignore_ascii_case(&parts[0][common]))
+    {
         common += 1;
     }
-    let first: Vec<String> = parts.iter().map(|p| p.get(common).cloned().unwrap_or_default()).collect();
+    let first: Vec<String> = parts
+        .iter()
+        .map(|p| p.get(common).cloned().unwrap_or_default())
+        .collect();
     let mut out: Vec<String> = first
         .iter()
         .enumerate()
         .map(|(i, f)| {
             let unique = first.iter().filter(|g| g.eq_ignore_ascii_case(f)).count() == 1;
-            let label = if unique && !f.is_empty() { f.clone() } else { parts[i][common.min(parts[i].len())..].join(" / ") };
-            if label.is_empty() { "main".to_string() } else { label }
+            let label = if unique && !f.is_empty() {
+                f.clone()
+            } else {
+                parts[i][common.min(parts[i].len())..].join(" / ")
+            };
+            if label.is_empty() {
+                "main".to_string()
+            } else {
+                label
+            }
         })
         .collect();
     // Whatever is still the same gets a number, so every choice has its own name.
@@ -1248,7 +1504,10 @@ static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn free_name(mods: &Path, want: &str) -> String {
     let mut name = want.to_string();
     let mut n = 1;
-    while mods.join(&name).exists() || mods.join(format!("_{name}")).exists() || mods.join(format!("-{name}")).exists() {
+    while mods.join(&name).exists()
+        || mods.join(format!("_{name}")).exists()
+        || mods.join(format!("-{name}")).exists()
+    {
         n += 1;
         name = format!("{want} ({n})");
     }
@@ -1283,14 +1542,24 @@ fn already_on(mods: &Path, gb: Option<u64>, file_name: &str, dlls: &[String]) ->
             continue;
         }
         let path = e.path();
-        let info: Option<Info> = std::fs::read_to_string(path.join("emblemweave.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let info: Option<Info> = std::fs::read_to_string(path.join("emblemweave.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok());
         let same_mod = gb.is_some()
             && info.as_ref().is_some_and(|i| {
                 let theirs = family(&i.file_name);
                 i.gamebanana_id == gb && (fam.is_empty() || theirs.is_empty() || theirs == fam)
             });
-        let same_dll = !dlls.is_empty() && exefs_dirs(&path).iter().any(|x| dll_names(x).iter().any(|n| dlls.contains(n)));
-        let title = || info.clone().map(|i| i.title).filter(|t| !t.is_empty()).unwrap_or(folder.clone());
+        let same_dll = !dlls.is_empty()
+            && exefs_dirs(&path)
+                .iter()
+                .any(|x| dll_names(x).iter().any(|n| dlls.contains(n)));
+        let title = || {
+            info.clone()
+                .map(|i| i.title)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(folder.clone())
+        };
         if same_mod {
             return Some(title());
         }
@@ -1308,7 +1577,10 @@ pub fn code_clashes(list: &[Mod]) -> Vec<Conflict> {
     use std::collections::BTreeMap;
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for m in list.iter().filter(|m| m.enabled && m.has_code) {
-        let mut names: Vec<String> = exefs_dirs(&m.path).iter().flat_map(|x| dll_names(x)).collect();
+        let mut names: Vec<String> = exefs_dirs(&m.path)
+            .iter()
+            .flat_map(|x| dll_names(x))
+            .collect();
         names.sort();
         names.dedup();
         for n in names {
@@ -1317,7 +1589,10 @@ pub fn code_clashes(list: &[Mod]) -> Vec<Conflict> {
     }
     seen.into_iter()
         .filter(|(_, mods)| mods.len() > 1)
-        .map(|(dll, mods)| Conflict { file: format!("exefs/{dll}"), mods })
+        .map(|(dll, mods)| Conflict {
+            file: format!("exefs/{dll}"),
+            mods,
+        })
         .collect()
 }
 
@@ -1334,7 +1609,10 @@ const MAX_EXTRA_PATH: usize = 150;
 fn is_device(stem: &str) -> bool {
     let up = stem.trim_end().to_ascii_uppercase();
     matches!(up.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((up.starts_with("COM") || up.starts_with("LPT")) && up.len() == 4 && up.as_bytes()[3].is_ascii_digit() && up.as_bytes()[3] != b'0')
+        || ((up.starts_with("COM") || up.starts_with("LPT"))
+            && up.len() == 4
+            && up.as_bytes()[3].is_ascii_digit()
+            && up.as_bytes()[3] != b'0')
 }
 
 /// Whether a file or folder name can exist on Windows as written, as `clean_name` makes sure of for
@@ -1342,7 +1620,9 @@ fn is_device(stem: &str) -> bool {
 /// characters, no trailing dot or space, no device name.
 fn portable_name(n: &str) -> bool {
     !n.is_empty()
-        && !n.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+        && !n
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
         && !n.ends_with(['.', ' '])
         && !is_device(n.split_at(n.find('.').unwrap_or(n.len())).0)
 }
@@ -1373,7 +1653,10 @@ impl Tally {
 /// path that is not too long, and the totals. Walks the whole tree.
 fn check_extra_dir(dir: &Path, rel: &str, tally: &mut Tally) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
-    for e in std::fs::read_dir(dir).map_err(|e| format!("{rel}: {e}"))?.flatten() {
+    for e in std::fs::read_dir(dir)
+        .map_err(|e| format!("{rel}: {e}"))?
+        .flatten()
+    {
         let Some(t) = kind(&e) else { continue };
         let name = e.file_name().to_string_lossy().into_owned();
         let at = format!("{rel}/{name}");
@@ -1384,7 +1667,9 @@ fn check_extra_dir(dir: &Path, rel: &str, tally: &mut Tally) -> Result<(), Strin
             return Err(format!("{at}: this name or path cannot be installed (not a valid Windows file name, or too long)"));
         }
         if !seen.insert(name.to_lowercase()) {
-            return Err(format!("{at}: another file or folder beside it has the same name in a different case"));
+            return Err(format!(
+                "{at}: another file or folder beside it has the same name in a different case"
+            ));
         }
         if t.is_dir() {
             check_extra_dir(&e.path(), &at, tally)?;
@@ -1398,8 +1683,15 @@ fn check_extra_dir(dir: &Path, rel: &str, tally: &mut Tally) -> Result<(), Strin
 /// The folders and files a mod's manifest names in `"data"` (top-level names beside its `romfs`),
 /// when it has that list: an author's own statement of what belongs to the mod.
 fn declared_extras(home: &Path) -> Option<Vec<String>> {
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(home.join("emblemweave.json")).ok()?).ok()?;
-    Some(v.get("data")?.as_array()?.iter().filter_map(|n| n.as_str().map(str::to_string)).collect())
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join("emblemweave.json")).ok()?).ok()?;
+    Some(
+        v.get("data")?
+            .as_array()?
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect(),
+    )
 }
 
 /// What of a mod's folder is installed besides its `romfs` and `exefs`: the other top-level files and
@@ -1417,7 +1709,9 @@ fn declared_extras(home: &Path) -> Option<Vec<String>> {
 /// message naming the entry.
 fn extra_entries(home: &Path, ambiguous: bool) -> Result<Vec<PathBuf>, String> {
     let declared = declared_extras(home);
-    let listing = std::fs::read_dir(home).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default();
+    let listing = std::fs::read_dir(home)
+        .map(|d| d.flatten().collect::<Vec<_>>())
+        .unwrap_or_default();
     let mut seen = std::collections::BTreeSet::new();
     let mut tally = Tally::default();
     let mut out = Vec::new();
@@ -1445,10 +1739,14 @@ fn extra_entries(home: &Path, ambiguous: bool) -> Result<Vec<PathBuf>, String> {
             continue;
         }
         if !portable_name(&n) || n.chars().count() > MAX_EXTRA_PATH {
-            return Err(format!("{n}: this name cannot be installed (not a valid Windows file name)"));
+            return Err(format!(
+                "{n}: this name cannot be installed (not a valid Windows file name)"
+            ));
         }
         if !seen.insert(low) {
-            return Err(format!("{n}: another file or folder beside it has the same name in a different case"));
+            return Err(format!(
+                "{n}: another file or folder beside it has the same name in a different case"
+            ));
         }
         if t.is_dir() {
             check_extra_dir(&e.path(), &n, &mut tally)?;
@@ -1479,10 +1777,11 @@ fn find_file_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p
-                .strip_prefix(dir)
-                .is_ok_and(|r| r.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case(rel))
-            {
+            } else if p.strip_prefix(dir).is_ok_and(|r| {
+                r.to_string_lossy()
+                    .replace('\\', "/")
+                    .eq_ignore_ascii_case(rel)
+            }) {
                 return Some(p);
             }
         }
@@ -1494,17 +1793,25 @@ fn find_file_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
 /// point, hook sites, a supported patch, or the mod's own settings. An
 /// executable, a script or a DLL without an entry point is not.
 fn installable_exefs_file(path: &Path) -> bool {
-    let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     if ext == "dll" {
-        return std::fs::read(path).ok().is_some_and(|b| crate::modclass::dll_has_entry(&b));
+        return std::fs::read(path)
+            .ok()
+            .is_some_and(|b| crate::modclass::dll_has_entry(&b));
     }
     !crate::modclass::is_executable(ext)
 }
 
 fn copy_supported_exefs(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+    for e in std::fs::read_dir(from)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let (s, d) = (e.path(), to.join(e.file_name()));
         let Some(t) = kind(&e) else { continue };
         if t.is_dir() {
@@ -1524,8 +1831,15 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
     if let Some(r) = &c.romfs {
         copy_tree(r, &folder.join("romfs"))?;
         // A bare RomFS folder may hold the mod's exefs too: it is not game data.
-        if c.exefs.as_deref().is_some_and(|x| x.parent() == Some(r.as_path())) {
-            let _ = std::fs::remove_dir_all(folder.join("romfs").join(c.exefs.as_deref().unwrap().file_name().unwrap_or_default()));
+        if c.exefs
+            .as_deref()
+            .is_some_and(|x| x.parent() == Some(r.as_path()))
+        {
+            let _ = std::fs::remove_dir_all(
+                folder
+                    .join("romfs")
+                    .join(c.exefs.as_deref().unwrap().file_name().unwrap_or_default()),
+            );
         }
     }
     if let Some(x) = &c.exefs {
@@ -1562,7 +1876,19 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
 /// made is removed again.
 pub fn finish(p: &Prepared, picks: &[usize], mods: &Path) -> Result<Installed, String> {
     if p.unusable_exefs {
-        return Ok(Installed { mods: Vec::new(), exefs_only: true, patch_only: false, needs_build: false, parts: false, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for: None, off_reason: None });
+        return Ok(Installed {
+            mods: Vec::new(),
+            exefs_only: true,
+            patch_only: false,
+            needs_build: false,
+            parts: false,
+            replaced: None,
+            merged: Vec::new(),
+            new_beside: Vec::new(),
+            dropped: Vec::new(),
+            off_for: None,
+            off_reason: None,
+        });
     }
     std::fs::create_dir_all(mods).map_err(|e| e.to_string())?;
     let mut partials: Vec<PathBuf> = Vec::new();
@@ -1576,9 +1902,18 @@ pub fn finish(p: &Prepared, picks: &[usize], mods: &Path) -> Result<Installed, S
     r
 }
 
-fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<PathBuf>, placed: &mut Vec<PathBuf>) -> Result<Installed, String> {
+fn finish_into(
+    p: &Prepared,
+    picks: &[usize],
+    mods: &Path,
+    partials: &mut Vec<PathBuf>,
+    placed: &mut Vec<PathBuf>,
+) -> Result<Installed, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let base = clean_name(&p.info.title);
     // Optional parts of one mod are all switched on; of variants that exclude each other only one,
     // built first: the recommended variant (the one the dialog preselects) when it was picked, else
@@ -1594,7 +1929,10 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
     let mut needs_build = false;
     let mut built = Vec::new();
     for &i in &picks {
-        let c = p.choices.get(i).ok_or("that choice is not in the download")?;
+        let c = p
+            .choices
+            .get(i)
+            .ok_or("that choice is not in the download")?;
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let partial = mods.join(format!(".partial-{stamp}-{}-{n}", std::process::id()));
         partials.push(partial.clone());
@@ -1606,7 +1944,10 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
     // A second copy of a mod that is on (Install again, the same link, another file of its family)
     // comes in switched off. Only mods there before this install count: the variants it places
     // below share its page and file, and never switch each other off.
-    let dlls = built.first().map(|(_, partial)| dll_names(&partial.join("exefs"))).unwrap_or_default();
+    let dlls = built
+        .first()
+        .map(|(_, partial)| dll_names(&partial.join("exefs")))
+        .unwrap_or_default();
     let off_for = already_on(mods, p.info.gamebanana_id, &p.info.file_name, &dlls);
     // A patch names the build it was made for. When this game is another
     // build, the copy is installed switched off: switching it on would only
@@ -1617,7 +1958,11 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
     let mut off_reason: Option<String> = None;
     let mut names = Vec::new();
     for (n, (c, partial)) in built.into_iter().enumerate() {
-        let want = if c.label.is_empty() || p.choices.len() < 2 { base.clone() } else { clean_name(&format!("{base} - {}", c.label)) };
+        let want = if c.label.is_empty() || p.choices.len() < 2 {
+            base.clone()
+        } else {
+            clean_name(&format!("{base} - {}", c.label))
+        };
         let name = free_name(mods, &want);
         let mismatch = match (c.report.build.as_deref(), game.as_deref()) {
             (Some(b), Some(g)) if !crate::retranslation::same_build(b, g) => {
@@ -1628,11 +1973,13 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
         if off_reason.is_none() {
             off_reason = mismatch.clone();
         }
-        let folder = mods.join(if (n == 0 || parts) && off_for.is_none() && mismatch.is_none() {
-            name.clone()
-        } else {
-            format!("_{name}")
-        });
+        let folder = mods.join(
+            if (n == 0 || parts) && off_for.is_none() && mismatch.is_none() {
+                name.clone()
+            } else {
+                format!("_{name}")
+            },
+        );
         let mut info = p.info.clone();
         info.title = name.clone();
         // A recognised translation keeps the variant it was installed as, so a
@@ -1646,12 +1993,25 @@ fn finish_into(p: &Prepared, picks: &[usize], mods: &Path, partials: &mut Vec<Pa
         // The mod's own emblemweave.json came over with its other files: keys this launcher does not
         // know stay (as in an update), the ones it records are written.
         write_info(&partial, &info)?;
-        rename_retry(&partial, &folder).map_err(|e| format!("moving {} into place: {e}", folder.display()))?;
+        rename_retry(&partial, &folder)
+            .map_err(|e| format!("moving {} into place: {e}", folder.display()))?;
         partials.retain(|x| x != &partial);
         placed.push(folder);
         names.push(name);
     }
-    Ok(Installed { mods: names, exefs_only: p.exefs_only, patch_only: p.patch_only, needs_build, parts, replaced: None, merged: Vec::new(), new_beside: Vec::new(), dropped: Vec::new(), off_for, off_reason })
+    Ok(Installed {
+        mods: names,
+        exefs_only: p.exefs_only,
+        patch_only: p.patch_only,
+        needs_build,
+        parts,
+        replaced: None,
+        merged: Vec::new(),
+        new_beside: Vec::new(),
+        dropped: Vec::new(),
+        off_for,
+        off_reason,
+    })
 }
 
 /// Files a mod keeps its settings in. An update carries them over from the
@@ -1665,11 +2025,40 @@ fn is_settings(rel: &str) -> bool {
     if name.ends_with(".new") || name.ends_with(".old") {
         return false;
     }
-    if matches!(name, "emblemweave.json" | "mod.toml") || name.starts_with("plugin.") || name.starts_with("manifest.") {
+    if matches!(name, "emblemweave.json" | "mod.toml")
+        || name.starts_with("plugin.")
+        || name.starts_with("manifest.")
+    {
         return false;
     }
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    if matches!(ext, "dll" | "sites" | "ips" | "ips32" | "pchtxt" | "nro" | "nso" | "exe" | "pdb" | "bin" | "zst" | "msbt" | "bfres" | "zip" | "md" | "lua" | "py" | "js" | "dat" | "pak" | "so" | "wasm" | "cpp" | "h") {
+    if matches!(
+        ext,
+        "dll"
+            | "sites"
+            | "ips"
+            | "ips32"
+            | "pchtxt"
+            | "nro"
+            | "nso"
+            | "exe"
+            | "pdb"
+            | "bin"
+            | "zst"
+            | "msbt"
+            | "bfres"
+            | "zip"
+            | "md"
+            | "lua"
+            | "py"
+            | "js"
+            | "dat"
+            | "pak"
+            | "so"
+            | "wasm"
+            | "cpp"
+            | "h"
+    ) {
         return false;
     }
     let named = name.contains("settings") || name.contains("config") || name.contains("favorite");
@@ -1703,7 +2092,9 @@ pub fn settings_of(folder: &Path) -> Vec<String> {
 fn settings_files(folder: &Path) -> Vec<String> {
     let mut files = Vec::new();
     // Game data and source code are never walked: a RomFS tree can hold thousands of files.
-    let Ok(entries) = std::fs::read_dir(folder) else { return files };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return files;
+    };
     for e in entries.flatten() {
         let Some(t) = kind(&e) else { continue };
         let name = e.file_name().to_string_lossy().to_lowercase();
@@ -1738,7 +2129,10 @@ fn sha256_bytes(b: &[u8]) -> String {
 
 /// What a freshly built copy shipped of its settings files, for `Info::shipped`.
 fn shipped_settings(folder: &Path) -> std::collections::BTreeMap<String, String> {
-    settings_files(folder).into_iter().filter_map(|rel| Some((rel.to_lowercase(), sha256_file(&folder.join(&rel))?))).collect()
+    settings_files(folder)
+        .into_iter()
+        .filter_map(|rel| Some((rel.to_lowercase(), sha256_file(&folder.join(&rel))?)))
+        .collect()
 }
 
 /// Carry the old copy's settings into the new one. `shipped` is what the
@@ -1752,7 +2146,11 @@ fn shipped_settings(folder: &Path) -> std::collections::BTreeMap<String, String>
 /// default beside it as `<name>.new`. A file the old download shipped, the
 /// user changed and the new one no longer ships (renamed or dropped) is
 /// carried too, but listed apart: the new version may not read it.
-fn carry_settings(old: &Path, new: &Path, shipped: Option<&std::collections::BTreeMap<String, String>>) -> Result<Carried, String> {
+fn carry_settings(
+    old: &Path,
+    new: &Path,
+    shipped: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<Carried, String> {
     let mut c = Carried::default();
     for rel in settings_files(old) {
         let mine = std::fs::read(old.join(&rel)).map_err(|e| format!("keeping {rel}: {e}"))?;
@@ -1804,13 +2202,22 @@ fn carry_settings(old: &Path, new: &Path, shipped: Option<&std::collections::BTr
 /// A file the new version ships replaces the old one; one only the old copy has stays, also when an
 /// older version shipped it, as the installer does not record file by file what a version shipped.
 /// Returns the names of the old extras, which the new copy records.
-fn carry_extras(old: &Path, new: &Path, shipped: Option<&std::collections::BTreeMap<String, String>>) -> Result<Vec<String>, String> {
+fn carry_extras(
+    old: &Path,
+    new: &Path,
+    shipped: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<Vec<String>, String> {
     type Shipped<'a> = Option<&'a std::collections::BTreeMap<String, String>>;
     // A settings default the old download shipped and the user left alone, which the new one no
     // longer ships, is known to be stale (`carry_settings` drops it too).
     fn stale(file: &Path, old: &Path, shipped: Shipped) -> bool {
-        let rel = file.strip_prefix(old).map(|r| r.to_string_lossy().replace('\\', "/").to_lowercase()).unwrap_or_default();
-        shipped.and_then(|s| s.get(&rel)).is_some_and(|h| sha256_file(file).as_ref() == Some(h))
+        let rel = file
+            .strip_prefix(old)
+            .map(|r| r.to_string_lossy().replace('\\', "/").to_lowercase())
+            .unwrap_or_default();
+        shipped
+            .and_then(|s| s.get(&rel))
+            .is_some_and(|h| sha256_file(file).as_ref() == Some(h))
     }
     // A file that cannot be kept fails the update: the old copy is still in place then.
     fn keep(from: &Path, to: &Path) -> Result<(), String> {
@@ -1830,7 +2237,8 @@ fn carry_extras(old: &Path, new: &Path, shipped: Option<&std::collections::BTree
     // has one folder. Built once per directory: a mod may bring thousands of files.
     fn target_names(dir: &Path) -> Result<std::collections::HashMap<String, PathBuf>, String> {
         let mut out = std::collections::HashMap::new();
-        let entries = std::fs::read_dir(dir).map_err(|e| format!("keeping {}: {e}", dir.display()))?;
+        let entries =
+            std::fs::read_dir(dir).map_err(|e| format!("keeping {}: {e}", dir.display()))?;
         for e in entries {
             let e = e.map_err(|e| format!("keeping {}: {e}", dir.display()))?;
             out.insert(e.file_name().to_string_lossy().to_lowercase(), e.path());
@@ -1842,7 +2250,10 @@ fn carry_extras(old: &Path, new: &Path, shipped: Option<&std::collections::BTree
         if std::fs::symlink_metadata(&exact).is_ok() {
             return Ok(exact);
         }
-        Ok(target_names(dir)?.get(&name.to_lowercase()).cloned().unwrap_or(exact))
+        Ok(target_names(dir)?
+            .get(&name.to_lowercase())
+            .cloned()
+            .unwrap_or(exact))
     }
     fn walk(from: &Path, to: &Path, old: &Path, shipped: Shipped) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("keeping {}: {e}", from.display());
@@ -1854,12 +2265,18 @@ fn carry_extras(old: &Path, new: &Path, shipped: Option<&std::collections::BTree
             let e = e.map_err(failed)?;
             let Some(t) = kind(&e) else { continue };
             let name = e.file_name().to_string_lossy().into_owned();
-            let d = known.get(&name.to_lowercase()).cloned().unwrap_or_else(|| to.join(&name));
+            let d = known
+                .get(&name.to_lowercase())
+                .cloned()
+                .unwrap_or_else(|| to.join(&name));
             if t.is_dir() {
                 walk(&e.path(), &d, old, shipped)?;
             } else if t.is_file() {
                 if d.is_dir() {
-                    return Err(format!("keeping {}: the new copy has a folder where the old copy has a file", e.path().display()));
+                    return Err(format!(
+                        "keeping {}: the new copy has a folder where the old copy has a file",
+                        e.path().display()
+                    ));
                 }
                 if std::fs::symlink_metadata(&d).is_err() && !stale(&e.path(), old, shipped) {
                     keep(&e.path(), &d)?;
@@ -1880,9 +2297,18 @@ fn carry_extras(old: &Path, new: &Path, shipped: Option<&std::collections::BTree
             Ok(m) if m.file_type().is_symlink() => {}
             Ok(m) if m.is_dir() => walk(&from, &to, old, shipped)?,
             Ok(m) if m.is_file() && std::fs::symlink_metadata(&to).is_ok() && to.is_dir() => {
-                return Err(format!("keeping {}: the new copy has a folder where the old copy has a file", from.display()));
+                return Err(format!(
+                    "keeping {}: the new copy has a folder where the old copy has a file",
+                    from.display()
+                ));
             }
-            Ok(m) if m.is_file() && std::fs::symlink_metadata(&to).is_err() && !stale(&from, old, shipped) => keep(&from, &to)?,
+            Ok(m)
+                if m.is_file()
+                    && std::fs::symlink_metadata(&to).is_err()
+                    && !stale(&from, old, shipped) =>
+            {
+                keep(&from, &to)?
+            }
             Ok(_) => {}
             // The user removed it, or the mod never installed it: nothing to keep.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1904,7 +2330,10 @@ fn merge_manifest(old: &Path, new: &Path) {
     };
     let Some(mut merged) = read(old) else { return };
     merged.extend(read(new).unwrap_or_default());
-    let _ = std::fs::write(new.join("emblemweave.json"), serde_json::to_string_pretty(&merged).unwrap_or_default());
+    let _ = std::fs::write(
+        new.join("emblemweave.json"),
+        serde_json::to_string_pretty(&merged).unwrap_or_default(),
+    );
 }
 
 /// What `carry_settings` carried over.
@@ -1936,7 +2365,10 @@ fn ini_line(line: &str) -> IniLine {
         IniLine::Blank
     } else if t.starts_with(';') || t.starts_with('#') {
         IniLine::Comment
-    } else if let Some(name) = t.strip_prefix('[').and_then(|r| r.find(']').map(|i| r[..i].trim())) {
+    } else if let Some(name) = t
+        .strip_prefix('[')
+        .and_then(|r| r.find(']').map(|i| r[..i].trim()))
+    {
         // `[]` names no section: a malformed line, kept as it is.
         if name.is_empty() {
             IniLine::Other
@@ -1978,8 +2410,14 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
         return None;
     }
     let original = mine;
-    let (mine, theirs) = (std::str::from_utf8(mine).ok()?, std::str::from_utf8(theirs).ok()?);
-    let lone_cr = |t: &str| t.match_indices('\r').any(|(i, _)| !t[i + 1..].starts_with('\n'));
+    let (mine, theirs) = (
+        std::str::from_utf8(mine).ok()?,
+        std::str::from_utf8(theirs).ok()?,
+    );
+    let lone_cr = |t: &str| {
+        t.match_indices('\r')
+            .any(|(i, _)| !t[i + 1..].starts_with('\n'))
+    };
     if lone_cr(mine) || lone_cr(theirs) {
         return None;
     }
@@ -1995,10 +2433,15 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
         })
         .collect();
     let crlf = lines.iter().filter(|(_, e)| *e == "\r\n").count();
-    let eol = if crlf * 2 > lines.iter().filter(|(_, e)| !e.is_empty()).count() { "\r\n" } else { "\n" };
+    let eol = if crlf * 2 > lines.iter().filter(|(_, e)| !e.is_empty()).count() {
+        "\r\n"
+    } else {
+        "\n"
+    };
 
     // The user's sections, by lower-case name: their keys, and the line new keys go after.
-    let mut keys: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
+    let mut keys: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        Default::default();
     let mut after: std::collections::HashMap<String, usize> = Default::default();
     let mut comments: std::collections::HashSet<&str> = Default::default();
     let mut first_header = None;
@@ -2013,7 +2456,9 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
                 after.insert(current.clone(), i);
             }
             IniLine::Key(k) => {
-                keys.entry(current.clone()).or_default().insert(k.to_lowercase());
+                keys.entry(current.clone())
+                    .or_default()
+                    .insert(k.to_lowercase());
                 after.insert(current.clone(), i);
             }
             IniLine::Comment => {
@@ -2032,25 +2477,42 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
     };
 
     // The new file, section by section; a name that comes back joins its first section.
-    let mut sections: Vec<IniSection> = vec![IniSection { name: String::new(), head: Vec::new(), body: Vec::new() }];
+    let mut sections: Vec<IniSection> = vec![IniSection {
+        name: String::new(),
+        head: Vec::new(),
+        body: Vec::new(),
+    }];
     for l in theirs.lines() {
         let l = l.to_string();
         match ini_line(&l) {
             IniLine::Section(name) => {
-                let last = sections.last_mut().expect("the section before the first header");
+                let last = sections
+                    .last_mut()
+                    .expect("the section before the first header");
                 let mut head = Vec::new();
-                while last.body.last().is_some_and(|b| ini_line(b) == IniLine::Comment) {
+                while last
+                    .body
+                    .last()
+                    .is_some_and(|b| ini_line(b) == IniLine::Comment)
+                {
                     head.insert(0, last.body.pop().expect("a comment line"));
                 }
                 head.push(l);
-                sections.push(IniSection { name, head, body: Vec::new() });
+                sections.push(IniSection {
+                    name,
+                    head,
+                    body: Vec::new(),
+                });
             }
             _ => sections.last_mut().expect("a section").body.push(l),
         }
     }
     let mut merged: Vec<IniSection> = Vec::new();
     for s in sections {
-        match merged.iter_mut().find(|m| m.name.to_lowercase() == s.name.to_lowercase()) {
+        match merged
+            .iter_mut()
+            .find(|m| m.name.to_lowercase() == s.name.to_lowercase())
+        {
             Some(m) => m.body.extend(s.body),
             None => merged.push(s),
         }
@@ -2060,7 +2522,13 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
     // Lines to add before user line `i` (`lines.len()`: at the end of the file).
     let mut inserts: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
     let mut tail: Vec<String> = Vec::new();
-    let label = |section: &str, key: &str| if section.is_empty() { key.to_string() } else { format!("{section}/{key}") };
+    let label = |section: &str, key: &str| {
+        if section.is_empty() {
+            key.to_string()
+        } else {
+            format!("{section}/{key}")
+        }
+    };
     for s in merged {
         let lower = s.name.to_lowercase();
         if let Some(have) = keys.get_mut(&lower) {
@@ -2098,12 +2566,24 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
         while body.last().is_some_and(|l| ini_line(l) == IniLine::Blank) {
             body.pop();
         }
-        let named: Vec<String> = body.iter().filter_map(|l| if let IniLine::Key(k) = ini_line(l) { Some(label(&s.name, &k)) } else { None }).collect();
+        let named: Vec<String> = body
+            .iter()
+            .filter_map(|l| {
+                if let IniLine::Key(k) = ini_line(l) {
+                    Some(label(&s.name, &k))
+                } else {
+                    None
+                }
+            })
+            .collect();
         if named.is_empty() {
             added.push(s.name.clone());
         }
         added.extend(named);
-        let last = tail.last().map(String::as_str).or(lines.last().map(|l| l.0));
+        let last = tail
+            .last()
+            .map(String::as_str)
+            .or(lines.last().map(|l| l.0));
         if last.is_some_and(|l| ini_line(l) != IniLine::Blank) {
             tail.push(String::new());
         }
@@ -2158,7 +2638,9 @@ fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn walk_rel_cased(dir: &Path, base: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         let Some(t) = kind(&e) else { continue };
@@ -2179,18 +2661,32 @@ pub fn finish_update(p: &Prepared, pick: usize, old: &Mod) -> Result<Installed, 
     finish_update_into(p, pick, old, &bin)
 }
 
-fn finish_update_into(p: &Prepared, pick: usize, old: &Mod, bin: &Path) -> Result<Installed, String> {
+fn finish_update_into(
+    p: &Prepared,
+    pick: usize,
+    old: &Mod,
+    bin: &Path,
+) -> Result<Installed, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if p.unusable_exefs {
         return Err("the new download has nothing this engine can use".into());
     }
-    let c = p.choices.get(pick).ok_or("that choice is not in the download")?;
+    let c = p
+        .choices
+        .get(pick)
+        .ok_or("that choice is not in the download")?;
     let mods = old.path.parent().ok_or("no parent folder")?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // Built in the mods folder beside the copy it replaces, so the final rename stays in one folder;
     // the engine and `list` skip dot folders.
-    let fresh = mods.join(format!(".partial-update-{stamp}-{}-{n}", std::process::id()));
+    let fresh = mods.join(format!(
+        ".partial-update-{stamp}-{}-{n}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&fresh);
     let mut keep = false;
     let r = place_update(p, c, old, bin, &fresh, &mut keep);
@@ -2202,11 +2698,15 @@ fn finish_update_into(p: &Prepared, pick: usize, old: &Mod, bin: &Path) -> Resul
 
 /// Where the installed copy is now: it may have been switched on or off since the update started.
 fn current_path(old: &Mod) -> Result<PathBuf, String> {
-    [old.name.clone(), format!("_{}", old.name), format!("-{}", old.name)]
-        .iter()
-        .map(|n| old.path.with_file_name(n))
-        .find(|p| p.is_dir())
-        .ok_or_else(|| format!("{} is no longer in the mods folder", old.name))
+    [
+        old.name.clone(),
+        format!("_{}", old.name),
+        format!("-{}", old.name),
+    ]
+    .iter()
+    .map(|n| old.path.with_file_name(n))
+    .find(|p| p.is_dir())
+    .ok_or_else(|| format!("{} is no longer in the mods folder", old.name))
 }
 
 /// The installed copy is still at `was`, where its settings and
@@ -2215,7 +2715,10 @@ fn current_path(old: &Mod) -> Result<PathBuf, String> {
 fn still_at(old: &Mod, was: &Path) -> Result<PathBuf, String> {
     let now = current_path(old)?;
     if now != was {
-        return Err(format!("{} was switched on or off during the update; try again", old.name));
+        return Err(format!(
+            "{} was switched on or off during the update; try again",
+            old.name
+        ));
     }
     Ok(now)
 }
@@ -2226,7 +2729,14 @@ thread_local! {
     static BEFORE_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
 }
 
-fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, keep: &mut bool) -> Result<Installed, String> {
+fn place_update(
+    p: &Prepared,
+    c: &Choice,
+    old: &Mod,
+    bin: &Path,
+    fresh: &Path,
+    keep: &mut bool,
+) -> Result<Installed, String> {
     let needs_build = build_folder(c, fresh)?;
     // Recorded before the old settings come over: what this download itself ships.
     let shipped = shipped_settings(fresh);
@@ -2257,7 +2767,11 @@ fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, k
         return Err("Close the game to update".into());
     }
     let hint = |e: &std::io::Error| {
-        if in_use(e) || game_running() { ". If the game is running, close it first: Windows keeps a running mod's DLL locked" } else { "" }
+        if in_use(e) || game_running() {
+            ". If the game is running, close it first: Windows keeps a running mod's DLL locked"
+        } else {
+            ""
+        }
     };
     #[cfg(test)]
     if let Some(f) = BEFORE_LOCK.with(|h| h.borrow_mut().take()) {
@@ -2270,15 +2784,35 @@ fn place_update(p: &Prepared, c: &Choice, old: &Mod, bin: &Path, fresh: &Path, k
         return Err("Close the game to update".into());
     }
     let path = still_at(old, &path)?;
-    let label = if old.info.version.is_empty() { format!("{} (before update)", old.name) } else { format!("{} {} (before update)", old.name, clean_name(&old.info.version)) };
-    let backup = move_aside_io(&path, bin, &label).map_err(|e| format!("moving {}: {e}{}", path.display(), hint(&e)))?;
+    let label = if old.info.version.is_empty() {
+        format!("{} (before update)", old.name)
+    } else {
+        format!(
+            "{} {} (before update)",
+            old.name,
+            clean_name(&old.info.version)
+        )
+    };
+    let backup = move_aside_io(&path, bin, &label)
+        .map_err(|e| format!("moving {}: {e}{}", path.display(), hint(&e)))?;
     if let Err(e) = rename_retry(fresh, &path) {
         // Put the old copy back so the mod is not lost.
         return Err(match rename_retry(&backup, &path) {
-            Ok(()) => format!("could not put the new copy in place ({e}); the old copy is back{}", hint(&e)),
+            Ok(()) => format!(
+                "could not put the new copy in place ({e}); the old copy is back{}",
+                hint(&e)
+            ),
             Err(_) => {
                 // Neither copy is in place: keep both where the user can find them, not in a hidden folder.
-                let label = if p.info.version.is_empty() { format!("{} (new, not installed)", old.name) } else { format!("{} {} (new, not installed)", old.name, clean_name(&p.info.version)) };
+                let label = if p.info.version.is_empty() {
+                    format!("{} (new, not installed)", old.name)
+                } else {
+                    format!(
+                        "{} {} (new, not installed)",
+                        old.name,
+                        clean_name(&p.info.version)
+                    )
+                };
                 let new = match move_aside_io(fresh, bin, &label) {
                     Ok(to) => to,
                     Err(_) => {
@@ -2319,7 +2853,10 @@ pub fn existing_by_name(name: &str, installed: &[Mod]) -> Option<Mod> {
     if want.is_empty() {
         return None;
     }
-    installed.iter().find(|m| m.name.to_lowercase() == want).cloned()
+    installed
+        .iter()
+        .find(|m| m.name.to_lowercase() == want)
+        .cloned()
 }
 
 /// The files a choice would share with the mods that are on: the mod's name
@@ -2332,7 +2869,10 @@ pub fn shared_with(c: &Choice, installed: &[Mod]) -> Vec<(String, usize)> {
         let Some(root) = romfs_root(m) else { continue };
         let mut files = Vec::new();
         walk_rel(&root, &root, &mut files);
-        let n = files.iter().filter(|f| mine.contains(&format!("romfs/{f}"))).count();
+        let n = files
+            .iter()
+            .filter(|f| mine.contains(&format!("romfs/{f}")))
+            .count();
         if n > 0 {
             out.push((m.name.clone(), n));
         }
@@ -2358,14 +2898,27 @@ pub fn install_from(staged: &Path, mods: &Path, info: &Info) -> Result<Installed
 fn prepare_dir(dir: &Path, stage: Option<PathBuf>, info: Info) -> Result<Prepared, String> {
     let (choices, unusable_exefs, patch_only, exefs_only) = analyse(dir)?;
     let clashes = find_clashes(&choices);
-    Ok(Prepared { stage, info, choices, unusable_exefs, patch_only, exefs_only, clashes })
+    Ok(Prepared {
+        stage,
+        info,
+        choices,
+        unusable_exefs,
+        patch_only,
+        exefs_only,
+        clashes,
+    })
 }
 
 fn staging() -> Result<PathBuf, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let base = crate::engine::run_dir().ok_or(crate::platform::NO_DATA_DIR)?.join("mods-incoming");
+    let base = crate::engine::run_dir()
+        .ok_or(crate::platform::NO_DATA_DIR)?
+        .join("mods-incoming");
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     // Unique per download, even for several started in the same instant
     // (Update all) or by two copies of the launcher.
     loop {
@@ -2397,7 +2950,9 @@ pub fn keep_stage(p: &Prepared) {
 /// cannot be read, no folder carrying another launcher's id is. It walks
 /// folders and reads the process list: call it off the UI thread.
 pub fn clean_incoming() {
-    let Some(run) = crate::engine::run_dir() else { return };
+    let Some(run) = crate::engine::run_dir() else {
+        return;
+    };
     let own = std::process::id();
     let live = crate::cheats::process::pids().map(|mut l| {
         l.push(own);
@@ -2433,7 +2988,10 @@ fn clean_in(run: &Path, now: std::time::SystemTime, live: Option<&[u32]>, own: u
             if !kind(&e).is_some_and(|t| t.is_dir()) || alive(&e) {
                 continue;
             }
-            let newest = [modified(&p), modified(&p.join("waiting"))].into_iter().flatten().max();
+            let newest = [modified(&p), modified(&p.join("waiting"))]
+                .into_iter()
+                .flatten()
+                .max();
             if newest.is_some_and(|t| t < hour_ago) {
                 let _ = std::fs::remove_dir_all(&p);
             }
@@ -2443,7 +3001,11 @@ fn clean_in(run: &Path, now: std::time::SystemTime, live: Option<&[u32]>, own: u
         for e in entries.flatten() {
             let p = e.path();
             let partial = e.file_name().to_string_lossy().starts_with(".partial-");
-            if partial && kind(&e).is_some_and(|t| t.is_dir()) && !alive(&e) && modified(&p).is_some_and(|t| t < day_ago) {
+            if partial
+                && kind(&e).is_some_and(|t| t.is_dir())
+                && !alive(&e)
+                && modified(&p).is_some_and(|t| t < day_ago)
+            {
                 let _ = std::fs::remove_dir_all(&p);
             }
         }
@@ -2466,22 +3028,35 @@ pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
     // Whether the name is this file's, which a package's own top folder names better.
     let defaulted = info.title.is_empty();
     if info.title.is_empty() {
-        info.title = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "mod".into());
+        info.title = source
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "mod".into());
     }
     if source.is_dir() {
         return prepare_dir(source, None, info);
     }
-    let ext = source.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let ext = source
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     if crate::modclass::PATCH_EXTENSIONS.contains(&ext.as_str()) {
         // A patch picked or dropped on its own is a package with one part:
         // the same `exefs` layout every patch mod uses.
         let stage = staging()?;
         let unpacked = stage.join("unpacked");
         let exefs = unpacked.join("exefs");
-        let name = source.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "patch".into());
+        let name = source
+            .file_name()
+            .map(|n| n.to_owned())
+            .unwrap_or_else(|| "patch".into());
         let r = std::fs::create_dir_all(&exefs)
             .map_err(|e| e.to_string())
-            .and_then(|_| std::fs::copy(source, exefs.join(&name)).map(|_| ()).map_err(|e| e.to_string()))
+            .and_then(|_| {
+                std::fs::copy(source, exefs.join(&name))
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
             .and_then(|_| prepare_dir(&unpacked, Some(stage.clone()), info));
         if r.is_err() {
             let _ = std::fs::remove_dir_all(&stage);
@@ -2563,11 +3138,27 @@ impl GbFile {
         let name = self.name.to_lowercase();
         let desc = self.description.to_lowercase();
         let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
-        let src_word = desc.split(|c: char| !c.is_alphanumeric()).any(|w| w == "src" || w == "sources");
-        let desc_says = (desc.contains("source code") || desc.contains("source only") || src_word) && (desc.contains("only") || desc.contains("not required") || desc.contains("not needed"));
+        let src_word = desc
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "src" || w == "sources");
+        let desc_says = (desc.contains("source code") || desc.contains("source only") || src_word)
+            && (desc.contains("only")
+                || desc.contains("not required")
+                || desc.contains("not needed"));
         desc_says
-            || ["source-only", "source_only", "sourceonly", "source-code", "source_code", "sourcecode"].iter().any(|w| name.contains(w))
-            || ["-src", "_src", "-source", "_source"].iter().any(|w| stem.ends_with(w))
+            || [
+                "source-only",
+                "source_only",
+                "sourceonly",
+                "source-code",
+                "source_code",
+                "sourcecode",
+            ]
+            .iter()
+            .any(|w| name.contains(w))
+            || ["-src", "_src", "-source", "_source"]
+                .iter()
+                .any(|w| stem.ends_with(w))
     }
 
     /// A current download of the mod itself: not an old version, not source code.
@@ -2589,7 +3180,11 @@ pub fn family(file_name: &str) -> String {
     let mut stem = l.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or(l);
     // GameBanana adds `_<5 hex>` to a name it has seen before (`quicksave-100_6e177`).
     if let Some((head, tail)) = stem.rsplit_once('_') {
-        if tail.len() == 5 && tail.chars().all(|c| c.is_ascii_hexdigit()) && tail.chars().any(|c| c.is_ascii_digit()) && !head.is_empty() {
+        if tail.len() == 5
+            && tail.chars().all(|c| c.is_ascii_hexdigit())
+            && tail.chars().any(|c| c.is_ascii_digit())
+            && !head.is_empty()
+        {
             stem = head.to_string();
         }
     }
@@ -2600,7 +3195,10 @@ pub fn family(file_name: &str) -> String {
             break;
         }
         // `v` right before a version number belongs to the version.
-        if c == 'v' && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()) && (i == 0 || !chars[i - 1].is_alphanumeric()) {
+        if c == 'v'
+            && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit())
+            && (i == 0 || !chars[i - 1].is_alphanumeric())
+        {
             break;
         }
         out.push(c);
@@ -2612,7 +3210,11 @@ pub fn family(file_name: &str) -> String {
 /// preferring the same file family as `like` (the file installed before),
 /// then the best fit for this PC build, then the newest.
 pub fn pick(files: &[GbFile], like: &str) -> Option<usize> {
-    let fam = if like.is_empty() { String::new() } else { family(like) };
+    let fam = if like.is_empty() {
+        String::new()
+    } else {
+        family(like)
+    };
     let same = |f: &GbFile| !fam.is_empty() && family(&f.name) == fam;
     let family_left = files.iter().any(|f| f.playable() && same(f));
     files
@@ -2629,7 +3231,9 @@ pub fn pick(files: &[GbFile], like: &str) -> Option<usize> {
 /// family when that is known, and not skipped by the user. Console and
 /// emulator builds are only offered when there is nothing else.
 pub fn update_for(m: &Mod, files: &[GbFile]) -> Option<GbFile> {
-    newer_uploads(m, files).into_iter().max_by_key(|f| (f.fit().signum(), f.date))
+    newer_uploads(m, files)
+        .into_iter()
+        .max_by_key(|f| (f.fit().signum(), f.date))
 }
 
 /// The current uploads newer than the installed copy that could be its
@@ -2637,7 +3241,11 @@ pub fn update_for(m: &Mod, files: &[GbFile]) -> Option<GbFile> {
 /// the page (a page can hold two mods), and no console / emulator build in
 /// place of a PC one.
 fn newer_uploads(m: &Mod, files: &[GbFile]) -> Vec<GbFile> {
-    let since = if m.info.file_date > 0 { m.info.file_date } else { m.installed_at };
+    let since = if m.info.file_date > 0 {
+        m.info.file_date
+    } else {
+        m.installed_at
+    };
     if since == 0 || m.info.no_updates {
         return Vec::new();
     }
@@ -2647,7 +3255,12 @@ fn newer_uploads(m: &Mod, files: &[GbFile]) -> Vec<GbFile> {
     let any_pc = files.iter().any(|g| g.playable() && g.fit() >= 0);
     files
         .iter()
-        .filter(|f| f.playable() && f.date > since && Some(f.id) != m.info.file_id && f.date > m.info.skip_update)
+        .filter(|f| {
+            f.playable()
+                && f.date > since
+                && Some(f.id) != m.info.file_id
+                && f.date > m.info.skip_update
+        })
         .filter(|f| !fam_alive || family(&f.name) == fam)
         .filter(|f| !(pc && any_pc && f.fit() < 0))
         .cloned()
@@ -2659,16 +3272,26 @@ fn newer_uploads(m: &Mod, files: &[GbFile]) -> Vec<GbFile> {
 /// `main mod`, `quicksave-100_33510.zip` nothing.
 fn file_kind(file_name: &str) -> String {
     let l = file_name.to_lowercase();
-    let mut stem = l.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or(l.clone());
+    let mut stem = l
+        .rsplit_once('.')
+        .map(|(s, _)| s.to_string())
+        .unwrap_or(l.clone());
     if let Some((head, tail)) = stem.rsplit_once('_') {
-        if tail.len() == 5 && tail.chars().all(|c| c.is_ascii_hexdigit()) && tail.chars().any(|c| c.is_ascii_digit()) {
+        if tail.len() == 5
+            && tail.chars().all(|c| c.is_ascii_hexdigit())
+            && tail.chars().any(|c| c.is_ascii_digit())
+        {
             stem = head.to_string();
         }
     }
     let fam = family(file_name);
     let rest = stem.strip_prefix(&fam).unwrap_or(&stem);
     rest.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()) && !(w.starts_with('v') && w[1..].chars().all(|c| c.is_ascii_digit())))
+        .filter(|w| {
+            !w.is_empty()
+                && !w.chars().all(|c| c.is_ascii_digit())
+                && !(w.starts_with('v') && w[1..].chars().all(|c| c.is_ascii_digit()))
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -2686,7 +3309,11 @@ pub fn update_needs_choice(m: &Mod, files: &[GbFile]) -> bool {
     let fam = family(&m.info.file_name);
     let fam_alive = !fam.is_empty() && files.iter().any(|f| f.playable() && family(&f.name) == fam);
     if !fam_alive {
-        let mut fams: Vec<String> = files.iter().filter(|f| f.playable()).map(|f| family(&f.name)).collect();
+        let mut fams: Vec<String> = files
+            .iter()
+            .filter(|f| f.playable())
+            .map(|f| family(&f.name))
+            .collect();
         fams.sort();
         fams.dedup();
         if fams.len() > 1 {
@@ -2706,51 +3333,86 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
 /// A preview image, size-capped. Only GameBanana's image hosts are accepted so
 /// a page field cannot turn the launcher into a generic URL fetcher.
 pub fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://images.gamebanana.com/") && !url.starts_with("https://gamebanana.com/") {
+    if !url.starts_with("https://images.gamebanana.com/")
+        && !url.starts_with("https://gamebanana.com/")
+    {
         return Err("that preview image is not on a GameBanana host".into());
     }
     const MAX: usize = 5 * 1024 * 1024;
     let bytes = fetch_within(url, 20)?;
     if bytes.len() > MAX {
-        return Err(format!("that preview image is {} bytes, larger than the 5 MiB limit", bytes.len()));
+        return Err(format!(
+            "that preview image is {} bytes, larger than the 5 MiB limit",
+            bytes.len()
+        ));
     }
     Ok(bytes)
 }
 
 fn fetch_within(url: &str, secs: u32) -> Result<Vec<u8>, String> {
     let max = secs.to_string();
-    let out = hidden(Command::new(system_tool("curl.exe")).args(["-sSfL", "--proto-redir", "=https", "--connect-timeout", "15", "--max-time", &max, "-A", "EmblemWeave", url]))
-        .output()
-        .map_err(|e| format!("running curl: {e}"))?;
+    let out = hidden(Command::new(system_tool("curl.exe")).args([
+        "-sSfL",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        &max,
+        "-A",
+        "EmblemWeave",
+        url,
+    ]))
+    .output()
+    .map_err(|e| format!("running curl: {e}"))?;
     if !out.status.success() {
-        return Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "download failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(out.stdout)
 }
 
 pub(crate) fn json(url: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_slice(&fetch_within(url, 45)?).map_err(|e| format!("GameBanana answered with something unexpected: {e}"))
+    serde_json::from_slice(&fetch_within(url, 45)?)
+        .map_err(|e| format!("GameBanana answered with something unexpected: {e}"))
 }
 
 fn s(v: &serde_json::Value, k: &str) -> String {
-    v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+    v.get(k)
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// One page of the game's submissions, newest first.
 pub fn gb_list(page: u32) -> Result<(Vec<GbMod>, bool), String> {
-    let v = json(&format!("https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME}/Subfeed?_nPage={page}&_sSort=new"))?;
-    let done = v.pointer("/_aMetadata/_bIsComplete").and_then(|b| b.as_bool()).unwrap_or(true);
+    let v = json(&format!(
+        "https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME}/Subfeed?_nPage={page}&_sSort=new"
+    ))?;
+    let done = v
+        .pointer("/_aMetadata/_bIsComplete")
+        .and_then(|b| b.as_bool())
+        .unwrap_or(true);
     let mods = v
         .get("_aRecords")
         .and_then(|r| r.as_array())
         .map(|a| {
             a.iter()
-                .filter(|r| r.get("_bHasFiles").and_then(|b| b.as_bool()).unwrap_or(true))
+                .filter(|r| {
+                    r.get("_bHasFiles")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(true)
+                })
                 .map(|r| GbMod {
                     id: r.get("_idRow").and_then(|x| x.as_u64()).unwrap_or(0),
                     kind: s(r, "_sModelName"),
                     name: s(r, "_sName"),
-                    author: r.get("_aSubmitter").map(|a| s(a, "_sName")).unwrap_or_default(),
+                    author: r
+                        .get("_aSubmitter")
+                        .map(|a| s(a, "_sName"))
+                        .unwrap_or_default(),
                     version: s(r, "_sVersion"),
                     likes: r.get("_nLikeCount").and_then(|x| x.as_u64()).unwrap_or(0),
                     url: s(r, "_sProfileUrl"),
@@ -2769,10 +3431,15 @@ pub fn gb_id(link: &str) -> Option<u64> {
         return Some(n);
     }
     let i = t.find("/mods/")?;
-    t[i + 6..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    t[i + 6..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
-const GB_DETAIL_PROPS: &str = "_sName,_aFiles,_aSubmitter,_sVersion,_sProfileUrl,_sText,_aPreviewMedia";
+const GB_DETAIL_PROPS: &str =
+    "_sName,_aFiles,_aSubmitter,_sVersion,_sProfileUrl,_sText,_aPreviewMedia";
 const GB_CARD_PROPS: &str = "_sName,_aSubmitter,_sVersion,_sProfileUrl,_sText,_aPreviewMedia";
 
 /// Plain text from a GameBanana page body: tags and entities removed, whitespace
@@ -2816,7 +3483,10 @@ fn plain_text(html: &str) -> String {
 }
 
 fn preview_images(v: &serde_json::Value) -> Vec<String> {
-    let Some(images) = v.pointer("/_aPreviewMedia/_aImages").and_then(|x| x.as_array()) else {
+    let Some(images) = v
+        .pointer("/_aPreviewMedia/_aImages")
+        .and_then(|x| x.as_array())
+    else {
         return Vec::new();
     };
     images
@@ -2827,22 +3497,36 @@ fn preview_images(v: &serde_json::Value) -> Vec<String> {
                 .iter()
                 .map(|key| s(image, key))
                 .find(|name| !name.is_empty())?;
-            (!base.is_empty()).then(|| format!("{}/{}", base.trim_end_matches('/'), file.trim_start_matches('/')))
+            (!base.is_empty()).then(|| {
+                format!(
+                    "{}/{}",
+                    base.trim_end_matches('/'),
+                    file.trim_start_matches('/')
+                )
+            })
         })
         .collect()
 }
 
 fn parse_gb_mod(id: u64, v: &serde_json::Value) -> Result<GbMod, String> {
     if v.get("_sName").is_none() {
-        return Err(format!("mod {id} was not found (it may have been removed or made private)"));
+        return Err(format!(
+            "mod {id} was not found (it may have been removed or made private)"
+        ));
     }
     let images = preview_images(v);
     Ok(GbMod {
         id,
         kind: "Mod".into(),
         name: s(v, "_sName"),
-        author: v.get("_aSubmitter").map(|a| s(a, "_sName")).unwrap_or_default(),
-        author_url: v.pointer("/_aSubmitter/_sProfileUrl").map(|x| x.as_str().unwrap_or_default().to_string()).unwrap_or_default(),
+        author: v
+            .get("_aSubmitter")
+            .map(|a| s(a, "_sName"))
+            .unwrap_or_default(),
+        author_url: v
+            .pointer("/_aSubmitter/_sProfileUrl")
+            .map(|x| x.as_str().unwrap_or_default().to_string())
+            .unwrap_or_default(),
         version: s(v, "_sVersion"),
         description: plain_text(&s(v, "_sText")),
         thumbnail: images.first().cloned().unwrap_or_default(),
@@ -2853,7 +3537,9 @@ fn parse_gb_mod(id: u64, v: &serde_json::Value) -> Result<GbMod, String> {
 }
 
 pub fn gb_mod(id: u64) -> Result<(GbMod, Vec<GbFile>), String> {
-    let v = json(&format!("https://gamebanana.com/apiv11/Mod/{id}?_csvProperties={GB_DETAIL_PROPS}"))?;
+    let v = json(&format!(
+        "https://gamebanana.com/apiv11/Mod/{id}?_csvProperties={GB_DETAIL_PROPS}"
+    ))?;
     let m = parse_gb_mod(id, &v)?;
     let files = v
         .get("_aFiles")
@@ -2868,7 +3554,10 @@ pub fn gb_mod(id: u64) -> Result<(GbMod, Vec<GbFile>), String> {
                     description: s(f, "_sDescription"),
                     version: s(f, "_sVersion"),
                     date: f.get("_tsDateAdded").and_then(|x| x.as_u64()).unwrap_or(0),
-                    archived: f.get("_bIsArchived").and_then(|x| x.as_bool()).unwrap_or(false),
+                    archived: f
+                        .get("_bIsArchived")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false),
                     md5: s(f, "_sMd5Checksum").to_ascii_lowercase(),
                 })
                 .collect()
@@ -2880,7 +3569,9 @@ pub fn gb_mod(id: u64) -> Result<(GbMod, Vec<GbFile>), String> {
 /// The card-sized metadata for one mod: no file list, so a preview for an
 /// installed mod does not fetch the whole download table it already has.
 pub fn gb_info(id: u64) -> Result<GbMod, String> {
-    let v = json(&format!("https://gamebanana.com/apiv11/Mod/{id}?_csvProperties={GB_CARD_PROPS}"))?;
+    let v = json(&format!(
+        "https://gamebanana.com/apiv11/Mod/{id}?_csvProperties={GB_CARD_PROPS}"
+    ))?;
     parse_gb_mod(id, &v)
 }
 
@@ -2918,12 +3609,27 @@ pub fn cached_info(id: u64, allow_stale: bool) -> Option<GbMod> {
 /// Record a page read for the next launcher start. A failed write is not fatal:
 /// the card is still shown from memory this session.
 pub fn remember_info(m: &GbMod) {
-    let Some(path) = info_cache_path() else { return };
+    let Some(path) = info_cache_path() else {
+        return;
+    };
     let mut cache = read_info_cache();
-    cache.entries.insert(m.id, CachedInfo { fetched: now(), m: m.clone() });
+    cache.entries.insert(
+        m.id,
+        CachedInfo {
+            fetched: now(),
+            m: m.clone(),
+        },
+    );
     // Keep the cache bounded; an old mod's card can be fetched again.
     while cache.entries.len() > 512 {
-        let Some(oldest) = cache.entries.iter().min_by_key(|(_, v)| v.fetched).map(|(k, _)| *k) else { break };
+        let Some(oldest) = cache
+            .entries
+            .iter()
+            .min_by_key(|(_, v)| v.fetched)
+            .map(|(k, _)| *k)
+        else {
+            break;
+        };
         cache.entries.remove(&oldest);
     }
     if let Some(dir) = path.parent() {
@@ -3005,7 +3711,11 @@ pub fn gb_prepare(m: &GbMod, file: &GbFile) -> Result<Prepared, String> {
             title: m.name.clone(),
             source: m.url.clone(),
             author: m.author.clone(),
-            version: if file.version.is_empty() { m.version.clone() } else { file.version.clone() },
+            version: if file.version.is_empty() {
+                m.version.clone()
+            } else {
+                file.version.clone()
+            },
             gamebanana_id: Some(m.id),
             file_id: Some(file.id).filter(|&i| i > 0),
             file_name: file.name.clone(),
@@ -3018,7 +3728,10 @@ pub fn gb_prepare(m: &GbMod, file: &GbFile) -> Result<Prepared, String> {
         Err(e) => {
             let _ = std::fs::remove_dir_all(&stage);
             if file.source_only() {
-                Err(format!("{e} ({} is the mod's source code, not the mod)", file.name))
+                Err(format!(
+                    "{e} ({} is the mod's source code, not the mod)",
+                    file.name
+                ))
             } else {
                 Err(e)
             }
@@ -3109,20 +3822,41 @@ mod tests {
         write(&staged.join("optional/source/EnableRmap.cs"));
 
         let mods = root.join("mods");
-        let inst = install_from(&staged, &mods, &Info { title: "Firebird's Weave".into(), ..Info::default() }).unwrap();
-        assert_eq!(inst.mods, vec!["Firebird's Weave".to_string()], "one mod, not one per top-level folder");
-        assert!(!inst.exefs_only && !inst.patch_only, "it has RomFS content as well as code: {inst:?}");
+        let inst = install_from(
+            &staged,
+            &mods,
+            &Info {
+                title: "Firebird's Weave".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            inst.mods,
+            vec!["Firebird's Weave".to_string()],
+            "one mod, not one per top-level folder"
+        );
+        assert!(
+            !inst.exefs_only && !inst.patch_only,
+            "it has RomFS content as well as code: {inst:?}"
+        );
         assert!(inst.needs_build, "its .sites need the game built again");
 
         let dir = mods.join("Firebird's Weave");
-        assert!(dir.join("romfs/GameData/Person.bin").is_file(), "the g0-data overlay is installed as romfs");
+        assert!(
+            dir.join("romfs/GameData/Person.bin").is_file(),
+            "the g0-data overlay is installed as romfs"
+        );
         assert!(dir.join("romfs/Msg/EUen/System.msbt.zst").is_file());
         assert!(dir.join("romfs/Layout/CommonMenu.arc.zst").is_file());
         assert!(dir.join("romfs/plans/Common.arc.g0ap").is_file());
         assert!(dir.join("exefs/G0.dll").is_file() && dir.join("exefs/G0.sites").is_file());
 
         // The pages see one RomFS + code mod, so its files count as replaced ones.
-        let m = list(&mods).into_iter().find(|m| m.name == "Firebird's Weave").expect("listed");
+        let m = list(&mods)
+            .into_iter()
+            .find(|m| m.name == "Firebird's Weave")
+            .expect("listed");
         assert_eq!(romfs_of(&m), Some(dir.join("romfs")));
         assert!(m.has_code, "the DLL makes it a code mod");
 
@@ -3130,7 +3864,10 @@ mod tests {
         let legacy = mods.join("Legacy Firebird");
         write(&legacy.join("g0-data/GameData/Person.bin"));
         write(&legacy.join("exefs/G0.dll"));
-        let old = list(&mods).into_iter().find(|m| m.name == "Legacy Firebird").expect("listed");
+        let old = list(&mods)
+            .into_iter()
+            .find(|m| m.name == "Legacy Firebird")
+            .expect("listed");
         assert_eq!(romfs_of(&old), Some(legacy.join("g0-data")));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -3142,7 +3879,9 @@ mod tests {
     #[test]
     #[ignore]
     fn real_firebird_package_installs_with_its_overlay() {
-        let Ok(pkg) = std::env::var("EW_FIREBIRD_PACKAGE") else { return };
+        let Ok(pkg) = std::env::var("EW_FIREBIRD_PACKAGE") else {
+            return;
+        };
         let pkg = PathBuf::from(pkg);
         let root = temp("firebird-real");
         // A live check can name the folder the launcher reads (`EW_FIREBIRD_MODS`), so the same installer that runs on a
@@ -3152,21 +3891,51 @@ mod tests {
             .filter(|v| !v.trim().is_empty())
             .map(PathBuf::from);
         let mods = live.clone().unwrap_or_else(|| root.join("mods"));
-        let inst = install_from(&pkg, &mods, &Info { title: "Firebird's Weave".into(), ..Info::default() }).unwrap();
+        let inst = install_from(
+            &pkg,
+            &mods,
+            &Info {
+                title: "Firebird's Weave".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         println!("installed mods: {:?}", inst.mods);
-        assert!(!inst.exefs_only, "its RomFS half is installed too: {inst:?}");
+        assert!(
+            !inst.exefs_only,
+            "its RomFS half is installed too: {inst:?}"
+        );
         // The pack is one main mod (the DLL and the overlay beside it) plus the two optional skill packs, which replace the
         // same GameData/Skill.bin and so are variants of each other: only one of those is on.
-        let main = inst.mods.iter().find(|n| !n.contains("skill-data")).expect("the main mod");
+        let main = inst
+            .mods
+            .iter()
+            .find(|n| !n.contains("skill-data"))
+            .expect("the main mod");
         let dir = mods.join(main);
-        assert!(main.contains("Firebird's Weave"), "named after the listing: {main}");
-        assert_eq!(inst.mods.len(), 3, "the main overlay and the two skill packs: {:?}", inst.mods);
+        assert!(
+            main.contains("Firebird's Weave"),
+            "named after the listing: {main}"
+        );
+        assert_eq!(
+            inst.mods.len(),
+            3,
+            "the main overlay and the two skill packs: {:?}",
+            inst.mods
+        );
         // All three replace `resources.bin`, so they are variants of each other to the installer: the main mod is on and
         // the optional skill packs come in switched off, to be turned on one at a time.
-        let on: Vec<String> = list(&mods).into_iter().filter(|m| m.enabled).map(|m| m.name).collect();
+        let on: Vec<String> = list(&mods)
+            .into_iter()
+            .filter(|m| m.enabled)
+            .map(|m| m.name)
+            .collect();
         if live.is_some() {
             // The live folder holds other mods that were already switched on.
-            assert!(on.contains(&main), "the main mod did not come up switched on: {on:?}");
+            assert!(
+                on.contains(&main),
+                "the main mod did not come up switched on: {on:?}"
+            );
         } else {
             assert_eq!(on, vec![main.clone()], "only the main mod is on");
         }
@@ -3194,9 +3963,17 @@ mod tests {
         }
         println!("installed {} bytes into {}", bytes(&dir), dir.display());
         let m = list(&mods).into_iter().find(|m| m.name == *main).unwrap();
-        println!("kind {:?}, code {}, romfs {:?}", m.kind, m.has_code, romfs_of(&m));
+        println!(
+            "kind {:?}, code {}, romfs {:?}",
+            m.kind,
+            m.has_code,
+            romfs_of(&m)
+        );
         assert_eq!(romfs_of(&m), Some(dir.join("romfs")));
-        assert!(m.has_code, "the DLL ships with the overlay, so this is one RomFS + code mod");
+        assert!(
+            m.has_code,
+            "the DLL ships with the overlay, so this is one RomFS + code mod"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3207,40 +3984,94 @@ mod tests {
         // romfs folder below a top folder
         let a = root.join("a");
         write(&a.join("FEFW-Witch/romfs/Character/x.bin"));
-        let r = install_from(&a, &mods, &Info { title: "Witch".into(), ..Info::default() }).unwrap();
+        let r = install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Witch".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.mods, vec!["Witch".to_string()]);
         assert!(mods.join("Witch/romfs/Character/x.bin").is_file());
         // bare game folders
         let b = root.join("b");
         write(&b.join("Mod/GameData/Person.bin"));
-        install_from(&b, &mods, &Info { title: "Recruit".into(), ..Info::default() }).unwrap();
+        install_from(
+            &b,
+            &mods,
+            &Info {
+                title: "Recruit".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert!(mods.join("Recruit/romfs/GameData/Person.bin").is_file());
         // exefs only
         let c = root.join("c");
         write(&c.join("60 FPS/exefs/fps.pchtxt"));
         write(&c.join("60 FPS/exefs/extra/nested.ips"));
-        let patch = install_from(&c, &mods, &Info { title: "fps".into(), ..Info::default() }).unwrap();
-        assert!(patch.patch_only && patch.needs_build && !patch.exefs_only, "{patch:?}");
+        let patch = install_from(
+            &c,
+            &mods,
+            &Info {
+                title: "fps".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            patch.patch_only && patch.needs_build && !patch.exefs_only,
+            "{patch:?}"
+        );
         assert!(mods.join("fps/exefs/fps.pchtxt").is_file());
-        assert!(mods.join("fps/exefs/extra/nested.ips").is_file(), "a patch in an exefs subfolder is installed too");
+        assert!(
+            mods.join("fps/exefs/extra/nested.ips").is_file(),
+            "a patch in an exefs subfolder is installed too"
+        );
         // platform builds: the second one off
         let d = root.join("d");
         write(&d.join("PC/romfs/Msg/a"));
         write(&d.join("Switch/romfs/Msg/a"));
-        let r = install_from(&d, &mods, &Info { title: "Theme".into(), ..Info::default() }).unwrap();
+        let r = install_from(
+            &d,
+            &mods,
+            &Info {
+                title: "Theme".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.mods.len(), 2);
         let l = list(&mods);
-        assert_eq!(l.iter().filter(|m| m.name.starts_with("Theme")).filter(|m| m.enabled).count(), 1);
+        assert_eq!(
+            l.iter()
+                .filter(|m| m.name.starts_with("Theme"))
+                .filter(|m| m.enabled)
+                .count(),
+            1
+        );
         // toggle
         let w = l.iter().find(|m| m.name == "Witch").unwrap();
         let off = set_enabled(w, false).unwrap();
         assert!(off.ends_with("_Witch"));
-        assert!(!list(&mods).iter().find(|m| m.name == "Witch").unwrap().enabled);
+        assert!(
+            !list(&mods)
+                .iter()
+                .find(|m| m.name == "Witch")
+                .unwrap()
+                .enabled
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
     fn entries(dir: &Path) -> Vec<String> {
-        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         v.sort();
         v
     }
@@ -3268,20 +4099,61 @@ mod tests {
             write(&m.join(f));
         }
         write(&m.join("__MACOSX/._x"));
-        std::fs::write(m.join("emblemweave.json"), r#"{"title":"Chars (Mikel)","version":"1.1.0","needs":"Loader"}"#).unwrap();
-        let r = install_from(&a, &mods, &Info { title: "Chars".into(), ..Info::default() }).unwrap();
+        std::fs::write(
+            m.join("emblemweave.json"),
+            r#"{"title":"Chars (Mikel)","version":"1.1.0","needs":"Loader"}"#,
+        )
+        .unwrap();
+        let r = install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Chars".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.mods, vec!["Chars".to_string()]);
         assert!(r.needs_build, "the hook sites still ask for a build");
         let f = mods.join("Chars");
-        for k in ["romfs/Character/x.bin", "exefs/loader.dll", "exefs/loader.sites", "charloader/delta.jsonl", "charloader/data/t.bin", "README.md", "LICENSE", "source/gen.py", "emblemweave.json"] {
+        for k in [
+            "romfs/Character/x.bin",
+            "exefs/loader.dll",
+            "exefs/loader.sites",
+            "charloader/delta.jsonl",
+            "charloader/data/t.bin",
+            "README.md",
+            "LICENSE",
+            "source/gen.py",
+            "emblemweave.json",
+        ] {
             assert!(f.join(k).is_file(), "{k} installed");
         }
-        assert_eq!(entries(&f), vec!["LICENSE", "README.md", "charloader", "emblemweave.json", "exefs", "romfs", "source"]);
+        assert_eq!(
+            entries(&f),
+            vec![
+                "LICENSE",
+                "README.md",
+                "charloader",
+                "emblemweave.json",
+                "exefs",
+                "romfs",
+                "source"
+            ]
+        );
         assert_eq!(entries(&mods), vec!["Chars"], "no __MACOSX or .git copied");
         assert!(!f.join("__MACOSX").exists() && !f.join(".git").exists());
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.join("emblemweave.json")).unwrap()).unwrap();
-        assert_eq!(v["needs"], "Loader", "a key the launcher does not know stays");
-        assert_eq!(v["title"], "Chars", "the installed name is recorded as before");
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(f.join("emblemweave.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            v["needs"], "Loader",
+            "a key the launcher does not know stays"
+        );
+        assert_eq!(
+            v["title"], "Chars",
+            "the installed name is recorded as before"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3293,13 +4165,36 @@ mod tests {
         let a = root.join("a");
         write(&a.join("Plain/romfs/Msg/a"));
         write(&a.join("Plain/exefs/p.pchtxt"));
-        install_from(&a, &mods, &Info { title: "Plain".into(), ..Info::default() }).unwrap();
-        assert_eq!(entries(&mods.join("Plain")), vec!["emblemweave.json", "exefs", "romfs"]);
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Plain".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            entries(&mods.join("Plain")),
+            vec!["emblemweave.json", "exefs", "romfs"]
+        );
         let b = root.join("b");
         write(&b.join("Mod/GameData/Person.bin"));
         write(&b.join("Mod/readme.txt"));
-        install_from(&b, &mods, &Info { title: "Bare".into(), ..Info::default() }).unwrap();
-        assert_eq!(entries(&mods.join("Bare")), vec!["emblemweave.json", "romfs"], "a bare RomFS folder is game data: nothing beside it is a mod folder");
+        install_from(
+            &b,
+            &mods,
+            &Info {
+                title: "Bare".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            entries(&mods.join("Bare")),
+            vec!["emblemweave.json", "romfs"],
+            "a bare RomFS folder is game data: nothing beside it is a mod folder"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3314,13 +4209,27 @@ mod tests {
         write(&a.join("Pack/notes.txt"));
         write(&a.join("Pack/Extra/romfs/Msg/b"));
         write(&a.join("Pack/Extra/data/e.bin"));
-        let r = install_from(&a, &mods, &Info { title: "Pack".into(), ..Info::default() }).unwrap();
+        let r = install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Pack".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.mods.len(), 2, "{r:?}");
         let mut with_data = 0;
         for n in entries(&mods) {
             let f = mods.join(&n);
-            assert!(!f.join("Extra").exists(), "{n}: the other mod's folder is not nested");
-            assert!(!f.join("notes.txt").exists(), "{n}: the outer mod does not know which files are its own");
+            assert!(
+                !f.join("Extra").exists(),
+                "{n}: the other mod's folder is not nested"
+            );
+            assert!(
+                !f.join("notes.txt").exists(),
+                "{n}: the outer mod does not know which files are its own"
+            );
             if f.join("data/e.bin").is_file() {
                 with_data += 1;
             }
@@ -3329,8 +4238,19 @@ mod tests {
         // The outer mod's manifest says which are its own.
         std::fs::write(a.join("Pack/emblemweave.json"), r#"{"data":["notes.txt"]}"#).unwrap();
         let mods = root.join("mods2");
-        install_from(&a, &mods, &Info { title: "Pack".into(), ..Info::default() }).unwrap();
-        let with_notes = entries(&mods).into_iter().filter(|n| mods.join(n).join("notes.txt").is_file()).count();
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Pack".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        let with_notes = entries(&mods)
+            .into_iter()
+            .filter(|n| mods.join(n).join("notes.txt").is_file())
+            .count();
         assert_eq!(with_notes, 1, "a declared file comes along");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -3342,19 +4262,58 @@ mod tests {
         let root = temp("samefolder");
         let mods = root.join("mods");
         let a = root.join("a");
-        for f in ["Wrapper/Mod/romfs/Msg/a", "Wrapper/Mod/data/d.bin", "Wrapper/Mod/notes.txt", "Wrapper/support/lib.txt", "Wrapper/README.md"] {
+        for f in [
+            "Wrapper/Mod/romfs/Msg/a",
+            "Wrapper/Mod/data/d.bin",
+            "Wrapper/Mod/notes.txt",
+            "Wrapper/support/lib.txt",
+            "Wrapper/README.md",
+        ] {
             write(&a.join(f));
         }
-        install_from(&a, &mods, &Info { title: "Wrapped".into(), ..Info::default() }).unwrap();
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Wrapped".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let f = mods.join("Wrapped");
-        assert_eq!(entries(&f), vec!["data", "emblemweave.json", "notes.txt", "romfs"], "nothing from the wrapper level");
+        assert_eq!(
+            entries(&f),
+            vec!["data", "emblemweave.json", "notes.txt", "romfs"],
+            "nothing from the wrapper level"
+        );
         let b = root.join("b");
-        for f in ["Mod/romfs/Msg/a", "Mod/data/d.bin", "Mod/notes.txt", "Mod/other/o.bin"] {
+        for f in [
+            "Mod/romfs/Msg/a",
+            "Mod/data/d.bin",
+            "Mod/notes.txt",
+            "Mod/other/o.bin",
+        ] {
             write(&b.join(f));
         }
-        std::fs::write(b.join("Mod/emblemweave.json"), r#"{"data":["Data"],"title":"Declared"}"#).unwrap();
-        install_from(&b, &mods, &Info { title: "Declared".into(), ..Info::default() }).unwrap();
-        assert_eq!(entries(&mods.join("Declared")), vec!["data", "emblemweave.json", "romfs"], "only what the manifest lists");
+        std::fs::write(
+            b.join("Mod/emblemweave.json"),
+            r#"{"data":["Data"],"title":"Declared"}"#,
+        )
+        .unwrap();
+        install_from(
+            &b,
+            &mods,
+            &Info {
+                title: "Declared".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            entries(&mods.join("Declared")),
+            vec!["data", "emblemweave.json", "romfs"],
+            "only what the manifest lists"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3366,20 +4325,54 @@ mod tests {
         let root = temp("inert");
         let mods = root.join("mods");
         let a = root.join("a");
-        for f in ["Wrapper/Mod/romfs/Msg/a", "Wrapper/Mod/source/examples/demo/exefs/old.sites", "Wrapper/Mod/source/examples/demo/exefs/p.pchtxt", "Wrapper/Mod/source/examples/demo/exefs/x.dll"] {
+        for f in [
+            "Wrapper/Mod/romfs/Msg/a",
+            "Wrapper/Mod/source/examples/demo/exefs/old.sites",
+            "Wrapper/Mod/source/examples/demo/exefs/p.pchtxt",
+            "Wrapper/Mod/source/examples/demo/exefs/x.dll",
+        ] {
             write(&a.join(f));
         }
-        std::fs::write(a.join("Wrapper/Mod/plugin.json"), r#"{"id":"org.xion.trinity.core","name":"Trinity Core"}"#).unwrap();
-        std::fs::write(a.join("Wrapper/Mod/emblemweave.json"), r#"{"extras":["romfs"]}"#).unwrap();
-        install_from(&a, &mods, &Info { title: "Inert".into(), ..Info::default() }).unwrap();
+        std::fs::write(
+            a.join("Wrapper/Mod/plugin.json"),
+            r#"{"id":"org.xion.trinity.core","name":"Trinity Core"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            a.join("Wrapper/Mod/emblemweave.json"),
+            r#"{"extras":["romfs"]}"#,
+        )
+        .unwrap();
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Inert".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let f = mods.join("Inert");
-        assert!(f.join("source/examples/demo/exefs/old.sites").is_file(), "the folder is installed");
-        assert!(!f.join("plugin.json").exists(), "plugin.json is not installed");
+        assert!(
+            f.join("source/examples/demo/exefs/old.sites").is_file(),
+            "the folder is installed"
+        );
+        assert!(
+            !f.join("plugin.json").exists(),
+            "plugin.json is not installed"
+        );
         assert!(exefs_dirs(&f).is_empty());
-        assert!(crate::sites::collect(&mods, "AA").unwrap().is_empty(), "an invalid sample .sites file cannot fail a build");
+        assert!(
+            crate::sites::collect(&mods, "AA").unwrap().is_empty(),
+            "an invalid sample .sites file cannot fail a build"
+        );
         let m = list(&mods).remove(0);
         assert_eq!(m.kind, Kind::RomFs);
-        assert_eq!(m.info.extras, vec!["source".to_string()], "the launcher's own record, not the manifest's");
+        assert_eq!(
+            m.info.extras,
+            vec!["source".to_string()],
+            "the launcher's own record, not the manifest's"
+        );
         assert_eq!(romfs_of(&m), Some(f.join("romfs")));
         // The same folder unzipped by hand has no record: it is looked through as before.
         std::fs::remove_file(f.join("emblemweave.json")).unwrap();
@@ -3391,7 +4384,15 @@ mod tests {
         #[cfg(windows)]
         {
             std::os::windows::fs::symlink_dir(target, link).is_ok()
-                || Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().map(|o| o.status.success()).unwrap_or(false)
+                || Command::new("cmd")
+                    .arg("/C")
+                    .arg("mklink")
+                    .arg("/J")
+                    .arg(link)
+                    .arg(target)
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
         }
         #[cfg(not(windows))]
         {
@@ -3408,15 +4409,35 @@ mod tests {
         let a = root.join("a");
         let outside = root.join("outside");
         write(&outside.join("secret.txt"));
-        for f in ["Mod/romfs/Msg/a", "Mod/data/real.bin", "Mod/Données/日本語.txt", "Mod/emblemweave.json/inner.txt"] {
+        for f in [
+            "Mod/romfs/Msg/a",
+            "Mod/data/real.bin",
+            "Mod/Données/日本語.txt",
+            "Mod/emblemweave.json/inner.txt",
+        ] {
             write(&a.join(f));
         }
-        let linked = link_dir(&outside, &a.join("Mod/data/inside")) & link_dir(&outside, &a.join("Mod/toplink"));
-        install_from(&a, &mods, &Info { title: "Links".into(), ..Info::default() }).unwrap();
+        let linked = link_dir(&outside, &a.join("Mod/data/inside"))
+            & link_dir(&outside, &a.join("Mod/toplink"));
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Links".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let f = mods.join("Links");
         assert!(f.join("data/real.bin").is_file() && f.join("Données/日本語.txt").is_file());
-        assert!(f.join("emblemweave.json").is_file(), "the manifest is the launcher's file, not the download's folder");
-        assert!(!f.join("data/inside").exists() && !f.join("toplink").exists(), "no link is followed (made: {linked})");
+        assert!(
+            f.join("emblemweave.json").is_file(),
+            "the manifest is the launcher's file, not the download's folder"
+        );
+        assert!(
+            !f.join("data/inside").exists() && !f.join("toplink").exists(),
+            "no link is followed (made: {linked})"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3426,13 +4447,26 @@ mod tests {
         for ok in ["README.md", "Données", "日本語.txt", "a b.ini"] {
             assert!(portable_name(ok), "{ok}");
         }
-        for bad in ["a:b", "x.", "x ", "con", "NUL.txt", "a|b", "q?", "tab\there", ""] {
+        for bad in [
+            "a:b",
+            "x.",
+            "x ",
+            "con",
+            "NUL.txt",
+            "a|b",
+            "q?",
+            "tab\there",
+            "",
+        ] {
             assert!(!portable_name(bad), "{bad:?}");
         }
         let mut t = Tally::default();
         assert!(t.add("a", MAX_EXTRA_BYTES).is_ok());
         assert!(t.add("b", 1).unwrap_err().starts_with("b: "));
-        let mut t = Tally { files: MAX_EXTRA_FILES, bytes: 0 };
+        let mut t = Tally {
+            files: MAX_EXTRA_FILES,
+            bytes: 0,
+        };
         assert!(t.add("c", 0).is_err());
         let root = temp("checks");
         let home = root.join("Mod");
@@ -3453,7 +4487,9 @@ mod tests {
         write(&home.join("Cases/x.bin"));
         write(&home.join("Cases/X.bin"));
         if std::fs::read_dir(home.join("Cases")).unwrap().count() == 2 {
-            assert!(extra_entries(&home, false).unwrap_err().contains("different case"));
+            assert!(extra_entries(&home, false)
+                .unwrap_err()
+                .contains("different case"));
         }
         let _ = std::fs::remove_dir_all(root);
     }
@@ -3468,13 +4504,28 @@ mod tests {
         write(&gift.join("PC/romfs/Msg/a"));
         write(&gift.join("PC/data/ok.bin"));
         write(&gift.join("Switch/romfs/Msg/a"));
-        write(&gift.join("Switch/data").join(format!("{0}/{0}/{0}/f.txt", "d".repeat(60))));
-        let p = prepare_dir(&gift, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        write(
+            &gift
+                .join("Switch/data")
+                .join(format!("{0}/{0}/{0}/f.txt", "d".repeat(60))),
+        );
+        let p = prepare_dir(
+            &gift,
+            None,
+            Info {
+                title: "Gift".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let at = |l: &str| p.choices.iter().position(|c| c.label == l).unwrap();
         assert!(p.choices[at("PC")].extras_error.is_none());
         let e = finish(&p, &[at("Switch")], &mods).unwrap_err();
         assert!(e.contains("too long"), "{e}");
-        assert!(list(&mods).is_empty(), "nothing is left of the failed install");
+        assert!(
+            list(&mods).is_empty(),
+            "nothing is left of the failed install"
+        );
         finish(&p, &[at("PC")], &mods).unwrap();
         assert!(list(&mods)[0].path.join("data/ok.bin").is_file());
         let _ = std::fs::remove_dir_all(root);
@@ -3488,15 +4539,36 @@ mod tests {
         let root = temp("updextras");
         let mods = root.join("mods");
         let a = root.join("a");
-        for f in ["Chars/romfs/Msg/a", "Chars/charloader/delta.jsonl", "Chars/charloader/gone.txt", "Chars/README.md", "Chars/settings.ini"] {
+        for f in [
+            "Chars/romfs/Msg/a",
+            "Chars/charloader/delta.jsonl",
+            "Chars/charloader/gone.txt",
+            "Chars/README.md",
+            "Chars/settings.ini",
+        ] {
             write(&a.join(f));
         }
-        std::fs::write(a.join("Chars/emblemweave.json"), r#"{"needs":"Loader 1","license":"GPL-3"}"#).unwrap();
-        install_from(&a, &mods, &Info { title: "Chars".into(), version: "1.0.0".into(), ..Info::default() }).unwrap();
+        std::fs::write(
+            a.join("Chars/emblemweave.json"),
+            r#"{"needs":"Loader 1","license":"GPL-3"}"#,
+        )
+        .unwrap();
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Chars".into(),
+                version: "1.0.0".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let f = mods.join("Chars");
         write(&f.join("charloader/state.dat"));
         write(&f.join("charloader/cache/c.bin"));
-        let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.join("emblemweave.json")).unwrap()).unwrap();
+        let mut m: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(f.join("emblemweave.json")).unwrap())
+                .unwrap();
         m["note"] = "mine".into();
         std::fs::write(f.join("emblemweave.json"), m.to_string()).unwrap();
         let old = list(&mods).remove(0);
@@ -3506,21 +4578,61 @@ mod tests {
         std::fs::write(n.join("Chars/romfs/Msg/a"), "new").unwrap();
         std::fs::write(n.join("Chars/charloader/delta.jsonl"), "new").unwrap();
         std::fs::write(n.join("Chars/README.md"), "new").unwrap();
-        std::fs::write(n.join("Chars/emblemweave.json"), r#"{"needs":"Loader 2","license":"MIT","extras":["romfs"],"no_updates":true}"#).unwrap();
-        let p = prepare_dir(&n, None, Info { title: "Chars".into(), version: "1.1.0".into(), ..Info::default() }).unwrap();
+        std::fs::write(
+            n.join("Chars/emblemweave.json"),
+            r#"{"needs":"Loader 2","license":"MIT","extras":["romfs"],"no_updates":true}"#,
+        )
+        .unwrap();
+        let p = prepare_dir(
+            &n,
+            None,
+            Info {
+                title: "Chars".into(),
+                version: "1.1.0".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
         let read = |k: &str| std::fs::read_to_string(f.join(k)).unwrap();
-        assert_eq!(read("charloader/delta.jsonl"), "new", "a shipped file is replaced");
+        assert_eq!(
+            read("charloader/delta.jsonl"),
+            "new",
+            "a shipped file is replaced"
+        );
         assert_eq!(read("README.md"), "new");
-        assert!(f.join("charloader/state.dat").is_file() && f.join("charloader/cache/c.bin").is_file(), "run-time files stay");
-        assert!(f.join("charloader/gone.txt").is_file(), "a file only the old copy has stays, shipped or not");
-        assert!(!f.join("settings.ini").exists(), "an untouched settings default the new version dropped does not come back");
+        assert!(
+            f.join("charloader/state.dat").is_file() && f.join("charloader/cache/c.bin").is_file(),
+            "run-time files stay"
+        );
+        assert!(
+            f.join("charloader/gone.txt").is_file(),
+            "a file only the old copy has stays, shipped or not"
+        );
+        assert!(
+            !f.join("settings.ini").exists(),
+            "an untouched settings default the new version dropped does not come back"
+        );
         let v: serde_json::Value = serde_json::from_str(&read("emblemweave.json")).unwrap();
-        assert_eq!((v["needs"].as_str(), v["license"].as_str(), v["note"].as_str()), (Some("Loader 2"), Some("MIT"), Some("mine")));
+        assert_eq!(
+            (
+                v["needs"].as_str(),
+                v["license"].as_str(),
+                v["note"].as_str()
+            ),
+            (Some("Loader 2"), Some("MIT"), Some("mine"))
+        );
         assert_eq!(v["version"], "1.1.0");
-        assert_eq!(v["extras"], serde_json::json!(["README.md", "charloader"]), "the launcher's record wins over the download's");
+        assert_eq!(
+            v["extras"],
+            serde_json::json!(["README.md", "charloader"]),
+            "the launcher's record wins over the download's"
+        );
         assert!(v.get("no_updates").is_none(), "so do its other fields");
-        assert!(list(&mods)[0].info.extras.contains(&"charloader".to_string()));
+        assert!(list(&mods)[0]
+            .info
+            .extras
+            .contains(&"charloader".to_string()));
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3550,16 +4662,45 @@ mod tests {
         let installed = mods.join("Chars");
         write(&installed.join("romfs/Msg/a"));
         write(&installed.join("charloader/state.dat"));
-        std::fs::write(installed.join("emblemweave.json"), r#"{"title":"Chars","version":"1.0.0"}"#).unwrap();
+        std::fs::write(
+            installed.join("emblemweave.json"),
+            r#"{"title":"Chars","version":"1.0.0"}"#,
+        )
+        .unwrap();
         let old = list(&mods).remove(0);
-        assert!(old.info.extras.is_empty(), "the old manifest records no extras");
+        assert!(
+            old.info.extras.is_empty(),
+            "the old manifest records no extras"
+        );
         let n = root.join("n");
         write(&n.join("Chars/romfs/Msg/a"));
-        std::fs::write(n.join("Chars/emblemweave.json"), r#"{"title":"Chars","version":"2.0.0"}"#).unwrap();
-        let p = prepare_dir(&n, None, Info { title: "Chars".into(), version: "2.0.0".into(), ..Info::default() }).unwrap();
+        std::fs::write(
+            n.join("Chars/emblemweave.json"),
+            r#"{"title":"Chars","version":"2.0.0"}"#,
+        )
+        .unwrap();
+        let p = prepare_dir(
+            &n,
+            None,
+            Info {
+                title: "Chars".into(),
+                version: "2.0.0".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
-        assert!(installed.join("charloader/state.dat").is_file(), "the run-time file is kept");
-        assert!(list(&mods)[0].info.extras.contains(&"charloader".to_string()), "the new manifest records it");
+        assert!(
+            installed.join("charloader/state.dat").is_file(),
+            "the run-time file is kept"
+        );
+        assert!(
+            list(&mods)[0]
+                .info
+                .extras
+                .contains(&"charloader".to_string()),
+            "the new manifest records it"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3573,19 +4714,48 @@ mod tests {
         write(&a.join("Gift/romfs/Msg/a"));
         std::fs::create_dir_all(a.join("Gift/charloader/cache")).unwrap();
         std::fs::write(a.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
-        install_from(&a, &mods, &Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Gift".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let old = list(&mods).remove(0);
         let n = root.join("n");
         write(&n.join("Gift/romfs/Msg/a"));
         write(&n.join("Gift/CharLoader/new.bin"));
         std::fs::write(n.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
-        let p = prepare_dir(&n, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &n,
+            None,
+            Info {
+                title: "Gift".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
         let f = mods.join("Gift");
         let names = entries(&f);
-        let extra = names.iter().find(|n| n.eq_ignore_ascii_case("charloader")).expect("the extra folder");
-        assert_eq!(names.iter().filter(|n| n.eq_ignore_ascii_case("charloader")).count(), 1, "{names:?}");
-        assert!(f.join(extra).join("cache").is_dir(), "the empty old folder is kept");
+        let extra = names
+            .iter()
+            .find(|n| n.eq_ignore_ascii_case("charloader"))
+            .expect("the extra folder");
+        assert_eq!(
+            names
+                .iter()
+                .filter(|n| n.eq_ignore_ascii_case("charloader"))
+                .count(),
+            1,
+            "{names:?}"
+        );
+        assert!(
+            f.join(extra).join("cache").is_dir(),
+            "the empty old folder is kept"
+        );
         assert!(f.join(extra).join("new.bin").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -3600,17 +4770,36 @@ mod tests {
         write(&a.join("Gift/romfs/Msg/a"));
         write(&a.join("Gift/data"));
         std::fs::write(a.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
-        install_from(&a, &mods, &Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        install_from(
+            &a,
+            &mods,
+            &Info {
+                title: "Gift".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let old = list(&mods).remove(0);
         let n = root.join("n");
         write(&n.join("Gift/romfs/Msg/a"));
         write(&n.join("Gift/data/new.bin"));
         std::fs::write(n.join("Gift/emblemweave.json"), r#"{"title":"Gift"}"#).unwrap();
-        let p = prepare_dir(&n, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &n,
+            None,
+            Info {
+                title: "Gift".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let e = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap_err();
         assert!(e.contains("folder where the old copy has a file"), "{e}");
         let f = mods.join("Gift");
-        assert!(f.join("data").is_file() && !f.join("data/new.bin").exists(), "the old copy is still in place");
+        assert!(
+            f.join("data").is_file() && !f.join("data/new.bin").exists(),
+            "the old copy is still in place"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3620,10 +4809,25 @@ mod tests {
     /// are all switched on.
     #[test]
     fn platform_builds_switch_on_one_optional_parts_all() {
-        for l in ["Switch", "Emulators", "Obelisk", "PC", "Switch (LayeredFS)", "Obelisk Chamber (PC recomp)", "Yuzu / Ryujinx", "Windows"] {
+        for l in [
+            "Switch",
+            "Emulators",
+            "Obelisk",
+            "PC",
+            "Switch (LayeredFS)",
+            "Obelisk Chamber (PC recomp)",
+            "Yuzu / Ryujinx",
+            "Windows",
+        ] {
             assert!(platform_label(l), "{l}");
         }
-        for l in ["main", "Light", "Dark theme", "Extra portraits", "Optional voice pack"] {
+        for l in [
+            "main",
+            "Light",
+            "Dark theme",
+            "Extra portraits",
+            "Optional voice pack",
+        ] {
             assert!(!platform_label(l), "{l}");
         }
         let root = temp("parts");
@@ -3632,18 +4836,41 @@ mod tests {
         write(&gift.join("Emulators/romfs/Msg/a"));
         write(&gift.join("Obelisk Chamber (PC recomp)/romfs/Msg/a"));
         write(&gift.join("Switch/romfs/Msg/a"));
-        let p = prepare_dir(&gift, None, Info { title: "Gift".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &gift,
+            None,
+            Info {
+                title: "Gift".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert!(p.platform_builds());
         let at = |l: &str| p.choices.iter().position(|c| c.label == l).unwrap();
-        let (emu, obelisk, switch) = (at("Emulators"), at("Obelisk Chamber (PC recomp)"), at("Switch"));
+        let (emu, obelisk, switch) = (
+            at("Emulators"),
+            at("Obelisk Chamber (PC recomp)"),
+            at("Switch"),
+        );
         assert_eq!(p.recommended(), obelisk);
         let mut all = vec![emu, obelisk, switch];
         all.sort();
         let r = finish(&p, &all, &mods).unwrap();
         assert!(!r.parts);
-        assert_eq!(r.mods[0], "Gift - Obelisk Chamber (PC recomp)", "the one switched on is named first: {r:?}");
-        let on: Vec<String> = list(&mods).into_iter().filter(|m| m.enabled).map(|m| m.name).collect();
-        assert_eq!(on, vec!["Gift - Obelisk Chamber (PC recomp)".to_string()], "platform builds: the recommended one on, the rest off");
+        assert_eq!(
+            r.mods[0], "Gift - Obelisk Chamber (PC recomp)",
+            "the one switched on is named first: {r:?}"
+        );
+        let on: Vec<String> = list(&mods)
+            .into_iter()
+            .filter(|m| m.enabled)
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(
+            on,
+            vec!["Gift - Obelisk Chamber (PC recomp)".to_string()],
+            "platform builds: the recommended one on, the rest off"
+        );
         assert_eq!(list(&mods).len(), 3);
         // The recommended one not picked: the first picked is on.
         let mods2 = root.join("mods2");
@@ -3652,16 +4879,36 @@ mod tests {
         let r = finish(&p, &two, &mods2).unwrap();
         let first = format!("Gift - {}", p.choices[two[0]].label);
         assert_eq!(r.mods[0], first);
-        let on: Vec<String> = list(&mods2).into_iter().filter(|m| m.enabled).map(|m| m.name).collect();
-        assert_eq!(on, vec![first], "without the recommended one, the first picked on");
+        let on: Vec<String> = list(&mods2)
+            .into_iter()
+            .filter(|m| m.enabled)
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(
+            on,
+            vec![first],
+            "without the recommended one, the first picked on"
+        );
         let addon = root.join("addon");
         write(&addon.join("Main/romfs/Msg/a"));
         write(&addon.join("Extra portraits/romfs/Character/b"));
-        let p = prepare_dir(&addon, None, Info { title: "Addon".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &addon,
+            None,
+            Info {
+                title: "Addon".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert!(!p.platform_builds());
         let r = finish(&p, &[0, 1], &mods).unwrap();
         assert!(r.parts);
-        let on: Vec<String> = list(&mods).into_iter().filter(|m| m.enabled && m.name.starts_with("Addon")).map(|m| m.name).collect();
+        let on: Vec<String> = list(&mods)
+            .into_iter()
+            .filter(|m| m.enabled && m.name.starts_with("Addon"))
+            .map(|m| m.name)
+            .collect();
         assert_eq!(on.len(), 2, "optional parts are all switched on: {on:?}");
         // One part alone is not reported as parts.
         let r = finish(&p, &[1], &mods).unwrap();
@@ -3670,20 +4917,40 @@ mod tests {
         let pc = root.join("pc");
         write(&pc.join("Main/romfs/Msg/a"));
         write(&pc.join("PC portraits/romfs/Character/b"));
-        let p = prepare_dir(&pc, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &pc,
+            None,
+            Info {
+                title: "Portraits".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert!(!p.platform_builds());
         assert!(!p.exclusive(&[0, 1]));
         let mods3 = root.join("mods3");
         let r = finish(&p, &[0, 1], &mods3).unwrap();
         assert!(r.parts);
-        assert_eq!(list(&mods3).iter().filter(|m| m.enabled).count(), 2, "disjoint files: both on");
+        assert_eq!(
+            list(&mods3).iter().filter(|m| m.enabled).count(),
+            2,
+            "disjoint files: both on"
+        );
         // Variants that replace the same files exclude each other: one on.
         let theme = root.join("theme");
         write(&theme.join("Light/romfs/Msg/a"));
         // The same file with different content (a light and a dark version of it).
         std::fs::create_dir_all(theme.join("Dark/romfs/Msg")).unwrap();
         std::fs::write(theme.join("Dark/romfs/Msg/a"), "dark").unwrap();
-        let p = prepare_dir(&theme, None, Info { title: "Theme".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &theme,
+            None,
+            Info {
+                title: "Theme".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert!(!p.platform_builds());
         assert!(p.exclusive(&[0, 1]));
         let mods4 = root.join("mods4");
@@ -3691,8 +4958,16 @@ mod tests {
         assert!(!r.parts);
         let want = format!("Theme - {}", p.choices[p.recommended()].label);
         assert_eq!(r.mods[0], want);
-        let on: Vec<String> = list(&mods4).into_iter().filter(|m| m.enabled).map(|m| m.name).collect();
-        assert_eq!(on, vec![want], "the same files: the recommended one on, the other off");
+        let on: Vec<String> = list(&mods4)
+            .into_iter()
+            .filter(|m| m.enabled)
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(
+            on,
+            vec![want],
+            "the same files: the recommended one on, the other off"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3707,31 +4982,84 @@ mod tests {
         let fetch = |i: usize, dll: &str, file: &str| {
             let d = root.join(format!("dl{i}"));
             write(&d.join("TurnControl/exefs").join(dll));
-            let info = Info { title: "Turn Control".into(), gamebanana_id: Some(742827), file_name: file.into(), ..Info::default() };
+            let info = Info {
+                title: "Turn Control".into(),
+                gamebanana_id: Some(742827),
+                file_name: file.into(),
+                ..Info::default()
+            };
             prepare_dir(&d, None, info).unwrap()
         };
-        let r = finish(&fetch(0, "turn_control.dll", "turncontrol-030-emblemweave.zip"), &[0], &mods).unwrap();
+        let r = finish(
+            &fetch(0, "turn_control.dll", "turncontrol-030-emblemweave.zip"),
+            &[0],
+            &mods,
+        )
+        .unwrap();
         assert_eq!(r.off_for, None);
         let r = finish(&fetch(1, "speed_up.dll", "speedup-v1.zip"), &[0], &mods).unwrap();
-        assert_eq!(r.off_for, None, "another family from the same page comes in on: {r:?}");
-        let r = finish(&fetch(2, "turn_control_emu.dll", "turncontrol-030-emulator.zip"), &[0], &mods).unwrap();
-        assert_eq!(r.off_for.as_deref(), Some("Turn Control"), "the same family again is a second copy: {r:?}");
-        let mut l: Vec<(String, bool)> = list(&mods).into_iter().map(|m| (m.name, m.enabled)).collect();
+        assert_eq!(
+            r.off_for, None,
+            "another family from the same page comes in on: {r:?}"
+        );
+        let r = finish(
+            &fetch(2, "turn_control_emu.dll", "turncontrol-030-emulator.zip"),
+            &[0],
+            &mods,
+        )
+        .unwrap();
+        assert_eq!(
+            r.off_for.as_deref(),
+            Some("Turn Control"),
+            "the same family again is a second copy: {r:?}"
+        );
+        let mut l: Vec<(String, bool)> = list(&mods)
+            .into_iter()
+            .map(|m| (m.name, m.enabled))
+            .collect();
         l.sort();
-        assert_eq!(l, vec![("Turn Control".to_string(), true), ("Turn Control (2)".to_string(), true), ("Turn Control (3)".to_string(), false)]);
+        assert_eq!(
+            l,
+            vec![
+                ("Turn Control".to_string(), true),
+                ("Turn Control (2)".to_string(), true),
+                ("Turn Control (3)".to_string(), false)
+            ]
+        );
         // Optional parts of one file, all picked: all on, though they share the page and the file.
         let parts = root.join("parts");
         write(&parts.join("Main/romfs/Msg/a"));
         write(&parts.join("Extra portraits/romfs/Character/b"));
-        let info = Info { title: "Portraits".into(), gamebanana_id: Some(5), file_name: "portraits-v1.zip".into(), ..Info::default() };
+        let info = Info {
+            title: "Portraits".into(),
+            gamebanana_id: Some(5),
+            file_name: "portraits-v1.zip".into(),
+            ..Info::default()
+        };
         let p = prepare_dir(&parts, None, info).unwrap();
         let r = finish(&p, &[0, 1], &mods).unwrap();
         assert!(r.parts && r.off_for.is_none(), "{r:?}");
-        assert_eq!(list(&mods).iter().filter(|m| m.enabled && m.name.starts_with("Portraits")).count(), 2);
+        assert_eq!(
+            list(&mods)
+                .iter()
+                .filter(|m| m.enabled && m.name.starts_with("Portraits"))
+                .count(),
+            2
+        );
         // Installed again: a second copy, every part off.
         let r = finish(&p, &[0, 1], &mods).unwrap();
-        assert_eq!(r.off_for.as_deref().map(|t| t.starts_with("Portraits")), Some(true), "{r:?}");
-        assert_eq!(list(&mods).iter().filter(|m| m.enabled && m.name.starts_with("Portraits")).count(), 2);
+        assert_eq!(
+            r.off_for.as_deref().map(|t| t.starts_with("Portraits")),
+            Some(true),
+            "{r:?}"
+        );
+        assert_eq!(
+            list(&mods)
+                .iter()
+                .filter(|m| m.enabled && m.name.starts_with("Portraits"))
+                .count(),
+            2
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3763,14 +5091,24 @@ mod tests {
         let root = temp("second-copy");
         let mods = root.join("mods");
         write(&mods.join("Turn Control/exefs/turn_control.dll"));
-        let info = Info { title: "Turn Control".into(), gamebanana_id: Some(7), ..Info::default() };
-        std::fs::write(mods.join("Turn Control/emblemweave.json"), serde_json::to_string(&info).unwrap()).unwrap();
+        let info = Info {
+            title: "Turn Control".into(),
+            gamebanana_id: Some(7),
+            ..Info::default()
+        };
+        std::fs::write(
+            mods.join("Turn Control/emblemweave.json"),
+            serde_json::to_string(&info).unwrap(),
+        )
+        .unwrap();
         // The same GameBanana mod, though its DLL has another name.
         let a = root.join("a");
         write(&a.join("TC/exefs/turn_control_v2.dll"));
         let r = install_from(&a, &mods, &info).unwrap();
         assert_eq!(r.off_for.as_deref(), Some("Turn Control"), "{r:?}");
-        assert!(mods.join("_Turn Control (2)/exefs/turn_control_v2.dll").is_file());
+        assert!(mods
+            .join("_Turn Control (2)/exefs/turn_control_v2.dll")
+            .is_file());
         // Another copy of the same GameBanana mod is named before a code mod that only shares the DLL.
         write(&mods.join("A Local Build/exefs/turn_control_v2.dll"));
         let r = install_from(&a, &mods, &info).unwrap();
@@ -3780,13 +5118,30 @@ mod tests {
         // A code mod from elsewhere with the same DLL name.
         let b = root.join("b");
         write(&b.join("Copy/exefs/Turn_Control.dll"));
-        let r = install_from(&b, &mods, &Info { title: "Copy".into(), ..Info::default() }).unwrap();
+        let r = install_from(
+            &b,
+            &mods,
+            &Info {
+                title: "Copy".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.off_for.as_deref(), Some("Turn Control"));
         assert!(mods.join("_Copy/exefs/Turn_Control.dll").is_file());
         // Anything else still comes in switched on.
         let c = root.join("c");
         write(&c.join("Other/exefs/other.dll"));
-        let r = install_from(&c, &mods, &Info { title: "Other".into(), gamebanana_id: Some(8), ..Info::default() }).unwrap();
+        let r = install_from(
+            &c,
+            &mods,
+            &Info {
+                title: "Other".into(),
+                gamebanana_id: Some(8),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.off_for, None);
         assert!(mods.join("Other/exefs/other.dll").is_file());
         // Nothing clashes while the copies are off; switched on, they do.
@@ -3810,26 +5165,52 @@ mod tests {
         let root = temp("second-copy-family");
         let mods = root.join("mods");
         write(&mods.join("Turn Control/exefs/turn_control.dll"));
-        let on = Info { title: "Turn Control".into(), gamebanana_id: Some(7), file_name: "turncontrol-v100.zip".into(), ..Info::default() };
-        std::fs::write(mods.join("Turn Control/emblemweave.json"), serde_json::to_string(&on).unwrap()).unwrap();
+        let on = Info {
+            title: "Turn Control".into(),
+            gamebanana_id: Some(7),
+            file_name: "turncontrol-v100.zip".into(),
+            ..Info::default()
+        };
+        std::fs::write(
+            mods.join("Turn Control/emblemweave.json"),
+            serde_json::to_string(&on).unwrap(),
+        )
+        .unwrap();
         // Same page, another family: a mod of its own, switched on.
         let a = root.join("a");
         write(&a.join("Speed/exefs/speed.dll"));
-        let info = Info { title: "Speed".into(), gamebanana_id: Some(7), file_name: "speedup-v1.zip".into(), ..Info::default() };
+        let info = Info {
+            title: "Speed".into(),
+            gamebanana_id: Some(7),
+            file_name: "speedup-v1.zip".into(),
+            ..Info::default()
+        };
         let r = install_from(&a, &mods, &info).unwrap();
         assert_eq!(r.off_for, None, "{r:?}");
         assert!(mods.join("Speed/exefs/speed.dll").is_file());
         // Same page, same family (a newer upload): a second copy, off.
         let b = root.join("b");
         write(&b.join("TC/exefs/turn_control_v2.dll"));
-        let info = Info { title: "Turn Control".into(), gamebanana_id: Some(7), file_name: "turncontrol-v110_6e177.zip".into(), ..Info::default() };
+        let info = Info {
+            title: "Turn Control".into(),
+            gamebanana_id: Some(7),
+            file_name: "turncontrol-v110_6e177.zip".into(),
+            ..Info::default()
+        };
         let r = install_from(&b, &mods, &info).unwrap();
         assert_eq!(r.off_for.as_deref(), Some("Turn Control"), "{r:?}");
-        assert!(mods.join("_Turn Control (2)/exefs/turn_control_v2.dll").is_file());
+        assert!(mods
+            .join("_Turn Control (2)/exefs/turn_control_v2.dll")
+            .is_file());
         // Same page, another family, but the same DLL: still a copy, off.
         let c = root.join("c");
         write(&c.join("Fork/exefs/Turn_Control.dll"));
-        let info = Info { title: "Fork".into(), gamebanana_id: Some(7), file_name: "tcfork-v1.zip".into(), ..Info::default() };
+        let info = Info {
+            title: "Fork".into(),
+            gamebanana_id: Some(7),
+            file_name: "tcfork-v1.zip".into(),
+            ..Info::default()
+        };
         let r = install_from(&c, &mods, &info).unwrap();
         assert_eq!(r.off_for.as_deref(), Some("Turn Control"), "{r:?}");
         assert!(mods.join("_Fork/exefs/Turn_Control.dll").is_file());
@@ -3870,24 +5251,80 @@ mod tests {
         write(&d.join("README.txt"));
         write(&d.join("Obelisk Chamber (PC recomp)/mods/GiftGuide/romfs/Msg/EUen/Item.msbt.zst"));
         write(&d.join("Emulators/GiftGuide/romfs/Msg/EUen/Item.msbt.zst"));
-        write(&d.join("Switch (LayeredFS)/atmosphere/contents/04007EF01F8AE000/romfs/Msg/EUen/Item.msbt.zst"));
-        let p = prepare(&d, Info { title: "Gift Guide".into(), ..Info::default() }).unwrap();
+        write(&d.join(
+            "Switch (LayeredFS)/atmosphere/contents/04007EF01F8AE000/romfs/Msg/EUen/Item.msbt.zst",
+        ));
+        let p = prepare(
+            &d,
+            Info {
+                title: "Gift Guide".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let mut labels: Vec<&str> = p.choices.iter().map(|c| c.label.as_str()).collect();
         labels.sort();
-        assert_eq!(labels, vec!["Emulators", "Obelisk Chamber (PC recomp)", "Switch (LayeredFS)"]);
-        assert_eq!(p.choices[p.recommended()].label, "Obelisk Chamber (PC recomp)");
-        let was = |variant: &str, title: &str, installed: u64, file_id: Option<u64>| Info { variant: variant.into(), title: title.into(), installed, file_id, ..Info::default() };
-        assert_eq!(p.same_variant(&was("obelisk chamber (pc recomp)", "", 1, Some(3))), Some(p.recommended()));
+        assert_eq!(
+            labels,
+            vec![
+                "Emulators",
+                "Obelisk Chamber (PC recomp)",
+                "Switch (LayeredFS)"
+            ]
+        );
+        assert_eq!(
+            p.choices[p.recommended()].label,
+            "Obelisk Chamber (PC recomp)"
+        );
+        let was = |variant: &str, title: &str, installed: u64, file_id: Option<u64>| Info {
+            variant: variant.into(),
+            title: title.into(),
+            installed,
+            file_id,
+            ..Info::default()
+        };
+        assert_eq!(
+            p.same_variant(&was("obelisk chamber (pc recomp)", "", 1, Some(3))),
+            Some(p.recommended())
+        );
         assert_eq!(p.same_variant(&was("", "Gift Guide", 0, None)), None);
         // Installed by an older launcher, the variant only in the name.
-        assert_eq!(p.same_variant(&was("", "Gift Guide - Obelisk Chamber (PC recomp)_mods", 0, None)), Some(p.recommended()));
-        assert_eq!(p.same_variant(&was("", "Gift Guide - Obelisk Chamber (PC recomp)_mods", 5, Some(3))), None, "a recorded install without a variant asks");
+        assert_eq!(
+            p.same_variant(&was(
+                "",
+                "Gift Guide - Obelisk Chamber (PC recomp)_mods",
+                0,
+                None
+            )),
+            Some(p.recommended())
+        );
+        assert_eq!(
+            p.same_variant(&was(
+                "",
+                "Gift Guide - Obelisk Chamber (PC recomp)_mods",
+                5,
+                Some(3)
+            )),
+            None,
+            "a recorded install without a variant asks"
+        );
         // Skip wrote an install time on an older copy: still matched by its name.
-        assert_eq!(p.same_variant(&was("", "Gift Guide - Obelisk Chamber (PC recomp)_mods", 5, None)), Some(p.recommended()));
+        assert_eq!(
+            p.same_variant(&was(
+                "",
+                "Gift Guide - Obelisk Chamber (PC recomp)_mods",
+                5,
+                None
+            )),
+            Some(p.recommended())
+        );
         // Only the picked one is installed, and it is on.
         let mods = root.join("mods");
         let r = finish(&p, &[p.recommended()], &mods).unwrap();
-        assert_eq!(r.mods, vec!["Gift Guide - Obelisk Chamber (PC recomp)".to_string()]);
+        assert_eq!(
+            r.mods,
+            vec!["Gift Guide - Obelisk Chamber (PC recomp)".to_string()]
+        );
         let l = list(&mods);
         assert_eq!(l.len(), 1);
         assert!(l[0].enabled);
@@ -3897,12 +5334,22 @@ mod tests {
         let one = root.join("one");
         write(&one.join("TurnControl/exefs/turn_control.dll"));
         write(&one.join("TurnControl/src/turn_control.cpp"));
-        let p = prepare(&one, Info { title: "Turn Control".into(), ..Info::default() }).unwrap();
+        let p = prepare(
+            &one,
+            Info {
+                title: "Turn Control".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(p.choices.len(), 1);
         assert_eq!(p.choices[0].label, "");
         let r = finish(&p, &[0], &mods).unwrap();
         assert_eq!(r.mods, vec!["Turn Control".to_string()]);
-        assert!(r.exefs_only && !r.mods.is_empty(), "a code-only mod is installed");
+        assert!(
+            r.exefs_only && !r.mods.is_empty(),
+            "a code-only mod is installed"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3911,9 +5358,16 @@ mod tests {
         let skip = "tar.exe: Archive entry has empty or unreadable filename ... skipping\r\n";
         let late = "tar.exe: Error exit delayed from previous errors\r\n";
         assert!(only_unreadable_names(&format!("{skip}{skip}{late}")));
-        assert!(!only_unreadable_names(""), "no complaint at all is not this case");
-        assert!(!only_unreadable_names(&format!("{skip}tar.exe: Truncated input file (needed 5 bytes, only 0 available)\r\n{late}")));
-        assert!(!only_unreadable_names("tar.exe: Error opening archive: Unrecognized archive format\r\n"));
+        assert!(
+            !only_unreadable_names(""),
+            "no complaint at all is not this case"
+        );
+        assert!(!only_unreadable_names(&format!(
+            "{skip}tar.exe: Truncated input file (needed 5 bytes, only 0 available)\r\n{late}"
+        )));
+        assert!(!only_unreadable_names(
+            "tar.exe: Error opening archive: Unrecognized archive format\r\n"
+        ));
     }
 
     #[test]
@@ -3935,11 +5389,28 @@ mod tests {
             std::fs::create_dir_all(d.join(m).join("exefs")).unwrap();
             std::fs::write(d.join(m).join("exefs/hook.dll"), "same").unwrap();
         }
-        let p = prepare_dir(&d, None, Info { title: "Pack".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &d,
+            None,
+            Info {
+                title: "Pack".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let at = |n: &str| p.choices.iter().position(|c| c.label == n).unwrap();
-        assert!(!p.exclusive(&[at("MapsA"), at("MapsB")]), "identical shared files: both can be on");
-        assert!(p.exclusive(&[at("CodeA"), at("CodeB")]), "a shared exefs file stays exclusive even when identical");
-        assert!(p.exclusive(&[at("ThemeLight"), at("ThemeDark")]), "same path, different bytes: they replace each other");
+        assert!(
+            !p.exclusive(&[at("MapsA"), at("MapsB")]),
+            "identical shared files: both can be on"
+        );
+        assert!(
+            p.exclusive(&[at("CodeA"), at("CodeB")]),
+            "a shared exefs file stays exclusive even when identical"
+        );
+        assert!(
+            p.exclusive(&[at("ThemeLight"), at("ThemeDark")]),
+            "same path, different bytes: they replace each other"
+        );
         let mods = root.join("mods");
         let r = finish(&p, &[at("MapsA"), at("MapsB")], &mods).unwrap();
         assert!(r.parts);
@@ -3951,7 +5422,9 @@ mod tests {
     #[test]
     #[ignore]
     fn unpack_real_rnc_zip() {
-        let Ok(zip) = std::env::var("RNC_ZIP") else { return };
+        let Ok(zip) = std::env::var("RNC_ZIP") else {
+            return;
+        };
         let root = temp("rnc-zip");
         unpack(Path::new(&zip), &root.join("u")).unwrap();
         assert!(root.join("u/FEFW_Edelgard_Mod/romfs").is_dir());
@@ -3962,22 +5435,60 @@ mod tests {
     #[test]
     #[ignore]
     fn repro_rnc_pack_install() {
-        let (Ok(content), Ok(recomp)) = (std::env::var("RNC_CONTENT"), std::env::var("RNC_RECOMP")) else { return };
+        let (Ok(content), Ok(recomp)) = (std::env::var("RNC_CONTENT"), std::env::var("RNC_RECOMP"))
+        else {
+            return;
+        };
         let root = temp("rnc-repro");
         let mods = root.join("mods");
-        for (dir, title, file_name) in [(&recomp, "RNC FEFW Mod Pack - fefw runtimepatcher", "fefw_runtimepatcher_v261_recomp.zip"), (&content, "RNC FEFW Mod Pack - rnc fefw mod pack", "rnc_fefw_mod_pack_v261_content_mods.zip")] {
-            let info = Info { title: title.into(), gamebanana_id: Some(747352), file_name: file_name.into(), ..Info::default() };
+        for (dir, title, file_name) in [
+            (
+                &recomp,
+                "RNC FEFW Mod Pack - fefw runtimepatcher",
+                "fefw_runtimepatcher_v261_recomp.zip",
+            ),
+            (
+                &content,
+                "RNC FEFW Mod Pack - rnc fefw mod pack",
+                "rnc_fefw_mod_pack_v261_content_mods.zip",
+            ),
+        ] {
+            let info = Info {
+                title: title.into(),
+                gamebanana_id: Some(747352),
+                file_name: file_name.into(),
+                ..Info::default()
+            };
             let p = prepare_dir(Path::new(dir), None, info).unwrap();
-            println!("{file_name}: {} choice(s), platform_builds={}, recommended={}", p.choices.len(), p.platform_builds(), p.recommended());
+            println!(
+                "{file_name}: {} choice(s), platform_builds={}, recommended={}",
+                p.choices.len(),
+                p.platform_builds(),
+                p.recommended()
+            );
             for c in &p.choices {
-                println!("  label={:?} fit={} files={} romfs={} exefs={}", c.label, c.fit, c.files, c.romfs.is_some(), c.exefs.is_some());
+                println!(
+                    "  label={:?} fit={} files={} romfs={} exefs={}",
+                    c.label,
+                    c.fit,
+                    c.files,
+                    c.romfs.is_some(),
+                    c.exefs.is_some()
+                );
             }
             let all: Vec<usize> = (0..p.choices.len()).collect();
             println!("  exclusive(all)={}", p.exclusive(&all));
             let r = finish(&p, &all, &mods).unwrap();
-            println!("  installed {:?} parts={} off_for={:?}", r.mods, r.parts, r.off_for);
+            println!(
+                "  installed {:?} parts={} off_for={:?}",
+                r.mods, r.parts, r.off_for
+            );
         }
-        let mut names: Vec<String> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         names.sort();
         for n in &names {
             println!("FOLDER {n}");
@@ -3986,12 +5497,22 @@ mod tests {
         // (a folder switched off is installed with a leading `_`).
         assert_eq!(names.len(), 11, "{names:?}");
         assert!(names.iter().all(|n| !n.starts_with('_')), "{names:?}");
-        assert!(names.iter().any(|n| n.ends_with("fefw runtimepatcher")), "{names:?}");
+        assert!(
+            names.iter().any(|n| n.ends_with("fefw runtimepatcher")),
+            "{names:?}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
     fn file(id: u64, name: &str, desc: &str, date: u64, archived: bool) -> GbFile {
-        GbFile { id, name: name.into(), description: desc.into(), date, archived, ..GbFile::default() }
+        GbFile {
+            id,
+            name: name.into(),
+            description: desc.into(),
+            date,
+            archived,
+            ..GbFile::default()
+        }
     }
 
     /// Old versions and source code are not offered as the download; the
@@ -3999,27 +5520,75 @@ mod tests {
     #[test]
     fn picks_the_current_pc_download() {
         let f = vec![
-            file(1, "nativeappearance-v300-main-mod.zip", "F8 Appearance Editor MAIN MOD - Download this to play", 300, false),
-            file(2, "appearance_editoruniversal_wardrobe.rar", "old version  F8 Appearance Editor MAIN MOD", 200, true),
-            file(3, "nativeappearance-v300-source-only.zip", "SOURCE CODE ONLY — Not required to play.", 301, false),
+            file(
+                1,
+                "nativeappearance-v300-main-mod.zip",
+                "F8 Appearance Editor MAIN MOD - Download this to play",
+                300,
+                false,
+            ),
+            file(
+                2,
+                "appearance_editoruniversal_wardrobe.rar",
+                "old version  F8 Appearance Editor MAIN MOD",
+                200,
+                true,
+            ),
+            file(
+                3,
+                "nativeappearance-v300-source-only.zip",
+                "SOURCE CODE ONLY — Not required to play.",
+                301,
+                false,
+            ),
         ];
         assert!(f[2].source_only() && !f[0].source_only());
         assert_eq!(pick(&f, ""), Some(0));
         let t = vec![
             file(10, "turncontrol-010-emblemweave.zip", ".dll mod", 100, true),
-            file(11, "turncontrol-010-emulator.zip", "atmosphere for emus", 100, false),
-            file(12, "turncontrol-030-menu-update.zip", "for recomps", 90, false),
+            file(
+                11,
+                "turncontrol-010-emulator.zip",
+                "atmosphere for emus",
+                100,
+                false,
+            ),
+            file(
+                12,
+                "turncontrol-030-menu-update.zip",
+                "for recomps",
+                90,
+                false,
+            ),
         ];
         assert_eq!(pick(&t, ""), Some(2));
-        assert_eq!(family("pleasenomoreclicking-v200-main-mod.zip"), "pleasenomoreclicking");
+        assert_eq!(
+            family("pleasenomoreclicking-v200-main-mod.zip"),
+            "pleasenomoreclicking"
+        );
         assert_eq!(family("quicksave-100_33510.zip"), "quicksave");
         assert_eq!(family("rnc_fefw_qol_v130.zip"), "rnc_fefw_qol");
         // A page with two mods: the installed one's family decides.
         let two = vec![
-            file(20, "pleasenomoreclicking-v210-main-mod.zip", "MAIN MOD", 500, false),
-            file(21, "manualstacking-v120-main-mod.zip", "MAIN MOD", 600, false),
+            file(
+                20,
+                "pleasenomoreclicking-v210-main-mod.zip",
+                "MAIN MOD",
+                500,
+                false,
+            ),
+            file(
+                21,
+                "manualstacking-v120-main-mod.zip",
+                "MAIN MOD",
+                600,
+                false,
+            ),
         ];
-        assert_eq!(pick(&two, "pleasenomoreclicking-v200-main-mod.zip"), Some(0));
+        assert_eq!(
+            pick(&two, "pleasenomoreclicking-v200-main-mod.zip"),
+            Some(0)
+        );
         assert_eq!(pick(&two, "manualstacking-v110-main-mod.zip"), Some(1));
         assert_eq!(family("mymod_e61a7.zip"), "mymod");
         assert_eq!(family("mymod_a1b2c.zip"), "mymod");
@@ -4027,18 +5596,56 @@ mod tests {
         assert_eq!(fit("Weapon Switch v2"), 0);
         assert_eq!(fit("NPC portraits"), 0);
         assert_eq!(fit("Dialogue Windows"), 0);
-        assert!(fit("Switch (LayeredFS)") < 0 && fit("for recomps") > 0 && fit("atmosphere for emus") < 0);
-        assert!(!file(9, "light-source-shadows.zip", "Optional add-on, not required to play", 1, false).source_only());
+        assert!(
+            fit("Switch (LayeredFS)") < 0
+                && fit("for recomps") > 0
+                && fit("atmosphere for emus") < 0
+        );
+        assert!(!file(
+            9,
+            "light-source-shadows.zip",
+            "Optional add-on, not required to play",
+            1,
+            false
+        )
+        .source_only());
         assert!(file(9, "mod-src.zip", "", 1, false).source_only());
     }
 
     /// Settings travel with an update; code never does.
     #[test]
     fn only_settings_files_are_carried() {
-        for keep in ["settings.ini", "exefs/turn.cfg", "native_appearance.settings.favorite-characters", "config.json", "exefs/x.toml"] {
+        for keep in [
+            "settings.ini",
+            "exefs/turn.cfg",
+            "native_appearance.settings.favorite-characters",
+            "config.json",
+            "exefs/x.toml",
+        ] {
             assert!(is_settings(keep), "{keep}");
         }
-        for skip in ["plugin.toml", "exefs/plugin.ini", "manifest.cfg", "exefs/manifest.toml", "mod.toml", "plugin.json", "exefs/config_loader.lua", "config.dat", "settings.py", "exefs/config_menu.dll", "exefs/settings_ui.sites", "configpatch.ips", "README.md", "emblemweave.json", "manifest.json", "names.tsv", "LICENSE", "settings.ini.new", "exefs/turn.cfg.old", "config.json.new"] {
+        for skip in [
+            "plugin.toml",
+            "exefs/plugin.ini",
+            "manifest.cfg",
+            "exefs/manifest.toml",
+            "mod.toml",
+            "plugin.json",
+            "exefs/config_loader.lua",
+            "config.dat",
+            "settings.py",
+            "exefs/config_menu.dll",
+            "exefs/settings_ui.sites",
+            "configpatch.ips",
+            "README.md",
+            "emblemweave.json",
+            "manifest.json",
+            "names.tsv",
+            "LICENSE",
+            "settings.ini.new",
+            "exefs/turn.cfg.old",
+            "config.json.new",
+        ] {
             assert!(!is_settings(skip), "{skip}");
         }
     }
@@ -4049,14 +5656,37 @@ mod tests {
     fn the_settings_button_lists_only_settings_files() {
         let root = temp("settings-of");
         let m = root.join("M");
-        for f in ["exefs/settings.ini", "exefs/settings.ini.new", "exefs/gone.cfg.new", "exefs/turn.cfg.old", "exefs/m.dll", "exefs/plugin.toml", "emblemweave.json", "manifest.json", "romfs/config.ini", "src/config.toml", "Config.json", "README.md"] {
+        for f in [
+            "exefs/settings.ini",
+            "exefs/settings.ini.new",
+            "exefs/gone.cfg.new",
+            "exefs/turn.cfg.old",
+            "exefs/m.dll",
+            "exefs/plugin.toml",
+            "emblemweave.json",
+            "manifest.json",
+            "romfs/config.ini",
+            "src/config.toml",
+            "Config.json",
+            "README.md",
+        ] {
             write(&m.join(f));
         }
-        assert_eq!(settings_of(&m), vec!["Config.json".to_string(), "exefs/settings.ini".to_string(), "exefs/settings.ini.new".to_string()]);
+        assert_eq!(
+            settings_of(&m),
+            vec![
+                "Config.json".to_string(),
+                "exefs/settings.ini".to_string(),
+                "exefs/settings.ini.new".to_string()
+            ]
+        );
         let none = root.join("N");
         write(&none.join("exefs/n.dll"));
         write(&none.join("romfs/GameData/settings.ini"));
-        assert!(settings_of(&none).is_empty(), "no Settings button for a mod without settings files");
+        assert!(
+            settings_of(&none).is_empty(),
+            "no Settings button for a mod without settings files"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4064,8 +5694,20 @@ mod tests {
     #[test]
     fn an_update_stays_in_its_family() {
         let files = vec![
-            file(1, "pleasenomoreclicking-v200-main-mod.zip", "MAIN MOD", 100, false),
-            file(2, "manualstacking-v120-main-mod.zip", "MAIN MOD", 300, false),
+            file(
+                1,
+                "pleasenomoreclicking-v200-main-mod.zip",
+                "MAIN MOD",
+                100,
+                false,
+            ),
+            file(
+                2,
+                "manualstacking-v120-main-mod.zip",
+                "MAIN MOD",
+                300,
+                false,
+            ),
             file(3, "thirdmod-v1.zip", "MAIN MOD", 300, false),
             file(4, "gg-v2-switch.zip", "atmosphere for emus", 400, false),
         ];
@@ -4075,20 +5717,51 @@ mod tests {
         let legacy = installed(None, "", 0, 150);
         assert!(update_needs_choice(&legacy, &files));
         assert!(!update_needs_choice(&nmc, &files));
-        let only_a = vec![file(1, "amod-v1.zip", "", 100, false), file(2, "bmod-v1.zip", "", 50, false), file(5, "amod-v2.zip", "", 300, false)];
-        assert!(update_needs_choice(&installed(None, "", 0, 150), &only_a), "a legacy copy of B must not take A's upload silently");
+        let only_a = vec![
+            file(1, "amod-v1.zip", "", 100, false),
+            file(2, "bmod-v1.zip", "", 50, false),
+            file(5, "amod-v2.zip", "", 300, false),
+        ];
+        assert!(
+            update_needs_choice(&installed(None, "", 0, 150), &only_a),
+            "a legacy copy of B must not take A's upload silently"
+        );
         // The installed file was renamed away on a page with two mods.
         let renamed = installed(Some(7), "bmod-old-v1.zip", 100, 150);
         assert!(update_needs_choice(&renamed, &only_a));
         // A main file and an add-on of one family.
-        let addon = vec![file(1, "mymod-v1-main.zip", "", 100, false), file(2, "mymod-v2-main.zip", "", 300, false), file(3, "mymod-v2-optional-addon.zip", "", 301, false)];
-        assert!(update_needs_choice(&installed(Some(1), "mymod-v1-main.zip", 100, 150), &addon));
+        let addon = vec![
+            file(1, "mymod-v1-main.zip", "", 100, false),
+            file(2, "mymod-v2-main.zip", "", 300, false),
+            file(3, "mymod-v2-optional-addon.zip", "", 301, false),
+        ];
+        assert!(update_needs_choice(
+            &installed(Some(1), "mymod-v1-main.zip", 100, 150),
+            &addon
+        ));
         assert_eq!(file_kind("quicksave-100_33510.zip"), "");
         // One family, one kind: no question.
-        let qs = vec![file(1, "quicksave-100_6e177.zip", "", 100, true), file(2, "quicksave-100_33510.zip", "", 200, false)];
-        assert!(!update_needs_choice(&installed(Some(1), "quicksave-100_6e177.zip", 100, 150), &qs));
-        assert!(fit("Hotkey for switching units") == 0 && fit("(Weapon Switch)") == 0 && fit("New (windowskin") == 0);
-        assert!(!file(9, "x.zip", "Recompiled from source; only works on PC", 1, false).source_only());
+        let qs = vec![
+            file(1, "quicksave-100_6e177.zip", "", 100, true),
+            file(2, "quicksave-100_33510.zip", "", 200, false),
+        ];
+        assert!(!update_needs_choice(
+            &installed(Some(1), "quicksave-100_6e177.zip", 100, 150),
+            &qs
+        ));
+        assert!(
+            fit("Hotkey for switching units") == 0
+                && fit("(Weapon Switch)") == 0
+                && fit("New (windowskin") == 0
+        );
+        assert!(!file(
+            9,
+            "x.zip",
+            "Recompiled from source; only works on PC",
+            1,
+            false
+        )
+        .source_only());
         assert_eq!(family("facade_added.zip"), "facade_added");
         // A console build is never offered in place of a PC one.
         let gg = installed(Some(9), "gg-v1.zip", 100, 150);
@@ -4102,9 +5775,24 @@ mod tests {
         let d = root.join("d");
         write(&d.join("Mod/GameData/Person.bin"));
         write(&d.join("Mod/exefs/x.dll"));
-        let p = prepare(&d, Info { title: "Bare".into(), ..Info::default() }).unwrap();
+        let p = prepare(
+            &d,
+            Info {
+                title: "Bare".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert_eq!(p.choices.len(), 1, "{:?}", p.choices);
-        assert_eq!(labels(&[vec!["a".into(), "x".into()], vec!["a".into(), "x".into()], vec!["a".into(), "x".into()]]).len(), 3);
+        assert_eq!(
+            labels(&[
+                vec!["a".into(), "x".into()],
+                vec!["a".into(), "x".into()],
+                vec!["a".into(), "x".into()]
+            ])
+            .len(),
+            3
+        );
         let l = labels(&[vec!["x".into()], vec!["x".into()], vec!["x".into()]]);
         assert!(l[0] != l[1] && l[1] != l[2] && l[0] != l[2], "{l:?}");
         let mods = root.join("mods");
@@ -4119,7 +5807,14 @@ mod tests {
             path: PathBuf::new(),
             name: "x".into(),
             enabled: true,
-            info: Info { title: "x".into(), file_id, file_name: file_name.into(), file_date, gamebanana_id: Some(1), ..Info::default() },
+            info: Info {
+                title: "x".into(),
+                file_id,
+                file_name: file_name.into(),
+                file_date,
+                gamebanana_id: Some(1),
+                ..Info::default()
+            },
             files: 1,
             has_romfs: false,
             has_exefs: true,
@@ -4146,7 +5841,10 @@ mod tests {
         let current = installed(Some(2), "quicksave-100_33510.zip", 200, 250);
         assert_eq!(update_for(&current, &files), None);
         // Installed before files were recorded: newer than the install time.
-        assert_eq!(update_for(&installed(None, "", 0, 150), &files).map(|f| f.id), Some(2));
+        assert_eq!(
+            update_for(&installed(None, "", 0, 150), &files).map(|f| f.id),
+            Some(2)
+        );
         assert_eq!(update_for(&installed(None, "", 0, 250), &files), None);
         // Skipped.
         let mut skipped = installed(Some(1), "quicksave-100_6e177.zip", 100, 150);
@@ -4156,7 +5854,13 @@ mod tests {
         port.info.no_updates = true;
         assert_eq!(update_for(&port, &files), None);
         // Source code uploads are not updates.
-        let src = vec![file(3, "x-v2-source-only.zip", "SOURCE CODE ONLY", 900, false)];
+        let src = vec![file(
+            3,
+            "x-v2-source-only.zip",
+            "SOURCE CODE ONLY",
+            900,
+            false,
+        )];
         assert_eq!(update_for(&old, &src), None);
     }
 
@@ -4171,7 +5875,15 @@ mod tests {
         std::fs::write(mods.join("_Quick Save/exefs/turn.cfg"), "t=5").unwrap();
         std::fs::write(mods.join("_Quick Save/exefs/quick.ini"), "a=5\n").unwrap();
         write(&mods.join("_Quick Save/exefs/old_only.dll"));
-        write_info(&mods.join("_Quick Save"), &Info { title: "Quick Save".into(), version: "1.0.0".into(), ..Info::default() }).unwrap();
+        write_info(
+            &mods.join("_Quick Save"),
+            &Info {
+                title: "Quick Save".into(),
+                version: "1.0.0".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let old = list(&mods).remove(0);
         let new = root.join("new");
         std::fs::create_dir_all(new.join("QuickSave/exefs")).unwrap();
@@ -4179,29 +5891,81 @@ mod tests {
         std::fs::write(new.join("QuickSave/settings.ini"), "slot=1").unwrap();
         std::fs::write(new.join("QuickSave/exefs/turn.cfg"), "t=2").unwrap();
         std::fs::write(new.join("QuickSave/exefs/quick.ini"), "a=1\nb=2\n").unwrap();
-        let p = prepare_dir(&new, None, Info { title: "Quicksave".into(), version: "1.0.1".into(), file_id: Some(7), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &new,
+            None,
+            Info {
+                title: "Quicksave".into(),
+                version: "1.0.1".into(),
+                file_id: Some(7),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let r = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
         let (backup, kept) = r.replaced.clone().unwrap();
         // No record of what 1.0.0 shipped: every settings file is the user's. The .ini 1.0.1 ships too
         // is merged; turn.cfg keeps the user's copy, with the new default beside it.
         assert_eq!(kept, 3);
-        assert_eq!(r.merged, vec![("exefs/quick.ini".to_string(), vec!["b".to_string()])]);
+        assert_eq!(
+            r.merged,
+            vec![("exefs/quick.ini".to_string(), vec!["b".to_string()])]
+        );
         assert_eq!(r.new_beside, vec!["exefs/turn.cfg".to_string()]);
-        assert!(backup.join("exefs/old_only.dll").is_file(), "the old copy is kept aside");
+        assert!(
+            backup.join("exefs/old_only.dll").is_file(),
+            "the old copy is kept aside"
+        );
         let l = list(&mods);
         assert_eq!(l.len(), 1);
         assert!(!l[0].enabled, "a switched-off mod stays off");
         assert_eq!(l[0].info.title, "Quick Save", "the installed name stays");
         assert_eq!(l[0].info.version, "1.0.1");
         assert_eq!(l[0].info.file_id, Some(7));
-        assert_eq!(std::fs::read(mods.join("_Quick Save/exefs/quick_save.dll")).unwrap(), dll_bytes());
-        assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/settings.ini")).unwrap(), "slot=3", "the user's settings survive");
-        assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg")).unwrap(), "t=5", "the user's copy stays");
-        assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg.new")).unwrap(), "t=2", "the new default is beside it");
+        assert_eq!(
+            std::fs::read(mods.join("_Quick Save/exefs/quick_save.dll")).unwrap(),
+            dll_bytes()
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("_Quick Save/settings.ini")).unwrap(),
+            "slot=3",
+            "the user's settings survive"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg")).unwrap(),
+            "t=5",
+            "the user's copy stays"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("_Quick Save/exefs/turn.cfg.new")).unwrap(),
+            "t=2",
+            "the new default is beside it"
+        );
         assert!(!mods.join("_Quick Save/exefs/turn.cfg.old").exists());
-        assert_eq!(std::fs::read_to_string(mods.join("_Quick Save/exefs/quick.ini")).unwrap(), "a=5\nb=2\n", "a legacy .ini is merged");
-        assert_eq!(l[0].info.shipped.as_ref().unwrap().keys().cloned().collect::<Vec<_>>(), vec!["exefs/quick.ini".to_string(), "exefs/turn.cfg".to_string(), "settings.ini".to_string()], "the update records what it shipped (settings.ini beside the exefs too)");
-        assert!(!mods.join("_Quick Save/exefs/old_only.dll").exists(), "files the new version dropped go");
+        assert_eq!(
+            std::fs::read_to_string(mods.join("_Quick Save/exefs/quick.ini")).unwrap(),
+            "a=5\nb=2\n",
+            "a legacy .ini is merged"
+        );
+        assert_eq!(
+            l[0].info
+                .shipped
+                .as_ref()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![
+                "exefs/quick.ini".to_string(),
+                "exefs/turn.cfg".to_string(),
+                "settings.ini".to_string()
+            ],
+            "the update records what it shipped (settings.ini beside the exefs too)"
+        );
+        assert!(
+            !mods.join("_Quick Save/exefs/old_only.dll").exists(),
+            "files the new version dropped go"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4216,31 +5980,90 @@ mod tests {
         std::fs::write(v1.join("M/exefs/m.dll"), dll_bytes()).unwrap();
         std::fs::write(v1.join("M/exefs/settings.ini"), "a=1").unwrap();
         std::fs::write(v1.join("M/exefs/turn.cfg"), "t=1").unwrap();
-        let p = prepare_dir(&v1, None, Info { title: "M".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v1,
+            None,
+            Info {
+                title: "M".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let old = list(&mods).remove(0);
-        assert_eq!(old.info.shipped.as_ref().map(|s| s.len()), Some(2), "{:?}", old.info.shipped);
+        assert_eq!(
+            old.info.shipped.as_ref().map(|s| s.len()),
+            Some(2),
+            "{:?}",
+            old.info.shipped
+        );
         // The user edits one file and the mod writes another at run time; settings.ini stays as shipped.
         std::fs::write(mods.join("M/exefs/turn.cfg"), "t=9").unwrap();
-        std::fs::write(mods.join("M/exefs/native_appearance.settings.favorite-characters"), "lyn").unwrap();
+        std::fs::write(
+            mods.join("M/exefs/native_appearance.settings.favorite-characters"),
+            "lyn",
+        )
+        .unwrap();
         let v2 = root.join("v2");
         std::fs::create_dir_all(v2.join("M/exefs")).unwrap();
         std::fs::write(v2.join("M/exefs/m.dll"), dll_bytes()).unwrap();
         std::fs::write(v2.join("M/exefs/settings.ini"), "a=2").unwrap();
         std::fs::write(v2.join("M/exefs/turn.cfg"), "t=2").unwrap();
-        let p = prepare_dir(&v2, None, Info { title: "M".into(), version: "2".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v2,
+            None,
+            Info {
+                title: "M".into(),
+                version: "2".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let r = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
         assert_eq!(r.replaced.as_ref().unwrap().1, 2);
-        assert_eq!(r.new_beside, vec!["exefs/turn.cfg".to_string()], "the changed file the new version ships differently");
+        assert_eq!(
+            r.new_beside,
+            vec!["exefs/turn.cfg".to_string()],
+            "the changed file the new version ships differently"
+        );
         assert!(r.merged.is_empty());
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/settings.ini")).unwrap(), "a=2", "an untouched default gives way to the new one");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/turn.cfg")).unwrap(), "t=9", "the user's edit is carried");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/turn.cfg.new")).unwrap(), "t=2", "with the new default beside it");
-        assert!(!mods.join("M/exefs/settings.ini.new").exists(), "an untouched default has nothing beside it");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/native_appearance.settings.favorite-characters")).unwrap(), "lyn", "a file made at run time is carried");
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/settings.ini")).unwrap(),
+            "a=2",
+            "an untouched default gives way to the new one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/turn.cfg")).unwrap(),
+            "t=9",
+            "the user's edit is carried"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/turn.cfg.new")).unwrap(),
+            "t=2",
+            "with the new default beside it"
+        );
+        assert!(
+            !mods.join("M/exefs/settings.ini.new").exists(),
+            "an untouched default has nothing beside it"
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                mods.join("M/exefs/native_appearance.settings.favorite-characters")
+            )
+            .unwrap(),
+            "lyn",
+            "a file made at run time is carried"
+        );
         assert!(!mods.join("M/exefs/settings.ini.old").exists());
         let now = list(&mods).remove(0);
-        assert_eq!(now.info.shipped.as_ref().and_then(|s| s.get("exefs/settings.ini")), sha256_file(&v2.join("M/exefs/settings.ini")).as_ref(), "the record is the new download's");
+        assert_eq!(
+            now.info
+                .shipped
+                .as_ref()
+                .and_then(|s| s.get("exefs/settings.ini")),
+            sha256_file(&v2.join("M/exefs/settings.ini")).as_ref(),
+            "the record is the new download's"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4253,27 +6076,62 @@ mod tests {
         let mods = root.join("mods");
         let v1 = root.join("v1");
         write(&v1.join("M/exefs/m.dll"));
-        let p = prepare_dir(&v1, None, Info { title: "M".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v1,
+            None,
+            Info {
+                title: "M".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let old = list(&mods).remove(0);
-        assert_eq!(old.info.shipped, Some(Default::default()), "an empty record is written");
+        assert_eq!(
+            old.info.shipped,
+            Some(Default::default()),
+            "an empty record is written"
+        );
         std::fs::write(mods.join("M/exefs/settings.ini"), "mine").unwrap();
         let v2 = root.join("v2");
         write(&v2.join("M/exefs/m.dll"));
         std::fs::write(v2.join("M/exefs/settings.ini"), "default").unwrap();
-        let p = prepare_dir(&v2, None, Info { title: "M".into(), version: "2".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v2,
+            None,
+            Info {
+                title: "M".into(),
+                version: "2".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let r = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
         assert_eq!(r.replaced.as_ref().unwrap().1, 1);
-        assert!(r.merged.is_empty() && r.new_beside.is_empty() && r.dropped.is_empty(), "{r:?}");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/settings.ini")).unwrap(), "mine", "no key to add: the user's file as it was");
-        assert!(!mods.join("M/exefs/settings.ini.old").exists() && !mods.join("M/exefs/settings.ini.new").exists());
+        assert!(
+            r.merged.is_empty() && r.new_beside.is_empty() && r.dropped.is_empty(),
+            "{r:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/settings.ini")).unwrap(),
+            "mine",
+            "no key to add: the user's file as it was"
+        );
+        assert!(
+            !mods.join("M/exefs/settings.ini.old").exists()
+                && !mods.join("M/exefs/settings.ini.new").exists()
+        );
         // Nothing of the update is left beside the mod, and a failed one leaves nothing either.
         assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 1);
         let mut gone = list(&mods).remove(0);
         gone.name = "Elsewhere".into();
         gone.path = mods.join("Elsewhere");
         assert!(finish_update_into(&p, 0, &gone, &root.join("bin")).is_err());
-        assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 1, "no .partial-update folder is left");
+        assert_eq!(
+            std::fs::read_dir(&mods).unwrap().count(),
+            1,
+            "no .partial-update folder is left"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4288,15 +6146,29 @@ mod tests {
             String::from_utf8(text).unwrap(),
             "; my comment\r\ntop=1\r\nglob_new=7\r\n[Controls]\r\nHold_Key = F5   ; mine\r\nmy_key=1\r\nold_key=2\r\nnew_key=3\r\n[UI]\r\n; ui comment\r\ntheme=dark\r\nscale=2\r\n\r\n; Audio settings\r\n[Audio]\r\nvolume=5\r\n\r\n[Empty]\r\n"
         );
-        assert_eq!(added, vec!["glob_new", "controls/new_key", "Ui/scale", "Audio/volume", "Empty"]);
+        assert_eq!(
+            added,
+            vec![
+                "glob_new",
+                "controls/new_key",
+                "Ui/scale",
+                "Audio/volume",
+                "Empty"
+            ]
+        );
         // Nothing new: the user's file, byte for byte.
-        let (same, none) = merge_ini(mine.as_bytes(), "[CONTROLS]\nHOLD_KEY=1\n".as_bytes()).unwrap();
+        let (same, none) =
+            merge_ini(mine.as_bytes(), "[CONTROLS]\nHOLD_KEY=1\n".as_bytes()).unwrap();
         assert_eq!((same.as_slice(), none.len()), (mine.as_bytes(), 0));
         // A byte order mark and a missing last line ending stay; a global key goes above the comments over the first section.
         let (text, _) = merge_ini("\u{feff}a=1".as_bytes(), b"a=2\nb=3\n").unwrap();
         assert_eq!(String::from_utf8(text).unwrap(), "\u{feff}a=1\nb=3");
-        let (text, _) = merge_ini(b"; head\n[S]\nx=1\nodd line\n", b"g=1\n[S]\nx=2\ny=2\n").unwrap();
-        assert_eq!(String::from_utf8(text).unwrap(), "g=1\n; head\n[S]\nx=1\ny=2\nodd line\n");
+        let (text, _) =
+            merge_ini(b"; head\n[S]\nx=1\nodd line\n", b"g=1\n[S]\nx=2\ny=2\n").unwrap();
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            "g=1\n; head\n[S]\nx=1\ny=2\nodd line\n"
+        );
         // Not UTF-8, or UTF-16: no merge.
         assert!(merge_ini(b"a=\xff\n", b"a=1\nb=2\n").is_none());
         assert!(merge_ini(b"\xff\xfea\x00=\x001\x00", b"a=1\nb=2\n").is_none());
@@ -4309,32 +6181,98 @@ mod tests {
     /// new key's comment lines along.
     #[test]
     fn an_ini_merge_keeps_boms_line_endings_and_comments() {
-        let merge = |mine: &str, theirs: &str| merge_ini(mine.as_bytes(), theirs.as_bytes()).map(|(t, a)| (String::from_utf8(t).unwrap(), a));
+        let merge = |mine: &str, theirs: &str| {
+            merge_ini(mine.as_bytes(), theirs.as_bytes())
+                .map(|(t, a)| (String::from_utf8(t).unwrap(), a))
+        };
         // The user's byte order mark stays first, above a global key added at the top.
-        assert_eq!(merge("\u{feff}[S]\nk=1\n", "g=1\n[S]\nk=1\n"), Some(("\u{feff}g=1\n[S]\nk=1\n".to_string(), vec!["g".to_string()])));
+        assert_eq!(
+            merge("\u{feff}[S]\nk=1\n", "g=1\n[S]\nk=1\n"),
+            Some(("\u{feff}g=1\n[S]\nk=1\n".to_string(), vec!["g".to_string()]))
+        );
         // The new file's goes nowhere, whether its first line is a new key or a new section.
-        assert_eq!(merge("a=1\n", "\u{feff}b=2\na=1\n").unwrap().0, "a=1\nb=2\n");
-        assert_eq!(merge("a=1\n", "\u{feff}[New]\nx=1\n"), Some(("a=1\n\n[New]\nx=1\n".to_string(), vec!["New/x".to_string()])));
-        assert_eq!(merge("\u{feff}a=1\n", "\u{feff}[New]\nx=1\n").unwrap().0, "\u{feff}a=1\n\n[New]\nx=1\n");
-        assert_eq!(merge("\u{feff}[S]\na=1\n", "\u{feff}[S]\na=1\nb=2\n").unwrap().0, "\u{feff}[S]\na=1\nb=2\n");
+        assert_eq!(
+            merge("a=1\n", "\u{feff}b=2\na=1\n").unwrap().0,
+            "a=1\nb=2\n"
+        );
+        assert_eq!(
+            merge("a=1\n", "\u{feff}[New]\nx=1\n"),
+            Some(("a=1\n\n[New]\nx=1\n".to_string(), vec!["New/x".to_string()]))
+        );
+        assert_eq!(
+            merge("\u{feff}a=1\n", "\u{feff}[New]\nx=1\n").unwrap().0,
+            "\u{feff}a=1\n\n[New]\nx=1\n"
+        );
+        assert_eq!(
+            merge("\u{feff}[S]\na=1\n", "\u{feff}[S]\na=1\nb=2\n")
+                .unwrap()
+                .0,
+            "\u{feff}[S]\na=1\nb=2\n"
+        );
         // Mixed line endings: each line keeps its own, added ones take the most used.
-        assert_eq!(merge("a=1\r\n[S]\nx=1\r\ny=1\n[T]\r\nz=1\r\n", "a=1\nb=2\n[S]\nx=1\nw=2\n[T]\nz=1\n").unwrap().0, "a=1\r\nb=2\r\n[S]\nx=1\r\ny=1\nw=2\r\n[T]\r\nz=1\r\n");
-        assert_eq!(merge("a=1\n[S]\nx=1\r\n", "[S]\nx=1\r\ny=2\r\n").unwrap().0, "a=1\n[S]\nx=1\r\ny=2\n");
+        assert_eq!(
+            merge(
+                "a=1\r\n[S]\nx=1\r\ny=1\n[T]\r\nz=1\r\n",
+                "a=1\nb=2\n[S]\nx=1\nw=2\n[T]\nz=1\n"
+            )
+            .unwrap()
+            .0,
+            "a=1\r\nb=2\r\n[S]\nx=1\r\ny=1\nw=2\r\n[T]\r\nz=1\r\n"
+        );
+        assert_eq!(
+            merge("a=1\n[S]\nx=1\r\n", "[S]\nx=1\r\ny=2\r\n").unwrap().0,
+            "a=1\n[S]\nx=1\r\ny=2\n"
+        );
         // A carriage return alone: not merged (the new default goes beside it).
         assert_eq!(merge("a=1\rb=1\n", "a=1\nc=2\n"), None);
         assert_eq!(merge("a=1\n", "a=1\rc=2\n"), None);
         // Section names in any case, beyond ASCII too; `[]` is no header.
-        assert_eq!(merge("[Ö]\na=1\n", "[ö]\na=1\nb=2\n"), Some(("[Ö]\na=1\nb=2\n".to_string(), vec!["ö/b".to_string()])));
-        assert_eq!(merge("x=1\n", "[Ö]\na=1\n[ö]\nb=2\n"), Some(("x=1\n\n[Ö]\na=1\nb=2\n".to_string(), vec!["Ö/a".to_string(), "Ö/b".to_string()])));
-        assert_eq!(merge("[S]\nx=1\n[]\ny=1\n", "z=1\n[S]\nx=1\ny=1\n").unwrap().0, "z=1\n[S]\nx=1\n[]\ny=1\n");
+        assert_eq!(
+            merge("[Ö]\na=1\n", "[ö]\na=1\nb=2\n"),
+            Some(("[Ö]\na=1\nb=2\n".to_string(), vec!["ö/b".to_string()]))
+        );
+        assert_eq!(
+            merge("x=1\n", "[Ö]\na=1\n[ö]\nb=2\n"),
+            Some((
+                "x=1\n\n[Ö]\na=1\nb=2\n".to_string(),
+                vec!["Ö/a".to_string(), "Ö/b".to_string()]
+            ))
+        );
+        assert_eq!(
+            merge("[S]\nx=1\n[]\ny=1\n", "z=1\n[S]\nx=1\ny=1\n")
+                .unwrap()
+                .0,
+            "z=1\n[S]\nx=1\n[]\ny=1\n"
+        );
         // The comment lines right above a new key come with it; not across a blank line, and not twice.
         assert_eq!(
-            merge("[S]\nx=1\n", "[S]\nx=1\n; speed, 1 to 4\n; 2 is the default\nspeed=2\nother=1\n").unwrap().0,
+            merge(
+                "[S]\nx=1\n",
+                "[S]\nx=1\n; speed, 1 to 4\n; 2 is the default\nspeed=2\nother=1\n"
+            )
+            .unwrap()
+            .0,
             "[S]\nx=1\n; speed, 1 to 4\n; 2 is the default\nspeed=2\nother=1\n"
         );
-        assert_eq!(merge("[S]\nx=1\n", "[S]\nx=1\n; about x\n\nfar=1\n").unwrap().0, "[S]\nx=1\nfar=1\n");
-        assert_eq!(merge("[S]\n; speed, 1 to 4\nx=1\n", "[S]\n; speed, 1 to 4\nspeed=2\nx=1\n").unwrap().0, "[S]\n; speed, 1 to 4\nx=1\nspeed=2\n");
-        assert_eq!(merge("a=1\n[S]\n", "# b help\nb=2\n[S]\n").unwrap().0, "a=1\n# b help\nb=2\n[S]\n");
+        assert_eq!(
+            merge("[S]\nx=1\n", "[S]\nx=1\n; about x\n\nfar=1\n")
+                .unwrap()
+                .0,
+            "[S]\nx=1\nfar=1\n"
+        );
+        assert_eq!(
+            merge(
+                "[S]\n; speed, 1 to 4\nx=1\n",
+                "[S]\n; speed, 1 to 4\nspeed=2\nx=1\n"
+            )
+            .unwrap()
+            .0,
+            "[S]\n; speed, 1 to 4\nx=1\nspeed=2\n"
+        );
+        assert_eq!(
+            merge("a=1\n[S]\n", "# b help\nb=2\n[S]\n").unwrap().0,
+            "a=1\n# b help\nb=2\n[S]\n"
+        );
     }
 
     /// An update merges a changed `.ini`, puts the new default of any other
@@ -4350,7 +6288,16 @@ mod tests {
             std::fs::write(d.join("M/exefs/m.dll"), dll_bytes()).unwrap();
             std::fs::write(d.join("M/exefs/settings.ini"), ini).unwrap();
             std::fs::write(d.join("M/exefs/config.json"), json).unwrap();
-            prepare_dir(&d, None, Info { title: "M".into(), version: n.into(), ..Info::default() }).unwrap()
+            prepare_dir(
+                &d,
+                None,
+                Info {
+                    title: "M".into(),
+                    version: n.into(),
+                    ..Info::default()
+                },
+            )
+            .unwrap()
         };
         finish(&version("1", "[A]\nk=1\n", "{\"a\":1}"), &[0], &mods).unwrap();
         std::fs::write(mods.join("M/exefs/settings.ini"), "[A]\nk=9\nmy_key=1\n").unwrap();
@@ -4358,27 +6305,76 @@ mod tests {
         let v2 = version("2", "[A]\nk=1\nnew=2\n[B]\nz=0\n", "{\"a\":2}");
         let r = finish_update_into(&v2, 0, &list(&mods).remove(0), &root.join("bin")).unwrap();
         assert_eq!(r.replaced.as_ref().unwrap().1, 2);
-        assert_eq!(r.merged, vec![("exefs/settings.ini".to_string(), vec!["A/new".to_string(), "B/z".to_string()])]);
+        assert_eq!(
+            r.merged,
+            vec![(
+                "exefs/settings.ini".to_string(),
+                vec!["A/new".to_string(), "B/z".to_string()]
+            )]
+        );
         assert_eq!(r.new_beside, vec!["exefs/config.json".to_string()]);
         let ini = mods.join("M/exefs/settings.ini");
-        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[A]\nk=9\nmy_key=1\nnew=2\n\n[B]\nz=0\n");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/config.json")).unwrap(), "{\"a\":5}");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/config.json.new")).unwrap(), "{\"a\":2}");
+        assert_eq!(
+            std::fs::read_to_string(&ini).unwrap(),
+            "[A]\nk=9\nmy_key=1\nnew=2\n\n[B]\nz=0\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/config.json")).unwrap(),
+            "{\"a\":5}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/config.json.new")).unwrap(),
+            "{\"a\":2}"
+        );
         let now = list(&mods).remove(0);
         let shipped = now.info.shipped.clone().unwrap();
-        assert_eq!(shipped.get("exefs/settings.ini"), sha256_file(&root.join("v2/M/exefs/settings.ini")).as_ref(), "the record is the new download's");
-        assert_ne!(shipped.get("exefs/settings.ini"), sha256_file(&ini).as_ref());
-        assert!(!shipped.contains_key("exefs/config.json.new"), "a .new copy is not a settings file");
+        assert_eq!(
+            shipped.get("exefs/settings.ini"),
+            sha256_file(&root.join("v2/M/exefs/settings.ini")).as_ref(),
+            "the record is the new download's"
+        );
+        assert_ne!(
+            shipped.get("exefs/settings.ini"),
+            sha256_file(&ini).as_ref()
+        );
+        assert!(
+            !shipped.contains_key("exefs/config.json.new"),
+            "a .new copy is not a settings file"
+        );
         // The same files again: the merged file is still the user's.
-        let r = finish_update_into(&version("3", "[A]\nk=1\nnew=2\n[B]\nz=0\n", "{\"a\":2}"), 0, &now, &root.join("bin")).unwrap();
+        let r = finish_update_into(
+            &version("3", "[A]\nk=1\nnew=2\n[B]\nz=0\n", "{\"a\":2}"),
+            0,
+            &now,
+            &root.join("bin"),
+        )
+        .unwrap();
         assert!(r.merged.is_empty(), "nothing new to add");
-        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[A]\nk=9\nmy_key=1\nnew=2\n\n[B]\nz=0\n");
+        assert_eq!(
+            std::fs::read_to_string(&ini).unwrap(),
+            "[A]\nk=9\nmy_key=1\nnew=2\n\n[B]\nz=0\n"
+        );
         // An .ini that is not UTF-8 is not merged: the new default goes beside it.
         std::fs::write(&ini, b"[A]\nk=\xff\n").unwrap();
-        let r = finish_update_into(&version("4", "[A]\nk=1\nnew=3\n", "{\"a\":2}"), 0, &list(&mods).remove(0), &root.join("bin")).unwrap();
-        assert_eq!(r.new_beside, vec!["exefs/config.json".to_string(), "exefs/settings.ini".to_string()]);
+        let r = finish_update_into(
+            &version("4", "[A]\nk=1\nnew=3\n", "{\"a\":2}"),
+            0,
+            &list(&mods).remove(0),
+            &root.join("bin"),
+        )
+        .unwrap();
+        assert_eq!(
+            r.new_beside,
+            vec![
+                "exefs/config.json".to_string(),
+                "exefs/settings.ini".to_string()
+            ]
+        );
         assert_eq!(std::fs::read(&ini).unwrap(), b"[A]\nk=\xff\n");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/settings.ini.new")).unwrap(), "[A]\nk=1\nnew=3\n");
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/settings.ini.new")).unwrap(),
+            "[A]\nk=1\nnew=3\n"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4390,18 +6386,44 @@ mod tests {
         let mods = root.join("mods");
         let v1 = root.join("v1");
         write(&v1.join("M/exefs/m.dll"));
-        let p = prepare_dir(&v1, None, Info { title: "M".into(), version: "1".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v1,
+            None,
+            Info {
+                title: "M".into(),
+                version: "1".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let old = list(&mods).remove(0);
         let v2 = root.join("v2");
         write(&v2.join("M/exefs/m.dll"));
-        let p = prepare_dir(&v2, None, Info { title: "M".into(), version: "2".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v2,
+            None,
+            Info {
+                title: "M".into(),
+                version: "2".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let (from, to) = (mods.join("M"), mods.join("_M"));
-        BEFORE_LOCK.with(|h| *h.borrow_mut() = Some(Box::new(move || std::fs::rename(from, to).unwrap())));
+        BEFORE_LOCK
+            .with(|h| *h.borrow_mut() = Some(Box::new(move || std::fs::rename(from, to).unwrap())));
         let e = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap_err();
         assert_eq!(e, "M was switched on or off during the update; try again");
-        assert!(mods.join("_M/exefs/m.dll").is_file(), "the switched-off copy stays");
-        assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 1, "the new copy is cleaned up");
+        assert!(
+            mods.join("_M/exefs/m.dll").is_file(),
+            "the switched-off copy stays"
+        );
+        assert_eq!(
+            std::fs::read_dir(&mods).unwrap().count(),
+            1,
+            "the new copy is cleaned up"
+        );
         assert!(!root.join("bin").exists(), "nothing was set aside");
         assert!(still_at(&old, &mods.join("_M")).is_ok());
         let _ = std::fs::remove_dir_all(root);
@@ -4416,7 +6438,15 @@ mod tests {
         let v1 = root.join("v1");
         write(&v1.join("M/exefs/m.dll"));
         std::fs::write(v1.join("M/exefs/turn.cfg"), "t=1").unwrap();
-        let p = prepare_dir(&v1, None, Info { title: "M".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v1,
+            None,
+            Info {
+                title: "M".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let old = list(&mods).remove(0);
         std::fs::write(mods.join("M/exefs/turn.cfg"), "t=9").unwrap();
@@ -4424,11 +6454,28 @@ mod tests {
         let v2 = root.join("v2");
         write(&v2.join("M/exefs/m.dll"));
         std::fs::write(v2.join("M/exefs/turn_control.toml"), "t=2").unwrap();
-        let p = prepare_dir(&v2, None, Info { title: "M".into(), version: "2".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v2,
+            None,
+            Info {
+                title: "M".into(),
+                version: "2".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         let r = finish_update_into(&p, 0, &old, &root.join("bin")).unwrap();
         assert_eq!(r.dropped, vec!["exefs/turn.cfg".to_string()]);
-        assert_eq!(r.replaced.as_ref().unwrap().1, 1, "only the file the mod wrote counts as kept settings");
-        assert_eq!(std::fs::read_to_string(mods.join("M/exefs/turn.cfg")).unwrap(), "t=9", "the user's copy stays in the mod folder");
+        assert_eq!(
+            r.replaced.as_ref().unwrap().1,
+            1,
+            "only the file the mod wrote counts as kept settings"
+        );
+        assert_eq!(
+            std::fs::read_to_string(mods.join("M/exefs/turn.cfg")).unwrap(),
+            "t=9",
+            "the user's copy stays in the mod folder"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4439,13 +6486,35 @@ mod tests {
         let mods = root.join("mods");
         let d = root.join("d");
         write(&d.join("A/romfs/Msg/a.msbt"));
-        let p = prepare_dir(&d, None, Info { title: "A".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &d,
+            None,
+            Info {
+                title: "A".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         assert!(finish(&p, &[0, 7], &mods).is_err());
-        assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 0, "no partial or placed folder is left");
+        assert_eq!(
+            std::fs::read_dir(&mods).unwrap().count(),
+            0,
+            "no partial or placed folder is left"
+        );
         write(&mods.join(".partial-1/romfs/Msg/a.msbt"));
         write(&mods.join("-Off/romfs/Msg/a.msbt"));
-        assert_eq!(list(&mods).iter().map(|m| m.name.clone()).collect::<Vec<_>>(), vec!["Off".to_string()]);
-        assert_eq!(free_name(&mods, "Off"), "Off (2)", "a '-' switched-off mod holds its name");
+        assert_eq!(
+            list(&mods)
+                .iter()
+                .map(|m| m.name.clone())
+                .collect::<Vec<_>>(),
+            vec!["Off".to_string()]
+        );
+        assert_eq!(
+            free_name(&mods, "Off"),
+            "Off (2)",
+            "a '-' switched-off mod holds its name"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4459,11 +6528,21 @@ mod tests {
         let exefs = root.join("M").join("exefs");
         std::fs::create_dir_all(&exefs).unwrap();
         let link = |at: &Path, to: &Path| {
-            let ok = Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(at).arg(to).output().is_ok_and(|o| o.status.success());
+            let ok = Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(at)
+                .arg(to)
+                .output()
+                .is_ok_and(|o| o.status.success());
             assert!(ok, "mklink /J {}", at.display());
         };
         link(&exefs.join("sub"), &root.join("elsewhere"));
-        assert!(!exefs_has_patches(&exefs), "a patch behind a junction is not the mod's");
+        assert!(
+            !exefs_has_patches(&exefs),
+            "a patch behind a junction is not the mod's"
+        );
         // A folder that holds only a junction is not a single RomFS subfolder to descend into.
         let bare = root.join("bare");
         std::fs::create_dir_all(&bare).unwrap();
@@ -4477,7 +6556,13 @@ mod tests {
     #[test]
     fn cleaning_leaves_a_running_launchers_folders() {
         let root = temp("clean");
-        for d in ["mods-incoming/100-4242-0", "mods-incoming/100-777-1", "mods/.partial-100-4242-0", "mods/.partial-100-777-0", "mods/Keep"] {
+        for d in [
+            "mods-incoming/100-4242-0",
+            "mods-incoming/100-777-1",
+            "mods/.partial-100-4242-0",
+            "mods/.partial-100-777-0",
+            "mods/Keep",
+        ] {
             write(&root.join(d).join("x"));
         }
         assert_eq!(stage_pid("100-4242-3"), Some(4242));
@@ -4485,9 +6570,15 @@ mod tests {
         assert_eq!(stage_pid(".partial-update-100-4242-3"), Some(4242));
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3 * 24 * 3600);
         clean_in(&root, later, Some(&[4242, 1]), 1);
-        assert!(root.join("mods-incoming/100-4242-0").is_dir(), "a live launcher's waiting download stays");
+        assert!(
+            root.join("mods-incoming/100-4242-0").is_dir(),
+            "a live launcher's waiting download stays"
+        );
         assert!(root.join("mods/.partial-100-4242-0").is_dir());
-        assert!(!root.join("mods-incoming/100-777-1").exists(), "a closed launcher's old download goes");
+        assert!(
+            !root.join("mods-incoming/100-777-1").exists(),
+            "a closed launcher's old download goes"
+        );
         assert!(!root.join("mods/.partial-100-777-0").exists());
         assert!(root.join("mods/Keep").is_dir());
         let _ = std::fs::remove_dir_all(root);
@@ -4497,16 +6588,33 @@ mod tests {
     #[test]
     fn cleaning_keeps_other_launchers_folders_when_the_process_list_is_unknown() {
         let root = temp("clean-unknown");
-        for d in ["mods-incoming/100-4242-0", "mods-incoming/100-1-0", "mods-incoming/old-download", "mods/.partial-100-4242-0", "mods/.partial-100-1-0", "mods/.partial-x", "mods/Keep"] {
+        for d in [
+            "mods-incoming/100-4242-0",
+            "mods-incoming/100-1-0",
+            "mods-incoming/old-download",
+            "mods/.partial-100-4242-0",
+            "mods/.partial-100-1-0",
+            "mods/.partial-x",
+            "mods/Keep",
+        ] {
             write(&root.join(d).join("x"));
         }
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3 * 24 * 3600);
         clean_in(&root, later, None, 1);
-        assert!(root.join("mods-incoming/100-4242-0").is_dir(), "another launcher's download may still be wanted");
+        assert!(
+            root.join("mods-incoming/100-4242-0").is_dir(),
+            "another launcher's download may still be wanted"
+        );
         assert!(root.join("mods/.partial-100-4242-0").is_dir());
-        assert!(!root.join("mods-incoming/100-1-0").exists(), "this launcher's own old folder follows the age rule");
+        assert!(
+            !root.join("mods-incoming/100-1-0").exists(),
+            "this launcher's own old folder follows the age rule"
+        );
         assert!(!root.join("mods/.partial-100-1-0").exists());
-        assert!(!root.join("mods-incoming/old-download").exists(), "a name without an id follows the age rule");
+        assert!(
+            !root.join("mods-incoming/old-download").exists(),
+            "a name without an id follows the age rule"
+        );
         assert!(!root.join("mods/.partial-x").exists());
         assert!(root.join("mods/Keep").is_dir());
         let _ = std::fs::remove_dir_all(root);
@@ -4528,9 +6636,22 @@ mod tests {
     #[test]
     fn write_info_keeps_unknown_keys() {
         let root = temp("info");
-        std::fs::write(root.join("emblemweave.json"), r#"{"title":"T","description":"keep me","skip_update":5}"#).unwrap();
-        write_info(&root, &Info { title: "T".into(), ..Info::default() }).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("emblemweave.json")).unwrap()).unwrap();
+        std::fs::write(
+            root.join("emblemweave.json"),
+            r#"{"title":"T","description":"keep me","skip_update":5}"#,
+        )
+        .unwrap();
+        write_info(
+            &root,
+            &Info {
+                title: "T".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("emblemweave.json")).unwrap())
+                .unwrap();
         assert_eq!(v["description"], "keep me");
         assert!(v.get("skip_update").is_none());
         let _ = std::fs::remove_dir_all(root);
@@ -4567,8 +6688,14 @@ mod tests {
         assert_eq!(m.name, "NoOutlines");
         assert_eq!(m.author, "pandavova");
         assert_eq!(m.author_url, "https://gamebanana.com/members/2470309");
-        assert_eq!(m.description, "Removes Outlines by modifying shaders. Back up first.");
-        assert_eq!(m.thumbnail, "https://images.gamebanana.com/img/ss/mods/530-90.jpg");
+        assert_eq!(
+            m.description,
+            "Removes Outlines by modifying shaders. Back up first."
+        );
+        assert_eq!(
+            m.thumbnail,
+            "https://images.gamebanana.com/img/ss/mods/530-90.jpg"
+        );
         assert_eq!(m.images.len(), 1);
     }
 
@@ -4579,16 +6706,36 @@ mod tests {
     fn live_gamebanana_choices() {
         for id in [743665u64, 742827, 745602, 743199, 743629, 744008, 739111] {
             let (m, files) = gb_mod(id).unwrap();
-            let playable: Vec<&str> = files.iter().filter(|f| f.playable()).map(|f| f.name.as_str()).collect();
+            let playable: Vec<&str> = files
+                .iter()
+                .filter(|f| f.playable())
+                .map(|f| f.name.as_str())
+                .collect();
             let pick = pick(&files, "").map(|i| files[i].name.clone());
-            println!("{id} {}: {} files, current {playable:?}, pick {pick:?}", m.name, files.len());
+            println!(
+                "{id} {}: {} files, current {playable:?}, pick {pick:?}",
+                m.name,
+                files.len()
+            );
             if let Some(name) = pick {
                 let f = files.iter().find(|f| f.name == name).unwrap();
                 let root = temp(&format!("live-{id}"));
                 std::fs::write(root.join("a.zip"), fetch(&f.url).unwrap()).unwrap();
                 unpack(&root.join("a.zip"), &root.join("u")).unwrap();
-                let p = prepare_dir(&root.join("u"), None, Info { title: m.name.clone(), ..Info::default() }).unwrap();
-                let labels: Vec<String> = p.choices.iter().map(|c| format!("{}[fit {}]", c.label, c.fit)).collect();
+                let p = prepare_dir(
+                    &root.join("u"),
+                    None,
+                    Info {
+                        title: m.name.clone(),
+                        ..Info::default()
+                    },
+                )
+                .unwrap();
+                let labels: Vec<String> = p
+                    .choices
+                    .iter()
+                    .map(|c| format!("{}[fit {}]", c.label, c.fit))
+                    .collect();
                 println!("    choices {labels:?} recommended {}", p.recommended());
                 let _ = std::fs::remove_dir_all(root);
             }
@@ -4603,12 +6750,25 @@ mod tests {
         let root = temp("live-update");
         let mods = root.join("mods");
         let (m, files) = gb_mod(745602).unwrap();
-        let old = files.iter().filter(|f| f.archived).min_by_key(|f| f.date).unwrap().clone();
+        let old = files
+            .iter()
+            .filter(|f| f.archived)
+            .min_by_key(|f| f.date)
+            .unwrap()
+            .clone();
         let stage = root.join("stage");
         std::fs::create_dir_all(&stage).unwrap();
         std::fs::write(stage.join("a.zip"), fetch(&old.url).unwrap()).unwrap();
         unpack(&stage.join("a.zip"), &stage.join("u")).unwrap();
-        let info = Info { title: m.name.clone(), gamebanana_id: Some(m.id), file_id: Some(old.id), file_name: old.name.clone(), file_date: old.date, version: old.version.clone(), ..Info::default() };
+        let info = Info {
+            title: m.name.clone(),
+            gamebanana_id: Some(m.id),
+            file_id: Some(old.id),
+            file_name: old.name.clone(),
+            file_date: old.date,
+            version: old.version.clone(),
+            ..Info::default()
+        };
         let p = prepare_dir(&stage.join("u"), None, info).unwrap();
         finish(&p, &[0], &mods).unwrap();
         let installed = list(&mods).remove(0);
@@ -4619,14 +6779,24 @@ mod tests {
         std::fs::create_dir_all(&root2).unwrap();
         std::fs::write(root2.join("b.zip"), fetch(&f.url).unwrap()).unwrap();
         unpack(&root2.join("b.zip"), &root2.join("u")).unwrap();
-        let info = Info { title: m.name.clone(), gamebanana_id: Some(m.id), file_id: Some(f.id), file_name: f.name.clone(), file_date: f.date, ..Info::default() };
+        let info = Info {
+            title: m.name.clone(),
+            gamebanana_id: Some(m.id),
+            file_id: Some(f.id),
+            file_name: f.name.clone(),
+            file_date: f.date,
+            ..Info::default()
+        };
         let p = prepare_dir(&root2.join("u"), Some(root2.clone()), info).unwrap();
         let i = p.same_variant(&installed.info).unwrap();
         let r = finish_update_into(&p, i, &installed, &root.join("bin")).unwrap();
         println!("{r:?}");
         let after = list(&mods).remove(0);
         assert_eq!(after.info.file_id, Some(f.id));
-        assert_eq!(std::fs::read_to_string(after.path.join("settings.ini")).unwrap(), "mine");
+        assert_eq!(
+            std::fs::read_to_string(after.path.join("settings.ini")).unwrap(),
+            "mine"
+        );
         assert_eq!(update_for(&after, &files), None);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -4648,7 +6818,11 @@ mod tests {
             .clone();
         println!("{} file {} ({:?})", m.name, f.name, f.version);
         let p = gb_prepare(&m, &f).unwrap();
-        assert_eq!(p.choices.len(), 4, "four folders: required, HUD, edges, dialogue");
+        assert_eq!(
+            p.choices.len(),
+            4,
+            "four folders: required, HUD, edges, dialogue"
+        );
         let picks: Vec<usize> = (0..p.choices.len()).collect();
         finish(&p, &picks, &mods).unwrap();
         p.discard();
@@ -4671,7 +6845,12 @@ mod tests {
         assert!(!feed.is_empty());
         let mods = temp("gb");
         let (m, files) = gb_mod(737235).unwrap();
-        println!("{} by {}: {:?}", m.name, m.author, files.iter().map(|f| &f.name).collect::<Vec<_>>());
+        println!(
+            "{} by {}: {:?}",
+            m.name,
+            m.author,
+            files.iter().map(|f| &f.name).collect::<Vec<_>>()
+        );
         let r = gb_install(&m, &files[0], &mods).unwrap();
         println!("{r:?}");
         let l = list(&mods);
@@ -4691,7 +6870,11 @@ mod tests {
         let put = |rel: &str| {
             let p = mods.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            let body: &[u8] = if rel.ends_with(".dll") { dll_bytes() } else { b"x" };
+            let body: &[u8] = if rel.ends_with(".dll") {
+                dll_bytes()
+            } else {
+                b"x"
+            };
             std::fs::write(p, body).unwrap();
         };
         put("RomFS Mod/romfs/GameData/Job.bin");
@@ -4713,7 +6896,9 @@ mod tests {
         assert_eq!(kind("Manifest Only"), Kind::MetadataOnly);
         assert_eq!(kind("Blank"), Kind::Empty);
         assert_eq!(kind("Wrapped"), Kind::RomFs);
-        assert!(l.iter().all(|m| m.kind.playable() == !matches!(m.kind, Kind::MetadataOnly | Kind::Empty)));
+        assert!(l
+            .iter()
+            .all(|m| m.kind.playable() == !matches!(m.kind, Kind::MetadataOnly | Kind::Empty)));
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4755,9 +6940,19 @@ mod tests {
             assert!(e.contains(why), "{listing}: {e}");
         }
         let link = "lrwxrwxrwx  0 0 0 9 Jan  1 00:00 Mod/passwd -> /etc/passwd\n";
-        assert!(check_listing("Mod/passwd\n", link).unwrap_err().contains("is a link"), "a symlink entry is refused");
-        let big = format!("-rw-r--r--  0 0 0 {} Jan  1 00:00 big.bin\n", MAX_ARCHIVE_BYTES + 1);
-        assert!(check_listing("big.bin\n", &big).unwrap_err().contains("unpacks to more than"));
+        assert!(
+            check_listing("Mod/passwd\n", link)
+                .unwrap_err()
+                .contains("is a link"),
+            "a symlink entry is refused"
+        );
+        let big = format!(
+            "-rw-r--r--  0 0 0 {} Jan  1 00:00 big.bin\n",
+            MAX_ARCHIVE_BYTES + 1
+        );
+        assert!(check_listing("big.bin\n", &big)
+            .unwrap_err()
+            .contains("unpacks to more than"));
         let many = "a\n".repeat(MAX_ARCHIVE_ENTRIES as usize + 1);
         assert!(check_listing(&many, "").unwrap_err().contains("more than"));
     }
@@ -4789,8 +6984,19 @@ mod tests {
         tar.arg("-a");
         #[cfg(not(windows))]
         tar.arg("-z");
-        let made = tar.arg("-cf").arg(&archive).arg("-C").arg(&root).arg("Nice Mod").output().unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let made = tar
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&root)
+            .arg("Nice Mod")
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         let p = prepare(&archive, Info::default()).unwrap();
         assert_eq!(p.info.title, "Nice Mod", "the top folder names the mod");
         let mods = root.join("mods");
@@ -4806,8 +7012,16 @@ mod tests {
         let root = temp("archive-install");
         let pack = root.join("Portraits");
         std::fs::create_dir_all(pack.join("romfs").join("Character")).unwrap();
-        std::fs::write(pack.join("romfs").join("Character").join("CD_962d.bin"), b"portrait").unwrap();
-        std::fs::write(pack.join("emblemweave.json"), br#"{"title":"Portraits","version":"1.0"}"#).unwrap();
+        std::fs::write(
+            pack.join("romfs").join("Character").join("CD_962d.bin"),
+            b"portrait",
+        )
+        .unwrap();
+        std::fs::write(
+            pack.join("emblemweave.json"),
+            br#"{"title":"Portraits","version":"1.0"}"#,
+        )
+        .unwrap();
         // Windows' bsdtar writes a zip from the suffix with `-a`; GNU tar on Linux
         // only writes the compressions it knows, so the fixture is a .tar.gz there.
         #[cfg(windows)]
@@ -4827,17 +7041,36 @@ mod tests {
             .arg("Portraits")
             .output()
             .unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        assert_eq!(check_archive(&archive), Ok(()), "a plain archive passes the listing checks");
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        assert_eq!(
+            check_archive(&archive),
+            Ok(()),
+            "a plain archive passes the listing checks"
+        );
 
         let mods = root.join("mods");
         let p = prepare(&archive, Info::default()).unwrap();
         let picks: Vec<usize> = (0..p.choices.len()).collect();
         finish(&p, &picks, &mods).unwrap();
         p.discard();
-        let folders: Vec<PathBuf> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).collect();
+        let folders: Vec<PathBuf> = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         assert_eq!(folders.len(), 1, "one mod folder: {folders:?}");
-        assert!(folders[0].join("romfs").join("Character").join("CD_962d.bin").is_file(), "its RomFS is installed");
+        assert!(
+            folders[0]
+                .join("romfs")
+                .join("Character")
+                .join("CD_962d.bin")
+                .is_file(),
+            "its RomFS is installed"
+        );
         assert!(folders[0].join("emblemweave.json").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -4906,7 +7139,10 @@ mod tests {
         let fake = mods.join("TrinityCore");
         std::fs::create_dir_all(fake.join("exefs")).unwrap();
         std::fs::write(fake.join("exefs/Trinity.dll"), b"MZ").unwrap();
-        let fake = list(&mods).into_iter().find(|m| m.name == "TrinityCore").unwrap();
+        let fake = list(&mods)
+            .into_iter()
+            .find(|m| m.name == "TrinityCore")
+            .unwrap();
         assert!(!fake.is_trinity_core());
         assert_eq!(fake.kind, Kind::Code);
         let _ = std::fs::remove_dir_all(root);
@@ -4920,7 +7156,11 @@ mod tests {
         let core = mods.join("TrinityCore");
         std::fs::create_dir_all(core.join("exefs")).unwrap();
         std::fs::write(core.join("exefs/Trinity.dll"), b"MZ").unwrap();
-        std::fs::write(core.join("plugin.json"), r#"{"id":"org.xion.trinity.core","name":"Trinity Core"}"#).unwrap();
+        std::fs::write(
+            core.join("plugin.json"),
+            r#"{"id":"org.xion.trinity.core","name":"Trinity Core"}"#,
+        )
+        .unwrap();
         std::fs::create_dir_all(mods.join("Other/romfs")).unwrap();
         std::fs::write(mods.join("Other/romfs/a.bin"), b"x").unwrap();
         let before = list(&mods);
@@ -4929,7 +7169,10 @@ mod tests {
         let (changed, failed) = apply_profile(&before, &["Other".to_string()]);
         assert_eq!((changed, failed.len()), (0, 0));
         let after = list(&mods);
-        assert!(after.iter().any(|m| m.is_trinity_core() && m.enabled), "Trinity Core stays on");
+        assert!(
+            after.iter().any(|m| m.is_trinity_core() && m.enabled),
+            "Trinity Core stays on"
+        );
         assert!(after.iter().any(|m| m.name == "Other" && m.enabled));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -4949,7 +7192,9 @@ mod tests {
     /// archives, so a normal test run never depends on downloaded files.
     #[test]
     fn real_packages_install() {
-        let Ok(dir) = std::env::var("EW_MOD_PACKAGES") else { return };
+        let Ok(dir) = std::env::var("EW_MOD_PACKAGES") else {
+            return;
+        };
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -4977,8 +7222,17 @@ mod tests {
                 }
             };
             let all: Vec<usize> = (0..p.choices.len()).collect();
-            let picks: Vec<usize> = if all.len() < 2 { all } else if p.exclusive(&all) { vec![p.recommended()] } else { all };
-            let labels: Vec<String> = picks.iter().map(|&i| format!("{}#{}", p.choices[i].label, p.choices[i].files)).collect();
+            let picks: Vec<usize> = if all.len() < 2 {
+                all
+            } else if p.exclusive(&all) {
+                vec![p.recommended()]
+            } else {
+                all
+            };
+            let labels: Vec<String> = picks
+                .iter()
+                .map(|&i| format!("{}#{}", p.choices[i].label, p.choices[i].files))
+                .collect();
             println!(
                 "PREPARE {name}: choices={} picks={labels:?} platform_builds={} patch_only={} exefs_only={} unusable_exefs={}",
                 p.choices.len(),
@@ -4992,7 +7246,10 @@ mod tests {
             match r {
                 Ok(inst) => {
                     let names: Vec<String> = inst.mods.clone();
-                    let listed: Vec<String> = list(&mods).into_iter().map(|m| format!("{}:{}", m.name, if m.enabled { "on" } else { "off" })).collect();
+                    let listed: Vec<String> = list(&mods)
+                        .into_iter()
+                        .map(|m| format!("{}:{}", m.name, if m.enabled { "on" } else { "off" }))
+                        .collect();
                     println!(
                         "RESULT {name} OK installed={names:?} listed={listed:?} needs_build={} parts={} off_for={:?}",
                         inst.needs_build, inst.parts, inst.off_for
@@ -5022,7 +7279,10 @@ mod tests {
         let p = prepare(&file, Info::default()).unwrap();
         assert_eq!(p.choices.len(), 1);
         assert_eq!(p.choices[0].report.kind_label(), "Patch");
-        assert_eq!(p.choices[0].report.build.as_deref(), Some("DB93B0125F4850601D61C3EDDE012F8EB2ECFE77"));
+        assert_eq!(
+            p.choices[0].report.build.as_deref(),
+            Some("DB93B0125F4850601D61C3EDDE012F8EB2ECFE77")
+        );
         let mods = root.join("mods");
         let r = finish(&p, &[0], &mods).unwrap();
         p.discard();
@@ -5031,7 +7291,10 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert!(l[0].enabled, "a valid patch is switched on");
         assert_eq!(l[0].kind, Kind::Patch);
-        assert!(mods.join(&l[0].name).join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips").is_file());
+        assert!(mods
+            .join(&l[0].name)
+            .join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips")
+            .is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5044,7 +7307,11 @@ mod tests {
         std::fs::create_dir_all(pack.join("romfs/Msg")).unwrap();
         std::fs::create_dir_all(pack.join("exefs")).unwrap();
         std::fs::write(pack.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
-        std::fs::write(pack.join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips"), b"IPS32").unwrap();
+        std::fs::write(
+            pack.join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips"),
+            b"IPS32",
+        )
+        .unwrap();
         let p = prepare(&pack, Info::default()).unwrap();
         assert_eq!(p.choices[0].report.kind_label(), "RomFS + code");
         let mods = root.join("mods");
@@ -5055,7 +7322,10 @@ mod tests {
         assert!(l[0].enabled);
         assert_eq!(l[0].kind, Kind::Combined);
         assert!(mods.join(&l[0].name).join("romfs/Msg/a.msbt.zst").is_file());
-        assert!(mods.join(&l[0].name).join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips").is_file());
+        assert!(mods
+            .join(&l[0].name)
+            .join("exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips")
+            .is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5096,7 +7366,11 @@ mod tests {
         std::fs::write(pack.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
         std::fs::write(pack.join("exefs/setup.exe"), b"MZ").unwrap();
         let p = prepare(&pack, Info::default()).unwrap();
-        assert!(p.choices[0].report.unsupported.iter().any(|u| u.contains("setup.exe")));
+        assert!(p.choices[0]
+            .report
+            .unsupported
+            .iter()
+            .any(|u| u.contains("setup.exe")));
         let mods = root.join("mods");
         finish(&p, &[0], &mods).unwrap();
         let l = list(&mods);
@@ -5114,7 +7388,15 @@ mod tests {
         let v1 = root.join("v1");
         std::fs::create_dir_all(v1.join("romfs/Msg")).unwrap();
         std::fs::write(v1.join("romfs/Msg/a.msbt.zst"), b"one").unwrap();
-        let p = prepare_dir(&v1, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &v1,
+            None,
+            Info {
+                title: "Portraits".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let old = list(&mods).remove(0);
         let v2 = root.join("v2");
@@ -5136,7 +7418,10 @@ mod tests {
         finish_update(&p, 0, &old).unwrap();
         let l = list(&mods);
         assert_eq!(l.len(), 1, "no second copy");
-        assert_eq!(std::fs::read(mods.join(&l[0].name).join("romfs/Msg/a.msbt.zst")).unwrap(), b"two");
+        assert_eq!(
+            std::fs::read(mods.join(&l[0].name).join("romfs/Msg/a.msbt.zst")).unwrap(),
+            b"two"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5150,11 +7435,25 @@ mod tests {
         let a = root.join("a");
         std::fs::create_dir_all(a.join("romfs/Msg")).unwrap();
         std::fs::write(a.join("romfs/Msg/a.msbt.zst"), b"x").unwrap();
-        let p = prepare_dir(&a, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &a,
+            None,
+            Info {
+                title: "Portraits".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let installed = list(&mods);
-        assert_eq!(existing_by_name("portraits", &installed).map(|m| m.name), Some("Portraits".to_string()));
-        assert_eq!(existing_by_name("_Portraits", &installed).map(|m| m.name), Some("Portraits".to_string()));
+        assert_eq!(
+            existing_by_name("portraits", &installed).map(|m| m.name),
+            Some("Portraits".to_string())
+        );
+        assert_eq!(
+            existing_by_name("_Portraits", &installed).map(|m| m.name),
+            Some("Portraits".to_string())
+        );
         assert!(existing_by_name("Something Else", &installed).is_none());
         assert!(existing_by_name("  ", &installed).is_none());
         let _ = std::fs::remove_dir_all(root);
@@ -5168,15 +7467,34 @@ mod tests {
         let a = root.join("a");
         std::fs::create_dir_all(a.join("romfs/Msg")).unwrap();
         std::fs::write(a.join("romfs/Msg/a.msbt.zst"), b"one").unwrap();
-        let p = prepare_dir(&a, None, Info { title: "A".into(), ..Info::default() }).unwrap();
+        let p = prepare_dir(
+            &a,
+            None,
+            Info {
+                title: "A".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
         finish(&p, &[0], &mods).unwrap();
         let installed = list(&mods);
         let b = root.join("b");
         std::fs::create_dir_all(b.join("romfs/Msg")).unwrap();
         std::fs::write(b.join("romfs/Msg/a.msbt.zst"), b"two").unwrap();
         std::fs::write(b.join("romfs/Msg/b.msbt.zst"), b"two").unwrap();
-        let p = prepare_dir(&b, None, Info { title: "B".into(), ..Info::default() }).unwrap();
-        assert_eq!(shared_with(&p.choices[0], &installed), vec![("A".to_string(), 1)]);
+        let p = prepare_dir(
+            &b,
+            None,
+            Info {
+                title: "B".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            shared_with(&p.choices[0], &installed),
+            vec![("A".to_string(), 1)]
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

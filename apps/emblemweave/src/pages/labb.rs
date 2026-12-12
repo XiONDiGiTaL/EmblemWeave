@@ -23,19 +23,32 @@ fn level_tone(level: Level) -> Tone {
 
 fn unavailable(ui: &mut egui::Ui, p: &theme::Palette, key: &str, why: &str) {
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(170.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_width(170.0);
-            ui.label(crate::i18n::text(key).size(13.0).color(p.muted));
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(170.0, 18.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(170.0);
+                ui.label(crate::i18n::text(key).size(13.0).color(p.muted));
+            },
+        );
         ui.label(
-            egui::RichText::new(crate::i18n::tr_args("Unavailable · {why}", &[("why", crate::i18n::tr(why))]))
-                .size(12.0)
-                .color(p.warn),
+            egui::RichText::new(crate::i18n::tr_args(
+                "Unavailable · {why}",
+                &[("why", crate::i18n::tr(why))],
+            ))
+            .size(12.0)
+            .color(p.warn),
         );
     });
 }
 
-fn bytes_or_unavailable(ui: &mut egui::Ui, p: &theme::Palette, key: &str, value: Option<u64>, why: &str) {
+fn bytes_or_unavailable(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    key: &str,
+    value: Option<u64>,
+    why: &str,
+) {
     match value {
         Some(mb) => widgets::kv(ui, p, key, &crate::memory::gb(mb)),
         None => unavailable(ui, p, key, why),
@@ -44,7 +57,10 @@ fn bytes_or_unavailable(ui: &mut egui::Ui, p: &theme::Palette, key: &str, value:
 
 fn tab_button(app: &mut App, ui: &mut egui::Ui, tab: labb::Tab, label: &str) {
     if ui
-        .selectable_label(app.lab.tab == tab, crate::i18n::text(label).font(theme::semibold(14.0)))
+        .selectable_label(
+            app.lab.tab == tab,
+            crate::i18n::text(label).font(theme::semibold(14.0)),
+        )
         .clicked()
     {
         app.lab.tab = tab;
@@ -64,7 +80,12 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         widgets::kv(ui, p, "Architecture", &cpu.architecture);
         match cpu.physical {
             Some(n) => widgets::kv(ui, p, "Physical cores", &n.to_string()),
-            None => unavailable(ui, p, "Physical cores", "the Windows processor-topology call was unavailable"),
+            None => unavailable(
+                ui,
+                p,
+                "Physical cores",
+                "the Windows processor-topology call was unavailable",
+            ),
         }
         widgets::kv(ui, p, "Logical threads", &cpu.logical.to_string());
         widgets::kv(
@@ -83,7 +104,12 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ),
         );
         widgets::kv(ui, p, "Game build", &cpu.build);
-        unavailable(ui, p, "Clock speed", "Windows does not expose one reliable current-clock value through the APIs used here");
+        unavailable(
+            ui,
+            p,
+            "Clock speed",
+            "Windows does not expose one reliable current-clock value through the APIs used here",
+        );
         ui.label(
             crate::i18n::text("Detected from CPUID and Windows topology. The game build is the engine's own selection, not an estimate.")
                 .size(11.5)
@@ -92,14 +118,46 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     });
 
     widgets::section(ui, p, "System memory", |ui| {
-        bytes_or_unavailable(ui, p, "Installed physical", profile.memory.installed_mb, "the Windows memory query did not answer");
-        bytes_or_unavailable(ui, p, "Total usable", profile.memory.total_mb, "the Windows memory query did not answer");
-        bytes_or_unavailable(ui, p, "Available now", profile.memory.available_mb, "the Windows memory query did not answer");
-        if let (Some(installed), Some(available)) = (profile.memory.installed_mb, profile.memory.available_mb) {
+        bytes_or_unavailable(
+            ui,
+            p,
+            "Installed physical",
+            profile.memory.installed_mb,
+            "the Windows memory query did not answer",
+        );
+        bytes_or_unavailable(
+            ui,
+            p,
+            "Total usable",
+            profile.memory.total_mb,
+            "the Windows memory query did not answer",
+        );
+        bytes_or_unavailable(
+            ui,
+            p,
+            "Available now",
+            profile.memory.available_mb,
+            "the Windows memory query did not answer",
+        );
+        if let (Some(installed), Some(available)) =
+            (profile.memory.installed_mb, profile.memory.available_mb)
+        {
             let used = installed.saturating_sub(available);
-            widgets::kv(ui, p, "In use (physical)", &format!("{} ({:.0}%)", crate::memory::gb(used), used as f64 * 100.0 / installed.max(1) as f64));
+            widgets::kv(
+                ui,
+                p,
+                "In use (physical)",
+                &format!(
+                    "{} ({:.0}%)",
+                    crate::memory::gb(used),
+                    used as f64 * 100.0 / installed.max(1) as f64
+                ),
+            );
         }
-        match (profile.memory.commit_free_mb, profile.memory.commit_limit_mb) {
+        match (
+            profile.memory.commit_free_mb,
+            profile.memory.commit_limit_mb,
+        ) {
             (Some(free), Some(limit)) => {
                 widgets::kv(
                     ui,
@@ -107,18 +165,29 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     "Commit",
                     &crate::i18n::tr_args(
                         "{free} free of {limit}",
-                        &[("free", crate::memory::gb(free)), ("limit", crate::memory::gb(limit))],
+                        &[
+                            ("free", crate::memory::gb(free)),
+                            ("limit", crate::memory::gb(limit)),
+                        ],
                     ),
                 );
             }
-            _ => unavailable(ui, p, "Commit", "the Windows commit counters were unavailable"),
+            _ => unavailable(
+                ui,
+                p,
+                "Commit",
+                "the Windows commit counters were unavailable",
+            ),
         }
         if let Some((level, note)) = &profile.pressure.host {
             widgets::status_line(
                 ui,
                 p,
                 level_tone(*level),
-                &crate::i18n::tr_args("Host pressure: {level}", &[("level", crate::i18n::tr(level.label()))]),
+                &crate::i18n::tr_args(
+                    "Host pressure: {level}",
+                    &[("level", crate::i18n::tr(level.label()))],
+                ),
                 note,
             );
         }
@@ -145,8 +214,17 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             }
             let active = profile.active_gpu == Some(i);
             ui.horizontal_wrapped(|ui| {
-                ui.label(crate::i18n::text(&gpu.device.name).font(theme::semibold(14.0)).color(p.ink));
-                widgets::pill(ui, p, gpu.device.kind, if active { Tone::Accent } else { Tone::Neutral });
+                ui.label(
+                    crate::i18n::text(&gpu.device.name)
+                        .font(theme::semibold(14.0))
+                        .color(p.ink),
+                );
+                widgets::pill(
+                    ui,
+                    p,
+                    gpu.device.kind,
+                    if active { Tone::Accent } else { Tone::Neutral },
+                );
                 if active {
                     widgets::pill(ui, p, "engine selection", Tone::Ok);
                 }
@@ -154,23 +232,46 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     widgets::pill(ui, p, "AV1 decode", Tone::Ok);
                 }
             });
-            widgets::kv(ui, p, "Vendor / device", &format!("{} · 0x{:04X}:0x{:04X}", gpu.vendor, gpu.vendor_id, gpu.device_id));
+            widgets::kv(
+                ui,
+                p,
+                "Vendor / device",
+                &format!(
+                    "{} · 0x{:04X}:0x{:04X}",
+                    gpu.vendor, gpu.vendor_id, gpu.device_id
+                ),
+            );
             widgets::kv(ui, p, "Vulkan API", &gpu.api_version);
             widgets::kv(ui, p, "Driver", &gpu.driver);
-            widgets::kv(ui, p, "Dedicated memory", &crate::memory::gb(gpu.device.vram_mb));
+            widgets::kv(
+                ui,
+                p,
+                "Dedicated memory",
+                &crate::memory::gb(gpu.device.vram_mb),
+            );
             widgets::kv(
                 ui,
                 p,
                 "Extensions",
                 &crate::i18n::tr_args(
                     "{count} advertised; VK_EXT_memory_budget {state}",
-                    &[("count", gpu.extensions.len().to_string()), ("state", yes(gpu.has_extension("VK_EXT_memory_budget")))],
+                    &[
+                        ("count", gpu.extensions.len().to_string()),
+                        ("state", yes(gpu.has_extension("VK_EXT_memory_budget"))),
+                    ],
                 ),
             );
             for heap in &gpu.heaps {
                 let label = crate::i18n::tr_args(
                     "Heap · {kind}",
-                    &[("kind", crate::i18n::tr(if heap.device_local { "device-local" } else { "shared/host-visible" }))],
+                    &[(
+                        "kind",
+                        crate::i18n::tr(if heap.device_local {
+                            "device-local"
+                        } else {
+                            "shared/host-visible"
+                        }),
+                    )],
                 );
                 match (heap.budget_mb, heap.usage_mb) {
                     (Some(budget), Some(used)) => widgets::kv(
@@ -203,7 +304,10 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     ui,
                     p,
                     level_tone(*level),
-                    &crate::i18n::tr_args("GPU pressure: {level}", &[("level", crate::i18n::tr(level.label()))]),
+                    &crate::i18n::tr_args(
+                        "GPU pressure: {level}",
+                        &[("level", crate::i18n::tr(level.label()))],
+                    ),
                     note,
                 );
             }
@@ -224,26 +328,64 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     widgets::section(ui, p, "Display, OS and active configuration", |ui| {
         match profile.display.resolution {
             Some((w, h)) => widgets::kv(ui, p, "Primary display", &format!("{w} × {h}")),
-            None => unavailable(ui, p, "Primary display", "the Windows display query did not answer"),
+            None => unavailable(
+                ui,
+                p,
+                "Primary display",
+                "the Windows display query did not answer",
+            ),
         }
         match profile.display.refresh_hz {
             Some(hz) => widgets::kv(ui, p, "Refresh rate", &format!("{hz} Hz")),
-            None => unavailable(ui, p, "Refresh rate", "GetDeviceCaps did not report a refresh rate"),
+            None => unavailable(
+                ui,
+                p,
+                "Refresh rate",
+                "GetDeviceCaps did not report a refresh rate",
+            ),
         }
         widgets::kv(ui, p, "Operating system", &labb::os_label());
-        widgets::kv(ui, p, "Launcher", &format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV")));
-        widgets::kv(ui, p, "Engine selection", profile.active_name().unwrap_or("not reported"));
+        widgets::kv(
+            ui,
+            p,
+            "Launcher",
+            &format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV")),
+        );
+        widgets::kv(
+            ui,
+            p,
+            "Engine selection",
+            profile.active_name().unwrap_or("not reported"),
+        );
         widgets::kv(ui, p, "Graphics", &labb::config_summary(&app.config));
         widgets::kv(ui, p, "GPU field", &app.config.graphics.gpu);
-        widgets::kv(ui, p, "Performance mode", &format!("{} · controller {}", app.config.performance.mode, yes(app.config.performance.controller)));
+        widgets::kv(
+            ui,
+            p,
+            "Performance mode",
+            &format!(
+                "{} · controller {}",
+                app.config.performance.mode,
+                yes(app.config.performance.controller)
+            ),
+        );
         match &profile.storage {
             Some(s) => widgets::kv(
                 ui,
                 p,
                 &format!("Storage ({})", s.volume),
-                &format!("{} free of {}", crate::memory::gb(s.free_mb), crate::memory::gb(s.total_mb)),
+                &format!(
+                    "{} free of {}",
+                    crate::memory::gb(s.free_mb),
+                    crate::memory::gb(s.total_mb)
+                ),
             ),
-            None => unavailable(ui, p, "Storage", "the Windows volume-capacity query did not answer for the game folder"),
+            None => unavailable(
+                ui,
+                p,
+                "Storage",
+                "the Windows volume-capacity query did not answer for the game folder",
+            ),
         }
     });
 
@@ -254,27 +396,63 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 .color(p.muted),
         );
         let mut changed = false;
-        let mut gpu = [app.config.lab.gpu_elevated, app.config.lab.gpu_high, app.config.lab.gpu_critical];
+        let mut gpu = [
+            app.config.lab.gpu_elevated,
+            app.config.lab.gpu_high,
+            app.config.lab.gpu_critical,
+        ];
         ui.horizontal_wrapped(|ui| {
-            changed |= ui.add(egui::Slider::new(&mut gpu[0], 40..=90).suffix("%")).changed();
-            changed |= ui.add(egui::Slider::new(&mut gpu[1], 60..=95).suffix("%")).changed();
-            changed |= ui.add(egui::Slider::new(&mut gpu[2], 80..=100).suffix("%")).changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut gpu[0], 40..=90).suffix("%"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut gpu[1], 60..=95).suffix("%"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut gpu[2], 80..=100).suffix("%"))
+                .changed();
         });
         app.config.lab.gpu_elevated = gpu[0];
         app.config.lab.gpu_high = gpu[1];
         app.config.lab.gpu_critical = gpu[2];
-        ui.label(crate::i18n::text(format!("GPU budget in use: elevated {}% · high {}% · critical {}%", app.config.lab.gpu_elevated, app.config.lab.gpu_high, app.config.lab.gpu_critical)).size(12.0).color(p.body));
+        ui.label(
+            crate::i18n::text(format!(
+                "GPU budget in use: elevated {}% · high {}% · critical {}%",
+                app.config.lab.gpu_elevated, app.config.lab.gpu_high, app.config.lab.gpu_critical
+            ))
+            .size(12.0)
+            .color(p.body),
+        );
         ui.add_space(4.0);
-        let mut host = [app.config.lab.host_elevated, app.config.lab.host_high, app.config.lab.host_critical];
+        let mut host = [
+            app.config.lab.host_elevated,
+            app.config.lab.host_high,
+            app.config.lab.host_critical,
+        ];
         ui.horizontal_wrapped(|ui| {
-            changed |= ui.add(egui::Slider::new(&mut host[0], 5..=40).suffix("%")).changed();
-            changed |= ui.add(egui::Slider::new(&mut host[1], 2..=25).suffix("%")).changed();
-            changed |= ui.add(egui::Slider::new(&mut host[2], 1..=10).suffix("%")).changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut host[0], 5..=40).suffix("%"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut host[1], 2..=25).suffix("%"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut host[2], 1..=10).suffix("%"))
+                .changed();
         });
         app.config.lab.host_elevated = host[0];
         app.config.lab.host_high = host[1];
         app.config.lab.host_critical = host[2];
-        ui.label(crate::i18n::text(format!("Physical memory available: elevated {}% · high {}% · critical {}%", app.config.lab.host_elevated, app.config.lab.host_high, app.config.lab.host_critical)).size(12.0).color(p.body));
+        ui.label(
+            crate::i18n::text(format!(
+                "Physical memory available: elevated {}% · high {}% · critical {}%",
+                app.config.lab.host_elevated,
+                app.config.lab.host_high,
+                app.config.lab.host_critical
+            ))
+            .size(12.0)
+            .color(p.body),
+        );
         if changed {
             app.config.lab.normalize();
             app.lab.refresh_profile(&app.config, true);
@@ -285,7 +463,13 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         if widgets::button(ui, p, "Refresh profile", true).clicked() {
             app.lab.refresh_profile(&app.config, true);
         }
-        ui.label(crate::i18n::text("Detected values refresh every five seconds while this page is open.").size(11.5).color(p.muted));
+        ui.label(
+            crate::i18n::text(
+                "Detected values refresh every five seconds while this page is open.",
+            )
+            .size(11.5)
+            .color(p.muted),
+        );
     });
 }
 
@@ -294,15 +478,21 @@ fn start_run(app: &mut App, mode: Mode) {
         return;
     }
     let stamp = labb::unix_s();
-    let run_dir = labb::lab_dir().map(|d| d.join("runs").join(format!("{stamp}-{}", mode.label().to_ascii_lowercase())));
+    let run_dir = labb::lab_dir().map(|d| {
+        d.join("runs")
+            .join(format!("{stamp}-{}", mode.label().to_ascii_lowercase()))
+    });
     if let Some(dir) = &run_dir {
         if let Err(e) = std::fs::create_dir_all(dir) {
-            app.lab.notify(format!("Could not create the run folder: {e}"), false);
+            app.lab
+                .notify(format!("Could not create the run folder: {e}"), false);
             return;
         }
     }
     let already_running = crate::platform::game_running();
-    let soak_path = (!already_running).then(|| run_dir.as_ref().map(|d| d.join("soak.jsonl"))).flatten();
+    let soak_path = (!already_running)
+        .then(|| run_dir.as_ref().map(|d| d.join("soak.jsonl")))
+        .flatten();
     if !already_running {
         if let Some(path) = &soak_path {
             std::env::set_var("NXRT_DIAG_SOAK_CSV", path);
@@ -317,7 +507,11 @@ fn start_run(app: &mut App, mode: Mode) {
         }
     }
     app.lab.refresh_profile(&app.config, true);
-    let metadata = app.lab.profile.as_ref().map(|p| labb::RunMetadata::collect(&app.config, p));
+    let metadata = app
+        .lab
+        .profile
+        .as_ref()
+        .map(|p| labb::RunMetadata::collect(&app.config, p));
     let recorder = labb::Recorder::new(mode, labb::unix_ms());
     let mut session = Session::new(recorder, soak_path, !already_running);
     session.metadata = metadata;
@@ -355,15 +549,29 @@ fn benchmark_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     let mut begin: Option<Mode> = None;
     widgets::section(ui, p, "Run", |ui| {
         ui.horizontal_wrapped(|ui| {
-            if widgets::primary_button(ui, p, "Quick benchmark · 2.5 min", ready && !session_running)
-                .on_disabled_hover_text(crate::i18n::tr("Build the game first; a quick run measures 150 seconds of engine telemetry"))
-                .clicked()
+            if widgets::primary_button(
+                ui,
+                p,
+                "Quick benchmark · 2.5 min",
+                ready && !session_running,
+            )
+            .on_disabled_hover_text(crate::i18n::tr(
+                "Build the game first; a quick run measures 150 seconds of engine telemetry",
+            ))
+            .clicked()
             {
                 begin = Some(Mode::Quick);
             }
-            if widgets::button(ui, p, "Extended benchmark · 15 min", ready && !session_running)
-                .on_hover_text(crate::i18n::tr("A longer observation window; you will be asked to confirm before the game starts"))
-                .clicked()
+            if widgets::button(
+                ui,
+                p,
+                "Extended benchmark · 15 min",
+                ready && !session_running,
+            )
+            .on_hover_text(crate::i18n::tr(
+                "A longer observation window; you will be asked to confirm before the game starts",
+            ))
+            .clicked()
             {
                 app.lab.confirm_extended = true;
             }
@@ -372,15 +580,35 @@ fn benchmark_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             }
         });
         if !ready {
-            widgets::status_line(ui, p, Tone::Warn, "Game not built", "The Benchmark measures the real game; build it on Game Setup first.");
+            widgets::status_line(
+                ui,
+                p,
+                Tone::Warn,
+                "Game not built",
+                "The Benchmark measures the real game; build it on Game Setup first.",
+            );
         }
         if session_running {
             if let Some(s) = &app.lab.session {
                 ui.add_space(theme::SPACE_S);
                 widgets::progress_bar(ui, p, Some(s.recorder.progress(now)));
                 ui.horizontal_wrapped(|ui| {
-                    widgets::pill(ui, p, &format!("{} · {} s remaining", s.recorder.mode.label(), s.recorder.remaining_s(now)), Tone::Accent);
-                    widgets::pill(ui, p, &format!("{} samples", s.recorder.samples.len()), Tone::Neutral);
+                    widgets::pill(
+                        ui,
+                        p,
+                        &format!(
+                            "{} · {} s remaining",
+                            s.recorder.mode.label(),
+                            s.recorder.remaining_s(now)
+                        ),
+                        Tone::Accent,
+                    );
+                    widgets::pill(
+                        ui,
+                        p,
+                        &format!("{} samples", s.recorder.samples.len()),
+                        Tone::Neutral,
+                    );
                     if s.recorder.active_since_ms.is_none() {
                         widgets::pill(ui, p, "waiting for first engine snapshot", Tone::Warn);
                     }
@@ -398,7 +626,10 @@ fn benchmark_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                         &format!("{:.1} fps · {}", status.avg_fps, status.bottleneck),
                         &format!(
                             "1% low {:.1} · P99 {:.1} ms · VRAM {}% · shaders waiting {}",
-                            status.low1_fps, status.p99_ms, status.vram_percent, status.shader_backlog
+                            status.low1_fps,
+                            status.p99_ms,
+                            status.vram_percent,
+                            status.shader_backlog
                         ),
                     );
                 }
@@ -419,7 +650,13 @@ fn benchmark_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         results(ui, p, app, &summary);
     } else if !session_running {
         widgets::section(ui, p, "Results", |ui| {
-            ui.label(crate::i18n::text("No run in this session yet. Start a benchmark, or review saved runs below.").size(12.5).color(p.muted));
+            ui.label(
+                crate::i18n::text(
+                    "No run in this session yet. Start a benchmark, or review saved runs below.",
+                )
+                .size(12.5)
+                .color(p.muted),
+            );
         });
     }
 
@@ -458,35 +695,180 @@ fn results(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App, s: &Summary) {
                 }
             });
             ui.add_space(theme::SPACE_S);
-            result_line(ui, p, "Observation", Some(format!("{} samples over {:.1} s", s.samples, s.observed_s)), "");
-            result_line(ui, p, "CPU frame time", Some(format!("{:.2} ms", s.cpu_ms)), "");
-            result_line(ui, p, "GPU frame time", Some(format!("{:.2} ms", s.gpu_ms)), "");
-            result_line(ui, p, "Upload / replay", Some(format!("{:.2} / {:.2} ms", s.upload_ms, s.replay_ms)), "");
-            result_line(ui, p, "GPU budget peak", s.gpu_peak_pct().map(|v| format!("{v}% of {}", crate::memory::gb(s.gpu_budget_mb.unwrap_or(0)))), "no budget and usage pair was available");
-            result_line(ui, p, "GPU memory seen by the engine", if s.peak_vram_percent >= 0 { Some(format!("{}%", s.peak_vram_percent)) } else { None }, "the engine did not report a VRAM percentage");
-            result_line(ui, p, "Host available minimum", s.host_available_min_mb.map(crate::memory::gb), "host samples were unavailable");
-            result_line(ui, p, "Commit free minimum", s.commit_free_min_mb.map(crate::memory::gb), "commit samples were unavailable");
-            result_line(ui, p, "Stutter / spike count", Some(s.spikes.to_string()), "");
-            result_line(ui, p, "Shader backlog peak", Some(s.max_shader_backlog.to_string()), "");
+            result_line(
+                ui,
+                p,
+                "Observation",
+                Some(format!("{} samples over {:.1} s", s.samples, s.observed_s)),
+                "",
+            );
+            result_line(
+                ui,
+                p,
+                "CPU frame time",
+                Some(format!("{:.2} ms", s.cpu_ms)),
+                "",
+            );
+            result_line(
+                ui,
+                p,
+                "GPU frame time",
+                Some(format!("{:.2} ms", s.gpu_ms)),
+                "",
+            );
+            result_line(
+                ui,
+                p,
+                "Upload / replay",
+                Some(format!("{:.2} / {:.2} ms", s.upload_ms, s.replay_ms)),
+                "",
+            );
+            result_line(
+                ui,
+                p,
+                "GPU budget peak",
+                s.gpu_peak_pct().map(|v| {
+                    format!(
+                        "{v}% of {}",
+                        crate::memory::gb(s.gpu_budget_mb.unwrap_or(0))
+                    )
+                }),
+                "no budget and usage pair was available",
+            );
+            result_line(
+                ui,
+                p,
+                "GPU memory seen by the engine",
+                if s.peak_vram_percent >= 0 {
+                    Some(format!("{}%", s.peak_vram_percent))
+                } else {
+                    None
+                },
+                "the engine did not report a VRAM percentage",
+            );
+            result_line(
+                ui,
+                p,
+                "Host available minimum",
+                s.host_available_min_mb.map(crate::memory::gb),
+                "host samples were unavailable",
+            );
+            result_line(
+                ui,
+                p,
+                "Commit free minimum",
+                s.commit_free_min_mb.map(crate::memory::gb),
+                "commit samples were unavailable",
+            );
+            result_line(
+                ui,
+                p,
+                "Stutter / spike count",
+                Some(s.spikes.to_string()),
+                "",
+            );
+            result_line(
+                ui,
+                p,
+                "Shader backlog peak",
+                Some(s.max_shader_backlog.to_string()),
+                "",
+            );
         }
     });
 
     widgets::section(ui, p, "Engine subsystem evidence", |ui| {
         let soak = &s.soak;
-        result_line(ui, p, "Process working set", match (soak.process_ws_start_mb, soak.process_ws_end_mb) {
-            (Some(a), Some(b)) => Some(format!("{} → {} (peak {})", crate::memory::gb(a), crate::memory::gb(b), soak.process_ws_peak_mb.map(crate::memory::gb).unwrap_or_else(|| "?".into()))),
-            _ => None,
-        }, "the soak sampler did not run for this session");
-        result_line(ui, p, "Shader translations", soak.shader_translations_per_s.map(|v| format!("{v:.1}/s")), "shader translation counters were unavailable");
-        result_line(ui, p, "Shader cache", soak.shader_cache_hit_pct.map(|v| format!("{v:.1}% hits")), "cache hit/miss counters were unavailable");
-        result_line(ui, p, "Pipelines created", soak.pipelines_created.map(|v| v.to_string()), "pipeline counters were unavailable");
-        result_line(ui, p, "Pool import failures", soak.pool_import_failures.map(|v| v.to_string()), "pool import counters were unavailable");
-        result_line(ui, p, "Pool copy fallbacks", soak.pool_copy_fallbacks.map(|v| v.to_string()), "pool copy counters were unavailable");
-        result_line(ui, p, "Live Vulkan resources at end", soak.vulkan_images_end.zip(soak.vulkan_buffers_end).map(|(i, b)| format!("{i} images · {b} buffers")), "live Vulkan object counters were unavailable");
-        result_line(ui, p, "Asset reads", soak.asset_read_mb_s.map(|v| format!("{v:.1} MiB/s")), "the engine's FS counters were unavailable");
-        result_line(ui, p, "Texture preparation", soak.texture_prep_mb_s.map(|v| format!("{v:.1} MiB/s")), "texture-preparation gauges were unavailable");
-        result_line(ui, p, "Video delivery", soak.video_fps.map(|v| format!("{v:.1} frames/s")), "no movie was decoded during the run or the counter was absent");
-        result_line(ui, p, "GPU work (timestamps)", soak.gpu_work_ms_per_frame.map(|v| format!("{v:.2} ms/frame")), "GPU timestamp counters were unavailable");
+        result_line(
+            ui,
+            p,
+            "Process working set",
+            match (soak.process_ws_start_mb, soak.process_ws_end_mb) {
+                (Some(a), Some(b)) => Some(format!(
+                    "{} → {} (peak {})",
+                    crate::memory::gb(a),
+                    crate::memory::gb(b),
+                    soak.process_ws_peak_mb
+                        .map(crate::memory::gb)
+                        .unwrap_or_else(|| "?".into())
+                )),
+                _ => None,
+            },
+            "the soak sampler did not run for this session",
+        );
+        result_line(
+            ui,
+            p,
+            "Shader translations",
+            soak.shader_translations_per_s.map(|v| format!("{v:.1}/s")),
+            "shader translation counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Shader cache",
+            soak.shader_cache_hit_pct.map(|v| format!("{v:.1}% hits")),
+            "cache hit/miss counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Pipelines created",
+            soak.pipelines_created.map(|v| v.to_string()),
+            "pipeline counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Pool import failures",
+            soak.pool_import_failures.map(|v| v.to_string()),
+            "pool import counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Pool copy fallbacks",
+            soak.pool_copy_fallbacks.map(|v| v.to_string()),
+            "pool copy counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Live Vulkan resources at end",
+            soak.vulkan_images_end
+                .zip(soak.vulkan_buffers_end)
+                .map(|(i, b)| format!("{i} images · {b} buffers")),
+            "live Vulkan object counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Asset reads",
+            soak.asset_read_mb_s.map(|v| format!("{v:.1} MiB/s")),
+            "the engine's FS counters were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Texture preparation",
+            soak.texture_prep_mb_s.map(|v| format!("{v:.1} MiB/s")),
+            "texture-preparation gauges were unavailable",
+        );
+        result_line(
+            ui,
+            p,
+            "Video delivery",
+            soak.video_fps.map(|v| format!("{v:.1} frames/s")),
+            "no movie was decoded during the run or the counter was absent",
+        );
+        result_line(
+            ui,
+            p,
+            "GPU work (timestamps)",
+            soak.gpu_work_ms_per_frame
+                .map(|v| format!("{v:.2} ms/frame")),
+            "GPU timestamp counters were unavailable",
+        );
         if !soak.source.is_empty() {
             ui.label(crate::i18n::text(&soak.source).size(11.5).color(p.muted));
         }
@@ -502,7 +884,11 @@ fn results(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App, s: &Summary) {
     if !s.unavailable.is_empty() {
         widgets::section(ui, p, "Unavailable or limited", |ui| {
             for u in &s.unavailable {
-                ui.label(crate::i18n::text(format!("• {u}")).size(12.0).color(p.muted));
+                ui.label(
+                    crate::i18n::text(format!("• {u}"))
+                        .size(12.0)
+                        .color(p.muted),
+                );
             }
         });
     }
@@ -511,7 +897,8 @@ fn results(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App, s: &Summary) {
             if let Some(run) = app.lab.history.last().cloned() {
                 export_report(&run, app);
             } else {
-                app.lab.notify("Save a completed run before exporting a report", false);
+                app.lab
+                    .notify("Save a completed run before exporting a report", false);
             }
         }
     });
@@ -532,26 +919,64 @@ fn history(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App) {
         let mut export: Option<Run> = None;
         let mut rows: Vec<&Run> = app.lab.history.iter().rev().take(6).collect();
         rows.reverse();
-        egui::Grid::new("lab-history").num_columns(7).spacing([12.0, 6.0]).show(ui, |ui| {
-            for h in ["Run", "Mode", "Measured", "Average", "1% low", "GPU peak", "Report"] {
-                ui.label(crate::i18n::text(h).font(theme::semibold(11.5)).color(p.muted));
-            }
-            ui.end_row();
-            for run in rows {
-                ui.label(crate::i18n::text(when(run.created_unix_s)).font(theme::mono(11.5)).color(p.body));
-                ui.label(crate::i18n::text(run.mode.label()).size(12.0).color(p.body));
-                ui.label(crate::i18n::text(format!("{:.0} s", run.duration_s)).size(12.0).color(p.body));
-                let average = if run.summary.samples > 0 { format!("{:.1} fps", run.summary.avg_fps) } else { "no telemetry".into() };
-                let low = if run.summary.samples > 0 { format!("{:.1} fps", run.summary.low1_fps) } else { "—".into() };
-                ui.label(crate::i18n::text(average).font(theme::mono(11.5)).color(p.body));
-                ui.label(crate::i18n::text(low).font(theme::mono(11.5)).color(p.body));
-                ui.label(crate::i18n::text(run.summary.gpu_peak_pct().map(|v| format!("{v}%")).unwrap_or_else(|| "—".into())).font(theme::mono(11.5)).color(p.body));
-                if widgets::button(ui, p, "Export", true).clicked() {
-                    export = Some(run.clone());
+        egui::Grid::new("lab-history")
+            .num_columns(7)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for h in [
+                    "Run", "Mode", "Measured", "Average", "1% low", "GPU peak", "Report",
+                ] {
+                    ui.label(
+                        crate::i18n::text(h)
+                            .font(theme::semibold(11.5))
+                            .color(p.muted),
+                    );
                 }
                 ui.end_row();
-            }
-        });
+                for run in rows {
+                    ui.label(
+                        crate::i18n::text(when(run.created_unix_s))
+                            .font(theme::mono(11.5))
+                            .color(p.body),
+                    );
+                    ui.label(crate::i18n::text(run.mode.label()).size(12.0).color(p.body));
+                    ui.label(
+                        crate::i18n::text(format!("{:.0} s", run.duration_s))
+                            .size(12.0)
+                            .color(p.body),
+                    );
+                    let average = if run.summary.samples > 0 {
+                        format!("{:.1} fps", run.summary.avg_fps)
+                    } else {
+                        "no telemetry".into()
+                    };
+                    let low = if run.summary.samples > 0 {
+                        format!("{:.1} fps", run.summary.low1_fps)
+                    } else {
+                        "—".into()
+                    };
+                    ui.label(
+                        crate::i18n::text(average)
+                            .font(theme::mono(11.5))
+                            .color(p.body),
+                    );
+                    ui.label(crate::i18n::text(low).font(theme::mono(11.5)).color(p.body));
+                    ui.label(
+                        crate::i18n::text(
+                            run.summary
+                                .gpu_peak_pct()
+                                .map(|v| format!("{v}%"))
+                                .unwrap_or_else(|| "—".into()),
+                        )
+                        .font(theme::mono(11.5))
+                        .color(p.body),
+                    );
+                    if widgets::button(ui, p, "Export", true).clicked() {
+                        export = Some(run.clone());
+                    }
+                    ui.end_row();
+                }
+            });
         if app.lab.history.len() >= 2
             && app.lab.history[app.lab.history.len() - 2].summary.samples > 0
             && app.lab.history[app.lab.history.len() - 1].summary.samples > 0
@@ -583,8 +1008,12 @@ fn export_report(run: &Run, app: &mut App) {
         return;
     };
     match std::fs::write(&path, labb::report_markdown(run)) {
-        Ok(()) => app.lab.notify(format!("Report written to {}", path.display()), true),
-        Err(e) => app.lab.notify(format!("Could not write the report: {e}"), false),
+        Ok(()) => app
+            .lab
+            .notify(format!("Report written to {}", path.display()), true),
+        Err(e) => app
+            .lab
+            .notify(format!("Could not write the report: {e}"), false),
     }
 }
 
@@ -618,7 +1047,11 @@ fn recommend_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         };
         widgets::status_line(ui, p, tone, assessment.level.label(), &assessment.summary);
         for reason in assessment.reasons.iter().take(6) {
-            ui.label(crate::i18n::text(format!("• {reason}")).size(11.5).color(p.body));
+            ui.label(
+                crate::i18n::text(format!("• {reason}"))
+                    .size(11.5)
+                    .color(p.body),
+            );
         }
         ui.label(
             crate::i18n::text("Advisory only: a passing assessment does not guarantee that every scene, shader or future driver state is stable. The engine still validates the configuration at launch and keeps a rollback snapshot.")
@@ -642,7 +1075,13 @@ fn recommend_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 }
                 let mut checked = app.lab.selected.contains(&r.id);
                 let header = format!("{} → {}", r.setting, r.proposed());
-                if ui.checkbox(&mut checked, crate::i18n::text(header).font(theme::semibold(13.0))).changed() {
+                if ui
+                    .checkbox(
+                        &mut checked,
+                        crate::i18n::text(header).font(theme::semibold(13.0)),
+                    )
+                    .changed()
+                {
                     if checked {
                         app.lab.selected.insert(r.id.clone());
                     } else {
@@ -651,25 +1090,45 @@ fn recommend_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 }
                 ui.indent(("rec", &r.id), |ui| {
                     ui.label(
-                        egui::RichText::new(crate::i18n::tr_args("Why: {text}", &[("text", r.reason.clone())]))
-                            .size(12.0)
-                            .color(p.body),
+                        egui::RichText::new(crate::i18n::tr_args(
+                            "Why: {text}",
+                            &[("text", r.reason.clone())],
+                        ))
+                        .size(12.0)
+                        .color(p.body),
                     );
                     ui.label(
-                        egui::RichText::new(crate::i18n::tr_args("Expected benefit: {text}", &[("text", r.benefit.clone())]))
-                            .size(12.0)
-                            .color(p.body),
+                        egui::RichText::new(crate::i18n::tr_args(
+                            "Expected benefit: {text}",
+                            &[("text", r.benefit.clone())],
+                        ))
+                        .size(12.0)
+                        .color(p.body),
                     );
                     ui.label(
-                        egui::RichText::new(crate::i18n::tr_args("Trade-off: {text}", &[("text", r.tradeoff.clone())]))
-                            .size(12.0)
-                            .color(p.warn),
+                        egui::RichText::new(crate::i18n::tr_args(
+                            "Trade-off: {text}",
+                            &[("text", r.tradeoff.clone())],
+                        ))
+                        .size(12.0)
+                        .color(p.warn),
                     );
-                    ui.label(crate::i18n::text(if r.restart { "Restart required: the engine reads this at start." } else { "No engine restart required." }).size(11.5).color(p.muted));
+                    ui.label(
+                        crate::i18n::text(if r.restart {
+                            "Restart required: the engine reads this at start."
+                        } else {
+                            "No engine restart required."
+                        })
+                        .size(11.5)
+                        .color(p.muted),
+                    );
                 });
                 ui.separator();
             }
-            let chosen = recs.iter().filter(|r| app.lab.selected.contains(&r.id)).count();
+            let chosen = recs
+                .iter()
+                .filter(|r| app.lab.selected.contains(&r.id))
+                .count();
             ui.horizontal_wrapped(|ui| {
                 if widgets::primary_button(ui, p, &format!("Review and apply {chosen} change{}", if chosen == 1 { "" } else { "s" }), chosen > 0).clicked() {
                     app.lab.confirm_apply = true;
@@ -692,14 +1151,43 @@ fn recommend_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     if let Some(s) = &app.lab.summary {
         widgets::section(ui, p, "Evidence behind the suggestions", |ui| {
             if s.samples == 0 {
-                widgets::status_line(ui, p, Tone::Warn, "No measured frame evidence", "The last run produced no engine snapshots, so no frame rate is shown.");
+                widgets::status_line(
+                    ui,
+                    p,
+                    Tone::Warn,
+                    "No measured frame evidence",
+                    "The last run produced no engine snapshots, so no frame rate is shown.",
+                );
             } else {
                 widgets::kv(ui, p, "Measured average", &format!("{:.1} fps", s.avg_fps));
                 widgets::kv(ui, p, "Measured 1% low", &format!("{:.1} fps", s.low1_fps));
             }
-            widgets::kv(ui, p, "GPU budget peak", &s.gpu_peak_pct().map(|v| format!("{v}%")).unwrap_or_else(|| "unavailable".into()));
-            widgets::kv(ui, p, "Host available minimum", &s.host_available_min_mb.map(crate::memory::gb).unwrap_or_else(|| "unavailable".into()));
-            widgets::kv(ui, p, "Shader backlog peak", &if s.samples > 0 { s.max_shader_backlog.to_string() } else { "unavailable".into() });
+            widgets::kv(
+                ui,
+                p,
+                "GPU budget peak",
+                &s.gpu_peak_pct()
+                    .map(|v| format!("{v}%"))
+                    .unwrap_or_else(|| "unavailable".into()),
+            );
+            widgets::kv(
+                ui,
+                p,
+                "Host available minimum",
+                &s.host_available_min_mb
+                    .map(crate::memory::gb)
+                    .unwrap_or_else(|| "unavailable".into()),
+            );
+            widgets::kv(
+                ui,
+                p,
+                "Shader backlog peak",
+                &if s.samples > 0 {
+                    s.max_shader_backlog.to_string()
+                } else {
+                    "unavailable".into()
+                },
+            );
             ui.label(crate::i18n::text("A short run is evidence for that scene, not a promise for every area of the game.").size(11.5).color(p.muted));
         });
     }
@@ -709,8 +1197,15 @@ fn apply_modal(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
     if !app.lab.confirm_apply {
         return;
     }
-    let recs = labb::recommend(&app.config, app.lab.profile.as_ref(), app.lab.summary.as_ref());
-    let chosen: Vec<&Recommendation> = recs.iter().filter(|r| app.lab.selected.contains(&r.id)).collect();
+    let recs = labb::recommend(
+        &app.config,
+        app.lab.profile.as_ref(),
+        app.lab.summary.as_ref(),
+    );
+    let chosen: Vec<&Recommendation> = recs
+        .iter()
+        .filter(|r| app.lab.selected.contains(&r.id))
+        .collect();
     let mut decision = None;
     let modal = widgets::modal(
         ctx,
@@ -748,8 +1243,16 @@ fn apply_modal(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
             Ok(n) => {
                 let saved = app.config.save();
                 match saved {
-                    Ok(()) => app.notify(format!("Applied {n} Performance Lab change(s). Restart the game to use them."), Tone::Ok),
-                    Err(e) => app.notify(format!("Changes applied but the settings file could not be saved: {e}"), Tone::Warn),
+                    Ok(()) => app.notify(
+                        format!(
+                            "Applied {n} Performance Lab change(s). Restart the game to use them."
+                        ),
+                        Tone::Ok,
+                    ),
+                    Err(e) => app.notify(
+                        format!("Changes applied but the settings file could not be saved: {e}"),
+                        Tone::Warn,
+                    ),
                 }
             }
             Err(e) => app.lab.notify(e, false),
@@ -823,7 +1326,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(theme::SPACE_M);
     if let Some((text, ok)) = app.lab.message.clone() {
-        widgets::status_line(ui, &p, if ok { Tone::Ok } else { Tone::Bad }, "Performance Lab", &text);
+        widgets::status_line(
+            ui,
+            &p,
+            if ok { Tone::Ok } else { Tone::Bad },
+            "Performance Lab",
+            &text,
+        );
         ui.add_space(theme::SPACE_M);
     }
 
@@ -897,7 +1406,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             app.lab.confirm_cancel = false;
-            app.lab.notify("Benchmark cancelled; no partial run was saved. The game was not terminated.", true);
+            app.lab.notify(
+                "Benchmark cancelled; no partial run was saved. The game was not terminated.",
+                true,
+            );
         } else if decision == Some(false) {
             app.lab.confirm_cancel = false;
         }

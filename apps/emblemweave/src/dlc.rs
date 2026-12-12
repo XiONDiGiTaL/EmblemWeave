@@ -318,7 +318,9 @@ fn walk_size(dir: &Path) -> (usize, u64) {
 /// A directory that is not a pack of this title is not returned.
 pub fn scan(root: &Path, base: u64) -> Vec<Pack> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(root) else { return out };
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return out;
+    };
     for entry in rd.flatten() {
         if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
@@ -335,7 +337,14 @@ pub fn scan(root: &Path, base: u64) -> Vec<Pack> {
                 return;
             }
             let (files, bytes) = walk_size(&romfs);
-            out.push(Pack { id: id.clone(), slot, dir, files, bytes, index: read_index(&romfs) });
+            out.push(Pack {
+                id: id.clone(),
+                slot,
+                dir,
+                files,
+                bytes,
+                index: read_index(&romfs),
+            });
         };
         if dir.join("romfs").is_dir() {
             add(String::new(), dir.clone());
@@ -364,10 +373,7 @@ pub fn scan(root: &Path, base: u64) -> Vec<Pack> {
 /// The folder an import writes to: the one the detected packs already live in,
 /// else the add-on folder the settings name, else `dlc` beside the game data.
 /// `None` only when there is no game location to place it beside yet.
-pub fn root_for(
-    game: &crate::gamedata::GameData,
-    paths: &crate::config::Paths,
-) -> Option<PathBuf> {
+pub fn root_for(game: &crate::gamedata::GameData, paths: &crate::config::Paths) -> Option<PathBuf> {
     if let Some(dir) = &game.dlc {
         return Some(dir.clone());
     }
@@ -375,7 +381,10 @@ pub fn root_for(
     if !named.is_empty() {
         return Some(PathBuf::from(named));
     }
-    for dir in [&game.romfs, &game.exefs, &game.decoded].into_iter().flatten() {
+    for dir in [&game.romfs, &game.exefs, &game.decoded]
+        .into_iter()
+        .flatten()
+    {
         if let Some(parent) = dir.parent() {
             return Some(parent.join("dlc"));
         }
@@ -385,7 +394,11 @@ pub fn root_for(
         return None;
     }
     let root = Path::new(root);
-    Some(if root.is_dir() { root.join("dlc") } else { root.parent()?.join("dlc") })
+    Some(if root.is_dir() {
+        root.join("dlc")
+    } else {
+        root.parent()?.join("dlc")
+    })
 }
 
 fn place(rel: &str) -> Option<(u64, String, String)> {
@@ -485,7 +498,12 @@ fn kind_of(path: &Path) -> Option<Kind> {
     if path.is_dir() {
         return Some(Kind::Folder);
     }
-    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("zip") => Some(Kind::Zip),
         Some("7z") => Some(Kind::SevenZip),
         Some("nup") => Some(Kind::Nup),
@@ -501,19 +519,28 @@ pub fn inspect(source: &Path, base: u64) -> Result<Plan, String> {
             source.display()
         )
     })?;
-    let mut plan = Plan { kind, source: source.to_path_buf(), items: Vec::new(), skipped: Vec::new() };
+    let mut plan = Plan {
+        kind,
+        source: source.to_path_buf(),
+        items: Vec::new(),
+        skipped: Vec::new(),
+    };
     match kind {
         Kind::Zip => {
-            let file = std::fs::File::open(source).map_err(|e| format!("opening {}: {e}", source.display()))?;
+            let file = std::fs::File::open(source)
+                .map_err(|e| format!("opening {}: {e}", source.display()))?;
             let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("reading ZIP: {e}"))?;
             let mut found: BTreeMap<(String, String), Item> = BTreeMap::new();
             for at in 0..zip.len().min(ENTRY_LIMIT) {
-                let entry = zip.by_index(at).map_err(|e| format!("reading entry {at}: {e}"))?;
+                let entry = zip
+                    .by_index(at)
+                    .map_err(|e| format!("reading entry {at}: {e}"))?;
                 if entry.is_dir() {
                     continue;
                 }
                 let Ok(name) = entry.name() else {
-                    plan.skipped.push(format!("entry {at}: its name is not valid UTF-8"));
+                    plan.skipped
+                        .push(format!("entry {at}: its name is not valid UTF-8"));
                     continue;
                 };
                 let name = name.to_string();
@@ -521,11 +548,19 @@ pub fn inspect(source: &Path, base: u64) -> Result<Plan, String> {
                     Some((id, slot, _)) if is_addon_of(base, id) => {
                         let item = found
                             .entry((format!("{id:016X}"), slot.clone()))
-                            .or_insert_with(|| Item { id: format!("{id:016X}"), slot, files: 0, bytes: 0, index: None });
+                            .or_insert_with(|| Item {
+                                id: format!("{id:016X}"),
+                                slot,
+                                files: 0,
+                                bytes: 0,
+                                index: None,
+                            });
                         item.files += 1;
                         item.bytes += entry.size();
                     }
-                    Some((id, _, _)) => plan.skipped.push(format!("{name}: add-on {id:016X} is for another title")),
+                    Some((id, _, _)) => plan
+                        .skipped
+                        .push(format!("{name}: add-on {id:016X} is for another title")),
                     None => plan.skipped.push(format!("{name}: outside a pack's RomFS")),
                 }
             }
@@ -548,11 +583,19 @@ pub fn inspect(source: &Path, base: u64) -> Result<Plan, String> {
                     Some((id, slot, _)) if is_addon_of(base, id) => {
                         let item = found
                             .entry((format!("{id:016X}"), slot.clone()))
-                            .or_insert_with(|| Item { id: format!("{id:016X}"), slot, files: 0, bytes: 0, index: None });
+                            .or_insert_with(|| Item {
+                                id: format!("{id:016X}"),
+                                slot,
+                                files: 0,
+                                bytes: 0,
+                                index: None,
+                            });
                         item.files += 1;
                         item.bytes += entry.size();
                     }
-                    Some((id, _, _)) => plan.skipped.push(format!("{name}: add-on {id:016X} is for another title")),
+                    Some((id, _, _)) => plan
+                        .skipped
+                        .push(format!("{name}: add-on {id:016X} is for another title")),
                     None => plan.skipped.push(format!("{name}: outside a pack's RomFS")),
                 }
                 Ok(true)
@@ -567,35 +610,55 @@ pub fn inspect(source: &Path, base: u64) -> Result<Plan, String> {
         }
         Kind::Folder => {
             let mut found: BTreeMap<(String, String), Item> = BTreeMap::new();
-            for entry in walkdir::WalkDir::new(source).follow_links(false).max_depth(6) {
+            for entry in walkdir::WalkDir::new(source)
+                .follow_links(false)
+                .max_depth(6)
+            {
                 let Ok(entry) = entry else { continue };
                 if entry.file_type().is_symlink() {
-                    plan.skipped.push(format!("{}: a link, not copied", entry.path().display()));
+                    plan.skipped
+                        .push(format!("{}: a link, not copied", entry.path().display()));
                     continue;
                 }
                 if !entry.file_type().is_file() {
                     continue;
                 }
-                let rel = entry.path().strip_prefix(source).unwrap_or(entry.path()).to_string_lossy().to_string();
+                let rel = entry
+                    .path()
+                    .strip_prefix(source)
+                    .unwrap_or(entry.path())
+                    .to_string_lossy()
+                    .to_string();
                 match place(&rel) {
                     Some((id, slot, _)) if is_addon_of(base, id) => {
                         let item = found
                             .entry((format!("{id:016X}"), slot.clone()))
-                            .or_insert_with(|| Item { id: format!("{id:016X}"), slot, files: 0, bytes: 0, index: None });
+                            .or_insert_with(|| Item {
+                                id: format!("{id:016X}"),
+                                slot,
+                                files: 0,
+                                bytes: 0,
+                                index: None,
+                            });
                         item.files += 1;
                         item.bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
                     }
-                    Some((id, _, _)) => plan.skipped.push(format!("{rel}: add-on {id:016X} is for another title")),
+                    Some((id, _, _)) => plan
+                        .skipped
+                        .push(format!("{rel}: add-on {id:016X} is for another title")),
                     None => plan.skipped.push(format!("{rel}: outside a pack's RomFS")),
                 }
                 if plan.skipped.len() > 400 {
-                    return Err("this folder holds too many files that are not add-on content".into());
+                    return Err(
+                        "this folder holds too many files that are not add-on content".into(),
+                    );
                 }
             }
             plan.items = found.into_values().collect();
         }
         Kind::Nup => {
-            let nup = ew_format::nup::Nup::open(source).map_err(|e| format!("reading {}: {e}", source.display()))?;
+            let nup = ew_format::nup::Nup::open(source)
+                .map_err(|e| format!("reading {}: {e}", source.display()))?;
             let mut found: BTreeMap<(String, String), Item> = BTreeMap::new();
             for pkg in &nup.packages {
                 if pkg.kind != ew_format::nup::PackageKind::AddOn
@@ -605,13 +668,15 @@ pub fn inspect(source: &Path, base: u64) -> Result<Plan, String> {
                     continue;
                 }
                 let id = format!("{:016X}", pkg.title_id);
-                let item = found.entry((id.clone(), String::new())).or_insert_with(|| Item {
-                    id,
-                    slot: String::new(),
-                    files: 0,
-                    bytes: 0,
-                    index: None,
-                });
+                let item = found
+                    .entry((id.clone(), String::new()))
+                    .or_insert_with(|| Item {
+                        id,
+                        slot: String::new(),
+                        files: 0,
+                        bytes: 0,
+                        index: None,
+                    });
                 for (_, index) in nup.walk(pkg.romfs) {
                     item.files += 1;
                     item.bytes += nup.files.get(index as usize).map(|f| f.size).unwrap_or(0);
@@ -696,9 +761,19 @@ pub fn apply(plan: &Plan, root: &Path, base: u64, progress: &Progress) -> Result
     Ok(report)
 }
 
-fn fill_staging(plan: &Plan, staging: &Path, base: u64, progress: &Progress) -> Result<Report, String> {
+fn fill_staging(
+    plan: &Plan,
+    staging: &Path,
+    base: u64,
+    progress: &Progress,
+) -> Result<Report, String> {
     let mut report = Report::default();
-    let total = plan.items.iter().map(|i| i.files.max(1)).sum::<usize>().max(1);
+    let total = plan
+        .items
+        .iter()
+        .map(|i| i.files.max(1))
+        .sum::<usize>()
+        .max(1);
     let mut done = 0usize;
     let note = |report: &mut Report, skipped: &[String]| {
         if !skipped.is_empty() {
@@ -713,17 +788,22 @@ fn fill_staging(plan: &Plan, staging: &Path, base: u64, progress: &Progress) -> 
     };
     match plan.kind {
         Kind::Zip => {
-            let file = std::fs::File::open(&plan.source).map_err(|e| format!("opening {}: {e}", plan.source.display()))?;
+            let file = std::fs::File::open(&plan.source)
+                .map_err(|e| format!("opening {}: {e}", plan.source.display()))?;
             let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("reading ZIP: {e}"))?;
             for at in 0..zip.len().min(ENTRY_LIMIT) {
-                let mut entry = zip.by_index(at).map_err(|e| format!("reading entry {at}: {e}"))?;
+                let mut entry = zip
+                    .by_index(at)
+                    .map_err(|e| format!("reading entry {at}: {e}"))?;
                 if entry.is_dir() {
                     continue;
                 }
                 let Ok(name) = entry.name().map(|n| n.to_string()) else {
                     return Err(format!("entry {at} has a name that is not valid UTF-8"));
                 };
-                let Some((id, slot, rest)) = place(&name) else { continue };
+                let Some((id, slot, rest)) = place(&name) else {
+                    continue;
+                };
                 if !is_addon_of(base, id) {
                     continue;
                 }
@@ -756,7 +836,9 @@ fn fill_staging(plan: &Plan, staging: &Path, base: u64, progress: &Progress) -> 
                         return Ok(true);
                     }
                     let name = entry.name().to_string();
-                    let Some((id, slot, rest)) = place(&name) else { return Ok(true) };
+                    let Some((id, slot, rest)) = place(&name) else {
+                        return Ok(true);
+                    };
                     if !is_addon_of(base, id) {
                         return Ok(true);
                     }
@@ -779,13 +861,23 @@ fn fill_staging(plan: &Plan, staging: &Path, base: u64, progress: &Progress) -> 
             }
         }
         Kind::Folder => {
-            for entry in walkdir::WalkDir::new(&plan.source).follow_links(false).max_depth(6) {
+            for entry in walkdir::WalkDir::new(&plan.source)
+                .follow_links(false)
+                .max_depth(6)
+            {
                 let Ok(entry) = entry else { continue };
                 if !entry.file_type().is_file() || entry.file_type().is_symlink() {
                     continue;
                 }
-                let rel = entry.path().strip_prefix(&plan.source).unwrap_or(entry.path()).to_string_lossy().to_string();
-                let Some((id, slot, rest)) = place(&rel) else { continue };
+                let rel = entry
+                    .path()
+                    .strip_prefix(&plan.source)
+                    .unwrap_or(entry.path())
+                    .to_string_lossy()
+                    .to_string();
+                let Some((id, slot, rest)) = place(&rel) else {
+                    continue;
+                };
                 if !is_addon_of(base, id) {
                     continue;
                 }
@@ -819,23 +911,32 @@ fn rel_under_romfs(rel: &str, rest: &str) -> PathBuf {
 
 fn write_member(data: &mut dyn Read, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
-    let mut file = std::fs::File::create(dest).map_err(|e| format!("writing {}: {e}", dest.display()))?;
+    let mut file =
+        std::fs::File::create(dest).map_err(|e| format!("writing {}: {e}", dest.display()))?;
     std::io::copy(data, &mut file).map_err(|e| format!("writing {}: {e}", dest.display()))?;
     Ok(())
 }
 
 fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
     std::fs::copy(from, to).map_err(|e| format!("copying {}: {e}", from.display()))?;
     Ok(())
 }
 
 /// Move each staged pack into `root`, keeping anything already there.
-fn merge(staging: &Path, root: &Path, base: u64, report: &mut Report, progress: &Progress) -> Result<(), String> {
+fn merge(
+    staging: &Path,
+    root: &Path,
+    base: u64,
+    report: &mut Report,
+    progress: &Progress,
+) -> Result<(), String> {
     let staged = scan(staging, base);
     if staged.is_empty() {
         return Err("the source unpacked to no add-on pack".into());
@@ -844,7 +945,11 @@ fn merge(staging: &Path, root: &Path, base: u64, report: &mut Report, progress: 
     for (n, pack) in staged.iter().enumerate() {
         step(progress, n, total, &format!("Installing {}", pack.id));
         let dest = root.join(&pack.id);
-        let dest = if pack.slot.is_empty() { dest } else { dest.join(&pack.slot) };
+        let dest = if pack.slot.is_empty() {
+            dest
+        } else {
+            dest.join(&pack.slot)
+        };
         if dest.exists() {
             if same_pack(&pack.dir, &dest) {
                 report.existing.push((pack.id.clone(), pack.slot.clone()));
@@ -857,7 +962,8 @@ fn merge(staging: &Path, root: &Path, base: u64, report: &mut Report, progress: 
             ));
         }
         if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("creating {}: {e}", parent.display()))?;
         }
         if std::fs::rename(&pack.dir, &dest).is_err() {
             copy_tree(&pack.dir, &dest)?;
@@ -876,7 +982,8 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         let rel = entry.path().strip_prefix(from).map_err(|e| e.to_string())?;
         let dest = to.join(rel);
         if entry.file_type().is_dir() {
-            std::fs::create_dir_all(&dest).map_err(|e| format!("creating {}: {e}", dest.display()))?;
+            std::fs::create_dir_all(&dest)
+                .map_err(|e| format!("creating {}: {e}", dest.display()))?;
         } else if entry.file_type().is_file() {
             copy_file(entry.path(), &dest)?;
         }
@@ -893,7 +1000,12 @@ fn same_pack(a: &Path, b: &Path) -> bool {
             if !entry.file_type().is_file() {
                 continue;
             }
-            let rel = entry.path().strip_prefix(dir).ok()?.to_string_lossy().to_string();
+            let rel = entry
+                .path()
+                .strip_prefix(dir)
+                .ok()?
+                .to_string_lossy()
+                .to_string();
             map.insert(rel, entry.metadata().ok()?.len());
         }
         Some(map)
@@ -928,7 +1040,12 @@ impl Job {
             }
             d.store(true, Ordering::Relaxed);
         });
-        Job { label, progress, done, result }
+        Job {
+            label,
+            progress,
+            done,
+            result,
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -941,7 +1058,10 @@ impl Job {
     }
 
     pub fn snapshot(&self) -> (usize, usize, String) {
-        self.progress.lock().map(|p| p.clone()).unwrap_or((0, 1, String::new()))
+        self.progress
+            .lock()
+            .map(|p| p.clone())
+            .unwrap_or((0, 1, String::new()))
     }
 }
 
@@ -989,10 +1109,10 @@ mod tests {
 
     /// The 50-byte index a real pack carries, as it is stored in the sample.
     const INDEX: [u8; 50] = [
-        0x83, 0xac, b'C', b'o', b'n', b't', b'e', b'n', b't', b's', b'N', b'a', b'm', b'e', 0xa3, b'd',
-        b'l', b'c', 0xab, b'R', b'e', b'l', b'e', b'a', b's', b'e', b'N', b'a', b'm', b'e', 0xa3, b'0',
-        b'0', b'2', 0xae, b'R', b'e', b'l', b'e', b'a', b's', b'e', b'V', b'e', b'r', b's', b'i', b'o',
-        b'n', 0x00,
+        0x83, 0xac, b'C', b'o', b'n', b't', b'e', b'n', b't', b's', b'N', b'a', b'm', b'e', 0xa3,
+        b'd', b'l', b'c', 0xab, b'R', b'e', b'l', b'e', b'a', b's', b'e', b'N', b'a', b'm', b'e',
+        0xa3, b'0', b'0', b'2', 0xae, b'R', b'e', b'l', b'e', b'a', b's', b'e', b'V', b'e', b'r',
+        b's', b'i', b'o', b'n', 0x00,
     ];
 
     #[test]
@@ -1035,15 +1155,24 @@ mod tests {
             place("dlc/04007ef01f8af001/0/romfs/Fs.bin.zst"),
             Some((ADDON, "0".to_string(), "Fs.bin.zst".to_string()))
         );
-        assert_eq!(place("04007ef01f8af001/romfs/data/x.bin").map(|p| p.1), Some(String::new()));
-        assert_eq!(place("DLC\\04007EF01F8AF001\\1\\romfs\\a\\b.bin").map(|p| p.2), Some("a/b.bin".to_string()));
+        assert_eq!(
+            place("04007ef01f8af001/romfs/data/x.bin").map(|p| p.1),
+            Some(String::new())
+        );
+        assert_eq!(
+            place("DLC\\04007EF01F8AF001\\1\\romfs\\a\\b.bin").map(|p| p.2),
+            Some("a/b.bin".to_string())
+        );
     }
 
     #[test]
     fn a_path_that_escapes_is_refused() {
         assert!(place("../04007ef01f8af001/0/romfs/x").is_none());
         assert!(place("dlc/04007ef01f8af001/0/../romfs/x").is_none());
-        assert!(place("dlc/04007ef01f8af001/0/x.bin").is_none(), "outside the RomFS");
+        assert!(
+            place("dlc/04007ef01f8af001/0/x.bin").is_none(),
+            "outside the RomFS"
+        );
         assert!(place("readme.txt").is_none());
     }
 
@@ -1075,9 +1204,11 @@ mod tests {
             let file = std::fs::File::create(&archive).unwrap();
             let mut zip = zip::ZipWriter::new(file);
             let opts = zip::write::SimpleFileOptions::default();
-            zip.start_file("dlc/04007ef01f8af001/0/romfs/Fs.bin", opts).unwrap();
+            zip.start_file("dlc/04007ef01f8af001/0/romfs/Fs.bin", opts)
+                .unwrap();
             std::io::Write::write_all(&mut zip, &INDEX).unwrap();
-            zip.start_file("dlc/04007ef01f8af001/0/romfs/data/a.bin", opts).unwrap();
+            zip.start_file("dlc/04007ef01f8af001/0/romfs/data/a.bin", opts)
+                .unwrap();
             std::io::Write::write_all(&mut zip, b"abc").unwrap();
             zip.start_file("README.txt", opts).unwrap();
             std::io::Write::write_all(&mut zip, b"hello").unwrap();
@@ -1095,7 +1226,8 @@ mod tests {
         assert_eq!(read_index(&romfs).unwrap().release, "002");
 
         // The same archive again: nothing to do, nothing overwritten.
-        let again = apply(&plan, &root, BASE, &progress).expect("a second import is refused quietly");
+        let again =
+            apply(&plan, &root, BASE, &progress).expect("a second import is refused quietly");
         assert!(again.added.is_empty());
         assert_eq!(again.existing.len(), 1);
     }
@@ -1108,7 +1240,8 @@ mod tests {
             let file = std::fs::File::create(&archive).unwrap();
             let mut zip = zip::ZipWriter::new(file);
             let opts = zip::write::SimpleFileOptions::default();
-            zip.start_file("dlc/01007ef01f8af001/0/romfs/x.bin", opts).unwrap();
+            zip.start_file("dlc/01007ef01f8af001/0/romfs/x.bin", opts)
+                .unwrap();
             std::io::Write::write_all(&mut zip, b"x").unwrap();
             zip.finish().unwrap();
         }
@@ -1147,7 +1280,8 @@ mod tests {
             let file = std::fs::File::create(&archive).unwrap();
             let mut zip = zip::ZipWriter::new(file);
             let opts = zip::write::SimpleFileOptions::default();
-            zip.start_file("dlc/04007ef01f8af001/0/romfs/data.bin", opts).unwrap();
+            zip.start_file("dlc/04007ef01f8af001/0/romfs/data.bin", opts)
+                .unwrap();
             std::io::Write::write_all(&mut zip, b"a different file").unwrap();
             zip.finish().unwrap();
         }
@@ -1155,7 +1289,10 @@ mod tests {
         let progress: Progress = Arc::new(Mutex::new((0, 1, String::new())));
         let err = apply(&plan, &root, BASE, &progress).err().expect("refused");
         assert!(err.contains("different pack"), "{err}");
-        assert_eq!(std::fs::read(installed.join("data.bin")).unwrap(), b"the installed copy");
+        assert_eq!(
+            std::fs::read(installed.join("data.bin")).unwrap(),
+            b"the installed copy"
+        );
         assert!(!root.join(".import-").exists() && std::fs::read_dir(&root).unwrap().count() == 1);
     }
 
@@ -1191,16 +1328,28 @@ mod tests {
             return;
         }
         let packs = scan(root, BASE);
-        assert!(!packs.is_empty(), "{} should hold at least one pack", root.display());
+        assert!(
+            !packs.is_empty(),
+            "{} should hold at least one pack",
+            root.display()
+        );
         for pack in &packs {
             let id = hex_id(&pack.id).expect("a hex id");
-            assert!(is_addon_of(BASE, id), "{} is not this game's add-on", pack.id);
+            assert!(
+                is_addon_of(BASE, id),
+                "{} is not this game's add-on",
+                pack.id
+            );
             assert!(pack.romfs().is_dir(), "{} has no romfs", pack.id);
             assert!(pack.files > 0, "{} holds no files", pack.id);
         }
         let plan = inspect(root, BASE).expect("a folder of packs inspects");
         assert_eq!(plan.kind, Kind::Folder);
-        assert_eq!(plan.items.len(), packs.len(), "one entry per pack, not per file");
+        assert_eq!(
+            plan.items.len(),
+            packs.len(),
+            "one entry per pack, not per file"
+        );
         let mut ids: Vec<&str> = plan.items.iter().map(|i| i.id.as_str()).collect();
         ids.sort_unstable();
         let unique = ids.len();
@@ -1226,7 +1375,10 @@ mod tests {
         let packs = scan(&root, BASE);
         assert_eq!(packs.len(), 1);
         assert_eq!(packs[0].files, 1);
-        assert_eq!(packs[0].index.as_ref().map(|i| i.release.as_str()), Some("002"));
+        assert_eq!(
+            packs[0].index.as_ref().map(|i| i.release.as_str()),
+            Some("002")
+        );
         assert_eq!(walk_size(&root).0, 1, "one file on disk");
         // A second copy is recognised as already installed, not written again.
         let plan = inspect(archive, BASE).expect("the archive still inspects");
@@ -1237,4 +1389,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
-

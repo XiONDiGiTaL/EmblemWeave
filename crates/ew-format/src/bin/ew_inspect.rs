@@ -70,7 +70,13 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args> {
-    let mut args = Args { exefs: None, romfs: None, json: None, probe: 2, inventory: true };
+    let mut args = Args {
+        exefs: None,
+        romfs: None,
+        json: None,
+        probe: 2,
+        inventory: true,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -133,9 +139,10 @@ fn run() -> Result<()> {
     if let Some(exefs_dir) = &args.exefs {
         let exefs = ExeFs::scan_dir(exefs_dir)?;
         if let Some(npdm) = exefs.read_npdm()? {
-            report
-                .notes
-                .push(format!("NPDM: category={}, name={}", npdm.process_category, npdm.name));
+            report.notes.push(format!(
+                "NPDM: category={}, name={}",
+                npdm.process_category, npdm.name
+            ));
         }
         println!("== ExeFS: {} ==", exefs_dir.display());
         println!(
@@ -241,7 +248,11 @@ fn run() -> Result<()> {
                 image_size: m.image_size(),
                 segments,
                 has_mod0,
-                blocked_by: if m.is_zbic() { Some(Blocker::ZbicCompression.id().to_string()) } else { None },
+                blocked_by: if m.is_zbic() {
+                    Some(Blocker::ZbicCompression.id().to_string())
+                } else {
+                    None
+                },
             });
         }
 
@@ -267,11 +278,21 @@ fn run() -> Result<()> {
             );
             println!("\ntop-level directories (by size):");
             for d in inv.dirs.iter().take(12) {
-                println!("  {:<14} {:>7} files  {:>10}", d.name, d.files, human(d.bytes));
+                println!(
+                    "  {:<14} {:>7} files  {:>10}",
+                    d.name,
+                    d.files,
+                    human(d.bytes)
+                );
             }
             println!("\nextensions (by count):");
             for e in inv.extensions.iter().take(12) {
-                println!("  .{:<12} {:>7} files  {:>10}", e.ext, e.files, human(e.bytes));
+                println!(
+                    "  .{:<12} {:>7} files  {:>10}",
+                    e.ext,
+                    e.files,
+                    human(e.bytes)
+                );
             }
             report.inventory = Some(inv);
         }
@@ -281,7 +302,12 @@ fn run() -> Result<()> {
             let probes = ew_format::probe_samples(romfs_dir, args.probe)?;
             println!("\ninner formats (sample of {} per extension):", args.probe);
             for p in &probes {
-                println!("  {:<58} {:<12} {}", truncate(&p.relative, 58), p.format.id, p.format.description);
+                println!(
+                    "  {:<58} {:<12} {}",
+                    truncate(&p.relative, 58),
+                    p.format.id,
+                    p.format.description
+                );
             }
             report.probes = probes;
         }

@@ -402,16 +402,28 @@ pub fn active() -> &'static [Dep] {
 /// What was found for one dependency.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    Ready { version: String, path: Option<PathBuf> },
+    Ready {
+        version: String,
+        path: Option<PathBuf>,
+    },
     /// Found, but older than the minimum: named with both numbers.
-    TooOld { found: String, path: Option<PathBuf> },
+    TooOld {
+        found: String,
+        path: Option<PathBuf>,
+    },
     Missing,
     /// Present at an acceptable version, but unable to do the job the build asks of it (a Python without `venv` or
     /// `ensurepip`). Kept separate from `TooOld` because the version is fine and the fix is different: replace or
     /// repair the install, not upgrade it.
-    Incomplete { found: String, path: Option<PathBuf>, why: String },
+    Incomplete {
+        found: String,
+        path: Option<PathBuf>,
+        why: String,
+    },
     /// Not needed in this configuration, with the reason (the bundled translator).
-    NotNeeded { why: &'static str },
+    NotNeeded {
+        why: &'static str,
+    },
 }
 
 /// Whether a detected path is one of the release's own copies, in `engine/fefw-recomp/tools\bin`.
@@ -432,7 +444,11 @@ fn is_engine_venv(program: &Path) -> bool {
     crate::engine::root().is_some_and(|root| {
         same_path(
             program,
-            &root.join("tools").join(".venv").join("Scripts").join("python.exe"),
+            &root
+                .join("tools")
+                .join(".venv")
+                .join("Scripts")
+                .join("python.exe"),
         )
     })
 }
@@ -440,7 +456,8 @@ fn is_engine_venv(program: &Path) -> bool {
 /// The probe the build needs before it can create `tools/.venv`: the venv module, ensurepip (which supplies the venv's
 /// pip) and ssl for pip's HTTPS. The embeddable 3.12 distribution fails this with `No module named venv`, while its
 /// `--version` looks perfect; that is why a version check is not enough.
-const PYTHON_BUILD_PROBE: &str = "import sys, venv, ensurepip, ssl; print('%d.%d.%d' % sys.version_info[:3])";
+const PYTHON_BUILD_PROBE: &str =
+    "import sys, venv, ensurepip, ssl; print('%d.%d.%d' % sys.version_info[:3])";
 
 /// Ask the interpreter the build would invoke whether it can do the build's Python work. Returns its version, or the
 /// interpreter's own error line (for example `No module named venv`) so the Requirements row can say what is wrong.
@@ -469,7 +486,11 @@ fn python_probe(program: &Path, leading: &[&str]) -> Result<String, String> {
         .map_err(|e| format!("could not start {}: {e}", program.display()))?;
     if out.status.success() {
         let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return Ok(if version.is_empty() { "unknown version".into() } else { version });
+        return Ok(if version.is_empty() {
+            "unknown version".into()
+        } else {
+            version
+        });
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let detail = stderr
@@ -518,7 +539,9 @@ impl Status {
     pub fn detail(&self) -> String {
         match self {
             Status::Ready { version, path } => match path {
-                Some(p) if carried(p) => format!("{version} carried in tools\\bin ({})", p.display()),
+                Some(p) if carried(p) => {
+                    format!("{version} carried in tools\\bin ({})", p.display())
+                }
                 Some(p) => format!("{version} at {}", p.display()),
                 None => version.clone(),
             },
@@ -555,7 +578,11 @@ impl Row {
 /// The sentence the Overview shows, e.g. "2 build dependencies are missing:
 /// LLVM (clang-cl and lld-link), NASM."
 pub fn summary(rows: &[Row]) -> String {
-    let bad: Vec<&str> = rows.iter().filter(|r| r.blocking()).map(|r| r.dep.name).collect();
+    let bad: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.blocking())
+        .map(|r| r.dep.name)
+        .collect();
     match bad.len() {
         0 => "Every dependency the current configuration needs was found.".into(),
         1 => format!("{} needs attention before it can run.", bad[0]),
@@ -586,7 +613,12 @@ fn search_path() -> String {
     // the ones it does.
     let vcvars = crate::toolchain::dev_env()
         .ok()
-        .and_then(|dev| dev.env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()))
+        .and_then(|dev| {
+            dev.env
+                .iter()
+                .find(|(k, _)| k == "PATH")
+                .map(|(_, v)| v.clone())
+        })
         .unwrap_or_default();
     let tools = crate::toolchain::tool_path();
     if vcvars.is_empty() {
@@ -598,7 +630,8 @@ fn search_path() -> String {
 
 fn same_path(a: &Path, b: &Path) -> bool {
     if cfg!(windows) {
-        a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
     } else {
         a == b
     }
@@ -647,7 +680,11 @@ struct ProgramSearch {
 
 impl ProgramSearch {
     fn new(exe: &str, directories: Vec<PathBuf>) -> Self {
-        Self { names: executable_names(exe), directories, explicit: None }
+        Self {
+            names: executable_names(exe),
+            directories,
+            explicit: None,
+        }
     }
 
     fn with_explicit(mut self, path: PathBuf) -> Self {
@@ -765,7 +802,9 @@ fn run(program: &Path, args: &[&str]) -> Option<String> {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let out = cmd.output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// The first version-looking token in a `--version` output (`cmake version
@@ -778,7 +817,9 @@ pub fn first_version(text: &str) -> Option<String> {
             // on ...`: the leading numeric part is the version; a build suffix
             // after it is the distributor's, not comparable across installs.
             let t = t.trim_end_matches(',').trim_start_matches('v');
-            let end = t.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(t.len());
+            let end = t
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(t.len());
             let head = t[..end].trim_end_matches('.');
             crate::toolchain::version_parts(head).map(|_| head.to_string())
         })
@@ -790,7 +831,9 @@ pub fn compare(found: &str, min: &[u32]) -> bool {
     if min.is_empty() {
         return true;
     }
-    let Some(got) = crate::toolchain::version_parts(found) else { return false };
+    let Some(got) = crate::toolchain::version_parts(found) else {
+        return false;
+    };
     let n = got.len().max(min.len());
     for i in 0..n {
         let a = got.get(i).copied().unwrap_or(0);
@@ -842,7 +885,11 @@ pub fn pythons() -> Vec<Py> {
             if carried.is_file() {
                 candidates.push((carried, Vec::new()));
             }
-            let venv = root.join("tools").join(".venv").join("Scripts").join("python.exe");
+            let venv = root
+                .join("tools")
+                .join(".venv")
+                .join("Scripts")
+                .join("python.exe");
             if venv.is_file() {
                 candidates.push((venv, Vec::new()));
             }
@@ -868,12 +915,23 @@ pub fn pythons() -> Vec<Py> {
     for (program, leading) in candidates {
         let mut args = leading.clone();
         args.extend(["-c", "import sys;print('%d.%d.%d' % sys.version_info[:3])"]);
-        let Some(text) = run(&program, &args) else { continue };
-        let Some(version) = first_version(&text) else { continue };
-        if out.iter().any(|p| p.version == version && p.program == program) {
+        let Some(text) = run(&program, &args) else {
+            continue;
+        };
+        let Some(version) = first_version(&text) else {
+            continue;
+        };
+        if out
+            .iter()
+            .any(|p| p.version == version && p.program == program)
+        {
             continue;
         }
-        out.push(Py { program, leading, version });
+        out.push(Py {
+            program,
+            leading,
+            version,
+        });
     }
     out
 }
@@ -881,7 +939,10 @@ pub fn pythons() -> Vec<Py> {
 fn status_for(found: Option<(String, Option<PathBuf>)>, min: &[u32]) -> Status {
     match found {
         Some((version, path)) if compare(&version, min) => Status::Ready { version, path },
-        Some((version, path)) => Status::TooOld { found: version, path },
+        Some((version, path)) => Status::TooOld {
+            found: version,
+            path,
+        },
         None => Status::Missing,
     }
 }
@@ -903,11 +964,17 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                     path: Some(vs.path.clone()),
                 },
                 (Some(vs), Some(msvc)) => Status::TooOld {
-                    found: format!("{} with MSVC {} (no `bit` header)", vs.version, msvc.version),
+                    found: format!(
+                        "{} with MSVC {} (no `bit` header)",
+                        vs.version, msvc.version
+                    ),
                     path: Some(vs.path.clone()),
                 },
                 _ => match tc.vs_all.first() {
-                    Some(old) => Status::TooOld { found: old.version.clone(), path: Some(old.path.clone()) },
+                    Some(old) => Status::TooOld {
+                        found: old.version.clone(),
+                        path: Some(old.path.clone()),
+                    },
                     None => Status::Missing,
                 },
             }
@@ -919,7 +986,10 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                 .ok()
                 .and_then(|dev| crate::toolchain::sdk_from_vars(&dev.vars));
             match from_vars.or_else(crate::toolchain::sdk_selected) {
-                Some(sdk) => Status::Ready { version: sdk.version, path: Some(sdk.include) },
+                Some(sdk) => Status::Ready {
+                    version: sdk.version,
+                    path: Some(sdk.include),
+                },
                 None => Status::Missing,
             }
         }
@@ -927,7 +997,9 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             let cc = versioned("clang", &["--version"]);
             let cxx = versioned("clang++", &["--version"]);
             match (cc, cxx) {
-                (Some((version, path)), Some(_)) => status_for(Some((version, path)), dep.min_parts),
+                (Some((version, path)), Some(_)) => {
+                    status_for(Some((version, path)), dep.min_parts)
+                }
                 (Some((version, path)), None) => Status::TooOld {
                     found: format!("{version} (clang++ is not on PATH)"),
                     path,
@@ -938,14 +1010,18 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
         Detect::Clang => {
             let tc = crate::toolchain::probe();
             match &tc.clang {
-                Some(c) if c.major < crate::toolchain::MIN_CLANG_MAJOR => {
-                    Status::TooOld { found: c.version.clone(), path: Some(c.exe.clone()) }
-                }
+                Some(c) if c.major < crate::toolchain::MIN_CLANG_MAJOR => Status::TooOld {
+                    found: c.version.clone(),
+                    path: Some(c.exe.clone()),
+                },
                 Some(c) if c.lld_link().is_none() => Status::TooOld {
                     found: format!("{} (no lld-link)", c.version),
                     path: Some(c.exe.clone()),
                 },
-                Some(c) => Status::Ready { version: c.version.clone(), path: Some(c.exe.clone()) },
+                Some(c) => Status::Ready {
+                    version: c.version.clone(),
+                    path: Some(c.exe.clone()),
+                },
                 None => Status::Missing,
             }
         }
@@ -956,12 +1032,28 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             status_for(found, dep.min_parts)
         }
         Detect::Git => status_for(versioned("git", &["--version"]), dep.min_parts),
-        Detect::Pwsh => status_for(versioned("pwsh", &["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"]), dep.min_parts),
+        Detect::Pwsh => status_for(
+            versioned(
+                "pwsh",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "$PSVersionTable.PSVersion.ToString()",
+                ],
+            ),
+            dep.min_parts,
+        ),
         Detect::Uv => status_for(versioned("uv", &["--version"]), dep.min_parts),
         Detect::DotnetSdk => {
-            let Some(dotnet) = which("dotnet.exe") else { return Status::Missing };
+            let Some(dotnet) = which("dotnet.exe") else {
+                return Status::Missing;
+            };
             let Some(text) = run(&dotnet, &["--list-sdks"]) else {
-                return Status::TooOld { found: "dotnet is present but --list-sdks failed (a runtime without the CLI)".into(), path: Some(dotnet) };
+                return Status::TooOld {
+                    found: "dotnet is present but --list-sdks failed (a runtime without the CLI)"
+                        .into(),
+                    path: Some(dotnet),
+                };
             };
             match parse_dotnet_sdks(&text) {
                 Some(v) => status_for(Some((v, Some(dotnet))), dep.min_parts),
@@ -969,9 +1061,14 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             }
         }
         Detect::DotnetRuntime => {
-            let Some(dotnet) = which("dotnet.exe") else { return Status::Missing };
+            let Some(dotnet) = which("dotnet.exe") else {
+                return Status::Missing;
+            };
             let text = run(&dotnet, &["--list-runtimes"]).unwrap_or_default();
-            status_for(parse_dotnet_runtimes(&text).map(|v| (v, Some(dotnet))), dep.min_parts)
+            status_for(
+                parse_dotnet_runtimes(&text).map(|v| (v, Some(dotnet))),
+                dep.min_parts,
+            )
         }
         Detect::Translator => match bundled {
             Some(exe) => Status::Ready {
@@ -980,9 +1077,19 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             },
             None => match crate::engine::root() {
                 Some(root) => {
-                    let dll = root.join("tools").join("shaders").join("build").join("bin").join("Release").join("net10.0").join("spirv_harness.dll");
+                    let dll = root
+                        .join("tools")
+                        .join("shaders")
+                        .join("build")
+                        .join("bin")
+                        .join("Release")
+                        .join("net10.0")
+                        .join("spirv_harness.dll");
                     if dll.is_file() {
-                        Status::Ready { version: "built here; runs through dotnet".into(), path: Some(dll) }
+                        Status::Ready {
+                            version: "built here; runs through dotnet".into(),
+                            path: Some(dll),
+                        }
                     } else {
                         Status::Missing
                     }
@@ -994,13 +1101,19 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             // The interpreter the release carries wins over a newer one installed on the PC: the build's packages were
             // pinned against it. A carried interpreter that cannot make a venv is reported, not silently skipped: it
             // shadows anything on PATH, so the build would use it and fail.
-            let all: Vec<Py> = pythons().into_iter().filter(|p| !is_engine_venv(&p.program)).collect();
+            let all: Vec<Py> = pythons()
+                .into_iter()
+                .filter(|p| !is_engine_venv(&p.program))
+                .collect();
             let carried_py = all.iter().find(|p| carried(&p.program)).cloned();
             if let Some(p) = carried_py {
                 let name = p.program.to_string_lossy().into_owned();
                 let path = which(&name).unwrap_or_else(|| p.program.clone());
                 if !compare(&p.version, dep.min_parts) {
-                    return Status::TooOld { found: p.version, path: Some(path) };
+                    return Status::TooOld {
+                        found: p.version,
+                        path: Some(path),
+                    };
                 }
                 return match python_capabilities_for(&p) {
                     Ok(version) => Status::Ready { version, path: Some(path) },
@@ -1017,18 +1130,27 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             // incomplete is reported instead of `Missing`, so the row names the actual problem.
             let mut candidates = all;
             candidates.sort_by(|a, b| {
-                crate::toolchain::version_parts(&b.version).cmp(&crate::toolchain::version_parts(&a.version))
+                crate::toolchain::version_parts(&b.version)
+                    .cmp(&crate::toolchain::version_parts(&a.version))
             });
             let mut problem: Option<Status> = None;
             for p in candidates {
                 let name = p.program.to_string_lossy().into_owned();
                 let path = which(&name).unwrap_or_else(|| p.program.clone());
                 if !compare(&p.version, dep.min_parts) {
-                    problem.get_or_insert(Status::TooOld { found: p.version, path: Some(path) });
+                    problem.get_or_insert(Status::TooOld {
+                        found: p.version,
+                        path: Some(path),
+                    });
                     continue;
                 }
                 match python_capabilities_for(&p) {
-                    Ok(version) => return Status::Ready { version, path: Some(path) },
+                    Ok(version) => {
+                        return Status::Ready {
+                            version,
+                            path: Some(path),
+                        }
+                    }
                     Err(why) => {
                         problem.get_or_insert(Status::Incomplete {
                             found: p.version,
@@ -1048,7 +1170,12 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             // to make it is checked, never an unrelated system Python that happens to have the package.
             let zbic = "import zbic;print(getattr(zbic, '__version__', 'installed'))";
             let venv = crate::engine::root()
-                .map(|r| r.join("tools").join(".venv").join("Scripts").join("python.exe"))
+                .map(|r| {
+                    r.join("tools")
+                        .join(".venv")
+                        .join("Scripts")
+                        .join("python.exe")
+                })
                 .filter(|p| p.is_file());
             let result = if let Some(path) = venv {
                 run(&path, &["-c", zbic]).map(|text| (text, path))
@@ -1063,7 +1190,11 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                 Some((text, path)) => {
                     let version = text.trim().to_string();
                     Status::Ready {
-                        version: if version.is_empty() { "installed".into() } else { version },
+                        version: if version.is_empty() {
+                            "installed".into()
+                        } else {
+                            version
+                        },
                         path: Some(path),
                     }
                 }
@@ -1071,21 +1202,29 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             }
         }
         Detect::CCompiler => match crate::jobs::cc_command() {
-            Some(cmd) => Status::Ready { version: cmd.join(" "), path: None },
+            Some(cmd) => Status::Ready {
+                version: cmd.join(" "),
+                path: None,
+            },
             None => Status::Missing,
         },
         Detect::Bash => status_for(versioned("bash", &["--version"]), dep.min_parts),
         Detect::PythonReqs => {
             // `build_game.sh` uses tools/.venv when it is executable and otherwise falls back to python3, so check
             // only the interpreter it would select. A system Python with the packages must not hide a broken venv.
-            let Some(py) = pythons().into_iter().next() else { return Status::Missing };
+            let Some(py) = pythons().into_iter().next() else {
+                return Status::Missing;
+            };
             let mut args = py.leading.clone();
             args.extend([
                 "-c",
                 "import capstone, lz4, zbic, zstandard; print('lifter packages import')",
             ]);
             match run(&py.program, &args) {
-                Some(_) => Status::Ready { version: "lifter packages import".into(), path: Some(py.program) },
+                Some(_) => Status::Ready {
+                    version: "lifter packages import".into(),
+                    path: Some(py.program),
+                },
                 None => Status::Missing,
             }
         }
@@ -1154,7 +1293,9 @@ static CACHE: std::sync::Mutex<Option<Vec<Row>>> = std::sync::Mutex::new(None);
 
 /// The rows that stop a particular stage.
 pub fn blocking_for(rows: &[Row], stage: Stage) -> Vec<&Row> {
-    rows.iter().filter(|r| r.blocking() && r.dep.stages.contains(&stage)).collect()
+    rows.iter()
+        .filter(|r| r.blocking() && r.dep.stages.contains(&stage))
+        .collect()
 }
 
 /// The install lines for everything that blocks, in registry order. Winget lines
@@ -1177,11 +1318,14 @@ pub fn install_lines(rows: &[Row]) -> Vec<String> {
 /// runnable install line.
 pub fn manual_fixes(rows: &[Row]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for text in blocking(rows).into_iter().filter_map(|r| match r.dep.install {
-        Some(Install::Manual(text)) => Some(text.to_string()),
-        None => Some(format!("{}: {}", r.dep.name, r.dep.note)),
-        _ => None,
-    }) {
+    for text in blocking(rows)
+        .into_iter()
+        .filter_map(|r| match r.dep.install {
+            Some(Install::Manual(text)) => Some(text.to_string()),
+            None => Some(format!("{}: {}", r.dep.name, r.dep.note)),
+            _ => None,
+        })
+    {
         if !out.contains(&text) {
             out.push(text);
         }
@@ -1208,21 +1352,44 @@ pub fn active_markdown() -> String {
 }
 
 fn markdown_for(deps: &[Dep]) -> String {
-    let mut s = String::from("| Dependency | Needed for | Version | Missing it |\n| --- | --- | --- | --- |\n");
+    let mut s = String::from(
+        "| Dependency | Needed for | Version | Missing it |\n| --- | --- | --- | --- |\n",
+    );
     for dep in deps {
         let needed_for = if dep.need == Need::Optional {
-            format!("{} (optional)", dep.stages.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "))
+            format!(
+                "{} (optional)",
+                dep.stages
+                    .iter()
+                    .map(|s| s.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         } else if dep.need == Need::OnlyWhenUnbundled {
-            format!("{} (only without the bundled translator)", dep.stages.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "))
+            format!(
+                "{} (only without the bundled translator)",
+                dep.stages
+                    .iter()
+                    .map(|s| s.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         } else {
-            dep.stages.iter().map(|s| s.label()).collect::<Vec<_>>().join(", ")
+            dep.stages
+                .iter()
+                .map(|s| s.label())
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let version = dep.min.unwrap_or("any");
         let missing = match dep.install {
             Some(i) => format!("`{}`", i.line()),
             None => dep.note.to_string(),
         };
-        s.push_str(&format!("| {} | {needed_for} | {version} | {missing} |\n", dep.name));
+        s.push_str(&format!(
+            "| {} | {needed_for} | {version} | {missing} |\n",
+            dep.name
+        ));
     }
     s
 }
@@ -1243,11 +1410,20 @@ mod tests {
         let want = markdown();
         let start = "<!-- requirements:start -->";
         let end = "<!-- requirements:end -->";
-        for rel in ["../../docs/REQUIREMENTS.md", "../../docs/TROUBLESHOOTING.md"] {
+        for rel in [
+            "../../docs/REQUIREMENTS.md",
+            "../../docs/TROUBLESHOOTING.md",
+        ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let open = text.find(start).unwrap_or_else(|| panic!("{rel} has no {start}"));
-            let close = text[open..].find(end).expect("unterminated requirements block") + open;
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let open = text
+                .find(start)
+                .unwrap_or_else(|| panic!("{rel} has no {start}"));
+            let close = text[open..]
+                .find(end)
+                .expect("unterminated requirements block")
+                + open;
             // A Windows checkout with `core.autocrlf` gives this file CRLF line endings; the table generated from the registry
             // never has them, and the comparison is about content, not endings.
             let block = text[open + start.len()..close].replace("\r\n", "\n");
@@ -1262,12 +1438,30 @@ mod tests {
 
     #[test]
     fn a_bundled_translator_removes_the_dotnet_requirement() {
-        assert!(needed(dep("translator"), true), "the translator itself is always needed");
-        assert!(!needed(dep("dotnet-sdk"), true), "a bundled translator must not require the SDK");
-        assert!(needed(dep("dotnet-sdk"), false), "without one, the SDK builds it");
-        assert!(!needed(dep("dotnet-runtime"), true), "the bundled one carries its runtime");
-        assert!(!needed(dep("dotnet-runtime"), false), "a published build does not need it either");
-        assert!(needed(dep("python"), true), "decoding needs Python either way");
+        assert!(
+            needed(dep("translator"), true),
+            "the translator itself is always needed"
+        );
+        assert!(
+            !needed(dep("dotnet-sdk"), true),
+            "a bundled translator must not require the SDK"
+        );
+        assert!(
+            needed(dep("dotnet-sdk"), false),
+            "without one, the SDK builds it"
+        );
+        assert!(
+            !needed(dep("dotnet-runtime"), true),
+            "the bundled one carries its runtime"
+        );
+        assert!(
+            !needed(dep("dotnet-runtime"), false),
+            "a published build does not need it either"
+        );
+        assert!(
+            needed(dep("python"), true),
+            "decoding needs Python either way"
+        );
         // Nothing in the registry can install the translator on a player's behalf,
         // so no install line may ask for it.
         assert_eq!(dep("translator").install, None);
@@ -1312,7 +1506,10 @@ mod tests {
         assert!(report.contains("directories (2)"), "{report}");
 
         #[cfg(windows)]
-        assert_eq!(search.names, ["nasm", "nasm.com", "nasm.exe", "nasm.bat", "nasm.cmd"]);
+        assert_eq!(
+            search.names,
+            ["nasm", "nasm.com", "nasm.exe", "nasm.bat", "nasm.cmd"]
+        );
     }
 
     /// #147: the old launcher filtered the known NASM folders when its tool PATH
@@ -1329,7 +1526,11 @@ mod tests {
         std::fs::create_dir_all(&install).unwrap();
         let exe = install.join(if cfg!(windows) { "nasm.exe" } else { "nasm" });
         std::fs::write(&exe, b"").unwrap();
-        assert_eq!(search.find(), Some(exe), "without restarting, the new install is visible");
+        assert_eq!(
+            search.find(),
+            Some(exe),
+            "without restarting, the new install is visible"
+        );
     }
 
     /// #147 follow-up: an installer appends its folder to the persistent PATH,
@@ -1349,7 +1550,11 @@ mod tests {
         let installed = vec![install.display().to_string()];
         let path = crate::toolchain::build_path(&[], &installed, &inherited);
         let search = ProgramSearch::new("nasm", crate::toolchain::path_dirs(&path));
-        assert_eq!(search.find(), Some(exe), "the folder added after startup is searched");
+        assert_eq!(
+            search.find(),
+            Some(exe),
+            "the folder added after startup is searched"
+        );
     }
 
     /// The explicit override is what a person can use when NASM is outside every
@@ -1390,21 +1595,40 @@ mod tests {
     fn a_nasm_that_cannot_answer_the_version_probe_is_not_ready() {
         let temp = tempfile::tempdir().unwrap();
         let absent = ProgramSearch::new("nasm", vec![temp.path().join("empty")]);
-        assert_eq!(absent.find(), None, "a genuinely missing NASM must stay missing");
+        assert_eq!(
+            absent.find(),
+            None,
+            "a genuinely missing NASM must stay missing"
+        );
 
-        let broken = temp.path().join(if cfg!(windows) { "nasm.exe" } else { "nasm" });
+        let broken = temp
+            .path()
+            .join(if cfg!(windows) { "nasm.exe" } else { "nasm" });
         std::fs::write(&broken, b"not an executable").unwrap();
         let search = ProgramSearch::new("nasm", vec![temp.path().to_path_buf()]);
         assert_eq!(search.find(), Some(broken.clone()));
-        assert_eq!(run(&broken, &["-v"]), None, "the failed version probe must be visible");
+        assert_eq!(
+            run(&broken, &["-v"]),
+            None,
+            "the failed version probe must be visible"
+        );
     }
 
     #[test]
     fn the_first_version_is_read_from_the_usual_outputs() {
-        assert_eq!(first_version("cmake version 4.4.4").as_deref(), Some("4.4.4"));
+        assert_eq!(
+            first_version("cmake version 4.4.4").as_deref(),
+            Some("4.4.4")
+        );
         assert_eq!(first_version("1.13.2").as_deref(), Some("1.13.2"));
-        assert_eq!(first_version("NASM version 2.16.01 compiled on Apr 17 2023").as_deref(), Some("2.16.01"));
-        assert_eq!(first_version("git version 2.47.1.windows.1").as_deref(), Some("2.47.1"));
+        assert_eq!(
+            first_version("NASM version 2.16.01 compiled on Apr 17 2023").as_deref(),
+            Some("2.16.01")
+        );
+        assert_eq!(
+            first_version("git version 2.47.1.windows.1").as_deref(),
+            Some("2.47.1")
+        );
         assert_eq!(first_version("no digits here"), None);
     }
 
@@ -1424,16 +1648,25 @@ Microsoft.NETCore.App 8.0.11 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
 Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]
 ";
         assert_eq!(parse_dotnet_runtimes(runtimes).as_deref(), Some("10.0.0"));
-        assert_eq!(parse_dotnet_runtimes("Microsoft.NETCore.App 8.0.11 [x]").as_deref(), Some("8.0.11"));
+        assert_eq!(
+            parse_dotnet_runtimes("Microsoft.NETCore.App 8.0.11 [x]").as_deref(),
+            Some("8.0.11")
+        );
     }
 
     #[test]
     fn a_status_says_what_is_wrong_and_what_is_installed() {
-        let ready = Status::Ready { version: "4.4.4".into(), path: Some(PathBuf::from("C:\\CMake\\bin\\cmake.exe")) };
+        let ready = Status::Ready {
+            version: "4.4.4".into(),
+            path: Some(PathBuf::from("C:\\CMake\\bin\\cmake.exe")),
+        };
         assert!(ready.ok());
         assert_eq!(ready.label(), "Installed");
         assert!(ready.detail().contains("4.4.4"));
-        let old = Status::TooOld { found: "3.20.5".into(), path: None };
+        let old = Status::TooOld {
+            found: "3.20.5".into(),
+            path: None,
+        };
         assert!(!old.ok());
         assert_eq!(old.label(), "Too old");
         let missing = Status::Missing;
@@ -1443,11 +1676,24 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
             path: Some(PathBuf::from("C:\\EmblemWeave\\tools\\bin\\python.exe")),
             why: "No module named venv".into(),
         };
-        assert!(!incomplete.ok(), "a version that cannot build must not count as ready");
+        assert!(
+            !incomplete.ok(),
+            "a version that cannot build must not count as ready"
+        );
         assert_eq!(incomplete.label(), "Incomplete");
-        assert!(incomplete.detail().contains("No module named venv"), "{}", incomplete.detail());
-        assert!(incomplete.detail().contains("python.exe"), "the path is named: {}", incomplete.detail());
-        let skipped = Status::NotNeeded { why: "the release carries the shader translator" };
+        assert!(
+            incomplete.detail().contains("No module named venv"),
+            "{}",
+            incomplete.detail()
+        );
+        assert!(
+            incomplete.detail().contains("python.exe"),
+            "the path is named: {}",
+            incomplete.detail()
+        );
+        let skipped = Status::NotNeeded {
+            why: "the release carries the shader translator",
+        };
         assert!(skipped.ok(), "not needed must not block anything");
         assert_eq!(skipped.label(), "Not needed");
     }
@@ -1455,24 +1701,54 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
     #[test]
     fn the_summary_names_the_rows_that_block_and_nothing_else() {
         let rows = vec![
-            Row { dep: dep("clang"), status: Status::Missing, required: true },
-            Row { dep: dep("dotnet-sdk"), status: Status::Missing, required: false },
-            Row { dep: dep("cmake"), status: Status::Ready { version: "4.4.4".into(), path: None }, required: true },
+            Row {
+                dep: dep("clang"),
+                status: Status::Missing,
+                required: true,
+            },
+            Row {
+                dep: dep("dotnet-sdk"),
+                status: Status::Missing,
+                required: false,
+            },
+            Row {
+                dep: dep("cmake"),
+                status: Status::Ready {
+                    version: "4.4.4".into(),
+                    path: None,
+                },
+                required: true,
+            },
         ];
-        assert_eq!(blocking(&rows).len(), 1, "only the required missing row blocks");
+        assert_eq!(
+            blocking(&rows).len(),
+            1,
+            "only the required missing row blocks"
+        );
         let text = summary(&rows);
         assert!(text.contains("LLVM (clang-cl and lld-link)"), "{text}");
         assert!(!text.contains("CMake"), "{text}");
-        assert!(!text.contains(".NET"), "an unbundled row must not be reported: {text}");
+        assert!(
+            !text.contains(".NET"),
+            "an unbundled row must not be reported: {text}"
+        );
     }
 
     #[test]
     fn the_docs_table_lists_every_dependency_once() {
         let table = markdown();
         for dep in DEPS {
-            assert_eq!(table.matches(&format!("| {} |", dep.name)).count(), 1, "{} appears once", dep.name);
+            assert_eq!(
+                table.matches(&format!("| {} |", dep.name)).count(),
+                1,
+                "{} appears once",
+                dep.name
+            );
         }
-        assert!(table.contains("only without the bundled translator"), "the .NET SDK's condition is in the table");
+        assert!(
+            table.contains("only without the bundled translator"),
+            "the .NET SDK's condition is in the table"
+        );
         assert!(table.contains("`winget install --id LLVM.LLVM"));
     }
 
@@ -1487,8 +1763,19 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
                 "the Linux registry still asks for {windows_only}: {names:?}"
             );
         }
-        for key in ["clang", "cmake", "ninja", "bash", "python", "python-reqs", "translator"] {
-            assert!(LINUX_DEPS.iter().any(|d| d.key == key), "the Linux registry is missing {key}");
+        for key in [
+            "clang",
+            "cmake",
+            "ninja",
+            "bash",
+            "python",
+            "python-reqs",
+            "translator",
+        ] {
+            assert!(
+                LINUX_DEPS.iter().any(|d| d.key == key),
+                "the Linux registry is missing {key}"
+            );
         }
     }
 
@@ -1509,34 +1796,74 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         let rows: Vec<Row> = LINUX_DEPS
             .iter()
             .filter(|d| d.key != "python-reqs" && d.key != "translator")
-            .map(|dep| Row { dep, status: Status::Missing, required: true })
+            .map(|dep| Row {
+                dep,
+                status: Status::Missing,
+                required: true,
+            })
             .collect();
         let fixes = manual_fixes(&rows);
-        assert_eq!(fixes.len(), 1, "one package-manager instruction, not one per tool: {fixes:?}");
+        assert_eq!(
+            fixes.len(),
+            1,
+            "one package-manager instruction, not one per tool: {fixes:?}"
+        );
         assert!(fixes[0].contains("clang"), "{}", fixes[0]);
     }
 
     #[test]
     fn install_lines_are_runnable_and_deduplicated() {
         let rows = vec![
-            Row { dep: dep("clang"), status: Status::Missing, required: true },
-            Row { dep: dep("cmake"), status: Status::Missing, required: true },
-            Row { dep: dep("zbic"), status: Status::Missing, required: true },
-            Row { dep: dep("sdk"), status: Status::Missing, required: true },
-            Row { dep: dep("dotnet-sdk"), status: Status::Missing, required: false },
+            Row {
+                dep: dep("clang"),
+                status: Status::Missing,
+                required: true,
+            },
+            Row {
+                dep: dep("cmake"),
+                status: Status::Missing,
+                required: true,
+            },
+            Row {
+                dep: dep("zbic"),
+                status: Status::Missing,
+                required: true,
+            },
+            Row {
+                dep: dep("sdk"),
+                status: Status::Missing,
+                required: true,
+            },
+            Row {
+                dep: dep("dotnet-sdk"),
+                status: Status::Missing,
+                required: false,
+            },
         ];
         let lines = install_lines(&rows);
         assert!(lines.iter().any(|l| l.contains("LLVM.LLVM")), "{lines:?}");
         // zbic is installed by the build into its own venv, never with a system `py` that the build does not use.
-        assert!(!lines.iter().any(|l| l.contains("pip install zbic")), "{lines:?}");
         assert!(
-            manual_fixes(&rows).iter().any(|m| m.contains("requirements-player")),
+            !lines.iter().any(|l| l.contains("pip install zbic")),
+            "{lines:?}"
+        );
+        assert!(
+            manual_fixes(&rows)
+                .iter()
+                .any(|m| m.contains("requirements-player")),
             "the zbic row names the build's own environment: {:?}",
             manual_fixes(&rows)
         );
-        assert!(!lines.iter().any(|l| l.contains("DotNet.SDK")), "an unrequired row is not installed: {lines:?}");
+        assert!(
+            !lines.iter().any(|l| l.contains("DotNet.SDK")),
+            "an unrequired row is not installed: {lines:?}"
+        );
         // The SDK is installed through the Visual Studio Installer, so its fix is
         // wording rather than a command.
-        assert!(manual_fixes(&rows).iter().any(|m| m.contains("SDK")), "{:?}", manual_fixes(&rows));
+        assert!(
+            manual_fixes(&rows).iter().any(|m| m.contains("SDK")),
+            "{:?}",
+            manual_fixes(&rows)
+        );
     }
 }

@@ -64,8 +64,15 @@ fn external_dll() -> Option<PathBuf> {
 /// An external package with a missing, malformed, or version-less manifest is
 /// never allowed to overwrite a known newer installed version.
 fn ensure_external_in(mods: &Path, dll: &Path) -> Result<Option<String>, String> {
-    let package = match dll.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
-        Some("exefs") | Some("lib") => dll.parent().and_then(|p| p.parent()).unwrap_or(Path::new(".")),
+    let package = match dll
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    {
+        Some("exefs") | Some("lib") => dll
+            .parent()
+            .and_then(|p| p.parent())
+            .unwrap_or(Path::new(".")),
         _ => dll.parent().unwrap_or(Path::new(".")),
     };
     let external_manifest = package.join("plugin.json");
@@ -88,24 +95,30 @@ fn ensure_external_in(mods: &Path, dll: &Path) -> Result<Option<String>, String>
         return Ok(None);
     }
 
-    std::fs::create_dir_all(&exefs)
-        .map_err(|e| format!("creating {}: {e}", exefs.display()))?;
-    write_atomic(&target, &std::fs::read(dll).map_err(|e| format!("reading {}: {e}", dll.display()))?)?;
+    std::fs::create_dir_all(&exefs).map_err(|e| format!("creating {}: {e}", exefs.display()))?;
+    write_atomic(
+        &target,
+        &std::fs::read(dll).map_err(|e| format!("reading {}: {e}", dll.display()))?,
+    )?;
 
     // Only copy the external manifest if it is valid JSON with a version field.
     // Otherwise fall back to the embedded manifest to avoid installing a
     // malformed or incomplete manifest.
-    let external_manifest_is_valid = external_manifest.is_file()
-        && manifest_version(&external_manifest).is_some();
+    let external_manifest_is_valid =
+        external_manifest.is_file() && manifest_version(&external_manifest).is_some();
     if external_manifest_is_valid {
         write_atomic(
             &folder.join("plugin.json"),
-            &std::fs::read(&external_manifest).map_err(|e| format!("reading {}: {e}", external_manifest.display()))?,
+            &std::fs::read(&external_manifest)
+                .map_err(|e| format!("reading {}: {e}", external_manifest.display()))?,
         )?;
     } else {
         write_atomic(&folder.join("plugin.json"), PLUGIN_JSON.as_bytes())?;
     }
-    write_atomic(&folder.join("emblemweave.json"), EMBLEMWEAVE_JSON.as_bytes())?;
+    write_atomic(
+        &folder.join("emblemweave.json"),
+        EMBLEMWEAVE_JSON.as_bytes(),
+    )?;
 
     let version = external_version.as_deref().unwrap_or(BUNDLED_VERSION);
     Ok(Some(format!(
@@ -252,7 +265,9 @@ mod tests {
         let root = temp("external");
         let mods = root.join("mods");
         std::fs::write(root.join(DLL_NAME), b"external payload").unwrap();
-        let message = ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().unwrap();
+        let message = ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .unwrap();
         assert!(message.contains("installed from"));
         assert_eq!(
             std::fs::read(mods.join(MOD_FOLDER).join("exefs").join(DLL_NAME)).unwrap(),
@@ -275,7 +290,9 @@ mod tests {
         std::fs::write(folder.join("exefs").join(DLL_NAME), b"installed").unwrap();
         std::fs::write(root.join(DLL_NAME), b"older external").unwrap();
         std::fs::write(root.join("plugin.json"), r#"{"version":"0.2.0"}"#).unwrap();
-        assert!(ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().is_none());
+        assert!(ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .is_none());
         assert_eq!(
             std::fs::read(folder.join("exefs").join(DLL_NAME)).unwrap(),
             b"installed"
@@ -311,7 +328,9 @@ mod tests {
         std::fs::write(folder.join("exefs").join(DLL_NAME), b"installed newer").unwrap();
         // External DLL has no plugin.json alongside it
         std::fs::write(root.join(DLL_NAME), b"external payload").unwrap();
-        assert!(ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().is_none());
+        assert!(ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .is_none());
         assert_eq!(
             std::fs::read(folder.join("exefs").join(DLL_NAME)).unwrap(),
             b"installed newer"
@@ -335,7 +354,9 @@ mod tests {
         std::fs::write(folder.join("exefs").join(DLL_NAME), b"installed newer").unwrap();
         std::fs::write(root.join(DLL_NAME), b"external payload").unwrap();
         std::fs::write(root.join("plugin.json"), "not valid json").unwrap();
-        assert!(ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().is_none());
+        assert!(ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .is_none());
         assert_eq!(
             std::fs::read(folder.join("exefs").join(DLL_NAME)).unwrap(),
             b"installed newer"
@@ -359,7 +380,9 @@ mod tests {
         std::fs::write(folder.join("exefs").join(DLL_NAME), b"installed newer").unwrap();
         std::fs::write(root.join(DLL_NAME), b"external payload").unwrap();
         std::fs::write(root.join("plugin.json"), r#"{"name":"TrinityCore"}"#).unwrap(); // no version
-        assert!(ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().is_none());
+        assert!(ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .is_none());
         assert_eq!(
             std::fs::read(folder.join("exefs").join(DLL_NAME)).unwrap(),
             b"installed newer"
@@ -379,7 +402,9 @@ mod tests {
         let mods = root.join("mods");
         std::fs::write(root.join(DLL_NAME), b"external payload v1").unwrap();
         std::fs::write(root.join("plugin.json"), r#"{"version":"1.5.0"}"#).unwrap();
-        let msg = ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().unwrap();
+        let msg = ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .unwrap();
         assert!(msg.contains("installed from"));
         assert!(msg.contains("1.5.0"));
         let folder = mods.join(MOD_FOLDER);
@@ -406,7 +431,9 @@ mod tests {
         std::fs::write(folder.join("exefs").join(DLL_NAME), b"installed v5").unwrap();
         std::fs::write(root.join(DLL_NAME), b"external v2").unwrap();
         std::fs::write(root.join("plugin.json"), r#"{"version":"2.0.0"}"#).unwrap();
-        assert!(ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().is_none());
+        assert!(ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .is_none());
         assert_eq!(
             std::fs::read(folder.join("exefs").join(DLL_NAME)).unwrap(),
             b"installed v5"
@@ -430,7 +457,9 @@ mod tests {
         std::fs::write(folder.join("exefs").join(DLL_NAME), b"installed v2").unwrap();
         std::fs::write(root.join(DLL_NAME), b"external v5").unwrap();
         std::fs::write(root.join("plugin.json"), r#"{"version":"5.0.0"}"#).unwrap();
-        let msg = ensure_external_in(&mods, &root.join(DLL_NAME)).unwrap().unwrap();
+        let msg = ensure_external_in(&mods, &root.join(DLL_NAME))
+            .unwrap()
+            .unwrap();
         assert!(msg.contains("installed from"));
         assert!(msg.contains("5.0.0"));
         assert_eq!(

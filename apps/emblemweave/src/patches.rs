@@ -68,7 +68,16 @@ impl Patch {
     }
 
     pub fn ranges(&self) -> Vec<String> {
-        self.records.iter().map(|r| format!("0x{:X}-0x{:X}", r.offset, r.offset.saturating_add(r.bytes.len()))).collect()
+        self.records
+            .iter()
+            .map(|r| {
+                format!(
+                    "0x{:X}-0x{:X}",
+                    r.offset,
+                    r.offset.saturating_add(r.bytes.len())
+                )
+            })
+            .collect()
     }
 }
 
@@ -97,7 +106,9 @@ impl Inspection {
     }
 
     pub fn has_active(&self) -> bool {
-        self.patches.iter().any(|p| p.error.is_none() && !p.records.is_empty())
+        self.patches
+            .iter()
+            .any(|p| p.error.is_none() && !p.records.is_empty())
     }
 
     pub fn can_build(&self) -> bool {
@@ -107,7 +118,11 @@ impl Inspection {
     pub fn refusal(&self) -> String {
         let mut lines = Vec::new();
         for p in self.errors() {
-            lines.push(format!("{}: {}", p.label(), p.error.as_deref().unwrap_or("invalid patch")));
+            lines.push(format!(
+                "{}: {}",
+                p.label(),
+                p.error.as_deref().unwrap_or("invalid patch")
+            ));
         }
         for c in self.conflicts.iter().filter(|c| c.differing) {
             lines.push(format!(
@@ -152,7 +167,10 @@ impl Inspection {
     }
 
     pub fn for_mod(&self, name: &str) -> Vec<&Patch> {
-        self.patches.iter().filter(|p| p.mod_name.eq_ignore_ascii_case(name)).collect()
+        self.patches
+            .iter()
+            .filter(|p| p.mod_name.eq_ignore_ascii_case(name))
+            .collect()
     }
 }
 
@@ -171,7 +189,12 @@ pub fn main_build_id(path: &Path) -> Option<String> {
     if &head[..4] != b"NSO0" {
         return None;
     }
-    Some(head[0x40..0x54].iter().map(|b| format!("{b:02X}")).collect())
+    Some(
+        head[0x40..0x54]
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect(),
+    )
 }
 
 fn hex_digits(s: &str) -> bool {
@@ -187,7 +210,8 @@ fn build_matches(declared: &str, current: &str) -> bool {
 }
 
 fn parse_hex_byte(token: &str) -> Result<u8, String> {
-    u8::from_str_radix(token, 16).map_err(|_| format!("'{token}' is not a two-digit hexadecimal byte"))
+    u8::from_str_radix(token, 16)
+        .map_err(|_| format!("'{token}' is not a two-digit hexadecimal byte"))
 }
 
 /// C-style string escapes from the IPSwitch format. Anything not a byte escape
@@ -239,7 +263,11 @@ pub fn parse_ips(data: &[u8], main_size: Option<u64>) -> Result<(Format, Vec<Rec
     } else {
         return Err("not an IPS or IPS32 file (no PATCH or IPS32 header)".into());
     };
-    let end_magic: &[u8] = if format == Format::Ips { b"EOF" } else { b"EEOF" };
+    let end_magic: &[u8] = if format == Format::Ips {
+        b"EOF"
+    } else {
+        b"EEOF"
+    };
     let mut pos = 5usize;
     let mut records = Vec::new();
     loop {
@@ -251,7 +279,10 @@ pub fn parse_ips(data: &[u8], main_size: Option<u64>) -> Result<(Format, Vec<Rec
         }
         let mut offset = 0usize;
         for b in &data[pos..pos + addr_len] {
-            offset = offset.checked_mul(256).and_then(|v| v.checked_add(*b as usize)).ok_or("the record offset overflows")?;
+            offset = offset
+                .checked_mul(256)
+                .and_then(|v| v.checked_add(*b as usize))
+                .ok_or("the record offset overflows")?;
         }
         pos += addr_len;
         if pos + 2 > data.len() {
@@ -272,19 +303,27 @@ pub fn parse_ips(data: &[u8], main_size: Option<u64>) -> Result<(Format, Vec<Rec
             vec![value; run]
         } else {
             if pos + len > data.len() {
-                return Err(format!("a record at 0x{offset:X} says {len} bytes, but the file ends first"));
+                return Err(format!(
+                    "a record at 0x{offset:X} says {len} bytes, but the file ends first"
+                ));
             }
             let bytes = data[pos..pos + len].to_vec();
             pos += len;
             bytes
         };
         if offset < NSO_HEADER {
-            return Err(format!("a record at 0x{offset:X} writes into the NSO header; offsets start at 0x100"));
+            return Err(format!(
+                "a record at 0x{offset:X} writes into the NSO header; offsets start at 0x100"
+            ));
         }
-        let end = offset.checked_add(bytes.len()).ok_or("the record range overflows")?;
+        let end = offset
+            .checked_add(bytes.len())
+            .ok_or("the record range overflows")?;
         if let Some(size) = main_size {
             if end as u64 > size {
-                return Err(format!("a record at 0x{offset:X}-0x{end:X} is past the end of main ({size} bytes)"));
+                return Err(format!(
+                    "a record at 0x{offset:X}-0x{end:X} is past the end of main ({size} bytes)"
+                ));
             }
         }
         records.push(Record { offset, bytes });
@@ -297,11 +336,17 @@ pub fn parse_ips(data: &[u8], main_size: Option<u64>) -> Result<(Format, Vec<Rec
 }
 
 fn check_within_patch(records: &[Record]) -> Result<(), String> {
-    let mut ranges: Vec<(usize, usize)> = records.iter().map(|r| (r.offset, r.offset + r.bytes.len())).collect();
+    let mut ranges: Vec<(usize, usize)> = records
+        .iter()
+        .map(|r| (r.offset, r.offset + r.bytes.len()))
+        .collect();
     ranges.sort_unstable();
     for pair in ranges.windows(2) {
         if pair[1].0 < pair[0].1 {
-            return Err(format!("records at 0x{:X} and 0x{:X} overlap inside one patch", pair[0].0, pair[1].0));
+            return Err(format!(
+                "records at 0x{:X} and 0x{:X} overlap inside one patch",
+                pair[0].0, pair[1].0
+            ));
         }
     }
     Ok(())
@@ -309,14 +354,25 @@ fn check_within_patch(records: &[Record]) -> Result<(), String> {
 
 fn parse_shift(text: &str) -> Result<i64, String> {
     let t = text.trim();
-    let (neg, body) = if let Some(t) = t.strip_prefix('-') { (true, t) } else { (false, t) };
-    let body = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")).unwrap_or(body);
-    let n = i64::from_str_radix(body, 16).map_err(|_| format!("'{text}' is not a hexadecimal offset shift"))?;
+    let (neg, body) = if let Some(t) = t.strip_prefix('-') {
+        (true, t)
+    } else {
+        (false, t)
+    };
+    let body = body
+        .strip_prefix("0x")
+        .or_else(|| body.strip_prefix("0X"))
+        .unwrap_or(body);
+    let n = i64::from_str_radix(body, 16)
+        .map_err(|_| format!("'{text}' is not a hexadecimal offset shift"))?;
     Ok(if neg { -n } else { n })
 }
 
 fn parse_offset(text: &str) -> Result<usize, String> {
-    let body = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
+    let body = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
     if !hex_digits(body) {
         return Err(format!("'{text}' is not a hexadecimal offset"));
     }
@@ -327,7 +383,11 @@ fn parse_offset(text: &str) -> Result<usize, String> {
 /// `@enabled` / `@disabled` sections are honoured, `@stop` ends the file, and an
 /// `@flag offset_shift` must come before the first record. A section disabled in
 /// the file is a valid no-op, not an error.
-pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<u64>) -> Result<(String, Vec<Record>, bool), String> {
+pub fn parse_pchtxt(
+    data: &[u8],
+    current_build: Option<&str>,
+    main_size: Option<u64>,
+) -> Result<(String, Vec<Record>, bool), String> {
     let text = std::str::from_utf8(data).map_err(|_| "the pchtxt is not UTF-8 text".to_string())?;
     let mut declared = None;
     let mut enabled = true;
@@ -338,16 +398,26 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
     let mut stopped = false;
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with("//") || line.starts_with(';') || line.starts_with('#') {
+        if line.is_empty()
+            || line.starts_with("//")
+            || line.starts_with(';')
+            || line.starts_with('#')
+        {
             continue;
         }
         if let Some(rest) = line.strip_prefix("@nsobid-") {
             if saw_header || saw_record {
-                return Err(format!("line {}: @nsobid must be the first directive and appear once", n + 1));
+                return Err(format!(
+                    "line {}: @nsobid must be the first directive and appear once",
+                    n + 1
+                ));
             }
             let id = rest.trim().to_ascii_uppercase();
             if !(id.len() == 32 || id.len() == 40) || !hex_digits(&id) {
-                return Err(format!("line {}: @nsobid needs 32 or 40 hexadecimal digits", n + 1));
+                return Err(format!(
+                    "line {}: @nsobid needs 32 or 40 hexadecimal digits",
+                    n + 1
+                ));
             }
             saw_header = true;
             declared = Some(id);
@@ -355,19 +425,29 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
         }
         if let Some(flag) = line.strip_prefix("@flag") {
             if !saw_header {
-                return Err(format!("line {}: the first directive must be @nsobid-<build id>", n + 1));
+                return Err(format!(
+                    "line {}: the first directive must be @nsobid-<build id>",
+                    n + 1
+                ));
             }
             if saw_record {
-                return Err(format!("line {}: @flag must come before the first patch record", n + 1));
+                return Err(format!(
+                    "line {}: @flag must come before the first patch record",
+                    n + 1
+                ));
             }
             let mut parts = flag.split_whitespace();
             match parts.next() {
                 Some("offset_shift") => {
-                    let value = parts.next().ok_or_else(|| format!("line {}: offset_shift needs a value", n + 1))?;
+                    let value = parts
+                        .next()
+                        .ok_or_else(|| format!("line {}: offset_shift needs a value", n + 1))?;
                     if parts.next().is_some() {
                         return Err(format!("line {}: offset_shift takes one value", n + 1));
                     }
-                    shift = shift.checked_add(parse_shift(value)?).ok_or("the offset shift overflows")?;
+                    shift = shift
+                        .checked_add(parse_shift(value)?)
+                        .ok_or("the offset shift overflows")?;
                 }
                 Some("print_values") => {}
                 Some(other) => return Err(format!("line {}: unsupported @flag {other}", n + 1)),
@@ -377,14 +457,20 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
         }
         if line == "@enabled" {
             if !saw_header {
-                return Err(format!("line {}: the first directive must be @nsobid-<build id>", n + 1));
+                return Err(format!(
+                    "line {}: the first directive must be @nsobid-<build id>",
+                    n + 1
+                ));
             }
             enabled = true;
             continue;
         }
         if line == "@disabled" {
             if !saw_header {
-                return Err(format!("line {}: the first directive must be @nsobid-<build id>", n + 1));
+                return Err(format!(
+                    "line {}: the first directive must be @nsobid-<build id>",
+                    n + 1
+                ));
             }
             enabled = false;
             continue;
@@ -397,13 +483,23 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
             return Err(format!("line {}: unsupported directive {line}", n + 1));
         }
         if !saw_header {
-            return Err(format!("line {}: the first directive must be @nsobid-<build id>", n + 1));
+            return Err(format!(
+                "line {}: the first directive must be @nsobid-<build id>",
+                n + 1
+            ));
         }
-        let (offset_text, rest) = line.split_once(char::is_whitespace).ok_or_else(|| format!("line {}: a patch line needs an offset and bytes", n + 1))?;
+        let (offset_text, rest) = line
+            .split_once(char::is_whitespace)
+            .ok_or_else(|| format!("line {}: a patch line needs an offset and bytes", n + 1))?;
         let raw_offset = parse_offset(offset_text)?;
-        let shifted = (raw_offset as i64).checked_add(shift).ok_or_else(|| format!("line {}: the offset shift overflows", n + 1))?;
+        let shifted = (raw_offset as i64)
+            .checked_add(shift)
+            .ok_or_else(|| format!("line {}: the offset shift overflows", n + 1))?;
         if shifted < 0 {
-            return Err(format!("line {}: the offset shift makes the offset negative", n + 1));
+            return Err(format!(
+                "line {}: the offset shift makes the offset negative",
+                n + 1
+            ));
         }
         let offset = shifted as usize;
         let rest = rest.trim();
@@ -413,7 +509,10 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
             let mut out = Vec::new();
             for token in rest.split_whitespace() {
                 if token.len() != 2 || !hex_digits(token) {
-                    return Err(format!("line {}: '{token}' is not a two-digit hexadecimal byte", n + 1));
+                    return Err(format!(
+                        "line {}: '{token}' is not a two-digit hexadecimal byte",
+                        n + 1
+                    ));
                 }
                 out.push(parse_hex_byte(token).map_err(|e| format!("line {}: {e}", n + 1))?);
             }
@@ -427,12 +526,20 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
             continue;
         }
         if offset < NSO_HEADER {
-            return Err(format!("line {}: offset 0x{offset:X} writes into the NSO header; offsets start at 0x100", n + 1));
+            return Err(format!(
+                "line {}: offset 0x{offset:X} writes into the NSO header; offsets start at 0x100",
+                n + 1
+            ));
         }
-        let end = offset.checked_add(bytes.len()).ok_or_else(|| format!("line {}: the range overflows", n + 1))?;
+        let end = offset
+            .checked_add(bytes.len())
+            .ok_or_else(|| format!("line {}: the range overflows", n + 1))?;
         if let Some(size) = main_size {
             if end as u64 > size {
-                return Err(format!("line {}: 0x{offset:X}-0x{end:X} is past the end of main ({size} bytes)", n + 1));
+                return Err(format!(
+                    "line {}: 0x{offset:X}-0x{end:X} is past the end of main ({size} bytes)",
+                    n + 1
+                ));
             }
         }
         records.push(Record { offset, bytes });
@@ -441,7 +548,10 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
         return Err("the first directive must be @nsobid-<build id>".into());
     }
     let declared = declared.expect("saw_header implies a build id");
-    if !build_matches(&declared, current_build.ok_or("main's build ID is not available, so the patch cannot be checked")?) {
+    if !build_matches(
+        &declared,
+        current_build.ok_or("main's build ID is not available, so the patch cannot be checked")?,
+    ) {
         return Err(format!(
             "the patch targets build {} but this main is {}",
             declared,
@@ -463,7 +573,9 @@ pub fn parse_pchtxt(data: &[u8], current_build: Option<&str>, main_size: Option<
 }
 
 fn walk_files(root: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
     for e in entries.flatten() {
         // A link is not a file of the mod: never follow one out of the folder.
         if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
@@ -479,11 +591,15 @@ fn walk_files(root: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
 }
 
 fn extension(p: &Path) -> Option<String> {
-    p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase())
+    p.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
 }
 
 fn module_for_stem(stem: &str) -> Option<&'static str> {
-    MODULES.iter().copied().find(|m| stem.eq_ignore_ascii_case(m))
+    MODULES
+        .iter()
+        .copied()
+        .find(|m| stem.eq_ignore_ascii_case(m))
 }
 
 fn target_module(stem: &str, format: Format, current: Option<&str>) -> Result<String, String> {
@@ -499,18 +615,30 @@ fn target_module(stem: &str, format: Format, current: Option<&str>) -> Result<St
         if build_matches(&t, current) {
             return Ok("main".into());
         }
-        return Err(format!("the file name names build {t}, but this main is {current}"));
+        return Err(format!(
+            "the file name names build {t}, but this main is {current}"
+        ));
     }
     Err("the file name does not identify main's build ID or a known module".into())
 }
 
-fn inspect_file(m: &str, rel: &str, path: &Path, current: Option<&str>, main_size: Option<u64>) -> Patch {
+fn inspect_file(
+    m: &str,
+    rel: &str,
+    path: &Path,
+    current: Option<&str>,
+    main_size: Option<u64>,
+) -> Patch {
     let ext = extension(path).unwrap_or_default();
     let format = match ext.as_str() {
         "ips" | "ips32" => {
             // The extension chooses the parser's preferred answer, but the
             // magic in the file decides; an .ips that says IPS32 is valid.
-            if ext == "ips32" { Format::Ips32 } else { Format::Ips }
+            if ext == "ips32" {
+                Format::Ips32
+            } else {
+                Format::Ips
+            }
         }
         "pchtxt" => Format::Pchtxt,
         _ => unreachable!("the caller filters extensions"),
@@ -534,7 +662,10 @@ fn inspect_file(m: &str, rel: &str, path: &Path, current: Option<&str>, main_siz
         }
     };
     if meta.len() > MAX_PATCH_BYTES {
-        patch.error = Some(format!("the file is {} bytes; patches over 16 MiB are refused", meta.len()));
+        patch.error = Some(format!(
+            "the file is {} bytes; patches over 16 MiB are refused",
+            meta.len()
+        ));
         return patch;
     }
     let data = match std::fs::read(path) {
@@ -545,7 +676,10 @@ fn inspect_file(m: &str, rel: &str, path: &Path, current: Option<&str>, main_siz
         }
     };
     patch.sha256 = hash(&data);
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let module = match target_module(&stem, format, current) {
         Ok(m) => m,
         Err(e) => {
@@ -567,12 +701,17 @@ fn inspect_file(m: &str, rel: &str, path: &Path, current: Option<&str>, main_siz
             if named.len() == 32 || named.len() == 40 {
                 if let Some(current) = current {
                     if !build_matches(&named, current) {
-                        patch.error = Some(format!("the file name names build {named}, but this main is {current}"));
+                        patch.error = Some(format!(
+                            "the file name names build {named}, but this main is {current}"
+                        ));
                         return patch;
                     }
                     patch.build_id = Some(named);
                 } else {
-                    patch.error = Some("main's build ID is not available, so the file name cannot be checked".into());
+                    patch.error = Some(
+                        "main's build ID is not available, so the file name cannot be checked"
+                            .into(),
+                    );
                     return patch;
                 }
             } else {
@@ -602,7 +741,11 @@ fn inspect_file(m: &str, rel: &str, path: &Path, current: Option<&str>, main_siz
 /// Read every enabled mod's ExeFS folders and parse its patch files. Nothing is
 /// written here, so the Mods page can call it safely.
 pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) -> Inspection {
-    let mut out = Inspection { main_build, main_size, ..Inspection::default() };
+    let mut out = Inspection {
+        main_build,
+        main_size,
+        ..Inspection::default()
+    };
     let list = crate::mods::list(mods);
     for m in list.iter().filter(|m| m.enabled) {
         let mut dirs = crate::mods::exefs_dirs(&m.path);
@@ -613,13 +756,27 @@ pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) 
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (rel, path) in files {
-            if !matches!(extension(&path).as_deref(), Some("ips" | "ips32" | "pchtxt")) {
+            if !matches!(
+                extension(&path).as_deref(),
+                Some("ips" | "ips32" | "pchtxt")
+            ) {
                 continue;
             }
-            out.patches.push(inspect_file(&m.name, &rel, &path, out.main_build.as_deref(), out.main_size));
+            out.patches.push(inspect_file(
+                &m.name,
+                &rel,
+                &path,
+                out.main_build.as_deref(),
+                out.main_size,
+            ));
         }
     }
-    out.patches.sort_by(|a, b| a.mod_name.to_lowercase().cmp(&b.mod_name.to_lowercase()).then_with(|| a.file.cmp(&b.file)));
+    out.patches.sort_by(|a, b| {
+        a.mod_name
+            .to_lowercase()
+            .cmp(&b.mod_name.to_lowercase())
+            .then_with(|| a.file.cmp(&b.file))
+    });
     // Compare every pair of valid records. A patch is small; this is a few
     // hundred comparisons at most and never depends on filesystem order.
     let valid: Vec<&Patch> = out.patches.iter().filter(|p| p.error.is_none()).collect();
@@ -633,17 +790,29 @@ pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) 
                     if start >= end {
                         continue;
                     }
-                    let differing = ra.bytes[start - ra.offset..end - ra.offset] != rb.bytes[start - rb.offset..end - rb.offset];
+                    let differing = ra.bytes[start - ra.offset..end - ra.offset]
+                        != rb.bytes[start - rb.offset..end - rb.offset];
                     if reported.iter().any(|(s, e)| *s == start && *e == end) {
                         continue;
                     }
                     reported.push((start, end));
-                    out.conflicts.push(Conflict { left: a.label(), right: b.label(), start, end, differing });
+                    out.conflicts.push(Conflict {
+                        left: a.label(),
+                        right: b.label(),
+                        start,
+                        end,
+                        differing,
+                    });
                 }
             }
         }
     }
-    out.conflicts.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.left.cmp(&b.left)).then_with(|| a.right.cmp(&b.right)));
+    out.conflicts.sort_by(|a, b| {
+        a.start
+            .cmp(&b.start)
+            .then_with(|| a.left.cmp(&b.left))
+            .then_with(|| a.right.cmp(&b.right))
+    });
     out
 }
 
@@ -704,7 +873,12 @@ fn audit_for(ins: &Inspection, original: &str, patched: &str) -> Audit {
                 build_id: p.build_id.clone(),
                 sha256: p.sha256.clone(),
                 ranges: p.ranges(),
-                status: if p.records.is_empty() { "disabled or empty" } else { "applied" }.into(),
+                status: if p.records.is_empty() {
+                    "disabled or empty"
+                } else {
+                    "applied"
+                }
+                .into(),
             })
             .collect(),
         conflicts: ins
@@ -717,11 +891,18 @@ fn audit_for(ins: &Inspection, original: &str, patched: &str) -> Audit {
                     c.right,
                     c.start,
                     c.end,
-                    if c.differing { "different bytes" } else { "identical bytes" }
+                    if c.differing {
+                        "different bytes"
+                    } else {
+                        "identical bytes"
+                    }
                 )
             })
             .collect(),
-        applied_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        applied_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
     }
 }
 
@@ -731,13 +912,23 @@ fn audit_for(ins: &Inspection, original: &str, patched: &str) -> Audit {
 /// there are patches, so a support report can see exactly what the build used.
 pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
     if !ins.can_build() {
-        return Err(format!("the active code patches cannot be applied:\n{}", ins.refusal()));
+        return Err(format!(
+            "the active code patches cannot be applied:\n{}",
+            ins.refusal()
+        ));
     }
     let original = std::fs::read(main).map_err(|e| format!("reading {}: {e}", main.display()))?;
     if original.len() < NSO_HEADER || &original[..4] != b"NSO0" {
-        return Err(format!("{} is not an NSO0 image, so ExeFS patch offsets cannot be applied to it", main.display()));
+        return Err(format!(
+            "{} is not an NSO0 image, so ExeFS patch offsets cannot be applied to it",
+            main.display()
+        ));
     }
-    let flags = u32::from_le_bytes(original[NSO_FLAGS..NSO_FLAGS + 4].try_into().expect("four bytes"));
+    let flags = u32::from_le_bytes(
+        original[NSO_FLAGS..NSO_FLAGS + 4]
+            .try_into()
+            .expect("four bytes"),
+    );
     if flags & NSO_COMPRESSION_MASK != 0 {
         return Err(format!(
             "{} is a compressed NSO (header flags 0x{flags:X}); ExeFS patches apply only to the uncompressed copy in game/dump/exefs. The file was left unchanged, and the build stopped before lifting code.",
@@ -749,9 +940,18 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
     let mut count = 0;
     for p in ins.patches.iter().filter(|p| p.error.is_none()) {
         for r in &p.records {
-            let end = r.offset.checked_add(r.bytes.len()).ok_or_else(|| format!("{}: the range overflows", p.label()))?;
+            let end = r
+                .offset
+                .checked_add(r.bytes.len())
+                .ok_or_else(|| format!("{}: the range overflows", p.label()))?;
             if end > bytes.len() {
-                return Err(format!("{}: 0x{:X}-0x{:X} is past the end of {}", p.label(), r.offset, end, main.display()));
+                return Err(format!(
+                    "{}: 0x{:X}-0x{:X} is past the end of {}",
+                    p.label(),
+                    r.offset,
+                    end,
+                    main.display()
+                ));
             }
             bytes[r.offset..end].copy_from_slice(&r.bytes);
             count += 1;
@@ -765,11 +965,19 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
     }
     let audit = audit_for(ins, &original_sha, &patched_sha);
     if let Some(path) = audit_path() {
-        if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&audit).unwrap_or_default()) {
+        if let Err(e) = std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&audit).unwrap_or_default(),
+        ) {
             eprintln!("writing {}: {e}", path.display());
         }
     }
-    Ok(Applied { fingerprint: ins.fingerprint(), original_sha256: original_sha, patched_sha256: patched_sha, count })
+    Ok(Applied {
+        fingerprint: ins.fingerprint(),
+        original_sha256: original_sha,
+        patched_sha256: patched_sha,
+        count,
+    })
 }
 
 /// Record the applied set after the build has succeeded. Until this is done,
@@ -777,8 +985,11 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
 pub fn record(ins: &Inspection, applied: &Applied) -> Result<(), String> {
     let path = state_path().ok_or(crate::platform::NO_DATA_DIR)?;
     let state = audit_for(ins, &applied.original_sha256, &applied.patched_sha256);
-    std::fs::write(&path, serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("writing {}: {e}", path.display()))
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("writing {}: {e}", path.display()))
 }
 
 pub fn read_state() -> Option<Audit> {
@@ -790,7 +1001,9 @@ pub fn read_state() -> Option<Audit> {
 /// patches and no recorded state is a normal build; active patches with no
 /// recorded state are always stale.
 pub fn is_stale(ins: &Inspection, state: Option<&Audit>) -> bool {
-    let Some(state) = state else { return ins.has_active() };
+    let Some(state) = state else {
+        return ins.has_active();
+    };
     state.fingerprint != ins.fingerprint() || state.build_id != ins.main_build
 }
 
@@ -810,7 +1023,11 @@ mod tests {
     }
 
     fn ips(offset: u32, data: &[u8], wide: bool) -> Vec<u8> {
-        let mut v = if wide { b"IPS32".to_vec() } else { b"PATCH".to_vec() };
+        let mut v = if wide {
+            b"IPS32".to_vec()
+        } else {
+            b"PATCH".to_vec()
+        };
         if wide {
             v.extend_from_slice(&offset.to_be_bytes());
         } else {
@@ -852,8 +1069,12 @@ mod tests {
         let mut v = ips(0x100, &[1, 2], false);
         v.truncate(v.len() - 4);
         assert!(parse_ips(&v, None).is_err());
-        assert!(parse_ips(&ips(0x100, &[1; 4], false), Some(0x102)).unwrap_err().contains("past the end"));
-        assert!(parse_ips(&ips(0x20, &[1], false), None).unwrap_err().contains("NSO header"));
+        assert!(parse_ips(&ips(0x100, &[1; 4], false), Some(0x102))
+            .unwrap_err()
+            .contains("past the end"));
+        assert!(parse_ips(&ips(0x20, &[1], false), None)
+            .unwrap_err()
+            .contains("NSO header"));
     }
 
     #[test]
@@ -863,7 +1084,9 @@ mod tests {
         v.extend_from_slice(&[0, 1, 0x11, 0, 2, 3, 4]);
         v.extend_from_slice(b"EOF");
         assert!(parse_ips(&v, None).unwrap_err().contains("overlap"));
-        assert!(parse_ips(b"PATCHEOF", None).unwrap_err().contains("no records"));
+        assert!(parse_ips(b"PATCHEOF", None)
+            .unwrap_err()
+            .contains("no records"));
     }
 
     #[test]
@@ -878,14 +1101,27 @@ mod tests {
             ),
         )
         .unwrap();
-        let (declared, r, enabled) = parse_pchtxt(&std::fs::read(&path).unwrap(), Some(id), Some(0x2000)).unwrap();
+        let (declared, r, enabled) =
+            parse_pchtxt(&std::fs::read(&path).unwrap(), Some(id), Some(0x2000)).unwrap();
         assert_eq!(declared, id);
         assert!(enabled);
-        assert_eq!(r, vec![Record { offset: 0x1100, bytes: vec![0xDE, 0xAD, 0xBE, 0xEF] }]);
+        assert_eq!(
+            r,
+            vec![Record {
+                offset: 0x1100,
+                bytes: vec![0xDE, 0xAD, 0xBE, 0xEF]
+            }]
+        );
         let wrong = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF";
-        assert!(parse_pchtxt(&std::fs::read(&path).unwrap(), Some(wrong), Some(0x2000)).unwrap_err().contains("targets build"));
+        assert!(
+            parse_pchtxt(&std::fs::read(&path).unwrap(), Some(wrong), Some(0x2000))
+                .unwrap_err()
+                .contains("targets build")
+        );
         let missing = "0x1000 DE AD\n";
-        assert!(parse_pchtxt(missing.as_bytes(), Some(id), Some(0x2000)).unwrap_err().contains("first directive"));
+        assert!(parse_pchtxt(missing.as_bytes(), Some(id), Some(0x2000))
+            .unwrap_err()
+            .contains("first directive"));
     }
 
     #[test]
@@ -898,9 +1134,16 @@ mod tests {
             format!("@nsobid-{id}\r\n@flag offset_shift 0x100\r\n@disabled\r\n1000 00\r\n@enabled\r\n1004 \"AB\\x43\"\r\n"),
         )
         .unwrap();
-        let (_, r, enabled) = parse_pchtxt(&std::fs::read(&path).unwrap(), Some(id), Some(0x2000)).unwrap();
+        let (_, r, enabled) =
+            parse_pchtxt(&std::fs::read(&path).unwrap(), Some(id), Some(0x2000)).unwrap();
         assert!(enabled);
-        assert_eq!(r, vec![Record { offset: 0x1104, bytes: b"ABC".to_vec() }]);
+        assert_eq!(
+            r,
+            vec![Record {
+                offset: 0x1104,
+                bytes: b"ABC".to_vec()
+            }]
+        );
         let all_off = format!("@nsobid-{id}\n@flag offset_shift 0x100\n@disabled\n1000 00\n");
         let (_, r, on) = parse_pchtxt(all_off.as_bytes(), Some(id), Some(0x2000)).unwrap();
         assert!(r.is_empty() && !on);
@@ -911,12 +1154,31 @@ mod tests {
         let id = "0123456789ABCDEF0123456789ABCDEF01234567";
         let base = format!("@nsobid-{id}\n@flag offset_shift 0x100\n");
         assert!(parse_pchtxt(format!("{base}1000 GG\n").as_bytes(), Some(id), None).is_err());
-        assert!(parse_pchtxt(format!("@nsobid-{id}\n20 00\n").as_bytes(), Some(id), None).unwrap_err().contains("header"));
-        assert!(parse_pchtxt(format!("{base}FFFFFFFF 00\n").as_bytes(), Some(id), Some(0x100)).unwrap_err().contains("past the end"));
-        assert!(parse_pchtxt(format!("{base}@what\n").as_bytes(), Some(id), None).unwrap_err().contains("unsupported directive"));
+        assert!(
+            parse_pchtxt(format!("@nsobid-{id}\n20 00\n").as_bytes(), Some(id), None)
+                .unwrap_err()
+                .contains("header")
+        );
+        assert!(parse_pchtxt(
+            format!("{base}FFFFFFFF 00\n").as_bytes(),
+            Some(id),
+            Some(0x100)
+        )
+        .unwrap_err()
+        .contains("past the end"));
+        assert!(
+            parse_pchtxt(format!("{base}@what\n").as_bytes(), Some(id), None)
+                .unwrap_err()
+                .contains("unsupported directive")
+        );
         // A file without offset_shift uses absolute uncompressed-NSO offsets,
         // which is also the IPSwitch format; it is valid, not an error.
-        let (_, r, on) = parse_pchtxt(format!("@nsobid-{id}\n1000 00\n").as_bytes(), Some(id), None).unwrap();
+        let (_, r, on) = parse_pchtxt(
+            format!("@nsobid-{id}\n1000 00\n").as_bytes(),
+            Some(id),
+            None,
+        )
+        .unwrap();
         assert!(on);
         assert_eq!(r[0].offset, 0x1000);
     }
@@ -934,13 +1196,24 @@ mod tests {
         std::fs::write(b.join(format!("{id}.ips")), ips(0x122, &[4, 5], false)).unwrap();
         let i = inspect(&mods, Some(id.into()), Some(0x1000));
         assert_eq!(i.errors().len(), 0, "{:?}", i.errors());
-        assert!(i.conflicts.iter().any(|c| c.start == 0x122 && c.end == 0x123 && c.differing));
+        assert!(i
+            .conflicts
+            .iter()
+            .any(|c| c.start == 0x122 && c.end == 0x123 && c.differing));
         // Same bytes at the same place is an overlap, not a conflict.
         let d2 = temp("inspect-same");
         std::fs::create_dir_all(d2.join("mods/Alpha/exefs")).unwrap();
         std::fs::create_dir_all(d2.join("mods/Beta/exefs")).unwrap();
-        std::fs::write(d2.join("mods/Alpha/exefs").join(format!("{id}.ips")), ips(0x120, &[1, 2], false)).unwrap();
-        std::fs::write(d2.join("mods/Beta/exefs").join(format!("{id}.ips")), ips(0x120, &[1, 2], false)).unwrap();
+        std::fs::write(
+            d2.join("mods/Alpha/exefs").join(format!("{id}.ips")),
+            ips(0x120, &[1, 2], false),
+        )
+        .unwrap();
+        std::fs::write(
+            d2.join("mods/Beta/exefs").join(format!("{id}.ips")),
+            ips(0x120, &[1, 2], false),
+        )
+        .unwrap();
         let i = inspect(&d2.join("mods"), Some(id.into()), Some(0x1000));
         assert!(i.can_build());
         assert!(i.conflicts.iter().any(|c| !c.differing));
@@ -952,9 +1225,21 @@ mod tests {
         let id = "0123456789ABCDEF0123456789ABCDEF01234567";
         let staged = d.join("staged");
         std::fs::create_dir_all(staged.join("exefs")).unwrap();
-        std::fs::write(staged.join("exefs").join(format!("{id}.ips")), ips(0x120, &[0xAA, 0xBB], false)).unwrap();
+        std::fs::write(
+            staged.join("exefs").join(format!("{id}.ips")),
+            ips(0x120, &[0xAA, 0xBB], false),
+        )
+        .unwrap();
         let mods = d.join("mods");
-        let installed = crate::mods::install_from(&staged, &mods, &crate::mods::Info { title: "Patch only".into(), ..Default::default() }).unwrap();
+        let installed = crate::mods::install_from(
+            &staged,
+            &mods,
+            &crate::mods::Info {
+                title: "Patch only".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(installed.mods, vec!["Patch only".to_string()]);
         assert!(installed.needs_build);
         assert!(!installed.exefs_only);
@@ -969,7 +1254,12 @@ mod tests {
         let bid = main_build_id(&main).unwrap();
         // The installed folder: a patch for another build installs switched
         // off, so its name is not fixed here.
-        let mut folder = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+        let mut folder = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
         // A patch for another build installs switched off; this test patches the copy directly.
         let name = folder.file_name().unwrap().to_string_lossy().into_owned();
         if let Some(on) = name.strip_prefix('_') {
@@ -987,7 +1277,11 @@ mod tests {
         assert_ne!(applied.original_sha256, applied.patched_sha256);
         let after = std::fs::read(&main).unwrap();
         assert_eq!(&after[0x120..0x122], &[0xAA, 0xBB]);
-        assert_eq!(std::fs::read(&dump).unwrap(), bytes, "the dump was not modified");
+        assert_eq!(
+            std::fs::read(&dump).unwrap(),
+            bytes,
+            "the dump was not modified"
+        );
         // A changed file changes the identity, and the build is stale.
         std::fs::write(&target, ips(0x124, &[0xCC], false)).unwrap();
         let changed = inspect(&mods, Some(bid), Some(0x400));
@@ -1003,11 +1297,19 @@ mod tests {
         bytes[NSO_FLAGS..NSO_FLAGS + 4].copy_from_slice(&0xBFu32.to_le_bytes());
         bytes[0x40..0x54].copy_from_slice(&(0..20).map(|i| i as u8).collect::<Vec<_>>());
         std::fs::write(&main, &bytes).unwrap();
-        let ins = inspect(&d.join("mods"), main_build_id(&main), Some(bytes.len() as u64));
+        let ins = inspect(
+            &d.join("mods"),
+            main_build_id(&main),
+            Some(bytes.len() as u64),
+        );
         let error = apply(&ins, &main).unwrap_err();
         assert!(error.contains("compressed NSO"), "{error}");
         assert!(error.contains("left unchanged"), "{error}");
-        assert_eq!(std::fs::read(&main).unwrap(), bytes, "a refused patch must not rewrite the input");
+        assert_eq!(
+            std::fs::read(&main).unwrap(),
+            bytes,
+            "a refused patch must not rewrite the input"
+        );
     }
 
     #[test]
@@ -1020,20 +1322,47 @@ mod tests {
         std::fs::write(&file, ips(0x120, &[1], false)).unwrap();
         let ins = inspect(&d.join("mods"), Some(id.into()), Some(0x1000));
         assert!(ins.has_active());
-        assert!(is_stale(&ins, None), "active patches and no recorded build must ask for a build");
-        let state = Audit { fingerprint: ins.fingerprint(), build_id: ins.main_build.clone(), ..Audit::default() };
+        assert!(
+            is_stale(&ins, None),
+            "active patches and no recorded build must ask for a build"
+        );
+        let state = Audit {
+            fingerprint: ins.fingerprint(),
+            build_id: ins.main_build.clone(),
+            ..Audit::default()
+        };
         assert!(!is_stale(&ins, Some(&state)));
         std::fs::write(&file, ips(0x120, &[2], false)).unwrap();
         let changed = inspect(&d.join("mods"), Some(id.into()), Some(0x1000));
-        assert!(is_stale(&changed, Some(&state)), "a changed patch must invalidate the build");
+        assert!(
+            is_stale(&changed, Some(&state)),
+            "a changed patch must invalidate the build"
+        );
         // Removing the patch also needs one rebuild to take it out of the exe.
         std::fs::remove_file(&file).unwrap();
-        let empty = inspect(&d.join("mods"), Some(state.build_id.clone().unwrap()), Some(0x1000));
+        let empty = inspect(
+            &d.join("mods"),
+            Some(state.build_id.clone().unwrap()),
+            Some(0x1000),
+        );
         assert!(!empty.has_active());
-        assert!(is_stale(&empty, Some(&state)), "removing the last patch must invalidate the build");
-        let empty_state = Audit { fingerprint: empty.fingerprint(), build_id: empty.main_build.clone(), ..Audit::default() };
-        assert!(!is_stale(&empty, Some(&empty_state)), "a build with no patches is current");
-        assert!(!is_stale(&empty, None), "a build with no patches and no recorded state is normal");
+        assert!(
+            is_stale(&empty, Some(&state)),
+            "removing the last patch must invalidate the build"
+        );
+        let empty_state = Audit {
+            fingerprint: empty.fingerprint(),
+            build_id: empty.main_build.clone(),
+            ..Audit::default()
+        };
+        assert!(
+            !is_stale(&empty, Some(&empty_state)),
+            "a build with no patches is current"
+        );
+        assert!(
+            !is_stale(&empty, None),
+            "a build with no patches and no recorded state is normal"
+        );
     }
 
     #[test]
@@ -1044,7 +1373,10 @@ mod tests {
         std::fs::create_dir_all(&ex).unwrap();
         std::fs::write(ex.join(format!("{id}.ips")), ips(0x120, &[1], false)).unwrap();
         let i = inspect(&d.join("mods"), Some(id.into()), Some(0x1000));
-        assert!(i.patches.is_empty(), "a switched-off mod must not contribute patches");
+        assert!(
+            i.patches.is_empty(),
+            "a switched-off mod must not contribute patches"
+        );
     }
 
     #[test]
@@ -1055,16 +1387,36 @@ mod tests {
         std::fs::create_dir_all(staged.join("romfs/GameData")).unwrap();
         std::fs::create_dir_all(staged.join("exefs")).unwrap();
         std::fs::write(staged.join("romfs/GameData/Person.bin"), b"x").unwrap();
-        std::fs::write(staged.join("exefs").join(format!("{id}.ips")), ips(0x120, &[1], false)).unwrap();
+        std::fs::write(
+            staged.join("exefs").join(format!("{id}.ips")),
+            ips(0x120, &[1], false),
+        )
+        .unwrap();
         let mods = d.join("mods");
-        let installed = crate::mods::install_from(&staged, &mods, &crate::mods::Info { title: "Mixed".into(), ..Default::default() }).unwrap();
+        let installed = crate::mods::install_from(
+            &staged,
+            &mods,
+            &crate::mods::Info {
+                title: "Mixed".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(installed.mods, vec!["Mixed".to_string()]);
         assert!(installed.needs_build && !installed.patch_only);
         let list = crate::mods::list(&mods);
         assert_eq!(list.len(), 1);
-        assert!(list[0].has_romfs && list[0].has_patches, "both halves must stay in one mod");
+        assert!(
+            list[0].has_romfs && list[0].has_patches,
+            "both halves must stay in one mod"
+        );
         // A patch for another build installs switched off: the folder name is not fixed here.
-        let folder = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+        let folder = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
         assert!(folder.join("romfs/GameData/Person.bin").is_file());
         assert!(folder.join("exefs").join(format!("{id}.ips")).is_file());
     }
@@ -1079,12 +1431,20 @@ mod tests {
         std::fs::write(ex.join(format!("{other}.ips")), ips(0x120, &[1], false)).unwrap();
         let i = inspect(&d.join("mods"), Some(id.into()), Some(0x1000));
         assert!(!i.can_build());
-        assert!(i.errors()[0].error.as_deref().unwrap_or("").contains("this main is"));
+        assert!(i.errors()[0]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("this main is"));
         let d2 = temp("nonmain");
         let ex2 = d2.join("mods/Foo/exefs");
         std::fs::create_dir_all(&ex2).unwrap();
         std::fs::write(ex2.join("sdk.ips"), ips(0x120, &[1], false)).unwrap();
         let i = inspect(&d2.join("mods"), Some(id.into()), Some(0x1000));
-        assert!(i.errors()[0].error.as_deref().unwrap_or("").contains("only main"));
+        assert!(i.errors()[0]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("only main"));
     }
 }

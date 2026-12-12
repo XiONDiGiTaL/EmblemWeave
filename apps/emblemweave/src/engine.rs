@@ -79,7 +79,8 @@ pub fn root() -> Option<PathBuf> {
 /// real answer (this copy has no engine), so the flag tells it apart from "not
 /// asked yet".
 fn root_cache() -> &'static std::sync::Mutex<(bool, Option<PathBuf>)> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<(bool, Option<PathBuf>)>> = std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<(bool, Option<PathBuf>)>> =
+        std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new((false, None)))
 }
 
@@ -563,7 +564,9 @@ fn exe_defect(path: &Path) -> Option<String> {
     };
     let mut dos = [0u8; 64];
     if file.read_exact(&mut dos).is_err() {
-        return Some(format!("is truncated at {len} bytes: it has no complete executable header"));
+        return Some(format!(
+            "is truncated at {len} bytes: it has no complete executable header"
+        ));
     }
     // The native Linux build is an ELF file, so the Windows-only checks below do
     // not apply to it. Accept a complete 64-bit little-endian x86-64 executable
@@ -578,11 +581,15 @@ fn exe_defect(path: &Path) -> Option<String> {
         }
         let e_type = u16::from_le_bytes([dos[16], dos[17]]);
         if e_type != 2 && e_type != 3 {
-            return Some(format!("is an ELF file of type {e_type}, not a linked executable"));
+            return Some(format!(
+                "is an ELF file of type {e_type}, not a linked executable"
+            ));
         }
         let machine = u16::from_le_bytes([dos[18], dos[19]]);
         if machine != 0x3e {
-            return Some(format!("is an ELF executable for machine {machine:#06x}, not x86-64"));
+            return Some(format!(
+                "is an ELF executable for machine {machine:#06x}, not x86-64"
+            ));
         }
         return None;
     }
@@ -591,11 +598,15 @@ fn exe_defect(path: &Path) -> Option<String> {
     }
     let pe_at = u32::from_le_bytes([dos[0x3c], dos[0x3d], dos[0x3e], dos[0x3f]]) as u64;
     if pe_at + 24 > len || file.seek(SeekFrom::Start(pe_at)).is_err() {
-        return Some(format!("is truncated at {len} bytes: its PE header starts past the end of the file"));
+        return Some(format!(
+            "is truncated at {len} bytes: its PE header starts past the end of the file"
+        ));
     }
     let mut coff = [0u8; 24];
     if file.read_exact(&mut coff).is_err() {
-        return Some(format!("is truncated at {len} bytes: its PE header is incomplete"));
+        return Some(format!(
+            "is truncated at {len} bytes: its PE header is incomplete"
+        ));
     }
     if &coff[0..4] != b"PE\0\0" {
         return Some("is not a Windows executable: it has no PE signature".to_string());
@@ -605,7 +616,9 @@ fn exe_defect(path: &Path) -> Option<String> {
         return Some("has no usable optional header, so it is not a linked image".to_string());
     }
     if pe_at + 24 + optional > len {
-        return Some(format!("is truncated at {len} bytes: its optional header is incomplete"));
+        return Some(format!(
+            "is truncated at {len} bytes: its optional header is incomplete"
+        ));
     }
     // A complete table is not enough: the optional header names the image kind,
     // and each section entry names a payload that has to be inside the file.
@@ -613,7 +626,9 @@ fn exe_defect(path: &Path) -> Option<String> {
     // and then dies in the Windows loader without a line of the game's log.
     let mut opt = [0u8; 64];
     if file.seek(SeekFrom::Start(pe_at + 24)).is_err() || file.read_exact(&mut opt).is_err() {
-        return Some(format!("is truncated at {len} bytes: its optional header is incomplete"));
+        return Some(format!(
+            "is truncated at {len} bytes: its optional header is incomplete"
+        ));
     }
     let magic = u16::from_le_bytes([opt[0], opt[1]]);
     if magic != 0x10b && magic != 0x20b {
@@ -641,11 +656,15 @@ fn exe_defect(path: &Path) -> Option<String> {
     let table_at = pe_at + 24 + optional;
     let table_end = table_at + u64::from(sections) * 40;
     if table_end > len {
-        return Some(format!("is truncated at {len} bytes: its section table needs {table_end} bytes"));
+        return Some(format!(
+            "is truncated at {len} bytes: its section table needs {table_end} bytes"
+        ));
     }
     let mut table = vec![0u8; sections as usize * 40];
     if file.seek(SeekFrom::Start(table_at)).is_err() || file.read_exact(&mut table).is_err() {
-        return Some(format!("is truncated at {len} bytes: its section table is incomplete"));
+        return Some(format!(
+            "is truncated at {len} bytes: its section table is incomplete"
+        ));
     }
     for (i, entry) in table.chunks_exact(40).enumerate() {
         let raw_size = u32::from_le_bytes([entry[16], entry[17], entry[18], entry[19]]);
@@ -1228,7 +1247,9 @@ pub const VS_INSTALL: &str = r#"winget install --id Microsoft.VisualStudio.2022.
 
 /// Whether winget is there to run that line at all.
 pub fn have_winget() -> bool {
-    crate::toolchain::path_dirs(&tool_path()).into_iter().any(|d| d.join("winget.exe").is_file())
+    crate::toolchain::path_dirs(&tool_path())
+        .into_iter()
+        .any(|d| d.join("winget.exe").is_file())
 }
 
 /// The runnable install lines for a list of registry names.
@@ -1486,7 +1507,10 @@ fn probe_python_env(python: &Path) -> PythonEnv {
         return PythonEnv::Missing;
     }
     let mut py_cmd = Command::new(python);
-    py_cmd.args(["-I", "-c", PYTHON_PROBE]).arg(python).stdin(Stdio::null());
+    py_cmd
+        .args(["-I", "-c", PYTHON_PROBE])
+        .arg(python)
+        .stdin(Stdio::null());
     hidden(&mut py_cmd);
     let output = py_cmd.output();
     match output {
@@ -1640,9 +1664,7 @@ fn last_build_target(lines: &[String]) -> Option<String> {
         } else if let Some(rest) = t.strip_prefix('[') {
             let end = rest.find(']')?;
             let rest = rest[end + 1..].trim();
-            rest.contains("Building ")
-                || rest.contains("Linking ")
-                || rest.contains("Generating ")
+            rest.contains("Building ") || rest.contains("Linking ") || rest.contains("Generating ")
         } else {
             false
         };
@@ -1685,9 +1707,7 @@ pub fn first_error_block(text: &str) -> Option<String> {
     for l in lines.take(6) {
         // Stop at the next progress line: the error's own text never starts with `--`.
         // Ninja's final summary is not part of the diagnostic either.
-        if l.trim_start().starts_with("--")
-            || l.trim_start().starts_with("ninja: build stopped")
-        {
+        if l.trim_start().starts_with("--") || l.trim_start().starts_with("ninja: build stopped") {
             break;
         }
         if !l.trim().is_empty() && block.len() < 7 {
@@ -2118,9 +2138,7 @@ fn external_build_root(root: &Path) -> Option<PathBuf> {
 /// listed and cleaned: the temporary fallback is left to the operating system.
 pub fn external_build_base() -> Option<PathBuf> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    local
-        .is_absolute()
-        .then(|| local.join("EmblemWeaveBuild"))
+    local.is_absolute().then(|| local.join("EmblemWeaveBuild"))
 }
 
 /// One external fallback build folder, identified by the checkout path in its
@@ -2200,8 +2218,8 @@ fn list_external_builds_in(base: &Path) -> Result<Vec<ExternalBuild>, String> {
     if !base.is_dir() {
         return Err(format!("{} is not a directory", base.display()));
     }
-    let entries = std::fs::read_dir(base)
-        .map_err(|e| format!("reading {}: {e}", base.display()))?;
+    let entries =
+        std::fs::read_dir(base).map_err(|e| format!("reading {}: {e}", base.display()))?;
     let mut builds = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -2228,10 +2246,10 @@ pub fn list_external_builds() -> Result<Vec<ExternalBuild>, String> {
 fn remove_external_build_in(base: &Path, dir: &Path) -> Result<(), String> {
     let _source = external_build_source(dir)
         .ok_or_else(|| format!("{} is not a marked external fallback build", dir.display()))?;
-    let base = std::fs::canonicalize(base)
-        .map_err(|e| format!("resolving {}: {e}", base.display()))?;
-    let target = std::fs::canonicalize(dir)
-        .map_err(|e| format!("resolving {}: {e}", dir.display()))?;
+    let base =
+        std::fs::canonicalize(base).map_err(|e| format!("resolving {}: {e}", base.display()))?;
+    let target =
+        std::fs::canonicalize(dir).map_err(|e| format!("resolving {}: {e}", dir.display()))?;
     if target.parent() != Some(base.as_path()) {
         return Err(format!(
             "refusing to remove {}: it is not directly inside {}",
@@ -2421,9 +2439,7 @@ fn run_env(
             .and_then(|b| b.clone())
             .unwrap_or_default()
             .into_iter()
-            .filter(|l| {
-                !l.trim().is_empty() && !l.trim_start().starts_with("ninja: build stopped")
-            })
+            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("ninja: build stopped"))
             .collect();
         // The Ninja line that names the object, depfile or PCH being built. It is
         // the only place a bare `path too long` says what path it refused, and it
@@ -2771,7 +2787,11 @@ fn fefw_stage_attempt(
         match (&*short_root, options.short_path) {
             (Some(ShortRoot::Junction(view)), true) => (view.path.as_path(), None),
             (Some(ShortRoot::External(dir)), true) => {
-                let config = if options.pch { "release" } else { PCH_FALLBACK_CONFIG };
+                let config = if options.pch {
+                    "release"
+                } else {
+                    PCH_FALLBACK_CONFIG
+                };
                 (build_view, Some(dir.join(config)))
             }
             _ => (build_view, None),
@@ -2906,10 +2926,7 @@ fn next_build_step(
             note: "the build path was too long; moving the fefw build to a short location".into(),
         });
     }
-    if current.stage == BuildStage::Fefw
-        && pch_failure(failure)
-        && current.pch
-        && !history.pch_off
+    if current.stage == BuildStage::Fefw && pch_failure(failure) && current.pch && !history.pch_off
     {
         let mut options = current.clone();
         options.pch = false;
@@ -3116,7 +3133,12 @@ fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let _ = std::fs::remove_file(to.join("main.sites"));
         }
-        Err(e) => return Err(format!("reading {}: {e}", from.join("main.sites").display())),
+        Err(e) => {
+            return Err(format!(
+                "reading {}: {e}",
+                from.join("main.sites").display()
+            ))
+        }
     }
     Ok(())
 }
@@ -3570,7 +3592,10 @@ pub(crate) fn ensure_translator_refs(ctx: &Ctx, root: &Path) -> Result<(), Strin
         return Ok(());
     }
     if refs.exists() {
-        ctx.log(format!("the shader translator checkout in {} is incomplete; cloning it again", refs.display()));
+        ctx.log(format!(
+            "the shader translator checkout in {} is incomplete; cloning it again",
+            refs.display()
+        ));
         let _ = std::fs::remove_dir_all(&refs);
     }
     let tmp = root.join("work").join("refs").join("ryubing.partial");
@@ -3578,26 +3603,51 @@ pub(crate) fn ensure_translator_refs(ctx: &Ctx, root: &Path) -> Result<(), Strin
     let mut last = String::new();
     for attempt in 1..=2 {
         let _ = std::fs::remove_dir_all(&tmp);
-        let result = run(ctx, root, "git", &["clone", "--quiet", "--filter=blob:none", "--no-checkout", SHADER_TRANSLATOR_URL, &tmp_arg])
-            .and_then(|()| run(ctx, root, "git", &["-C", &tmp_arg, "checkout", "--quiet", SHADER_TRANSLATOR_REV]))
-            .and_then(|()| {
-                if tmp.join(&project).is_file() {
-                    Ok(())
-                } else {
-                    Err(format!("the checkout has no {}", project.display()))
-                }
-            });
+        let result = run(
+            ctx,
+            root,
+            "git",
+            &[
+                "clone",
+                "--quiet",
+                "--filter=blob:none",
+                "--no-checkout",
+                SHADER_TRANSLATOR_URL,
+                &tmp_arg,
+            ],
+        )
+        .and_then(|()| {
+            run(
+                ctx,
+                root,
+                "git",
+                &["-C", &tmp_arg, "checkout", "--quiet", SHADER_TRANSLATOR_REV],
+            )
+        })
+        .and_then(|()| {
+            if tmp.join(&project).is_file() {
+                Ok(())
+            } else {
+                Err(format!("the checkout has no {}", project.display()))
+            }
+        });
         match result {
             Ok(()) => {
-                std::fs::rename(&tmp, &refs)
-                    .map_err(|e| format!("moving the shader translator checkout into {}: {e}", refs.display()))?;
+                std::fs::rename(&tmp, &refs).map_err(|e| {
+                    format!(
+                        "moving the shader translator checkout into {}: {e}",
+                        refs.display()
+                    )
+                })?;
                 return Ok(());
             }
             Err(e) => {
                 last = e;
                 let _ = std::fs::remove_dir_all(&tmp);
                 if attempt < 2 {
-                    ctx.log(format!("the shader translator checkout failed; trying once more ({last})"));
+                    ctx.log(format!(
+                        "the shader translator checkout failed; trying once more ({last})"
+                    ));
                 }
             }
         }
@@ -3869,8 +3919,8 @@ fn adopt_quiver_carried_build_in(install: &Path, engine: &Path, dir: &Path, rele
 /// The write behind [`mark_build_carried`]: replaces `carried_by` in `dir`'s `fefw.ini`, preserving every other key.
 fn carry_build_forward(dir: &Path, release: &str) -> Result<(), String> {
     let ini = dir.join("fefw.ini");
-    let text = std::fs::read_to_string(&ini)
-        .map_err(|e| format!("reading {}: {e}", ini.display()))?;
+    let text =
+        std::fs::read_to_string(&ini).map_err(|e| format!("reading {}: {e}", ini.display()))?;
     let updated = set_ini_value(&text, "engine", "carried_by", release);
     std::fs::write(&ini, updated).map_err(|e| format!("writing {}: {e}", ini.display()))
 }
@@ -4160,7 +4210,11 @@ fn build_jobs() -> (usize, String) {
 
 /// The decision behind [`build_jobs`], with the machine passed in so the
 /// low-memory and override cases can be tested without a second PC.
-fn choose_jobs(logical: usize, available: Option<u64>, override_jobs: Option<usize>) -> (usize, String) {
+fn choose_jobs(
+    logical: usize,
+    available: Option<u64>,
+    override_jobs: Option<usize>,
+) -> (usize, String) {
     const GIB: u64 = 1024 * 1024 * 1024;
     let logical = logical.max(1);
     if let Some(jobs) = override_jobs.filter(|n| (1..=64).contains(n)) {
@@ -4168,7 +4222,10 @@ fn choose_jobs(logical: usize, available: Option<u64>, override_jobs: Option<usi
     }
     let cpu_limit = logical.saturating_sub(2).max(1).min(32);
     let Some(bytes) = available else {
-        return (cpu_limit, format!("{logical} logical CPUs; available memory unknown"));
+        return (
+            cpu_limit,
+            format!("{logical} logical CPUs; available memory unknown"),
+        );
     };
     let usable = bytes.saturating_sub(2 * GIB);
     let memory_limit = (usable / (3 * GIB / 2)).max(1).min(32) as usize;
@@ -4277,7 +4334,11 @@ fn build_steps(
     // Deep here: a same-size substitution passes the Overview's fast check, and this is the one place where a wrong
     // compiler or linker would be executed.
     let damage = crate::portable::damage_deep();
-    let blocking: Vec<_> = damage.iter().filter(|d| d.blocks_build()).cloned().collect();
+    let blocking: Vec<_> = damage
+        .iter()
+        .filter(|d| d.blocks_build())
+        .cloned()
+        .collect();
     if let Some(note) = crate::portable::damage_note_for(&blocking) {
         return Err(note);
     }
@@ -4306,15 +4367,33 @@ fn build_steps(
     for v in &verifications {
         match v.status {
             crate::toolchain_manager::VerificationStatus::Verified => {
-                ctx.log(format!("Tool '{}': verified ({})", v.tool_name, v.found_version.as_deref().unwrap_or("unknown")));
+                ctx.log(format!(
+                    "Tool '{}': verified ({})",
+                    v.tool_name,
+                    v.found_version.as_deref().unwrap_or("unknown")
+                ));
             }
             crate::toolchain_manager::VerificationStatus::VersionMismatch => {
-                ctx.log(format!("Tool '{}': version mismatch - found {}, expected >= {}", v.tool_name, v.found_version.as_deref().unwrap_or("unknown"), v.expected_version));
+                ctx.log(format!(
+                    "Tool '{}': version mismatch - found {}, expected >= {}",
+                    v.tool_name,
+                    v.found_version.as_deref().unwrap_or("unknown"),
+                    v.expected_version
+                ));
             }
             crate::toolchain_manager::VerificationStatus::ChecksumMismatch => {
-                ctx.log(format!("Tool '{}': CHECKSUM MISMATCH - expected {}, got different", v.tool_name, v.expected_version));
-                if matches!(v.tool_name.as_str(), "clang_cl" | "lld_link" | "cmake" | "ninja") {
-                    return Err(format!("Critical tool '{}' has checksum mismatch. Reinstall it.", v.tool_name));
+                ctx.log(format!(
+                    "Tool '{}': CHECKSUM MISMATCH - expected {}, got different",
+                    v.tool_name, v.expected_version
+                ));
+                if matches!(
+                    v.tool_name.as_str(),
+                    "clang_cl" | "lld_link" | "cmake" | "ninja"
+                ) {
+                    return Err(format!(
+                        "Critical tool '{}' has checksum mismatch. Reinstall it.",
+                        v.tool_name
+                    ));
                 }
             }
             crate::toolchain_manager::VerificationStatus::Missing => {
@@ -4337,7 +4416,11 @@ fn build_steps(
                         v.error.as_ref().unwrap_or(&String::new())
                     ));
                 }
-                ctx.log(format!("Optional tool '{}' not found: {}", v.tool_name, v.error.as_ref().unwrap_or(&String::new())));
+                ctx.log(format!(
+                    "Optional tool '{}' not found: {}",
+                    v.tool_name,
+                    v.error.as_ref().unwrap_or(&String::new())
+                ));
             }
             _ => {}
         }
@@ -4390,9 +4473,18 @@ fn build_steps(
     });
 
     // Prepare build environment using ToolchainManager
-    let resolved_env = toolchain_mgr.prepare_build_env().map_err(|e| e.to_string())?;
+    let resolved_env = toolchain_mgr
+        .prepare_build_env()
+        .map_err(|e| e.to_string())?;
 
-    ctx.log(format!("toolchain: {}", resolved_env.iter().map(|(k,v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("; ")));
+    ctx.log(format!(
+        "toolchain: {}",
+        resolved_env
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect::<Vec<_>>()
+            .join("; ")
+    ));
     ctx.log(format!("toolchain fingerprint: {}", fingerprint));
     for (name, value) in crate::toolchain::stale_env() {
         ctx.log(format!("ignoring the inherited {name}={value}: it would point the build at a toolchain or Python environment that was not checked"));
@@ -4412,7 +4504,9 @@ fn build_steps(
     ));
 
     // Stage 0: Python environment (now with event emission)
-    event_emitter.stage_started("python_env", "Python environment", 1, 8).ok();
+    event_emitter
+        .stage_started("python_env", "Python environment", 1, 8)
+        .ok();
     // ... rest of build stages will emit events
     let venv = root.join("tools").join(".venv");
     let python = venv.join("Scripts").join("python.exe");
@@ -4423,7 +4517,9 @@ fn build_steps(
     // carried copy is absent, and either base must pass the venv/ensurepip/ssl capability probe. The existing environment
     // is reused only after it proves it is the interpreter the launcher starts, is a venv, and imports every player
     // package. Its own pip is used, never a global Python's.
-    event_emitter.stage_started("python_env", "Python environment", 1, 8).ok();
+    event_emitter
+        .stage_started("python_env", "Python environment", 1, 8)
+        .ok();
     ctx.start(0);
     match probe_python_env(&python) {
         PythonEnv::Healthy {
@@ -4431,8 +4527,12 @@ fn build_steps(
             executable,
         } => {
             ctx.log(format!("Python environment: {executable} (Python {version}) passed the interpreter and import probe"));
-            event_emitter.stage_progress("python_env", 1.0, "already set up").ok();
-            event_emitter.stage_completed("python_env", true, Some("already set up".to_string())).ok();
+            event_emitter
+                .stage_progress("python_env", 1.0, "already set up")
+                .ok();
+            event_emitter
+                .stage_completed("python_env", true, Some("already set up".to_string()))
+                .ok();
             ctx.end(0, StageStatus::Skipped, "already set up");
         }
         found => {
@@ -4452,7 +4552,9 @@ fn build_steps(
                     venv.display()
                 ));
             }
-            event_emitter.stage_progress("python_env", 0.1, "removing old environment").ok();
+            event_emitter
+                .stage_progress("python_env", 0.1, "removing old environment")
+                .ok();
             remove_engine_venv(&root)?;
             // The interpreter the build must use: the carried full Python (it ships venv and pip), never a 3.13 that
             // uv would download. A carried copy that cannot make a venv is reported instead of falling through to a
@@ -4479,7 +4581,9 @@ fn build_steps(
                     return Err(detail);
                 }
             }
-            event_emitter.stage_progress("python_env", 0.3, "creating venv").ok();
+            event_emitter
+                .stage_progress("python_env", 0.3, "creating venv")
+                .ok();
             let mut venv_args = base.leading.clone();
             venv_args.extend(["-m", "venv", "tools\\.venv"]);
             run(ctx, &root, &base_path, &venv_args).map_err(|e| {
@@ -4487,7 +4591,9 @@ fn build_steps(
                     "creating tools\\.venv with {base_path} failed: {e}. The interpreter must support venv and ensurepip; run EmblemWeave.exe --fetch-tools to replace the carried Python, then press Build the game again."
                 )
             })?;
-            event_emitter.stage_progress("python_env", 0.6, "installing requirements").ok();
+            event_emitter
+                .stage_progress("python_env", 0.6, "installing requirements")
+                .ok();
             let used_uv = which_tool("uv");
             if used_uv {
                 ctx.log("uv is available: it installs the player requirements into tools\\.venv, after the carried Python created the venv");
@@ -4527,7 +4633,9 @@ fn build_steps(
                     ],
                 )?;
             }
-            event_emitter.stage_progress("python_env", 0.9, "verifying environment").ok();
+            event_emitter
+                .stage_progress("python_env", 0.9, "verifying environment")
+                .ok();
             match probe_python_env(&python) {
                 PythonEnv::Healthy {
                     version,
@@ -4540,13 +4648,17 @@ fn build_steps(
                         "tools\\.venv ready (pip)"
                     };
                     event_emitter.stage_progress("python_env", 1.0, detail).ok();
-                    event_emitter.stage_completed("python_env", true, Some(detail.to_string())).ok();
+                    event_emitter
+                        .stage_completed("python_env", true, Some(detail.to_string()))
+                        .ok();
                     ctx.end(0, StageStatus::Done, detail);
                 }
                 failed => {
                     let why = failed.reason();
                     event_emitter.stage_failed("python_env", &why).ok();
-                    event_emitter.stage_completed("python_env", false, Some(why.clone())).ok();
+                    event_emitter
+                        .stage_completed("python_env", false, Some(why.clone()))
+                        .ok();
                     ctx.end(0, StageStatus::Failed, why.clone());
                     return Err(format!(
                         "tools\\.venv was created but does not pass the Python probe: {why}. Delete {} and press Build the game again; do not uninstall other Python versions, because only this generated environment is replaced.",
@@ -4611,7 +4723,9 @@ fn build_steps(
     let (patch_plan, patch_applied) = match patch_lifted_exefs(&root, &mods_dir) {
         Ok(done) => done,
         Err(PatchStop::Refused(why)) => {
-            event_emitter.stage_failed("exefs", "patches cannot be applied").ok();
+            event_emitter
+                .stage_failed("exefs", "patches cannot be applied")
+                .ok();
             return Err(format!(
                 "the installed ExeFS patches cannot be applied, so the build stopped before lifting any code:\n{why}"
             ));
@@ -4645,21 +4759,26 @@ fn build_steps(
         }
     );
     event_emitter.stage_progress("exefs", 1.0, &detail).ok();
-    event_emitter.stage_completed("exefs", true, Some(detail.clone())).ok();
-    ctx.end(
-        1,
-        StageStatus::Done,
-        detail,
-    );
+    event_emitter
+        .stage_completed("exefs", true, Some(detail.clone()))
+        .ok();
+    ctx.end(1, StageStatus::Done, detail);
 
     // 3. Game code: ninja rebuilds only what changed.
-    event_emitter.stage_started("recompile", "Recompile the game code", 3, 8).ok();
+    event_emitter
+        .stage_started("recompile", "Recompile the game code", 3, 8)
+        .ok();
     ctx.start(2);
     // NASM is a required build tool now (issue #101), so the requirements page stops a normal build before this point. Keep the
     // warning for a build started outside the launcher, where CMake still falls back to the C-only decoder.
     if !which_nasm() {
         ctx.log("NASM is not installed: the AV1 decoder is built in C only, so cutscene movies play slower");
-        event_emitter.warning(Some("recompile"), "NASM not installed: AV1 decoder built in C only").ok();
+        event_emitter
+            .warning(
+                Some("recompile"),
+                "NASM not installed: AV1 decoder built in C only",
+            )
+            .ok();
     }
     // A build folder made with another compiler, generator or toolchain file
     // cannot be reused, and CMake says only "Build files cannot be regenerated
@@ -4720,19 +4839,19 @@ fn build_steps(
                 forced
             }
             None => {
-                ctx.log(format!(
-                    "cpu build: {} ({})",
-                    best.key(),
-                    best.label()
-                ));
+                ctx.log(format!("cpu build: {} ({})", best.key(), best.label()));
                 best
             }
         },
         Err(why) => {
-            return Err(format!("{why}\n\nThe game cannot be built for this processor."));
+            return Err(format!(
+                "{why}\n\nThe game cannot be built for this processor."
+            ));
         }
     };
-    event_emitter.stage_progress("recompile", 0.1, "preparing build environment").ok();
+    event_emitter
+        .stage_progress("recompile", 0.1, "preparing build environment")
+        .ok();
     // The scripts must not run vcvars64 again: run_env passes the environment toolchain::init already ran it for
     // (INCLUDE, LIB and PATH), and a second run costs about 2 s per nx_env.cmd call, expands a long PATH past cmd's
     // 8191-character line limit, and could pick a different toolset than the one validated before the build.
@@ -4847,7 +4966,9 @@ fn build_steps(
         }
         Ok(())
     };
-    event_emitter.stage_progress("recompile", 0.3, "starting build_game.cmd").ok();
+    event_emitter
+        .stage_progress("recompile", 0.3, "starting build_game.cmd")
+        .ok();
     let built = build_with_repairs(
         &mut active_builds,
         BuildLayout::SingleBuild,
@@ -4877,7 +4998,9 @@ fn build_steps(
         .filter(|m| !libs.join(format!("fefw_{m}.lib")).is_file())
         .collect();
     if !absent.is_empty() {
-        event_emitter.stage_failed("recompile", "missing libraries").ok();
+        event_emitter
+            .stage_failed("recompile", "missing libraries")
+            .ok();
         return Err(format!(
             "the recompile wrote no libraries for {} in {}; its log above says why (usually a compiler or Visual Studio C++ problem, or a full disk)",
             absent.join(", "),
@@ -4886,28 +5009,34 @@ fn build_steps(
     }
     let detail = format!("six modules compiled ({jobs} jobs)");
     event_emitter.stage_progress("recompile", 1.0, &detail).ok();
-    event_emitter.stage_completed("recompile", true, Some(detail.clone())).ok();
-    ctx.end(
-        2,
-        StageStatus::Done,
-        detail,
-    );
+    event_emitter
+        .stage_completed("recompile", true, Some(detail.clone()))
+        .ok();
+    ctx.end(2, StageStatus::Done, detail);
 
     // 4. Texture transcoders. `-ExecutionPolicy Bypass` is not optional: on a PC
     // whose policy is RemoteSigned or AllSigned, PowerShell refuses to load
     // these unsigned scripts and the step fails with a SecurityError instead of
     // running, which is what issue 2's second report shows.
-    event_emitter.stage_started("textures", "Texture transcoders", 4, 8).ok();
+    event_emitter
+        .stage_started("textures", "Texture transcoders", 4, 8)
+        .ok();
     ctx.start(3);
     // Not "the folder has something in it": each pinned source is checked by name, because a fetch that stopped
     // halfway leaves a folder that exists and cannot be built. ISPC is only for the developer `-Ispc` build.
     if textures_fetched(&root) {
-        event_emitter.stage_progress("textures", 1.0, "already fetched").ok();
-        event_emitter.stage_completed("textures", true, Some("already fetched".to_string())).ok();
+        event_emitter
+            .stage_progress("textures", 1.0, "already fetched")
+            .ok();
+        event_emitter
+            .stage_completed("textures", true, Some("already fetched".to_string()))
+            .ok();
         ctx.end(3, StageStatus::Skipped, "already fetched");
     } else {
         ctx.log("the texture sources are missing or incomplete; fetching the pinned versions");
-        event_emitter.stage_progress("textures", 0.2, "fetching texture sources").ok();
+        event_emitter
+            .stage_progress("textures", 0.2, "fetching texture sources")
+            .ok();
         run(
             ctx,
             &root,
@@ -4920,31 +5049,39 @@ fn build_steps(
                 "tools\\textures\\scripts\\fetch_third_party.ps1",
             ],
         )?;
-        event_emitter.stage_progress("textures", 0.8, "verifying fetched sources").ok();
+        event_emitter
+            .stage_progress("textures", 0.8, "verifying fetched sources")
+            .ok();
         if !textures_fetched(&root) {
-            event_emitter.stage_failed("textures", "fetched sources incomplete").ok();
+            event_emitter
+                .stage_failed("textures", "fetched sources incomplete")
+                .ok();
             return Err("the texture sources were fetched but are still incomplete. tools\\textures\\third_party needs astc-encoder and bc7enc_rdo; delete that folder and press Build the game again".into());
         }
         let detail = "astc-encoder and bc7enc_rdo fetched and checked";
         event_emitter.stage_progress("textures", 1.0, detail).ok();
-        event_emitter.stage_completed("textures", true, Some(detail.to_string())).ok();
-        ctx.end(
-            3,
-            StageStatus::Done,
-            detail,
-        );
+        event_emitter
+            .stage_completed("textures", true, Some(detail.to_string()))
+            .ok();
+        ctx.end(3, StageStatus::Done, detail);
     }
 
     // 5. fefw.exe.
-    event_emitter.stage_started("fefw_exe", "Build fefw.exe", 5, 8).ok();
+    event_emitter
+        .stage_started("fefw_exe", "Build fefw.exe", 5, 8)
+        .ok();
     ctx.start(4);
     // 4b. Pinned CMake sources. The runtime configure fetches six archives into NXRT_DEPS_DIR; carry them first, so a
     // build after this one needs no network and a failed download fails here with the URL instead of inside CMake's
     // output. `build_fefw.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
-    event_emitter.stage_progress("fefw_exe", 0.02, "checking pinned CMake sources").ok();
+    event_emitter
+        .stage_progress("fefw_exe", 0.02, "checking pinned CMake sources")
+        .ok();
     ctx.log("checking the six pinned CMake sources (SDL3, zstd, ImGui, Vulkan-Headers, volk, VMA)");
     let fetch_deps = crate::portable::ensure_fetchcontent_archives(&|frac, line| {
-        event_emitter.stage_progress("fefw_exe", 0.02 + frac * 0.03, &line).ok();
+        event_emitter
+            .stage_progress("fefw_exe", 0.02 + frac * 0.03, &line)
+            .ok();
         ctx.log(line);
     })?;
     ctx.log(format!("pinned CMake sources: {}", fetch_deps.display()));
@@ -5013,7 +5150,9 @@ fn build_steps(
             crate::toolchain::clear_cache(&dir.path());
         }
     }
-    event_emitter.stage_progress("fefw_exe", 0.2, "checking build cache").ok();
+    event_emitter
+        .stage_progress("fefw_exe", 0.2, "checking build cache")
+        .ok();
     build_with_repairs(
         &mut active_builds,
         BuildLayout::Configurations,
@@ -5022,7 +5161,9 @@ fn build_steps(
         fefw,
         |m| ctx.log(m),
     )?;
-    event_emitter.stage_progress("fefw_exe", 0.8, "cleaning up linker temps").ok();
+    event_emitter
+        .stage_progress("fefw_exe", 0.8, "cleaning up linker temps")
+        .ok();
     // lld keeps its scratch files when a link is interrupted (a cancelled build, a
     // crash). They are never read again and one build folder had eight of them at
     // 1.2 GB. A successful link means they are dead weight, so take them with it.
@@ -5053,7 +5194,9 @@ fn build_steps(
     let _ = brand_game();
     // Only a file the launcher can actually start counts as a built game.
     if let Err(e) = verify_game_exe(&root) {
-        event_emitter.stage_failed("fefw_exe", "fefw.exe is missing or damaged").ok();
+        event_emitter
+            .stage_failed("fefw_exe", "fefw.exe is missing or damaged")
+            .ok();
         return Err(e);
     }
     // The Mods and Overview pages compare installed mods' hook sites against this list. The game build copies it at
@@ -5061,15 +5204,21 @@ fn build_steps(
     // into, so the list this build was handed is stamped beside the executable that was just built: a successful
     // rebuild must never leave the pages asking for another one (GameBanana 743476).
     if let Err(e) = crate::sites::stamp(&root, &site_list) {
-        ctx.log(format!("the built game's site list could not be written: {e}"));
+        ctx.log(format!(
+            "the built game's site list could not be written: {e}"
+        ));
     }
     let detail = "fefw.exe built";
     event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
-    event_emitter.stage_completed("fefw_exe", true, Some(detail.to_string())).ok();
+    event_emitter
+        .stage_completed("fefw_exe", true, Some(detail.to_string()))
+        .ok();
     ctx.end(4, StageStatus::Done, detail);
 
     // 6. Shader translator.
-    event_emitter.stage_started("shader_translator", "Shader translator", 6, 8).ok();
+    event_emitter
+        .stage_started("shader_translator", "Shader translator", 6, 8)
+        .ok();
     ctx.start(5);
     let harness = root
         .join("tools")
@@ -5082,16 +5231,20 @@ fn build_steps(
     let bundled = bundled_harness_in(&root);
     if let Some(exe) = &bundled {
         let detail = format!("using the one in the zip: {}", exe.display());
-        event_emitter.stage_progress("shader_translator", 1.0, &detail).ok();
-        event_emitter.stage_completed("shader_translator", true, Some(detail.clone())).ok();
-        ctx.end(
-            5,
-            StageStatus::Skipped,
-            detail,
-        );
+        event_emitter
+            .stage_progress("shader_translator", 1.0, &detail)
+            .ok();
+        event_emitter
+            .stage_completed("shader_translator", true, Some(detail.clone()))
+            .ok();
+        ctx.end(5, StageStatus::Skipped, detail);
     } else if harness.is_file() {
-        event_emitter.stage_progress("shader_translator", 1.0, "already built").ok();
-        event_emitter.stage_completed("shader_translator", true, Some("already built".to_string())).ok();
+        event_emitter
+            .stage_progress("shader_translator", 1.0, "already built")
+            .ok();
+        event_emitter
+            .stage_completed("shader_translator", true, Some("already built".to_string()))
+            .ok();
         ctx.end(5, StageStatus::Skipped, "already built");
     } else {
         // Every release zip carries the published translator, so reaching this point means the engine folder came from a
@@ -5136,10 +5289,34 @@ fn build_steps(
         };
         let build_shaders = staged.clone().unwrap_or_else(|| shaders.clone());
         ensure_translator_refs(ctx, &root)?;
-        let setup = build_shaders.join("scripts").join("setup_ryujinx.ps1").display().to_string();
-        let refs = root.join("work").join("refs").join("ryubing").display().to_string();
-        event_emitter.stage_progress("shader_translator", 0.3, "setting up Ryujinx references").ok();
-        run(ctx, &root, shell(), &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &setup, "-Ryubing", &refs])?;
+        let setup = build_shaders
+            .join("scripts")
+            .join("setup_ryujinx.ps1")
+            .display()
+            .to_string();
+        let refs = root
+            .join("work")
+            .join("refs")
+            .join("ryubing")
+            .display()
+            .to_string();
+        event_emitter
+            .stage_progress("shader_translator", 0.3, "setting up Ryujinx references")
+            .ok();
+        run(
+            ctx,
+            &root,
+            shell(),
+            &[
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &setup,
+                "-Ryubing",
+                &refs,
+            ],
+        )?;
         // "SDK not found" comes back as an HRESULT and a documentation link; name the piece that is missing instead, because a
         // .NET runtime alone satisfies `dotnet.exe` but cannot build a net10.0 project.
         let csproj = build_shaders
@@ -5147,7 +5324,13 @@ fn build_steps(
             .join("SpirvHarness.csproj")
             .display()
             .to_string();
-        event_emitter.stage_progress("shader_translator", 0.5, "building SpirvHarness with dotnet").ok();
+        event_emitter
+            .stage_progress(
+                "shader_translator",
+                0.5,
+                "building SpirvHarness with dotnet",
+            )
+            .ok();
         run(ctx, &root, "dotnet", &["build", &csproj, "-c", "Release"]).map_err(|e| {
             let lower = e.to_lowercase();
             if lower.contains("sdk-not-found") || e.contains("0x8000809b") || lower.contains("sdk not found") {
@@ -5184,8 +5367,12 @@ fn build_steps(
             ));
         }
         let detail = "spirv_harness built";
-        event_emitter.stage_progress("shader_translator", 1.0, detail).ok();
-        event_emitter.stage_completed("shader_translator", true, Some(detail.to_string())).ok();
+        event_emitter
+            .stage_progress("shader_translator", 1.0, detail)
+            .ok();
+        event_emitter
+            .stage_completed("shader_translator", true, Some(detail.to_string()))
+            .ok();
         ctx.end(5, StageStatus::Done, detail);
     }
 
@@ -5198,7 +5385,9 @@ fn build_steps(
     // that as done is what produced the black screens in issues #12 and #15: the
     // game found no translated shader for 598 programs, skipped every draw and
     // presented black frames at 60 fps with the audio playing.
-    event_emitter.stage_started("shaders", "Translate the shaders", 7, 8).ok();
+    event_emitter
+        .stage_started("shaders", "Translate the shaders", 7, 8)
+        .ok();
     ctx.start(6);
     let corpus = root.join("work").join("shaders").join("corpus");
     let spirv = root.join("work").join("shaders").join("spirv");
@@ -5236,7 +5425,9 @@ fn build_steps(
             .join("exefs")
             .display()
             .to_string();
-        event_emitter.stage_progress("shaders", 0.1, "extracting shader corpus").ok();
+        event_emitter
+            .stage_progress("shaders", 0.1, "extracting shader corpus")
+            .ok();
         run(
             ctx,
             &root,
@@ -5274,9 +5465,15 @@ fn build_steps(
                 report.failed_summary()
             ),
         );
-        let detail = format!("all {} shaders translated{}", report.expected, report.failed_summary());
+        let detail = format!(
+            "all {} shaders translated{}",
+            report.expected,
+            report.failed_summary()
+        );
         event_emitter.stage_progress("shaders", 1.0, &detail).ok();
-        event_emitter.stage_completed("shaders", true, Some(detail.clone())).ok();
+        event_emitter
+            .stage_completed("shaders", true, Some(detail.clone()))
+            .ok();
     } else {
         ctx.log(format!(
             "{} of {} shaders have no SPIR-V ({} translated, {} the translator cannot handle); translating the missing ones",
@@ -5292,7 +5489,13 @@ fn build_steps(
         let mut last = report.missing.len();
         for attempt in 1..=3 {
             // --only-missing: the 12 000 blocks already translated are not redone.
-            event_emitter.stage_progress("shaders", 0.3 + (attempt as f32 * 0.2), &format!("translator attempt {}/3", attempt)).ok();
+            event_emitter
+                .stage_progress(
+                    "shaders",
+                    0.3 + (attempt as f32 * 0.2),
+                    &format!("translator attempt {}/3", attempt),
+                )
+                .ok();
             if let Err(e) = run_translator(ctx, &root, &bundled, &harness) {
                 ctx.log(format!("translator attempt {attempt} ended early: {e}"));
             }
@@ -5308,7 +5511,9 @@ fn build_steps(
         }
         if !report.missing.is_empty() {
             let first: Vec<&str> = report.missing.iter().take(5).map(String::as_str).collect();
-            event_emitter.stage_failed("shaders", "shaders still missing").ok();
+            event_emitter
+                .stage_failed("shaders", "shaders still missing")
+                .ok();
             return Err(format!(
                 "{} of {} shaders still have no SPIR-V (first: {}). Without them the game links no program, skips every draw and presents black frames \
                  with the audio still playing. The translator's report is {}; send it with a diagnostics report.",
@@ -5318,18 +5523,22 @@ fn build_steps(
                 spirv.join("results.tsv").display()
             ));
         }
-        let detail = format!("{} shaders translated{}", report.expected, report.failed_summary());
-        event_emitter.stage_progress("shaders", 1.0, &detail).ok();
-        event_emitter.stage_completed("shaders", true, Some(detail.clone())).ok();
-        ctx.end(
-            6,
-            StageStatus::Done,
-            detail,
+        let detail = format!(
+            "{} shaders translated{}",
+            report.expected,
+            report.failed_summary()
         );
+        event_emitter.stage_progress("shaders", 1.0, &detail).ok();
+        event_emitter
+            .stage_completed("shaders", true, Some(detail.clone()))
+            .ok();
+        ctx.end(6, StageStatus::Done, detail);
     }
 
     // 8. fefw.ini.
-    event_emitter.stage_started("fefw_ini", "Write fefw.ini", 8, 8).ok();
+    event_emitter
+        .stage_started("fefw_ini", "Write fefw.ini", 8, 8)
+        .ok();
     ctx.start(7);
     let dir = run_dir().ok_or(crate::platform::NO_DATA_DIR)?;
     let save_dir = Config::save_dir().ok_or(crate::platform::NO_DATA_DIR)?;
@@ -5349,12 +5558,10 @@ fn build_steps(
     std::fs::write(dir.join("fefw.ini"), ini).map_err(|e| format!("writing fefw.ini: {e}"))?;
     let detail = format!("{}", dir.join("fefw.ini").display());
     event_emitter.stage_progress("fefw_ini", 1.0, &detail).ok();
-    event_emitter.stage_completed("fefw_ini", true, Some(detail.clone())).ok();
-    ctx.end(
-        7,
-        StageStatus::Done,
-        detail,
-    );
+    event_emitter
+        .stage_completed("fefw_ini", true, Some(detail.clone()))
+        .ok();
+    ctx.end(7, StageStatus::Done, detail);
     // The executable is current only after the whole build succeeded. Recording
     // this identity here is what lets Play tell a fresh build from a stale one.
     if let Err(e) = crate::patches::record(&patch_plan, &patch_applied) {
@@ -5386,7 +5593,10 @@ fn build_steps(
     drop(event_emitter);
     // A stdout nobody drains must not turn a finished build into a hang either: wait for the writer, but stop
     // waiting if it is stuck and let it finish on its own.
-    if events_done_rx.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
+    if events_done_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .is_err()
+    {
         ctx.log("the structured build output is not being read; finishing without waiting for it");
     }
     drop(consumer_handle);
@@ -5633,7 +5843,9 @@ pub fn sdk() -> Sdk {
     let mut cache = SDK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE borrowing sdk
     let should_rescan = cache.sdk.is_some()
-        && cache.last_scan.is_some_and(|last| last.elapsed() >= SDK_CACHE_TTL)
+        && cache
+            .last_scan
+            .is_some_and(|last| last.elapsed() >= SDK_CACHE_TTL)
         && !cache.scan_started;
     if should_rescan {
         start_background_sdk_scan(&mut cache);
@@ -5997,7 +6209,11 @@ pub fn sync_save_dir(run_dir: &Path) -> Result<(), String> {
             let path = Path::new(raw);
             #[cfg(target_os = "linux")]
             let current_path = crate::linux::host_path(raw).unwrap_or_else(|| {
-                if path.is_absolute() { path.to_path_buf() } else { run_dir.join(path) }
+                if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    run_dir.join(path)
+                }
             });
             #[cfg(not(target_os = "linux"))]
             let current_path = if path.is_absolute() {
@@ -6377,7 +6593,10 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
     );
     // The game-specific ultrawide hooks. `auto` is the runtime's own default;
     // `off` is the switch F1 exposes, and it is never forced back on here.
-    d.insert("fefw.ultrawide".into(), if g.ultrawide { "auto" } else { "off" }.into());
+    d.insert(
+        "fefw.ultrawide".into(),
+        if g.ultrawide { "auto" } else { "off" }.into(),
+    );
     // Never ask the engine for an upscaler whose DLLs are not there: the run
     // folder is created by this launcher, so it is the one place they can be,
     // and a mode the engine cannot load is a black picture with working sound.
@@ -6395,7 +6614,10 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         other => other,
     };
     d.insert("upscale.mode".into(), mode.into());
-    d.insert("media.movie_decoder".into(), video_decoder_word(&g.video_decoder).into());
+    d.insert(
+        "media.movie_decoder".into(),
+        video_decoder_word(&g.video_decoder).into(),
+    );
     d.insert(
         "media.movie_hwaccel".into(),
         if g.video_hwaccel { "1" } else { "0" }.into(),
@@ -6524,7 +6746,10 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         .join(", ");
     d.insert("audio.eq_bands".into(), bands);
     if let Some(preamp) = a.eq_preamp {
-        d.insert("audio.eq_preamp".into(), format!("{:.1}", preamp.clamp(-12.0, 12.0)));
+        d.insert(
+            "audio.eq_preamp".into(),
+            format!("{:.1}", preamp.clamp(-12.0, 12.0)),
+        );
     }
     d
 }
@@ -6811,7 +7036,10 @@ fn adopt_from(
         }
     }
     if let Some(v) = take_back(desired, applied, on_file, "media.movie_hwaccel") {
-        changed |= put(&mut g.video_hwaccel, matches!(v, "1" | "true" | "on" | "yes"));
+        changed |= put(
+            &mut g.video_hwaccel,
+            matches!(v, "1" | "true" | "on" | "yes"),
+        );
     }
     if let Some(v) = take_back(desired, applied, on_file, "display.vsync") {
         changed |= put(&mut g.vsync, matches!(v, "1" | "true" | "on" | "yes"));
@@ -7050,7 +7278,14 @@ fn write_settings(
     if !touched {
         return Ok(false);
     }
-    write_settings_files(&fefw_path, &fefw, &ctl_path, &ctl, &original_fefw, &original_ctl)?;
+    write_settings_files(
+        &fefw_path,
+        &fefw,
+        &ctl_path,
+        &ctl,
+        &original_fefw,
+        &original_ctl,
+    )?;
     Ok(true)
 }
 
@@ -7200,15 +7435,27 @@ fn derived_graphics_files(
         .trim();
     if !cache.is_empty() {
         let p = Path::new(cache);
-        files.push(if p.is_absolute() { p.to_path_buf() } else { run.join(p) });
+        files.push(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            run.join(p)
+        });
     }
     files.push(run.join("pipeline_cache.bin.tmp"));
-    let shader_cache = ini.get("nvn.shader_cache").map(String::as_str).unwrap_or("").trim();
+    let shader_cache = ini
+        .get("nvn.shader_cache")
+        .map(String::as_str)
+        .unwrap_or("")
+        .trim();
     let cache_dir = if shader_cache.is_empty() {
         root.map(|r| r.join("work").join("shaders").join("spirv"))
     } else {
         let p = Path::new(shader_cache);
-        Some(if p.is_absolute() { p.to_path_buf() } else { run.join(p) })
+        Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            run.join(p)
+        })
     };
     if let Some(dir) = cache_dir {
         // The engine appends the suffix to the folder name: `spirv.preload.pack`.
@@ -7238,7 +7485,9 @@ fn clear_derived_graphics_files(
 /// These are exactly the files a graphics reset deletes, so the report answers
 /// whether a stale cache was present when the game stopped.
 pub fn graphics_cache_files() -> Vec<PathBuf> {
-    let Some(run) = run_dir() else { return Vec::new() };
+    let Some(run) = run_dir() else {
+        return Vec::new();
+    };
     let ini = std::fs::read_to_string(run.join("fefw.ini"))
         .map(|text| ini_parse(&text))
         .unwrap_or_default();
@@ -7277,7 +7526,14 @@ pub fn reset_graphics_on_disk() -> Result<usize, String> {
     }
     let mut applied = applied_values();
     apply_desired(&mut fefw, &mut ctl, desired, true, &mut applied);
-    write_settings_files(&fefw_path, &fefw, &ctl_path, &ctl, &original_fefw, &original_ctl)?;
+    write_settings_files(
+        &fefw_path,
+        &fefw,
+        &ctl_path,
+        &ctl,
+        &original_fefw,
+        &original_ctl,
+    )?;
     save_applied(&applied);
     Ok(clear_derived_graphics_files(&dir, root().as_deref(), &ini_parse(&fefw)).len())
 }
@@ -7411,7 +7667,11 @@ fn last_error_text(text: &str) -> Option<String> {
 /// A log that got shorter was started over, so it is read whole.
 fn last_error_since(log: &Path, from: u64) -> Option<String> {
     let bytes = std::fs::read(log).ok()?;
-    let start = if (bytes.len() as u64) < from { 0 } else { (from as usize).min(bytes.len()) };
+    let start = if (bytes.len() as u64) < from {
+        0
+    } else {
+        (from as usize).min(bytes.len())
+    };
     last_error_text(&String::from_utf8_lossy(&bytes[start..]))
 }
 
@@ -7429,7 +7689,11 @@ fn reshade_problem_since(dir: &Path, from: u64) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(&log).ok()?;
-    let start = if bytes.len() < from as usize { 0 } else { from as usize };
+    let start = if bytes.len() < from as usize {
+        0
+    } else {
+        from as usize
+    };
     let text = String::from_utf8_lossy(&bytes[start..]);
     text.lines()
         .rev()
@@ -7514,7 +7778,12 @@ impl LaunchWatch {
 
 /// Whether a crash/fatal file was written at or after the launch. The engine
 /// writes beside `fefw.exe`; older layouts put copies in the run folder.
-fn artifact_is_new(run: &Path, game_dir: &Path, name: &str, launched: std::time::SystemTime) -> bool {
+fn artifact_is_new(
+    run: &Path,
+    game_dir: &Path,
+    name: &str,
+    launched: std::time::SystemTime,
+) -> bool {
     [game_dir.join(name), run.join(name)]
         .iter()
         .filter_map(|p| std::fs::metadata(p).ok())
@@ -7544,7 +7813,10 @@ fn watch_launch(child: std::process::Child, input: LaunchWatch) {
                     path.clone(),
                     &result.verdict,
                     summary,
-                    crate::crash_report::fallback_text(&result.verdict, "the report file is the complete copy"),
+                    crate::crash_report::fallback_text(
+                        &result.verdict,
+                        "the report file is the complete copy",
+                    ),
                 ));
             }
             Ok(None) => {
@@ -7568,137 +7840,151 @@ fn watch_launch(child: std::process::Child, input: LaunchWatch) {
 /// normally.
 fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_report::Recorded {
     let started = std::time::Instant::now();
-        let mut offset = input.from;
-        let mut first_frame_seen = false;
-        let mut told_no_frame = false;
-        let child_pid = child.id();
-        let mut current = Some(child);
-        let mut exit_code = None;
-        let mut adopted_pid = None;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            if let Some(child) = current.as_mut() {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        exit_code = status.code();
-                        // A launcher or compatibility wrapper can create the game and exit first.
-                        // Follow a fefw.exe that started after this launch, never an older instance.
-                        let adopted = if input.follow_game {
-                            crate::crash_report::follow_after_exit(
-                                child_pid,
-                                input.follow_grace,
-                                || input.game_process(),
-                            )
-                        } else {
-                            None
-                        };
-                        if let Some(pid) = adopted {
-                            adopted_pid = Some(pid);
-                            // The wrapper's status describes the wrapper, not the game
-                            // that outlived it: the adopted process has no readable code.
-                            exit_code = None;
-                            current = None;
-                            continue;
-                        }
-                        break;
+    let mut offset = input.from;
+    let mut first_frame_seen = false;
+    let mut told_no_frame = false;
+    let child_pid = child.id();
+    let mut current = Some(child);
+    let mut exit_code = None;
+    let mut adopted_pid = None;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if let Some(child) = current.as_mut() {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    exit_code = status.code();
+                    // A launcher or compatibility wrapper can create the game and exit first.
+                    // Follow a fefw.exe that started after this launch, never an older instance.
+                    let adopted = if input.follow_game {
+                        crate::crash_report::follow_after_exit(
+                            child_pid,
+                            input.follow_grace,
+                            || input.game_process(),
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some(pid) = adopted {
+                        adopted_pid = Some(pid);
+                        // The wrapper's status describes the wrapper, not the game
+                        // that outlived it: the adopted process has no readable code.
+                        exit_code = None;
+                        current = None;
+                        continue;
                     }
-                    Ok(None) => {}
-                    Err(_) => break,
-                }
-            } else if let Some(pid) = adopted_pid {
-                if !crate::crash_report::pid_alive(pid) {
                     break;
                 }
-            } else {
+                Ok(None) => {}
+                Err(_) => break,
+            }
+        } else if let Some(pid) = adopted_pid {
+            if !crate::crash_report::pid_alive(pid) {
                 break;
             }
-            let text = new_log_text(&input.log, &mut offset);
-            if !first_frame_seen {
-                if let Some(fps) = presented_fps(&text) {
-                    first_frame_seen = true;
-                    FIRST_FRAME.store(true, std::sync::atomic::Ordering::Relaxed);
-                    alert(
-                        format!(
-                            "The game presented its first frame after {} s ({fps:.1} fps).",
-                            started.elapsed().as_secs()
-                        ),
-                        true,
-                    );
-                }
-            }
-            if !first_frame_seen && !told_no_frame && started.elapsed().as_secs() >= 90 {
-                told_no_frame = true;
-                let gpu = gpu_name(&std::fs::read_to_string(&input.log).unwrap_or_default())
-                    .unwrap_or_else(|| "the graphics card it picked".into());
+        } else {
+            break;
+        }
+        let text = new_log_text(&input.log, &mut offset);
+        if !first_frame_seen {
+            if let Some(fps) = presented_fps(&text) {
+                first_frame_seen = true;
+                FIRST_FRAME.store(true, std::sync::atomic::Ordering::Relaxed);
                 alert(
+                    format!(
+                        "The game presented its first frame after {} s ({fps:.1} fps).",
+                        started.elapsed().as_secs()
+                    ),
+                    true,
+                );
+            }
+        }
+        if !first_frame_seen && !told_no_frame && started.elapsed().as_secs() >= 90 {
+            told_no_frame = true;
+            let gpu = gpu_name(&std::fs::read_to_string(&input.log).unwrap_or_default())
+                .unwrap_or_else(|| "the graphics card it picked".into());
+            alert(
                     format!(
                         "The game has been running for 90 s and has not presented a single frame: the window looks black while the sound plays. \
 It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card's Vulkan driver, and if it stays black send the Game Log."
                     ),
                     false,
                 );
-            }
         }
+    }
 
-        let ran_for = started.elapsed();
-        let recent_log = crate::crash_report::tail_since(&input.log, input.from, 80).unwrap_or_default();
-        let error_line = last_error_since(&input.log, input.from);
-        let crash_artifact = artifact_is_new(&input.run_dir, &input.game_dir, "fefw_crash.txt", input.launched)
-            || artifact_is_new(&input.run_dir, &input.game_dir, "fefw_fatal.txt", input.launched);
-        let event = if input.native_evidence {
-            crate::crash_report::crash_event_since(crate::cheats::GAME_EXE, input.launched)
-        } else {
-            None
-        };
-        let dump = if !input.native_evidence {
-            None
-        } else if crate::crash_report::dumps_enabled() {
-            crate::crash_report::find_dump_since_wait(input.launched, "fefw", std::time::Duration::from_secs(4))
-        } else {
-            crate::crash_report::find_dump_since(input.launched, "fefw")
-        };
-        let evidence = crate::crash_report::Evidence {
-            exit_code,
-            adopted: adopted_pid.is_some(),
-            user_stopped: crate::crash_report::was_user_stopped(adopted_pid.or(Some(child_pid))),
-            launcher_closing: crate::crash_report::launcher_closing(),
-            crash_artifact,
-            windows_event: event.is_some(),
-            error_line: error_line.is_some(),
-            first_frame_seen,
-            ran_for,
-            recent_log,
-        };
-        let incident = crate::crash_report::Incident {
-            config: &input.config,
-            exe: &input.exe,
-            run_dir: &input.run_dir,
-            root: Some(input.root.as_path()),
-            launched: input.launched,
-            exit_code,
-            adopted: adopted_pid.is_some(),
-            first_frame_seen,
-            ran_for,
-            log_from: input.from,
-            event_log: event,
-            dump,
-        };
-        let result = crate::crash_report::record(&evidence, &input.report_dir, |verdict| {
-            crate::crash_report::report_for(&incident, verdict)
-        });
-        // The first-frame and black-screen findings went out while the game ran; the
-        // ReShade hint is only useful once a failed run is known, so it stays here.
-        if result.verdict.is_crash() && input.reshade_on {
-            if let Some(problem) = reshade_problem_since(&input.game_dir, input.reshade_from) {
-                alert(
+    let ran_for = started.elapsed();
+    let recent_log =
+        crate::crash_report::tail_since(&input.log, input.from, 80).unwrap_or_default();
+    let error_line = last_error_since(&input.log, input.from);
+    let crash_artifact = artifact_is_new(
+        &input.run_dir,
+        &input.game_dir,
+        "fefw_crash.txt",
+        input.launched,
+    ) || artifact_is_new(
+        &input.run_dir,
+        &input.game_dir,
+        "fefw_fatal.txt",
+        input.launched,
+    );
+    let event = if input.native_evidence {
+        crate::crash_report::crash_event_since(crate::cheats::GAME_EXE, input.launched)
+    } else {
+        None
+    };
+    let dump = if !input.native_evidence {
+        None
+    } else if crate::crash_report::dumps_enabled() {
+        crate::crash_report::find_dump_since_wait(
+            input.launched,
+            "fefw",
+            std::time::Duration::from_secs(4),
+        )
+    } else {
+        crate::crash_report::find_dump_since(input.launched, "fefw")
+    };
+    let evidence = crate::crash_report::Evidence {
+        exit_code,
+        adopted: adopted_pid.is_some(),
+        user_stopped: crate::crash_report::was_user_stopped(adopted_pid.or(Some(child_pid))),
+        launcher_closing: crate::crash_report::launcher_closing(),
+        crash_artifact,
+        windows_event: event.is_some(),
+        error_line: error_line.is_some(),
+        first_frame_seen,
+        ran_for,
+        recent_log,
+    };
+    let incident = crate::crash_report::Incident {
+        config: &input.config,
+        exe: &input.exe,
+        run_dir: &input.run_dir,
+        root: Some(input.root.as_path()),
+        launched: input.launched,
+        exit_code,
+        adopted: adopted_pid.is_some(),
+        first_frame_seen,
+        ran_for,
+        log_from: input.from,
+        event_log: event,
+        dump,
+    };
+    let result = crate::crash_report::record(&evidence, &input.report_dir, |verdict| {
+        crate::crash_report::report_for(&incident, verdict)
+    });
+    // The first-frame and black-screen findings went out while the game ran; the
+    // ReShade hint is only useful once a failed run is known, so it stays here.
+    if result.verdict.is_crash() && input.reshade_on {
+        if let Some(problem) = reshade_problem_since(&input.game_dir, input.reshade_from) {
+            alert(
                     format!(
                         "The game failed with ReShade on. ReShade's log reports: {problem} Press Reset graphics to switch it off and clear the shader caches; if the game then starts, the preset is what failed."
                     ),
                     false,
                 );
-            }
         }
-        result
+    }
+    result
 }
 
 /// Why Play cannot start this executable, or `None` when it looks runnable.
@@ -7857,7 +8143,10 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
         && !graphics.gpu.eq_ignore_ascii_case("integrated")
     {
         // It's a specific device name - check if it exists
-        if !devices.iter().any(|d| d.name.eq_ignore_ascii_case(&graphics.gpu)) {
+        if !devices
+            .iter()
+            .any(|d| d.name.eq_ignore_ascii_case(&graphics.gpu))
+        {
             warnings.push(crate::i18n::tr_args(
                 "Selected GPU '{gpu}' not detected; the engine will use its default GPU",
                 &[("gpu", graphics.gpu.clone())],
@@ -7983,7 +8272,9 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
         && (selected_gpu_name.eq_ignore_ascii_case("Intel")
             || selected_gpu_name.to_ascii_lowercase().contains("iris")
             || selected_gpu_name.to_ascii_lowercase().contains("uhd")
-            || selected_gpu_name.to_ascii_lowercase().contains("hd graphics")
+            || selected_gpu_name
+                .to_ascii_lowercase()
+                .contains("hd graphics")
             || selected_gpu_name.to_ascii_lowercase().contains("intel"));
 
     if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
@@ -8007,47 +8298,52 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
             ));
         }
 
-    // Intel integrated GPUs need present_guard to prevent driver resets (issue #72)
-    if is_intel_integrated && graphics.present_guard.eq_ignore_ascii_case("Off") {
-        warnings.push(crate::i18n::tr(
+        // Intel integrated GPUs need present_guard to prevent driver resets (issue #72)
+        if is_intel_integrated && graphics.present_guard.eq_ignore_ascii_case("Off") {
+            warnings.push(crate::i18n::tr(
             "Present guard is off on an Intel integrated GPU; this may cause GPU device loss (VK_ERROR_DEVICE_LOST). Consider 'Automatic' or 'Always on'",
         ));
-    }
+        }
 
-    // VRAM budget validation: estimate memory pressure from settings
-    // Find the selected GPU's VRAM and budget info from detailed profiles
-    if let Some(profiles) = crate::gpu::cached_profiles() {
-        if let Some(profile) = profiles.iter().find(|p| p.device.name == selected_gpu_name) {
-            if let Some(heap) = profile.largest_device_local_heap() {
-                let vram_budget_mb = heap.budget_mb.unwrap_or(heap.size_mb);
-                let vram_usage_mb = heap.usage_mb.unwrap_or(0);
-                let available_mb = vram_budget_mb.saturating_sub(vram_usage_mb);
+        // VRAM budget validation: estimate memory pressure from settings
+        // Find the selected GPU's VRAM and budget info from detailed profiles
+        if let Some(profiles) = crate::gpu::cached_profiles() {
+            if let Some(profile) = profiles.iter().find(|p| p.device.name == selected_gpu_name) {
+                if let Some(heap) = profile.largest_device_local_heap() {
+                    let vram_budget_mb = heap.budget_mb.unwrap_or(heap.size_mb);
+                    let vram_usage_mb = heap.usage_mb.unwrap_or(0);
+                    let available_mb = vram_budget_mb.saturating_sub(vram_usage_mb);
 
-                // Estimate VRAM usage from settings (rough heuristic)
-                let base_vram_mb = match graphics.quality.as_str() {
-                    "Enhanced" => 1500, // higher resolution textures
-                    _ => 800,
-                };
-                let render_scale_factor = graphics.render_scale.max(0.5);
-                let upscale_factor = match graphics.upscale_quality.as_str() {
-                    "Ultra performance" => 0.33,
-                    "Performance" => 0.5,
-                    "Balanced" => 0.67,
-                    "Quality" => 0.75,
-                    _ => 1.0, // Native
-                };
-                let frame_gen_overhead = if graphics.frame_gen != "Off" { 1.3 } else { 1.0 };
-                let re_shade_overhead = if graphics.re_shade { 1.15 } else { 1.0 };
+                    // Estimate VRAM usage from settings (rough heuristic)
+                    let base_vram_mb = match graphics.quality.as_str() {
+                        "Enhanced" => 1500, // higher resolution textures
+                        _ => 800,
+                    };
+                    let render_scale_factor = graphics.render_scale.max(0.5);
+                    let upscale_factor = match graphics.upscale_quality.as_str() {
+                        "Ultra performance" => 0.33,
+                        "Performance" => 0.5,
+                        "Balanced" => 0.67,
+                        "Quality" => 0.75,
+                        _ => 1.0, // Native
+                    };
+                    let frame_gen_overhead = if graphics.frame_gen != "Off" {
+                        1.3
+                    } else {
+                        1.0
+                    };
+                    let re_shade_overhead = if graphics.re_shade { 1.15 } else { 1.0 };
 
-                let estimated_vram = (base_vram_mb as f32
-                    * render_scale_factor * render_scale_factor
-                    * upscale_factor
-                    * frame_gen_overhead
-                    * re_shade_overhead) as u64;
+                    let estimated_vram = (base_vram_mb as f32
+                        * render_scale_factor
+                        * render_scale_factor
+                        * upscale_factor
+                        * frame_gen_overhead
+                        * re_shade_overhead) as u64;
 
-                // Warn if estimated usage exceeds 80% of available VRAM
-                if estimated_vram > (available_mb * 4 / 5) && available_mb > 0 {
-                    warnings.push(crate::i18n::tr_args(
+                    // Warn if estimated usage exceeds 80% of available VRAM
+                    if estimated_vram > (available_mb * 4 / 5) && available_mb > 0 {
+                        warnings.push(crate::i18n::tr_args(
                         "Estimated VRAM usage ({estimated} MiB) may exceed 80% of available GPU memory ({available} MiB free of {budget} MiB budget). Consider lowering render scale, upscaler quality, or texture quality.",
                         &[
                             ("estimated", estimated_vram.to_string()),
@@ -8055,86 +8351,86 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
                             ("budget", vram_budget_mb.to_string()),
                         ],
                     ));
-                }
-                // Error if estimated usage exceeds VRAM budget
-                if estimated_vram > vram_budget_mb && vram_budget_mb > 0 {
-                    errors.push(crate::i18n::tr_args(
+                    }
+                    // Error if estimated usage exceeds VRAM budget
+                    if estimated_vram > vram_budget_mb && vram_budget_mb > 0 {
+                        errors.push(crate::i18n::tr_args(
                         "Estimated VRAM usage ({estimated} MiB) exceeds GPU memory budget ({budget} MiB). This configuration will likely fail to launch. Reduce render scale, upscaler quality, or texture quality.",
                         &[
                             ("estimated", estimated_vram.to_string()),
                             ("budget", vram_budget_mb.to_string()),
                         ],
                     ));
+                    }
+                }
+            }
+        }
+
+        // Shader precompilation validation
+        if !graphics.shader_precompile {
+            // Check if GPU is discrete - shader precompile is more important for discrete GPUs
+            // to avoid first-frame stutters, but on integrated GPUs it can increase memory pressure
+            if selected_gpu_kind.eq_ignore_ascii_case("Discrete") {
+                warnings.push(crate::i18n::tr(
+                "Shader precompilation is off. On discrete GPUs this may cause visible stutters when new materials appear. Consider enabling it for smoother gameplay.",
+            ));
+            } else if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
+                warnings.push(crate::i18n::tr(
+                "Shader precompilation is off. This reduces memory pressure but may cause stutters when new shaders compile during gameplay. Consider enabling if you experience hitches.",
+            ));
+            }
+        } else if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
+            // Precompile on integrated GPU increases memory pressure
+            if graphics.render_scale > 1.0 || graphics.quality.eq_ignore_ascii_case("Enhanced") {
+                warnings.push(crate::i18n::tr(
+                "Shader precompilation is on with high render scale or Enhanced quality. This combination increases memory pressure on integrated GPUs and may cause instability.",
+            ));
+            }
+        }
+
+        // ASTC quality validation for integrated GPUs
+        if selected_gpu_kind.eq_ignore_ascii_case("Integrated")
+            && graphics.astc_quality.eq_ignore_ascii_case("Uncompressed")
+        {
+            warnings.push(crate::i18n::tr(
+            "ASTC quality 'Uncompressed' on an integrated GPU uses significantly more VRAM and shared system memory. Consider 'High' or 'Fast' to reduce memory pressure.",
+        ));
+        }
+
+        // Upscale quality compatibility with frame generation
+        if graphics.frame_gen != "Off"
+            && matches!(
+                graphics.upscale_quality.as_str(),
+                "Performance" | "Ultra performance"
+            )
+        {
+            warnings.push(crate::i18n::tr(
+            "Frame generation with 'Performance' or 'Ultra performance' upscaler quality may produce visible artifacts in interpolated frames. Consider 'Balanced' or 'Quality' for better image stability.",
+        ));
+        }
+
+        // Shader cache validation: warn about stale pipeline cache
+        // The engine uses pipeline_cache.bin and spirv.preload.pack in the run folder.
+        // If these are from an older build or different driver, they can cause issues.
+        let run_dir = run_dir();
+        if let Some(dir) = run_dir {
+            let pipeline_cache = dir.join("pipeline_cache.bin");
+            let shader_preload = dir.join("spirv.preload.pack");
+            if pipeline_cache.is_file() || shader_preload.is_file() {
+                // Check if the cache files are older than the current engine build
+                // This is a heuristic - we can't easily check driver version, but we can
+                // warn if the files exist and the user is changing upscaler/frame gen settings
+                if graphics.frame_gen != "Off" || graphics.upscaling != "Off" {
+                    warnings.push(crate::i18n::tr(
+                    "Shader cache files (pipeline_cache.bin, spirv.preload.pack) exist from a previous run. Changing upscaler or frame generation settings may require a shader recompilation. If you experience crashes or rendering issues, use 'Reset graphics' to clear the cache.",
+                ));
                 }
             }
         }
     }
 
-    // Shader precompilation validation
-    if !graphics.shader_precompile {
-        // Check if GPU is discrete - shader precompile is more important for discrete GPUs
-        // to avoid first-frame stutters, but on integrated GPUs it can increase memory pressure
-        if selected_gpu_kind.eq_ignore_ascii_case("Discrete") {
-            warnings.push(crate::i18n::tr(
-                "Shader precompilation is off. On discrete GPUs this may cause visible stutters when new materials appear. Consider enabling it for smoother gameplay.",
-            ));
-        } else if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
-            warnings.push(crate::i18n::tr(
-                "Shader precompilation is off. This reduces memory pressure but may cause stutters when new shaders compile during gameplay. Consider enabling if you experience hitches.",
-            ));
-        }
-    } else if selected_gpu_kind.eq_ignore_ascii_case("Integrated") {
-        // Precompile on integrated GPU increases memory pressure
-        if graphics.render_scale > 1.0 || graphics.quality.eq_ignore_ascii_case("Enhanced") {
-            warnings.push(crate::i18n::tr(
-                "Shader precompilation is on with high render scale or Enhanced quality. This combination increases memory pressure on integrated GPUs and may cause instability.",
-            ));
-        }
-    }
-
-    // ASTC quality validation for integrated GPUs
-    if selected_gpu_kind.eq_ignore_ascii_case("Integrated")
-        && graphics.astc_quality.eq_ignore_ascii_case("Uncompressed")
-    {
-        warnings.push(crate::i18n::tr(
-            "ASTC quality 'Uncompressed' on an integrated GPU uses significantly more VRAM and shared system memory. Consider 'High' or 'Fast' to reduce memory pressure.",
-        ));
-    }
-
-    // Upscale quality compatibility with frame generation
-    if graphics.frame_gen != "Off"
-        && matches!(
-            graphics.upscale_quality.as_str(),
-            "Performance" | "Ultra performance"
-        )
-    {
-        warnings.push(crate::i18n::tr(
-            "Frame generation with 'Performance' or 'Ultra performance' upscaler quality may produce visible artifacts in interpolated frames. Consider 'Balanced' or 'Quality' for better image stability.",
-        ));
-    }
-
-    // Shader cache validation: warn about stale pipeline cache
-    // The engine uses pipeline_cache.bin and spirv.preload.pack in the run folder.
-    // If these are from an older build or different driver, they can cause issues.
-    let run_dir = run_dir();
-    if let Some(dir) = run_dir {
-        let pipeline_cache = dir.join("pipeline_cache.bin");
-        let shader_preload = dir.join("spirv.preload.pack");
-        if pipeline_cache.is_file() || shader_preload.is_file() {
-            // Check if the cache files are older than the current engine build
-            // This is a heuristic - we can't easily check driver version, but we can
-            // warn if the files exist and the user is changing upscaler/frame gen settings
-            if graphics.frame_gen != "Off" || graphics.upscaling != "Off" {
-                warnings.push(crate::i18n::tr(
-                    "Shader cache files (pipeline_cache.bin, spirv.preload.pack) exist from a previous run. Changing upscaler or frame generation settings may require a shader recompilation. If you experience crashes or rendering issues, use 'Reset graphics' to clear the cache.",
-                ));
-            }
-        }
-    }
-}
-
-// Check for incompatible combinations
-if graphics.frame_gen != "Off" && graphics.upscaling == "Off" {
+    // Check for incompatible combinations
+    if graphics.frame_gen != "Off" && graphics.upscaling == "Off" {
         warnings.push(crate::i18n::tr(
             "Frame generation requires an upscaler to be selected; frame generation will be disabled",
         ));
@@ -8469,8 +8765,16 @@ mod tests {
         assert_eq!(applied.count, 1);
         assert_ne!(applied.original_sha256, applied.patched_sha256);
         let after = std::fs::read(&lifted).unwrap();
-        assert_eq!(&after[0x120..0x122], &[0xAA, 0xBB], "the lifter reads game/dump/exefs/main, so it must carry the patch");
-        assert_eq!(std::fs::read(dump.join("main")).unwrap(), bytes, "the user's dump stays untouched");
+        assert_eq!(
+            &after[0x120..0x122],
+            &[0xAA, 0xBB],
+            "the lifter reads game/dump/exefs/main, so it must carry the patch"
+        );
+        assert_eq!(
+            std::fs::read(dump.join("main")).unwrap(),
+            bytes,
+            "the user's dump stays untouched"
+        );
     }
 
     /// Real files, not committed: EW_REAL_DUMP_MAIN (an uncompressed `main`), EW_REAL_IPS (an `.ips`/IPS32 named for its
@@ -8500,9 +8804,12 @@ mod tests {
         std::fs::copy(&ips_src, ex.join(Path::new(&ips_src).file_name().unwrap())).unwrap();
 
         let mut expected = original.clone();
-        let words: serde_json::Value = serde_json::from_slice(&std::fs::read(&words_src).unwrap()).unwrap();
+        let words: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&words_src).unwrap()).unwrap();
         let words = words["words"].as_array().unwrap();
-        let hex = |v: &serde_json::Value| u64::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+        let hex = |v: &serde_json::Value| {
+            u64::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+        };
         for w in words {
             let at = (hex(&w["addr"]) - 0x71_0000_0000 + 0x100) as usize;
             expected[at..at + 4].copy_from_slice(&(hex(&w["new"]) as u32).to_le_bytes());
@@ -8513,16 +8820,31 @@ mod tests {
         assert!(applied.count > 0);
         let after = std::fs::read(&lifted).unwrap();
         assert_eq!(after.len(), original.len());
-        assert!(after == expected, "the lifted main differs from the expected words");
+        assert!(
+            after == expected,
+            "the lifted main differs from the expected words"
+        );
         assert_ne!(after, original);
-        assert_eq!(std::fs::read(dump.join("main")).unwrap(), original, "the dump copy stays untouched");
-        eprintln!("records {}, words {}, patched sha256 {}", applied.count, words.len(), applied.patched_sha256);
+        assert_eq!(
+            std::fs::read(dump.join("main")).unwrap(),
+            original,
+            "the dump copy stays untouched"
+        );
+        eprintln!(
+            "records {}, words {}, patched sha256 {}",
+            applied.count,
+            words.len(),
+            applied.patched_sha256
+        );
     }
 
     #[test]
     fn the_last_error_is_the_newest_failure_line() {
         let text = "[1] E crash: old\n[2] I still running\n[3] E crash: last zstd error: (none)\n";
-        assert_eq!(last_error_text(text).as_deref(), Some("[3] E crash: last zstd error: (none)"));
+        assert_eq!(
+            last_error_text(text).as_deref(),
+            Some("[3] E crash: last zstd error: (none)")
+        );
     }
 
     /// The smallest image `verify_game_exe` accepts: a DOS header pointing at a PE signature, a complete optional
@@ -8557,7 +8879,10 @@ mod tests {
     fn a_build_is_verified_by_the_executable_it_claims() {
         let dir = tempfile::tempdir().unwrap();
         let err = verify_game_exe(dir.path()).unwrap_err();
-        assert!(err.contains("fefw.exe") && err.contains("does not exist") && err.contains("Rebuild"), "{err}");
+        assert!(
+            err.contains("fefw.exe") && err.contains("does not exist") && err.contains("Rebuild"),
+            "{err}"
+        );
         let exe = write_exe(dir.path(), &minimal_pe());
         assert!(verify_game_exe(dir.path()).is_ok(), "{}", exe.display());
     }
@@ -8646,7 +8971,10 @@ mod tests {
         let cut = 0x80 + 24; // the PE signature, none of the optional header
         write_exe(dir.path(), &image[..cut]);
         let err = verify_game_exe(dir.path()).unwrap_err();
-        assert!(err.contains("truncated") && err.contains("optional header") && err.contains("Rebuild"), "{err}");
+        assert!(
+            err.contains("truncated") && err.contains("optional header") && err.contains("Rebuild"),
+            "{err}"
+        );
     }
 
     /// The headers end exactly where the section table should begin, so every earlier check passes: only the
@@ -8658,7 +8986,10 @@ mod tests {
         let cut = 0x80 + 24 + 0xF0; // the optional header is complete, the section table is missing
         write_exe(dir.path(), &image[..cut]);
         let err = verify_game_exe(dir.path()).unwrap_err();
-        assert!(err.contains("truncated") && err.contains("section table") && err.contains("Rebuild"), "{err}");
+        assert!(
+            err.contains("truncated") && err.contains("section table") && err.contains("Rebuild"),
+            "{err}"
+        );
     }
 
     /// Headers that describe no sections are not a linked image either: there would be nothing to run.
@@ -8669,7 +9000,10 @@ mod tests {
         image[0x80 + 6..0x80 + 8].copy_from_slice(&0u16.to_le_bytes());
         write_exe(dir.path(), &image);
         let err = verify_game_exe(dir.path()).unwrap_err();
-        assert!(err.contains("no sections") && err.contains("Rebuild"), "{err}");
+        assert!(
+            err.contains("no sections") && err.contains("Rebuild"),
+            "{err}"
+        );
     }
 
     /// Play must follow the file, not only its name: a build that is damaged afterwards disables it, and a rebuild
@@ -8680,11 +9014,20 @@ mod tests {
         let exe = write_exe(dir.path(), &minimal_pe());
         assert!(exe_is_startable(&exe));
         std::fs::write(&exe, b"").unwrap();
-        assert!(!exe_is_startable(&exe), "an emptied fefw.exe must disable Play");
+        assert!(
+            !exe_is_startable(&exe),
+            "an emptied fefw.exe must disable Play"
+        );
         std::fs::write(&exe, b"\x7fELF").unwrap();
-        assert!(!exe_is_startable(&exe), "an ELF at the path is not the game");
+        assert!(
+            !exe_is_startable(&exe),
+            "an ELF at the path is not the game"
+        );
         std::fs::write(&exe, minimal_pe()).unwrap();
-        assert!(exe_is_startable(&exe), "a rebuilt fefw.exe enables Play again");
+        assert!(
+            exe_is_startable(&exe),
+            "a rebuilt fefw.exe enables Play again"
+        );
     }
 
     #[test]
@@ -8694,7 +9037,10 @@ mod tests {
         image[0..2].copy_from_slice(b"ZZ");
         write_exe(dir.path(), &image);
         let err = verify_game_exe(dir.path()).unwrap_err();
-        assert!(err.contains("no MZ header") && err.contains("Rebuild"), "{err}");
+        assert!(
+            err.contains("no MZ header") && err.contains("Rebuild"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -8705,7 +9051,11 @@ mod tests {
         let from = std::fs::metadata(&log).unwrap().len();
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
-        writeln!(file, "[6.1 E t14484 guest-85] crash: last zstd error: (none)").unwrap();
+        writeln!(
+            file,
+            "[6.1 E t14484 guest-85] crash: last zstd error: (none)"
+        )
+        .unwrap();
         assert_eq!(
             last_error_since(&log, from).as_deref(),
             Some("[6.1 E t14484 guest-85] crash: last zstd error: (none)")
@@ -8719,7 +9069,8 @@ mod tests {
     fn the_event_channel_closes_after_the_manager_is_dropped() {
         let (emitter, events) = BuildEventEmitter::with_channel("test".to_string());
         let emitter = Arc::new(emitter);
-        let manager = ToolchainManager::new(std::env::temp_dir()).with_event_emitter(emitter.clone());
+        let manager =
+            ToolchainManager::new(std::env::temp_dir()).with_event_emitter(emitter.clone());
         let (done_tx, done) = std::sync::mpsc::channel();
         let consumer = std::thread::spawn(move || {
             for _event in events {}
@@ -8749,8 +9100,14 @@ mod tests {
 
     #[test]
     fn ninja_counters_are_read_as_progress() {
-        assert_eq!(bracket_progress("[103/206] Building CXX object runtime\\x.cpp.obj"), Some(0.5));
-        assert_eq!(bracket_progress("  [1/4] Linking CXX executable fefw.exe"), Some(0.25));
+        assert_eq!(
+            bracket_progress("[103/206] Building CXX object runtime\\x.cpp.obj"),
+            Some(0.5)
+        );
+        assert_eq!(
+            bracket_progress("  [1/4] Linking CXX executable fefw.exe"),
+            Some(0.25)
+        );
         assert_eq!(bracket_progress("[home] the path"), None);
         assert_eq!(bracket_progress("Building CXX object"), None);
     }
@@ -8769,21 +9126,31 @@ mod tests {
         let new_user = new.join("account").join(crate::saves::DEFAULT_USER);
         std::fs::create_dir_all(new_user.join("000")).unwrap();
         std::fs::write(
-            new.join("account").join(format!("{}.meta", crate::saves::DEFAULT_USER)),
+            new.join("account")
+                .join(format!("{}.meta", crate::saves::DEFAULT_USER)),
             "size=67108864\n",
         )
         .unwrap();
 
         carry_save_across(&old, &new).unwrap();
         assert_eq!(
-            std::fs::read_to_string(new.join("account").join(crate::saves::DEFAULT_USER).join("000").join("Auto")).unwrap(),
+            std::fs::read_to_string(
+                new.join("account")
+                    .join(crate::saves::DEFAULT_USER)
+                    .join("000")
+                    .join("Auto")
+            )
+            .unwrap(),
             "the save the game reads"
         );
         assert!(new
             .join("account")
             .join(format!("{}.meta", crate::saves::DEFAULT_USER))
             .is_file());
-        assert!(user.join("000").join("Auto").is_file(), "the source is left alone");
+        assert!(
+            user.join("000").join("Auto").is_file(),
+            "the source is left alone"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -8802,7 +9169,13 @@ mod tests {
 
         carry_save_across(&old, &new).unwrap();
         assert_eq!(
-            std::fs::read_to_string(new.join("account").join(crate::saves::DEFAULT_USER).join("000").join("Auto")).unwrap(),
+            std::fs::read_to_string(
+                new.join("account")
+                    .join(crate::saves::DEFAULT_USER)
+                    .join("000")
+                    .join("Auto")
+            )
+            .unwrap(),
             "new",
             "the launcher's own save is not replaced"
         );
@@ -9263,7 +9636,11 @@ mod tests {
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&play).unwrap();
         std::fs::write(&built, "compiled game").unwrap();
-        std::fs::write(install.join("installed-build.txt"), "EmblemWeave-v0.1.43-windows-x64.zip\n").unwrap();
+        std::fs::write(
+            install.join("installed-build.txt"),
+            "EmblemWeave-v0.1.43-windows-x64.zip\n",
+        )
+        .unwrap();
         std::fs::write(install.join("version.txt"), "v0.1.43\n").unwrap();
         std::fs::write(
             play.join("fefw.ini"),
@@ -9378,8 +9755,14 @@ mod tests {
         carry_build_forward(&dir, "0.1.40").unwrap();
         assert_eq!(stale_build_in(&dir, "0.1.40"), None);
         let carried = build_freshness_in(&dir, "0.1.40");
-        assert!(carried.differs() && carried.carried(), "Overview can still offer the comparison");
-        assert!(!carried.needs_rebuild(), "the carried build is ready to play");
+        assert!(
+            carried.differs() && carried.carried(),
+            "Overview can still offer the comparison"
+        );
+        assert!(
+            !carried.needs_rebuild(),
+            "the carried build is ready to play"
+        );
         let text = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
         assert!(
             text.contains("built_by = 0.1.39"),
@@ -9490,10 +9873,16 @@ mod tests {
         };
         assert!(!found.fsr4(), "the v1.1.4 DLL alone is FSR 3.1");
         std::fs::write(fsr.join("amd_fidelityfx_loader_vk.dll"), "").unwrap();
-        assert!(!found.fsr4(), "a loader without the upscaler is not a complete SDK 2.4 layout");
+        assert!(
+            !found.fsr4(),
+            "a loader without the upscaler is not a complete SDK 2.4 layout"
+        );
         std::fs::write(fsr.join("amd_fidelityfx_upscaler_vk.dll"), "").unwrap();
         assert!(found.fsr4(), "the SDK 2.4 loader pair enables FSR 4.1.2");
-        assert!(found.fsr_framegen(), "the v1.1.4 DLL beside the pair still enables FSR 3 frame generation");
+        assert!(
+            found.fsr_framegen(),
+            "the v1.1.4 DLL beside the pair still enables FSR 3 frame generation"
+        );
         // The release puts the FFmpeg runtime in the same upscalers tree; the launcher must find that exact layout
         // without the player moving the three DLLs into the play folder.
         let ffmpeg = root.join("upscalers").join("ffmpeg");
@@ -9552,10 +9941,16 @@ mod tests {
         let short = Path::new(r"C:\Games\EmblemWeave");
         let line = super::launcher_path_too_long_line("ninja: path too long", short).unwrap();
         assert!(line.contains("PathTooLongException"), "{line}");
-        assert!(line.contains("The filename or extension is too long"), "{line}");
+        assert!(
+            line.contains("The filename or extension is too long"),
+            "{line}"
+        );
         assert!(line.ends_with(r"C:\Games\EmblemWeave"), "{line}");
         let advice = super::LAUNCHER_PATH_TOO_LONG_ADVICE;
-        assert!(advice.contains("library folder with a shorter path"), "{advice}");
+        assert!(
+            advice.contains("library folder with a shorter path"),
+            "{advice}"
+        );
         assert!(advice.contains("long paths"), "{advice}");
         assert!(!advice.contains('\n') && !advice.contains("  "), "{advice}");
         // A missing file counts only when the build folder is deep enough to hit the limit.
@@ -9563,7 +9958,10 @@ mod tests {
         let missing = "fatal error: cannot open: No such file or directory";
         assert!(super::launcher_path_too_long_line(missing, &deep).is_some());
         assert!(super::launcher_path_too_long_line(missing, short).is_none());
-        assert!(super::launcher_path_too_long_line("error C2065: undeclared identifier", &deep).is_none());
+        assert!(
+            super::launcher_path_too_long_line("error C2065: undeclared identifier", &deep)
+                .is_none()
+        );
     }
 
     #[test]
@@ -9664,7 +10062,8 @@ mod tests {
         assert_eq!(normal.path, Path::new(r"C:\Users\me\EmblemWeave"));
         assert!(normal.link.is_none(), "a normal path needs no junction");
         let said =
-            super::build_dir_with(Path::new(r"G:\Games\PC Ports & Recomps\emblemweave"), false).unwrap_err();
+            super::build_dir_with(Path::new(r"G:\Games\PC Ports & Recomps\emblemweave"), false)
+                .unwrap_err();
         assert!(said.contains("contains '&'"), "names the character: {said}");
         assert!(
             said.contains("temporary junction"),
@@ -9683,7 +10082,10 @@ mod tests {
 
         assert!(!super::needs_short_view(Path::new(r"C:\EmblemWeave")));
         let deep = std::path::PathBuf::from(format!(r"C:\{}", "a".repeat(130)));
-        assert!(super::needs_short_view(&deep), "a 133-character path must be shortened");
+        assert!(
+            super::needs_short_view(&deep),
+            "a 133-character path must be shortened"
+        );
 
         let dir = std::env::temp_dir()
             .join(format!("EmblemWeave long path {}", std::process::id()))
@@ -9712,8 +10114,14 @@ mod tests {
         );
         let link = view.link.clone().expect("a long path must use a junction");
         drop(view);
-        assert!(!link.exists(), "removing the view removes only the junction");
-        assert!(dir.join("long-marker.txt").is_file(), "the checkout is untouched");
+        assert!(
+            !link.exists(),
+            "removing the view removes only the junction"
+        );
+        assert!(
+            dir.join("long-marker.txt").is_file(),
+            "the checkout is untouched"
+        );
         let _ = std::fs::remove_dir_all(dir.parent().and_then(Path::parent).unwrap());
     }
 
@@ -9728,11 +10136,20 @@ mod tests {
             .join("b".repeat(50));
         let _ = std::fs::remove_dir_all(dir.parent().and_then(Path::parent).unwrap());
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(super::needs_short_view(&dir), "the test checkout must need a short view");
+        assert!(
+            super::needs_short_view(&dir),
+            "the test checkout must need a short view"
+        );
 
         let view = super::build_dir_with(&dir, true).unwrap();
-        assert_eq!(view.path, dir, "RecompLauncher builds run in place, not through a linked view");
-        assert!(view.link.is_none(), "no junction may point outside the launcher's data folder");
+        assert_eq!(
+            view.path, dir,
+            "RecompLauncher builds run in place, not through a linked view"
+        );
+        assert!(
+            view.link.is_none(),
+            "no junction may point outside the launcher's data folder"
+        );
         let _ = std::fs::remove_dir_all(dir.parent().and_then(Path::parent).unwrap());
     }
 
@@ -9744,7 +10161,9 @@ mod tests {
         // The engine's own build tools. A PC without them cannot compile anything, so the test says what it skipped
         // instead of failing on a missing install.
         if !super::which_tool("cmake") || !super::which_tool("ninja") {
-            eprintln!("skipping the end-to-end special-path build: cmake and ninja are not installed");
+            eprintln!(
+                "skipping the end-to-end special-path build: cmake and ninja are not installed"
+            );
             return;
         }
         let toolchain = match crate::toolchain::init() {
@@ -9756,10 +10175,8 @@ mod tests {
         };
 
         // A folder name with an ampersand, the shape of the reported `G:\Games\PC Ports & Recomps`.
-        let root = std::env::temp_dir().join(format!(
-            "EmblemWeave & Regression {}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("EmblemWeave & Regression {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let sites = root.join("hook sites").join("main.sites");
         std::fs::create_dir_all(sites.parent().unwrap()).unwrap();
@@ -9828,7 +10245,10 @@ add_dependencies(lift probe)
             .arg("-B")
             .arg(build_root.join(&build))
             .arg("-DCMAKE_BUILD_TYPE=Release")
-            .arg(format!("-DCMAKE_C_COMPILER={}", toolchain.compiler.display()))
+            .arg(format!(
+                "-DCMAKE_C_COMPILER={}",
+                toolchain.compiler.display()
+            ))
             .env("FEFW_SITES", &safe_sites);
         // The environment every build step gets, from the same toolchain probe (INCLUDE, LIB and PATH from vcvars).
         crate::toolchain::scrub(&mut configure);
@@ -9902,14 +10322,21 @@ add_dependencies(lift probe)
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let view = super::build_dir_with(&dir, false).unwrap_or_else(|e| panic!("{e}"));
-        assert_ne!(view.path, dir, "the build needs another spelling of the folder");
+        assert_ne!(
+            view.path, dir,
+            "the build needs another spelling of the folder"
+        );
         assert_eq!(
             super::cmd_breaker(&view.path),
             None,
             "the build folder still splits a cmd line: {}",
             view.path.display()
         );
-        assert!(view.path.is_dir(), "{} does not name the folder", view.path.display());
+        assert!(
+            view.path.is_dir(),
+            "{} does not name the folder",
+            view.path.display()
+        );
         // The same folder: what the build writes lands in the checkout, not in a copy.
         std::fs::write(dir.join("marker.txt"), "kept").unwrap();
         assert_eq!(
@@ -9918,8 +10345,14 @@ add_dependencies(lift probe)
         );
         let link = view.link.clone().expect("the mapping must use a junction");
         drop(view);
-        assert!(!link.exists(), "removing the view must remove only the junction");
-        assert!(dir.join("marker.txt").is_file(), "the checkout must be untouched");
+        assert!(
+            !link.exists(),
+            "removing the view must remove only the junction"
+        );
+        assert!(
+            dir.join("marker.txt").is_file(),
+            "the checkout must be untouched"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -10340,7 +10773,9 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         assert!(!report.contains("another toolchain"), "{report}");
 
         // Ninja's bare long-path failure is an error and names its remedy.
-        let long = super::verify_log_text("-- building\npath too long\nninja: build stopped: subcommand failed.\n");
+        let long = super::verify_log_text(
+            "-- building\npath too long\nninja: build stopped: subcommand failed.\n",
+        );
         assert!(long.contains("first error:\npath too long"), "{long}");
         assert!(long.contains("short temporary junction"), "{long}");
 
@@ -10544,12 +10979,20 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             "the recompile stage has no PCH to turn off"
         );
         assert!(
-            next_build_step(&options, "CMake Error at _deps/imgui-src/CMakeLists.txt:3", &history)
-                .is_none(),
+            next_build_step(
+                &options,
+                "CMake Error at _deps/imgui-src/CMakeLists.txt:3",
+                &history
+            )
+            .is_none(),
             "the recompile stage has no _deps to refetch"
         );
-        let oom = next_build_step(&options, "fatal error C1060: compiler is out of heap space", &history)
-            .expect("an out-of-memory recompile is retried with fewer workers");
+        let oom = next_build_step(
+            &options,
+            "fatal error C1060: compiler is out of heap space",
+            &history,
+        )
+        .expect("an out-of-memory recompile is retried with fewer workers");
         assert_eq!(oom.options.jobs, 8);
         assert_eq!(oom.repair, BuildRepair::FewerJobs);
         let stale = next_build_step(
@@ -10608,7 +11051,11 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             std::fs::write(from.join(format!("fefw_{module}.lib")), module.as_bytes()).unwrap();
         }
 
-        std::fs::write(from.join("main.sites"), "inline 0x7100000200\n\nentryhook 0x71010a2280\n").unwrap();
+        std::fs::write(
+            from.join("main.sites"),
+            "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(&to).unwrap();
         std::fs::write(to.join("main.sites"), "inline 0x7100000200\n").unwrap();
         super::copy_recompile_libs(&from, &to).expect("the six libraries are copied back");
@@ -10665,7 +11112,7 @@ exit /b 1
 echo built > "%~dp0success.txt"
 exit /b 0
 "#
-                .replace('\n', "\r\n"),
+            .replace('\n', "\r\n"),
         )
         .unwrap();
 
@@ -10746,17 +11193,28 @@ exit /b 0
         );
         assert!(out.is_ok(), "the fake build eventually succeeds: {out:?}");
         assert_eq!(attempts, 5, "path, PCH, two worker reductions, success");
-        assert!(picked_short, "the path failure moved the build to a short folder");
+        assert!(
+            picked_short,
+            "the path failure moved the build to a short folder"
+        );
         assert!(picked_nopch, "the PCH failure moved to the no-PCH folder");
 
         let runs = std::fs::read_to_string(root.join("runs.txt")).unwrap();
         assert_eq!(
             runs.lines().map(str::trim).collect::<Vec<_>>(),
-            ["attempt 1", "attempt 2", "attempt 3", "attempt 4", "attempt 5"]
+            [
+                "attempt 1",
+                "attempt 2",
+                "attempt 3",
+                "attempt 4",
+                "attempt 5"
+            ]
         );
         let results = std::fs::read_to_string(root.join("results.txt")).unwrap();
-        let results: Vec<Vec<&str>> =
-            results.lines().map(|line| line.splitn(3, '|').collect()).collect();
+        let results: Vec<Vec<&str>> = results
+            .lines()
+            .map(|line| line.splitn(3, '|').collect())
+            .collect();
         assert_eq!(results.len(), 5, "{results:?}");
         assert_eq!(results[0][1], "false");
         assert!(results[0][2].contains("path too long"), "{}", results[0][2]);
@@ -10768,15 +11226,30 @@ exit /b 0
         assert!(results[3][2].contains("out of memory"), "{}", results[3][2]);
         assert_eq!(results[4][1], "true");
         let calls = std::fs::read_to_string(root.join("calls.txt")).unwrap();
-        let calls: Vec<Vec<&str>> = calls.lines().map(|line| line.split('|').collect()).collect();
+        let calls: Vec<Vec<&str>> = calls
+            .lines()
+            .map(|line| line.split('|').collect())
+            .collect();
         assert_eq!(calls.len(), 5, "{calls:?}");
-        assert_eq!(calls[0][1], normal.display().to_string(), "first run is the normal folder");
+        assert_eq!(
+            calls[0][1],
+            normal.display().to_string(),
+            "first run is the normal folder"
+        );
         assert_eq!(calls[0][2], "8");
         assert_eq!(calls[0][3], "true");
-        assert_eq!(calls[1][1], short.display().to_string(), "second run uses the short folder");
+        assert_eq!(
+            calls[1][1],
+            short.display().to_string(),
+            "second run uses the short folder"
+        );
         assert_eq!(calls[1][2], "8");
         assert_eq!(calls[1][3], "true");
-        assert_eq!(calls[2][1], nopch.display().to_string(), "third run uses the no-PCH folder");
+        assert_eq!(
+            calls[2][1],
+            nopch.display().to_string(),
+            "third run uses the no-PCH folder"
+        );
         assert_eq!(calls[2][3], "false");
         assert_eq!(calls[3][1], nopch.display().to_string());
         assert_eq!(calls[3][2], "4", "the first OOM halves the workers");
@@ -10785,7 +11258,10 @@ exit /b 0
         assert_eq!(calls[4][2], "1", "the second OOM goes to one worker");
         assert_eq!(calls[4][3], "false");
         assert!(root.join("success.txt").is_file());
-        assert_eq!(std::fs::read_to_string(normal.join("keep.txt")).unwrap(), "normal");
+        assert_eq!(
+            std::fs::read_to_string(normal.join("keep.txt")).unwrap(),
+            "normal"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -10899,7 +11375,9 @@ exit /b 0
         let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
         let normal = fefw_build_args(&BuildOptions::new(8), root, None);
         assert!(
-            !normal.iter().any(|a| a == "-BuildDir" || a.contains("NXRT_PCH")),
+            !normal
+                .iter()
+                .any(|a| a == "-BuildDir" || a.contains("NXRT_PCH")),
             "a normal build leaves the script's configuration alone: {normal:?}"
         );
 
@@ -10941,12 +11419,18 @@ exit /b 0
         );
         let want = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         assert_eq!(
-            std::fs::read_to_string(first.join(".source")).unwrap().trim(),
+            std::fs::read_to_string(first.join(".source"))
+                .unwrap()
+                .trim(),
             want.to_string_lossy()
         );
 
-        let other_dir = super::external_build_root(&other).expect("another checkout gets its own folder");
-        assert_ne!(first, other_dir, "two checkouts must not share object files");
+        let other_dir =
+            super::external_build_root(&other).expect("another checkout gets its own folder");
+        assert_ne!(
+            first, other_dir,
+            "two checkouts must not share object files"
+        );
 
         let _ = std::fs::remove_dir_all(&first);
         let _ = std::fs::remove_dir_all(&other_dir);
@@ -10978,26 +11462,24 @@ exit /b 0
             std::fs::write(dir.join("release").join("object.obj"), b"four").unwrap();
         }
         std::fs::write(marked.join(".source"), source.display().to_string()).unwrap();
-        std::fs::write(
-            marked_attempt.join(".source"),
-            source.display().to_string(),
-        )
-        .unwrap();
-        std::fs::write(
-            wrong_name.join(".source"),
-            source.display().to_string(),
-        )
-        .unwrap();
+        std::fs::write(marked_attempt.join(".source"), source.display().to_string()).unwrap();
+        std::fs::write(wrong_name.join(".source"), source.display().to_string()).unwrap();
 
         let builds = super::list_external_builds_in(&base).unwrap();
-        assert_eq!(builds.len(), 2, "markerless and wrongly named folders are skipped");
+        assert_eq!(
+            builds.len(),
+            2,
+            "markerless and wrongly named folders are skipped"
+        );
         assert_eq!(builds[0].path, marked);
         assert_eq!(builds[1].path, marked_attempt);
         for build in &builds {
             assert_eq!(build.source, source);
             assert!(build.bytes >= 4, "the nested object is measured");
         }
-        assert!(super::list_external_builds_in(&base.join("missing")).unwrap().is_empty());
+        assert!(super::list_external_builds_in(&base.join("missing"))
+            .unwrap()
+            .is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -11024,10 +11506,14 @@ exit /b 0
         std::fs::write(marked.join(".source"), source.display().to_string()).unwrap();
         std::fs::write(outside.join(".source"), source.display().to_string()).unwrap();
 
-        super::remove_external_build_in(&base, &marked).expect("the marked direct child is removed");
+        super::remove_external_build_in(&base, &marked)
+            .expect("the marked direct child is removed");
         assert!(!marked.exists());
         assert!(super::remove_external_build_in(&base, &unmarked).is_err());
-        assert!(unmarked.exists(), "a folder without the marker is left alone");
+        assert!(
+            unmarked.exists(),
+            "a folder without the marker is left alone"
+        );
         assert!(super::remove_external_build_in(&base, &outside).is_err());
         assert!(outside.exists(), "a folder outside the base is left alone");
 
@@ -11041,7 +11527,8 @@ exit /b 0
         let _ = std::fs::remove_file(&file);
         std::fs::write(&file, b"not a directory").unwrap();
 
-        let (root, why) = super::short_root_for_with(&file, false).expect("the external fallback is used");
+        let (root, why) =
+            super::short_root_for_with(&file, false).expect("the external fallback is used");
         let dir = match root {
             super::ShortRoot::External(dir) => dir,
             super::ShortRoot::Junction(_) => panic!("a file cannot be the source of a junction"),
@@ -11061,7 +11548,10 @@ exit /b 0
             Err(e) => e,
         };
         assert!(err.contains("RecompLauncher"), "{err}");
-        assert!(err.contains(r"C:\Games\EmblemWeave\engine\fefw-recomp"), "{err}");
+        assert!(
+            err.contains(r"C:\Games\EmblemWeave\engine\fefw-recomp"),
+            "{err}"
+        );
         assert!(
             !err.contains("external build folder"),
             "no external fallback may be offered under the launcher: {err}"
@@ -11246,7 +11736,11 @@ exit /b 0
                 ))
             },
             |fefw_root, external_dir, options| {
-                assert_eq!(fefw_root, root.as_path(), "the source is still the checkout");
+                assert_eq!(
+                    fefw_root,
+                    root.as_path(),
+                    "the source is still the checkout"
+                );
                 let dir = external_dir.expect("the external build folder is chosen");
                 assert_eq!(dir, external_release.as_path());
                 assert!(options.pch, "the normal PCH build was requested");
@@ -11265,13 +11759,29 @@ exit /b 0
         assert_eq!(built_in.as_deref(), Some(external_release.as_path()));
         assert_eq!(active, external);
         assert!(matches!(&short_root, Some(ShortRoot::External(path)) if path == &external));
-        assert!(messages.iter().any(|m| m.contains("short junction could not be made: forced junction refusal")));
-        assert!(messages.iter().any(|m| m.contains("short external build succeeded")));
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("short junction could not be made: forced junction refusal")));
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("short external build succeeded")));
 
-        assert_eq!(std::fs::read(normal.join("fefw.exe")).unwrap(), b"external exe");
-        assert_eq!(std::fs::read(normal.join("CMakeCache.txt")).unwrap(), b"normal cache");
-        assert_eq!(std::fs::read(normal.join("cmake_pch.cxx.obj")).unwrap(), b"normal pch");
-        assert!(!normal.join("object.obj").exists(), "only the executable is copied back");
+        assert_eq!(
+            std::fs::read(normal.join("fefw.exe")).unwrap(),
+            b"external exe"
+        );
+        assert_eq!(
+            std::fs::read(normal.join("CMakeCache.txt")).unwrap(),
+            b"normal cache"
+        );
+        assert_eq!(
+            std::fs::read(normal.join("cmake_pch.cxx.obj")).unwrap(),
+            b"normal pch"
+        );
+        assert!(
+            !normal.join("object.obj").exists(),
+            "only the executable is copied back"
+        );
         let mut names: Vec<String> = std::fs::read_dir(&normal)
             .unwrap()
             .flatten()
@@ -11279,7 +11789,10 @@ exit /b 0
             .collect();
         names.sort();
         assert_eq!(names, ["CMakeCache.txt", "cmake_pch.cxx.obj", "fefw.exe"]);
-        assert!(external_release.join("object.obj").exists(), "the external build is left in place");
+        assert!(
+            external_release.join("object.obj").exists(),
+            "the external build is left in place"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -11327,7 +11840,10 @@ exit /b 0
         );
         assert!(out.is_ok(), "the retry succeeds: {out:?}");
         assert_eq!(calls, 3);
-        assert!(normal_deps.exists(), "the normal release folder was not touched");
+        assert!(
+            normal_deps.exists(),
+            "the normal release folder was not touched"
+        );
         assert!(
             normal_cache.exists(),
             "the normal CMake cache was not touched"
@@ -11366,7 +11882,11 @@ exit /b 0
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::write(&from, b"built").unwrap();
-        std::fs::write(from.with_file_name("fefw.sites"), "inline 0x7100000200\n\nentryhook 0x71010a2280\n").unwrap();
+        std::fs::write(
+            from.with_file_name("fefw.sites"),
+            "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
+        )
+        .unwrap();
         std::fs::write(to.with_file_name("fefw.sites"), "inline 0x7100000200\n").unwrap();
 
         super::copy_built_exe(&from, &to).expect("the executable is copied back");
@@ -11456,17 +11976,30 @@ exit /b 0
         assert!(super::pch_failure(
             "[15/489] Building CXX object runtime\\CMakeFiles\\nxrt_gfx.dir\\cmake_pch.cxx.obj"
         ));
-        assert!(super::pch_failure("fatal error C1853: pch file is from a previous version"));
+        assert!(super::pch_failure(
+            "fatal error C1853: pch file is from a previous version"
+        ));
         assert!(!super::pch_failure("clang-cl: error: no member named 'x'"));
 
-        assert!(super::out_of_memory("LINK : fatal error LNK1102: out of memory"));
-        assert!(super::out_of_memory("fatal error C1060: compiler is out of heap space"));
-        assert!(!super::out_of_memory("clang-cl: error: unknown argument '-x'"));
-        assert!(super::compiler_crashed("clang frontend command failed with exit code 70"));
+        assert!(super::out_of_memory(
+            "LINK : fatal error LNK1102: out of memory"
+        ));
+        assert!(super::out_of_memory(
+            "fatal error C1060: compiler is out of heap space"
+        ));
+        assert!(!super::out_of_memory(
+            "clang-cl: error: unknown argument '-x'"
+        ));
+        assert!(super::compiler_crashed(
+            "clang frontend command failed with exit code 70"
+        ));
         assert!(super::parallel_instability("Stack dump:"));
-        assert!(!super::parallel_instability("error: use of undeclared identifier 'x'"));
+        assert!(!super::parallel_instability(
+            "error: use of undeclared identifier 'x'"
+        ));
 
-        let pch = super::verify_log_text("fatal error C1853: pch file is from a previous version\n");
+        let pch =
+            super::verify_log_text("fatal error C1853: pch file is from a previous version\n");
         assert!(pch.contains("without precompiled headers"), "{pch}");
         let memory = super::verify_log_text("fatal error C1060: compiler is out of heap space\n");
         assert!(memory.contains("fewer parallel jobs"), "{memory}");
@@ -11477,7 +12010,10 @@ exit /b 0
             "[15/489] Building CXX object runtime\\CMakeFiles\\nxrt_gfx.dir\\cmake_pch.cxx.obj\n[489/489] Linking CXX executable fefw.exe\n",
         );
         assert!(finished.contains("no automatic repair"), "{finished}");
-        assert!(!finished.contains("without precompiled headers"), "{finished}");
+        assert!(
+            !finished.contains("without precompiled headers"),
+            "{finished}"
+        );
     }
 
     #[test]
@@ -11510,7 +12046,10 @@ exit /b 0
         let link = view.link.clone().expect("a forced view uses a junction");
         drop(view);
         assert!(!link.exists(), "the junction is removed");
-        assert!(dir.join("marker.txt").is_file(), "the checkout is untouched");
+        assert!(
+            dir.join("marker.txt").is_file(),
+            "the checkout is untouched"
+        );
         let _ = std::fs::remove_dir_all(&dir);
 
         // A directory junction cannot name a file, so this is a real creation
@@ -11626,7 +12165,10 @@ exit /b 0
             Some("AMD Radeon RX 7900 XT"),
             "the full Vulkan device name, not a category that could pick another adapter"
         );
-        assert_eq!(super::gpu_label("AMD Radeon RX 7900 XT"), Some("AMD Radeon RX 7900 XT".into()));
+        assert_eq!(
+            super::gpu_label("AMD Radeon RX 7900 XT"),
+            Some("AMD Radeon RX 7900 XT".into())
+        );
     }
 
     #[test]
@@ -11645,7 +12187,14 @@ exit /b 0
             ..crate::config::Audio::default()
         };
         let mut applied = Values::new();
-        assert!(write_settings(&dir, &g, &a, &crate::config::Performance::default(), &mut applied).unwrap());
+        assert!(write_settings(
+            &dir,
+            &g,
+            &a,
+            &crate::config::Performance::default(),
+            &mut applied
+        )
+        .unwrap());
         let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
         assert!(
             controls.contains("[audio]\nvolume = 1.85"),
@@ -11657,8 +12206,17 @@ exit /b 0
         file.insert("audio.volume".into(), "2.00".into());
         let mut adopt_g = g;
         let mut adopt_a = a;
-        assert!(adopt_from(&mut adopt_g, &mut adopt_a, &desired, &desired, &file));
-        assert!((adopt_a.master - 2.0).abs() < 0.001, "the engine's 200% is adopted, not clamped away");
+        assert!(adopt_from(
+            &mut adopt_g,
+            &mut adopt_a,
+            &desired,
+            &desired,
+            &file
+        ));
+        assert!(
+            (adopt_a.master - 2.0).abs() < 0.001,
+            "the engine's 200% is adopted, not clamped away"
+        );
     }
 
     #[test]
@@ -11708,7 +12266,14 @@ exit /b 0
         };
         let mut applied = Values::new();
         assert!(
-            write_settings(&dir, &g, &a, &crate::config::Performance::default(), &mut applied).unwrap(),
+            write_settings(
+                &dir,
+                &g,
+                &a,
+                &crate::config::Performance::default(),
+                &mut applied
+            )
+            .unwrap(),
             "the first start writes"
         );
 
@@ -11770,7 +12335,14 @@ exit /b 0
             ..crate::config::Graphics::default()
         };
         assert!(
-            write_settings(&dir, &g, &crate::config::Audio::default(), &crate::config::Performance::default(), &mut applied).unwrap(),
+            write_settings(
+                &dir,
+                &g,
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                &mut applied
+            )
+            .unwrap(),
             "a changed setting is written"
         );
         let text = std::fs::read_to_string(&game).unwrap();
@@ -11778,7 +12350,11 @@ exit /b 0
         assert!(text.contains("mode = off"));
         let upscale = text.split("[upscale]").nth(1).unwrap_or_default();
         let upscale = upscale.split("\n[").next().unwrap_or(upscale);
-        assert_eq!(upscale.matches("mode =").count(), 1, "[upscale] mode is replaced, not repeated");
+        assert_eq!(
+            upscale.matches("mode =").count(),
+            1,
+            "[upscale] mode is replaced, not repeated"
+        );
         let text = std::fs::read_to_string(&controls).unwrap();
         assert!(
             text.contains("render_width = 0"),
@@ -11878,7 +12454,14 @@ exit /b 0
         let patched = original.replace("window_mode = borderless", "window_mode = exclusive");
         std::fs::write(&controls, &patched).unwrap();
         assert!(
-            !write_settings(&dir, &g, &crate::config::Audio::default(), &crate::config::Performance::default(), &mut applied).unwrap(),
+            !write_settings(
+                &dir,
+                &g,
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                &mut applied
+            )
+            .unwrap(),
             "nothing to write"
         );
         let text = std::fs::read_to_string(&controls).unwrap();
@@ -11968,7 +12551,9 @@ exit /b 0
         assert_eq!(choose_jobs(8, None, None).0, 6);
         assert_eq!(choose_jobs(16, Some(2 * GIB), Some(12)).0, 12);
         assert_eq!(choose_jobs(16, Some(64 * GIB), Some(0)).0, 14);
-        assert!(choose_jobs(16, Some(8 * GIB), None).1.contains("1.5 GiB per compiler"));
+        assert!(choose_jobs(16, Some(8 * GIB), None)
+            .1
+            .contains("1.5 GiB per compiler"));
     }
 
     #[test]
@@ -12025,7 +12610,10 @@ exit /b 0
     #[test]
     fn a_wide_aspect_writes_a_wide_output_like_f1() {
         let audio = crate::config::Audio::default();
-        let mut g = crate::config::Graphics { resolution: "2560 × 1440".into(), ..crate::config::Graphics::default() };
+        let mut g = crate::config::Graphics {
+            resolution: "2560 × 1440".into(),
+            ..crate::config::Graphics::default()
+        };
 
         // 16:9 keeps the engine's named mode and the plain window size.
         let d = desired_values(&g, &audio);
@@ -12056,17 +12644,26 @@ exit /b 0
         let d = desired_values(&g, &audio);
         assert_eq!(d.get("fefw.output").unwrap(), "5120x2160");
         g.aspect = "32:9".into();
-        assert_eq!(desired_values(&g, &audio).get("fefw.output").unwrap(), "7680x2160");
+        assert_eq!(
+            desired_values(&g, &audio).get("fefw.output").unwrap(),
+            "7680x2160"
+        );
 
         // F1's switch is written, not ignored.
         g.ultrawide = false;
-        assert_eq!(desired_values(&g, &audio).get("fefw.ultrawide").unwrap(), "off");
+        assert_eq!(
+            desired_values(&g, &audio).get("fefw.ultrawide").unwrap(),
+            "off"
+        );
 
         // 16:10 is not a world-widening ratio: the engine letterboxes instead.
         g.resolution = "2560 × 1440".into();
         g.aspect = "16:10".into();
         g.ultrawide = true;
-        assert_eq!(desired_values(&g, &audio).get("fefw.output").unwrap(), "1440p");
+        assert_eq!(
+            desired_values(&g, &audio).get("fefw.output").unwrap(),
+            "1440p"
+        );
         assert_eq!(wide_output("16:10", 1440), None);
         assert_eq!(wide_output("21:9", 1440), Some((3440, 1440)));
         assert_eq!(wide_output("21:9", 1080), Some((2560, 1080)));
@@ -12083,18 +12680,34 @@ exit /b 0
     /// the ratio in the game's own menu is the player's newer choice.
     #[test]
     fn f1_ultrawide_and_aspect_changes_come_back_to_the_page() {
-        let mut g = crate::config::Graphics { resolution: "2560 × 1440".into(), aspect: "21:9".into(), ..crate::config::Graphics::default() };
+        let mut g = crate::config::Graphics {
+            resolution: "2560 × 1440".into(),
+            aspect: "21:9".into(),
+            ..crate::config::Graphics::default()
+        };
         let a = crate::config::Audio::default();
         let desired = desired_values(&g, &a);
         let mut on_file = desired.clone();
         on_file.insert("fefw.ultrawide".into(), "off".into());
         on_file.insert("display.aspect".into(), "1.7777777777777777".into());
-        assert!(adopt_from(&mut g, &mut crate::config::Audio::default(), &desired, &desired, &on_file));
+        assert!(adopt_from(
+            &mut g,
+            &mut crate::config::Audio::default(),
+            &desired,
+            &desired,
+            &on_file
+        ));
         assert!(!g.ultrawide, "F1's Off is adopted");
         assert_eq!(g.aspect, "16:9", "F1's ratio is shown as the ratio it is");
         // The launcher's own untouched choices are not adopted as if they were
         // the game's.
-        assert!(!adopt_from(&mut g, &mut crate::config::Audio::default(), &desired, &desired, &desired));
+        assert!(!adopt_from(
+            &mut g,
+            &mut crate::config::Audio::default(),
+            &desired,
+            &desired,
+            &desired
+        ));
     }
 
     /// A reset is not a normal Play: the player asks for the defaults because
@@ -12104,7 +12717,8 @@ exit /b 0
     /// not undo a resolution-related crash).
     #[test]
     fn a_graphics_reset_overwrites_f1_changes_and_removes_old_fixed_sizes() {
-        let mut fefw = "[log]\npath = fefw.log\n[fefw]\noutput = 2160p\n[upscale]\nmode = fsr3\n".to_string();
+        let mut fefw =
+            "[log]\npath = fefw.log\n[fefw]\noutput = 2160p\n[upscale]\nmode = fsr3\n".to_string();
         let mut ctl = "[meta]\ndefaults_rev = 1\n[display]\nwindow_mode = exclusive\nvsync = 0\nwidth = 3840\nheight = 2160\nrender_width = 3840\nrender_height = 2160\n[audio]\nvolume = 0.35\n".to_string();
         let old = crate::config::Graphics {
             resolution: "3840 \u{00d7} 2160".into(),
@@ -12115,7 +12729,13 @@ exit /b 0
             &crate::config::Graphics::default(),
             &crate::config::Audio::default(),
         );
-        assert!(apply_desired(&mut fefw, &mut ctl, desired.clone(), false, &mut applied));
+        assert!(apply_desired(
+            &mut fefw,
+            &mut ctl,
+            desired.clone(),
+            false,
+            &mut applied
+        ));
         assert!(
             ctl.contains("vsync = 0"),
             "a normal Play respects the value the game's menu set"
@@ -12128,15 +12748,26 @@ exit /b 0
                 ctl = remove_ini_key(&ctl, section, key);
             }
         }
-        assert!(apply_desired(&mut fefw, &mut ctl, desired, true, &mut applied));
-        assert!(ctl.contains("vsync = 1"), "the reset overwrites the menu value");
+        assert!(apply_desired(
+            &mut fefw,
+            &mut ctl,
+            desired,
+            true,
+            &mut applied
+        ));
+        assert!(
+            ctl.contains("vsync = 1"),
+            "the reset overwrites the menu value"
+        );
         assert!(ctl.contains("window_mode = borderless"));
         assert!(ctl.contains("volume = 1.00"));
         assert!(fefw.contains("output = console"));
         assert!(
             !ctl.lines().any(|l| {
                 let l = l.trim();
-                l.starts_with("width =") || l.starts_with("render_width =") || l.starts_with("render_height =")
+                l.starts_with("width =")
+                    || l.starts_with("render_width =")
+                    || l.starts_with("render_height =")
             }),
             "the old fixed size is removed so Native display is really used: {ctl}"
         );
@@ -12151,7 +12782,11 @@ exit /b 0
         std::fs::create_dir_all(&spv).unwrap();
         let cache = run.join("pipeline_cache.bin");
         let tmp = run.join("pipeline_cache.bin.tmp");
-        let pack = root.path().join("work").join("shaders").join("spirv.preload.pack");
+        let pack = root
+            .path()
+            .join("work")
+            .join("shaders")
+            .join("spirv.preload.pack");
         let pack_new = PathBuf::from(format!("{}.new", pack.display()));
         let pack_tmp = PathBuf::from(format!("{}.tmp", pack.display()));
         for p in [&cache, &tmp, &pack, &pack_new, &pack_tmp] {
@@ -12167,8 +12802,14 @@ exit /b 0
         for p in [&cache, &tmp, &pack, &pack_new, &pack_tmp] {
             assert!(!p.exists(), "{} should be gone", p.display());
         }
-        assert!(run.join("controls.ini").is_file(), "a reset does not delete the settings file");
-        assert!(shader.is_file(), "translated shaders are a build product, not a cache");
+        assert!(
+            run.join("controls.ini").is_file(),
+            "a reset does not delete the settings file"
+        );
+        assert!(
+            shader.is_file(),
+            "translated shaders are a build product, not a cache"
+        );
     }
 
     #[test]
@@ -12238,26 +12879,22 @@ exit /b 0
         let problem = launch_problem(&exe).expect("a damaged image is refused");
         // The recovery depends on the host: Windows can link the image again, while a Linux
         // install carries a prebuilt one and must replace it. Both messages must name it.
-        let recovery = if cfg!(target_os = "linux") { "rebuild" } else { "Build the game" };
-        assert!(
-            problem.contains("cannot start"),
-            "{problem}"
-        );
+        let recovery = if cfg!(target_os = "linux") {
+            "rebuild"
+        } else {
+            "Build the game"
+        };
+        assert!(problem.contains("cannot start"), "{problem}");
         #[cfg(target_os = "linux")]
         assert!(
             problem.contains("reinstall the release or rebuild it"),
             "{problem}"
         );
         #[cfg(not(target_os = "linux"))]
-        assert!(
-            problem.contains("Build the game"),
-            "{problem}"
-        );
-        assert!(
-            launch_problem(&dir.path().join("missing.exe"))
-                .unwrap()
-                .contains("not built yet")
-        );
+        assert!(problem.contains("Build the game"), "{problem}");
+        assert!(launch_problem(&dir.path().join("missing.exe"))
+            .unwrap()
+            .contains("not built yet"));
     }
 
     #[test]
@@ -12275,9 +12912,13 @@ exit /b 0
         let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
         writeln!(f, "ERROR: new preset failed after launch").unwrap();
         drop(f);
-        let found = reshade_problem_since(dir.path(), from).expect("an error from this launch is reported");
+        let found =
+            reshade_problem_since(dir.path(), from).expect("an error from this launch is reported");
         assert!(found.contains("new preset failed"), "{found}");
-        assert!(!found.contains("old preset"), "an earlier error is not quoted: {found}");
+        assert!(
+            !found.contains("old preset"),
+            "an earlier error is not quoted: {found}"
+        );
     }
 
     /// The watcher, with a real child process: a normal exit writes nothing and a
@@ -12312,7 +12953,10 @@ exit /b 0
     #[test]
     fn the_watcher_writes_nothing_for_a_normal_process_exit() {
         let dir = tempfile::tempdir().unwrap();
-        let child = std::process::Command::new("cmd").args(["/c", "exit", "0"]).spawn().unwrap();
+        let child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "0"])
+            .spawn()
+            .unwrap();
         let result = watch_game(child, watched_child(dir.path()));
         assert_eq!(result.verdict.outcome, crate::crash_report::Outcome::Normal);
         assert!(matches!(result.written, Ok(None)));
@@ -12323,14 +12967,26 @@ exit /b 0
     #[test]
     fn the_watcher_writes_one_report_for_an_unexpected_process_exit() {
         let dir = tempfile::tempdir().unwrap();
-        let child = std::process::Command::new("cmd").args(["/c", "exit", "7"]).spawn().unwrap();
+        let child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "7"])
+            .spawn()
+            .unwrap();
         let result = watch_game(child, watched_child(dir.path()));
-        assert_eq!(result.verdict.outcome, crate::crash_report::Outcome::Unexpected);
-        let path = result.written.expect("the watcher wrote a report").expect("the report path exists");
+        assert_eq!(
+            result.verdict.outcome,
+            crate::crash_report::Outcome::Unexpected
+        );
+        let path = result
+            .written
+            .expect("the watcher wrote a report")
+            .expect("the report path exists");
         assert!(path.is_file());
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("exited with code 7"), "{text}");
-        assert_eq!(crate::crash_report::reports_in(&dir.path().join("reports")).len(), 1);
+        assert_eq!(
+            crate::crash_report::reports_in(&dir.path().join("reports")).len(),
+            1
+        );
     }
 
     /// A wrapper can exit 0 before the process list shows the game it started.
@@ -12490,9 +13146,20 @@ exit /b 0
         let controls = dir.path().join("controls.ini");
         std::fs::write(&fefw, "old graphics\n").unwrap();
         std::fs::write(&controls, "old controls\n").unwrap();
-        write_settings_files(&fefw, "new graphics\n", &controls, "new controls\n", "old graphics\n", "old controls\n").unwrap();
+        write_settings_files(
+            &fefw,
+            "new graphics\n",
+            &controls,
+            "new controls\n",
+            "old graphics\n",
+            "old controls\n",
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(&fefw).unwrap(), "new graphics\n");
-        assert_eq!(std::fs::read_to_string(&controls).unwrap(), "new controls\n");
+        assert_eq!(
+            std::fs::read_to_string(&controls).unwrap(),
+            "new controls\n"
+        );
         assert!(!dir.path().join("fefw.ini.tmp").exists());
         assert!(!dir.path().join("controls.ini.tmp").exists());
     }

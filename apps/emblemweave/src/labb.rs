@@ -116,7 +116,10 @@ impl Pressure {
 /// not an invented estimate and not added to host memory.
 pub fn classify_gpu(used_mb: u64, budget_mb: u64, t: &Thresholds) -> (Level, String) {
     if budget_mb == 0 {
-        return (Level::Normal, "the driver did not report a video-memory budget".into());
+        return (
+            Level::Normal,
+            "the driver did not report a video-memory budget".into(),
+        );
     }
     let pct = (used_mb.saturating_mul(100) / budget_mb) as u32;
     let level = if pct >= t.gpu_critical {
@@ -195,7 +198,10 @@ fn active_profile(config: &Config, profiles: &[crate::gpu::Profile]) -> Option<u
         && !wanted.eq_ignore_ascii_case("discrete")
         && !wanted.eq_ignore_ascii_case("integrated")
     {
-        if let Some(i) = profiles.iter().position(|p| p.device.name.eq_ignore_ascii_case(wanted)) {
+        if let Some(i) = profiles
+            .iter()
+            .position(|p| p.device.name.eq_ignore_ascii_case(wanted))
+        {
             return Some(i);
         }
     }
@@ -239,10 +245,16 @@ pub fn probe_cpu() -> CpuFacts {
     let f = crate::cpu::probe();
     let chosen = crate::cpu::choose(&f);
     CpuFacts {
-        brand: if f.brand.is_empty() { "Unavailable".into() } else { f.brand.clone() },
+        brand: if f.brand.is_empty() {
+            "Unavailable".into()
+        } else {
+            f.brand.clone()
+        },
         architecture: std::env::consts::ARCH.to_string(),
         physical: physical_cores(),
-        logical: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+        logical: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(0),
         sse42: f.sse42,
         popcnt: f.popcnt,
         cx16: f.cx16,
@@ -335,7 +347,10 @@ fn primary_display() -> Display {
 
 #[cfg(not(windows))]
 fn primary_display() -> Display {
-    Display { resolution: None, refresh_hz: None }
+    Display {
+        resolution: None,
+        refresh_hz: None,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -413,7 +428,12 @@ impl SystemProfile {
     }
 }
 
-fn pressure_for(config: &Config, gpus: &[crate::gpu::Profile], active: Option<usize>, snap: &memory::Snapshot) -> (Pressure, Option<(u64, u64, String)>) {
+fn pressure_for(
+    config: &Config,
+    gpus: &[crate::gpu::Profile],
+    active: Option<usize>,
+    snap: &memory::Snapshot,
+) -> (Pressure, Option<(u64, u64, String)>) {
     let t = Thresholds::from(&config.lab);
     let mut out = Pressure::default();
     let mut budget = None;
@@ -425,7 +445,8 @@ fn pressure_for(config: &Config, gpus: &[crate::gpu::Profile], active: Option<us
             let (level, note) = classify_gpu(used, limit, &t);
             out.gpu = Some((level, note.clone()));
             if level >= Level::Elevated {
-                out.reasons.push(format!("GPU budget pressure is {}: {note}", level.label()));
+                out.reasons
+                    .push(format!("GPU budget pressure is {}: {note}", level.label()));
             }
             budget = Some((used, limit, "engine log (OS budget)".to_string()));
         }
@@ -437,9 +458,16 @@ fn pressure_for(config: &Config, gpus: &[crate::gpu::Profile], active: Option<us
                     let (level, note) = classify_gpu(used, budget_mb, &t);
                     out.gpu = Some((level, note.clone()));
                     if level >= Level::Elevated {
-                        out.reasons.push(format!("Launcher-process GPU heap pressure is {}: {note}", level.label()));
+                        out.reasons.push(format!(
+                            "Launcher-process GPU heap pressure is {}: {note}",
+                            level.label()
+                        ));
                     }
-                    budget = Some((used, budget_mb, "VK_EXT_memory_budget (launcher process)".to_string()));
+                    budget = Some((
+                        used,
+                        budget_mb,
+                        "VK_EXT_memory_budget (launcher process)".to_string(),
+                    ));
                 }
             }
         }
@@ -447,7 +475,8 @@ fn pressure_for(config: &Config, gpus: &[crate::gpu::Profile], active: Option<us
     if let Some((level, note)) = classify_host(snap, &t) {
         out.host = Some((level, note.clone()));
         if level >= Level::Elevated {
-            out.reasons.push(format!("Host memory headroom is {}: {note}", level.label()));
+            out.reasons
+                .push(format!("Host memory headroom is {}: {note}", level.label()));
         }
     }
     (out, budget)
@@ -622,7 +651,9 @@ pub struct Summary {
 impl Summary {
     pub fn gpu_peak_pct(&self) -> Option<u32> {
         match (self.gpu_peak_used_mb, self.gpu_budget_mb) {
-            (Some(used), Some(budget)) if budget > 0 => Some((used.saturating_mul(100) / budget) as u32),
+            (Some(used), Some(budget)) if budget > 0 => {
+                Some((used.saturating_mul(100) / budget) as u32)
+            }
             _ => None,
         }
     }
@@ -672,8 +703,12 @@ pub fn assess(
     let Some(profile) = profile else {
         return CompatibilityAssessment {
             level: Compatibility::Incomplete,
-            summary: i18n::tr("The system profile has not been read yet, so no hardware claim can be made."),
-            reasons: vec![i18n::tr("Open the System Profile tab or refresh the Lab and try again.")],
+            summary: i18n::tr(
+                "The system profile has not been read yet, so no hardware claim can be made.",
+            ),
+            reasons: vec![i18n::tr(
+                "Open the System Profile tab or refresh the Lab and try again.",
+            )],
         };
     };
     let Some(active) = profile.active() else {
@@ -692,7 +727,9 @@ pub fn assess(
         reasons.extend(errors.iter().cloned());
         return CompatibilityAssessment {
             level: Compatibility::Unsupported,
-            summary: i18n::tr("The selected configuration contains values the engine cannot apply safely."),
+            summary: i18n::tr(
+                "The selected configuration contains values the engine cannot apply safely.",
+            ),
             reasons,
         };
     }
@@ -707,8 +744,16 @@ pub fn assess(
     let vram = active.device.vram_mb;
     if active.device.kind == "Integrated" || vram <= 4 * 1024 {
         limited = true;
-        let kind = i18n::tr(if active.device.kind.is_empty() { "graphics" } else { active.device.kind });
-        let vram = if vram == 0 { i18n::tr("unknown") } else { memory::gb(vram) };
+        let kind = i18n::tr(if active.device.kind.is_empty() {
+            "graphics"
+        } else {
+            active.device.kind
+        });
+        let vram = if vram == 0 {
+            i18n::tr("unknown")
+        } else {
+            memory::gb(vram)
+        };
         reasons.push(i18n::tr_args(
             "The {gpu} is a {kind} adapter with {vram} of reported video memory; expensive upscaling, frame generation or high render scales leave little headroom.",
             &[("gpu", active.device.name.clone()), ("kind", kind), ("vram", vram)],
@@ -730,9 +775,14 @@ pub fn assess(
                 below = true;
                 reasons.push(i18n::tr_args(
                     "The measured run averaged {average} fps with a 1% low of {low} fps.",
-                    &[("average", format!("{:.1}", s.avg_fps)), ("low", format!("{:.1}", s.low1_fps))],
+                    &[
+                        ("average", format!("{:.1}", s.avg_fps)),
+                        ("low", format!("{:.1}", s.low1_fps)),
+                    ],
                 ));
-            } else if s.avg_fps > 0.0 && (s.avg_fps < 45.0 || (s.low1_fps > 0.0 && s.low1_fps < 30.0)) {
+            } else if s.avg_fps > 0.0
+                && (s.avg_fps < 45.0 || (s.low1_fps > 0.0 && s.low1_fps < 30.0))
+            {
                 limited = true;
                 reasons.push(i18n::tr_args(
                     "The measured run averaged {average} fps with a 1% low of {low} fps; frame delivery is not comfortably above 30 fps.",
@@ -746,7 +796,10 @@ pub fn assess(
                     &[("count", s.max_shader_backlog.to_string())],
                 ));
             }
-            if let Some(pct) = s.gpu_peak_pct().filter(|p| *p >= Thresholds::from(&config.lab).gpu_high) {
+            if let Some(pct) = s
+                .gpu_peak_pct()
+                .filter(|p| *p >= Thresholds::from(&config.lab).gpu_high)
+            {
                 limited = true;
                 reasons.push(i18n::tr_args(
                     "Video memory reached {percent}% of the driver's budget during the run.",
@@ -796,7 +849,11 @@ pub fn assess(
             "No capability warnings, pressure indicators or adverse frame-time evidence were found.",
         ));
     }
-    CompatibilityAssessment { level, summary, reasons }
+    CompatibilityAssessment {
+        level,
+        summary,
+        reasons,
+    }
 }
 
 fn gauge(map: &BTreeMap<String, i64>, key: &str) -> Option<i64> {
@@ -808,7 +865,9 @@ fn delta(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 }
 
 fn per_second(a: Option<i64>, b: Option<i64>, seconds: f64) -> Option<f64> {
-    (seconds > 0.0).then(|| delta(a, b).map(|d| d as f64 / seconds)).flatten()
+    (seconds > 0.0)
+        .then(|| delta(a, b).map(|d| d as f64 / seconds))
+        .flatten()
 }
 
 #[derive(Debug, Clone)]
@@ -864,8 +923,14 @@ pub fn summarize_soak(points: &[SoakPoint]) -> SoakTotals {
     let seconds = (last.t - first.t).max(0.0);
     let first_g = |k: &str| gauge(&first.gauges, k);
     let last_g = |k: &str| gauge(&last.gauges, k);
-    let hits = delta(first_g("rp.shader_cache_hits"), last_g("rp.shader_cache_hits"));
-    let misses = delta(first_g("rp.shader_cache_misses"), last_g("rp.shader_cache_misses"));
+    let hits = delta(
+        first_g("rp.shader_cache_hits"),
+        last_g("rp.shader_cache_hits"),
+    );
+    let misses = delta(
+        first_g("rp.shader_cache_misses"),
+        last_g("rp.shader_cache_misses"),
+    );
     let cache_pct = match (hits, misses) {
         (Some(h), Some(m)) if h + m > 0 => Some(h as f64 * 100.0 / (h + m) as f64),
         _ => None,
@@ -877,18 +942,43 @@ pub fn summarize_soak(points: &[SoakPoint]) -> SoakTotals {
         process_ws_end_mb: last.ws.map(mib),
         process_ws_peak_mb: points.iter().filter_map(|p| p.ws).max().map(mib),
         process_private_end_mb: last.private.map(mib),
-        shader_translations_per_s: per_second(first_g("rp.shader_translations"), last_g("rp.shader_translations"), seconds),
+        shader_translations_per_s: per_second(
+            first_g("rp.shader_translations"),
+            last_g("rp.shader_translations"),
+            seconds,
+        ),
         shader_cache_hit_pct: cache_pct,
-        pipelines_created: delta(first_g("rp.pipeline_gfx_created"), last_g("rp.pipeline_gfx_created")).map(|v| v.max(0) as u64),
-        pool_import_failures: delta(first_g("nvn.pool_import_failures"), last_g("nvn.pool_import_failures")).map(|v| v.max(0) as u64),
-        pool_copy_fallbacks: delta(first_g("nvn.pool_copy_fallbacks"), last_g("nvn.pool_copy_fallbacks")).map(|v| v.max(0) as u64),
+        pipelines_created: delta(
+            first_g("rp.pipeline_gfx_created"),
+            last_g("rp.pipeline_gfx_created"),
+        )
+        .map(|v| v.max(0) as u64),
+        pool_import_failures: delta(
+            first_g("nvn.pool_import_failures"),
+            last_g("nvn.pool_import_failures"),
+        )
+        .map(|v| v.max(0) as u64),
+        pool_copy_fallbacks: delta(
+            first_g("nvn.pool_copy_fallbacks"),
+            last_g("nvn.pool_copy_fallbacks"),
+        )
+        .map(|v| v.max(0) as u64),
         vulkan_images_end: last_g("vk.images").map(|v| v.max(0) as u64),
         vulkan_buffers_end: last_g("vk.buffers").map(|v| v.max(0) as u64),
         live_textures_end: last_g("nvn.textures_live").map(|v| v.max(0) as u64),
-        asset_read_mb_s: per_second(first_g("fs.bytes_read"), last_g("fs.bytes_read"), seconds).map(|v| v / (1024.0 * 1024.0)),
-        video_fps: per_second(first_g("media.video_frames"), last_g("media.video_frames"), seconds),
-        texture_prep_mb_s: per_second(first_g("nvn.texprep.staged_bytes_total"), last_g("nvn.texprep.staged_bytes_total"), seconds)
+        asset_read_mb_s: per_second(first_g("fs.bytes_read"), last_g("fs.bytes_read"), seconds)
             .map(|v| v / (1024.0 * 1024.0)),
+        video_fps: per_second(
+            first_g("media.video_frames"),
+            last_g("media.video_frames"),
+            seconds,
+        ),
+        texture_prep_mb_s: per_second(
+            first_g("nvn.texprep.staged_bytes_total"),
+            last_g("nvn.texprep.staged_bytes_total"),
+            seconds,
+        )
+        .map(|v| v / (1024.0 * 1024.0)),
         gpu_work_ms_per_frame: gpu_us.map(|us| {
             if frames > 0.0 {
                 us as f64 / 1000.0 / frames
@@ -896,7 +986,11 @@ pub fn summarize_soak(points: &[SoakPoint]) -> SoakTotals {
                 0.0
             }
         }),
-        source: format!("soak sampler: {} points over {:.0} s", points.len(), seconds),
+        source: format!(
+            "soak sampler: {} points over {:.0} s",
+            points.len(),
+            seconds
+        ),
     }
 }
 
@@ -908,7 +1002,8 @@ pub fn summarize(samples: &[Sample], soak: SoakTotals) -> Summary {
     };
     // These limits apply whether or not this particular run produced samples.
     out.unavailable.push("Vulkan allocation latency is not exposed by the engine's gauges; allocation failures and fallbacks are reported when present.".into());
-    out.unavailable.push("This is not a stability certification.".into());
+    out.unavailable
+        .push("This is not a stability certification.".into());
     if samples.is_empty() {
         out.unavailable.push("No engine telemetry was received. Start the game and leave it on a representative scene.".into());
         return out;
@@ -918,8 +1013,16 @@ pub fn summarize(samples: &[Sample], soak: SoakTotals) -> Summary {
     let last = samples.last().expect("non-empty");
     out.observed_s = last.at_ms.saturating_sub(first.at_ms) as f64 / 1000.0;
     out.avg_fps = samples.iter().map(|s| s.status.avg_fps).sum::<f64>() / n;
-    out.low1_fps = samples.iter().map(|s| s.status.low1_fps).filter(|v| v.is_finite()).fold(f64::INFINITY, f64::min);
-    out.low01_fps = samples.iter().map(|s| s.status.low01_fps).filter(|v| v.is_finite()).fold(f64::INFINITY, f64::min);
+    out.low1_fps = samples
+        .iter()
+        .map(|s| s.status.low1_fps)
+        .filter(|v| v.is_finite())
+        .fold(f64::INFINITY, f64::min);
+    out.low01_fps = samples
+        .iter()
+        .map(|s| s.status.low01_fps)
+        .filter(|v| v.is_finite())
+        .fold(f64::INFINITY, f64::min);
     if !out.low1_fps.is_finite() {
         out.low1_fps = 0.0;
     }
@@ -933,8 +1036,16 @@ pub fn summarize(samples: &[Sample], soak: SoakTotals) -> Summary {
     out.gpu_ms = samples.iter().map(|s| s.status.gpu_ms).sum::<f64>() / n;
     out.upload_ms = samples.iter().map(|s| s.status.upload_ms).sum::<f64>() / n;
     out.replay_ms = samples.iter().map(|s| s.status.replay_ms).sum::<f64>() / n;
-    out.peak_vram_percent = samples.iter().map(|s| s.status.vram_percent).max().unwrap_or(-1);
-    out.max_shader_backlog = samples.iter().map(|s| s.status.shader_backlog).max().unwrap_or(-1);
+    out.peak_vram_percent = samples
+        .iter()
+        .map(|s| s.status.vram_percent)
+        .max()
+        .unwrap_or(-1);
+    out.max_shader_backlog = samples
+        .iter()
+        .map(|s| s.status.shader_backlog)
+        .max()
+        .unwrap_or(-1);
     out.spikes = last.status.spikes.saturating_sub(first.status.spikes);
     out.gpu_peak_used_mb = samples.iter().filter_map(|s| s.gpu_used_mb).max();
     out.gpu_budget_mb = samples.iter().filter_map(|s| s.gpu_budget_mb).min();
@@ -943,14 +1054,22 @@ pub fn summarize(samples: &[Sample], soak: SoakTotals) -> Summary {
     out.host_total_mb = None;
 
     if out.avg_fps < 30.0 {
-        out.warnings.push(format!("Average engine frame rate was {:.1} fps in this run.", out.avg_fps));
+        out.warnings.push(format!(
+            "Average engine frame rate was {:.1} fps in this run.",
+            out.avg_fps
+        ));
     }
     if out.low1_fps > 0.0 && out.low1_fps < 30.0 {
-        out.warnings.push(format!("The 1% low was {:.1} fps: frame delivery was uneven.", out.low1_fps));
+        out.warnings.push(format!(
+            "The 1% low was {:.1} fps: frame delivery was uneven.",
+            out.low1_fps
+        ));
     }
     if let Some(pct) = out.gpu_peak_pct() {
         if pct >= 90 {
-            out.warnings.push(format!("The engine reached {pct}% of the OS video-memory budget."));
+            out.warnings.push(format!(
+                "The engine reached {pct}% of the OS video-memory budget."
+            ));
         }
     } else {
         out.unavailable.push("GPU budget use: neither VK_EXT_memory_budget nor the engine log supplied a budget and usage pair.".into());
@@ -970,7 +1089,10 @@ pub fn summarize(samples: &[Sample], soak: SoakTotals) -> Summary {
         out.unavailable.push("Asset-loading throughput needs the soak sampler's FS counters; this run did not provide them.".into());
     }
     if out.soak.video_fps.is_none() {
-        out.unavailable.push("Video frame delivery was not exercised or its counter was absent during this run.".into());
+        out.unavailable.push(
+            "Video frame delivery was not exercised or its counter was absent during this run."
+                .into(),
+        );
     }
     if out.soak.pool_import_failures.is_some_and(|n| n > 0) {
         out.warnings.push(format!(
@@ -979,7 +1101,10 @@ pub fn summarize(samples: &[Sample], soak: SoakTotals) -> Summary {
         ));
     }
     if out.soak.process_ws_start_mb.is_none() {
-        out.unavailable.push("Process working-set growth needs the soak sampler; this run did not provide it.".into());
+        out.unavailable.push(
+            "Process working-set growth needs the soak sampler; this run did not provide it."
+                .into(),
+        );
     }
     out.unavailable.push("CPU and GPU subsystem benchmarks are measurements of the running game, not isolated synthetic workloads.".into());
     out
@@ -1013,16 +1138,28 @@ impl RunMetadata {
             engine: engine_version().unwrap_or_else(|| "not reported by fefw.ini".into()),
             cpu: profile.cpu.brand.clone(),
             gpu: profile.active_name().unwrap_or("Unavailable").to_string(),
-            driver: gpu.map(|p| format!("{} · {}", p.driver, p.api_version)).unwrap_or_else(|| "Unavailable".into()),
+            driver: gpu
+                .map(|p| format!("{} · {}", p.driver, p.api_version))
+                .unwrap_or_else(|| "Unavailable".into()),
             vulkan: gpu
-                .map(|p| format!("{} extensions · {} heaps", p.extensions.len(), p.heaps.len()))
+                .map(|p| {
+                    format!(
+                        "{} extensions · {} heaps",
+                        p.extensions.len(),
+                        p.heaps.len()
+                    )
+                })
                 .unwrap_or_else(|| "Unavailable".into()),
             os: os_label(),
             resolution,
             graphics_config: config_summary(config),
             performance_config: format!(
                 "controller {}, {}, target {} fps, residency {}%",
-                if config.performance.controller { "on" } else { "off" },
+                if config.performance.controller {
+                    "on"
+                } else {
+                    "off"
+                },
                 config.performance.mode,
                 config.performance.target_fps,
                 config.performance.residency_percent
@@ -1064,7 +1201,11 @@ pub fn config_summary(config: &Config) -> String {
         config.graphics.scene_scale,
         config.graphics.upscaling,
         config.graphics.astc_quality,
-        if config.graphics.shader_precompile { "precompile" } else { "on demand" },
+        if config.graphics.shader_precompile {
+            "precompile"
+        } else {
+            "on demand"
+        },
         config.graphics.frame_gen,
         config.graphics.video_decoder
     )
@@ -1114,7 +1255,9 @@ pub fn load_history_from(path: &Path) -> Vec<Run> {
 }
 
 pub fn load_history() -> Vec<Run> {
-    history_path().map(|p| load_history_from(&p)).unwrap_or_default()
+    history_path()
+        .map(|p| load_history_from(&p))
+        .unwrap_or_default()
 }
 
 pub fn append_history_to(path: &Path, run: Run, cap: usize) -> Result<(), String> {
@@ -1144,7 +1287,10 @@ pub fn report_markdown(run: &Run) -> String {
     out.push_str("# EmblemWeave Performance Lab report\n\n");
     out.push_str("This report contains measurements only. It is not a stability certification, and synthetic or engine-subsystem numbers are not guaranteed gameplay FPS.\n\n");
     out.push_str(&format!("- Run: `{}` ({})\n", run.id, run.mode.label()));
-    out.push_str(&format!("- Duration: {:.1} s of engine telemetry\n", run.duration_s));
+    out.push_str(&format!(
+        "- Duration: {:.1} s of engine telemetry\n",
+        run.duration_s
+    ));
     out.push_str(&format!("- Launcher: {}\n", run.metadata.launcher));
     out.push_str(&format!("- Engine: {}\n", run.metadata.engine));
     out.push_str(&format!("- OS: {}\n", run.metadata.os));
@@ -1153,7 +1299,10 @@ pub fn report_markdown(run: &Run) -> String {
     out.push_str(&format!("- Driver / Vulkan: {}\n", run.metadata.driver));
     out.push_str(&format!("- Display: {}\n", run.metadata.resolution));
     out.push_str(&format!("- Graphics: {}\n", run.metadata.graphics_config));
-    out.push_str(&format!("- Performance: {}\n\n", run.metadata.performance_config));
+    out.push_str(&format!(
+        "- Performance: {}\n\n",
+        run.metadata.performance_config
+    ));
 
     out.push_str("## Engine frame telemetry\n\n");
     out.push_str("| Metric | Value |\n|---|---|\n");
@@ -1178,12 +1327,48 @@ pub fn report_markdown(run: &Run) -> String {
         ("P99 frame", frame_value(s.p99_ms, " ms")),
         ("CPU frame time", frame_value(s.cpu_ms, " ms")),
         ("GPU frame time", frame_value(s.gpu_ms, " ms")),
-        ("Spikes", if measured { format!("{}", s.spikes) } else { "unavailable".into() }),
-        ("Shader backlog peak", if measured { format!("{}", s.max_shader_backlog) } else { "unavailable".into() }),
-        ("VRAM peak", if s.peak_vram_percent >= 0 { format!("{}%", s.peak_vram_percent) } else { "unavailable".into() }),
-        ("GPU budget peak", s.gpu_peak_pct().map(|p| format!("{p}%")).unwrap_or_else(|| "unavailable".into())),
-        ("Host available minimum", s.host_available_min_mb.map(memory::gb).unwrap_or_else(|| "unavailable".into())),
-        ("Commit free minimum", s.commit_free_min_mb.map(memory::gb).unwrap_or_else(|| "unavailable".into())),
+        (
+            "Spikes",
+            if measured {
+                format!("{}", s.spikes)
+            } else {
+                "unavailable".into()
+            },
+        ),
+        (
+            "Shader backlog peak",
+            if measured {
+                format!("{}", s.max_shader_backlog)
+            } else {
+                "unavailable".into()
+            },
+        ),
+        (
+            "VRAM peak",
+            if s.peak_vram_percent >= 0 {
+                format!("{}%", s.peak_vram_percent)
+            } else {
+                "unavailable".into()
+            },
+        ),
+        (
+            "GPU budget peak",
+            s.gpu_peak_pct()
+                .map(|p| format!("{p}%"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Host available minimum",
+            s.host_available_min_mb
+                .map(memory::gb)
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Commit free minimum",
+            s.commit_free_min_mb
+                .map(memory::gb)
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
     ];
     for (k, v) in rows {
         out.push_str(&format!("| {k} | {v} |\n"));
@@ -1197,22 +1382,89 @@ pub fn report_markdown(run: &Run) -> String {
         (
             "Working set",
             match (soak.process_ws_start_mb, soak.process_ws_end_mb) {
-                (Some(a), Some(b)) => format!("{} → {} (peak {})", memory::gb(a), memory::gb(b), soak.process_ws_peak_mb.map(memory::gb).unwrap_or_else(|| "unavailable".into())),
+                (Some(a), Some(b)) => format!(
+                    "{} → {} (peak {})",
+                    memory::gb(a),
+                    memory::gb(b),
+                    soak.process_ws_peak_mb
+                        .map(memory::gb)
+                        .unwrap_or_else(|| "unavailable".into())
+                ),
                 _ => "unavailable".into(),
             },
         ),
-        ("Shader translations", soak.shader_translations_per_s.map(|v| format!("{v:.1}/s")).unwrap_or_else(|| "unavailable".into())),
-        ("Shader cache hit share", soak.shader_cache_hit_pct.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "unavailable".into())),
-        ("Graphics pipelines created", soak.pipelines_created.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into())),
-        ("Pool import failures", soak.pool_import_failures.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into())),
-        ("Pool copy fallbacks", soak.pool_copy_fallbacks.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into())),
-        ("Live Vulkan images at end", soak.vulkan_images_end.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into())),
-        ("Live Vulkan buffers at end", soak.vulkan_buffers_end.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into())),
-        ("Live NVN textures at end", soak.live_textures_end.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into())),
-        ("Asset reads", soak.asset_read_mb_s.map(|v| format!("{v:.1} MiB/s")).unwrap_or_else(|| "unavailable".into())),
-        ("Video delivery", soak.video_fps.map(|v| format!("{v:.1} frames/s")).unwrap_or_else(|| "unavailable".into())),
-        ("Texture preparation", soak.texture_prep_mb_s.map(|v| format!("{v:.1} MiB/s")).unwrap_or_else(|| "unavailable".into())),
-        ("GPU work from timestamps", soak.gpu_work_ms_per_frame.map(|v| format!("{v:.2} ms/frame")).unwrap_or_else(|| "unavailable".into())),
+        (
+            "Shader translations",
+            soak.shader_translations_per_s
+                .map(|v| format!("{v:.1}/s"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Shader cache hit share",
+            soak.shader_cache_hit_pct
+                .map(|v| format!("{v:.1}%"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Graphics pipelines created",
+            soak.pipelines_created
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Pool import failures",
+            soak.pool_import_failures
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Pool copy fallbacks",
+            soak.pool_copy_fallbacks
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Live Vulkan images at end",
+            soak.vulkan_images_end
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Live Vulkan buffers at end",
+            soak.vulkan_buffers_end
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Live NVN textures at end",
+            soak.live_textures_end
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Asset reads",
+            soak.asset_read_mb_s
+                .map(|v| format!("{v:.1} MiB/s"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Video delivery",
+            soak.video_fps
+                .map(|v| format!("{v:.1} frames/s"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "Texture preparation",
+            soak.texture_prep_mb_s
+                .map(|v| format!("{v:.1} MiB/s"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
+        (
+            "GPU work from timestamps",
+            soak.gpu_work_ms_per_frame
+                .map(|v| format!("{v:.2} ms/frame"))
+                .unwrap_or_else(|| "unavailable".into()),
+        ),
     ] {
         out.push_str(&format!("| {k} | {v} |\n"));
     }
@@ -1229,7 +1481,9 @@ pub fn report_markdown(run: &Run) -> String {
     for u in &s.unavailable {
         out.push_str(&format!("- {u}\n"));
     }
-    out.push_str("\nNo paths, account names, save contents, or hardware serial numbers are included.\n");
+    out.push_str(
+        "\nNo paths, account names, save contents, or hardware serial numbers are included.\n",
+    );
     out
 }
 
@@ -1280,16 +1534,52 @@ impl Change {
             Change::AstcQuality(v) => v.clone(),
             Change::CompileThreads(v) => format!("{v}"),
             Change::CompilePriority(v) => v.clone(),
-            Change::CompileEco(v) => if *v { "on".into() } else { "off".into() },
-            Change::ShaderPrecompile(v) => if *v { "on".into() } else { "off".into() },
+            Change::CompileEco(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
+            Change::ShaderPrecompile(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
             Change::FrameGen(v) => v.clone(),
             Change::VideoDecoder(v) => v.clone(),
-            Change::VideoHwaccel(v) => if *v { "on".into() } else { "off".into() },
+            Change::VideoHwaccel(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
             Change::ResidencyPercent(v) => format!("{v}%"),
             Change::TexPrepMb(v) => format!("{v} MiB"),
-            Change::AdaptiveMip(v) => if *v { "on".into() } else { "off".into() },
-            Change::Prewarm(v) => if *v { "on".into() } else { "off".into() },
-            Change::Gpl(v) => if *v { "on".into() } else { "off".into() },
+            Change::AdaptiveMip(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
+            Change::Prewarm(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
+            Change::Gpl(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
         }
     }
 
@@ -1347,7 +1637,11 @@ pub struct Recommendation {
 
 impl Recommendation {
     pub fn proposed(&self) -> String {
-        self.changes.iter().map(Change::describe).collect::<Vec<_>>().join(", ")
+        self.changes
+            .iter()
+            .map(Change::describe)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -1378,7 +1672,11 @@ fn add_recommendation(
     for c in &changes {
         keys.insert(c.key());
     }
-    let setting = changes.iter().map(|c| c.key()).collect::<Vec<_>>().join(", ");
+    let setting = changes
+        .iter()
+        .map(|c| c.key())
+        .collect::<Vec<_>>()
+        .join(", ");
     out.push(Recommendation {
         id: id.into(),
         setting,
@@ -1392,7 +1690,11 @@ fn add_recommendation(
 
 /// Hardware-aware proposals. No proposal is applied here; the UI requires an
 /// explicit approval and writes a backup first.
-pub fn recommend(config: &Config, profile: Option<&SystemProfile>, summary: Option<&Summary>) -> Vec<Recommendation> {
+pub fn recommend(
+    config: &Config,
+    profile: Option<&SystemProfile>,
+    summary: Option<&Summary>,
+) -> Vec<Recommendation> {
     let t = Thresholds::from(&config.lab);
     let mut out = Vec::new();
     let mut keys = HashSet::new();
@@ -1401,11 +1703,16 @@ pub fn recommend(config: &Config, profile: Option<&SystemProfile>, summary: Opti
     let integrated = active.is_some_and(|p| p.device.kind == "Integrated");
     let physical = profile.and_then(|p| p.cpu.physical).unwrap_or(0);
 
-    if integrated && (installed.is_some_and(|mb| mb <= 16 * 1024) || active.is_some_and(|p| p.device.vram_mb <= 6 * 1024)) {
+    if integrated
+        && (installed.is_some_and(|mb| mb <= 16 * 1024)
+            || active.is_some_and(|p| p.device.vram_mb <= 6 * 1024))
+    {
         let reason = format!(
             "{} shares system memory ({} installed{}).",
             active.map(|p| p.device.name.as_str()).unwrap_or("This GPU"),
-            installed.map(memory::gb).unwrap_or_else(|| "unknown".into()),
+            installed
+                .map(memory::gb)
+                .unwrap_or_else(|| "unknown".into()),
             active
                 .and_then(|p| p.largest_device_local_heap())
                 .map(|h| format!(", {} heap", memory::gb(h.size_mb)))
@@ -1462,7 +1769,9 @@ pub fn recommend(config: &Config, profile: Option<&SystemProfile>, summary: Opti
         let host_low = s
             .host_available_min_mb
             .zip(profile.and_then(|p| p.memory.installed_mb.or(p.memory.total_mb)))
-            .is_some_and(|(free, total)| total > 0 && free.saturating_mul(100) / total <= t.host_high as u64);
+            .is_some_and(|(free, total)| {
+                total > 0 && free.saturating_mul(100) / total <= t.host_high as u64
+            });
         if host_low {
             let free = s.host_available_min_mb.unwrap_or(0);
             add_recommendation(
@@ -1609,7 +1918,11 @@ pub fn load_backup() -> Option<Backup> {
     backup_path().and_then(|p| load_backup_from(&p))
 }
 
-pub fn apply_approved(config: &mut Config, recs: &[Recommendation], selected: &HashSet<String>) -> Result<usize, String> {
+pub fn apply_approved(
+    config: &mut Config,
+    recs: &[Recommendation],
+    selected: &HashSet<String>,
+) -> Result<usize, String> {
     let changes: Vec<&Change> = recs
         .iter()
         .filter(|r| selected.contains(&r.id))
@@ -1820,10 +2133,7 @@ pub fn tick(ui: &mut Ui, config: &Config) {
         let host = memory::snapshot();
         // Only the engine's ledger belongs to this sample. The lab profile's
         // VK_EXT_MEMORY_BUDGET figure is the launcher's own process, not the game.
-        let gpu = host
-            .gpu
-            .as_ref()
-            .and_then(|g| g.used_mb.zip(g.budget_mb));
+        let gpu = host.gpu.as_ref().and_then(|g| g.used_mb.zip(g.budget_mb));
         let ws = session
             .soak_path
             .as_deref()
@@ -1891,7 +2201,10 @@ fn finish_session(ui: &mut Ui, session: &mut Session, config: &Config, why: &str
         }
         Err(e) => {
             ui.history.push(run);
-            ui.notify(format!("Benchmark finished, but its history could not be saved: {e}"), false);
+            ui.notify(
+                format!("Benchmark finished, but its history could not be saved: {e}"),
+                false,
+            );
         }
     }
     session.finished = true;
@@ -1902,7 +2215,12 @@ fn finish_session(ui: &mut Ui, session: &mut Session, config: &Config, why: &str
 mod tests {
     use super::*;
 
-    fn host(installed: u64, available: u64, commit_limit: u64, commit_free: u64) -> memory::Snapshot {
+    fn host(
+        installed: u64,
+        available: u64,
+        commit_limit: u64,
+        commit_free: u64,
+    ) -> memory::Snapshot {
         memory::Snapshot {
             installed_mb: Some(installed),
             total_mb: Some(installed),
@@ -1916,20 +2234,46 @@ mod tests {
     fn assessment_profile(kind: &'static str, vram_mb: u64) -> SystemProfile {
         SystemProfile {
             captured_ms: 0,
-            cpu: CpuFacts { brand: "CPU".into(), architecture: "x86_64".into(), physical: Some(4), logical: 8, sse42: true, popcnt: true, cx16: true, avx: true, avx2: false, fma: true, bmi2: false, build: "test".into() },
+            cpu: CpuFacts {
+                brand: "CPU".into(),
+                architecture: "x86_64".into(),
+                physical: Some(4),
+                logical: 8,
+                sse42: true,
+                popcnt: true,
+                cx16: true,
+                avx: true,
+                avx2: false,
+                fma: true,
+                bmi2: false,
+                build: "test".into(),
+            },
             memory: host(16384, 8192, 32768, 16000),
             gpus: vec![crate::gpu::Profile {
-                device: crate::gpu::Device { name: "Test GPU".into(), kind, vram_mb, av1_decode: true },
+                device: crate::gpu::Device {
+                    name: "Test GPU".into(),
+                    kind,
+                    vram_mb,
+                    av1_decode: true,
+                },
                 vendor: "Test".into(),
                 vendor_id: 0x1234,
                 device_id: 1,
                 api_version: "Vulkan 1.3.0".into(),
                 driver: "test-driver".into(),
                 extensions: vec!["VK_KHR_swapchain".into()],
-                heaps: vec![crate::gpu::Heap { size_mb: vram_mb, device_local: true, budget_mb: Some(vram_mb), usage_mb: Some(0) }],
+                heaps: vec![crate::gpu::Heap {
+                    size_mb: vram_mb,
+                    device_local: true,
+                    budget_mb: Some(vram_mb),
+                    usage_mb: Some(0),
+                }],
             }],
             active_gpu: Some(0),
-            display: Display { resolution: None, refresh_hz: None },
+            display: Display {
+                resolution: None,
+                refresh_hz: None,
+            },
             storage: None,
             pressure: Pressure::default(),
             gpu_budget: None,
@@ -1943,17 +2287,44 @@ mod tests {
         assert_eq!(classify_gpu(6144, 8192, &t).0, Level::Elevated);
         assert_eq!(classify_gpu(7168, 8192, &t).0, Level::High);
         assert_eq!(classify_gpu(8000, 8192, &t).0, Level::Critical);
-        assert_eq!(classify_gpu(1, 0, &t).0, Level::Normal, "a missing budget is unavailable, not critical");
+        assert_eq!(
+            classify_gpu(1, 0, &t).0,
+            Level::Normal,
+            "a missing budget is unavailable, not critical"
+        );
     }
 
     #[test]
     fn host_pressure_uses_free_share_and_commit_separately() {
         let t = Thresholds::from(&crate::config::Lab::default());
-        assert_eq!(classify_host(&host(16384, 8192, 32768, 22000), &t).unwrap().0, Level::Normal);
-        assert_eq!(classify_host(&host(16384, 2500, 32768, 22000), &t).unwrap().0, Level::Elevated);
-        assert_eq!(classify_host(&host(16384, 1200, 32768, 22000), &t).unwrap().0, Level::High);
-        assert_eq!(classify_host(&host(16384, 6000, 32768, 3000), &t).unwrap().0, Level::High);
-        assert_eq!(classify_host(&host(16384, 6000, 32768, 900), &t).unwrap().0, Level::Critical);
+        assert_eq!(
+            classify_host(&host(16384, 8192, 32768, 22000), &t)
+                .unwrap()
+                .0,
+            Level::Normal
+        );
+        assert_eq!(
+            classify_host(&host(16384, 2500, 32768, 22000), &t)
+                .unwrap()
+                .0,
+            Level::Elevated
+        );
+        assert_eq!(
+            classify_host(&host(16384, 1200, 32768, 22000), &t)
+                .unwrap()
+                .0,
+            Level::High
+        );
+        assert_eq!(
+            classify_host(&host(16384, 6000, 32768, 3000), &t)
+                .unwrap()
+                .0,
+            Level::High
+        );
+        assert_eq!(
+            classify_host(&host(16384, 6000, 32768, 900), &t).unwrap().0,
+            Level::Critical
+        );
         assert!(classify_host(&memory::Snapshot::default(), &t).is_none());
     }
 
@@ -1969,7 +2340,12 @@ mod tests {
         let mut unsupported = config.clone();
         unsupported.graphics.render_scale = 9.0;
         assert_eq!(
-            assess(&unsupported, Some(&assessment_profile("Discrete", 8192)), None).level,
+            assess(
+                &unsupported,
+                Some(&assessment_profile("Discrete", 8192)),
+                None
+            )
+            .level,
             Compatibility::Unsupported
         );
 
@@ -1978,15 +2354,35 @@ mod tests {
             Compatibility::Limited
         );
 
-        let slow = Summary { samples: 1, avg_fps: 20.0, low1_fps: 15.0, ..Summary::default() };
+        let slow = Summary {
+            samples: 1,
+            avg_fps: 20.0,
+            low1_fps: 15.0,
+            ..Summary::default()
+        };
         assert_eq!(
-            assess(&config, Some(&assessment_profile("Discrete", 8192)), Some(&slow)).level,
+            assess(
+                &config,
+                Some(&assessment_profile("Discrete", 8192)),
+                Some(&slow)
+            )
+            .level,
             Compatibility::BelowRecommended
         );
 
-        let good = Summary { samples: 1, avg_fps: 60.0, low1_fps: 55.0, ..Summary::default() };
+        let good = Summary {
+            samples: 1,
+            avg_fps: 60.0,
+            low1_fps: 55.0,
+            ..Summary::default()
+        };
         assert_eq!(
-            assess(&config, Some(&assessment_profile("Discrete", 8192)), Some(&good)).level,
+            assess(
+                &config,
+                Some(&assessment_profile("Discrete", 8192)),
+                Some(&good)
+            )
+            .level,
             Compatibility::Recommended
         );
     }
@@ -2002,14 +2398,24 @@ mod tests {
             used_mb: Some(7000),
         });
         let p = crate::gpu::Profile {
-            device: crate::gpu::Device { name: "GPU".into(), kind: "Discrete", vram_mb: 20480, av1_decode: false },
+            device: crate::gpu::Device {
+                name: "GPU".into(),
+                kind: "Discrete",
+                vram_mb: 20480,
+                av1_decode: false,
+            },
             vendor: "Test".into(),
             vendor_id: 0x1234,
             device_id: 1,
             api_version: "Vulkan 1.3.0".into(),
             driver: "0x00000001".into(),
             extensions: vec!["VK_EXT_memory_budget".into()],
-            heaps: vec![crate::gpu::Heap { size_mb: 20480, device_local: true, budget_mb: Some(20000), usage_mb: Some(0) }],
+            heaps: vec![crate::gpu::Heap {
+                size_mb: 20480,
+                device_local: true,
+                budget_mb: Some(20000),
+                usage_mb: Some(0),
+            }],
         };
         let (pressure, source) = pressure_for(&Config::default(), &[p], Some(0), &snap);
         assert_eq!(pressure.gpu.unwrap().0, Level::High);
@@ -2019,14 +2425,24 @@ mod tests {
     #[test]
     fn missing_extensions_leave_budget_unavailable_not_zero() {
         let p = crate::gpu::Profile {
-            device: crate::gpu::Device { name: "Test".into(), kind: "Discrete", vram_mb: 4096, av1_decode: false },
+            device: crate::gpu::Device {
+                name: "Test".into(),
+                kind: "Discrete",
+                vram_mb: 4096,
+                av1_decode: false,
+            },
             vendor: "Test".into(),
             vendor_id: 0x1234,
             device_id: 1,
             api_version: "Vulkan 1.3.0".into(),
             driver: "0x00000001".into(),
             extensions: vec!["VK_KHR_swapchain".into()],
-            heaps: vec![crate::gpu::Heap { size_mb: 4096, device_local: true, budget_mb: None, usage_mb: None }],
+            heaps: vec![crate::gpu::Heap {
+                size_mb: 4096,
+                device_local: true,
+                budget_mb: None,
+                usage_mb: None,
+            }],
         };
         assert!(!p.has_extension("VK_EXT_memory_budget"));
         assert!(p.largest_device_local_heap().is_some());
@@ -2053,8 +2469,26 @@ mod tests {
             ..RuntimeStatus::default()
         };
         let samples = vec![
-            Sample { at_ms: 0, frames: 1, status: status(60.0, 40.0, 1), host_available_mb: Some(4000), commit_free_mb: Some(8000), gpu_used_mb: Some(4000), gpu_budget_mb: Some(8192), process_ws_mb: None },
-            Sample { at_ms: 10_000, frames: 600, status: status(50.0, 25.0, 600), host_available_mb: Some(3000), commit_free_mb: Some(7000), gpu_used_mb: Some(7300), gpu_budget_mb: Some(8192), process_ws_mb: None },
+            Sample {
+                at_ms: 0,
+                frames: 1,
+                status: status(60.0, 40.0, 1),
+                host_available_mb: Some(4000),
+                commit_free_mb: Some(8000),
+                gpu_used_mb: Some(4000),
+                gpu_budget_mb: Some(8192),
+                process_ws_mb: None,
+            },
+            Sample {
+                at_ms: 10_000,
+                frames: 600,
+                status: status(50.0, 25.0, 600),
+                host_available_mb: Some(3000),
+                commit_free_mb: Some(7000),
+                gpu_used_mb: Some(7300),
+                gpu_budget_mb: Some(8192),
+                process_ws_mb: None,
+            },
         ];
         let s = summarize(&samples, SoakTotals::unavailable());
         assert_eq!(s.samples, 2);
@@ -2062,7 +2496,10 @@ mod tests {
         assert_eq!(s.low1_fps, 25.0);
         assert_eq!(s.gpu_peak_pct(), Some(89));
         assert!(s.warnings.iter().any(|w| w.contains("1% low")));
-        assert!(s.unavailable.iter().any(|u| u.contains("not a stability certification")));
+        assert!(s
+            .unavailable
+            .iter()
+            .any(|u| u.contains("not a stability certification")));
         assert!(s.soak.shader_translations_per_s.is_none());
     }
 
@@ -2091,7 +2528,10 @@ mod tests {
         assert_eq!(soak.pool_copy_fallbacks, Some(1));
         assert_eq!(soak.vulkan_images_end, Some(12));
         let summary = summarize(&[], soak);
-        assert!(summary.unavailable.iter().any(|u| u.contains("allocation latency")));
+        assert!(summary
+            .unavailable
+            .iter()
+            .any(|u| u.contains("allocation latency")));
     }
 
     #[cfg(windows)]
@@ -2119,13 +2559,20 @@ mod tests {
     #[test]
     fn cancellation_drops_samples_and_records_nothing() {
         let mut r = Recorder::new(Mode::Quick, 1000);
-        let status = RuntimeStatus { frames: 1, avg_fps: 60.0, ..RuntimeStatus::default() };
+        let status = RuntimeStatus {
+            frames: 1,
+            avg_fps: 60.0,
+            ..RuntimeStatus::default()
+        };
         r.observe(2000, &status, &memory::Snapshot::default(), None, None);
         assert_eq!(r.samples.len(), 1);
         r.cancel();
         assert!(r.cancelled);
         assert!(r.samples.is_empty());
-        assert!(summarize(&r.samples, SoakTotals::unavailable()).unavailable.iter().any(|u| u.contains("No engine telemetry")));
+        assert!(summarize(&r.samples, SoakTotals::unavailable())
+            .unavailable
+            .iter()
+            .any(|u| u.contains("No engine telemetry")));
     }
 
     #[test]
@@ -2195,11 +2642,27 @@ mod tests {
         let mut config = Config::default();
         let profile = SystemProfile {
             captured_ms: 0,
-            cpu: CpuFacts { brand: "CPU".into(), architecture: "x86_64".into(), physical: Some(4), logical: 8, sse42: true, popcnt: true, cx16: true, avx: false, avx2: false, fma: false, bmi2: false, build: "compat".into() },
+            cpu: CpuFacts {
+                brand: "CPU".into(),
+                architecture: "x86_64".into(),
+                physical: Some(4),
+                logical: 8,
+                sse42: true,
+                popcnt: true,
+                cx16: true,
+                avx: false,
+                avx2: false,
+                fma: false,
+                bmi2: false,
+                build: "compat".into(),
+            },
             memory: host(16384, 8000, 32768, 16000),
             gpus: Vec::new(),
             active_gpu: None,
-            display: Display { resolution: None, refresh_hz: None },
+            display: Display {
+                resolution: None,
+                refresh_hz: None,
+            },
             storage: None,
             pressure: Pressure::default(),
             gpu_budget: None,
@@ -2214,7 +2677,11 @@ mod tests {
         // settings folder, so this test only proves planning is side-effect free.
         let before = config.graphics.clone();
         assert_eq!(config.graphics, before);
-        assert!(!recs[0].reason.is_empty() && !recs[0].benefit.is_empty() && !recs[0].tradeoff.is_empty());
+        assert!(
+            !recs[0].reason.is_empty()
+                && !recs[0].benefit.is_empty()
+                && !recs[0].tradeoff.is_empty()
+        );
     }
 
     #[test]
@@ -2236,7 +2703,14 @@ mod tests {
 
     #[test]
     fn lab_thresholds_normalize_to_a_safe_order() {
-        let mut lab = crate::config::Lab { gpu_elevated: 99, gpu_high: 50, gpu_critical: 60, host_elevated: 4, host_high: 20, host_critical: 8 };
+        let mut lab = crate::config::Lab {
+            gpu_elevated: 99,
+            gpu_high: 50,
+            gpu_critical: 60,
+            host_elevated: 4,
+            host_high: 20,
+            host_critical: 8,
+        };
         lab.normalize();
         assert!(lab.gpu_elevated < lab.gpu_high && lab.gpu_high < lab.gpu_critical);
         assert!(lab.host_elevated > lab.host_high && lab.host_high > lab.host_critical);

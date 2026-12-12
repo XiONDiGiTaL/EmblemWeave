@@ -298,13 +298,24 @@ mod tests {
         s.mem[0x200..0x205].copy_from_slice(b"hello");
         s.x[0] = 0x200;
         s.x[1] = 5;
-        assert_eq!(hash_memory(&mut s), HostResult::Returned(235368941344721064));
+        assert_eq!(
+            hash_memory(&mut s),
+            HostResult::Returned(235368941344721064)
+        );
     }
 
     #[test]
     fn next_prime_matches_libcxx() {
         let mut s = State::default();
-        for (n, want) in [(0u64, 0u64), (1, 2), (2, 2), (4, 5), (212, 223), (1000, 1009), (1 << 32, 4294967311)] {
+        for (n, want) in [
+            (0u64, 0u64),
+            (1, 2),
+            (2, 2),
+            (4, 5),
+            (212, 223),
+            (1000, 1009),
+            (1 << 32, 4294967311),
+        ] {
             s.x[0] = n;
             assert_eq!(next_prime(&mut s), HostResult::Returned(want), "n={n}");
         }
