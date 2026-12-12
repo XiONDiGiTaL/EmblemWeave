@@ -2967,16 +2967,14 @@ pub fn remember_thumb(id: u64, width: u32, height: u32, rgba: &[u8]) {
 }
 
 /// Compare the downloaded bytes with the MD5 GameBanana publishes for the
-/// file, before anything is written or unpacked. A file with no published
-/// checksum keeps the old path; a checksum that does not match stops the
-/// install, so a changed archive cannot reach the game.
+/// file, before anything is written or unpacked. GameBanana publishes one for
+/// nearly every mod file, so a missing or unreadable value is refused the way
+/// the ReWeaver download refuses one: an archive nobody can check must not
+/// reach the game. A checksum that does not match stops the install too.
 fn verify_md5(bytes: &[u8], published: &str, name: &str) -> Result<(), String> {
-    if published.is_empty() {
-        return Ok(());
-    }
     if published.len() != 32 || !published.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!(
-            "GameBanana published an unreadable MD5 for {name}: {published}"
+            "GameBanana did not publish a readable MD5 checksum for {name}, so EmblemWeave will not install it unverified"
         ));
     }
     use md5::{Digest, Md5};
@@ -3085,8 +3083,16 @@ mod tests {
     }
 
     #[test]
-    fn a_download_with_no_published_md5_keeps_the_old_path() {
-        verify_md5(b"abc", "", "mod.zip").expect("no checksum published is not a mismatch");
+    fn a_download_with_no_published_md5_is_refused() {
+        for published in ["", "not-a-hash"] {
+            let err = verify_md5(b"abc", published, "mod.zip")
+                .expect_err("an unverifiable archive must be refused");
+            assert!(
+                err.contains("did not publish a readable MD5 checksum"),
+                "{err}"
+            );
+            assert!(err.contains("will not install it unverified"), "{err}");
+        }
     }
 
     #[test]
