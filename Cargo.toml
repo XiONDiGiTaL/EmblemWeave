@@ -23,7 +23,7 @@ serde_json = "1"
 lz4_flex = "0.11"
 ruzstd = "0.9"
 sha2 = "0.10"
-md-5 = "0.10"
+md-5 = "0.11"
 ew-format = { path = "crates/ew-format" }
 ew-lift = { path = "crates/ew-lift" }
 ew-runtime = { path = "crates/ew-runtime" }
