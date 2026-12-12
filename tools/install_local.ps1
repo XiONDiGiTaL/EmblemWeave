@@ -4,7 +4,7 @@
 # It also installs the bundled FFmpeg runtime (`upscalers\ffmpeg`), so a fresh local install has the same payload the
 # release zip carries and the optional movie decoder works without a separate download.
 #
-#   pwsh -File tools/install_local.ps1                         # build, then install into E:\EmblemWeave
+#   pwsh -File tools/install_local.ps1                         # build, then install into D:\EmblemWeave
 #   pwsh -File tools/install_local.ps1 -InstallDir D:\EmblemWeave
 #   pwsh -File tools/install_local.ps1 -SkipBuild              # reuse target\release\EmblemWeave.exe
 #
@@ -12,7 +12,7 @@
 # pre-install copies are pruned, and only to the three newest: backups\EmblemWeave.exe.old (the launcher's Restore
 # target) and every other file in backups\ are left alone.
 param(
-    [string]$InstallDir = 'E:\EmblemWeave',
+    [string]$InstallDir = 'D:\EmblemWeave',
     [switch]$SkipBuild,
     [switch]$AllowStaleBuild
 )

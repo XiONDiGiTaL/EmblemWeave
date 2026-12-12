@@ -139,7 +139,7 @@ This section tracks the remaining end-to-end verification. The current source-le
 
 ### 4.1 Deploy the latest verified changes
 
-The installed application at `E:\EmblemWeave` must be brought up to date with the latest verified EmblemWeave source changes before gameplay testing.
+The installed application at `D:\EmblemWeave` must be brought up to date with the latest verified EmblemWeave source changes before gameplay testing.
 
 Record:
 
@@ -205,7 +205,7 @@ After gameplay testing:
 
 ### 4.6 Runtime verification status
 
-**Pending until supported by an actual test report.** No result is recorded here yet confirming that the latest application has been deployed to `E:\EmblemWeave`, that the Theodora test save reached Battle Preparations, that a battle map was entered, or that Find Units identified real units and applied its intended effect.
+**Pending until supported by an actual test report.** No result is recorded here yet confirming that the latest application has been deployed to `D:\EmblemWeave`, that the Theodora test save reached Battle Preparations, that a battle map was entered, or that Find Units identified real units and applied its intended effect.
 
 Update this subsection only with observed results and reproducible evidence. If any step cannot be completed, record the exact blocker and leave the corresponding result unverified.
 
@@ -227,7 +227,7 @@ Update this subsection only with observed results and reproducible evidence. If 
 - That other cheats work in live gameplay.
 - That the Save Editor can edit a save and have the game successfully load the edited save.
 - That Firebird's Weave displays its in-game Mod menu or that its hooks and features function during gameplay.
-- That the latest source changes have been deployed correctly to `E:\EmblemWeave`.
+- That the latest source changes have been deployed correctly to `D:\EmblemWeave`.
 - That the Theodora save loads to Battle Preparations and can enter a battle map in the installed build.
 
 The save protections address the identified failure modes; they do not prove that every historically damaged slot can be repaired. A slot that already fails `verify()` is refused for editing, and `.orig`/`.bak` restoration remains the recovery path.

@@ -57,8 +57,8 @@ class FixtureHarness(unittest.TestCase):
         return code, buf.getvalue()
 
     def test_a_live_root_is_refused_as_a_source(self) -> None:
-        for forbidden in (Path(r"E:\EmblemWeave"), Path.home(), Path(self.root.anchor)):
-            if os.name != "nt" and str(forbidden).startswith("E:"):
+        for forbidden in (Path(r"D:\EmblemWeave"), Path(r"E:\EmblemWeave"), Path.home(), Path(self.root.anchor)):
+            if os.name != "nt" and str(forbidden)[:2] in ("D:", "E:"):
                 continue
             self.assertTrue(h.is_forbidden_source(forbidden), str(forbidden))
 

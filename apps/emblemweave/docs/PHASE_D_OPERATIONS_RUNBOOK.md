@@ -39,8 +39,8 @@ This runbook provides operational procedures for maintaining EmblemWeave in prod
 # Run via Task Scheduler daily at 03:00
 # Check: disk space, storage stats, launcher status
 
-$launcherPath = "E:\EmblemWeave\EmblemWeave.exe"
-$dataPath = "E:\EmblemWeave\data"
+$launcherPath = "D:\EmblemWeave\EmblemWeave.exe"
+$dataPath = "D:\EmblemWeave\data"
 
 # Check launcher exists
 if (-not (Test-Path $launcherPath)) {
@@ -69,7 +69,7 @@ Write-Host "Health check passed"
 #### 2. Log Rotation
 ```powershell
 # Rotate logs older than 30 days
-$logPath = "E:\EmblemWeave\data\logs"
+$logPath = "D:\EmblemWeave\data\logs"
 $cutoff = (Get-Date).AddDays(-30)
 Get-ChildItem $logPath -File | Where-Object { $_.LastWriteTime -lt $cutoff } | Remove-Item -Force
 
@@ -86,19 +86,19 @@ Get-ChildItem $logPath -File -Filter "*.log" | Where-Object { $_.LastWriteTime -
 #### 1. Storage Cleanup (Manual or Scheduled)
 ```powershell
 # Run from the data folder so the default build/... roots resolve there.
-cd "E:\EmblemWeave\data"
+cd "D:\EmblemWeave\data"
 
 # Dry run first
-& "E:\EmblemWeave\ew-storage.exe" cleanup --dry-run
+& "D:\EmblemWeave\ew-storage.exe" cleanup --dry-run
 
 # Actual cleanup (auto_cleanup stays disabled; this is an explicit run)
-& "E:\EmblemWeave\ew-storage.exe" cleanup
+& "D:\EmblemWeave\ew-storage.exe" cleanup
 ```
 
 #### 2. Backup Verification
 ```powershell
 # Verify backups are readable
-$backupRoot = "E:\EmblemWeave\backups"
+$backupRoot = "D:\EmblemWeave\backups"
 $backups = Get-ChildItem $backupRoot -Directory | Sort-Object LastWriteTime -Descending
 
 foreach ($backup in $backups | Select-Object -First 5) {
@@ -121,8 +121,8 @@ $backups | Select-Object -Skip 20 | Remove-Item -Recurse -Force
 #### 1. Full Storage Audit
 ```powershell
 # Run from the data folder so the default build/... roots resolve there.
-cd "E:\EmblemWeave\data"
-& "E:\EmblemWeave\ew-storage.exe" stats --format json --output "storage-report-$(Get-Date -Format 'yyyyMMdd').json"
+cd "D:\EmblemWeave\data"
+& "D:\EmblemWeave\ew-storage.exe" stats --format json --output "storage-report-$(Get-Date -Format 'yyyyMMdd').json"
 
 # Analyze the report for anomalies
 # - Sudden size increases
@@ -134,7 +134,7 @@ cd "E:\EmblemWeave\data"
 ```powershell
 # Check for toolchain updates
 # Run with --fetch-tools to update
-Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wait
+Start-Process "D:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wait
 ```
 
 ## Incident Response
@@ -146,7 +146,7 @@ Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wa
 **Diagnosis**:
 ```powershell
 # 1. Check for crash dumps
-Get-ChildItem "E:\EmblemWeave\data\crash" -File
+Get-ChildItem "D:\EmblemWeave\data\crash" -File
 
 # 2. Run from command prompt (debug build)
 cd apps/emblemweave
@@ -169,10 +169,10 @@ cargo run --bin EmblemWeave
 **Diagnosis**:
 ```powershell
 # 1. Check build logs
-Get-Content "E:\EmblemWeave\data\logs\build-*.log" -Tail 100
+Get-Content "D:\EmblemWeave\data\logs\build-*.log" -Tail 100
 
 # 2. Check toolchain status
-Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wait
+Start-Process "D:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wait
 
 # 3. Verify storage space
 Get-PSDrive E | Select Used, Free
@@ -181,7 +181,7 @@ Get-PSDrive E | Select Used, Free
 **Resolution**:
 - Free disk space if < 10 GB
 - Re-fetch toolchain with `--fetch-tools`
-- Clean build directories: `Remove-Item "E:\EmblemWeave\data\build" -Recurse -Force`
+- Clean build directories: `Remove-Item "D:\EmblemWeave\data\build" -Recurse -Force`
 - Check for antivirus interference (exclude build directories)
 
 ### Incident: Storage Corruption
@@ -192,11 +192,11 @@ Get-PSDrive E | Select Used, Free
 ```powershell
 # Check index files for corruption
 $indexFiles = @(
-    "E:\EmblemWeave\data\build\versions\versions_index.json",
-    "E:\EmblemWeave\data\build\pipeline_cache\inventory.json",
-    "E:\EmblemWeave\data\build\object_store\object_index.json",
-    "E:\EmblemWeave\data\build\lift_store\lift_index.json",
-    "E:\EmblemWeave\data\build\hardlink_store\hardlink_index.json"
+    "D:\EmblemWeave\data\build\versions\versions_index.json",
+    "D:\EmblemWeave\data\build\pipeline_cache\inventory.json",
+    "D:\EmblemWeave\data\build\object_store\object_index.json",
+    "D:\EmblemWeave\data\build\lift_store\lift_index.json",
+    "D:\EmblemWeave\data\build\hardlink_store\hardlink_index.json"
 )
 
 foreach ($idx in $indexFiles) {
@@ -218,14 +218,14 @@ foreach ($idx in $indexFiles) {
 Stop-Process -Name "EmblemWeave" -Force
 
 # 2. Rename corrupted index (will be recreated)
-Rename-Item "E:\EmblemWeave\data\build\object_store\object_index.json" "object_index.json.corrupted"
+Rename-Item "D:\EmblemWeave\data\build\object_store\object_index.json" "object_index.json.corrupted"
 
 # 3. Restart launcher (recreates empty index)
-Start-Process "E:\EmblemWeave\EmblemWeave.exe"
+Start-Process "D:\EmblemWeave\EmblemWeave.exe"
 
 # 4. Run cleanup to remove orphaned content
-cd "E:\EmblemWeave\data"
-& "E:\EmblemWeave\ew-storage.exe" cleanup
+cd "D:\EmblemWeave\data"
+& "D:\EmblemWeave\ew-storage.exe" cleanup
 ```
 
 ### Incident: Disk Full
@@ -235,7 +235,7 @@ cd "E:\EmblemWeave\data"
 **Immediate Actions**:
 ```powershell
 # 1. Check what's using space
-Get-ChildItem "E:\EmblemWeave" -Recurse -Directory | ForEach-Object {
+Get-ChildItem "D:\EmblemWeave" -Recurse -Directory | ForEach-Object {
     $size = (Get-ChildItem $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
     [PSCustomObject]@{ Path = $_.FullName; SizeGB = [math]::Round($size/1GB, 2) }
 } | Sort-Object SizeGB -Descending | Select-Object -First 20
@@ -263,13 +263,13 @@ Get-ChildItem "E:\EmblemWeave" -Recurse -Directory | ForEach-Object {
 ```powershell
 # 1. Download new DLLs from vendor
 # 2. Backup current
-Copy-Item "E:\EmblemWeave\upscalers" "E:\EmblemWeave\backups\upscalers-$(Get-Date -Format 'yyyyMMdd')" -Recurse
+Copy-Item "D:\EmblemWeave\upscalers" "D:\EmblemWeave\backups\upscalers-$(Get-Date -Format 'yyyyMMdd')" -Recurse
 
 # 3. Replace DLLs
-Copy-Item "NewDLLs\*" "E:\EmblemWeave\upscalers\" -Force
+Copy-Item "NewDLLs\*" "D:\EmblemWeave\upscalers\" -Force
 
 # 4. Verify
-Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--apply-preset", "Quality" -Wait
+Start-Process "D:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--apply-preset", "Quality" -Wait
 ```
 
 ### Procedure: Migrate Storage to New Drive
@@ -279,7 +279,7 @@ Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--apply-preset", "
 Stop-Process -Name "EmblemWeave" -Force
 
 # 2. Copy data to new drive (preserve hard links!)
-robocopy "E:\EmblemWeave\data" "F:\EmblemWeave\data" /E /COPY:DATSO /MT:16
+robocopy "D:\EmblemWeave\data" "F:\EmblemWeave\data" /E /COPY:DATSO /MT:16
 
 # 3. Update config.json with new paths
 # Or create portable.txt at new location
@@ -330,9 +330,9 @@ Example build event stream:
 ## Security Considerations
 
 ### File Permissions
-- `E:\EmblemWeave\` - Read/Execute for Users, Write for Admin
-- `E:\EmblemWeave\data\` - Read/Write for Users
-- `E:\EmblemWeave\backups\` - Read for Users, Write for Admin
+- `D:\EmblemWeave\` - Read/Execute for Users, Write for Admin
+- `D:\EmblemWeave\data\` - Read/Write for Users
+- `D:\EmblemWeave\backups\` - Read for Users, Write for Admin
 
 ### Network Access
 - Launcher only connects to:
@@ -361,23 +361,23 @@ Example build event stream:
 
 ```powershell
 # Start launcher
-Start-Process "E:\EmblemWeave\EmblemWeave.exe"
+Start-Process "D:\EmblemWeave\EmblemWeave.exe"
 
 # Fetch toolchain
-Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wait
+Start-Process "D:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--fetch-tools" -Wait
 
 # Compare game data
-Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--compare-data", "game.nup", "folder", "report.json" -Wait
+Start-Process "D:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--compare-data", "game.nup", "folder", "report.json" -Wait
 
 # Apply preset
-Start-Process "E:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--apply-preset", "Quality" -Wait
+Start-Process "D:\EmblemWeave\EmblemWeave.exe" -ArgumentList "--apply-preset", "Quality" -Wait
 
 # Storage stats and cleanup
-cd "E:\EmblemWeave\data"
-& "E:\EmblemWeave\ew-storage.exe" stats
-& "E:\EmblemWeave\ew-storage.exe" cleanup --dry-run
-& "E:\EmblemWeave\ew-storage.exe" cleanup
+cd "D:\EmblemWeave\data"
+& "D:\EmblemWeave\ew-storage.exe" stats
+& "D:\EmblemWeave\ew-storage.exe" cleanup --dry-run
+& "D:\EmblemWeave\ew-storage.exe" cleanup
 
 # Export report
-& "E:\EmblemWeave\ew-storage.exe" stats --format json --output report.json
+& "D:\EmblemWeave\ew-storage.exe" stats --format json --output report.json
 ```

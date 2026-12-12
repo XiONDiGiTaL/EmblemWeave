@@ -93,7 +93,10 @@ def live_roots() -> list[Path]:
     """Known live installs and save roots. None of these may be a source."""
     roots: list[Path] = []
     if os.name == "nt":
-        roots.append(Path(r"E:\EmblemWeave"))
+        # The install moved from E: to D: after the C: drive was replaced. Refuse both
+        # names, so a stale shortcut or an old drive letter cannot reach a live save tree.
+        for drive in ("D:", "E:"):
+            roots.append(Path(drive + r"\EmblemWeave"))
     for name in ("APPDATA", "LOCALAPPDATA"):
         base = os.environ.get(name)
         if base:
@@ -389,7 +392,8 @@ def prepare(args: argparse.Namespace) -> int:
     source = resolve_path(args.source)
     if is_forbidden_source(source):
         raise FixtureError(
-            f"{source}: refused. Pass a disposable COPY of a save tree, never E:\\EmblemWeave, "
+            f"{source}: refused. Pass a disposable COPY of a save tree, never the live install "
+            "(D:\\EmblemWeave or E:\\EmblemWeave), "
             "%APPDATA%\\EmblemWeave, this repository's data folder, a drive root or the home folder."
         )
     if not source.is_dir():

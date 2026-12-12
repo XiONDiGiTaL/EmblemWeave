@@ -17,7 +17,7 @@
     The repository's runtime folder. Defaults to ..\engine\fefw-recomp\runtime beside
     this script.
 .PARAMETER Destination
-    The installed runtime folder, for example E:\EmblemWeave\engine\fefw-recomp\runtime.
+    The installed runtime folder, for example D:\EmblemWeave\engine\fefw-recomp\runtime.
 .PARAMETER DryRun
     List what would be copied without writing anything.
 #>

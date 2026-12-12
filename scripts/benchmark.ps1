@@ -6,14 +6,14 @@
     performance metrics from engine logs and perf_status.json.
     Results are saved as JSON for analysis.
 .NOTES
-    Requires: fefw.exe built and deployed to E:\EmblemWeave\data\play\
+    Requires: fefw.exe built and deployed to D:\EmblemWeave\data\play\
     Game data must be configured in fefw.ini
 #>
 
 param(
-    [string]$FefwPath = "E:\EmblemWeave\data\play\fefw.exe",
-    [string]$PlayDir = "E:\EmblemWeave\data\play",
-    [string]$OutputDir = "E:\EmblemWeave\benchmarks",
+    [string]$FefwPath = "D:\EmblemWeave\data\play\fefw.exe",
+    [string]$PlayDir = "D:\EmblemWeave\data\play",
+    [string]$OutputDir = "D:\EmblemWeave\benchmarks",
     [string]$Scenario = "All",  # All, Menu, Hub, Crowded, Combat, Cinematic, Transition, Soak
     [int]$Duration = 0,         # 0 = use scenario default
     [switch]$Clean,
