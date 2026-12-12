@@ -1558,10 +1558,10 @@ fn hover(b: egui::Response, enabled: bool, on: &str, off: &str) -> egui::Respons
 }
 
 fn day(ts: u64) -> String {
-    chrono::DateTime::from_timestamp(ts as i64, 0)
+    jiff::Timestamp::from_second(ts as i64)
         .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
+            d.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d")
                 .to_string()
         })
         .unwrap_or_default()

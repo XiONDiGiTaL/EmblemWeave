@@ -778,7 +778,7 @@ mod phase_d_tests {
             build_id: "test-build".to_string(),
             git_commit: "commit123".to_string(),
             git_commit_short: "commit123".to_string(),
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             timestamp_unix: 1234567890,
             config: "Release".to_string(),
             toolchain_fingerprint: "fp".to_string(),

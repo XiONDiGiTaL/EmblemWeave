@@ -905,8 +905,9 @@ fn results(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App, s: &Summary) {
 }
 
 fn when(secs: u64) -> String {
-    chrono::DateTime::from_timestamp(secs as i64, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+    jiff::Timestamp::from_second(secs as i64)
+        .ok()
+        .map(|d| d.strftime("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_else(|| format!("{secs}"))
 }
 

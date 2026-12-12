@@ -187,7 +187,7 @@ impl BuildVersionManager {
         build_config: BuildConfig,
     ) -> Result<BuildIdentity> {
         let now = SystemTime::now();
-        let timestamp = chrono::Utc::now().to_rfc3339();
+        let timestamp = jiff::Timestamp::now().to_string();
         let timestamp_unix = now.duration_since(UNIX_EPOCH)?.as_millis() as u64;
 
         let git_commit_short = if git_commit.len() >= 10 {
@@ -288,7 +288,7 @@ impl BuildVersionManager {
                 passed: false,
                 output: "Build directory does not exist".to_string(),
                 duration_ms: 0,
-                timestamp: chrono::Utc::now().to_rfc3339(),
+                timestamp: jiff::Timestamp::now().to_string(),
             });
         }
 
@@ -374,7 +374,7 @@ impl BuildVersionManager {
             passed,
             output,
             duration_ms,
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
         };
 
         // Update the build identity with validation result
@@ -1586,7 +1586,7 @@ mod phase_d_tests {
             build_id: "build-1".to_string(),
             git_commit: "commit1".to_string(),
             git_commit_short: "commit1".to_string(),
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             timestamp_unix: ts,
             config: "Release".to_string(),
             toolchain_fingerprint: "fp1".to_string(),

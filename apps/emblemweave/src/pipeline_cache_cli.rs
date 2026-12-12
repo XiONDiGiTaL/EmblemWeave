@@ -359,14 +359,16 @@ fn print_cache_entry(entry: &crate::pipeline_cache::PipelineCacheEntry) {
     println!("Format Version:    {}", entry.format_version);
     println!(
         "Created:           {}",
-        chrono::DateTime::from_timestamp(entry.created_unix as i64, 0)
-            .map(|d| d.to_rfc3339())
+        jiff::Timestamp::from_second(entry.created_unix as i64)
+            .ok()
+            .map(|d| d.to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
     println!(
         "Last Accessed:     {}",
-        chrono::DateTime::from_timestamp(entry.last_accessed_unix as i64, 0)
-            .map(|d| d.to_rfc3339())
+        jiff::Timestamp::from_second(entry.last_accessed_unix as i64)
+            .ok()
+            .map(|d| d.to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
     println!(

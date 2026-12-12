@@ -6,8 +6,9 @@ name: Audit
 # scheduled run can see that.
 #
 # A vulnerable crate, or a yanked one, fails the job. Unmaintained warnings
-# stay warnings: chrono and zbus arrive with the GUI stack and no replacement
-# is in place yet.
+# stay warnings: zbus_names, zvariant and zvariant_derive arrive with the Linux
+# accessibility stack (eframe -> accesskit_unix -> atspi), have no standalone
+# successor, and even the newest atspi still depends on them.
 on:
   push:
     branches: [main]

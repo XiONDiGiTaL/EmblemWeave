@@ -44,7 +44,7 @@ md-5.workspace = true
 roxmltree = "0.20"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 sevenz-rust2 = "0.28"
-chrono = { version = "0.4", features = ["serde"] }
+jiff = "1"
 regex = "1.10"
 uuid = { version = "1.8", features = ["serde", "v4"] }
 clap = { version = "4.5", features = ["derive", "env"] }

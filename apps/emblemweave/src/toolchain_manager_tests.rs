@@ -21,7 +21,7 @@ use crate::toolchain_manager::{
 fn create_test_tools_lock() -> ToolsLock {
     ToolsLock {
         version: 1,
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: jiff::Timestamp::now().to_string(),
         git_commit: None,
         platform: Platform::Windows,
         tools: vec![ToolSpec {

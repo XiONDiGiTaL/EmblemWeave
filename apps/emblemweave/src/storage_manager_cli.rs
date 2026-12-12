@@ -191,8 +191,9 @@ pub fn run(cli: Cli) -> Result<()> {
                 build_id: uuid::Uuid::new_v4().to_string(),
                 git_commit: git_commit.clone(),
                 git_commit_short: git_commit,
-                timestamp: chrono::DateTime::from_timestamp(build_ts as i64, 0)
-                    .map(|dt| dt.to_rfc3339())
+                timestamp: jiff::Timestamp::from_second(build_ts as i64)
+                    .ok()
+                    .map(|dt| dt.to_string())
                     .unwrap_or_else(|| "unknown".to_string()),
                 timestamp_unix: build_ts,
                 config: build_config,
@@ -236,8 +237,9 @@ fn print_stats_table(stats: &UnifiedStorageStats) {
     println!("==========================");
     println!(
         "Collected: {}",
-        chrono::DateTime::from_timestamp(stats.collected_unix as i64, 0)
-            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        jiff::Timestamp::from_second(stats.collected_unix as i64)
+            .ok()
+            .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
     println!();
@@ -338,8 +340,9 @@ fn print_cleanup_result(result: &CleanupResult) {
     println!("Dry run:         {}", result.dry_run);
     println!(
         "Timestamp:       {}",
-        chrono::DateTime::from_timestamp(result.timestamp_unix as i64, 0)
-            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        jiff::Timestamp::from_second(result.timestamp_unix as i64)
+            .ok()
+            .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
     println!("Bytes freed:     {}", format_size(result.bytes_freed));

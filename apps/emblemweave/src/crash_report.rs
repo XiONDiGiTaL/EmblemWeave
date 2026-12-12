@@ -36,8 +36,10 @@ pub fn reports_dir() -> Option<PathBuf> {
 
 /// `2026-11-30 14:05:09`, in the player's own timezone.
 pub fn fmt_time(t: SystemTime) -> String {
-    let dt: chrono::DateTime<chrono::Local> = t.into();
-    dt.format("%Y-%m-%d %H:%M:%S").to_string()
+    let ts = jiff::Timestamp::try_from(t).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    ts.to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string()
 }
 
 fn fmt_duration(d: Duration) -> String {
@@ -1154,7 +1156,7 @@ pub fn write_in(dir: &Path, report: &Report) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let base = format!(
         "{FILE_PREFIX}{}",
-        chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S")
     );
     let text = redact(&report.render());
     for n in 1..=200u32 {
@@ -1923,19 +1925,18 @@ fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<String
 pub fn crash_event_since(stem: &str, since: SystemTime) -> Option<String> {
     #[cfg(windows)]
     {
-        use chrono::TimeZone as _;
-        let when = chrono::Utc
-            .timestamp_opt(
-                since
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()?
-                    .as_secs()
-                    .saturating_sub(5) as i64,
-                0,
-            )
-            .single()?
-            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-            .to_string();
+        // Second precision is enough: the start is already five seconds early,
+        // so a millisecond field would only narrow a window that is wide by design.
+        let when = jiff::Timestamp::from_second(
+            since
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs()
+                .saturating_sub(5) as i64,
+        )
+        .ok()?
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
         let query = format!(
             "*[System[(EventID=1000 or EventID=1001) and TimeCreated[@SystemTime>='{when}']]]"
         );

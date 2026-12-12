@@ -895,7 +895,7 @@ mod phase_d_tests {
     use crate::build_versioning::{BuildIdentity, BuildStatus};
     use crate::object_store::ObjectType;
     use crate::toolchain_manager::{BuildConfig, ConcurrencyInfo};
-    use chrono::Utc;
+    use jiff::Timestamp;
     use tempfile::tempdir;
 
     fn create_test_config() -> StorageCleanupConfig {
@@ -917,7 +917,7 @@ mod phase_d_tests {
             build_id: format!("test-build-{}", timestamp_unix),
             git_commit: "abcdef1234567890abcdef1234567890abcdef12".to_string(),
             git_commit_short: "abcdef12".to_string(),
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: Timestamp::now().to_string(),
             timestamp_unix,
             config: "Release".to_string(),
             toolchain_fingerprint: "fp".to_string(),

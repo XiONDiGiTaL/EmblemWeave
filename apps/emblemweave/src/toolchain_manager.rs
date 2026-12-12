@@ -304,7 +304,7 @@ impl BuildEventEmitter {
 
     pub fn build_started(&self, fingerprint: &str, config: BuildConfig) -> Result<()> {
         self.emit(BuildEvent::BuildStarted {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             build_id: self.build_id.clone(),
             toolchain_fingerprint: fingerprint.to_string(),
             config,
@@ -323,7 +323,7 @@ impl BuildEventEmitter {
             .unwrap()
             .insert(stage_id.to_string(), Instant::now());
         self.emit(BuildEvent::StageStarted {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             stage_id: stage_id.to_string(),
             stage_name: stage_name.to_string(),
             stage_index: index,
@@ -333,7 +333,7 @@ impl BuildEventEmitter {
 
     pub fn stage_progress(&self, stage_id: &str, progress: f32, message: &str) -> Result<()> {
         self.emit(BuildEvent::StageProgress {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             stage_id: stage_id.to_string(),
             progress,
             message: message.to_string(),
@@ -354,7 +354,7 @@ impl BuildEventEmitter {
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(0);
         self.emit(BuildEvent::StageCompleted {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             stage_id: stage_id.to_string(),
             duration_ms: duration,
             success,
@@ -371,7 +371,7 @@ impl BuildEventEmitter {
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(0);
         self.emit(BuildEvent::StageFailed {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             stage_id: stage_id.to_string(),
             duration_ms: duration,
             error: error.to_string(),
@@ -380,7 +380,7 @@ impl BuildEventEmitter {
 
     pub fn warning(&self, stage_id: Option<&str>, message: &str) -> Result<()> {
         let result = self.emit(BuildEvent::Warning {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             stage_id: stage_id.map(|s| s.to_string()),
             message: message.to_string(),
         });
@@ -397,7 +397,7 @@ impl BuildEventEmitter {
 
     pub fn error(&self, stage_id: Option<&str>, error: &str, recoverable: bool) -> Result<()> {
         self.emit(BuildEvent::Error {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             stage_id: stage_id.map(|s| s.to_string()),
             error: error.to_string(),
             recoverable,
@@ -406,7 +406,7 @@ impl BuildEventEmitter {
 
     pub fn build_completed(&self, success: bool, summary: BuildSummary) -> Result<()> {
         self.emit(BuildEvent::BuildCompleted {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             build_id: self.build_id.clone(),
             duration_ms: self.start_time.elapsed().as_millis() as u64,
             success,
@@ -416,7 +416,7 @@ impl BuildEventEmitter {
 
     pub fn build_cancelled(&self, reason: &str) -> Result<()> {
         self.emit(BuildEvent::BuildCancelled {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             build_id: self.build_id.clone(),
             reason: reason.to_string(),
         })
@@ -936,7 +936,7 @@ impl ToolchainManager {
 
         let lock = ToolsLock {
             version: TOOLS_LOCK_VERSION,
-            generated_at: chrono::Utc::now().to_rfc3339(),
+            generated_at: jiff::Timestamp::now().to_string(),
             git_commit: get_git_commit(),
             platform: Platform::Windows,
             tools,

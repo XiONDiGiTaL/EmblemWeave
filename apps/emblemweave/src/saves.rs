@@ -2115,8 +2115,8 @@ fn runtime_save_witness() -> String {
 
 fn when(t: Option<SystemTime>) -> String {
     t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|d| chrono::DateTime::from_timestamp(d.as_secs() as i64, 0))
-        .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+        .and_then(|d| jiff::Timestamp::from_second(d.as_secs() as i64).ok())
+        .map(|d| d.strftime("%Y-%m-%d %H:%M UTC").to_string())
         .unwrap_or_else(|| "time unknown".into())
 }
 
