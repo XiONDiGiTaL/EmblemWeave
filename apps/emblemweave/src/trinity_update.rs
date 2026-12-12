@@ -249,6 +249,8 @@ pub fn download(release: &Release) -> Result<PathBuf, String> {
         Command::new(updater::system_tool("curl.exe"))
             .args([
                 "-sSfL",
+                "--proto-redir",
+                "=https",
                 "--max-time",
                 "900",
                 "--retry",

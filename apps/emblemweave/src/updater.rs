@@ -119,6 +119,8 @@ pub(crate) fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
     command.args([
         "-sS",
         "-L",
+        "--proto-redir",
+        "=https",
         "--max-time",
         "120",
         "--retry",
@@ -519,6 +521,8 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::remove_file(&zip);
     let out = hidden(Command::new(system_tool("curl.exe")).args([
         "-sSfL",
+        "--proto-redir",
+        "=https",
         "--max-time",
         "900",
         "-A",

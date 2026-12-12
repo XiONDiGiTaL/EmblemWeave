@@ -211,6 +211,8 @@ pub fn download(
             crate::process::hidden(&mut Command::new(crate::process::system_tool("curl.exe")))
                 .args([
                     "-sSfL",
+                    "--proto-redir",
+                    "=https",
                     "--retry",
                     "2",
                     "--max-time",

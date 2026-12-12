@@ -1194,7 +1194,7 @@ fn download_url(url: &str, file: &str, bytes: u64, to: &Path, progress: &dyn Fn(
         return Err("the download address is not https".into());
     }
     let mut child = hidden(&mut Command::new(system_tool("curl.exe")))
-        .args(["-sSfL", "--retry", "2", "--max-time", "1800", "-A", concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")), "-o"])
+        .args(["-sSfL", "--proto-redir", "=https", "--retry", "2", "--max-time", "1800", "-A", concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")), "-o"])
         .arg(to)
         .arg(url)
         .stdout(Stdio::null())
