@@ -79,8 +79,12 @@ impl Presenter {
         let instance = entry.create_instance(&create, None).map_err(|e| format!("the window's Vulkan instance failed: {e}"))?;
 
         let win32 = ash::khr::win32_surface::Instance::new(&entry, &instance);
-        let info = vk::Win32SurfaceCreateInfoKHR::default().hinstance(window.instance as isize).hwnd(window.hwnd as isize);
-        let surface = win32.create_win32_surface(&info, None).map_err(|e| format!("the game's window has no Vulkan surface: {e}"))?;
+        let info = vk::Win32SurfaceCreateInfoKHR::default()
+            .hinstance(window.instance)
+            .hwnd(window.hwnd);
+        let surface = win32
+            .create_win32_surface(&info, None)
+            .map_err(|e| format!("the game's window has no Vulkan surface: {e}"))?;
         let surface_fn = ash::khr::surface::Instance::new(&entry, &instance);
 
         // A device that can present to this window and has a graphics queue.
@@ -274,7 +278,12 @@ impl Presenter {
             // Put this frame's pixels into the mapped buffer the GPU will read.
             let dst = std::slice::from_raw_parts_mut(self.mapped, bytes as usize);
             if self.swap_channels {
-                for (d, s) in dst.chunks_exact_mut(4).zip(pixels.chunks_exact(4)) {
+                for (d, s) in dst
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(pixels.as_chunks::<4>().0)
+                {
                     d[0] = s[2];
                     d[1] = s[1];
                     d[2] = s[0];

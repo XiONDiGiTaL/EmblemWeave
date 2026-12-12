@@ -348,8 +348,8 @@ impl State {
         } else {
             let (a32, b32, r32) = (a as u32, b as u32, r as u32);
             let carry = (r32 < a32) as u32;
-            let ov = (((a32 ^ r32) & (b32 ^ r32)) >> 31) as u32;
-            let n = (r32 >> 31) as u32;
+            let ov = ((a32 ^ r32) & (b32 ^ r32)) >> 31;
+            let n = r32 >> 31;
             let z = (r32 == 0) as u32;
             self.nzcv = n << 3 | z << 2 | carry << 1 | ov;
         }
@@ -365,8 +365,8 @@ impl State {
         } else {
             let (a32, b32, r32) = (a as u32, b as u32, r as u32);
             let carry = (a32 >= b32) as u32;
-            let ov = (((a32 ^ b32) & (a32 ^ r32)) >> 31) as u32;
-            let n = (r32 >> 31) as u32;
+            let ov = ((a32 ^ b32) & (a32 ^ r32)) >> 31;
+            let n = r32 >> 31;
             let z = (r32 == 0) as u32;
             self.nzcv = n << 3 | z << 2 | carry << 1 | ov;
         }
@@ -641,13 +641,7 @@ impl State {
                 let a = mask(is64, self.read(rn, false));
                 let b = mask(is64, self.read(rm, false));
                 let r = match op {
-                    DataOp2::Udiv => {
-                        if b == 0 {
-                            0
-                        } else {
-                            a / b
-                        }
-                    }
+                    DataOp2::Udiv => a.checked_div(b).unwrap_or(0),
                     DataOp2::Sdiv => {
                         if b == 0 {
                             0
@@ -1866,7 +1860,7 @@ fn bitfield(src: u64, dst: u64, immr: u8, imms: u8, opc: u8, is64: bool) -> u64 
         _ => (dst & !(ones(width) << shift)) | field,
     };
     if is64 {
-        result as u64
+        result
     } else {
         result as u32 as u64
     }
@@ -1927,7 +1921,7 @@ impl Compiled {
 
     #[inline]
     fn op_at(&self, addr: u64) -> Option<&Op> {
-        if addr < self.base || addr % 4 != 0 {
+        if addr < self.base || !addr.is_multiple_of(4) {
             return None;
         }
         self.ops.get(((addr - self.base) / 4) as usize).and_then(|o| o.as_ref())

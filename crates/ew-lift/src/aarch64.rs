@@ -790,7 +790,7 @@ fn decode_exclusive(word: u32) -> Option<Op> {
     match (o2, o1) {
         (0, 0) => Some(Op::Exclusive { rs, rt, rt2: 31, rn, bytes, load, pair: false }),
         (0, 1) if size >= 2 => Some(Op::Exclusive { rs, rt, rt2, rn, bytes, load, pair: true }),
-        (0, 1) if rt2 == 31 && rs % 2 == 0 && rt % 2 == 0 => {
+        (0, 1) if rt2 == 31 && rs.is_multiple_of(2) && rt.is_multiple_of(2) => {
             // casp: size 00 is 32-bit pairs, 01 is 64-bit pairs.
             Some(Op::Cas { rs, rt, rn, bytes: if size == 0 { 4 } else { 8 }, pair: true })
         }

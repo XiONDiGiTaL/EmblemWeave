@@ -4,7 +4,7 @@ name: Lint
 # Most files are not rustfmt-clean yet and the crates carry many style lints,
 # so a plain `cargo fmt --check` or `-D warnings` would fail today:
 #   - fmt checks only the lines a change adds;
-#   - clippy denies the `suspicious` group, which is clean;
+#   - clippy denies the `suspicious` and `perf` groups, which are clean;
 #   - cargo-audit runs over the whole lockfile with no exceptions.
 on:
   push:
@@ -62,7 +62,7 @@ jobs:
           python3 tools/check_fmt_added.py "$base"
 
   clippy:
-    name: clippy suspicious
+    name: clippy suspicious and perf
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -70,11 +70,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
-      # `correctness` is denied by clippy itself. The `suspicious` group was
-      # clean when this job was added; the `perf` group is not (about 24
-      # findings), and the ~650 style warnings are left as they are.
-      - name: Deny the lint group that is clean today
-        run: cargo clippy --workspace --all-targets --locked -- -D clippy::suspicious
+      # `correctness` is denied by clippy itself. The `suspicious` and `perf`
+      # groups are clean, so both are denied. The ~650 style and complexity
+      # warnings are left as they are; a `-D warnings` job would fail today.
+      - name: Deny the two lint groups that are clean
+        run: cargo clippy --workspace --all-targets --locked -- -D clippy::suspicious -D clippy::perf
 
   cargo-audit:
     name: cargo audit

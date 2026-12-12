@@ -100,7 +100,7 @@ pub enum UpdateState {
     #[default]
     Idle,
     Checking,
-    Ready(updater::Release),
+    Ready(Box<updater::Release>),
     UpToDate(String),
     Failed(String),
     /// The check worked but writing or swapping the release did not.
@@ -1040,7 +1040,7 @@ impl App {
                                     Tone::Accent,
                                 );
                             }
-                            UpdateState::Ready(rel)
+                            UpdateState::Ready(Box::new(rel))
                         }
                     }
                     Ok(rel) => UpdateState::UpToDate(rel.tag),

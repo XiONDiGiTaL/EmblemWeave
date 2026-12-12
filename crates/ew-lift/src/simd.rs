@@ -782,7 +782,7 @@ fn decode_shift(w: u32, rd: u8, rn: u8, q: bool, u: bool, scalar: bool) -> Optio
     if immh == 0 {
         return None;
     }
-    let immhb = ((w >> 16) & 0x7F) as u32;
+    let immhb = ((w >> 16) & 0x7F);
     let hb = 31 - immh.leading_zeros();
     let es = 1u8 << hb;
     let ebits = 8 * es as u32;
@@ -1237,7 +1237,7 @@ fp_width!(f64w, f64, u64, 0x0008_0000_0000_0000, 0x7FF8_0000_0000_0000, 0x7FF0_0
 fn recip_estimate_table(a: u64) -> u64 {
     let a = a * 2 + 1;
     let b = (1u64 << 19) / a;
-    (b + 1) / 2
+    b.div_ceil(2)
 }
 
 /// Arm `RecipSqrtEstimate`: `a` is 128..511, the result 256..511.
@@ -1247,7 +1247,7 @@ fn rsqrt_estimate_table(a: u64) -> u64 {
     while a * (b + 1) * (b + 1) < (1 << 28) {
         b += 1;
     }
-    (b + 1) / 2
+    b.div_ceil(2)
 }
 
 /// The operand as Arm's pseudocode sees it: sign, biased exponent, and the

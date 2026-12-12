@@ -96,7 +96,7 @@ pub(crate) fn forget_root() {
 // really forgot the old answer, without depending on the order the test runner happens to use.
 #[cfg(test)]
 std::thread_local! {
-    static FORGETS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static FORGETS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -9462,13 +9462,18 @@ mod tests {
         let xess = root.join("upscaler").join("xess").join("bin");
         std::fs::create_dir_all(&xess).unwrap();
         std::fs::write(xess.join("libxess.dll"), "").unwrap();
-        assert_eq!(sdk_fsr(&[root.clone()]), Some(fsr.clone()));
+        assert_eq!(sdk_fsr(std::slice::from_ref(&root)), Some(fsr.clone()));
         assert_eq!(
-            sdk_in(&[root.clone()], &["xess"], XESS_FILES, true),
+            sdk_in(std::slice::from_ref(&root), &["xess"], XESS_FILES, true),
             Some(xess)
         );
         assert_eq!(
-            sdk_in(&[root.clone()], &["streamline"], DLSS_FILES, true),
+            sdk_in(
+                std::slice::from_ref(&root),
+                &["streamline"],
+                DLSS_FILES,
+                true
+            ),
             None
         );
         // A half-copied SDK 2.x folder (loader only) must not count as a working FSR layout.
@@ -9496,10 +9501,13 @@ mod tests {
         for f in ["avcodec-62.dll", "avutil-60.dll", "swresample-6.dll"] {
             std::fs::write(ffmpeg.join(f), "").unwrap();
         }
-        assert_eq!(sdk_ffmpeg(&[root.clone()]), Some(ffmpeg.clone()));
+        assert_eq!(
+            sdk_ffmpeg(std::slice::from_ref(&root)),
+            Some(ffmpeg.clone())
+        );
         // Two of the three DLLs are not a usable decoder: the loader must keep looking and the game falls back to dav1d.
         std::fs::remove_file(ffmpeg.join("swresample-6.dll")).unwrap();
-        assert_eq!(sdk_ffmpeg(&[root.clone()]), None);
+        assert_eq!(sdk_ffmpeg(std::slice::from_ref(&root)), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

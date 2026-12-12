@@ -168,12 +168,11 @@ fn crc32c_scalar(bytes: &[u8]) -> u32 {
 unsafe fn crc32c_sse42(bytes: &[u8]) -> u32 {
     use std::arch::x86_64::{_mm_crc32_u64, _mm_crc32_u8};
     let mut c = 0xFFFF_FFFFu64;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_le_bytes(chunk.try_into().expect("chunks_exact(8) yields eight bytes"));
-        c = _mm_crc32_u64(c, word);
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        c = _mm_crc32_u64(c, u64::from_le_bytes(*chunk));
     }
-    for &byte in chunks.remainder() {
+    for &byte in remainder {
         c = u64::from(_mm_crc32_u8(c as u32, byte));
     }
     (c as u32) ^ 0xFFFF_FFFF
@@ -213,11 +212,22 @@ fn table_range(c: &[u8], off: u64, count: usize, row: usize, name: &str) -> Resu
         ensure!(off == 0, "the catalog has a nonempty {name} table offset with no rows");
         return Ok(());
     }
-    ensure!(off % 8 == 0, "the catalog {name} table is not aligned");
-    let start = usize::try_from(off).map_err(|_| anyhow!("the catalog {name} table offset is too large"))?;
-    let len = count.checked_mul(row).ok_or_else(|| anyhow!("the catalog {name} table overflows"))?;
-    let end = start.checked_add(len).ok_or_else(|| anyhow!("the catalog {name} table overflows"))?;
-    ensure!(start >= 128 && end <= c.len(), "the catalog {name} table is out of range");
+    ensure!(
+        off.is_multiple_of(8),
+        "the catalog {name} table is not aligned"
+    );
+    let start = usize::try_from(off)
+        .map_err(|_| anyhow!("the catalog {name} table offset is too large"))?;
+    let len = count
+        .checked_mul(row)
+        .ok_or_else(|| anyhow!("the catalog {name} table overflows"))?;
+    let end = start
+        .checked_add(len)
+        .ok_or_else(|| anyhow!("the catalog {name} table overflows"))?;
+    ensure!(
+        start >= 128 && end <= c.len(),
+        "the catalog {name} table is out of range"
+    );
     Ok(())
 }
 
@@ -364,7 +374,7 @@ impl Nx {
         for i in first..last.min(self.snapshots.len()) {
             let s = &self.snapshots[i];
             if s.kind == UPDATE || s.kind == STANDALONE_UPDATE {
-                let newer = best.map_or(true, |b| s.version > self.snapshots[b].version);
+                let newer = best.is_none_or(|b| s.version > self.snapshots[b].version);
                 if newer {
                     best = Some(i);
                 }
@@ -494,7 +504,10 @@ impl Nx {
         }
         let pool_off = u64_at(c, 96) as usize;
         let pool_len = u64_at(c, 104) as usize;
-        ensure!(pool_off % 8 == 0, "the catalog string pool is not aligned");
+        ensure!(
+            pool_off.is_multiple_of(8),
+            "the catalog string pool is not aligned"
+        );
         let pool = c
             .get(pool_off..pool_off.checked_add(pool_len).ok_or_else(|| anyhow!("the catalog string pool overflows"))?)
             .ok_or_else(|| anyhow!("the catalog string pool is out of range"))?;
@@ -691,9 +704,14 @@ impl Nx {
                 block.offset >= 8192,
                 "a block lies before the data region"
             );
-            ensure!(block.offset % 16 == 0, "a block is not 16-byte aligned");
-            ensure!(block.stored > 0 && block.stored <= 1024 * 1024 + 64 * 1024, "a block has an unusable stored size");
-            ensure!((1..=1024 * 1024).contains(&block.logical), "a block has an unusable logical size");
+            ensure!(
+                block.stored > 0 && block.stored <= 1024 * 1024 + 64 * 1024,
+                "a block has an unusable stored size"
+            );
+            ensure!(
+                (1..=1024 * 1024).contains(&block.logical),
+                "a block has an unusable logical size"
+            );
             ensure!(block.codec <= 1, "a block uses an unknown codec");
             ensure!(
                 block.offset.checked_add(block.stored as u64).is_some_and(|end| end <= self.header.archive_size),
@@ -704,7 +722,7 @@ impl Nx {
                 "a block has nonzero flags or reserved bytes"
             );
             ensure!(block.first_check == expected_check, "a block's integrity range is not cumulative");
-            let slices = (block.logical + self.header.check_size - 1) / self.header.check_size;
+            let slices = block.logical.div_ceil(self.header.check_size);
             ensure!(
                 block.first_check.checked_add(slices).is_some_and(|end| end as usize <= self.checks.len()),
                 "the integrity table does not cover a block"

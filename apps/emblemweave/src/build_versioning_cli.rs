@@ -237,7 +237,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 println!("{:<20} {:<10} {:<12} {:<10} {:<15} {:<10}",
                     v.timestamp_unix,
                     v.config,
-                    &v.git_commit_short,
+                    v.git_commit_short,
                     format!("{:?}", v.status),
                     duration,
                     &v.build_id[..10.min(v.build_id.len())]

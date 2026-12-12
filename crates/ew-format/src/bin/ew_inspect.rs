@@ -139,8 +139,8 @@ fn run() -> Result<()> {
         }
         println!("== ExeFS: {} ==", exefs_dir.display());
         println!(
-            "{:<10} {:<10} {:>10} {:>11} {:>7} {:<12} {}",
-            "file", "module", "file size", "image size", "flags", "compress", "status"
+            "{:<10} {:<10} {:>10} {:>11} {:>7} {:<12} status",
+            "file", "module", "file size", "image size", "flags", "compress"
         );
 
         let mut blocked_modules = Vec::new();

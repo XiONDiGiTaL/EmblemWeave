@@ -1165,7 +1165,7 @@ pub fn install_lines(rows: &[Row]) -> Vec<String> {
     for row in blocking(rows) {
         if let Some(install) = row.dep.install {
             let line = install.line().to_string();
-            if install.runnable() && !out.iter().any(|l| *l == line) {
+            if install.runnable() && !out.contains(&line) {
                 out.push(line);
             }
         }

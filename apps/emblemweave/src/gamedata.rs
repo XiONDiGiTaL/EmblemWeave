@@ -1015,8 +1015,8 @@ struct Source {
 }
 
 enum SourceBacking {
-    Nup(ew_format::nup::Nup),
-    Nx(ew_format::nx::Nx),
+    Nup(Box<ew_format::nup::Nup>),
+    Nx(Box<ew_format::nx::Nx>),
     Container(std::fs::File),
 }
 
@@ -1039,7 +1039,7 @@ impl Source {
                 Ok(Source {
                     path: path.to_path_buf(),
                     identity,
-                    backing: SourceBacking::Nup(nup),
+                    backing: SourceBacking::Nup(Box::new(nup)),
                     entries,
                 })
             }
@@ -1071,7 +1071,7 @@ impl Source {
                 Ok(Source {
                     path: path.to_path_buf(),
                     identity,
-                    backing: SourceBacking::Nx(nx),
+                    backing: SourceBacking::Nx(Box::new(nx)),
                     entries,
                 })
             }
@@ -4153,7 +4153,7 @@ mod tests {
             for (path, _) in files {
                 let (top, rest) = path.split_once('/').expect("a path under a folder");
                 assert!(!rest.contains('/'), "one level below the root: {path}");
-                if !tops.iter().any(|t| *t == top) {
+                if !tops.contains(&top) {
                     tops.push(top);
                 }
             }

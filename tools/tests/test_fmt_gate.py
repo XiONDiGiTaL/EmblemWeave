@@ -82,6 +82,13 @@ class EndToEnd(unittest.TestCase):
         result = self.check("HEAD")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_file_that_declares_a_module_child_is_still_checked(self):
+        # A bin root like main.rs names its children; the copy rustfmt sees is
+        # alone in a temporary folder, so it must not try to load them.
+        self.write("fn  main() {\n    let x = 1;\n    let y = 2;\n}\n\nmod child;\n")
+        result = self.check("HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

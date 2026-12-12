@@ -108,7 +108,7 @@ pub fn build(
     max_insns: usize,
     boundaries: &BTreeSet<u64>,
 ) -> Option<LiftedFunction> {
-    if start % 4 != 0 || word_at(text, start).is_none() {
+    if !start.is_multiple_of(4) || word_at(text, start).is_none() {
         return None;
     }
 

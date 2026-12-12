@@ -5120,8 +5120,19 @@ mod tests {
         let v2 = root.join("v2");
         std::fs::create_dir_all(v2.join("romfs/Msg")).unwrap();
         std::fs::write(v2.join("romfs/Msg/a.msbt.zst"), b"two").unwrap();
-        let p = prepare_dir(&v2, None, Info { title: "Portraits".into(), ..Info::default() }).unwrap();
-        assert_eq!(existing_match(&p, &[old.clone()]).map(|m| m.name), Some("Portraits".to_string()));
+        let p = prepare_dir(
+            &v2,
+            None,
+            Info {
+                title: "Portraits".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            existing_match(&p, std::slice::from_ref(&old)).map(|m| m.name),
+            Some("Portraits".to_string())
+        );
         finish_update(&p, 0, &old).unwrap();
         let l = list(&mods);
         assert_eq!(l.len(), 1, "no second copy");

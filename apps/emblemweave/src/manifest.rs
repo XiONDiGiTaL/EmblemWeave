@@ -308,12 +308,8 @@ fn best_ranked_package(nup: &Nup, dir: impl Fn(&Package) -> u32) -> Option<&Pack
 }
 
 fn package_label(pkg: &Package) -> String {
-    format!(
-        "{} v{} ({})",
-        kind_name(pkg.kind),
-        pkg.version,
-        format!("{:016X}", pkg.title_id)
-    )
+    let title = format!("{:016X}", pkg.title_id);
+    format!("{} v{} ({title})", kind_name(pkg.kind), pkg.version)
 }
 
 fn kind_name(kind: PackageKind) -> &'static str {

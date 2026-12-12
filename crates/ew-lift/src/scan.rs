@@ -130,7 +130,9 @@ impl LiftedFunction {
 
 /// Iterate the text segment as 32-bit guest words at addresses `0..len`.
 pub fn words(text: &[u8]) -> impl Iterator<Item = (u64, u32)> + '_ {
-    text.chunks_exact(4)
+    text.as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, c)| ((i as u64) * 4, u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
 }
@@ -139,7 +141,7 @@ pub fn word_at(text: &[u8], addr: u64) -> Option<u32> {
     // The address comes from guest registers, so it can be anything the guest
     // computed. A wrapped addition here would panic in debug builds and read the
     // wrong word in release builds.
-    if addr % 4 != 0 {
+    if !addr.is_multiple_of(4) {
         return None;
     }
     let off = usize::try_from(addr).ok()?;
@@ -191,11 +193,20 @@ fn is_boundary(text: &[u8], addr: u64) -> bool {
 /// The prologue shapes this toolchain emits: a frame push of `x29`/`x30`, or a
 /// plain stack reservation.
 fn looks_like_prologue(word: u32, addr: u64) -> bool {
-    match decode(word, addr) {
-        Op::LoadStorePair { rt: 29, rt2: 30, mode: MemMode::PreIndex, .. } => true,
-        Op::AddSubImm { rd: 31, rn: 31, sub: true, .. } => true,
-        _ => false,
-    }
+    matches!(
+        decode(word, addr),
+        Op::LoadStorePair {
+            rt: 29,
+            rt2: 30,
+            mode: MemMode::PreIndex,
+            ..
+        } | Op::AddSubImm {
+            rd: 31,
+            rn: 31,
+            sub: true,
+            ..
+        }
+    )
 }
 
 /// Function entries that no branch reaches.
@@ -230,7 +241,7 @@ pub fn discover_starts_in(
     let mut set = BTreeSet::new();
     let len = text.len() as u64;
     fn push(set: &mut BTreeSet<u64>, a: u64, len: u64) {
-        if a % 4 == 0 && a < len {
+        if a.is_multiple_of(4) && a < len {
             set.insert(a);
         }
     }

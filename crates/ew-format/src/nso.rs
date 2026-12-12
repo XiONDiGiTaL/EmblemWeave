@@ -214,7 +214,7 @@ impl<'a> Nso<'a> {
 
         // The module name sits immediately before the text segment.
         let name_end = segments[0].file_offset as usize;
-        let name_start = name_end.checked_sub(name_len as usize).unwrap_or(0);
+        let name_start = name_end.saturating_sub(name_len as usize);
         let module_name = if name_start < name_end && name_end <= bytes.len() {
             String::from_utf8_lossy(&bytes[name_start..name_end])
                 .trim_end_matches('\0')

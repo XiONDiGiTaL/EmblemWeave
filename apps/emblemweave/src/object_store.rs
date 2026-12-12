@@ -858,7 +858,7 @@ mod tests {
         ).unwrap();
 
         // Same inputs - can reuse
-        assert!(store.can_reuse_lift(&lift_hash, &[input_hash.clone()]));
+        assert!(store.can_reuse_lift(&lift_hash, std::slice::from_ref(&input_hash)));
 
         // Different inputs - cannot reuse
         let other_file = dir.path().join("other.cpp");
@@ -1066,7 +1066,7 @@ mod phase_d_tests {
         ).unwrap();
 
         // Same inputs - valid
-        assert!(store.can_reuse_lift(&lift_hash, &[input_hash.clone()]));
+        assert!(store.can_reuse_lift(&lift_hash, std::slice::from_ref(&input_hash)));
         let lift = store.lifts.get(&lift_hash).unwrap();
         assert!(lift.is_valid);
 

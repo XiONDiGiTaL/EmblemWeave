@@ -1088,10 +1088,10 @@ fn emit_vector_transfer(
     ));
     out.push_str(&vector_transfer_line(rt, "ea_", bytes, load));
     match writeback {
-        Some((rn, offset, base)) => out.push_str(&format!(
-            "      EW_W(cpu, {rn}, 1, ({base}) + {}); }}\n",
-            offset as i64
-        )),
+        Some((rn, offset, base)) => out
+            .push_str(&format!("      EW_W(cpu, {rn}, 1, ({base}) + {}); }}\n", {
+                offset
+            })),
         None => out.push_str("    }\n"),
     }
 }
@@ -1448,7 +1448,7 @@ fn emit_insn(
             // offset/pre-indexed forms address `base + offset`.
             let ea = match mode {
                 MemMode::PostIndex => base.clone(),
-                _ => format!("({base} + {})", offset as i64),
+                _ => format!("({base} + {})", offset),
             };
             out.push_str(&format!("    {{ ew_u64 ea_ = {ea};\n"));
             if load {
@@ -1668,7 +1668,7 @@ fn emit_insn(
             let base = reg_read(rn, true);
             let ea = match mode {
                 MemMode::PostIndex => base.clone(),
-                _ => format!("({base} + {})", offset as i64),
+                _ => format!("({base} + {})", offset),
             };
             let writeback = if mode == MemMode::Offset {
                 None
@@ -1690,7 +1690,7 @@ fn emit_insn(
             let base = reg_read(rn, true);
             let ea = match mode {
                 MemMode::PostIndex => base.clone(),
-                _ => format!("({base} + {})", offset as i64),
+                _ => format!("({base} + {})", offset),
             };
             out.push_str(&format!(
                 "    /* 0x{a:x}: {} x{rt}, x{rt2}, [x{rn}] ({} bytes each) */\n    {{ ew_u64 ea_ = {ea};\n",
@@ -1708,7 +1708,7 @@ fn emit_insn(
             if mode != MemMode::Offset {
                 out.push_str(&format!(
                     "      EW_W(cpu, {rn}, 1, {base} + {}); }}\n",
-                    offset as i64
+                    offset
                 ));
             } else {
                 out.push_str("    }\n");
@@ -1818,17 +1818,18 @@ fn emit_insn(
             } else {
                 format!("(double)ew_fp_in32(cpu, ew_sget(cpu, {rn}))")
             };
+            let body = format!(
+                "{{ ew_u64 r_ = ew_fp_to_int({value}, {}, {}, {});\n      {}",
+                round.c_code(),
+                if dest_is64 { 1 } else { 0 },
+                if unsigned { 1 } else { 0 },
+                reg_write(rd, false, "r_")
+            );
             out.push_str(&format!(
                 "    /* 0x{a:x}: {} x{rd}, {}{rn} */\n    {} }}\n",
                 fp_round_name(round, unsigned, dest_is64),
                 if src_is64 { "d" } else { "s" },
-                format!(
-                    "{{ ew_u64 r_ = ew_fp_to_int({value}, {}, {}, {});\n      {}",
-                    round.c_code(),
-                    if dest_is64 { 1 } else { 0 },
-                    if unsigned { 1 } else { 0 },
-                    reg_write(rd, false, "r_")
-                )
+                body
             ));
         }
         Op::IntToFp { rd, rn, unsigned, src_is64, dest_is64 } => {

@@ -1718,7 +1718,7 @@ SOME_MISSING:STRING=value-NOTFOUND
         assert!(test_path.contains("&"));
 
         // Verify the CMake flags used in the fix
-        let cmake_args = vec![
+        let cmake_args = [
             "-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON",
             "-DCMAKE_SUPPRESS_REGENERATION=ON",
         ];

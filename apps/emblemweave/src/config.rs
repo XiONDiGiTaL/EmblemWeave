@@ -575,8 +575,16 @@ impl Audio {
     /// engine would reject: always a known preset key or `custom`, always ten
     /// finite band gains, and a master volume inside 0..200%.
     pub fn normalize(&mut self) {
-        self.master = if self.master.is_finite() { self.master.clamp(0.0, 2.0) } else { 1.0 };
-        let key = self.eq_preset.trim().to_ascii_lowercase().replace(' ', "-").replace('_', "-");
+        self.master = if self.master.is_finite() {
+            self.master.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        let key = self
+            .eq_preset
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '_'], "-");
         self.eq_preset = if key.is_empty() {
             "flat".into()
         } else if key == "custom" || eq_preset_label(&key) != "Custom" {
@@ -623,7 +631,7 @@ pub const EQ_PRESETS: [(&str, &str, EqCurve, f32); 8] = [
 
 /// The curve for a preset key, or a flat one for `custom`/an unknown key.
 pub fn eq_preset_bands(key: &str) -> EqCurve {
-    let key = key.trim().to_ascii_lowercase().replace(' ', "-").replace('_', "-");
+    let key = key.trim().to_ascii_lowercase().replace([' ', '_'], "-");
     EQ_PRESETS
         .iter()
         .find(|(name, _, _, _)| *name == key)
@@ -635,7 +643,7 @@ pub fn eq_preset_bands(key: &str) -> EqCurve {
 /// The page label for a preset key. An unknown key is shown as Custom, which is
 /// what the F1 menu writes after a band is moved by hand.
 pub fn eq_preset_label(key: &str) -> &'static str {
-    let key = key.trim().to_ascii_lowercase().replace(' ', "-").replace('_', "-");
+    let key = key.trim().to_ascii_lowercase().replace([' ', '_'], "-");
     EQ_PRESETS
         .iter()
         .find(|(name, _, _, _)| *name == key)

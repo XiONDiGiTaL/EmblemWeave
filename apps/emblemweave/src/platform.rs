@@ -327,7 +327,7 @@ pub fn forget_data_root() {
 // How many times this thread cleared the cached data folder, for the test that checks a storage switch forgets it.
 #[cfg(test)]
 std::thread_local! {
-    static DATA_ROOT_FORGETS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static DATA_ROOT_FORGETS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

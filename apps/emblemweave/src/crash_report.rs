@@ -711,7 +711,14 @@ fn windows_version() -> Option<String> {
     let line = out.lines().map(str::trim).find(|l| !l.is_empty())?;
     // `ver` prints a blank line first; the second line is
     // "Microsoft Windows [Version 10.0.22631.4169]".
-    Some(out.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or(line).to_string())
+    Some(
+        out.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .next_back()
+            .unwrap_or(line)
+            .to_string(),
+    )
 }
 
 #[cfg(not(windows))]

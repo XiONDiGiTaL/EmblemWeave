@@ -72,7 +72,10 @@ def fmt_ranges(path: str) -> list[tuple[int, int]]:
         # rewrite a Windows file with LF endings, and that is not a code change.
         formatted = Path(tmp) / "formatted.rs"
         shutil.copyfile(path, formatted)
-        result = run("rustfmt", "--edition", "2021", str(formatted))
+        # skip_children: the copy is alone in the temporary folder, so a file
+        # that declares `mod` children (main.rs, lib.rs) must not try to load
+        # them. Only this file's own lines are checked.
+        result = run("rustfmt", "--edition", "2021", "--config", "skip_children=true", str(formatted))
         if result.returncode != 0:
             raise SystemExit(f"{path}: rustfmt failed: {result.stderr.strip()}")
         return changed_lines(read_lines(Path(path)), read_lines(formatted))

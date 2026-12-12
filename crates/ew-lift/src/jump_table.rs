@@ -349,7 +349,10 @@ pub fn detect_with_reason(
             .wrapping_add(extended.wrapping_shl(shift))
             .max(0) as u64;
         // Every successor must be a real, aligned instruction in the image.
-        if target % 4 != 0 || word_at(text, target).is_none() || word_at(text, target) == Some(0) {
+        if !target.is_multiple_of(4)
+            || word_at(text, target).is_none()
+            || word_at(text, target) == Some(0)
+        {
             return Err(Unresolved::BadTarget);
         }
         targets.push(target);
