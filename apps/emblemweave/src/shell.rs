@@ -193,6 +193,32 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.painter().add(egui::Shape::mesh(mesh));
             }
+            // A frameless window has no caption the compositor can grab. Windows answers its hit test
+            // (platform::install_native_drag); on Linux the app has to ask for the move, which is what
+            // StartDrag does through winit's drag_window (xdg_toplevel.move on Wayland,
+            // _NET_WM_MOVERESIZE on X11). The strip senses the drag underneath the controls, so a press on
+            // the brand, a divider or the empty middle moves the window, and every control added after this
+            // one is drawn above it and keeps the pointer itself.
+            #[cfg(not(windows))]
+            {
+                let caption = ui.interact(
+                    strip,
+                    ui.id().with("caption-drag"),
+                    egui::Sense::click_and_drag(),
+                );
+                if caption.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    // The compositor holds the pointer for the move and the release may never come
+                    // back, so egui would keep this strip as the dragged widget and ignore the next
+                    // press on the caption or the window buttons.
+                    ctx.stop_dragging();
+                }
+                // A native caption maximizes on a double click; a frameless one has to say so.
+                if caption.double_clicked() {
+                    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+            }
             // The title strip is the window's native caption. Windows starts
             // the move in its hit-test pass (platform::install_native_drag),
             // before egui sees the press, so there is no frame of catch-up
