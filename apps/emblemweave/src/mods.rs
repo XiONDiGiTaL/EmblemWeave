@@ -2966,6 +2966,29 @@ pub fn remember_thumb(id: u64, width: u32, height: u32, rgba: &[u8]) {
     }
 }
 
+/// Compare the downloaded bytes with the MD5 GameBanana publishes for the
+/// file, before anything is written or unpacked. A file with no published
+/// checksum keeps the old path; a checksum that does not match stops the
+/// install, so a changed archive cannot reach the game.
+fn verify_md5(bytes: &[u8], published: &str, name: &str) -> Result<(), String> {
+    if published.is_empty() {
+        return Ok(());
+    }
+    if published.len() != 32 || !published.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "GameBanana published an unreadable MD5 for {name}: {published}"
+        ));
+    }
+    use md5::{Digest, Md5};
+    let found = format!("{:x}", Md5::digest(bytes));
+    if !found.eq_ignore_ascii_case(published) {
+        return Err(format!(
+            "{name} does not match the MD5 GameBanana publishes ({found} instead of {published}); refusing to install it"
+        ));
+    }
+    Ok(())
+}
+
 /// Download one of a mod's files and unpack it, ready for `finish`.
 pub fn gb_prepare(m: &GbMod, file: &GbFile) -> Result<Prepared, String> {
     if !file.url.starts_with("https://gamebanana.com/") {
@@ -2974,6 +2997,7 @@ pub fn gb_prepare(m: &GbMod, file: &GbFile) -> Result<Prepared, String> {
     let stage = staging()?;
     let archive = stage.join(clean_name(&file.name));
     let r = fetch(&file.url).and_then(|bytes| {
+        verify_md5(&bytes, &file.md5, &file.name)?;
         std::fs::write(&archive, bytes).map_err(|e| e.to_string())?;
         check_archive(&archive)?;
         let unpacked = stage.join("unpacked");
@@ -3046,6 +3070,25 @@ mod tests {
     /// Firebird's Weave (GameBanana 750206) packs its overlay as `g0-data/` beside `exefs/`, the folder layout of
     /// fefw-recomp itself. Both halves are installed, the overlay as `<mod>/romfs` so the runtime mounts it — before this
     /// the mod installed as a code-only mod and its 24 MB of GameData, Layout, Msg and plans never reached the game.
+    #[test]
+    fn a_download_that_matches_the_published_md5_is_accepted() {
+        verify_md5(b"abc", "900150983cd24fb0d6963f7d28e17f72", "mod.zip")
+            .expect("the bytes match the published MD5");
+    }
+
+    #[test]
+    fn a_download_that_does_not_match_the_published_md5_is_refused() {
+        let err = verify_md5(b"tampered", "900150983cd24fb0d6963f7d28e17f72", "mod.zip")
+            .expect_err("a changed archive must be refused");
+        assert!(err.contains("does not match the MD5"), "{err}");
+        assert!(err.contains("refusing to install"), "{err}");
+    }
+
+    #[test]
+    fn a_download_with_no_published_md5_keeps_the_old_path() {
+        verify_md5(b"abc", "", "mod.zip").expect("no checksum published is not a mismatch");
+    }
+
     #[test]
     fn a_mod_packed_in_g0_data_keeps_its_overlay() {
         let root = temp("g0data");
