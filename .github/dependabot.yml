@@ -4,6 +4,15 @@ version: 2
 # when Dependabot opens a pull request: it rewrites the SHA and the `# vX.Y.Z`
 # comment beside it. Cargo updates keep Cargo.lock current, which is also what
 # the lint workflow audits.
+#
+# Exception: the eight `dtolnay/rust-toolchain` pins carry `# stable` rather
+# than a version, and that repository publishes a branch per toolchain, not a
+# tag. Dependabot cannot follow it, so those pins move by hand. Pin the
+# toolchain version here first if CI must stop tracking the moving `stable`.
+#
+# This file acts on the default branch of github.com/XiONDiGiTaL/EmblemWeave.
+# Security updates are a repository setting (Settings > Code security), not a
+# key in this file.
 updates:
   - package-ecosystem: 'github-actions'
     directory: '/'
