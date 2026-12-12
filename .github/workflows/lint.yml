@@ -1,11 +1,11 @@
 name: Lint
 
-# Three checks that hold new code to a standard without rewriting the tree.
+# Two checks that hold new code to a standard without rewriting the tree.
 # Most files are not rustfmt-clean yet and the crates carry many style lints,
 # so a plain `cargo fmt --check` or `-D warnings` would fail today:
 #   - fmt checks only the lines a change adds;
-#   - clippy denies the `suspicious` and `perf` groups, which are clean;
-#   - cargo-audit runs over the whole lockfile with no exceptions.
+#   - clippy denies the `suspicious` and `perf` groups, which are clean.
+# The lockfile audit has its own weekly workflow in audit.yml.
 on:
   push:
     branches: [main]
@@ -24,8 +24,6 @@ on:
       - 'tools/check_fmt_added.py'
       - 'tools/tests/test_fmt_gate.py'
       - '.github/workflows/lint.yml'
-  schedule:
-    - cron: '23 6 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -75,23 +73,6 @@ jobs:
       # warnings are left as they are; a `-D warnings` job would fail today.
       - name: Deny the two lint groups that are clean
         run: cargo clippy --workspace --all-targets --locked -- -D clippy::suspicious -D clippy::perf
-
-  cargo-audit:
-    name: cargo audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      # Pinned: a new cargo-audit release may change what fails the job.
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked --version 0.23.0
-      # A vulnerable or yanked crate in Cargo.lock fails this step. The
-      # unmaintained warnings stay warnings: chrono and zbus come with the
-      # GUI stack, and no replacement is in place yet. The weekly schedule
-      # re-checks the lockfile when the advisory database changes.
-      - name: Audit the lockfile
-        run: cargo audit --deny yanked
 
   fmt-gate-tests:
     name: fmt gate tests
