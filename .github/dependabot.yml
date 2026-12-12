@@ -1,0 +1,37 @@
+version: 2
+
+# Every workflow action is pinned to a commit SHA, so an update arrives only
+# when Dependabot opens a pull request: it rewrites the SHA and the `# vX.Y.Z`
+# comment beside it. Cargo updates keep Cargo.lock current, which is also what
+# the lint workflow audits.
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:00'
+      timezone: 'Etc/UTC'
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'ci'
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: 'cargo'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:15'
+      timezone: 'Etc/UTC'
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'deps'
+    # Patch and minor bumps arrive as one pull request; a major bump keeps its
+    # own, because it may need code changes.
+    groups:
+      cargo-minor-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
