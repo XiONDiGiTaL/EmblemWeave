@@ -22,11 +22,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Two tests compare the embedded Trinity manifests with Trinity/shared.
       # Keep that checkout beside this repo and point TRINITY_ROOT at it; the
       # commit is the one the embedded copies were synced from.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: XiONDiGiTaL/Trinity
           ref: 4c1cf1937e31de7103baddf234ef00a83fe6c810
