@@ -1669,23 +1669,23 @@ impl App {
         *frames += 1;
         ctx.request_repaint();
         if *frames == self.capture_frames {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-        }
-        let shot = ctx.input(|i| {
-            i.raw.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        if let Some(image) = shot {
-            let [w, h] = image.size;
-            let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
-            if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
-                if let Err(e) = img.save(&*path) {
-                    eprintln!("saving {}: {e}", path.display());
-                }
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            // egui 0.38 hands the image to a callback instead of a `UserData`-tagged event, so the
+            // save and the close both happen inside it.
+            let path = path.clone();
+            let close_ctx = ctx.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |image| {
+                    let [w, h] = image.size();
+                    let bytes: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                        if let Err(e) = img.save(&path) {
+                            eprintln!("saving {}: {e}", path.display());
+                        }
+                    }
+                    close_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }),
+            ));
+            return;
         }
     }
 }

@@ -542,7 +542,7 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     v.window_stroke = egui::Stroke::new(1.0_f32, p.line_strong);
     v.faint_bg_color = p.panel;
     v.extreme_bg_color = p.bg_deep;
-    v.code_bg_color = p.bg_deep;
+    v.code.bg_color = p.bg_deep;
     v.override_text_color = Some(p.body);
     v.hyperlink_color = p.accent_hi;
     v.warn_fg_color = p.warn;
