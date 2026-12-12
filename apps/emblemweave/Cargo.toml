@@ -34,7 +34,7 @@ eframe = { version = "0.36", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-rfd = "0.15"
+rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ruzstd.workspace = true
 tar = "0.4"
