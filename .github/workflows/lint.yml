@@ -79,13 +79,19 @@ jobs:
   cargo-audit:
     name: cargo audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # Pinned: a new cargo-audit release may change what fails the job.
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        run: cargo install cargo-audit --locked --version 0.23.0
+      # A vulnerable or yanked crate in Cargo.lock fails this step. The
+      # unmaintained warnings stay warnings: chrono and zbus come with the
+      # GUI stack, and no replacement is in place yet. The weekly schedule
+      # re-checks the lockfile when the advisory database changes.
       - name: Audit the lockfile
-        run: cargo audit
+        run: cargo audit --deny yanked
 
   fmt-gate-tests:
     name: fmt gate tests
