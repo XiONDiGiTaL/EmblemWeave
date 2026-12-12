@@ -393,7 +393,7 @@ pub fn status_line(ui: &mut egui::Ui, p: &Palette, tone: Tone, label: &str, deta
     });
 }
 
-/// The outline of a rounded rectangle, clockwise from the top left.
+// The outline of a rounded rectangle runs clockwise from the top left.
 
 /// Fill a rounded rectangle with a vertical gradient, as one mesh.
 pub fn gradient_fill(painter: &egui::Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {

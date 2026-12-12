@@ -1,0 +1,106 @@
+name: Lint
+
+# Three checks that hold new code to a standard without rewriting the tree.
+# Most files are not rustfmt-clean yet and the crates carry many style lints,
+# so a plain `cargo fmt --check` or `-D warnings` would fail today:
+#   - fmt checks only the lines a change adds;
+#   - clippy denies the `suspicious` group, which is clean;
+#   - cargo-audit ignores the one advisory with no fixed release upstream.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/check_fmt_added.py'
+      - 'tools/tests/test_fmt_gate.py'
+      - '.github/workflows/lint.yml'
+  pull_request:
+    paths:
+      - '**/*.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/check_fmt_added.py'
+      - 'tools/tests/test_fmt_gate.py'
+      - '.github/workflows/lint.yml'
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt-changed-lines:
+    name: rustfmt on added lines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt
+      - name: Check the lines this change adds
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base="${BASE:-}"
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base=origin/main
+          fi
+          # Compare from the common ancestor, so commits from another branch
+          # never count as lines this change adds.
+          base=$(git merge-base "$base" HEAD 2>/dev/null || echo "$base")
+          echo "comparing with $base"
+          python3 tools/check_fmt_added.py "$base"
+
+  clippy:
+    name: clippy suspicious
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      # `correctness` is denied by clippy itself. The `suspicious` group was
+      # clean when this job was added; the `perf` group is not (about 24
+      # findings), and the ~650 style warnings are left as they are.
+      - name: Deny the lint group that is clean today
+        run: cargo clippy --workspace --all-targets --locked -- -D clippy::suspicious
+
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      # sevenz-rust 0.6.1, RUSTSEC-2026-0245: the advisory is in decompress_impl,
+      # which this launcher never calls (dlc.rs reads entries and writes them
+      # itself, after refusing `..` and absolute names), and no fixed release
+      # exists. Every other advisory fails the job.
+      - name: Audit the lockfile
+        run: cargo audit --ignore RUSTSEC-2026-0245
+
+  fmt-gate-tests:
+    name: fmt gate tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Test the changed-lines gate
+        run: python -m unittest discover -s tools/tests -p "test_fmt_gate.py" -v
