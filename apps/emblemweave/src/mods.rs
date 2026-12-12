@@ -3684,7 +3684,7 @@ fn verify_md5(bytes: &[u8], published: &str, name: &str) -> Result<(), String> {
         ));
     }
     use md5::{Digest, Md5};
-    let found = format!("{:x}", Md5::digest(bytes));
+    let found = crate::manifest::hex_bytes(&Md5::digest(bytes));
     if !found.eq_ignore_ascii_case(published) {
         return Err(format!(
             "{name} does not match the MD5 GameBanana publishes ({found} instead of {published}); refusing to install it"

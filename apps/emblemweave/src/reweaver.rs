@@ -527,7 +527,7 @@ fn md5_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(crate::manifest::hex_bytes(&hasher.finalize()))
 }
 
 fn download(url: &str, dest: &Path) -> Result<u64, String> {
