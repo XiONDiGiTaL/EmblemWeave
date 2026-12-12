@@ -1905,6 +1905,9 @@ impl eframe::App for App {
         // command: a command runs after egui's frame, which is the one-frame
         // catch-up slide the title bar used to have.
         platform::install_native_drag();
+        // The frameless window has no border the compositor can grab: the grips it draws itself ask
+        // for a resize the way the caption asks for a move.
+        platform::install_edge_resize(ctx);
         if self.config.theme != self.applied {
             self.applied = self.config.theme;
             theme::apply(ctx, self.config.theme);

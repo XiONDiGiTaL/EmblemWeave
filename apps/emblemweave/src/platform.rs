@@ -438,6 +438,100 @@ pub fn set_brand_caption_bounds(left: f32, right: f32) {
     native_drag::set_brand_caption_bounds(left, right);
 }
 
+/// The launcher draws its own frame, so the compositor has no border to grab either. Windows
+/// answers its resize corners in the same hit-test pass as the caption (`native_drag`); Wayland and
+/// X11 only take a resize the app asks for, so the launcher lays its own grips over the window edge
+/// and forwards the press to the compositor.
+pub fn install_edge_resize(ctx: &eframe::egui::Context) {
+    #[cfg(not(windows))]
+    edge_resize::install(ctx);
+    #[cfg(windows)]
+    let _ = ctx;
+}
+
+#[cfg(not(windows))]
+mod edge_resize {
+    use eframe::egui;
+    use egui::viewport::ResizeDirection;
+    use egui::{pos2, CursorIcon, Id, Order, Rect, Sense, ViewportCommand};
+
+    /// The band along each edge that starts a resize, in points. A native frame is about this deep,
+    /// and the band stays thin on purpose: everything inside it still belongs to the page.
+    const BAND: f32 = 6.0;
+    /// Corners are wider than the edges. One grip carries two directions, and a miss there starts a
+    /// window move instead, which is a bigger surprise than a missed resize.
+    const CORNER: f32 = 14.0;
+
+    pub fn install(ctx: &egui::Context) {
+        let r = ctx.content_rect();
+        let (l, t, rt, b) = (r.left(), r.top(), r.right(), r.bottom());
+        // A window too small for the corners to clear the edges gets no grips rather than grips
+        // that overlap and fight for the same press.
+        if r.width() < 4.0 * CORNER || r.height() < 4.0 * CORNER {
+            return;
+        }
+        let grips = [
+            (
+                Rect::from_min_max(pos2(l, t), pos2(l + CORNER, t + CORNER)),
+                ResizeDirection::NorthWest,
+                CursorIcon::ResizeNorthWest,
+            ),
+            (
+                Rect::from_min_max(pos2(rt - CORNER, t), pos2(rt, t + CORNER)),
+                ResizeDirection::NorthEast,
+                CursorIcon::ResizeNorthEast,
+            ),
+            (
+                Rect::from_min_max(pos2(l, b - CORNER), pos2(l + CORNER, b)),
+                ResizeDirection::SouthWest,
+                CursorIcon::ResizeSouthWest,
+            ),
+            (
+                Rect::from_min_max(pos2(rt - CORNER, b - CORNER), pos2(rt, b)),
+                ResizeDirection::SouthEast,
+                CursorIcon::ResizeSouthEast,
+            ),
+            (
+                Rect::from_min_max(pos2(l + CORNER, t), pos2(rt - CORNER, t + BAND)),
+                ResizeDirection::North,
+                CursorIcon::ResizeNorth,
+            ),
+            (
+                Rect::from_min_max(pos2(l + CORNER, b - BAND), pos2(rt - CORNER, b)),
+                ResizeDirection::South,
+                CursorIcon::ResizeSouth,
+            ),
+            (
+                Rect::from_min_max(pos2(l, t + CORNER), pos2(l + BAND, b - CORNER)),
+                ResizeDirection::West,
+                CursorIcon::ResizeWest,
+            ),
+            (
+                Rect::from_min_max(pos2(rt - BAND, t + CORNER), pos2(rt, b - CORNER)),
+                ResizeDirection::East,
+                CursorIcon::ResizeEast,
+            ),
+        ];
+        // A foreground area, because the strips under the grips are panels in the middle layer: the
+        // caption, the rail and the status bar would take the press before a grip added with them.
+        egui::Area::new(Id::new("edge-resize"))
+            .order(Order::Foreground)
+            .fixed_pos(r.min)
+            .show(ctx, |ui| {
+                for (index, (rect, direction, cursor)) in grips.into_iter().enumerate() {
+                    let grip = ui.interact(rect, ui.id().with(index), Sense::click_and_drag());
+                    if grip.hovered() {
+                        ui.ctx().set_cursor_icon(cursor);
+                    }
+                    if grip.drag_started() {
+                        ui.ctx()
+                            .send_viewport_cmd(ViewportCommand::BeginResize(direction));
+                    }
+                }
+            });
+    }
+}
+
 #[cfg(windows)]
 mod native_drag {
     use std::io::Write;
