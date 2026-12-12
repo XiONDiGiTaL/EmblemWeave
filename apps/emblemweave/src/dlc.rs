@@ -532,8 +532,11 @@ pub fn inspect(source: &Path, base: u64) -> Result<Plan, String> {
             plan.items = found.into_values().collect();
         }
         Kind::SevenZip => {
-            let mut reader = sevenz_rust::SevenZReader::open(source, sevenz_rust::Password::empty())
-                .map_err(|e| format!("reading 7z: {e}"))?;
+            let file = std::fs::File::open(source)
+                .map_err(|e| format!("opening {}: {e}", source.display()))?;
+            let mut reader =
+                sevenz_rust2::ArchiveReader::new(file, sevenz_rust2::Password::empty())
+                    .map_err(|e| format!("reading 7z: {e}"))?;
             let mut found: BTreeMap<(String, String), Item> = BTreeMap::new();
             let mut problem = None;
             let walked = reader.for_each_entries(|entry, _reader| {
@@ -741,8 +744,11 @@ fn fill_staging(plan: &Plan, staging: &Path, base: u64, progress: &Progress) -> 
             }
         }
         Kind::SevenZip => {
-            let mut reader = sevenz_rust::SevenZReader::open(&plan.source, sevenz_rust::Password::empty())
-                .map_err(|e| format!("reading 7z: {e}"))?;
+            let file = std::fs::File::open(&plan.source)
+                .map_err(|e| format!("opening {}: {e}", plan.source.display()))?;
+            let mut reader =
+                sevenz_rust2::ArchiveReader::new(file, sevenz_rust2::Password::empty())
+                    .map_err(|e| format!("reading 7z: {e}"))?;
             let mut failure: Option<String> = None;
             reader
                 .for_each_entries(|entry, data| {

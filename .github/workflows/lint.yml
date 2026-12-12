@@ -5,7 +5,7 @@ name: Lint
 # so a plain `cargo fmt --check` or `-D warnings` would fail today:
 #   - fmt checks only the lines a change adds;
 #   - clippy denies the `suspicious` group, which is clean;
-#   - cargo-audit ignores the one advisory with no fixed release upstream.
+#   - cargo-audit runs over the whole lockfile with no exceptions.
 on:
   push:
     branches: [main]
@@ -84,12 +84,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
-      # sevenz-rust 0.6.1, RUSTSEC-2026-0245: the advisory is in decompress_impl,
-      # which this launcher never calls (dlc.rs reads entries and writes them
-      # itself, after refusing `..` and absolute names), and no fixed release
-      # exists. Every other advisory fails the job.
       - name: Audit the lockfile
-        run: cargo audit --ignore RUSTSEC-2026-0245
+        run: cargo audit
 
   fmt-gate-tests:
     name: fmt gate tests
