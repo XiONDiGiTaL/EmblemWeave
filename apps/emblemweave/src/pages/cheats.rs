@@ -231,7 +231,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !app.cheats_ui.loaded {
         load(&mut app.cheats_ui, &dir);
     }
-    #[cfg(windows)]
+    // The runner reads and writes the game's memory: a process handle on Windows, /proc on
+    // Linux. Both are wired, so the thread starts on either platform.
     if app.cheats_ui.runner.is_none() {
         app.cheats_ui.runner = Some(cheats::start());
     }
@@ -244,6 +245,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     match &game {
+        // Found but not readable: say why. A silent "attached" line would leave a user
+        // wondering why nothing happens.
+        Some(g) if g.attach_error().is_some() => widgets::status_line(
+            ui,
+            &p,
+            Tone::Warn,
+            "Game found, memory not readable",
+            &format!("{}. Cheats cannot apply until this is fixed.", g.attach_error().unwrap_or_default()),
+        ),
         Some(g) => widgets::status_line(ui, &p, Tone::Ok, "Game running", &format!("Attached to {} (process {}). Switched-on codes are applied continuously while the game runs.", cheats::GAME_EXE, g.pid)),
         None => widgets::status_line(ui, &p, Tone::Neutral, "Game not running", "Switch codes on here; they apply as soon as the game starts. Table values show while it runs."),
     }

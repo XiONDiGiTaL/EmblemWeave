@@ -32,7 +32,25 @@ pub const HEAP_RANGE: (u64, u64) = (HEAP_BASE, 0x7C_0000_0000);
 pub const MAIN_RANGE: (u64, u64) = (0x71_0000_0000, 0x71_0200_0000);
 
 /// The engine's process name.
+/// The game's executable: the Windows one the Proton package runs, or the
+/// native Linux engine the launcher spawns directly.
+#[cfg(windows)]
 pub const GAME_EXE: &str = "fefw.exe";
+#[cfg(not(windows))]
+pub const GAME_EXE: &str = "fefw";
+
+/// Every name the game can run under. A Linux launcher runs the native engine, and
+/// its Proton mode runs the Windows one inside a Wine process, so both count.
+pub fn candidates() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &["fefw.exe"]
+    }
+    #[cfg(not(windows))]
+    {
+        &["fefw", "fefw.exe"]
+    }
+}
 
 // ------------------------------------------------------------------ process
 
@@ -227,10 +245,22 @@ pub mod process {
 #[cfg(not(windows))]
 pub mod process {
     use super::Memory;
+    use std::fs::File;
+    use std::os::unix::fs::FileExt;
     use std::path::Path;
+    use std::sync::Mutex;
+
+    /// `/proc/<pid>/mem`, opened on first use. Every access is a `pread`/`pwrite` at the
+    /// guest address, so no file offset is kept and several ranges can be read from one
+    /// process without disturbing each other.
+    struct Mem {
+        file: Option<File>,
+        error: Option<String>,
+    }
 
     pub struct Process {
         pub pid: u32,
+        mem: Mutex<Mem>,
     }
 
     /// The game's process, from `/proc`. Under Proton the game is a Wine process: its `comm` is the
@@ -298,34 +328,128 @@ pub mod process {
             .is_some_and(|base| base.eq_ignore_ascii_case(exe))
     }
 
-    /// No process list on this platform.
+    /// Every process id `/proc` lists. A failure (no `/proc`, no permission to list it) is
+    /// `None`, which the callers treat as "cannot look".
     pub fn pids() -> Option<Vec<u32>> {
-        None
+        let mut out: Vec<u32> = std::fs::read_dir("/proc")
+            .ok()?
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse().ok()))
+            .collect();
+        out.sort_unstable();
+        Some(out)
     }
 
     impl Process {
-        pub fn open(_pid: u32) -> Option<Process> {
-            None
+        pub fn open(pid: u32) -> Option<Process> {
+            if !Path::new(&format!("/proc/{pid}")).is_dir() {
+                return None;
+            }
+            Some(Process {
+                pid,
+                mem: Mutex::new(Mem {
+                    file: None,
+                    error: None,
+                }),
+            })
         }
 
         pub fn alive(&self) -> bool {
-            false
+            Path::new(&format!("/proc/{}", self.pid)).is_dir()
+        }
+
+        /// Why the memory file could not be opened, when it could not. The usual cause is
+        /// the kernel's ptrace scope: a process may only read itself and its children, so
+        /// the launcher must be the process that started the game.
+        pub fn attach_error(&self) -> Option<String> {
+            self.ensure();
+            self.lock().error.clone()
+        }
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, Mem> {
+            self.mem.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// Open `/proc/<pid>/mem` once, and remember the reason when it cannot be opened so
+        /// the page can say why instead of showing a silent "not running".
+        fn ensure(&self) {
+            let mut mem = self.lock();
+            if mem.file.is_some() || mem.error.is_some() {
+                return;
+            }
+            if !self.alive() {
+                mem.error = Some(format!("process {} exited", self.pid));
+                return;
+            }
+            let path = format!("/proc/{}/mem", self.pid);
+            match File::options().read(true).write(true).open(&path) {
+                Ok(f) => mem.file = Some(f),
+                Err(e) => {
+                    mem.error = Some(format!(
+                        "could not open {path}: {e}. The kernel lets a process read itself and its children only (kernel.yama.ptrace_scope), so the launcher must be the one that started the game."
+                    ))
+                }
+            }
         }
     }
 
     impl Memory for Process {
-        fn read(&self, _addr: u64, _buf: &mut [u8]) -> bool {
-            false
+        fn read(&self, addr: u64, buf: &mut [u8]) -> bool {
+            self.ensure();
+            let mem = self.lock();
+            mem.file
+                .as_ref()
+                .is_some_and(|f| f.read_at(buf, addr).map(|n| n == buf.len()).unwrap_or(false))
         }
-        fn write(&self, _addr: u64, _data: &[u8]) -> bool {
-            false
+
+        fn write(&self, addr: u64, data: &[u8]) -> bool {
+            self.ensure();
+            let mem = self.lock();
+            mem.file
+                .as_ref()
+                .is_some_and(|f| f.write_at(data, addr).map(|n| n == data.len()).unwrap_or(false))
         }
-        fn regions(&self, _lo: u64, _hi: u64) -> Vec<(u64, u64)> {
-            Vec::new()
+
+        fn regions(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
+            let Ok(maps) = std::fs::read_to_string(format!("/proc/{}/maps", self.pid)) else {
+                return Vec::new();
+            };
+            parse_regions(&maps, lo, hi)
         }
+
         fn available(&self) -> bool {
-            false
+            self.alive()
         }
+    }
+
+    /// The readable, writable pages of a `/proc/<pid>/maps` dump inside `[lo, hi)`, clipped to
+    /// it. A read-only or guard page is dropped, the same rule the Windows side applies with
+    /// `VirtualQuery`.
+    pub(crate) fn parse_regions(maps: &str, lo: u64, hi: u64) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        for line in maps.lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(range), Some(perms)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            if !perms.starts_with("rw") {
+                continue;
+            }
+            let Some((start, end)) = range.split_once('-') else {
+                continue;
+            };
+            let (Ok(start), Ok(end)) =
+                (u64::from_str_radix(start, 16), u64::from_str_radix(end, 16))
+            else {
+                continue;
+            };
+            let a = start.max(lo);
+            let b = end.min(hi);
+            if a < b {
+                out.push((a, b));
+            }
+        }
+        out
     }
 
     #[cfg(test)]
@@ -400,6 +524,97 @@ pub mod process {
             assert!(names_exe("Z:\\game\\fefw.exe", "fefw.exe"));
             assert!(names_exe("/games/FEFW.EXE", "fefw.exe"));
             assert!(!names_exe("fefw.exe.old", "fefw.exe"));
+        }
+
+        #[test]
+        fn regions_keep_only_read_write_pages_inside_the_window() {
+            let maps = "\
+55d00000-55d01000 r--p 00000000 00:00 0 /usr/bin/game
+\
+7100000000-7100100000 rw-p 00000000 00:00 0 [anon]
+\
+7600000000-7600010000 r-xp 00000000 00:00 0 /usr/lib/libc.so
+\
+7800000000-7800010000 r--p 00000000 00:00 0 [anon]
+\
+7c00000000-7c01000000 rw-p 00000000 00:00 0 [anon]
+";
+            // Only the guest heap mapping is readable and writable inside the window; the
+            // read-only and executable pages are dropped, and the one starting at the window
+            // end contributes nothing.
+            assert_eq!(
+                parse_regions(maps, 0x60_0000_0000, 0x7C_0000_0000),
+                vec![(0x71_0000_0000, 0x71_0010_0000)]
+            );
+            // A window inside one mapping is clipped to it.
+            assert_eq!(
+                parse_regions(maps, 0x71_0000_4000, 0x71_0000_5000),
+                vec![(0x71_0000_4000, 0x71_0000_5000)]
+            );
+        }
+
+        /// The backend against a real `/proc`: our own process, which the kernel always lets
+        /// us read. This is the same `pread`/`pwrite` the cheats use on the game.
+        #[test]
+        fn the_native_process_reads_and_writes_its_own_memory() {
+            let mut buf = b"nothing here".to_vec();
+            std::hint::black_box(&buf);
+            let addr = buf.as_ptr() as u64;
+            let me = Process::open(std::process::id()).expect("our own process opens");
+            assert!(me.alive());
+            assert!(me.available());
+            assert_eq!(me.attach_error(), None, "our own memory opens");
+
+            assert!(me.write(addr + 4, b"EMBLEM"), "write into our own heap page");
+            assert_eq!(&buf[4..10], b"EMBLEM");
+
+            let mut back = [0u8; 6];
+            assert!(me.read(addr + 4, &mut back));
+            assert_eq!(&back, b"EMBLEM");
+
+            let regions = me.regions(addr, addr + buf.len() as u64);
+            assert!(
+                regions.iter().any(|(a, b)| *a <= addr && addr < *b),
+                "our page is listed as writable: {regions:?}"
+            );
+        }
+
+        #[test]
+        fn a_pid_that_is_not_running_is_not_a_process() {
+            assert!(Process::open(0).is_none());
+        }
+
+        /// The path the launcher takes to the native engine: a child of ours is readable through
+        /// `/proc`, its writable pages are listed, and one of them reads. This also catches a host
+        /// whose ptrace scope would refuse the access.
+        #[test]
+        fn a_child_process_can_be_read_through_proc() {
+            let mut child = std::process::Command::new("sleep")
+                .arg("5")
+                .spawn()
+                .expect("start a child to read");
+            let pid = child.id();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(
+                !std::fs::read_to_string(format!("/proc/{pid}/maps"))
+                    .expect("maps of our child")
+                    .is_empty()
+            );
+
+            let target = Process::open(pid).expect("our child is a process");
+            assert!(target.alive());
+            assert_eq!(
+                target.attach_error(),
+                None,
+                "a parent may read its child's memory"
+            );
+            let regions = target.regions(0, u64::MAX);
+            assert!(!regions.is_empty(), "our child has writable pages");
+            let mut buf = [0u8; 16];
+            assert!(target.read(regions[0].0, &mut buf), "the first writable page reads");
+
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -2701,8 +2916,9 @@ thread_local! {
     static OPEN: std::cell::RefCell<Option<std::sync::Arc<process::Process>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The game's process, opened for reading and writing, while it runs. Off Windows the process list does
-/// not exist, so this is always None and every caller treats the game as not running.
+/// The game's process, opened for reading and writing, while it runs. The name is
+/// looked up on every frame the page is open, so a game started after the launcher
+/// is found too.
 pub fn game() -> Option<std::sync::Arc<process::Process>> {
     OPEN.with(|o| {
         let mut o = o.borrow_mut();
@@ -2710,7 +2926,9 @@ pub fn game() -> Option<std::sync::Arc<process::Process>> {
             *o = None;
         }
         if o.is_none() {
-            *o = process::find(GAME_EXE)
+            *o = candidates()
+                .iter()
+                .find_map(|name| process::find(name))
                 .and_then(process::Process::open)
                 .map(std::sync::Arc::new);
         }
