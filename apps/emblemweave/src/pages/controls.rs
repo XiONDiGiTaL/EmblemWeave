@@ -146,11 +146,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
 
-    // The map sits first, where it is fully in view: it is the page's picture
-    // of the pad, and the table below is the same bindings in list form.
+    // The map sits first, where it is fully in view: it is the page's picture of the pad and the
+    // one place a controller mapping is shown. The table below holds the keys for the same actions.
     widgets::section(ui, &p, "Controller map", |ui| {
         ui.label(
-            crate::i18n::text("Where each action sits on the pad. Hover a button for its binding; the table below edits it.")
+            crate::i18n::text("Where each action sits on the pad. Hover a button for its action and key; the table below edits the key.")
                 .size(12.5)
                 .color(p.muted),
         );
@@ -166,11 +166,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     widgets::section(ui, &p, "Bindings", |ui| {
         egui::Grid::new("bindings")
-            .num_columns(3)
+            .num_columns(2)
             .spacing([24.0, 8.0])
             .striped(true)
             .show(ui, |ui| {
-                for h in ["Action", "Keyboard", "Controller"] {
+                for h in ["Action", "Keyboard"] {
                     ui.label(
                         crate::i18n::text(h)
                             .font(theme::semibold(12.0))
@@ -196,7 +196,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     {
                         app.capture = Some(i);
                     }
-                    ui.add(egui::TextEdit::singleline(&mut b.pad).desired_width(220.0));
                     ui.end_row();
                 }
             });
@@ -857,7 +856,7 @@ fn controller_map(
         if let Some(b) = bound {
             hovered
                 .clone()
-                .on_hover_text(format!("{}  ·  {}", b.action, b.pad));
+                .on_hover_text(format!("{}  ·  {}", b.action, b.key));
         }
 
         match s.face {

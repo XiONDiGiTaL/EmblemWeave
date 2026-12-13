@@ -817,12 +817,12 @@ pub fn eq_preset_label(key: &str) -> &'static str {
         .unwrap_or("Custom")
 }
 
-/// One action the game understands and the host keys and buttons bound to it.
+/// One action the game understands and the host key bound to it. The pad button is not kept
+/// here: the Controls page draws it on the pad map, which is the one controller mapping.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Binding {
     pub action: String,
     pub key: String,
-    pub pad: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -835,27 +835,26 @@ pub struct Input {
 }
 
 pub fn default_bindings() -> Vec<Binding> {
-    let b = |action: &str, key: &str, pad: &str| Binding {
+    let b = |action: &str, key: &str| Binding {
         action: action.into(),
         key: key.into(),
-        pad: pad.into(),
     };
     vec![
-        b("Confirm", "Enter", "A / Cross"),
-        b("Cancel", "Escape", "B / Circle"),
-        b("Menu", "Tab", "X / Square"),
-        b("Unit details", "Q", "Y / Triangle"),
-        b("Previous unit", "PageUp", "L / L1"),
-        b("Next unit", "PageDown", "R / R1"),
-        b("Danger zone", "Z", "ZL / L2"),
-        b("Fast forward", "Space", "ZR / R2"),
-        b("End turn", "E", "Plus / Options"),
-        b("Map", "M", "Minus / View"),
-        b("Cursor up", "W", "D-pad up / Left stick"),
-        b("Cursor down", "S", "D-pad down / Left stick"),
-        b("Cursor left", "A", "D-pad left / Left stick"),
-        b("Cursor right", "D", "D-pad right / Left stick"),
-        b("Camera", "Mouse drag", "Right stick"),
+        b("Confirm", "Enter"),
+        b("Cancel", "Escape"),
+        b("Menu", "Tab"),
+        b("Unit details", "Q"),
+        b("Previous unit", "PageUp"),
+        b("Next unit", "PageDown"),
+        b("Danger zone", "Z"),
+        b("Fast forward", "Space"),
+        b("End turn", "E"),
+        b("Map", "M"),
+        b("Cursor up", "W"),
+        b("Cursor down", "S"),
+        b("Cursor left", "A"),
+        b("Cursor right", "D"),
+        b("Camera", "Mouse drag"),
     ]
 }
 
