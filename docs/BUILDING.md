@@ -89,6 +89,26 @@ when LLVM is not on `PATH`. This is a path-handling check, not a build of the ga
 cargo test --workspace
 ```
 
+Two launcher tests drive the real save editor against a real save and the game's own text data:
+
+| Test | Needs |
+| --- | --- |
+| `pages::saves::layout_tests::the_class_picker_lists_the_save_s_class_and_takes_a_choice` | a class name in `GameData/`, and a unit that carries an item |
+| `pages::saves::layout_tests::the_item_picker_lists_the_save_s_items_and_takes_a_choice` | item names, and a unit that carries an item |
+
+They fail rather than skip when either input is missing, so a green run means both pickers were opened and clicked.
+Run them against your own copy:
+
+```powershell
+$env:EMBLEMWEAVE_ROMFS = "E:/FEFW/romfs"   # the folder that holds GameData/
+$env:EMBLEMWEAVE_SAVE  = "<save folder>/Auto"
+cargo test -p emblemweave picker
+```
+
+`EMBLEMWEAVE_SAVE` is one `Auto` slot file from the game's save folder. Without the variables the tests look in
+`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`. A machine without the game, such as a CI runner,
+cannot run them.
+
 The repository also carries end-to-end checks that run on your own game data:
 
 | Script | What it proves |
