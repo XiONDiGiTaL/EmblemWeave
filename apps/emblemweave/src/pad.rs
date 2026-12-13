@@ -79,7 +79,24 @@ pub fn poll() -> Option<Live> {
     None
 }
 
-#[cfg(not(windows))]
+/// On Linux the pad comes from the kernel's input subsystem: the game reads it through
+/// SDL3, which uses the same `/dev/input/event*` files, so the launcher reads them too.
+/// One background thread per pad keeps the state current, and a watcher re-scans so a
+/// pad plugged in after the page opened is seen without a restart.
+#[cfg(target_os = "linux")]
+pub fn poll() -> Option<Live> {
+    crate::pad_linux::poll()
+}
+
+/// What the kernel lists and whether this user may read it: the sentence the page shows
+/// when there is no live pad. A missing pad and a pad without permission have different
+/// fixes, so they are reported apart.
+#[cfg(target_os = "linux")]
+pub fn diagnostics() -> String {
+    crate::pad_linux::diagnostics()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn poll() -> Option<Live> {
     None
 }
@@ -110,9 +127,17 @@ pub fn rumble_test() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub fn rumble_test() -> Result<(), String> {
-    Err("Controller vibration is only wired on Windows".into())
+    Err("Vibration is tested by the game: the launcher has no force-feedback handle on \
+         Linux, and the kernel interface for it is per-device. Start the game and use its \
+         own controller test."
+        .into())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn rumble_test() -> Result<(), String> {
+    Err("Controller vibration is only wired on Windows and Linux".into())
 }
 
 /// The `[pad]` values the game reads, as the page shows them.

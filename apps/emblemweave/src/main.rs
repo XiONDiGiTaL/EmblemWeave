@@ -45,6 +45,8 @@ mod object_store;
 mod object_store_cli;
 mod onboarding;
 mod pad;
+#[cfg(target_os = "linux")]
+mod pad_linux;
 mod pages;
 mod patches;
 mod perf;

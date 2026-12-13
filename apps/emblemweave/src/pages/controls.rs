@@ -97,13 +97,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         }
-        None => widgets::status_line(
-            ui,
-            &p,
-            Tone::Neutral,
-            "No controller connected",
-            "Plug one in and it is picked up on the next frame: the game reads player 1 from the first XInput pad. Keyboard bindings work meanwhile.",
-        ),
+        None => {
+            // Why there is no pad is the useful part: a pad that is not on the bus and a pad
+            // this user cannot read have different fixes.
+            #[cfg(target_os = "linux")]
+            widgets::status_line(ui, &p, Tone::Warn, "No controller input", &pad::diagnostics());
+            #[cfg(not(target_os = "linux"))]
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Neutral,
+                "No controller connected",
+                "Plug one in and it is picked up on the next frame: the game reads player 1 from the first XInput pad. Keyboard bindings work meanwhile.",
+            );
+        }
     }
     });
 
