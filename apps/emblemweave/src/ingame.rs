@@ -12,7 +12,47 @@ use crate::widgets::{self, Tone};
 use crate::App;
 use eframe::egui::{self};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+/// Set when the watch thread saw the game stop and no frame has answered it yet.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Wake the window when the game starts or stops, even for a run this launcher did
+/// not start. An idle window draws no frame, so the poll below only saw the runs
+/// that happened to overlap a frame: the same run then offered the shader repair
+/// once and not at all the next time.
+fn watch_game(ctx: &egui::Context) {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let ctx = ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("game-watch".into())
+            .spawn(move || {
+                let mut running = crate::platform::game_running();
+                loop {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let now = crate::platform::game_running();
+                    if now == running {
+                        continue;
+                    }
+                    running = now;
+                    if !now {
+                        // The stop is news for the next frame, however late that is.
+                        STOPPED.store(true, Ordering::Relaxed);
+                    }
+                    ctx.request_repaint();
+                }
+            });
+    });
+}
+
+/// Whether this frame should act on a run that just ended: the game was up at the
+/// previous poll, or the watch thread saw it stop while no frame was drawn.
+fn saw_stop(was: bool, running: bool, watched: bool) -> bool {
+    !running && (was || watched)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -134,11 +174,17 @@ pub fn ini_set(path: &Path, section: &str, key: &str, value: &str) -> Result<(),
 /// Called every frame: watches for the game, the hotkey and the controller
 /// chord, and draws the menu window while it is open.
 pub fn frame(app: &mut App, ctx: &egui::Context) {
+    watch_game(ctx);
     let now = Instant::now();
-    if now.duration_since(app.ingame.last_check) > Duration::from_millis(700) {
+    let watched = STOPPED.swap(false, Ordering::Relaxed);
+    if watched || now.duration_since(app.ingame.last_check) > Duration::from_millis(700) {
         app.ingame.last_check = now;
         let was = app.ingame.running;
         app.ingame.running = crate::platform::game_running();
+        if app.ingame.running {
+            // A run is up again, so a stop the watch thread saw is no longer news.
+            STOPPED.store(false, Ordering::Relaxed);
+        }
         #[cfg(windows)]
         if app.ingame.running {
             if let Some(pid) = game_pid().filter(|p| app.ingame.branded != Some(*p)) {
@@ -174,7 +220,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
                 Tone::Ok,
             );
         }
-        if was && !app.ingame.running {
+        if saw_stop(was, app.ingame.running, watched) {
             // A run that logged draws with no translated shader left a black window at 60 fps.
             // Offer the one-click repair here, with the count, instead of leaving the player to
             // read the log and find the build page.
@@ -729,6 +775,24 @@ fn session_bar(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette, ctx:
                     .color(p.muted),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::saw_stop;
+
+    /// A launcher that never drew a frame while the game ran still answers the stop
+    /// the watch thread saw, and a still-running game answers nothing.
+    #[test]
+    fn a_stop_the_window_missed_is_still_a_stop() {
+        assert!(saw_stop(true, false, false), "the poll before saw the game");
+        assert!(
+            saw_stop(false, false, true),
+            "the watch saw the run that no frame overlapped"
+        );
+        assert!(!saw_stop(false, false, false), "no run ended");
+        assert!(!saw_stop(true, true, true), "the game is still up");
     }
 }
 

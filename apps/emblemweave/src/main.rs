@@ -738,6 +738,10 @@ impl App {
         let reason = crate::playtest::shader_skip_problem(lines, first);
         // The toast lasts a minute; the Activity list keeps the sentence after it is gone.
         self.note(reason.clone(), Tone::Warn);
+        // Two runs in a minute offer the same repair: keep the newest card, not one card
+        // per run, so the window never shows the same button twice.
+        self.toasts
+            .retain(|t| !matches!(t.action, Some(ToastAction::TranslateMissing)));
         self.notify_action(
             format!("{reason}. Translate only the missing shaders and start the game again?"),
             Tone::Warn,
