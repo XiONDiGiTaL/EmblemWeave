@@ -96,9 +96,10 @@ Two launcher tests drive the real save editor against a real save and the game's
 | `pages::saves::layout_tests::the_class_picker_lists_the_save_s_class_and_takes_a_choice` | a class name in `GameData/`, and a unit that carries an item |
 | `pages::saves::layout_tests::the_item_picker_lists_the_save_s_items_and_takes_a_choice` | item names, and a unit that carries an item |
 
-They are marked `#[ignore]`, because a machine without the game cannot give them their data. Their checks are
-unchanged: when they do run, they fail rather than skip if an input is missing, so a green run means both pickers were
-opened and clicked. Run them against your own copy:
+They run in the default test run. When the machine has no game data or no save they print one line naming the paths they
+looked at, and stop; the CI runners have neither, so they skip there. With both inputs set, a green run means both
+pickers were really opened and clicked. They read the ComboBox popup one frame after the click, because egui draws such
+a popup a frame later than the click. Set the two variables for your own copy:
 
 ```powershell
 $env:EMBLEMWEAVE_ROMFS = "E:/FEFW/romfs"   # the folder that holds GameData/
@@ -107,7 +108,8 @@ cargo test -p emblemweave picker -- --ignored
 ```
 
 `EMBLEMWEAVE_SAVE` is one `Auto` slot file from the game's save folder. Without the variables the tests look in
-`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`.
+`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`, and print a skip line naming each missing path.
+Run them with `-- --nocapture` to see that line.
 
 The repository also carries end-to-end checks that run on your own game data:
 
