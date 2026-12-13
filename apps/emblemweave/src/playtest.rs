@@ -7,10 +7,12 @@
 //! two facts that a person would otherwise have to look at the screen to learn:
 //!
 //! - gameplay: the engine logged a presented frame rate (`gfx: fps N`);
-//! - cheats: the cheat backend opened the game's memory and read a page of it.
+//! - cheats: the cheat backend opened the game's memory and read a page of it;
+//! - a cheat write: one unit's HP is set to the highest the field holds, read back, and
+//!   put back, so the run proves the write path and not only the read path.
 //!
-//! It writes nothing into the game's memory and switches no code on: this is a check,
-//! not a change. The game keeps running when the command exits.
+//! The HP write is put back before the command reports, and nothing else is written: the
+//! game keeps running exactly as it was when the command exits.
 
 use crate::cheats::Memory;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,11 @@ pub const ARG: &str = "--play";
 const WAIT_ARG: &str = "--play-wait";
 /// Where to write the report instead of the launcher's `logs` folder.
 const REPORT_ARG: &str = "--play-report";
+/// How long to wait for the unit the cheat write needs, in seconds.
+const CHEAT_WAIT_ARG: &str = "--play-cheat-wait";
+/// The party is named when the game reaches its field or a battle, which takes longer than
+/// the first frame on a cold start.
+const DEFAULT_CHEAT_WAIT_SECS: u64 = 120;
 /// A cold start on a slow PC takes about a minute to present its first frame.
 const DEFAULT_WAIT_SECS: u64 = 180;
 /// How long the game process may take to appear. It is the executable spawn itself,
@@ -33,6 +40,8 @@ const PROCESS_GRACE: Duration = Duration::from_secs(30);
 pub struct Options {
     /// How long to wait for a presented frame.
     pub wait: Duration,
+    /// How long to wait for a unit record the cheat write can use.
+    pub cheat_wait: Duration,
     /// The report file, or `None` for `logs/play-<stamp>.log`.
     pub report: Option<PathBuf>,
 }
@@ -56,10 +65,32 @@ pub fn options_from(args: &[String]) -> Option<Options> {
         .and_then(|i| args.get(i + 1))
         .filter(|s| !s.starts_with("--"))
         .map(PathBuf::from);
+    let cheat_wait = args
+        .iter()
+        .position(|a| a == CHEAT_WAIT_ARG)
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or(DEFAULT_CHEAT_WAIT_SECS);
     Some(Options {
         wait: Duration::from_secs(wait),
+        cheat_wait: Duration::from_secs(cheat_wait),
         report,
     })
+}
+
+/// The cheat write this run proved: one unit's HP raised to the field's highest value and
+/// put back. Every value is read from the game, not assumed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheatWrite {
+    /// The unit record that was written.
+    pub unit: u64,
+    pub before: u32,
+    pub written: u32,
+    /// The value read back after the write.
+    pub after: u32,
+    /// The value read back after the old one was written again.
+    pub restored: u32,
 }
 
 /// What this run found. Every field is evidence: a reported fact, not a guess.
@@ -78,6 +109,10 @@ pub struct Report {
     pub bytes: u64,
     /// Whether a page of that memory could be read.
     pub read_ok: bool,
+    /// The cheat write, when one was made.
+    pub cheat: Option<CheatWrite>,
+    /// Why no cheat write was proven, when it was not.
+    pub cheat_error: Option<String>,
     /// Whether the game process is still there at the end.
     pub alive: bool,
     /// The engine log this run read.
@@ -117,6 +152,32 @@ impl Report {
         } else if !self.read_ok {
             out.push("a guest page could not be read back".to_string());
         }
+        if self.attach.is_some() || self.regions == 0 {
+            // Memory that cannot be read cannot be written either; the problem above says why.
+            return out;
+        }
+        match (&self.cheat, &self.cheat_error) {
+            (Some(c), None) => {
+                if c.after != c.written {
+                    out.push(format!(
+                        "the cheat write read back {} instead of {}",
+                        c.after, c.written
+                    ));
+                }
+                if c.restored != c.before {
+                    out.push(format!(
+                        "the unit was not put back: {} HP instead of {}",
+                        c.restored, c.before
+                    ));
+                }
+            }
+            (Some(c), Some(error)) => out.push(format!(
+                "the cheat write at {:#x} did not hold ({error}): {} -> {} -> {}",
+                c.unit, c.before, c.after, c.restored
+            )),
+            (None, Some(error)) => out.push(format!("a cheat write was not proven: {error}")),
+            (None, None) => out.push("a cheat write was not tried".to_string()),
+        }
         out
     }
 
@@ -143,6 +204,40 @@ impl Report {
             format!("guest_regions={}", self.regions),
             format!("guest_mib={}", self.bytes >> 20),
             format!("read={}", yes_no(self.read_ok)),
+            format!(
+                "cheat_write={}",
+                if self.cheat.is_some() { "yes" } else { "no" }
+            ),
+            format!(
+                "cheat_unit={}",
+                self.cheat
+                    .map(|c| format!("{:#x}", c.unit))
+                    .unwrap_or_default()
+            ),
+            format!(
+                "cheat_before={}",
+                self.cheat.map(|c| c.before.to_string()).unwrap_or_default()
+            ),
+            format!(
+                "cheat_written={}",
+                self.cheat
+                    .map(|c| c.written.to_string())
+                    .unwrap_or_default()
+            ),
+            format!(
+                "cheat_after={}",
+                self.cheat.map(|c| c.after.to_string()).unwrap_or_default()
+            ),
+            format!(
+                "cheat_restored={}",
+                self.cheat
+                    .map(|c| c.restored.to_string())
+                    .unwrap_or_default()
+            ),
+            format!(
+                "cheat_note={}",
+                self.cheat_error.as_deref().unwrap_or_default()
+            ),
             format!(
                 "log={}",
                 self.log
@@ -193,7 +288,12 @@ fn new_log_text(path: Option<&Path>, from: u64) -> String {
     let Ok(bytes) = std::fs::read(path) else {
         return String::new();
     };
-    let from = usize::try_from(from).unwrap_or(usize::MAX);
+    // The engine starts each run on a fresh log. A file shorter than the offset taken before
+    // the launch was truncated, so its whole text belongs to this launch.
+    let mut from = usize::try_from(from).unwrap_or(usize::MAX);
+    if from > bytes.len() {
+        from = 0;
+    }
     let tail = bytes.get(from..).unwrap_or_default();
     String::from_utf8_lossy(tail).into_owned()
 }
@@ -269,6 +369,147 @@ fn probe_memory(report: &mut Report, pid: u32) {
     }
 }
 
+/// Ask the engine for a walk of the heap: its own scan is paced and runs beside the frame
+/// loop, where a cross-process walk from here is what stalled the game's audio (issue #76).
+/// The engine reads the file, removes it, scans, and publishes `units.txt`.
+fn request_scan() {
+    if let Some(path) = crate::cheats::shared::path() {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(SCAN_REQUEST), "scan\n");
+        }
+    }
+}
+
+/// The request file the engine watches for, beside `units.txt`.
+const SCAN_REQUEST: &str = "units-scan.txt";
+
+/// The first unit record the engine published for this run. It writes `cheats/units.txt`
+/// when the game's own record copy names the party, so a fresh run can take a few seconds.
+fn wait_for_unit(pid: u32, wait: Duration) -> Option<u64> {
+    let started = Instant::now();
+    let deadline = started + wait;
+    let mut asked = false;
+    loop {
+        if let Some(path) = crate::cheats::shared::path() {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Some(unit) = crate::cheats::shared::parse(&text, pid).first() {
+                    return Some(unit.addr);
+                }
+            }
+        }
+        // A game that sits still publishes nothing on its own: ask once, a few seconds in,
+        // for the engine's own walk of the heap.
+        if !asked && started.elapsed() >= Duration::from_secs(5) {
+            asked = true;
+            request_scan();
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The address of one unit record. The engine names the party it knows; a game that sits
+/// still (a title screen, a fresh install) names none, and then the launcher's own walk of
+/// the game's memory answers: the same read the Cheats page's Find units runs.
+fn find_unit(
+    game: &crate::cheats::process::Process,
+    pid: u32,
+    wait: Duration,
+) -> Result<u64, String> {
+    let file_wait = wait.min(Duration::from_secs(20));
+    if let Some(addr) = wait_for_unit(pid, file_wait) {
+        return Ok(addr);
+    }
+    let config = crate::cheats::ScanUnitsConfig {
+        timeout_secs: wait.saturating_sub(file_wait).as_secs_f64().max(20.0),
+        ..crate::cheats::ScanUnitsConfig::default()
+    };
+    let (found, progress) = crate::cheats::scan_units(game, config, None, None);
+    match crate::cheats::scan_outcome(found, &progress) {
+        Ok(units) => match units.into_iter().next() {
+            Some(addr) => Ok(addr),
+            None => Err(format!(
+                "no unit record was found: the engine published none in {} s, and a walk of the game's memory found none in {:.0} s; open a save or a battle and try again",
+                file_wait.as_secs(),
+                progress.elapsed_secs
+            )),
+        },
+        Err(why) => Err(format!(
+            "the engine published no unit record for this run in {} s, and a walk of the game's memory was not used: {why}",
+            file_wait.as_secs()
+        )),
+    }
+}
+
+fn read_u32(mem: &dyn crate::cheats::Memory, addr: u64) -> Option<u32> {
+    let mut b = [0u8; 4];
+    mem.read(addr, &mut b).then(|| u32::from_le_bytes(b))
+}
+
+/// Set one unit to the highest HP the field holds, read it back, and write the old value
+/// again. HP is the harmless cheat for this: the game accepts the highest value, and the
+/// old one is back before the caller reports.
+fn cheat_write(mem: &dyn crate::cheats::Memory, addr: u64) -> Result<CheatWrite, String> {
+    let mut rec = [0u8; crate::cheats::unit::LEN];
+    if !mem.read(addr, &mut rec) {
+        return Err(format!("the record at {addr:#x} could not be read"));
+    }
+    if !crate::cheats::looks_like_unit(&rec) {
+        return Err(format!(
+            "the record at {addr:#x} no longer looks like a unit"
+        ));
+    }
+    let before = u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]);
+    // A record already at the top gets the value below it: writing the value that is already
+    // there would prove nothing.
+    let written = if before == crate::cheats::unit::MAX_HP {
+        crate::cheats::unit::MAX_HP - 1
+    } else {
+        crate::cheats::unit::MAX_HP
+    };
+    if !mem.write(addr, &written.to_le_bytes()) {
+        return Err(format!("the write at {addr:#x} was refused"));
+    }
+    let after = read_u32(mem, addr);
+    // The old value goes back first, whatever the read-back said: the game must not keep the
+    // test's value even if reading it failed.
+    let put_back = mem.write(addr, &before.to_le_bytes());
+    let restored = read_u32(mem, addr);
+    let (Some(after), Some(restored)) = (after, restored) else {
+        return Err(format!(
+            "the value at {addr:#x} could not be read back; the old value was written again ({put_back})"
+        ));
+    };
+    if !put_back {
+        return Err(format!(
+            "the write worked ({before} -> {after}) but the old value could not be written again"
+        ));
+    }
+    Ok(CheatWrite {
+        unit: addr,
+        before,
+        written,
+        after,
+        restored,
+    })
+}
+
+/// Done for the game `pid` when its memory can be read: the cheat write, or why there was none.
+fn probe_cheat_write(
+    report: &mut Report,
+    game: &crate::cheats::process::Process,
+    pid: u32,
+    wait: Duration,
+) {
+    match find_unit(game, pid, wait).and_then(|addr| cheat_write(game, addr)) {
+        Ok(c) => report.cheat = Some(c),
+        Err(error) => report.cheat_error = Some(error),
+    }
+}
+
 /// Start the game the way Play does, then fill in the evidence.
 fn start_and_probe(options: &Options) -> Result<Report, String> {
     if crate::platform::game_running() {
@@ -308,6 +549,11 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
         ..Report::default()
     };
     probe_memory(&mut report, pid);
+    if report.attach.is_none() && report.regions > 0 {
+        if let Some(game) = crate::cheats::process::Process::open(pid) {
+            probe_cheat_write(&mut report, &game, pid, options.cheat_wait);
+        }
+    }
     Ok(report)
 }
 
@@ -390,6 +636,24 @@ mod tests {
     }
 
     #[test]
+    fn the_cheat_wait_defaults_and_can_be_shortened() {
+        let plain = options_from(&args(&["EmblemWeave", "--play"])).unwrap();
+        assert_eq!(
+            plain.cheat_wait,
+            Duration::from_secs(DEFAULT_CHEAT_WAIT_SECS)
+        );
+        let short =
+            options_from(&args(&["EmblemWeave", "--play", "--play-cheat-wait", "5"])).unwrap();
+        assert_eq!(short.cheat_wait, Duration::from_secs(5));
+        let zero =
+            options_from(&args(&["EmblemWeave", "--play", "--play-cheat-wait", "0"])).unwrap();
+        assert_eq!(
+            zero.cheat_wait,
+            Duration::from_secs(DEFAULT_CHEAT_WAIT_SECS)
+        );
+    }
+
+    #[test]
     fn the_report_path_is_taken_when_it_is_given() {
         let o = options_from(&args(&[
             "EmblemWeave",
@@ -450,6 +714,16 @@ mod tests {
         assert_eq!(new_log_text(None, 0), "");
     }
 
+    fn a_cheat_write() -> CheatWrite {
+        CheatWrite {
+            unit: 0x7806_da76_3c,
+            before: 44,
+            written: 999,
+            after: 999,
+            restored: 44,
+        }
+    }
+
     #[test]
     fn a_run_that_drew_a_frame_and_reads_memory_passes() {
         let report = Report {
@@ -460,6 +734,7 @@ mod tests {
             bytes: 3 << 30,
             read_ok: true,
             alive: true,
+            cheat: Some(a_cheat_write()),
             waited: Duration::from_secs(62),
             ..Report::default()
         };
@@ -480,6 +755,7 @@ mod tests {
             regions: 9,
             read_ok: true,
             alive: true,
+            cheat: Some(a_cheat_write()),
             waited: Duration::from_secs(30),
             ..Report::default()
         };
@@ -517,5 +793,102 @@ mod tests {
             report.problems(),
             vec!["the game did not start".to_string()]
         );
+    }
+
+    /// A proven write puts the before and after values in the report.
+    #[test]
+    fn a_cheat_write_reports_before_and_after() {
+        let report = Report {
+            pid: Some(4242),
+            frame_lines: 1,
+            regions: 12,
+            read_ok: true,
+            alive: true,
+            cheat: Some(a_cheat_write()),
+            ..Report::default()
+        };
+        assert!(report.ok(), "{:?}", report.problems());
+        let text = report.lines();
+        for want in [
+            "cheat_write=yes",
+            "cheat_before=44",
+            "cheat_written=999",
+            "cheat_after=999",
+            "cheat_restored=44",
+        ] {
+            assert!(
+                text.contains(&want.to_string()),
+                "{want} is missing: {text:?}"
+            );
+        }
+    }
+
+    /// A value that did not read back is a failed check, not a pass.
+    #[test]
+    fn a_cheat_write_that_did_not_read_back_is_a_problem() {
+        let report = Report {
+            pid: Some(7),
+            frame_lines: 1,
+            regions: 4,
+            read_ok: true,
+            alive: true,
+            cheat: Some(CheatWrite {
+                after: 44,
+                ..a_cheat_write()
+            }),
+            ..Report::default()
+        };
+        assert!(
+            report
+                .problems()
+                .iter()
+                .any(|p| p.contains("read back 44 instead of 999")),
+            "{:?}",
+            report.problems()
+        );
+        assert!(report.lines().contains(&"result=fail".to_string()));
+    }
+
+    /// A unit left at the test value is a failed check too: the game must keep its own value.
+    #[test]
+    fn a_unit_that_was_not_put_back_is_a_problem() {
+        let report = Report {
+            pid: Some(7),
+            frame_lines: 1,
+            regions: 4,
+            read_ok: true,
+            alive: true,
+            cheat: Some(CheatWrite {
+                restored: 999,
+                ..a_cheat_write()
+            }),
+            ..Report::default()
+        };
+        assert!(
+            report.problems().iter().any(|p| p.contains("not put back")),
+            "{:?}",
+            report.problems()
+        );
+    }
+
+    /// No unit record yet is reported as an unproven write, with the reason.
+    #[test]
+    fn a_run_with_no_unit_says_the_write_was_not_proven() {
+        let report = Report {
+            pid: Some(7),
+            frame_lines: 1,
+            regions: 4,
+            read_ok: true,
+            alive: true,
+            cheat_error: Some("the engine published no unit record for this run".into()),
+            ..Report::default()
+        };
+        let problems = report.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("a cheat write was not proven"),
+            "{problems:?}"
+        );
+        assert!(report.lines().contains(&"cheat_write=no".to_string()));
     }
 }

@@ -20,6 +20,7 @@ the game and read the first result from the launcher itself instead:
 ```
 EmblemWeave --play
 EmblemWeave --play --play-wait 240 --play-report /tmp/play.log
+EmblemWeave --play --play-cheat-wait 300 --play-report /tmp/play.log
 ```
 
 `--play` makes the same call the Play button makes (`engine::play`), so every pre-flight
@@ -34,14 +35,25 @@ memory to be readable. The command then waits for the engine's own once-a-second
 | `frames_logged`, `fps` | How many frame-rate lines this launch wrote, and the newest rate |
 | `attach` | `ok`, or the reason the memory could not be opened |
 | `guest_regions`, `guest_mib`, `read` | The guest memory the cheat backend sees, and whether a page read back |
+| `cheat_write` | `yes` when a cheat write was made and put back, otherwise `no` |
+| `cheat_unit`, `cheat_before`, `cheat_written`, `cheat_after`, `cheat_restored` | The unit record, its HP before the write, the value written, the value read back, and the HP after the old value was written again |
+| `cheat_note` | Why no cheat write was made, when one was not |
 | `problem` | One line per check that did not hold |
-| `result` | `pass` when a frame was presented and the memory is readable |
+| `result` | `pass` when a frame was presented, the memory is readable, and the cheat write held |
 
-`--play-wait` sets the seconds to wait for a frame (default 180). The report is written to
-the launcher's `logs` folder as `play-<stamp>.log` unless `--play-report` names a file.
-Exit codes: 0 both checks held, 1 a check failed, 2 the game could not be started (the
+`--play-wait` sets the seconds to wait for a frame (default 180). `--play-cheat-wait`
+sets the seconds to wait for the unit record the cheat write needs (default 120). The engine
+publishes the party in `cheats/units.txt` when the game reaches its field or a battle, and the
+launcher asks the engine for a walk of the heap when nothing arrives; a run that finds no unit
+either way reports `cheat_write=no` with the reason instead of a value.
+
+The cheat write is one unit's HP: it is set to the highest value the field holds, read
+back, and put back before the report, so the run proves the write path and the game keeps
+its own value. No other value is written and no code is switched on. The report is written
+to the launcher's `logs` folder as `play-<stamp>.log` unless `--play-report` names a file.
+Exit codes: 0 every check held, 1 a check failed, 2 the game could not be started (the
 reason is printed). The game keeps running after the report, so a person can then look at
-it; nothing is written into its memory and no code is switched on.
+it.
 
 ## Before a run
 
