@@ -298,21 +298,21 @@ pub mod process {
             if names_exe(comm.trim(), exe) {
                 return true;
             }
+            // The kernel takes a process's name from the thread that named itself last, and the native
+            // engine renames its main thread: it runs as "main" today, and any other name tomorrow
+            // would hide a running game again. The executable link names the engine whatever the
+            // process is called, so every process whose name did not match is checked by that link. A
+            // second copy of the game shares the dump, the save folder and the GPU, which the player
+            // sees as lag spikes.
+            if let Ok(target) = std::fs::read_link(dir.join("exe")) {
+                if names_exe(&target.to_string_lossy(), exe) {
+                    return true;
+                }
+            }
             // A wrapper keeps the game's path in its arguments. Only processes whose own name is a
             // wrapper are read this way: reading every `/proc/<pid>/cmdline` each frame would cost
             // more than the answer is worth, and no other process names the game.
             let comm = comm.trim().to_ascii_lowercase();
-            // The native engine renames its main thread, and the kernel takes a process's name from
-            // that thread: it runs as "main", so its name never matches. The executable link still
-            // names the engine, and a second copy of the game shares the dump, the save folder and
-            // the GPU, which the player sees as lag spikes.
-            if comm == "main" {
-                if let Ok(target) = std::fs::read_link(dir.join("exe")) {
-                    if names_exe(&target.to_string_lossy(), exe) {
-                        return true;
-                    }
-                }
-            }
             let is_wrapper = comm.contains("wine")
                 || comm.contains("proton")
                 || comm.starts_with("python")
@@ -515,6 +515,22 @@ pub mod process {
             pid(&root, 22, "main", &[]);
             symlink("/usr/bin/main", root.join("22").join("exe")).unwrap();
             assert_eq!(find_in(&root, "fefw"), Some(21));
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        /// A process name is whatever the last thread that renamed itself said, so the name alone can
+        /// never be trusted: any process that does not match by name is checked by its executable link.
+        #[cfg(not(windows))]
+        #[test]
+        fn a_game_under_any_other_process_name_is_found_by_its_executable() {
+            use std::os::unix::fs::symlink;
+            let root = proc_root("renamed-any");
+            pid(&root, 31, "fefw-worker", &[]);
+            symlink("/games/fefw", root.join("31").join("exe")).unwrap();
+            // A process that is not the game is still not the game, whatever its name.
+            pid(&root, 32, "bash", &["bash"]);
+            symlink("/usr/bin/bash", root.join("32").join("exe")).unwrap();
+            assert_eq!(find_in(&root, "fefw"), Some(31));
             let _ = std::fs::remove_dir_all(&root);
         }
 
