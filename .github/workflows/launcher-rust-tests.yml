@@ -45,8 +45,10 @@ jobs:
 
       # Build Trinity.dll from the main checkout, so the launcher's Windows
       # runtime path is proven before a new payload is bundled. The host headers
-      # come from this workspace. Ninja names no Visual Studio version: the
-      # hosted image already moved to VS 2026, and a generator name would rot.
+      # come from this workspace. The build uses clang-cl and lld-link, as
+      # tools/build-windows.ps1 does: the host context header uses clang vector
+      # and atomic extensions that cl.exe cannot compile. Ninja names no Visual
+      # Studio version, so a new hosted image does not break it.
       - name: Build Trinity.dll
         shell: cmd
         run: |
@@ -54,7 +56,12 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
           if not defined VSPATH (echo no Visual Studio C++ tools & exit /b 1)
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -S "%GITHUB_WORKSPACE%\Trinity-main" -B "%RUNNER_TEMP%\trinity-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DNXP_NXMOD_ROOT="%GITHUB_WORKSPACE%/engine/fefw-recomp" -DTRINITY_BUILD_TESTS=OFF -DTRINITY_BUILD_DEMO=OFF -DTRINITY_BUILD_EXAMPLES=OFF || exit /b 1
+          where clang-cl >nul 2>&1
+          if errorlevel 1 choco install llvm --no-progress -y
+          set "PATH=%ProgramFiles%\LLVM\bin;%PATH%"
+          where clang-cl || (echo no clang-cl & exit /b 1)
+          where lld-link || (echo no lld-link & exit /b 1)
+          cmake -S "%GITHUB_WORKSPACE%\Trinity-main" -B "%RUNNER_TEMP%\trinity-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link -DNXP_NXMOD_ROOT="%GITHUB_WORKSPACE%/engine/fefw-recomp" -DTRINITY_BUILD_TESTS=OFF -DTRINITY_BUILD_DEMO=OFF -DTRINITY_BUILD_EXAMPLES=OFF || exit /b 1
           cmake --build "%RUNNER_TEMP%\trinity-build" --target trinity_core || exit /b 1
           if not exist "%RUNNER_TEMP%\trinity-build\Trinity.dll" (echo Trinity.dll was not built & exit /b 1)
 
