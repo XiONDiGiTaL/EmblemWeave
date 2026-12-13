@@ -458,6 +458,51 @@ int main() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A module that loads but does not publish the service, like the bundled
+    /// 0.3.0 payload: the launcher must treat it as absent and run the tool.
+    #[cfg(unix)]
+    #[test]
+    fn a_module_without_the_service_is_treated_as_absent() {
+        let dir = std::env::temp_dir().join("emblemweave-compat-stub");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("stub.c");
+        std::fs::write(
+            &source,
+            "#include <stddef.h>\n\
+             __attribute__((visibility(\"default\")))\n\
+             const void* trinity_get_interface(const char* name, unsigned version) {\n\
+                 (void)name;\n\
+                 (void)version;\n\
+                 return NULL;\n\
+             }\n",
+        )
+        .unwrap();
+        let library = dir.join("libStubTrinity.so");
+        let Ok(built) = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&library)
+            .output()
+        else {
+            println!("SKIP no cc to build the stub module");
+            return;
+        };
+        assert!(
+            built.status.success(),
+            "the stub module does not build: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let package = package("stub-module");
+        assert!(
+            report(&library, &package, None).is_none(),
+            "a module without trinity.compat must be treated as absent"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&package);
+    }
+
     #[test]
     fn the_probe_command_matches_the_compiler() {
         let (args, exe) = build_command(

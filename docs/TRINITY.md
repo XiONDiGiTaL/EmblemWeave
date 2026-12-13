@@ -27,6 +27,24 @@ repair. The online updater is separate and never changes the bundled copy; it
 changes only the installed `TrinityCore` folder. The previous folder is moved
 to the sibling `mods-removed` folder, not deleted in place.
 
+### Rebuilding the bundled payload
+
+The bundled 0.3.0 DLL predates `trinity.compat`, so on Windows the launcher's
+runtime path falls back to the tool until a newer Trinity is installed. To
+bundle a build that publishes the service, from a Trinity checkout on Windows:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DTRINITY_BUILD_TESTS=OFF
+cmake --build build --config Release --target trinity_core
+copy build\Release\Trinity.dll ..\EmblemWeave\assets\trinity\Trinity.dll
+```
+
+Then raise `version` in `assets/trinity/plugin.json` and `BUNDLED_VERSION` in
+`apps/emblemweave/src/trinity_bundle.rs`, add `trinity.compat` to the
+manifest's `capabilities`, and check the export with `dumpbin /exports`. The
+payload must be a Windows PE: the game loads it, and Linux runs the game
+through Proton.
+
 ## The Mods-page section
 
 The section is collapsed by default. Its header carries the installed version
