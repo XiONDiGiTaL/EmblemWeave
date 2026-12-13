@@ -3,6 +3,14 @@
 # (src/gfx/play/play_types.cpp, play_config.cpp; SDL3 is linked only for its key name table), starts the setup tool for the first-time setup
 # and starts the game exe. Included from gfx.cmake (needs the SDL3 target). Its branding and factory settings are those of one game module
 # (NXRT_LAUNCHER_GAME): the data library (names, controls.ini defaults) and its launcher.rc (version info, manifest).
+# Win32 only: the launcher is plain Win32 and includes windows.h, so a Linux or macOS build that reached
+# these targets stopped on a missing header and a plain `cmake --build` failed. Returning here skips the
+# targets on those hosts; the top CMakeLists guards every later use with if(TARGET ...).
+if(NOT WIN32)
+    message(STATUS "nxrt: launcher targets are off (Win32 only)")
+    return()
+endif()
+
 set(NXRT_LAUNCHER_GAME "mpr" CACHE STRING "id of the game module whose launcher this is (games/<id>/launcher.rc, nxrt_game_<id>_data)")
 set(NXRT_LAUNCHER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/apps/launcher")
 add_library(mpr_launcher_core STATIC
