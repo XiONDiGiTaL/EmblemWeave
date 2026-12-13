@@ -635,15 +635,23 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::text("Steam").color(p.muted));
-            let can_add = crate::engine::game_folder().is_some_and(|d| d.join("fefw.exe").is_file());
+            // Either engine can be a non-Steam game: a native Linux archive ships
+            // `release/fefw`, and Steam starts that file directly. Asking only for
+            // `fefw.exe` greyed the button out on every native install.
+            let exe = crate::engine::root().map(|r| crate::engine::game_exe(&r));
+            let can_add = exe.as_ref().is_some_and(|e| e.is_file());
+            let native = exe.as_deref().is_some_and(crate::linux::is_native_exe);
+            let tip = if native {
+                "Adds the native Linux engine as a non-Steam game to every signed-in Steam account. Steam starts it directly, so it also appears in Game Mode. Steam is restarted while the shortcut file is written."
+            } else {
+                "Adds fefw.exe as a non-Steam game to every signed-in Steam account. Steam runs it with Proton, so it also appears in Game Mode. Steam is restarted while the shortcut file is written."
+            };
             if widgets::button(ui, p, "Add to Steam", can_add)
-                .on_hover_text(crate::i18n::tr(
-                    "Adds fefw.exe as a non-Steam game to every signed-in Steam account. Steam runs it with Proton, so it also appears in Game Mode. Steam is restarted while the shortcut file is written.",
-                ))
-                .on_disabled_hover_text(crate::i18n::tr("A built fefw.exe is needed first."))
+                .on_hover_text(crate::i18n::tr(tip))
+                .on_disabled_hover_text(crate::i18n::tr("A built game is needed first."))
                 .clicked()
             {
-                let Some(exe) = crate::engine::root().map(|r| crate::engine::game_exe(&r)) else {
+                let Some(exe) = exe else {
                     app.notify("the engine folder was not found", Tone::Bad);
                     return;
                 };

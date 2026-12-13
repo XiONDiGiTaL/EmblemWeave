@@ -2080,14 +2080,16 @@ fn update_file(path: &Path, exe: &Path, start_dir: &Path) -> Result<bool, String
     Ok(existed)
 }
 
-/// Add `fefw.exe` to every Steam account as a non-Steam game. Steam starts a
-/// non-Steam Windows executable with Proton on Linux, which is what makes Game
-/// Mode work without a terminal. Steam holds `shortcuts.vdf` in memory, so it
-/// must be closed while the file changes; a running Steam is asked to quit.
+/// Add the game to every Steam account as a non-Steam game. The file can be the
+/// native Linux engine (`release/fefw`), which Steam starts directly, or
+/// `fefw.exe`, which Steam starts with Proton; either way the shortcut makes
+/// Game Mode work without a terminal. Steam holds `shortcuts.vdf` in memory, so
+/// it must be closed while the file changes; a running Steam is asked to quit.
 pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
     if !exe.is_file() {
-        return Err("the game is not built yet: there is no fefw.exe to add".into());
+        return Err("the game is not built yet: there is no game executable to add".into());
     }
+    let native = is_native_exe(exe);
     if [exe.to_string_lossy(), start_dir.to_string_lossy()]
         .iter()
         .any(|p| p.contains('"'))
@@ -2145,13 +2147,18 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
         };
         return Err(format!("{head}: {}", failed.join(" ")));
     }
+    let starts = if native {
+        "Steam starts the native Linux engine directly"
+    } else {
+        "Steam runs fefw.exe with Proton"
+    };
     if added == 0 {
         Ok(format!(
-            "{APP_NAME} was already in Steam; its shortcut now starts fefw.exe in the run folder."
+            "{APP_NAME} was already in Steam; its shortcut now starts {starts} from the run folder."
         ))
     } else {
         Ok(format!(
-            "Added {APP_NAME} to Steam. Steam runs fefw.exe with Proton; it is now available in Desktop Mode and Game Mode."
+            "Added {APP_NAME} to Steam. {starts}; it is now available in Desktop Mode and Game Mode."
         ))
     }
 }
