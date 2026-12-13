@@ -104,13 +104,46 @@ a popup a frame later than the click. Set the two variables for your own copy:
 ```powershell
 $env:EMBLEMWEAVE_ROMFS = "E:/FEFW/romfs"   # the folder that holds GameData/
 $env:EMBLEMWEAVE_SAVE  = "<save folder>/Auto"
-cargo test -p emblemweave picker -- --ignored
+cargo test -p emblemweave picker
 ```
 
 `EMBLEMWEAVE_SAVE` is one `Auto` slot file from the game's save folder. Without the variables the tests look in
 `E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`, and print a `SKIP:` line naming each missing path.
 The line goes straight to stderr, so it shows in a CI job log without extra flags: a green job says plainly that it did not
 drive the pickers.
+
+### Screenshot and capture flags
+
+The launcher can draw a page and save its own rendered frame as a PNG. That is how the Saves page pictures are made, and
+it needs no window manager and no mouse:
+
+| Flag | What it does |
+| --- | --- |
+| `--screenshot PATH` | save the window's own frame as a PNG at PATH, then close |
+| `--screenshot-after N` | save at frame N instead of the default 90, for a page that needs longer to settle |
+| `--page NAME` | open a page first, for example `--page saves` |
+| `--tour` | visit the pages on a timetable; it opens Saves, then loads the account save into the editor at about 5 s |
+| `--scroll POINTS` | scroll the page to POINTS before the frame; applied only when `--screenshot` is set |
+| `--open-unit N` | draw unit N's "class history, masteries and items" panel open, so the item picker is drawn; applied only when `--screenshot` is set |
+| `--hover TITLE` | put the pointer on that mod's title, so its information card is drawn |
+| `--hover-into-card` | move the pointer onto that card once it is shown |
+| `--confirm TITLE` | show that row's "Install a second copy?" prompt, without clicking Install |
+| `--drop PATH` | import a package as if it had been dropped on the Mods page, so the review is drawn |
+| `--install PATH` | run the import the review dialog calls, without a click, and open the Mods page |
+| `--preview PATH` | print what the launcher makes of a package and exit; no frame is saved |
+| `--lab-tab NAME` | show one Performance Lab tab: `benchmark`, `optimization` or `profile` |
+
+`--scroll` and `--open-unit` are capture helpers: a normal launch ignores them, so a later start never lands scrolled or
+with a panel forced open. `--hover`, `--hover-into-card` and `--confirm` only place the pointer or open a prompt, and
+nothing is clicked for you. `--install` does run the real import, so point it at a copy. `--drop` only queues a package for
+the review, and `--preview` prints what the launcher makes of one without drawing it.
+
+A portable install beside a copy of the save, with `data/config.json` naming `paths.romfs`, captures the open editor with
+the class and the item pickers in one frame:
+
+```powershell
+.\EmblemWeave --tour --open-unit 0 --scroll 2700 --screenshot saves-editor.png --screenshot-after 435
+```
 
 The repository also carries end-to-end checks that run on your own game data:
 
