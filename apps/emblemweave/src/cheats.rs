@@ -168,6 +168,13 @@ pub mod process {
             let mut code = 0u32;
             unsafe { GetExitCodeProcess(self.handle, &mut code) != 0 && code == 259 }
         }
+
+        /// Windows opens the process in `open`, so a handle in hand already means the memory
+        /// is reachable. The Linux side has a second step (`/proc/<pid>/mem`) and can fail
+        /// there, which is why the method exists on both.
+        pub fn attach_error(&self) -> Option<String> {
+            None
+        }
     }
 
     impl Memory for Process {
@@ -397,17 +404,21 @@ pub mod process {
         fn read(&self, addr: u64, buf: &mut [u8]) -> bool {
             self.ensure();
             let mem = self.lock();
-            mem.file
-                .as_ref()
-                .is_some_and(|f| f.read_at(buf, addr).map(|n| n == buf.len()).unwrap_or(false))
+            mem.file.as_ref().is_some_and(|f| {
+                f.read_at(buf, addr)
+                    .map(|n| n == buf.len())
+                    .unwrap_or(false)
+            })
         }
 
         fn write(&self, addr: u64, data: &[u8]) -> bool {
             self.ensure();
             let mem = self.lock();
-            mem.file
-                .as_ref()
-                .is_some_and(|f| f.write_at(data, addr).map(|n| n == data.len()).unwrap_or(false))
+            mem.file.as_ref().is_some_and(|f| {
+                f.write_at(data, addr)
+                    .map(|n| n == data.len())
+                    .unwrap_or(false)
+            })
         }
 
         fn regions(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
@@ -565,7 +576,10 @@ pub mod process {
             assert!(me.available());
             assert_eq!(me.attach_error(), None, "our own memory opens");
 
-            assert!(me.write(addr + 4, b"EMBLEM"), "write into our own heap page");
+            assert!(
+                me.write(addr + 4, b"EMBLEM"),
+                "write into our own heap page"
+            );
             assert_eq!(&buf[4..10], b"EMBLEM");
 
             let mut back = [0u8; 6];
@@ -595,11 +609,9 @@ pub mod process {
                 .expect("start a child to read");
             let pid = child.id();
             std::thread::sleep(std::time::Duration::from_millis(200));
-            assert!(
-                !std::fs::read_to_string(format!("/proc/{pid}/maps"))
-                    .expect("maps of our child")
-                    .is_empty()
-            );
+            assert!(!std::fs::read_to_string(format!("/proc/{pid}/maps"))
+                .expect("maps of our child")
+                .is_empty());
 
             let target = Process::open(pid).expect("our child is a process");
             assert!(target.alive());
@@ -611,7 +623,10 @@ pub mod process {
             let regions = target.regions(0, u64::MAX);
             assert!(!regions.is_empty(), "our child has writable pages");
             let mut buf = [0u8; 16];
-            assert!(target.read(regions[0].0, &mut buf), "the first writable page reads");
+            assert!(
+                target.read(regions[0].0, &mut buf),
+                "the first writable page reads"
+            );
 
             let _ = child.kill();
             let _ = child.wait();
