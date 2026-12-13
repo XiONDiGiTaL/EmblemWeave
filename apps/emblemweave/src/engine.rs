@@ -406,13 +406,27 @@ fn game_exe_at(paths: &BuildPaths) -> PathBuf {
 }
 
 /// The compiled game in the install's historical checkout layout. Used to find
-/// builds made by independent copies while scanning other installs.
+/// builds made by independent copies while scanning other installs, and as the
+/// shipped engine a release carries in `game-build/fefw/build/release`.
 fn install_game_exe(root: &Path) -> PathBuf {
-    root.join("game-build")
+    let release = root
+        .join("game-build")
         .join("fefw")
         .join("build")
-        .join("release")
-        .join("fefw.exe")
+        .join("release");
+    // A Linux archive ships the native build as `release/fefw`; a Windows one and a
+    // Proton fallback ship `release/fefw.exe`. Looking only for the `.exe` made the
+    // header show "Not built" and Play refuse a native archive whenever RecompLauncher
+    // set `RECOMPLAUNCHER_DATA`, because the data build folder was empty and the
+    // shipped file had the other name.
+    #[cfg(target_os = "linux")]
+    {
+        let native = release.join("fefw");
+        if native.is_file() {
+            return native;
+        }
+    }
+    release.join("fefw.exe")
 }
 
 fn game_exe_with(root: &Path, paths: &BuildPaths) -> PathBuf {
@@ -8894,6 +8908,46 @@ mod tests {
             Some(crate::linux::wine_path(&mods)),
             "the Windows engine keeps reading the Z: form"
         );
+    }
+
+    /// A native archive keeps its engine at `game-build/fefw/build/release/fefw`. With the
+    /// launcher data folder set, Play looks there for the shipped copy: it must find the
+    /// native file, not a `fefw.exe` the archive never had.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_native_archive_ships_its_game_as_release_fefw() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("engine").join("fefw-recomp");
+        let release = root.join("game-build/fefw/build/release");
+        std::fs::create_dir_all(&release).unwrap();
+        // A 64-bit x86-64 ELF header: all the executable check reads.
+        let mut elf = vec![0u8; 0x400];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[16..18].copy_from_slice(&2u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+        std::fs::write(release.join("fefw"), &elf).unwrap();
+
+        assert_eq!(super::install_game_exe(&root), release.join("fefw"));
+        assert!(
+            super::exe_defect(&super::install_game_exe(&root)).is_none(),
+            "the shipped native file passes the check Play makes before it starts"
+        );
+
+        // With no native build of its own yet, a launcher-managed copy starts the
+        // archive's file, and the header reads Ready instead of Not built.
+        let data = d.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let paths = super::build_paths_with(&root, true, Some(&data));
+        if crate::linux::native_exe().is_none_or(|p| !p.is_file()) {
+            assert_eq!(super::game_exe_with(&root, &paths), release.join("fefw"));
+        }
+
+        // A Windows archive still answers with fefw.exe.
+        std::fs::remove_file(release.join("fefw")).unwrap();
+        std::fs::write(release.join("fefw.exe"), b"MZ").unwrap();
+        assert_eq!(super::install_game_exe(&root), release.join("fefw.exe"));
     }
 
     #[test]
