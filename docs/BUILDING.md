@@ -96,18 +96,18 @@ Two launcher tests drive the real save editor against a real save and the game's
 | `pages::saves::layout_tests::the_class_picker_lists_the_save_s_class_and_takes_a_choice` | a class name in `GameData/`, and a unit that carries an item |
 | `pages::saves::layout_tests::the_item_picker_lists_the_save_s_items_and_takes_a_choice` | item names, and a unit that carries an item |
 
-They fail rather than skip when either input is missing, so a green run means both pickers were opened and clicked.
-Run them against your own copy:
+They are marked `#[ignore]`, because a machine without the game cannot give them their data. Their checks are
+unchanged: when they do run, they fail rather than skip if an input is missing, so a green run means both pickers were
+opened and clicked. Run them against your own copy:
 
 ```powershell
 $env:EMBLEMWEAVE_ROMFS = "E:/FEFW/romfs"   # the folder that holds GameData/
 $env:EMBLEMWEAVE_SAVE  = "<save folder>/Auto"
-cargo test -p emblemweave picker
+cargo test -p emblemweave picker -- --ignored
 ```
 
 `EMBLEMWEAVE_SAVE` is one `Auto` slot file from the game's save folder. Without the variables the tests look in
-`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`. A machine without the game, such as a CI runner,
-cannot run them.
+`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`.
 
 The repository also carries end-to-end checks that run on your own game data:
 

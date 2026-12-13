@@ -4610,6 +4610,7 @@ mod layout_tests {
     }
 
     #[test]
+    #[ignore = "needs the game data at EMBLEMWEAVE_ROMFS and the Auto save at EMBLEMWEAVE_SAVE; run with --ignored"]
     fn the_class_picker_lists_the_save_s_class_and_takes_a_choice() {
         let (ids, slot) = real_data();
         assert!(ids.texts_loaded, "the game's English names load");
@@ -4690,6 +4691,7 @@ mod layout_tests {
     }
 
     #[test]
+    #[ignore = "needs the game data at EMBLEMWEAVE_ROMFS and the Auto save at EMBLEMWEAVE_SAVE; run with --ignored"]
     fn the_item_picker_lists_the_save_s_items_and_takes_a_choice() {
         let (ids, slot) = real_data();
         let mut units = slot.units(&ids);
