@@ -4486,6 +4486,196 @@ mod layout_tests {
         assert_eq!(normal.center_h, 352.0);
         assert_eq!(normal.side_h, 258.0);
     }
+
+    /// Everything the accessibility tree says about a frame, for a test that has
+    /// to put the pointer on a widget: egui is the only source of widget rects.
+    fn tree(out: &egui::FullOutput) -> Vec<(String, String, egui::Rect)> {
+        let mut nodes = Vec::new();
+        if let Some(update) = &out.platform_output.accesskit_update {
+            for (_, node) in &update.nodes {
+                if let Some(b) = node.bounds() {
+                    nodes.push((
+                        format!("{:?}", node.role()),
+                        node.label().unwrap_or_default().to_string(),
+                        egui::Rect::from_min_max(
+                            egui::pos2(b.x0 as f32, b.y0 as f32),
+                            egui::pos2(b.x1 as f32, b.y1 as f32),
+                        ),
+                    ));
+                }
+            }
+        }
+        nodes
+    }
+
+    fn class_frame(
+        ctx: &egui::Context,
+        screen: egui::Rect,
+        events: Vec<egui::Event>,
+        class: &mut u32,
+        ids: &crate::savefile::Ids,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                class_picker(ui, ("class", 0usize), class, &ids.classes);
+            });
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    fn item_frame(
+        ctx: &egui::Context,
+        screen: egui::Rect,
+        events: Vec<egui::Event>,
+        item: &mut u32,
+        ids: &crate::savefile::Ids,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                item_picker(ui, ("item", 0usize, 0usize), item, &ids.items);
+            });
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    /// The real game data and save the picker tests drive.
+    ///
+    /// Missing data is a failure, not a skip: a green run has to prove the
+    /// pickers were actually opened and driven, so this names every missing
+    /// path instead of returning early.
+    fn real_data() -> (crate::savefile::Ids, crate::savefile::Slot) {
+        let romfs = std::path::PathBuf::from(
+            std::env::var("EMBLEMWEAVE_ROMFS").unwrap_or_else(|_| "E:/FEFW/romfs".into()),
+        );
+        let save = std::path::PathBuf::from(std::env::var("EMBLEMWEAVE_SAVE").unwrap_or_else(|_| {
+            format!(
+                "{}/EmblemWeave/save/account/0100000000000000706d635257464546/000/Auto",
+                std::env::var("APPDATA").unwrap_or_default()
+            )
+        }));
+        let mut missing = Vec::new();
+        if !romfs.join("GameData").is_dir() {
+            missing.push(format!(
+                "the game data at {} (EMBLEMWEAVE_ROMFS, which must contain GameData/)",
+                romfs.display()
+            ));
+        }
+        if !save.is_file() {
+            missing.push(format!("the Auto save at {} (EMBLEMWEAVE_SAVE)", save.display()));
+        }
+        assert!(
+            missing.is_empty(),
+            "the picker tests exercise the real pickers and cannot pass without their data: missing {}. \
+             Point EMBLEMWEAVE_ROMFS at the romfs folder and EMBLEMWEAVE_SAVE at the Auto save, then rerun \
+             `EMBLEMWEAVE_ROMFS=<romfs> EMBLEMWEAVE_SAVE=<save> cargo test -p emblemweave picker`.",
+            missing.join(" and ")
+        );
+        let ids = crate::savefile::Ids::from_romfs(&romfs);
+        let slot = crate::savefile::Slot::open(&save).expect("the test save opens");
+        (ids, slot)
+    }
+
+    fn press(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() }
+    }
+
+    fn release(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() }
+    }
+
+    #[test]
+    fn the_class_picker_lists_the_save_s_class_and_takes_a_choice() {
+        let (ids, slot) = real_data();
+        assert!(ids.texts_loaded, "the game's English names load");
+        let mut units = slot.units(&ids);
+        let Some(unit) = units.iter_mut().find(|u| ids.classes.contains_key(&u.class) && !u.items.is_empty()) else {
+            panic!("the save has no unit with a named class and an item");
+        };
+        let original = unit.class;
+        let mut class = original;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+
+        let out = class_frame(&ctx, screen, Vec::new(), &mut class, &ids);
+        let combo = tree(&out).into_iter().find(|(r, _, _)| r == "ComboBox").expect("the picker is drawn").2;
+        let at = combo.center();
+        class_frame(&ctx, screen, vec![egui::Event::PointerMoved(at), press(at)], &mut class, &ids);
+        let open = class_frame(&ctx, screen, vec![release(at)], &mut class, &ids);
+
+        let shown = tree(&open);
+        let current = ids.classes.get(&original).cloned().expect("the save's class has a name");
+        let listed = shown
+            .iter()
+            .filter(|(r, l, _)| r == "Button" && ids.classes.values().any(|n| n == l))
+            .count();
+        assert!(listed > 100, "the popup lists the save's classes, not a stub: {listed}");
+        assert!(
+            shown.iter().any(|(r, l, _)| r == "Button" && *l == current),
+            "the class the save stores is in the list: {current}"
+        );
+
+        let (label, rect) = shown
+            .iter()
+            .find(|(r, l, rect)| r == "Button" && !l.is_empty() && *l != current && rect.center().y > 30.0 && rect.center().y < 300.0)
+            .map(|(_, l, r)| (l.clone(), *r))
+            .expect("a visible class below the search field");
+        class_frame(&ctx, screen, vec![egui::Event::PointerMoved(rect.center())], &mut class, &ids);
+        class_frame(&ctx, screen, vec![press(rect.center())], &mut class, &ids);
+        class_frame(&ctx, screen, vec![release(rect.center())], &mut class, &ids);
+        assert_eq!(
+            ids.classes.get(&class).map(String::as_str),
+            Some(label.as_str()),
+            "clicking {label} writes a class with that name into the save record"
+        );
+        assert_ne!(class, original);
+    }
+
+    #[test]
+    fn the_item_picker_lists_the_save_s_items_and_takes_a_choice() {
+        let (ids, slot) = real_data();
+        let mut units = slot.units(&ids);
+        let Some(unit) = units.iter_mut().find(|u| !u.items.is_empty()) else {
+            panic!("the save has no unit carrying an item");
+        };
+        let original = unit.items[0].1;
+        let mut item = original;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+
+        let out = item_frame(&ctx, screen, Vec::new(), &mut item, &ids);
+        let combo = tree(&out).into_iter().find(|(r, _, _)| r == "ComboBox").expect("the picker is drawn").2;
+        let at = combo.center();
+        item_frame(&ctx, screen, vec![egui::Event::PointerMoved(at), press(at)], &mut item, &ids);
+        let open = item_frame(&ctx, screen, vec![release(at)], &mut item, &ids);
+
+        let shown = tree(&open);
+        let listed = shown
+            .iter()
+            .filter(|(r, l, _)| r == "Button" && ids.items.values().any(|n| n == l))
+            .count();
+        assert!(listed > 50, "the popup lists the game's items: {listed}");
+
+        let (label, rect) = shown
+            .iter()
+            .find(|(r, l, rect)| r == "Button" && !l.is_empty() && rect.center().y > 30.0 && rect.center().y < 320.0)
+            .map(|(_, l, r)| (l.clone(), *r))
+            .expect("a visible item below the search field");
+        item_frame(&ctx, screen, vec![egui::Event::PointerMoved(rect.center())], &mut item, &ids);
+        item_frame(&ctx, screen, vec![press(rect.center())], &mut item, &ids);
+        item_frame(&ctx, screen, vec![release(rect.center())], &mut item, &ids);
+        assert_eq!(
+            ids.items.get(&item).map(String::as_str),
+            Some(label.as_str()),
+            "clicking {label} writes an item with that name into the save record"
+        );
+        assert_ne!(item, original, "the picker changed the item");
+    }
 }
 
 /// A searchable choice of item, by the id names in the player's game data.

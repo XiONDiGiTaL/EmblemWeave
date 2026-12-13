@@ -638,6 +638,13 @@ fn markdown_editor(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State)
         });
     });
     ui.add_space(4.0);
+    description_box(ui, p, state);
+}
+
+/// The description field itself: the box the toolbar formats and the one a
+/// selection is copied out of.
+fn description_box(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
+    let editor_id = egui::Id::new("issue-report-description");
     let edit = egui::TextEdit::multiline(&mut state.draft.description)
         .id(editor_id)
         .desired_rows(9)
@@ -1458,5 +1465,100 @@ fn queue_save(state: &mut State) {
             state.save_error = None;
         }
         Err(e) => state.save_error = Some(e),
+    }
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use super::*;
+
+    fn screen() -> egui::Rect {
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        state: &mut State,
+        selected: &mut String,
+    ) -> egui::FullOutput {
+        let p = crate::config::Config::default().theme.palette();
+        let input = egui::RawInput { screen_rect: Some(screen()), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                description_box(ui, &p, state);
+                let id = egui::Id::new("issue-report-description");
+                let (a, b) = selection(ui, id, &state.draft.description);
+                *selected = state.draft.description[a..b].to_string();
+            });
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    fn press(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() }
+    }
+
+    fn release(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() }
+    }
+
+    /// Drag a selection in the description box, then copy it. The copied text
+    /// has to be exactly what was selected, including the non-ASCII first line:
+    /// the selection comes back as character indices, not plain bytes.
+    #[test]
+    fn a_dragged_selection_is_copied_out_of_the_description_box() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut state = State { loaded: true, ..State::default() };
+        state.draft.description = "Café ☕ first line\nsecond line with more words".to_string();
+        let mut selected = String::new();
+
+        let first = frame(&ctx, Vec::new(), &mut state, &mut selected);
+        let box_rect = first
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .and_then(|u| {
+                u.nodes
+                    .iter()
+                    .find(|(_, n)| matches!(n.role(), egui::accesskit::Role::MultilineTextInput))
+            })
+            .and_then(|(_, n)| n.bounds())
+            .map(|b| {
+                egui::Rect::from_min_max(
+                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                )
+            })
+            .expect("the description box is on screen");
+        let start = egui::pos2(box_rect.left() + 5.0, box_rect.top() + 8.0);
+        let end = egui::pos2(box_rect.left() + 180.0, box_rect.top() + 8.0);
+
+        frame(&ctx, vec![egui::Event::PointerMoved(start), press(start)], &mut state, &mut selected);
+        frame(&ctx, vec![egui::Event::PointerMoved(egui::pos2(90.0, start.y + 1.0))], &mut state, &mut selected);
+        frame(&ctx, vec![egui::Event::PointerMoved(end)], &mut state, &mut selected);
+        frame(&ctx, vec![release(end)], &mut state, &mut selected);
+
+        assert!(!selected.is_empty(), "the drag left a selection in the box");
+        assert!(selected.starts_with("Café"), "it starts where the drag started: {selected:?}");
+        assert!(
+            selected.len() < state.draft.description.len(),
+            "the drag selected part of the field, not all of it: {selected:?}"
+        );
+        assert!(state.draft.description.contains(&selected));
+
+        let copied = frame(&ctx, vec![egui::Event::Copy], &mut state, &mut selected);
+        let text = copied
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .expect("a copy reaches the platform as OutputCommand::CopyText");
+        assert_eq!(text, selected, "the clipboard payload is exactly the selection");
     }
 }

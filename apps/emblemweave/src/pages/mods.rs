@@ -637,6 +637,12 @@ fn installable(path: &std::path::Path) -> bool {
         || crate::modclass::PATCH_EXTENSIONS.contains(&ext)
 }
 
+/// The files dropped on the launcher this frame. egui reports a drop once, for
+/// the window; the page reads it where its target is drawn.
+fn dropped_paths(ctx: &egui::Context) -> Vec<PathBuf> {
+    ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect())
+}
+
 /// Look at an archive or folder the user picked or dropped, off the UI thread, and install it: one choice installs
 /// straight away, several open the variant dialog (`Step::Choose`). This is the one place an archive from this PC is
 /// installed, so a pick, a folder pick and a drop behave the same, and their build-state handling is `mods::finish`'s.
@@ -3329,13 +3335,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // so this page is the target: a file dragged from Explorer lands here. The drop is read once, in this closure.
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let mut dropped: Vec<PathBuf> = std::mem::take(&mut app.mods_ui.pending_drop);
-        dropped.extend(ui.ctx().input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect::<Vec<_>>()
-        }));
+        dropped.extend(dropped_paths(ui.ctx()));
         let mut browse = false;
         let target = egui::Frame::new()
             .fill(if hovering { theme::alpha(p.accent, 20) } else { p.panel_hi })
@@ -4393,5 +4393,83 @@ mod tests {
         for ext in MOD_ARCHIVES {
             assert!(MOD_FILES.contains(&ext), "{ext} is missing from the picker");
         }
+    }
+
+    /// A real archive dropped on the window is what the page installs. The
+    /// drop is read through the same helper the page draws with, then through
+    /// `prepare`, which is where the dropped file has to arrive.
+    #[test]
+    fn a_dropped_archive_reaches_the_install_pipeline() {
+        #[derive(Debug)]
+        struct RealFile(std::path::PathBuf);
+        impl egui::DroppedFile for RealFile {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                std::fs::read(&self.0).map_err(|e| e.to_string())
+            }
+        }
+
+        // Its own folder: `the_drop_target_takes_archives_and_folders` owns `ew-drop-<pid>`.
+        let root = std::env::temp_dir().join(format!("ew-dropped-mod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src/romfs")).unwrap();
+        std::fs::write(root.join("src/romfs/trial.txt"), b"trial").unwrap();
+        // A tar archive, not a zip: `prepare` unpacks with the system tar, and
+        // GNU tar on Linux cannot read a zip. bsdtar on Windows reads both.
+        let archive = root.join("Trial Mod.tar.gz");
+        let made = std::process::Command::new(if cfg!(windows) { "tar.exe" } else { "tar" })
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(root.join("src"))
+            .arg("romfs")
+            // Not the test binary's own folder: another test may be in a
+            // scratch folder that it has already removed.
+            .current_dir(&root)
+            .output()
+            .expect("tar should be available");
+        assert!(
+            made.status.success(),
+            "could not build the test archive: {}",
+            String::from_utf8_lossy(&made.stderr).trim()
+        );
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let mut got = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            dropped_files: vec![std::sync::Arc::new(RealFile(archive.clone())) as egui::DroppedFileHandle],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| got = dropped_paths(ui.ctx()));
+        // A headless test has no backend to upload the frame's textures to.
+        output.textures_delta.clear();
+
+        assert_eq!(got, vec![archive.clone()], "the page sees the dropped path");
+        assert!(installable(&archive), "a .tar.gz is a drop the page accepts");
+
+        // `prepare` stages under the launcher's data folder: point it at the
+        // scratch directory, then put the process back as it was, because every
+        // other test in this binary shares the environment.
+        let previous = std::env::var("RECOMPLAUNCHER_DATA").ok();
+        std::env::set_var("RECOMPLAUNCHER_DATA", root.join("data"));
+        crate::platform::forget_data_root();
+        let prep = crate::mods::prepare(&archive, crate::mods::Info::default()).expect("the archive unpacks");
+        match &previous {
+            Some(v) => std::env::set_var("RECOMPLAUNCHER_DATA", v),
+            None => std::env::remove_var("RECOMPLAUNCHER_DATA"),
+        }
+        crate::platform::forget_data_root();
+        let staged = prep
+            .choices
+            .iter()
+            .filter_map(|c| c.romfs.as_ref())
+            .any(|d| d.join("trial.txt").is_file());
+        assert!(staged, "the dropped mod's file is staged under the launcher's data folder");
+        prep.discard();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
