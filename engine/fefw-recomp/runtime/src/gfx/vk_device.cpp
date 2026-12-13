@@ -1218,6 +1218,56 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     return true;
 }
 
+// One import of one host pointer, then freed again. The extension being present says nothing about whether the driver takes
+// this memory: AMD's RADV refuses a memfd or MAP_SHARED mapping (VK_ERROR_INVALID_EXTERNAL_HANDLE), which is what the
+// engine's section heap is, and then every pool import fails and falls back to a copy (4-7 fps instead of 60). The caller
+// passes the memory it will import, so the answer is about that memory and not about a fresh private mapping.
+bool Device::probe_host_import(const void* host, std::size_t size, int* result) {
+    features_.host_import_ok = false;
+    VkResult r = VK_SUCCESS;
+    if (!features_.external_memory_host || !host || size == 0) {
+        r = VK_ERROR_EXTENSION_NOT_PRESENT;
+    } else {
+        VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+        r = vkGetMemoryHostPointerPropertiesEXT(device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, host, &hp);
+        VkBuffer buf = VK_NULL_HANDLE;
+        VkDeviceMemory handle = VK_NULL_HANDLE;
+        if (r == VK_SUCCESS && hp.memoryTypeBits) {
+            VkExternalMemoryBufferCreateInfo ebi = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+            ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+            VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ebi};
+            bci.size = size;
+            bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            r = vkCreateBuffer(device_, &bci, nullptr, &buf);
+            if (r == VK_SUCCESS) {
+                VkMemoryRequirements req{};
+                vkGetBufferMemoryRequirements(device_, buf, &req);
+                const uint32_t bits = hp.memoryTypeBits & req.memoryTypeBits;
+                if (bits && req.size <= size) {
+                    uint32_t ty = 0;
+                    while (!(bits & (1u << ty))) ++ty;
+                    VkImportMemoryHostPointerInfoEXT imp = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+                    imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+                    imp.pHostPointer = const_cast<void*>(host);
+                    VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp};
+                    mai.allocationSize = size;
+                    mai.memoryTypeIndex = ty;
+                    // The driver's own call: a refusal here is the answer, not a failure to count and log as one.
+                    r = driver_allocate_memory(device_, &mai, nullptr, &handle);
+                } else {
+                    r = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+                }
+            }
+        }
+        if (buf) vkDestroyBuffer(device_, buf, nullptr);
+        if (handle) driver_free_memory(device_, handle, nullptr);
+    }
+    if (result) *result = static_cast<int>(r);
+    features_.host_import_ok = r == VK_SUCCESS;
+    return features_.host_import_ok;
+}
+
 Device::~Device() {
     if (device_) vkDeviceWaitIdle(device_);
     if (impl_) {

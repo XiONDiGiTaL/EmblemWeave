@@ -125,6 +125,9 @@ struct DeviceFeatures {
     bool extended_dynamic_state3 = false, vertex_input_dynamic_state = false;
     bool graphics_pipeline_library = false;   // VK_EXT_graphics_pipeline_library (pipelines linked from separately compiled parts, S24)
     bool external_memory_host = false, push_descriptor = false;
+    // Whether a host pointer from this process actually imports, not only whether the extension is there: AMD's RADV
+    // refuses a memfd or MAP_SHARED mapping (VK_ERROR_INVALID_EXTERNAL_HANDLE). Set by Device::probe_host_import.
+    bool host_import_ok = false;
     bool full_screen_exclusive = false;       // VK_EXT_full_screen_exclusive (Windows): swapchains say exclusive mode is not allowed
     bool dynamic_rendering_unused_attachments = false;
     bool transform_feedback = false, transform_feedback_queries = false;   // VK_EXT_transform_feedback (the feedback queries: transformFeedbackQueries)
@@ -204,6 +207,10 @@ public:
     bool headless() const { return surface_ == VK_NULL_HANDLE; }
     const VkPhysicalDeviceProperties& properties() const { return props_; }
     const DeviceFeatures& features() const { return features_; }
+    // Imports one host pointer of `size` bytes as Vulkan memory and frees it again: the answer to whether this driver takes
+    // host memory at all, for the memory the caller will import (the extension being present is not the answer). Sets
+    // features().host_import_ok; *result gets the VkResult. Call it once, before the first import.
+    bool probe_host_import(const void* host, std::size_t size, int* result = nullptr);
     const DeviceLimitsExt& limits_ext() const { return limits_; }
     const std::vector<GpuInfo>& gpus() const { return gpus_; }
     const GpuInfo& gpu() const { return gpus_[gpu_index_]; }       // the one in use

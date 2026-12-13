@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-10 (runtime base 65/65 groups, launcher and native engine re-built; shader order file validated)
+**Last updated:** 2026-12-13 (host-import probe: a refused driver costs one line, not an error per pool)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,27 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-13 — the host-import probe: one line instead of a failed import per pool
+
+The `-1000072003` (`VK_ERROR_INVALID_EXTERNAL_HANDLE`) failures that held a section-heap run at about 10 fps came
+from the pool import path, not from the extension: `VK_EXT_external_memory_host` is present on RADV and the driver
+still refuses the section's `memfd` pages. The engine now asks the driver once, with one page of the memory it is
+about to import (`Device::probe_host_import`, called from `nvn_gpu_pool.cpp` before the first import), and keeps the
+answer in `DeviceFeatures::host_import_ok`. A refused probe stops every later import attempt, so a driver that says
+no costs one line and the copy fallback instead of an error, a buffer and an allocation attempt per pool.
+
+Measured on the same binary, dump and ini (Radeon RX 7900 XT, RADV NAVI31, 70 s windowed runs):
+
+* `[memory] heap_import_private = 0` (section heap): `host import probe: this driver refused a host pointer
+  (-1000072003) ... set [memory] heap_import_private = 1 (Graphics > Private game heap)`, 1 line with that code in
+  the whole run, 0 `importing pool ... failed` lines, 0 `vk.memory: allocation failed` lines, 9.1 fps (the copy
+  fallback, as before).
+* `[memory] heap_import_private = 1` (private heap): `host import probe: a heap page imports, so pools stay
+  zero-copy`, 0 lines with that code, 60.0 fps.
+
+The probe imports the heap's own first page, not a fresh private mapping: a private mapping imports on a driver that
+refuses the section, which would answer for the wrong memory. Not verified: a driver other than RADV.
 
 ## 2026-12-12 — Arch Linux desktop: native build, first real frames, and the host-import limit
 

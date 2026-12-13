@@ -29,6 +29,7 @@
 #include "nxrt/log.h"
 #include "nxrt/gauge.h"
 #include "nxrt/memory.h"
+#include "nxrt/platform.h"
 #include "nxrt/write_watch.h"
 #include "vk_gauges.h"
 #include "nvn_gpu_internal.h"
@@ -125,6 +126,20 @@ std::mutex g_slabs_mu;
 std::unordered_map<uint64_t, std::weak_ptr<PoolChunk>> g_slabs;
 std::unordered_set<uint64_t> g_rejected_slabs;
 constexpr uint64_t kSlab = 16ull << 20;
+
+// Whether this driver accepts a host pointer at all. The extension being present is not the answer: AMD's RADV refuses a
+// memfd or MAP_SHARED mapping (VK_ERROR_INVALID_EXTERNAL_HANDLE), which is what the section heap is, and then every pool
+// import fails and falls back to a copy (4-7 fps instead of 60). One probe of a committed heap page answers it once, so a
+// driver that refuses one costs a single line and a straight fallback instead of an error and an allocation attempt per pool.
+std::mutex g_probe_mu;
+int g_host_import = 0;   // 0: not probed, 1: imports, -1: refused
+bool probe_host_import(gfx::Device& dev);
+bool host_import_ok(gfx::Device& dev) {
+    std::lock_guard<std::mutex> lk(g_probe_mu);
+    if (g_host_import == 0) g_host_import = probe_host_import(dev) ? 1 : -1;
+    return g_host_import > 0;
+}
+
 std::mutex g_copies_mu;
 std::unordered_set<PoolChunk*> g_copies;
 std::atomic<bool> g_have_copies{false};
@@ -167,6 +182,44 @@ bool committed_slab(uint64_t start) {
 #endif
 }
 
+// One import of one page, of the same backing the pools use. False when this driver refuses a host pointer.
+bool probe_host_import(gfx::Device& dev) {
+    if (!dev.features().external_memory_host) return false;
+    const std::size_t page = std::max<std::size_t>(nxrt::platform::page_size(), 4096);
+    const std::size_t align = std::max<std::size_t>(page, static_cast<std::size_t>(dev.limits_ext().min_imported_host_alignment));
+    const std::size_t size = align;
+    // The pointer must be the backing the pools import from, or the probe answers for the wrong memory: a fresh private
+    // mapping imports on a driver that refuses the section heap, and the pools would still fail.
+    void* mem = nullptr;
+    bool own = false;
+    if (mem::heap_exists() && mem::heap_reserved() >= size) {
+        mem::heap_commit(0, size);
+        mem = reinterpret_cast<void*>(mem::kHeapBase);
+    } else {
+        mem = nxrt::platform::reserve(size);
+        if (mem) {
+            nxrt::platform::commit(mem, size);
+            own = true;
+        }
+    }
+    if (!mem) {
+        NXLOG_W(kTag, "host import probe: no memory to test with");
+        return false;
+    }
+    int r = 0;
+    const bool ok = dev.probe_host_import(mem, size, &r);
+    if (own) nxrt::platform::release(mem, size);
+    if (ok) {
+        NXLOG_I(kTag, "host import probe: a heap page imports, so pools stay zero-copy");
+        return true;
+    }
+    NXLOG_W(kTag, "host import probe: this driver refused a host pointer (%d), so every pool is copied instead, which is slow. %s", r,
+            mem::heap_has_section()
+                ? "The heap is a section here, and AMD's Linux driver refuses a section mapping: set [memory] heap_import_private = 1 (Graphics > Private game heap) and start the game again."
+                : "The heap is already private memory, so this driver cannot import host memory at all; the copy path is the only one left.");
+    return false;
+}
+
 // Imports pool bytes [off, off + size) of g into c. False (c.failed) when it cannot.
 bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const char* what, size_t index, size_t count, bool batch = true) {
     c.tried = true;
@@ -177,6 +230,9 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     gfx::Device& dev = device();
     const uint64_t start = reinterpret_cast<uint64_t>(g->base) + off;
     if (!dev.features().external_memory_host) { c.failed = true; return false; }
+    // The extension says the API is there; the probe says whether this driver takes a host pointer. Without it a driver
+    // that refuses one fails every import, and each failure costs a buffer and an allocation attempt.
+    if (!host_import_ok(dev)) { c.failed = true; return false; }
 
     // Small pools share one import rather than consuming an allocation each. The weak
     // cache releases the slab after its last pool's deferred GPU retirement.
@@ -359,7 +415,9 @@ PoolGpu* import_pool(MemoryPool* p) {
     if (!p->base || !p->size) {
         g->failed = true;
         NXLOG_E(kTag, "pool at %p size 0x%llx cannot be imported (%s)", static_cast<void*>(p->base), static_cast<unsigned long long>(p->size),
-                !dev.features().external_memory_host ? "VK_EXT_external_memory_host is missing" : "no storage");
+                !dev.features().external_memory_host ? "VK_EXT_external_memory_host is missing"
+                : !host_import_ok(dev)            ? "this driver refuses a host pointer (see the probe line)"
+                                                  : "no storage");
         return g;
     }
     const uint64_t align = std::max<uint64_t>(dev.limits_ext().min_imported_host_alignment, 4096);
