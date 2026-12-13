@@ -13,6 +13,7 @@ mod build_notes;
 mod build_versioning;
 mod build_versioning_cli;
 mod cheats;
+mod compat;
 mod config;
 mod cpu;
 mod crash;
@@ -537,6 +538,24 @@ impl App {
                 }
                 "--screenshot" => {
                     app.screenshot = args.get(i + 1).map(|p| (std::path::PathBuf::from(p), 0))
+                }
+                // `--compat PATH` asks Trinity's compatibility service what a
+                // package holds and prints its answer: the same report the
+                // Mods page shows, for a script or a bug report. Exit 0 when
+                // the package can be installed, 2 when it cannot.
+                "--compat" => {
+                    if let Some(path) = args.get(i + 1) {
+                        match compat::analyze(std::path::Path::new(path), None) {
+                            Ok(report) => {
+                                print!("{}", report.text());
+                                std::process::exit(if report.installable { 0 } else { 2 });
+                            }
+                            Err(e) => {
+                                eprintln!("--compat: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
                 }
                 // `--preview PATH` prints what the launcher makes of a package
                 // and exits: the same classification the Mods page shows, for

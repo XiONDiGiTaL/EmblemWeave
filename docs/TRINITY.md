@@ -159,6 +159,22 @@ collapsed header, expanded section, live check, reinstall, preserved settings,
 retained backup, and `files verified`. That visual check used the launcher UI;
 it did not click through every state or test gameplay.
 
+## Compatibility analysis
+
+The launcher does not keep its own compatibility database. It asks Trinity's `trinity-compat` tool what a package
+holds and shows that answer, so a package the launcher accepts is a package Trinity's other hosts recognise. The tool
+lives beside the launcher, in its `tools` folder, or in the managed tools folder; `EMBLEMWEAVE_COMPAT` points at a
+development build. `EmblemWeave --compat PATH` prints the same report for a script or a bug report, and exits 0 when
+the package can be installed and 2 when it cannot.
+
+The classes are `direct`, `preparation`, `build-integration`, `runtime-integration`, `native-port-required` and
+`unsupported`. A package takes the class of its most demanding installable part, and a part that cannot be used is
+listed without hiding the parts that can. Trinity's `docs/COMPAT.md` is the contract.
+
+What this does not do: it does not convert an emulator mod into a native one, it does not map an original executable
+address onto a translated executable, and it does not make an NRO plugin or an emulator memory patch work. Those are
+reported as `native-port-required` or `unsupported`.
+
 ## Limits
 
 - The updater uses the official stable release channel only; it does not choose
