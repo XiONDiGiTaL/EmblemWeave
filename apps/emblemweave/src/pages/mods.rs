@@ -640,7 +640,13 @@ fn installable(path: &std::path::Path) -> bool {
 /// The files dropped on the launcher this frame. egui reports a drop once, for
 /// the window; the page reads it where its target is drawn.
 fn dropped_paths(ctx: &egui::Context) -> Vec<PathBuf> {
-    ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect())
+    ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .collect()
+    })
 }
 
 /// Look at an archive or folder the user picked or dropped, off the UI thread, and install it: one choice installs
@@ -4441,7 +4447,9 @@ mod tests {
         let mut got = Vec::new();
         let input = egui::RawInput {
             screen_rect: Some(screen),
-            dropped_files: vec![std::sync::Arc::new(RealFile(archive.clone())) as egui::DroppedFileHandle],
+            dropped_files: vec![
+                std::sync::Arc::new(RealFile(archive.clone())) as egui::DroppedFileHandle
+            ],
             ..Default::default()
         };
         let mut output = ctx.run_ui(input, |ui| got = dropped_paths(ui.ctx()));
@@ -4449,7 +4457,10 @@ mod tests {
         output.textures_delta.clear();
 
         assert_eq!(got, vec![archive.clone()], "the page sees the dropped path");
-        assert!(installable(&archive), "a .tar.gz is a drop the page accepts");
+        assert!(
+            installable(&archive),
+            "a .tar.gz is a drop the page accepts"
+        );
 
         // `prepare` stages under the launcher's data folder: point it at the
         // scratch directory, then put the process back as it was, because every
@@ -4457,7 +4468,8 @@ mod tests {
         let previous = std::env::var("RECOMPLAUNCHER_DATA").ok();
         std::env::set_var("RECOMPLAUNCHER_DATA", root.join("data"));
         crate::platform::forget_data_root();
-        let prep = crate::mods::prepare(&archive, crate::mods::Info::default()).expect("the archive unpacks");
+        let prep = crate::mods::prepare(&archive, crate::mods::Info::default())
+            .expect("the archive unpacks");
         match &previous {
             Some(v) => std::env::set_var("RECOMPLAUNCHER_DATA", v),
             None => std::env::remove_var("RECOMPLAUNCHER_DATA"),
@@ -4468,7 +4480,10 @@ mod tests {
             .iter()
             .filter_map(|c| c.romfs.as_ref())
             .any(|d| d.join("trial.txt").is_file());
-        assert!(staged, "the dropped mod's file is staged under the launcher's data folder");
+        assert!(
+            staged,
+            "the dropped mod's file is staged under the launcher's data folder"
+        );
         prep.discard();
         let _ = std::fs::remove_dir_all(&root);
     }

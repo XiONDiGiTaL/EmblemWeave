@@ -65,7 +65,8 @@ pub fn ensure_installed() {}
 
 #[cfg(target_os = "linux")]
 fn install() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("finding this copy of the launcher: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("finding this copy of the launcher: {e}"))?;
     // A symlink in `~/.local/bin` should point the entry at the real file, so moving the link does
     // not break the icon.
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
@@ -88,8 +89,7 @@ fn install() -> Result<(), String> {
     for (size, bytes) in ICONS {
         let path = icon_path(&data, size);
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("creating {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         }
         std::fs::write(&path, bytes).map_err(|e| format!("writing {}: {e}", path.display()))?;
     }
@@ -159,8 +159,14 @@ fn refresh_caches(data: &Path) {
     let applications = data.join("applications");
     let icons = data.join("icons/hicolor");
     let runs: [&[&std::ffi::OsStr]; 4] = [
-        &[std::ffi::OsStr::new("update-desktop-database"), applications.as_os_str()],
-        &[std::ffi::OsStr::new("gtk-update-icon-cache"), icons.as_os_str()],
+        &[
+            std::ffi::OsStr::new("update-desktop-database"),
+            applications.as_os_str(),
+        ],
+        &[
+            std::ffi::OsStr::new("gtk-update-icon-cache"),
+            icons.as_os_str(),
+        ],
         &[std::ffi::OsStr::new("kbuildsycoca6")],
         &[std::ffi::OsStr::new("kbuildsycoca5")],
     ];
@@ -181,8 +187,14 @@ mod tests {
     #[test]
     fn the_entry_runs_this_copy_and_keeps_the_arguments() {
         let text = entry_text(Path::new("/opt/EmblemWeave/EmblemWeave"));
-        assert!(text.contains("Exec=/opt/EmblemWeave/EmblemWeave %U"), "{text}");
-        assert!(text.contains("TryExec=/opt/EmblemWeave/EmblemWeave"), "{text}");
+        assert!(
+            text.contains("Exec=/opt/EmblemWeave/EmblemWeave %U"),
+            "{text}"
+        );
+        assert!(
+            text.contains("TryExec=/opt/EmblemWeave/EmblemWeave"),
+            "{text}"
+        );
         assert!(text.contains("StartupWMClass=EmblemWeave"), "{text}");
         assert!(text.contains("Icon=emblemweave"), "{text}");
     }

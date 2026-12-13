@@ -4515,7 +4515,11 @@ mod layout_tests {
         class: &mut u32,
         ids: &crate::savefile::Ids,
     ) -> egui::FullOutput {
-        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
         let mut out = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 class_picker(ui, ("class", 0usize), class, &ids.classes);
@@ -4532,7 +4536,11 @@ mod layout_tests {
         item: &mut u32,
         ids: &crate::savefile::Ids,
     ) -> egui::FullOutput {
-        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
         let mut out = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 item_picker(ui, ("item", 0usize, 0usize), item, &ids.items);
@@ -4551,12 +4559,13 @@ mod layout_tests {
         let romfs = std::path::PathBuf::from(
             std::env::var("EMBLEMWEAVE_ROMFS").unwrap_or_else(|_| "E:/FEFW/romfs".into()),
         );
-        let save = std::path::PathBuf::from(std::env::var("EMBLEMWEAVE_SAVE").unwrap_or_else(|_| {
-            format!(
-                "{}/EmblemWeave/save/account/0100000000000000706d635257464546/000/Auto",
-                std::env::var("APPDATA").unwrap_or_default()
-            )
-        }));
+        let save =
+            std::path::PathBuf::from(std::env::var("EMBLEMWEAVE_SAVE").unwrap_or_else(|_| {
+                format!(
+                    "{}/EmblemWeave/save/account/0100000000000000706d635257464546/000/Auto",
+                    std::env::var("APPDATA").unwrap_or_default()
+                )
+            }));
         let mut missing = Vec::new();
         if !romfs.join("GameData").is_dir() {
             missing.push(format!(
@@ -4565,7 +4574,10 @@ mod layout_tests {
             ));
         }
         if !save.is_file() {
-            missing.push(format!("the Auto save at {} (EMBLEMWEAVE_SAVE)", save.display()));
+            missing.push(format!(
+                "the Auto save at {} (EMBLEMWEAVE_SAVE)",
+                save.display()
+            ));
         }
         assert!(
             missing.is_empty(),
@@ -4580,11 +4592,21 @@ mod layout_tests {
     }
 
     fn press(pos: egui::Pos2) -> egui::Event {
-        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() }
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        }
     }
 
     fn release(pos: egui::Pos2) -> egui::Event {
-        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() }
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default(),
+        }
     }
 
     #[test]
@@ -4592,7 +4614,10 @@ mod layout_tests {
         let (ids, slot) = real_data();
         assert!(ids.texts_loaded, "the game's English names load");
         let mut units = slot.units(&ids);
-        let Some(unit) = units.iter_mut().find(|u| ids.classes.contains_key(&u.class) && !u.items.is_empty()) else {
+        let Some(unit) = units
+            .iter_mut()
+            .find(|u| ids.classes.contains_key(&u.class) && !u.items.is_empty())
+        else {
             panic!("the save has no unit with a named class and an item");
         };
         let original = unit.class;
@@ -4602,18 +4627,35 @@ mod layout_tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
 
         let out = class_frame(&ctx, screen, Vec::new(), &mut class, &ids);
-        let combo = tree(&out).into_iter().find(|(r, _, _)| r == "ComboBox").expect("the picker is drawn").2;
+        let combo = tree(&out)
+            .into_iter()
+            .find(|(r, _, _)| r == "ComboBox")
+            .expect("the picker is drawn")
+            .2;
         let at = combo.center();
-        class_frame(&ctx, screen, vec![egui::Event::PointerMoved(at), press(at)], &mut class, &ids);
+        class_frame(
+            &ctx,
+            screen,
+            vec![egui::Event::PointerMoved(at), press(at)],
+            &mut class,
+            &ids,
+        );
         let open = class_frame(&ctx, screen, vec![release(at)], &mut class, &ids);
 
         let shown = tree(&open);
-        let current = ids.classes.get(&original).cloned().expect("the save's class has a name");
+        let current = ids
+            .classes
+            .get(&original)
+            .cloned()
+            .expect("the save's class has a name");
         let listed = shown
             .iter()
             .filter(|(r, l, _)| r == "Button" && ids.classes.values().any(|n| n == l))
             .count();
-        assert!(listed > 100, "the popup lists the save's classes, not a stub: {listed}");
+        assert!(
+            listed > 100,
+            "the popup lists the save's classes, not a stub: {listed}"
+        );
         assert!(
             shown.iter().any(|(r, l, _)| r == "Button" && *l == current),
             "the class the save stores is in the list: {current}"
@@ -4621,10 +4663,22 @@ mod layout_tests {
 
         let (label, rect) = shown
             .iter()
-            .find(|(r, l, rect)| r == "Button" && !l.is_empty() && *l != current && rect.center().y > 30.0 && rect.center().y < 300.0)
+            .find(|(r, l, rect)| {
+                r == "Button"
+                    && !l.is_empty()
+                    && *l != current
+                    && rect.center().y > 30.0
+                    && rect.center().y < 300.0
+            })
             .map(|(_, l, r)| (l.clone(), *r))
             .expect("a visible class below the search field");
-        class_frame(&ctx, screen, vec![egui::Event::PointerMoved(rect.center())], &mut class, &ids);
+        class_frame(
+            &ctx,
+            screen,
+            vec![egui::Event::PointerMoved(rect.center())],
+            &mut class,
+            &ids,
+        );
         class_frame(&ctx, screen, vec![press(rect.center())], &mut class, &ids);
         class_frame(&ctx, screen, vec![release(rect.center())], &mut class, &ids);
         assert_eq!(
@@ -4649,9 +4703,19 @@ mod layout_tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
 
         let out = item_frame(&ctx, screen, Vec::new(), &mut item, &ids);
-        let combo = tree(&out).into_iter().find(|(r, _, _)| r == "ComboBox").expect("the picker is drawn").2;
+        let combo = tree(&out)
+            .into_iter()
+            .find(|(r, _, _)| r == "ComboBox")
+            .expect("the picker is drawn")
+            .2;
         let at = combo.center();
-        item_frame(&ctx, screen, vec![egui::Event::PointerMoved(at), press(at)], &mut item, &ids);
+        item_frame(
+            &ctx,
+            screen,
+            vec![egui::Event::PointerMoved(at), press(at)],
+            &mut item,
+            &ids,
+        );
         let open = item_frame(&ctx, screen, vec![release(at)], &mut item, &ids);
 
         let shown = tree(&open);
@@ -4663,10 +4727,18 @@ mod layout_tests {
 
         let (label, rect) = shown
             .iter()
-            .find(|(r, l, rect)| r == "Button" && !l.is_empty() && rect.center().y > 30.0 && rect.center().y < 320.0)
+            .find(|(r, l, rect)| {
+                r == "Button" && !l.is_empty() && rect.center().y > 30.0 && rect.center().y < 320.0
+            })
             .map(|(_, l, r)| (l.clone(), *r))
             .expect("a visible item below the search field");
-        item_frame(&ctx, screen, vec![egui::Event::PointerMoved(rect.center())], &mut item, &ids);
+        item_frame(
+            &ctx,
+            screen,
+            vec![egui::Event::PointerMoved(rect.center())],
+            &mut item,
+            &ids,
+        );
         item_frame(&ctx, screen, vec![press(rect.center())], &mut item, &ids);
         item_frame(&ctx, screen, vec![release(rect.center())], &mut item, &ids);
         assert_eq!(
