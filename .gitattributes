@@ -1,2 +1,9 @@
+# Store line endings as LF in the repository and check text files out as LF.
+# A working tree copy with CRLF endings then compares equal to its committed
+# text, so it never shows as a change and never blocks a merge or a
+# fast-forward. Later matching rules win, so the specific rules come after
+# this one.
+* text=auto eol=lf
+
 /upscalers/ffmpeg/*.dll binary
 *.sh text eol=lf
