@@ -31,10 +31,30 @@ jobs:
           repository: XiONDiGiTaL/Trinity
           ref: 4c1cf1937e31de7103baddf234ef00a83fe6c810
           path: Trinity
+      # The launcher mirrors Trinity's C tables by hand, so the layout test
+      # compares them with Trinity's headers. This checkout sits beside the
+      # repository, where the test looks, and follows main rather than the pin
+      # above: a header change must fail this pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: XiONDiGiTaL/Trinity
+          ref: main
+          path: ../Trinity
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
+      # The layout test compiles a small probe against Trinity's headers, so
+      # this job needs a C++ compiler on PATH. vcvars64 puts cl.exe, INCLUDE and
+      # LIB there; without it the test would skip and the reference target would
+      # not catch a header change.
       - name: Run the launcher test suite
+        shell: cmd
         env:
           RUST_BACKTRACE: 1
           TRINITY_ROOT: ${{ github.workspace }}/Trinity
-        run: cargo test -p emblemweave --locked
+          TRINITY_LAYOUT_REQUIRED: 1
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
+          if not defined VSPATH (echo no Visual Studio C++ tools & exit /b 1)
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cargo test -p emblemweave --locked

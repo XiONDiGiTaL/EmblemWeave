@@ -332,6 +332,40 @@ int main() {
         std::env::var_os("TRINITY_LAYOUT_REQUIRED").is_some()
     }
 
+    /// The command that builds the probe with `name`, and the binary it writes.
+    /// `cl` takes MSVC flags; every other compiler takes the GCC ones.
+    fn build_command(
+        name: &str,
+        include: &Path,
+        source: &Path,
+        dir: &Path,
+    ) -> (Vec<std::ffi::OsString>, PathBuf) {
+        if name == "cl" {
+            let exe = dir.join("probe.exe");
+            let args = vec![
+                "/nologo".into(),
+                "/std:c++17".into(),
+                "/EHsc".into(),
+                format!("/I{}", include.display()).into(),
+                source.as_os_str().to_owned(),
+                format!("/Fe:{}", exe.display()).into(),
+                format!("/Fo{}\\", dir.display()).into(),
+            ];
+            (args, exe)
+        } else {
+            let exe = dir.join("probe");
+            let args = vec![
+                "-std=c++17".into(),
+                "-I".into(),
+                include.as_os_str().to_owned(),
+                source.as_os_str().to_owned(),
+                "-o".into(),
+                exe.as_os_str().to_owned(),
+            ];
+            (args, exe)
+        }
+    }
+
     #[test]
     fn the_rust_tables_match_trinity_headers() {
         let Some(include) = trinity_include() else {
@@ -342,41 +376,39 @@ int main() {
             println!("SKIP no Trinity headers in this tree");
             return;
         };
-        let compiler = ["c++", "g++", "clang++"].into_iter().find(|name| {
-            std::process::Command::new(name)
-                .arg("--version")
-                .output()
-                .map(|out| out.status.success())
-                .unwrap_or(false)
-        });
-        let Some(compiler) = compiler else {
-            assert!(
-                !layout_required(),
-                "TRINITY_LAYOUT_REQUIRED is set but no C++ compiler was found"
-            );
-            println!("SKIP no C++ compiler to read the headers with");
-            return;
-        };
         let dir = std::env::temp_dir().join("emblemweave-compat-layout");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("probe.cpp");
         std::fs::write(&source, PROBE).unwrap();
-        let binary = dir.join("probe");
-        let built = std::process::Command::new(compiler)
-            .arg("-std=c++17")
-            .arg("-I")
-            .arg(&include)
-            .arg(&source)
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .expect("the compiler runs");
-        assert!(
-            built.status.success(),
-            "the layout probe does not compile: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
+
+        // The first compiler that builds the probe wins. `cl` is what a Windows
+        // runner has once its developer environment is on PATH.
+        let mut failures = Vec::new();
+        let mut binary = None;
+        for name in ["c++", "g++", "clang++", "cl"] {
+            let (args, out) = build_command(name, &include, &source, &dir);
+            match std::process::Command::new(name).args(&args).output() {
+                Ok(output) if output.status.success() && out.is_file() => {
+                    binary = Some(out);
+                    break;
+                }
+                Ok(output) => failures.push(format!(
+                    "{name}: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )),
+                Err(error) => failures.push(format!("{name}: {error}")),
+            }
+        }
+        let Some(binary) = binary else {
+            assert!(
+                !layout_required(),
+                "TRINITY_LAYOUT_REQUIRED is set but no C++ compiler built the probe:\n{}",
+                failures.join("\n")
+            );
+            println!("SKIP no C++ compiler to read the headers with");
+            return;
+        };
         let run = std::process::Command::new(&binary)
             .output()
             .expect("the probe runs");
@@ -424,6 +456,39 @@ int main() {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_probe_command_matches_the_compiler() {
+        let (args, exe) = build_command(
+            "cl",
+            Path::new("inc"),
+            Path::new("src.cpp"),
+            Path::new("dir"),
+        );
+        assert!(exe.ends_with("probe.exe"), "{exe:?}");
+        let text: Vec<String> = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(text.iter().any(|arg| arg == "/std:c++17"), "{text:?}");
+        assert!(text.iter().any(|arg| arg.starts_with("/I")), "{text:?}");
+        assert!(text.iter().any(|arg| arg.starts_with("/Fe:")), "{text:?}");
+        assert!(text.iter().any(|arg| arg.starts_with("/Fo")), "{text:?}");
+
+        let (args, exe) = build_command(
+            "c++",
+            Path::new("inc"),
+            Path::new("src.cpp"),
+            Path::new("dir"),
+        );
+        assert!(exe.ends_with("probe"), "{exe:?}");
+        let text: Vec<String> = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(text.iter().any(|arg| arg == "-std=c++17"), "{text:?}");
+        assert!(text.iter().any(|arg| arg == "-o"), "{text:?}");
     }
 
     #[test]

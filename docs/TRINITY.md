@@ -184,8 +184,9 @@ but does not publish the interface is treated as absent, and the tool answers.
 
 The launcher copies Trinity's C tables into Rust by hand, so a layout change would be a silent memory bug. A build-time
 check fails when a size, an offset or a version constant moves, and a test compiles a small probe against Trinity's
-headers and compares every number. The Linux workflow checks out Trinity beside this repository, following `main`, and
-sets `TRINITY_LAYOUT_REQUIRED=1`, so a header change fails the pull request instead of skipping.
+headers and compares every number. Both launcher jobs check out Trinity beside this repository, following `main`, and
+set `TRINITY_LAYOUT_REQUIRED=1`, so a header change fails the pull request instead of skipping. The Windows job puts
+the Visual Studio C++ tools on PATH first, so `cl` builds the probe there; the Linux job uses `c++`.
 
 The tool travels with the launcher, the way Trinity Core and `trinity-modweave` do: the build embeds
 `assets/compat/trinity-compat` (or `trinity-compat.exe` on Windows) and the launcher writes it to
