@@ -171,6 +171,15 @@ The classes are `direct`, `preparation`, `build-integration`, `runtime-integrati
 `unsupported`. A package takes the class of its most demanding installable part, and a part that cannot be used is
 listed without hiding the parts that can. Trinity's `docs/COMPAT.md` is the contract.
 
+Each installed row shows the class as `Trinity: <class>` and, under it, the reason every part gives. The install
+review shows the same report for the choice being installed, so a package is described once, by Trinity, before and
+after it is installed. The question runs off the UI thread and is asked once per folder; a folder that changes is
+asked again. When the tool is missing the row says `Trinity: unavailable` and names the reason: the page does not fall
+back to a classification of its own.
+
+The page still uses its own scan to decide what to *do*: which rows are code mods, which need a build, and which
+files an install writes. That is the installer's job, not a compatibility claim.
+
 What this does not do: it does not convert an emulator mod into a native one, it does not map an original executable
 address onto a translated executable, and it does not make an NRO plugin or an emulator memory patch work. Those are
 reported as `native-port-required` or `unsupported`.

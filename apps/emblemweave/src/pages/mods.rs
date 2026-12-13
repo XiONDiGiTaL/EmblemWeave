@@ -161,7 +161,42 @@ pub struct Ui {
     weaving: Vec<(String, Slot<crate::modweave::Outcome>)>,
     /// What trinity-modweave answered for each shared file, by the same path.
     woven: HashMap<String, crate::modweave::Outcome>,
+    /// Trinity's compatibility report for each folder the page asked about, by
+    /// folder path. Asked once per folder, and asked again when the folder
+    /// changes: the page keeps no classification of its own.
+    compat: HashMap<PathBuf, CompatEntry>,
+    /// The game build the compatibility question needs, read at most every
+    /// [`BUILD_ID_TTL`] rather than on every frame.
+    build_id: Option<(std::time::Instant, Option<String>)>,
 }
+
+/// One folder's compatibility question: the folder's stamp when it was asked,
+/// the job, and Trinity's answer once it arrives.
+struct CompatEntry {
+    stamp: Option<std::time::SystemTime>,
+    slot: Slot<crate::compat::Report>,
+    report: Option<Result<crate::compat::Report, String>>,
+}
+
+/// What the page shows for one folder. Owned, so a row can draw it while the
+/// page keeps its own state.
+#[derive(Clone, Debug, PartialEq)]
+enum CompatLine {
+    /// The question is running.
+    Pending,
+    /// Trinity answered: the class, the summary, and the reason each part gives.
+    Ready {
+        label: String,
+        summary: String,
+        reasons: Vec<String>,
+        unsupported: Vec<String>,
+    },
+    /// The tool is missing or failed. The page says so instead of guessing.
+    Failed(String),
+}
+
+/// How long a read game build id is reused.
+const BUILD_ID_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long the pointer (or keyboard focus) rests on a title before its card
 /// shows, so passing over a list does not flash cards.
@@ -502,6 +537,69 @@ fn compute_scan(dir: &std::path::Path, deep: Option<Deep>) -> (Scan, Deep) {
         running: crate::platform::game_running(),
     };
     (scan, deep)
+}
+
+/// The game build the compatibility question compares a patch against, read
+/// from the player's own dump and reused for [`BUILD_ID_TTL`].
+fn host_build(ui: &mut Ui) -> Option<String> {
+    if let Some((at, value)) = &ui.build_id {
+        if at.elapsed() < BUILD_ID_TTL {
+            return value.clone();
+        }
+    }
+    let value = crate::engine::root().and_then(|root| {
+        crate::patches::main_build_id(&root.join("game").join("dump").join("exefs").join("main"))
+    });
+    ui.build_id = Some((std::time::Instant::now(), value.clone()));
+    value
+}
+
+/// Trinity's answer for one folder. The question runs off the UI thread, is
+/// asked once per folder, and is asked again when the folder changes.
+fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
+    let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let stale = ui
+        .compat
+        .get(path)
+        .map(|e| e.stamp != stamp)
+        .unwrap_or(true);
+    if stale {
+        let folder = path.to_path_buf();
+        let build = build.map(str::to_string);
+        let slot = spawn(move || crate::compat::analyze(&folder, build.as_deref()));
+        ui.compat.insert(
+            path.to_path_buf(),
+            CompatEntry {
+                stamp,
+                slot,
+                report: None,
+            },
+        );
+    }
+    let entry = ui
+        .compat
+        .get_mut(path)
+        .expect("the entry was just inserted");
+    if entry.report.is_none() {
+        if let Some(done) = entry.slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            entry.report = Some(done);
+        }
+    }
+    match &entry.report {
+        None => CompatLine::Pending,
+        Some(Err(e)) => CompatLine::Failed(e.clone()),
+        Some(Ok(report)) => CompatLine::Ready {
+            label: report.label().to_string(),
+            summary: report.summary.clone(),
+            reasons: report
+                .components
+                .iter()
+                .map(|c| c.reason.clone())
+                .filter(|r| !r.is_empty())
+                .collect(),
+            unsupported: report.unsupported.clone(),
+        },
+    }
 }
 
 fn spawn<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Slot<T> {
@@ -1985,6 +2083,32 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
         .as_ref()
         .map(|s| s.installed.clone())
         .unwrap_or_default();
+    // Trinity's answer for each choice of the question at the front, asked
+    // before the question is borrowed mutably below.
+    let review_compat: Vec<CompatLine> = {
+        let roots: Vec<Option<PathBuf>> = match app.mods_ui.asks.front() {
+            Some(Ask::Variant { p, .. }) => p
+                .choices
+                .iter()
+                .map(|c| {
+                    c.romfs
+                        .as_deref()
+                        .or(c.exefs.as_deref())
+                        .and_then(|p| p.parent())
+                        .map(Path::to_path_buf)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let build = host_build(&mut app.mods_ui);
+        roots
+            .into_iter()
+            .map(|root| match root {
+                Some(root) => compat_line(&mut app.mods_ui, &root, build.as_deref()),
+                None => CompatLine::Failed("the choice has no folder to read".into()),
+            })
+            .collect()
+    };
     match app.mods_ui.asks.front_mut()? {
         Ask::File {
             m,
@@ -2231,13 +2355,49 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         widgets::pill(ui, &p, "Console / emulator", Tone::Warn);
                                     }
                                 });
-                                // What it is, from its files: the same classification the install uses.
-                                ui.label(RichText::new(c.report.summary()).size(12.0).color(p.muted));
-                                if let Some(b) = &c.report.build {
-                                    ui.label(RichText::new(format!("its patch is for game build {b}")).size(11.5).color(p.muted));
-                                }
-                                for u in &c.report.unsupported {
-                                    ui.label(RichText::new(format!("not installed: {u}")).size(11.5).color(p.warn));
+                                // Trinity's answer for this choice's folder: the
+                                // same report the installed row shows.
+                                let compat = review_compat
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or(CompatLine::Pending);
+                                match &compat {
+                                    CompatLine::Pending => {
+                                        ui.label(
+                                            RichText::new("Trinity: checking…")
+                                                .size(12.0)
+                                                .color(p.muted),
+                                        );
+                                    }
+                                    CompatLine::Failed(e) => {
+                                        ui.label(
+                                            RichText::new(format!("Trinity: unavailable ({e})"))
+                                                .size(12.0)
+                                                .color(p.warn),
+                                        );
+                                    }
+                                    CompatLine::Ready {
+                                        label,
+                                        summary,
+                                        reasons,
+                                        unsupported,
+                                    } => {
+                                        ui.label(
+                                            RichText::new(format!("Trinity: {label}  ·  {summary}"))
+                                                .size(12.0)
+                                                .color(p.muted),
+                                        );
+                                        for r in reasons {
+                                            ui.label(RichText::new(r.clone()).size(11.5).color(p.muted));
+                                        }
+                                        for u in unsupported {
+                                            ui.label(
+                                                RichText::new(format!("not installed: {u}"))
+                                                    .size(11.5)
+                                                    .color(p.warn),
+                                            );
+                                        }
+                                    }
                                 }
                                 for (m, n) in mods::shared_with(c, &installed) {
                                     ui.label(
@@ -2856,35 +3016,44 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     if m.info.no_updates && m.info.gamebanana_id.is_some() {
                         bits.push("updates not checked".into());
                     }
-                    // What the folder actually holds, from its files. A code
-                    // mod needs no romfs folder, and a metadata-only or empty
-                    // folder gets its own words rather than a mod warning.
-                    let missing = missing_code.iter().find(|(name, _)| name == &m.name).map(|(_, n)| *n);
-                    let sites_word = |n: usize| format!("{n} hook site{}", if n == 1 { "" } else { "s" });
-                    match m.kind {
-                        mods::Kind::RomFs => bits.push("RomFS: game files".into()),
-                        mods::Kind::Code => bits.push(match missing {
-                            Some(n) => format!("code mod: needs Build the game ({})", sites_word(n)),
-                            None => "code mod".into(),
-                        }),
-                        mods::Kind::Patch => bits.push("patch: applies when the game is built".into()),
-                        mods::Kind::Combined => {
-                            bits.push(match missing {
-                                Some(n) => format!("RomFS + code: needs Build the game ({})", sites_word(n)),
-                                None => "RomFS + code mod".into(),
-                            });
-                            if m.has_patches {
-                                bits.push("patch: applies when the game is built".into());
-                            }
-                        }
-                        mods::Kind::Runtime => bits.push("bundled runtime component".into()),
-                        mods::Kind::MetadataOnly => bits.push("metadata only: no romfs, code or patch files".into()),
-                        mods::Kind::Empty => bits.push("empty folder: nothing for the game to load".into()),
+                    // Trinity's answer, not the page's own guess: the class and
+                    // the reason each part gives. A missing tool is said out
+                    // loud rather than replaced by a second opinion.
+                    let build = host_build(&mut app.mods_ui);
+                    let compat = compat_line(&mut app.mods_ui, &m.path, build.as_deref());
+                    match &compat {
+                        CompatLine::Pending => bits.push("Trinity: checking…".into()),
+                        CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
+                        CompatLine::Ready { label, .. } => bits.push(format!("Trinity: {label}")),
+                    }
+                    // A code mod whose hook sites the built game lacks still needs
+                    // a build: that is a build fact, not a compatibility class.
+                    let missing = missing_code
+                        .iter()
+                        .find(|(name, _)| name == &m.name)
+                        .map(|(_, n)| *n);
+                    if let Some(n) = missing {
+                        bits.push(format!(
+                            "needs Build the game ({n} hook site{})",
+                            if n == 1 { "" } else { "s" }
+                        ));
                     }
                     if m.has_code && !m.is_trinity_core() && m.api == mods::Api::Trinity {
                         bits.push("Trinity / NXP".into());
                     }
                     ui.label(RichText::new(bits.join("  ·  ")).size(12.5).color(p.muted));
+                    if let CompatLine::Ready {
+                        reasons, unsupported, ..
+                    } = &compat
+                    {
+                        let mut why: Vec<String> = reasons.clone();
+                        for u in unsupported {
+                            why.push(format!("not usable: {u}"));
+                        }
+                        if !why.is_empty() {
+                            ui.label(RichText::new(why.join("  ·  ")).size(11.5).color(p.muted));
+                        }
+                    }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // A switched-off code mod is not loaded, so it can go while the game runs.
