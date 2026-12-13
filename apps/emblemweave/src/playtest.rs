@@ -133,6 +133,11 @@ pub struct Report {
     pub waited: Duration,
     /// The engine's last log line, so a failed start reports its own reason.
     pub last_log_line: Option<String>,
+    /// How many of this run's log lines said a draw was skipped for want of a translated
+    /// shader, or that the cache has no readable `results.tsv`.
+    pub shader_skips: usize,
+    /// The first of those lines, as the engine wrote it.
+    pub shader_note: Option<String>,
 }
 
 impl Report {
@@ -152,6 +157,15 @@ impl Report {
             out.push(format!(
                 "the engine presented no frame in {} s{hint}",
                 self.waited.as_secs()
+            ));
+        }
+        // A frame at 60 fps with a black picture is not a pass: the engine says it found no
+        // translated shader, so every draw was skipped and only the last clear is on screen.
+        if let Some(note) = &self.shader_note {
+            out.push(format!(
+                "the engine skipped draws and the picture stays black: {} log line(s) say a shader \
+                 is missing, first: {note}",
+                self.shader_skips
             ));
         }
         if !self.alive {
@@ -294,6 +308,30 @@ fn yes_no(value: bool) -> &'static str {
 /// How many times the engine wrote its once-a-second frame-rate line.
 fn frame_lines(text: &str) -> usize {
     text.matches("gfx: fps ").count()
+}
+
+/// The engine lines that say the picture cannot be drawn: a cache with no readable
+/// `results.tsv`, a program whose shader is not in it, or the count of blocks with no SPIR-V.
+/// The first such line is returned with the number of lines that said it, so a run that logged
+/// frames and skipped every draw reports the reason instead of a pass.
+fn shader_skips(text: &str) -> (usize, Option<String>) {
+    let mut count = 0;
+    let mut first = None;
+    for line in text.lines() {
+        let said = line.contains("no readable results.tsv")
+            || line.contains("no translated shader for block")
+            || line.contains("have no translated shader")
+            || line.contains("shader blocks with no SPIR-V")
+            || line.contains("every draw is skipped")
+            || line.contains("Draw they belong to is skipped");
+        if said {
+            count += 1;
+            if first.is_none() {
+                first = Some(line.trim().to_string());
+            }
+        }
+    }
+    (count, first)
 }
 
 /// The newest frame rate in `text`, from the engine's `gfx: fps N` line.
@@ -623,6 +661,7 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
         crate::cheats::process::Process::open(pid).is_some_and(|game| game.alive())
     });
     let tail = new_log_text(log.as_deref(), from);
+    let (skips, note) = shader_skips(&tail);
     let mut report = Report {
         pid: Some(pid),
         fps,
@@ -631,6 +670,8 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
         log,
         waited: started.elapsed(),
         last_log_line: last_log_line(&tail),
+        shader_skips: skips,
+        shader_note: note,
         ..Report::default()
     };
     probe_memory(&mut report, pid);
@@ -837,6 +878,66 @@ mod tests {
         assert!(text.contains(&"fps=10.4".to_string()));
         assert!(text.contains(&"guest_mib=3072".to_string()));
         assert!(text.contains(&"result=pass".to_string()));
+    }
+
+    /// The engine's own sentences about a cache it cannot use are found, so a run that logged
+    /// frames and drew nothing is not a pass.
+    #[test]
+    fn the_engine_lines_that_say_the_picture_is_black_are_found() {
+        let no_cache = "  0.6 W t1 nvn] shader cache /x/work/shaders/spirv: no readable results.tsv, so every \
+                        draw is skipped and the picture stays black (the launcher's native build writes this cache)";
+        assert_eq!(
+            shader_skips(no_cache),
+            (1, Some(no_cache.trim().to_string()))
+        );
+        let block = "  0.7 W t1 nvn] nvnProgramSetShaders: no translated shader for block 3f9a; program not linked";
+        assert_eq!(shader_skips(block).0, 1);
+        let many = "  0.8 E t1 nvn] more programs than this log lists have no translated shader. Every draw they belong to is skipped";
+        assert_eq!(shader_skips(many).0, 1);
+        let presented =
+            "  0.9 E t1 nvn] the first presented frame has 12 shader blocks with no SPIR-V";
+        assert_eq!(shader_skips(presented).0, 1);
+        // Two misses in one run are counted, and the first is the line reported.
+        let both = format!("{block}\n{no_cache}\n");
+        assert_eq!(shader_skips(&both).0, 2);
+        assert!(shader_skips(&both)
+            .1
+            .unwrap()
+            .contains("no translated shader"));
+        // A healthy run says none of it.
+        assert_eq!(
+            shader_skips("nvn: shader cache /x: 12088 records\ngfx: fps 60.0\n"),
+            (0, None)
+        );
+    }
+
+    /// A picture that stays black while the frame counter runs is a failed run, with the
+    /// engine's reason in it.
+    #[test]
+    fn a_black_window_is_a_problem_not_a_pass() {
+        let report = Report {
+            pid: Some(4242),
+            fps: Some(60.0),
+            frame_lines: 30,
+            regions: 12,
+            bytes: 3 << 30,
+            read_ok: true,
+            alive: true,
+            cheat: Some(a_cheat_write()),
+            shader_skips: 9,
+            shader_note: Some(
+                "nvn: shader cache /x: no readable results.tsv, so every draw is skipped and the picture stays black"
+                    .into(),
+            ),
+            ..Report::default()
+        };
+        assert!(!report.ok());
+        let problems = report.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("black"), "{problems:?}");
+        assert!(problems[0].contains("9 log line"), "{problems:?}");
+        assert!(problems[0].contains("results.tsv"), "{problems:?}");
+        assert!(report.lines().contains(&"result=fail".to_string()));
     }
 
     #[test]
