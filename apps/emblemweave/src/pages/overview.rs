@@ -68,12 +68,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         if !version.is_empty() {
                             widgets::pill(ui, &p, &format!("Version {version}"), Tone::Neutral);
                         }
-                        let target = if cfg!(target_os = "linux") {
-                            "Nintendo Switch 2 → Windows engine through Proton"
-                        } else {
-                            "Nintendo Switch 2 → Windows x64"
-                        };
-                        widgets::pill(ui, &p, target, Tone::Accent);
+                        widgets::pill(ui, &p, crate::engine::target_label(), Tone::Accent);
                     });
                     ui.add_space(theme::SPACE_S);
                     ui.label(

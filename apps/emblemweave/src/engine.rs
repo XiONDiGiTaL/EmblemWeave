@@ -470,6 +470,39 @@ pub fn game_folder() -> Option<PathBuf> {
     game_exe(&root).parent().map(Path::to_path_buf)
 }
 
+/// The chip under the title says what this install actually runs. The engine the
+/// launcher starts decides it: a native Linux build needs no compatibility runner,
+/// so it must not claim Proton, and a shipped `fefw.exe` runs through Proton,
+/// umu-run or Wine.
+pub fn target_label() -> &'static str {
+    #[cfg(windows)]
+    {
+        "Nintendo Switch 2 · Windows x64"
+    }
+    #[cfg(not(windows))]
+    {
+        // A launcher-only archive has no engine at all, and Play stays disabled: the
+        // chip says so instead of naming a runner that is not there.
+        root().map_or("Nintendo Switch 2 · no engine", |root| {
+            target_label_for(&game_exe(&root))
+        })
+    }
+}
+
+/// The chip's words for one executable, split out so a test can name both forms
+/// without a build folder.
+#[cfg(not(windows))]
+fn target_label_for(exe: &Path) -> &'static str {
+    let windows_image = exe
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    if windows_image {
+        "Nintendo Switch 2 · Windows engine through Proton"
+    } else {
+        "Nintendo Switch 2 · native Linux engine"
+    }
+}
+
 /// A build is finished only when the executable `ready()` looks for is on disk. The build script can exit 0 without writing it
 /// (an up-to-date target whose output was deleted, a build folder cached for another configuration, an antivirus quarantine),
 /// and the old code then marked stage 5 done, wrote `fefw.ini`, reported "the game is built and ready to play" and left Play
@@ -8942,6 +8975,26 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chip named Proton on a native Linux archive, which runs no Windows
+    /// image and needs no runner. It follows the engine the launcher starts.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_target_chip_follows_the_engine_that_runs() {
+        assert_eq!(
+            target_label_for(Path::new("/a/game-build/fefw/build/release/fefw")),
+            "Nintendo Switch 2 · native Linux engine"
+        );
+        assert_eq!(
+            target_label_for(Path::new("/a/game-build/fefw/build/release/fefw.exe")),
+            "Nintendo Switch 2 · Windows engine through Proton"
+        );
+        assert_eq!(
+            target_label_for(Path::new("/a/release/FEFW.EXE")),
+            "Nintendo Switch 2 · Windows engine through Proton",
+            "a shipped Windows image is a Windows image whatever its case"
+        );
+    }
 
     /// A native run reads Linux paths. A `Z:` value there made the engine look for
     /// `<run>/Z:/…/mods`, which does not exist, so the game loaded no mods.
