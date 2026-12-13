@@ -368,6 +368,9 @@ def main(argv: list[str] | None = None) -> int:
             "tools/shaders/README.md",
             # The extractor's Python packages, installed into a venv on first use.
             "recomp/requirements-player.txt",
+            # The first start also writes the uncompressed main the engine reads.
+            "tools/nso/prepare_exefs.py",
+            "tools/nso/nso_unpack.py",
         ]
         if args.native:
             shader_tools += [

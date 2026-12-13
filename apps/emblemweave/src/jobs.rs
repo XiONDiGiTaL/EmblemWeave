@@ -52,6 +52,8 @@ pub enum JobResult {
     Engine(PathBuf),
     /// Game Setup's folder check: the overlay written for a packed package, when one was needed.
     Repaired(Option<PathBuf>),
+    /// The first start's preparation finished; the number of shader blocks in the cache.
+    Shaders(usize),
     /// The optional D3D11VA movie runtime was downloaded and installed.
     VideoRuntime(PathBuf),
     /// The carried build toolchain's damaged pieces were fetched again.
@@ -86,6 +88,8 @@ pub enum JobKind {
     Engine,
     /// The one-click check on Game Setup: reads the package and writes the files it cannot serve in place.
     Repair,
+    /// The first start on a fresh install: the uncompressed `main`, then the shader cache.
+    Shaders,
     /// Downloads and verifies the optional FFmpeg/D3D11VA movie runtime.
     VideoRuntime,
     /// Re-fetches the carried build-tool pieces an antivirus quarantine partly removed.
@@ -101,6 +105,7 @@ impl JobKind {
             JobKind::Boot => "Running the game",
             JobKind::Engine => "Building the game",
             JobKind::Repair => "Checking the game folder",
+            JobKind::Shaders => "Preparing the game for its first start",
             JobKind::VideoRuntime => "Installing the D3D11VA runtime",
             JobKind::Toolchain => "Repairing the build tools",
         }
@@ -114,6 +119,7 @@ impl JobKind {
             JobKind::Boot => "boot",
             JobKind::Engine => "engine",
             JobKind::Repair => "repair",
+            JobKind::Shaders => "shaders",
             JobKind::VideoRuntime => "video-runtime",
             JobKind::Toolchain => "toolchain",
         }
@@ -575,6 +581,17 @@ pub fn detect(config: &Config) -> Job {
             ctx.end(0, StageStatus::Done, format!("{} checks", g.checks.len()));
             Ok(JobResult::Detected(Box::new(g)))
         },
+    )
+}
+
+/// The preparation a fresh install needs before its first start: the uncompressed `main` the
+/// engine reads and the SPIR-V cache it draws with, both made from the user's own dump.
+pub fn prepare_shaders(config: &Config) -> Job {
+    let config = config.clone();
+    spawn(
+        JobKind::Shaders,
+        &crate::engine::PREPARE_STAGES,
+        move |ctx| crate::engine::prepare_play(ctx, &config),
     )
 }
 

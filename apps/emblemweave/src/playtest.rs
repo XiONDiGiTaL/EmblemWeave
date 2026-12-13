@@ -601,6 +601,13 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
     if let Some(game) = options.game.as_deref() {
         apply_game_arg(&mut config, game)?;
     }
+    // A fresh install needs the uncompressed main and the shader cache before a start can draw.
+    // The Play button runs this as a job; here it runs with the same stages printed, so a run
+    // from the command line reaches the same state. The report lines are unchanged.
+    if crate::engine::play_needs_preparation(&config) {
+        let ctx = crate::jobs::console(&crate::engine::PREPARE_STAGES);
+        crate::engine::prepare_play(&ctx, &config)?;
+    }
     let log = crate::engine::run_dir().map(|dir| dir.join("fefw.log"));
     let from = log
         .as_ref()

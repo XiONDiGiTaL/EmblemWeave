@@ -196,6 +196,12 @@ It prints each stage result and exits 0 only when the cache is complete and vali
 built engine beside it, or without the extractor, the validator and the translator, it says which
 of them is missing instead of starting.
 
+**Play** on a freshly extracted package does the same work once, before the first start: it writes
+the uncompressed `main` the engine reads and translates the dump's shaders into
+`work/shaders/spirv`, then starts the game by itself. The steps show in the Activity panel, and a
+later press of Play starts at once because the cache is complete. `--play` runs the same
+preparation when it is needed, before it starts the game, and prints the same report lines.
+
 The Windows build and the Proton path are unchanged.
 
 ### 3.3 Shader cache on its own

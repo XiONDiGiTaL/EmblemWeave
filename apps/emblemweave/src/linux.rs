@@ -155,7 +155,7 @@ fn run_logged(ctx: &crate::jobs::Ctx, label: &str, cmd: &mut Command) -> Result<
 
 /// The native build writes the same two shader directories the Windows build
 /// uses: the extracted corpus and the SPIR-V cache the run configuration names.
-fn shader_paths(root: &Path) -> (PathBuf, PathBuf) {
+pub fn shader_paths(root: &Path) -> (PathBuf, PathBuf) {
     let base = root.join("work").join("shaders");
     (base.join("corpus"), base.join("spirv"))
 }
@@ -542,6 +542,141 @@ pub fn shader_tools_available(root: &Path) -> bool {
             || root
                 .join("tools/shaders/harness/SpirvHarness.csproj")
                 .is_file())
+}
+
+/// The ExeFS the engine reads: the dump's modules with `main` written uncompressed. A compressed
+/// `main` is why a first start can exit in under a second, so it is prepared before the first
+/// Play as well as during a build. A package ships a prepared copy; this keeps it and only runs
+/// the tool when that copy is missing or came from a different ExeFS.
+fn prepare_exefs(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    exefs: &Path,
+    python: &Path,
+) -> Result<PathBuf, String> {
+    let prepared = root.join("game/dump/exefs");
+    let tool = root.join("tools/nso/prepare_exefs.py");
+    if !tool.is_file() || (prepared.join("main").is_file() && !stale_exefs(root, exefs)) {
+        return Ok(if prepared.join("main").is_file() {
+            prepared
+        } else {
+            exefs.to_path_buf()
+        });
+    }
+    std::fs::create_dir_all(&prepared)
+        .map_err(|e| format!("creating {}: {e}", prepared.display()))?;
+    let mut cmd = Command::new(python);
+    cmd.current_dir(root)
+        .arg(&tool)
+        .arg("--exefs")
+        .arg(exefs)
+        .arg("--out")
+        .arg(&prepared);
+    run_logged(ctx, "prepare ExeFS", &mut cmd)?;
+    if !prepared.join("main").is_file() {
+        return Err(format!(
+            "the ExeFS preparation finished without writing {}",
+            prepared.join("main").display()
+        ));
+    }
+    Ok(prepared)
+}
+
+/// Whether the prepared `main` came from a different ExeFS than the one chosen now. The
+/// preparation tool writes `source.txt` beside it; a package ships the copy without one, and
+/// that copy is used as it is.
+fn stale_exefs(root: &Path, exefs: &Path) -> bool {
+    match std::fs::read_to_string(root.join("game/dump/exefs/source.txt")) {
+        Ok(text) => text.trim() != exefs.display().to_string(),
+        Err(_) => false,
+    }
+}
+
+/// Whether the uncompressed `main` the engine reads still has to be made here.
+pub fn needs_prepared_main(root: &Path, exefs: &Path) -> bool {
+    if !root.join("tools/nso/prepare_exefs.py").is_file() {
+        return false;
+    }
+    if !root.join("game/dump/exefs/main").is_file() {
+        return true;
+    }
+    stale_exefs(root, exefs)
+}
+
+/// The first Play on a fresh install: the uncompressed `main` the engine reads, and the SPIR-V
+/// cache it draws with. Both are made from the user's own dump, so a start after this draws its
+/// picture instead of exiting in a second or presenting black frames.
+pub fn prepare_first_play(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    exefs: &Path,
+    romfs: &Path,
+    dlc: Option<&Path>,
+) -> Result<usize, String> {
+    use crate::jobs::StageStatus;
+    if !shader_tools_available(root) {
+        return Err(format!(
+            "this install has no shader tools: the corpus extractor, the cache validator and the translator are not under {}; a package carries them",
+            root.join("tools/shaders").display()
+        ));
+    }
+    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    let python = shader_python(ctx, root)?;
+
+    ctx.start(0);
+    let prepared = prepare_exefs(ctx, root, exefs, &python)?;
+    ctx.end(0, StageStatus::Done, format!("{}", prepared.display()));
+
+    ctx.start(1);
+    let harness = shader_harness(ctx, root)?;
+    ctx.end(
+        1,
+        StageStatus::Done,
+        format!("using {}", harness.program.display()),
+    );
+
+    ctx.start(2);
+    let (romfs_dir, copied) = crate::engine::shader_romfs(root, romfs)?;
+    if let Some((files, bytes)) = copied {
+        ctx.log(format!(
+            "copied {files} shader archives ({:.1} GiB) out of the package: the shader extractor walks a folder, and a .nup or .nx is a file",
+            bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+        ));
+    }
+    let report = translate_shaders(
+        ctx,
+        root,
+        exefs,
+        &prepared.join("main"),
+        &romfs_dir,
+        &harness,
+        &python,
+    )?;
+    ctx.end(
+        2,
+        StageStatus::Done,
+        format!(
+            "{} shaders translated{}",
+            report.expected,
+            report.failed_summary()
+        ),
+    );
+
+    ctx.start(3);
+    let run_dir = data.join("play");
+    let mut config = crate::config::Config::default();
+    config.paths.exefs = prepared.display().to_string();
+    config.paths.romfs = romfs_dir.display().to_string();
+    if let Some(dlc) = dlc {
+        config.paths.dlc = dlc.display().to_string();
+    }
+    ensure_run_config_native(root, &run_dir, &config)?;
+    ctx.end(
+        3,
+        StageStatus::Done,
+        format!("{}", run_dir.join("fefw.ini").display()),
+    );
+    Ok(report.expected)
 }
 
 /// The shader half of a build, for an install that has the shader tools and a built engine but
@@ -1918,6 +2053,49 @@ mod tests {
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::write(&script, b"#!/bin/sh\n").unwrap();
         assert!(recomp_sources(root), "a checkout has the recompiler");
+    }
+
+    /// The first start prepares the uncompressed `main` only when it is missing or came from a
+    /// different ExeFS; a package's own prepared copy is used as it is.
+    #[test]
+    fn the_prepared_main_is_made_only_when_it_is_needed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let exefs = root.join("dump/exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::write(exefs.join("main"), b"NSO0").unwrap();
+
+        assert!(
+            !needs_prepared_main(root, &exefs),
+            "without the preparation tool there is nothing this copy can do"
+        );
+
+        let tool = root.join("tools/nso/prepare_exefs.py");
+        std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        std::fs::write(&tool, b"#prepare\n").unwrap();
+        assert!(
+            needs_prepared_main(root, &exefs),
+            "a copy with no prepared main needs one"
+        );
+
+        let prepared = root.join("game/dump/exefs");
+        std::fs::create_dir_all(&prepared).unwrap();
+        std::fs::write(prepared.join("main"), b"NSO0").unwrap();
+        assert!(
+            !needs_prepared_main(root, &exefs),
+            "a prepared copy without a stamp is a package's own and is used as it is"
+        );
+
+        std::fs::write(prepared.join("source.txt"), exefs.display().to_string()).unwrap();
+        assert!(
+            !needs_prepared_main(root, &exefs),
+            "the same ExeFS is current"
+        );
+        std::fs::write(prepared.join("source.txt"), "/somewhere/else/exefs").unwrap();
+        assert!(
+            needs_prepared_main(root, &exefs),
+            "a prepared copy from another ExeFS is stale"
+        );
     }
 
     #[test]

@@ -8534,6 +8534,62 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
     (warnings, errors)
 }
 
+/// The steps a fresh install runs before its first start.
+pub const PREPARE_STAGES: [&str; 4] = [
+    "Prepare the main",
+    "Shader translator",
+    "Translate the shaders",
+    "Write fefw.ini",
+];
+
+/// Whether this start needs the first-start preparation: an uncompressed `main` the engine can
+/// read, and a complete SPIR-V cache. A fresh extraction has neither, and a start without them
+/// exits in under a second or presents black frames.
+#[cfg(target_os = "linux")]
+pub fn play_needs_preparation(config: &crate::config::Config) -> bool {
+    let Some(root) = root() else { return false };
+    let exefs = Path::new(config.paths.exefs.trim());
+    if crate::linux::needs_prepared_main(&root, exefs) {
+        return true;
+    }
+    if !root.join("work/shaders/programs.bin").is_file() {
+        return true;
+    }
+    let (corpus, spirv) = crate::linux::shader_paths(&root);
+    match shader_report(&corpus, &spirv) {
+        Ok(report) => report.expected == 0 || !report.missing.is_empty(),
+        Err(_) => true,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn play_needs_preparation(_config: &crate::config::Config) -> bool {
+    false
+}
+
+/// Do the preparation `play_needs_preparation` asked for, and answer how many shader blocks the
+/// cache holds. The Play button runs this as a job; `--play` runs it before it starts the game.
+pub fn prepare_play(ctx: &Ctx, config: &crate::config::Config) -> Result<JobResult, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path")?;
+        let exefs = PathBuf::from(config.paths.exefs.trim());
+        let romfs = PathBuf::from(config.paths.romfs.trim());
+        if exefs.as_os_str().is_empty() || romfs.as_os_str().is_empty() {
+            return Err("Choose your extracted game folder on Game Setup first: the run configuration needs ExeFS and RomFS.".into());
+        }
+        let dlc =
+            Some(PathBuf::from(config.paths.dlc.trim())).filter(|p| !p.as_os_str().is_empty());
+        let blocks = crate::linux::prepare_first_play(ctx, &root, &exefs, &romfs, dlc.as_deref())?;
+        return Ok(JobResult::Shaders(blocks));
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (ctx, config);
+        Err("the shader cache is written by the build on this platform; run Build the game".into())
+    }
+}
+
 /// Start the game from the run folder. It runs on its own; the launcher
 /// stays open.
 pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), String> {

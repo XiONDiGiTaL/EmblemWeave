@@ -787,6 +787,7 @@ impl App {
                     )
                 }
             },
+            JobKind::Shaders => jobs::prepare_shaders(&self.config),
             JobKind::Repair => match self.game.nup.clone().or_else(|| self.game.romfs.clone()) {
                 Some(romfs) => jobs::spawn(JobKind::Repair, engine::REPAIR_STAGES, move |ctx| {
                     engine::repair(ctx, romfs)
@@ -810,6 +811,11 @@ impl App {
     /// Play, after preparing the game folder when it needs it: a package that keeps some of its files packed cannot be read in place, so
     /// the same check Game Setup offers runs first, and the game starts on its own the moment that finishes (issue #24).
     pub fn play(&mut self) {
+        // The preparation a fresh install needs is already running: it starts the game when it ends.
+        if self.running(JobKind::Shaders).is_some() {
+            self.play_after_repair = true;
+            return;
+        }
         // A check already on its way (from Game Setup, or an earlier press of Play) is the same work: wait for it rather than starting twice.
         if self.running(JobKind::Repair).is_some() {
             self.play_after_repair = true;
@@ -839,6 +845,18 @@ impl App {
                     return;
                 }
             }
+        }
+        // A freshly extracted install has no uncompressed `main` and no shader cache yet. Both are
+        // made from the player's own dump on this PC before the first start, or the game exits in
+        // under a second or presents black frames.
+        if engine::play_needs_preparation(&self.config) {
+            self.play_after_repair = true;
+            self.notify(
+                "Preparing the game for its first start: the main module and the shaders, then the game starts",
+                Tone::Accent,
+            );
+            self.start(JobKind::Shaders);
+            return;
         }
         let allow_empty = self.allow_empty_play;
         self.allow_empty_play = false;
@@ -940,6 +958,16 @@ impl App {
                         "The build toolchain is repaired. Press Rebuild when you are ready.",
                         Tone::Ok,
                     );
+                }
+                Some(JobResult::Shaders(blocks)) => {
+                    drop(p);
+                    self.notify(
+                        format!("The game is ready: {blocks} shader blocks translated"),
+                        Tone::Ok,
+                    );
+                    if std::mem::take(&mut self.play_after_repair) {
+                        self.play();
+                    }
                 }
                 Some(JobResult::Repaired(overlay)) => {
                     drop(p);
