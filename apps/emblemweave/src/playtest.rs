@@ -367,11 +367,20 @@ fn wait_for_frames(
 
 /// The last line the engine wrote that says something, so a failed start reports the
 /// engine's own reason instead of only that it failed.
+///
+/// Only whole lines are read. A game killed while it writes leaves the tail of a line, and
+/// half a line names nothing: it is dropped, and the whole line before it is reported.
 fn last_log_line(text: &str) -> Option<String> {
-    text.lines()
+    let whole = match text.rfind('\n') {
+        Some(end) => &text[..end],
+        None => "",
+    };
+    whole
+        .lines()
         .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(|line| line.trim().to_string())
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
 }
 
 /// Put the dump named on the command line in place of the saved game. `--play` starts the
@@ -754,6 +763,14 @@ mod tests {
             Some("boot: main is ZBIC-compressed".to_string())
         );
         assert_eq!(last_log_line("\n\n"), None);
+        // A kill while the engine writes leaves the start of a line. It is not a line, so
+        // the whole line before it is the reason, and with no whole line there is none.
+        assert_eq!(
+            last_log_line("boot: ok\n  0.848155 I t80"),
+            Some("boot: ok".to_string())
+        );
+        assert_eq!(last_log_line("  0.848155 I t80"), None);
+        assert_eq!(last_log_line("a line with no end"), None);
     }
 
     #[test]
