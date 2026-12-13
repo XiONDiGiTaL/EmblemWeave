@@ -4581,12 +4581,17 @@ mod layout_tests {
             ));
         }
         if !missing.is_empty() {
-            eprintln!(
-                "skip: the picker tests need {}. Point EMBLEMWEAVE_ROMFS at the romfs folder (which must \
+            // Straight to stderr, not `eprintln!`: the test harness captures the
+            // print macros and shows them only for a failed test, so a CI job would
+            // log this test as "ok" with no sign that it never drove a picker.
+            let line = format!(
+                "SKIP: the picker tests need {}. Point EMBLEMWEAVE_ROMFS at the romfs folder (which must \
                  contain GameData/) and EMBLEMWEAVE_SAVE at an Auto save, then rerun \
                  `EMBLEMWEAVE_ROMFS=<romfs> EMBLEMWEAVE_SAVE=<save> cargo test -p emblemweave picker`.",
                 missing.join(" and ")
             );
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "{line}");
             return None;
         }
         let ids = crate::savefile::Ids::from_romfs(&romfs);

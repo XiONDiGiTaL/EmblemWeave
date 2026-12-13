@@ -108,8 +108,9 @@ cargo test -p emblemweave picker -- --ignored
 ```
 
 `EMBLEMWEAVE_SAVE` is one `Auto` slot file from the game's save folder. Without the variables the tests look in
-`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`, and print a skip line naming each missing path.
-Run them with `-- --nocapture` to see that line.
+`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`, and print a `SKIP:` line naming each missing path.
+The line goes straight to stderr, so it shows in a CI job log without extra flags: a green job says plainly that it did not
+drive the pickers.
 
 The repository also carries end-to-end checks that run on your own game data:
 
