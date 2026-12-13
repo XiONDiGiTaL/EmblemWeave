@@ -6693,6 +6693,12 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         "display.astc_quality".into(),
         g.astc_quality.to_ascii_lowercase(),
     );
+    // The guest heap's backing memory. AMD's Linux driver imports a host pointer only from private, committed
+    // pages, so the engine's section heap falls back to a copy of every pool there (4-7 fps instead of 60).
+    d.insert(
+        "memory.heap_import_private".into(),
+        if g.heap_import_private { "1" } else { "0" }.into(),
+    );
     // "Automatic" should prefer the discrete GPU on hybrid systems. Resolve it here
     // so the engine receives an explicit device name instead of relying on its own
     // enumeration order (which often lists integrated first). This fixes issue #66.
@@ -7242,11 +7248,17 @@ pub fn adopt(
 /// volume go into `controls.ini`, which holds play mode's `[display]` and
 /// `[audio]` sections. A key the game's own menu has changed since the last
 /// write is left alone: the player made that choice in the game.
+///
+/// `proton` marks the Windows engine under a compatibility runner. That run keeps the engine's section heap:
+/// `[memory] heap_section = auto` already picks private memory under Wine, so `memory.heap_import_private` is left
+/// out of its ini (and taken out of one an older launcher wrote there), which is what the Engine memory page and
+/// `docs/LINUX_PORT_STATUS.md` say.
 fn write_settings(
     dir: &Path,
     g: &crate::config::Graphics,
     a: &crate::config::Audio,
     p: &crate::config::Performance,
+    proton: bool,
     applied: &mut Values,
 ) -> Result<bool, String> {
     let fefw_path = dir.join("fefw.ini");
@@ -7274,6 +7286,16 @@ fn write_settings(
     }
     let mut desired = desired_values(g, a);
     desired.extend(crate::performance::values(p));
+    // Proton keeps the section heap: `heap_section = auto` already picks private memory under Wine, so the flag
+    // would only cost that path the import freeze. The key stays out of a Proton ini, and one an older launcher
+    // wrote is removed, so the file agrees with the Engine memory page and the port status page.
+    if proton {
+        desired.remove("memory.heap_import_private");
+        if ini_parse(&fefw).contains_key("memory.heap_import_private") {
+            fefw = remove_ini_key(&fefw, "memory", "heap_import_private");
+            touched = true;
+        }
+    }
     touched |= apply_desired(&mut fefw, &mut ctl, desired, false, applied);
     if !touched {
         return Ok(false);
@@ -7343,7 +7365,7 @@ fn apply_desired(
         let (in_fefw, in_ctl) = match section {
             "fefw" => (true, false),
             "display" | "audio" => (false, true),
-            "nvn" | "dlss" | "gfx" | "media" | "perf" => (true, false),
+            "nvn" | "dlss" | "gfx" | "media" | "perf" | "memory" => (true, false),
             _ => (true, true),
         };
         let current = if in_fefw {
@@ -8608,8 +8630,13 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             gfx_errors.join("\n")
         ));
     }
+    // A native executable reads the flag; the Windows engine under Proton keeps its section heap.
+    #[cfg(target_os = "linux")]
+    let proton = !native_exe;
+    #[cfg(not(target_os = "linux"))]
+    let proton = false;
     let mut applied = applied_values();
-    if let Err(e) = write_settings(&dir, &graphics, audio, performance, &mut applied) {
+    if let Err(e) = write_settings(&dir, &graphics, audio, performance, proton, &mut applied) {
         return Err(format!(
             "The graphics settings could not be written, so the game was not started: {e}. This avoids applying the previous, possibly unsafe configuration. Check that the run folder is writable and press Play again."
         ));
@@ -12172,6 +12199,57 @@ exit /b 0
     }
 
     #[test]
+    fn a_proton_run_keeps_the_section_heap_out_of_its_ini() {
+        // The Windows engine under Proton already picks private memory from `heap_section = auto`, so the flag stays
+        // out of that ini: the Engine memory page says Proton keeps its section heap. A native Play puts it back.
+        let dir = std::env::temp_dir().join(format!("ew-proton-heap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("fefw.ini"), "[memory]\nheap_import_private = 1\n").unwrap();
+        let g = crate::config::Graphics {
+            heap_import_private: true,
+            ..crate::config::Graphics::default()
+        };
+        let mut applied = Values::new();
+        assert!(
+            write_settings(
+                &dir,
+                &g,
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                true,
+                &mut applied
+            )
+            .unwrap(),
+            "the key an older launcher wrote is taken out"
+        );
+        let text = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        assert!(
+            !text.contains("heap_import_private"),
+            "a Proton run keeps the section heap, and its ini must not claim otherwise"
+        );
+
+        let mut applied = Values::new();
+        assert!(
+            write_settings(
+                &dir,
+                &g,
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                false,
+                &mut applied
+            )
+            .unwrap(),
+            "a native run writes it"
+        );
+        let text = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        assert!(
+            text.contains("heap_import_private = 1"),
+            "the native engine reads the flag, so it goes back in"
+        );
+    }
+
+    #[test]
     fn a_master_boost_above_one_hundred_percent_reaches_the_ini_and_comes_back() {
         // Issue #60: the slider is 0..200%. The engine accepts 2.00 and limits
         // the mix itself, so neither the launcher's write nor its adoption may
@@ -12192,6 +12270,7 @@ exit /b 0
             &g,
             &a,
             &crate::config::Performance::default(),
+            false,
             &mut applied
         )
         .unwrap());
@@ -12271,6 +12350,7 @@ exit /b 0
                 &g,
                 &a,
                 &crate::config::Performance::default(),
+                false,
                 &mut applied
             )
             .unwrap(),
@@ -12340,6 +12420,7 @@ exit /b 0
                 &g,
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                false,
                 &mut applied
             )
             .unwrap(),
@@ -12459,6 +12540,7 @@ exit /b 0
                 &g,
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                false,
                 &mut applied
             )
             .unwrap(),

@@ -431,6 +431,21 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
          optional and stays user-installed.",
     );
     memory_profile(app, ui);
+    widgets::section(ui, &p, "Engine memory", |ui| {
+        widgets::setting_row(
+            ui,
+            &p,
+            "Private game heap",
+            "The engine's guest heap as private memory, with the pages a GPU import covers committed before the pin \
+             ([memory] heap_import_private). AMD's Linux driver (RADV) imports a host pointer only from private, committed \
+             pages; without this the engine copies every memory pool and the game runs at 4-7 fps instead of 60. On by \
+             default on Linux, where that driver is the one in use; off on Windows, where the section heap works. Applies \
+             at the game's next start.",
+            |ui| {
+                widgets::toggle(ui, &p, &mut app.config.graphics.heap_import_private);
+            },
+        );
+    });
     upscaler_files(app, ui);
     video_hw_settings(app, ui, &sdk);
     reshade_settings(app, ui);

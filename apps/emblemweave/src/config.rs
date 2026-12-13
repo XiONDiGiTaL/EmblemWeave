@@ -154,6 +154,11 @@ pub struct Graphics {
     pub compile_priority: String,
     /// `[nvn] compile_eco`: run them in Windows efficiency mode.
     pub compile_eco: bool,
+    /// `[memory] heap_import_private`: the guest heap is private anonymous memory, and the range a GPU pool import
+    /// covers is committed before the pin. AMD's Linux driver (RADV) imports a host pointer only from private,
+    /// committed pages; without this the engine copies every pool and the game runs at 4-7 fps instead of 60. On by
+    /// default on Linux, where that driver is the one in use; off elsewhere, where the section heap works.
+    pub heap_import_private: bool,
 }
 
 /// What Safe Graphics / Reset graphics applies: every graphics setting at its
@@ -196,6 +201,7 @@ impl Default for Graphics {
             compile_threads: 2,
             compile_priority: "Idle".into(),
             compile_eco: true,
+            heap_import_private: cfg!(target_os = "linux"),
         }
     }
 }

@@ -987,6 +987,8 @@ pub fn ensure_run_config(
         config,
         wine_path,
         "The Windows engine reads these paths inside Proton.",
+        // Proton keeps the section heap: `[memory] heap_section = auto` already picks private memory under Wine.
+        false,
     )
 }
 
@@ -1003,6 +1005,7 @@ pub fn ensure_run_config_native(
         config,
         |p| p.display().to_string(),
         "Written by EmblemWeave for the native Linux engine.",
+        config.graphics.heap_import_private,
     )
 }
 
@@ -1012,11 +1015,12 @@ fn ensure_run_config_with(
     config: &crate::config::Config,
     style: fn(&Path) -> String,
     note: &str,
+    memory_private: bool,
 ) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let ini = dir.join("fefw.ini");
     if ini.is_file() {
-        return rewrite_ini_paths_with(root, dir, config, style);
+        return rewrite_ini_paths_with(root, dir, config, style, memory_private);
     }
     let exefs = PathBuf::from(config.paths.exefs.trim());
     let romfs = PathBuf::from(config.paths.romfs.trim());
@@ -1042,6 +1046,7 @@ fn ensure_run_config_with(
          [dlss]\nupscaler = auto\n\
          [diag]\nwatchdog_seconds = 30\n\
          [fefw]\nfps60 = 1\n\
+         [memory]\nheap_import_private = {}\n\
          [engine]\nbuilt_by = {}\n",
         style(&exefs),
         style(&romfs),
@@ -1050,6 +1055,7 @@ fn ensure_run_config_with(
         dlc,
         style(&root.join("work").join("shaders").join("spirv")),
         style(&root.join("work").join("bc7_cache")),
+        if memory_private { 1 } else { 0 },
         env!("CARGO_PKG_VERSION"),
     );
     let tmp = dir.join("fefw.ini.tmp");
@@ -1066,7 +1072,7 @@ pub fn rewrite_ini_paths(
     dir: &Path,
     config: &crate::config::Config,
 ) -> Result<(), String> {
-    rewrite_ini_paths_with(root, dir, config, wine_path)
+    rewrite_ini_paths_with(root, dir, config, wine_path, false)
 }
 
 /// The native build writes real Linux paths. It shares the key handling with
@@ -1076,7 +1082,13 @@ pub fn rewrite_ini_paths_native(
     dir: &Path,
     config: &crate::config::Config,
 ) -> Result<(), String> {
-    rewrite_ini_paths_with(root, dir, config, |p| p.display().to_string())
+    rewrite_ini_paths_with(
+        root,
+        dir,
+        config,
+        |p| p.display().to_string(),
+        config.graphics.heap_import_private,
+    )
 }
 
 fn rewrite_ini_paths_with(
@@ -1084,6 +1096,7 @@ fn rewrite_ini_paths_with(
     dir: &Path,
     config: &crate::config::Config,
     style: fn(&Path) -> String,
+    memory_private: bool,
 ) -> Result<(), String> {
     let ini = dir.join("fefw.ini");
     let Ok(mut text) = std::fs::read_to_string(&ini) else {
@@ -1119,6 +1132,14 @@ fn rewrite_ini_paths_with(
         "nvn",
         "bc7_cache",
         &style(&root.join("work").join("bc7_cache")),
+    );
+    // The native engine's heap backing: the launcher owns this key, so a folder whose ini was written by an older
+    // build gets the setting the page shows instead of the engine's default.
+    text = set_ini_key(
+        &text,
+        "memory",
+        "heap_import_private",
+        if memory_private { "1" } else { "0" },
     );
     std::fs::write(&ini, text).map_err(|e| format!("writing {}: {e}", ini.display()))
 }
@@ -1720,5 +1741,50 @@ mod tests {
         assert!(text.contains(&format!("exefs = Z:{}", dump.join("exefs").display())));
         assert!(!text.contains("C:/old/exefs"));
         assert!(text.contains("mods = Z:"));
+    }
+
+    /// The native run configuration carries the heap backing the Graphics page shows, both when the launcher writes
+    /// the file from scratch and when it rewrites one an older build left behind. Without the key the engine keeps
+    /// its section heap, which AMD's Linux driver cannot import: 4-7 fps instead of 60.
+    #[test]
+    fn the_native_run_configuration_carries_the_private_heap_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("engine");
+        let dump = dir.path().join("dump");
+        std::fs::create_dir_all(dump.join("exefs")).unwrap();
+        std::fs::create_dir_all(dump.join("romfs")).unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.exefs = dump.join("exefs").display().to_string();
+        config.paths.romfs = dump.join("romfs").display().to_string();
+
+        // A fresh run folder: the file the build writes.
+        let fresh = dir.path().join("fresh");
+        ensure_run_config_native(&root, &fresh, &config).unwrap();
+        let text = std::fs::read_to_string(fresh.join("fefw.ini")).unwrap();
+        assert!(
+            text.contains("[memory]\nheap_import_private = 1"),
+            "the fresh ini names the setting: {text}"
+        );
+
+        // An ini from an older build: Play rewrites it with the value the page shows.
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let ini = run.join("fefw.ini");
+        std::fs::write(&ini, "[fs]\nexefs = /old/exefs\nromfs = /old/romfs\n").unwrap();
+        rewrite_ini_paths_native(&root, &run, &config).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(
+            text.contains("heap_import_private = 1"),
+            "an existing ini gets the key: {text}"
+        );
+
+        // Turning the setting off is written too, so the engine goes back to its section heap.
+        config.graphics.heap_import_private = false;
+        rewrite_ini_paths_native(&root, &run, &config).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(
+            text.contains("heap_import_private = 0"),
+            "the key follows the page: {text}"
+        );
     }
 }
