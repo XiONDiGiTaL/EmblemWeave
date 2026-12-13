@@ -20,9 +20,12 @@ pub const INTERFACE: &str = "trinity.compat";
 pub const REGISTRY_INTERFACE: &str = "trinity.registry";
 pub const VERSION: u32 = 1;
 
-/// `TRINITY_COMPAT_API_V1_SIZE` and `sizeof(TrinityCompatRequest)`.
+/// `TRINITY_COMPAT_API_V1_SIZE` and `sizeof(TrinityCompatRequest)`. The header's
+/// `TRINITY_COMPAT_REQUEST_V1_SIZE` is 36, the fields without trailing padding;
+/// the provider accepts any size at or above it, and a full struct is the
+/// safest thing to send.
 const COMPAT_API_V1_SIZE: u32 = 40;
-const REQUEST_V1_SIZE: u32 = 40;
+const REQUEST_SIZE: u32 = 40;
 /// `offsetof(TrinityRegistryApi, lookup) + sizeof(lookup)`.
 const REGISTRY_LOOKUP_END: u32 = 24;
 
@@ -61,6 +64,30 @@ struct CompatRequest {
 }
 
 type GetInterfaceFn = unsafe extern "C" fn(*const c_char, u32) -> *const c_void;
+
+// The C tables are mirrored by hand, so a layout drift would be a silent memory
+// bug. These fail the build when the Rust side changes. The test
+// `the_rust_tables_match_trinity_headers` compares the same numbers with
+// Trinity's own headers, so a change there fails a test instead of a user.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<RegistryApi>() == 72);
+    assert!(offset_of!(RegistryApi, lookup) == 16);
+    assert!(offset_of!(RegistryApi, withdraw_provider) == 64);
+    assert!(size_of::<CompatApi>() == 40);
+    assert!(offset_of!(CompatApi, analyze) == 8);
+    assert!(offset_of!(CompatApi, free_report) == 16);
+    assert!(offset_of!(CompatApi, status_of) == 24);
+    assert!(offset_of!(CompatApi, installable) == 32);
+    assert!(size_of::<CompatRequest>() == 40);
+    assert!(offset_of!(CompatRequest, host_build) == 8);
+    assert!(offset_of!(CompatRequest, host_id) == 16);
+    assert!(offset_of!(CompatRequest, host_game) == 24);
+    assert!(offset_of!(CompatRequest, source) == 32);
+    assert!(COMPAT_API_V1_SIZE as usize == size_of::<CompatApi>());
+    assert!(REQUEST_SIZE as usize == size_of::<CompatRequest>());
+    assert!(REGISTRY_LOOKUP_END as usize == offset_of!(RegistryApi, lookup) + size_of::<usize>());
+};
 
 /// The module name for this platform. The installed Trinity payload is a
 /// Windows DLL on every platform, so on Linux only a native build is a
@@ -159,7 +186,7 @@ pub fn report(module: &Path, folder: &Path, host_build: Option<&str>) -> Option<
     let host_id = CString::new("emblemweave").ok()?;
     let host_game = CString::new("fefw").ok()?;
     let request = CompatRequest {
-        size: REQUEST_V1_SIZE,
+        size: REQUEST_SIZE,
         version: VERSION,
         host_build: build_c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
         host_id: host_id.as_ptr(),
@@ -246,6 +273,128 @@ mod tests {
             .join("../../../Trinity/build-compat")
             .join(module_name());
         path.is_file().then_some(path)
+    }
+
+    /// The probe that asks Trinity's own headers for the same numbers.
+    const PROBE: &str = r#"
+#include <cstddef>
+#include <cstdio>
+#include "trinity/registry.h"
+#include "trinity/compat_interface.h"
+int main() {
+    std::printf("registry.size=%zu\n", sizeof(TrinityRegistryApi));
+    std::printf("registry.lookup=%zu\n", offsetof(TrinityRegistryApi, lookup));
+    std::printf("registry.withdraw_provider=%zu\n", offsetof(TrinityRegistryApi, withdraw_provider));
+    std::printf("registry.api_v1=%zu\n", (size_t)TRINITY_REGISTRY_API_V1_SIZE);
+    std::printf("compat.size=%zu\n", sizeof(TrinityCompatApi));
+    std::printf("compat.analyze=%zu\n", offsetof(TrinityCompatApi, analyze));
+    std::printf("compat.free_report=%zu\n", offsetof(TrinityCompatApi, free_report));
+    std::printf("compat.status_of=%zu\n", offsetof(TrinityCompatApi, status_of));
+    std::printf("compat.installable=%zu\n", offsetof(TrinityCompatApi, installable));
+    std::printf("compat.api_v1=%zu\n", (size_t)TRINITY_COMPAT_API_V1_SIZE);
+    std::printf("request.size=%zu\n", sizeof(TrinityCompatRequest));
+    std::printf("request.host_build=%zu\n", offsetof(TrinityCompatRequest, host_build));
+    std::printf("request.host_id=%zu\n", offsetof(TrinityCompatRequest, host_id));
+    std::printf("request.host_game=%zu\n", offsetof(TrinityCompatRequest, host_game));
+    std::printf("request.source=%zu\n", offsetof(TrinityCompatRequest, source));
+    std::printf("request.v1=%zu\n", (size_t)TRINITY_COMPAT_REQUEST_V1_SIZE);
+    return 0;
+}
+"#;
+
+    /// Trinity's headers, when this tree has them.
+    fn trinity_include() -> Option<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Trinity/include");
+        dir.join("trinity")
+            .join("compat_interface.h")
+            .is_file()
+            .then_some(dir)
+    }
+
+    #[test]
+    fn the_rust_tables_match_trinity_headers() {
+        let Some(include) = trinity_include() else {
+            println!("SKIP no Trinity headers in this tree");
+            return;
+        };
+        let compiler = ["c++", "g++", "clang++"].into_iter().find(|name| {
+            std::process::Command::new(name)
+                .arg("--version")
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false)
+        });
+        let Some(compiler) = compiler else {
+            println!("SKIP no C++ compiler to read the headers with");
+            return;
+        };
+        let dir = std::env::temp_dir().join("emblemweave-compat-layout");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("probe.cpp");
+        std::fs::write(&source, PROBE).unwrap();
+        let binary = dir.join("probe");
+        let built = std::process::Command::new(compiler)
+            .arg("-std=c++17")
+            .arg("-I")
+            .arg(&include)
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .expect("the compiler runs");
+        assert!(
+            built.status.success(),
+            "the layout probe does not compile: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let run = std::process::Command::new(&binary)
+            .output()
+            .expect("the probe runs");
+        assert!(run.status.success(), "the layout probe failed");
+        let text = String::from_utf8_lossy(&run.stdout).into_owned();
+        let mut header = std::collections::BTreeMap::new();
+        for line in text.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                header.insert(key.to_string(), value.trim().parse::<usize>().unwrap());
+            }
+        }
+
+        use std::mem::{offset_of, size_of};
+        let checks: [(&str, usize); 16] = [
+            ("registry.size", size_of::<RegistryApi>()),
+            ("registry.lookup", offset_of!(RegistryApi, lookup)),
+            (
+                "registry.withdraw_provider",
+                offset_of!(RegistryApi, withdraw_provider),
+            ),
+            ("registry.api_v1", size_of::<RegistryApi>()),
+            ("compat.size", size_of::<CompatApi>()),
+            ("compat.analyze", offset_of!(CompatApi, analyze)),
+            ("compat.free_report", offset_of!(CompatApi, free_report)),
+            ("compat.status_of", offset_of!(CompatApi, status_of)),
+            ("compat.installable", offset_of!(CompatApi, installable)),
+            ("compat.api_v1", COMPAT_API_V1_SIZE as usize),
+            ("request.size", size_of::<CompatRequest>()),
+            ("request.host_build", offset_of!(CompatRequest, host_build)),
+            ("request.host_id", offset_of!(CompatRequest, host_id)),
+            ("request.host_game", offset_of!(CompatRequest, host_game)),
+            ("request.source", offset_of!(CompatRequest, source)),
+            (
+                "request.v1",
+                offset_of!(CompatRequest, source) + size_of::<u32>(),
+            ),
+        ];
+        for (key, rust) in checks {
+            let from_header = *header
+                .get(key)
+                .unwrap_or_else(|| panic!("the probe did not report {key}"));
+            assert_eq!(
+                from_header, rust,
+                "{key}: Trinity's header says {from_header}, the Rust table says {rust}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
