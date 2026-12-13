@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The Linux package keeps POSIX names, the executable bit and the engine binary."""
 
+import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -13,12 +15,53 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "package_linux.py"
 
 
+def load_packager():
+    spec = importlib.util.spec_from_file_location("package_linux", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def clean_source_tree(base: Path) -> tuple[Path, str]:
+    """A tiny clean checkout, so the launcher stamp check has a tree of its own.
+
+    The real working tree is often dirty while someone works, and the packager must
+    refuse that; a test of the archive itself needs a tree that is clean on purpose.
+    """
+    repo = base / "source"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=repo, text=True, capture_output=True, check=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.com")
+    source = repo / "apps/emblemweave/src/lib.rs"
+    source.parent.mkdir(parents=True)
+    source.write_text("one", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "one")
+    return repo, git("rev-parse", "HEAD")
+
+
+def fake_launcher(path: Path, stamp: str | None = None) -> None:
+    """A file the packager accepts as the launcher, carrying a build stamp when given."""
+    body = b"\x7fELF" + b"\0" * 60
+    if stamp is not None:
+        body += f"ew-build-commit:{stamp}".encode()
+    path.write_bytes(body)
+
+
 class PackageLinuxTests(unittest.TestCase):
     def test_archive_is_posix_and_executable(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            source, stamp = clean_source_tree(base)
             launcher = base / "EmblemWeave"
-            launcher.write_bytes(b"\x7fELF" + b"\0" * 60)
+            fake_launcher(launcher, stamp)
             engine = base / "engine"
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
@@ -37,6 +80,8 @@ class PackageLinuxTests(unittest.TestCase):
                     str(engine),
                     "--out-dir",
                     str(out),
+                    "--source-tree",
+                    str(source),
                 ],
                 cwd=ROOT,
                 text=True,
@@ -69,8 +114,9 @@ class PackageLinuxTests(unittest.TestCase):
         """CI on Linux cannot build the Windows engine; that package must say so."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            source, stamp = clean_source_tree(base)
             launcher = base / "EmblemWeave"
-            launcher.write_bytes(b"\x7fELF" + b"\0" * 60)
+            fake_launcher(launcher, stamp)
             out = base / "out"
             sums = out / "SHA256SUMS"
             result = subprocess.run(
@@ -85,6 +131,8 @@ class PackageLinuxTests(unittest.TestCase):
                     str(out),
                     "--sums",
                     str(sums),
+                    "--source-tree",
+                    str(source),
                 ],
                 cwd=ROOT,
                 text=True,
@@ -107,6 +155,88 @@ class PackageLinuxTests(unittest.TestCase):
             import hashlib
 
             self.assertEqual(digest, hashlib.sha256(archive.read_bytes()).hexdigest())
+
+
+@unittest.skipUnless(shutil.which("git"), "the stamp check reads commit history")
+class LauncherStampTests(unittest.TestCase):
+    """A launcher older than the commit the archive is stamped with must fail the packager."""
+
+    def setUp(self):
+        self.packager = load_packager()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=self.repo, text=True, capture_output=True, check=True
+        ).stdout.strip()
+
+    def commit(self, path: str, text: str) -> str:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"touch {path}")
+        return self.git("rev-parse", "HEAD")
+
+    def launcher(self, stamp: str | None) -> Path:
+        path = self.repo / "EmblemWeave"
+        body = b"\x7fELF" + b"\0" * 60
+        if stamp is not None:
+            body += f"ew-build-commit:{stamp}".encode()
+        path.write_bytes(body)
+        return path
+
+    def test_launcher_below_the_stamped_commit_fails(self):
+        old = self.commit("apps/emblemweave/src/lib.rs", "one")
+        new = self.commit("apps/emblemweave/src/lib.rs", "two")
+        problem = self.packager.launcher_stamp_problem(self.launcher(old), new, self.repo)
+        self.assertIsNotNone(problem)
+        self.assertIn("older launcher than its source", problem)
+        self.assertIn(old[:7], problem)
+        self.assertIsNone(self.packager.launcher_stamp_problem(self.launcher(new), new, self.repo))
+
+    def test_a_commit_that_does_not_touch_the_launcher_passes(self):
+        old = self.commit("apps/emblemweave/src/lib.rs", "one")
+        new = self.commit("docs/LEGAL.md", "a doc change")
+        self.assertIsNone(self.packager.launcher_stamp_problem(self.launcher(old), new, self.repo))
+
+    def test_an_uncommitted_launcher_edit_fails(self):
+        new = self.commit("apps/emblemweave/src/lib.rs", "one")
+        launcher = self.launcher(new)
+        self.assertIsNone(self.packager.launcher_stamp_problem(launcher, new, self.repo))
+        # A tracked edit that is not committed yet is not in the stamp either.
+        edited = self.repo / "apps/emblemweave/src/lib.rs"
+        edited.write_text("two", encoding="utf-8")
+        problem = self.packager.launcher_stamp_problem(launcher, new, self.repo)
+        self.assertIsNotNone(problem)
+        self.assertIn("uncommitted changes", problem)
+        self.assertIn("apps/emblemweave/src/lib.rs", problem)
+        self.git("checkout", "--", "apps/emblemweave/src/lib.rs")
+        # An untracked source file is just as absent from the stamped commit.
+        (self.repo / "apps/emblemweave/src/new_file.rs").write_text("new", encoding="utf-8")
+        problem = self.packager.launcher_stamp_problem(launcher, new, self.repo)
+        self.assertIsNotNone(problem)
+        self.assertIn("new_file.rs", problem)
+
+    def test_a_launcher_without_a_stamp_fails(self):
+        new = self.commit("apps/emblemweave/src/lib.rs", "one")
+        problem = self.packager.launcher_stamp_problem(self.launcher(None), new, self.repo)
+        self.assertIsNotNone(problem)
+        self.assertIn("does not carry its build commit", problem)
+
+    def test_a_launcher_from_another_history_fails(self):
+        self.commit("apps/emblemweave/src/lib.rs", "one")
+        new = self.commit("apps/emblemweave/src/lib.rs", "two")
+        problem = self.packager.launcher_stamp_problem(self.launcher("0" * 40), new, self.repo)
+        self.assertIsNotNone(problem)
+        self.assertIn("does not have", problem)
 
 
 if __name__ == "__main__":

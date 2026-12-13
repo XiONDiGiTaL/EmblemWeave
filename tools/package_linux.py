@@ -48,6 +48,7 @@ import gzip
 import hashlib
 import io
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -169,6 +170,112 @@ def head_bytes(path: Path, n: int) -> bytes:
         return handle.read(n)
 
 
+# The paths whose change moves the launcher. A commit that touches any of them
+# makes a launcher built before it out of date.
+LAUNCHER_SOURCES = ("apps/emblemweave", "Cargo.toml", "Cargo.lock", "assets/compat")
+# The stamp `build.rs` writes into the binary: one contiguous string, so the
+# packager can read it without running the launcher.
+STAMP_PATTERN = re.compile(rb"ew-build-commit:([0-9a-f]{40})")
+
+
+def launcher_build_commit(launcher: Path) -> str | None:
+    """The commit the launcher carries, or None when it carries none."""
+    found = STAMP_PATTERN.search(launcher.read_bytes())
+    return found.group(1).decode("ascii") if found else None
+
+
+def git_output(repo: Path, *args: str) -> str | None:
+    """What a git command prints, or None when it fails or git is not installed."""
+    try:
+        done = subprocess.run(
+            ["git", *args], cwd=str(repo), text=True, capture_output=True, check=False
+        )
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def dirty_launcher_sources(repo: Path) -> list[str]:
+    """Paths under the launcher's sources that differ from the commit, tracked or not."""
+    try:
+        done = subprocess.run(
+            ["git", "status", "--porcelain", "--", *LAUNCHER_SOURCES],
+            cwd=str(repo),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return []
+    if done.returncode != 0:
+        return []
+    paths = []
+    for line in done.stdout.splitlines():
+        # "XY path": two status columns, one space, then the path. The raw lines are
+        # used because stripping the output would eat a dirty file's leading space.
+        path = line[3:].strip() if len(line) > 3 else ""
+        if path:
+            paths.append(path)
+    return paths
+
+
+def launcher_stamp_problem(launcher: Path, archive_commit: str | None, repo: Path) -> str | None:
+    """Why this launcher must not go into an archive stamped with `archive_commit`.
+
+    A release is stamped with the commit it was built from, and the launcher carries
+    the commit it was built from. When the launcher predates commits that changed the
+    launcher's own sources, the archive ships older behaviour than its source says:
+    0.1.47 shipped a launcher without the native-engine fallback while the code had
+    it. Returns None when the launcher is as new as the stamp.
+    """
+    stamp = launcher_build_commit(launcher)
+    rebuild = "Rebuild it with `cargo build -p emblemweave --release --target x86_64-unknown-linux-gnu`."
+    if stamp is None:
+        return f"{launcher} does not carry its build commit, so it cannot be checked against the source. {rebuild}"
+    if archive_commit is None:
+        return (
+            f"{launcher} was built from {stamp}, but this folder is not a git checkout, so the "
+            "archive cannot be compared with the commit it is stamped with. Run the packager "
+            "from the repository, or pass --commit."
+        )
+    short = archive_commit[:12]
+    if git_output(repo, "cat-file", "-e", f"{stamp}^{{commit}}") is None:
+        return (
+            f"{launcher} was built from {stamp}, which this checkout does not have. {rebuild}"
+        )
+    if git_output(repo, "merge-base", "--is-ancestor", stamp, archive_commit) is None:
+        return (
+            f"{launcher} was built from {stamp}, which is not in the history of the commit the archive "
+            f"is stamped with ({short}). {rebuild} from that commit."
+        )
+    # A commit match is not enough: an edit that is not committed yet is not in the
+    # stamp either, so the archive would carry behaviour the commit does not have.
+    dirty = dirty_launcher_sources(repo)
+    if dirty:
+        shown = ", ".join(dirty[:5])
+        if len(dirty) > 5:
+            shown += f", and {len(dirty) - 5} more"
+        return (
+            f"the working tree has uncommitted changes to the launcher's own sources: {shown}. "
+            f"The archive is stamped with {short}, so a launcher built before them would ship behaviour "
+            "that commit does not have. Commit or stash them, then rebuild the launcher."
+        )
+    newer = git_output(
+        repo, "rev-list", "--abbrev-commit", f"{stamp}..{archive_commit}", "--", *LAUNCHER_SOURCES
+    )
+    if newer:
+        commits = newer.splitlines()
+        shown = ", ".join(commits[:5])
+        if len(commits) > 5:
+            shown += f", and {len(commits) - 5} more"
+        return (
+            f"{launcher} was built from {stamp}, before {len(commits)} commit(s) that changed the "
+            f"launcher itself: {shown}. The archive is stamped with {short}, so it would ship an older "
+            f"launcher than its source. {rebuild}"
+        )
+    return None
+
+
 def request_exec(path: Path) -> bool:
     """True when the staged file carries an executable bit."""
     try:
@@ -262,6 +369,15 @@ def main(argv: list[str] | None = None) -> int:
         help="ship work/shaders/spirv and work/bc7_cache (hundreds of MB; the runtime can rebuild them)",
     )
     parser.add_argument("--stage-only", action="store_true")
+    parser.add_argument(
+        "--commit",
+        help="the commit this archive is stamped with (default: HEAD of this checkout)",
+    )
+    parser.add_argument(
+        "--source-tree",
+        type=Path,
+        help="checkout whose history and working tree the launcher is checked against (default: the repository holding this script)",
+    )
     args = parser.parse_args(argv)
 
     launcher = args.launcher.resolve()
@@ -279,6 +395,10 @@ def main(argv: list[str] | None = None) -> int:
         fail(f"no built engine at {exe}. Build the game on Windows and copy the engine checkout, or omit --engine for a launcher-only package")
     if head_bytes(launcher, 4) != b"\x7fELF":
         fail(f"{launcher} is not an ELF executable; the launcher must be built for Linux")
+    source = args.source_tree.resolve() if args.source_tree else ROOT
+    archive_commit = args.commit or git_output(source, "rev-parse", "HEAD")
+    if problem := launcher_stamp_problem(launcher, archive_commit, source):
+        fail(problem)
     if exe is not None:
         if args.native and head_bytes(exe, 4) != b"\x7fELF":
             fail(

@@ -56,6 +56,11 @@ fn main() {
         .unwrap_or_else(|| commit.chars().take(7).collect::<String>());
     println!("cargo:rustc-env=EW_GIT_REV={short}");
     println!("cargo:rustc-env=EW_BUILD_COMMIT={commit}");
+    // One literal string a packager can find in the binary without running it, so
+    // `tools/package_linux.py` can refuse a launcher built before the source it
+    // ships. The `{}`-style line above leaves the hash in a separate literal, so
+    // a byte scan cannot pair the marker with it.
+    println!("cargo:rustc-env=EW_BUILD_STAMP=ew-build-commit:{commit}");
     watch_git();
     println!("cargo:rerun-if-changed=assets/icon.ico");
 
