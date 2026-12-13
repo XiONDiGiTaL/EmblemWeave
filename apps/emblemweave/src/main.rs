@@ -54,6 +54,7 @@ mod performance;
 mod pipeline_cache;
 mod pipeline_cache_cli;
 mod platform;
+mod playtest;
 mod portable;
 mod portraits;
 mod process;
@@ -2866,6 +2867,13 @@ fn main() -> eframe::Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--verify-log") {
         let path = args.get(i + 1).map(|s| s.as_str());
         std::process::exit(verify_log_cli(path));
+    }
+    // `--play`: start the game the way the Play button does, then report the two facts a
+    // session without a pointing device cannot show: the engine presented a frame, and the
+    // cheat backend can read the game's memory. The launcher stays the game's parent, which
+    // is what the kernel's ptrace scope requires.
+    if args.iter().any(|a| a == playtest::ARG) {
+        std::process::exit(playtest::run(&args));
     }
     // Screenshot and layout checks need a repeatable window size; it changes
     // this run only and never touches the saved preferences. `--scale 2`

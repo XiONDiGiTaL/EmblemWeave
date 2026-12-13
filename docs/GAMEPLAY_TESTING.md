@@ -11,6 +11,38 @@ dump with those hashes runs the supported code and is still tested here as its
 own build. The engine's own build and module checks are in
 [STATUS.md](STATUS.md); this page covers what a person does with the game.
 
+## Starting and checking from a command line
+
+The Play button needs a click. A session that cannot be driven by input injection (a
+Wayland session with no `ydotool` or `wtype`, a remote shell, a scripted check) can start
+the game and read the first result from the launcher itself instead:
+
+```
+EmblemWeave --play
+EmblemWeave --play --play-wait 240 --play-report /tmp/play.log
+```
+
+`--play` makes the same call the Play button makes (`engine::play`), so every pre-flight
+runs: the graphics settings, the ini files, the save preflight, the patch state. The
+launcher stays the game's parent, which the kernel's ptrace scope requires for cheat
+memory to be readable. The command then waits for the engine's own once-a-second
+`gfx: fps N` line and opens the game's memory, and prints `key=value` lines:
+
+| Line | Meaning |
+| --- | --- |
+| `pid`, `alive` | The game process, and whether it was still there at the end |
+| `frames_logged`, `fps` | How many frame-rate lines this launch wrote, and the newest rate |
+| `attach` | `ok`, or the reason the memory could not be opened |
+| `guest_regions`, `guest_mib`, `read` | The guest memory the cheat backend sees, and whether a page read back |
+| `problem` | One line per check that did not hold |
+| `result` | `pass` when a frame was presented and the memory is readable |
+
+`--play-wait` sets the seconds to wait for a frame (default 180). The report is written to
+the launcher's `logs` folder as `play-<stamp>.log` unless `--play-report` names a file.
+Exit codes: 0 both checks held, 1 a check failed, 2 the game could not be started (the
+reason is printed). The game keeps running after the report, so a person can then look at
+it; nothing is written into its memory and no code is switched on.
+
 ## Before a run
 
 - Use a retail 1.1.0 dump and the engine built from this tree; record the
