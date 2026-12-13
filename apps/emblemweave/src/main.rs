@@ -239,6 +239,10 @@ pub struct App {
     /// The frame a capture run saves at. A package that takes a while to unpack
     /// needs more than the default.
     capture_frames: u32,
+    /// `--open-unit N`: a capture run draws unit N's "class history, masteries
+    /// and items" panel open, which is the only way a screenshot can show the
+    /// item picker without a click. It never changes what the page saves.
+    capture_unit: Option<usize>,
     /// Where the capture run's pointer is: the title's, then the card's.
     capture_pointer: Option<egui::Pos2>,
     /// The pointer moved onto the card: stop following the title.
@@ -444,6 +448,7 @@ impl App {
             capture_enter: false,
             capture_confirm: None,
             capture_frames: 90,
+            capture_unit: None,
             capture_pointer: None,
             capture_entered: false,
             saves_ui: Default::default(),
@@ -563,6 +568,7 @@ impl App {
                 "--hover" => app.capture_hover = args.get(i + 1).cloned(),
                 "--hover-into-card" => app.capture_enter = true,
                 "--confirm" => app.capture_confirm = args.get(i + 1).cloned(),
+                "--open-unit" => app.capture_unit = args.get(i + 1).and_then(|n| n.parse().ok()),
                 // `--screenshot-after N` saves the capture at frame N: a real
                 // archive takes longer to unpack than the 90-frame default.
                 "--screenshot-after" => {
@@ -1758,6 +1764,7 @@ impl App {
             capture_enter: false,
             capture_confirm: None,
             capture_frames: 90,
+            capture_unit: None,
             capture_pointer: None,
             capture_entered: false,
             saves_ui: Default::default(),

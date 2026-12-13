@@ -3389,6 +3389,9 @@ fn editor(
     running: bool,
 ) -> Option<(String, Tone)> {
     let ids = app.saves_ui.ids.clone().unwrap_or_default();
+    // `--open-unit N`: a capture run shows unit N's panel open. Read before the
+    // editor is borrowed mutably below.
+    let open_unit = app.capture_unit;
     if app.saves_ui.editor.is_some() && app.saves_ui.scroll_to_editor {
         app.saves_ui.scroll_to_editor = false;
         ui.scroll_to_cursor(Some(egui::Align::TOP));
@@ -3714,7 +3717,15 @@ fn editor(
                 {
                     continue;
                 }
-                egui::CollapsingHeader::new(crate::i18n::text(format!("{}: class history, masteries and items", u.name)).color(p.ink)).id_salt(("unit-more", n)).show(ui, |ui| {
+                let mut more = egui::CollapsingHeader::new(
+                    crate::i18n::text(format!("{}: class history, masteries and items", u.name))
+                        .color(p.ink),
+                )
+                .id_salt(("unit-more", n));
+                if open_unit == Some(n) {
+                    more = more.open(Some(true));
+                }
+                more.show(ui, |ui| {
                     if !u.classes.is_empty() {
                         ui.label(crate::i18n::text("Registered classes (existing entries; the list is not resized)").font(theme::semibold(12.5)).color(p.muted));
                         for (i, (_, id)) in u.classes.iter_mut().enumerate() {
