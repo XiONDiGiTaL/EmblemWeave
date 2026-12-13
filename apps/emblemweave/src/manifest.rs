@@ -495,7 +495,9 @@ fn total_bytes(files: &[FileDigest]) -> u64 {
     files.iter().map(|f| f.size).sum()
 }
 
-fn hex_bytes(bytes: &[u8]) -> String {
+/// Lowercase hex, two characters per byte. Used for the manifest's digests and for the MD5
+/// checks GameBanana publishes: md-5 0.11 returns a hybrid-array output that has no `LowerHex`.
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         s.push_str(&format!("{b:02x}"));
