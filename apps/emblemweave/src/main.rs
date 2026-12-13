@@ -28,6 +28,7 @@ mod engine;
 mod exe_icon;
 mod gamedata;
 mod gpu;
+mod hostimport;
 mod i18n;
 mod ingame;
 mod issue_report;

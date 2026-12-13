@@ -35,6 +35,8 @@ memory to be readable. The command then waits for the engine's own once-a-second
 | `frames_logged`, `fps` | How many frame-rate lines this launch wrote, and the newest rate |
 | `attach` | `ok`, or the reason the memory could not be opened |
 | `guest_regions`, `guest_mib`, `read` | The guest memory the cheat backend sees, and whether a page read back |
+| `host_import` | `available` when the driver took a host pointer, `refused` when it did not (every pool is then copied), `extension-missing`, or `unknown` before the engine's line |
+| `host_import_note` | What that answer means for the run, in one sentence |
 | `cheat_write` | `yes` when a cheat write was made and put back, otherwise `no` |
 | `cheat_unit`, `cheat_before`, `cheat_written`, `cheat_after`, `cheat_restored` | The unit record, its HP before the write, the value written, the value read back, and the HP after the old value was written again |
 | `cheat_note` | Why no cheat write was made, when one was not |

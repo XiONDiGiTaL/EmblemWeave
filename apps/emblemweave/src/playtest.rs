@@ -109,6 +109,8 @@ pub struct Report {
     pub bytes: u64,
     /// Whether a page of that memory could be read.
     pub read_ok: bool,
+    /// What the engine's host-import probe answered for this run, when its line was found.
+    pub host_import: Option<crate::hostimport::HostImport>,
     /// The cheat write, when one was made.
     pub cheat: Option<CheatWrite>,
     /// Why no cheat write was proven, when it was not.
@@ -204,6 +206,20 @@ impl Report {
             format!("guest_regions={}", self.regions),
             format!("guest_mib={}", self.bytes >> 20),
             format!("read={}", yes_no(self.read_ok)),
+            format!(
+                "host_import={}",
+                self.host_import
+                    .as_ref()
+                    .map(|h| h.key())
+                    .unwrap_or("unknown")
+            ),
+            format!(
+                "host_import_note={}",
+                self.host_import
+                    .as_ref()
+                    .map(|h| h.note())
+                    .unwrap_or_default()
+            ),
             format!(
                 "cheat_write={}",
                 if self.cheat.is_some() { "yes" } else { "no" }
@@ -543,6 +559,7 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
         pid: Some(pid),
         fps,
         frame_lines,
+        host_import: crate::hostimport::status(&tail),
         log,
         waited: started.elapsed(),
         last_log_line: last_log_line(&tail),
@@ -869,6 +886,38 @@ mod tests {
             "{:?}",
             report.problems()
         );
+    }
+
+    /// The run report carries the driver's own answer, so a reader needs no game log.
+    #[test]
+    fn the_report_names_what_the_driver_did_with_a_host_pointer() {
+        let report = Report {
+            pid: Some(7),
+            frame_lines: 1,
+            regions: 4,
+            read_ok: true,
+            alive: true,
+            cheat: Some(a_cheat_write()),
+            host_import: Some(crate::hostimport::HostImport {
+                device: "AMD Radeon RX 7900 XT (RADV NAVI31)".into(),
+                state: crate::hostimport::State::Refused {
+                    code: "-1000072003".into(),
+                },
+            }),
+            ..Report::default()
+        };
+        let text = report.lines();
+        assert!(
+            text.contains(&"host_import=refused".to_string()),
+            "{text:?}"
+        );
+        assert!(
+            text.iter()
+                .any(|line| line.starts_with("host_import_note=") && line.contains("-1000072003")),
+            "{text:?}"
+        );
+        // A refused pointer is slow, not a failed check: the run still passes.
+        assert!(report.ok(), "{:?}", report.problems());
     }
 
     /// No unit record yet is reported as an unproven write, with the reason.

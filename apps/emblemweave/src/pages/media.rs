@@ -445,6 +445,53 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 widgets::toggle(ui, &p, &mut app.config.graphics.heap_import_private);
             },
         );
+        // What the driver actually does, from the engine's own probe of one heap page: the
+        // setting above asks for a heap the driver can take, and this line says whether it
+        // took it. A player whose pools are copied sees the reason and the fix without
+        // opening fefw.log.
+        match crate::hostimport::last_run() {
+            Some(h) => match h.state {
+                crate::hostimport::State::Available => widgets::status_line(
+                    ui,
+                    &p,
+                    Tone::Ok,
+                    "Memory import works",
+                    &format!(
+                        "{} takes the game's memory directly, so the engine's memory pools stay zero-copy.",
+                        h.device
+                    ),
+                ),
+                crate::hostimport::State::Refused { .. } => widgets::status_line(
+                    ui,
+                    &p,
+                    Tone::Warn,
+                    "Every memory pool is copied",
+                    &format!(
+                        "The last run's answer: {}. A copied pool costs speed, so turn Private game heap above on \
+                         (or off, then on again) and start the game to try this driver with a private heap.",
+                        h.note()
+                    ),
+                ),
+                crate::hostimport::State::NoExtension => widgets::status_line(
+                    ui,
+                    &p,
+                    Tone::Warn,
+                    "Memory import is not available",
+                    &format!(
+                        "The last run's answer: {}. This is a property of the driver, not of a setting here.",
+                        h.note()
+                    ),
+                ),
+            },
+            None => widgets::status_line(
+                ui,
+                &p,
+                Tone::Neutral,
+                "Memory import not checked yet",
+                "Start the game once: the next run reports whether this driver takes the game's memory directly, \
+                 and why every pool is copied when it does not.",
+            ),
+        }
     });
     upscaler_files(app, ui);
     video_hw_settings(app, ui, &sdk);
