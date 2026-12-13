@@ -249,12 +249,10 @@ fn symbol(handle: *mut c_void, name: &str) -> Option<*mut c_void> {
 fn symbol(handle: *mut c_void, name: &str) -> Option<*mut c_void> {
     use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
     let name = CString::new(name).ok()?;
-    let found = unsafe { GetProcAddress(handle as _, name.as_ptr() as *const u8) };
-    if found.is_null() {
-        None
-    } else {
-        Some(found as *mut c_void)
-    }
+    // `windows-sys` hands back an `Option<fn>`: `None` when the module has no
+    // such export.
+    let found = unsafe { GetProcAddress(handle as _, name.as_ptr() as *const u8) }?;
+    Some(found as *const () as *mut c_void)
 }
 
 #[cfg(test)]
