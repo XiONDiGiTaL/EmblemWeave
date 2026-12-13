@@ -19,9 +19,14 @@ the game and read the first result from the launcher itself instead:
 
 ```
 EmblemWeave --play
-EmblemWeave --play --play-wait 240 --play-report /tmp/play.log
+EmblemWeave --play --game "D:/FEFW/131072" --play-wait 240 --play-report /tmp/play.log
 EmblemWeave --play --play-cheat-wait 300 --play-report /tmp/play.log
 ```
+
+`--game PATH` starts that dump, the way Game Setup takes it: a folder, a `.nup` dump or a
+package. It works when nothing was chosen in the launcher, and it replaces a saved choice
+for this run only. Without it the saved game is used. A path that is not there, or that
+holds no ExeFS and RomFS, is refused with the reason.
 
 `--play` makes the same call the Play button makes (`engine::play`), so every pre-flight
 runs: the graphics settings, the ini files, the save preflight, the patch state. The
