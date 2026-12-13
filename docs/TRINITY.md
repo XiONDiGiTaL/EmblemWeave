@@ -193,7 +193,8 @@ There are two ways to ask, and one answer:
 
 The launcher looks for a native module in this order: `EMBLEMWEAVE_TRINITY`, beside the launcher
 (`libTrinity.so` on Linux, `Trinity.dll` on Windows), `<data>/tools/trinity/`, and on Windows the installed
-`mods/TrinityCore/exefs/Trinity.dll`. The installed DLL is copied to the temp folder before it is loaded, so the
+`mods/TrinityCore/exefs/Trinity.dll`. The Windows CI job builds `Trinity.dll` from its Trinity checkout and points
+`EMBLEMWEAVE_TRINITY` at it, so the runtime path is tested on Windows before a new payload is bundled. The installed DLL is copied to the temp folder before it is loaded, so the
 launcher never holds the file the updater must replace. On Linux the installed payload is a Windows DLL, so only a
 native build can answer there; the tool is the normal path.
 

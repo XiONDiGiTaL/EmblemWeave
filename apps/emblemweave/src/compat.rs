@@ -223,8 +223,9 @@ pub fn analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> 
 }
 
 /// Run the bundled tool. This is the path a clean install uses, and the
-/// fallback when the runtime is not loaded.
-fn tool_analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> {
+/// fallback when the runtime is not loaded. A test compares it with the
+/// runtime's answer, so it is reachable without going through [`analyze`].
+pub(crate) fn tool_analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> {
     let tool = tool().ok_or_else(|| {
         format!("{TOOL} is not installed: the compatibility analysis is unavailable")
     })?;
@@ -480,9 +481,9 @@ mod tests {
 
     #[test]
     fn a_missing_tool_is_reported() {
-        // Only meaningful when no tool is installed beside the test binary.
-        if tool().is_some() {
-            println!("SKIP a trinity-compat build is available here");
+        // Only meaningful when nothing else can answer.
+        if tool().is_some() || crate::compat_runtime::module().is_some() {
+            println!("SKIP a trinity-compat build or a runtime is available here");
             return;
         }
         let error = analyze(Path::new("/tmp"), None).expect_err("no tool, no answer");

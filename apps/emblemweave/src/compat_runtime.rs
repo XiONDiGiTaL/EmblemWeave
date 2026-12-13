@@ -269,8 +269,14 @@ mod tests {
         dir
     }
 
-    /// The Trinity build in this tree, when it is there.
-    fn trinity_build() -> Option<PathBuf> {
+    /// The module the runtime tests use: the one the launcher is told to load,
+    /// else the build in this tree.
+    fn trinity_module() -> Option<PathBuf> {
+        if let Some(set) = std::env::var_os("EMBLEMWEAVE_TRINITY").map(PathBuf::from) {
+            if set.is_file() {
+                return Some(set);
+            }
+        }
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../Trinity/build-compat")
             .join(module_name());
@@ -546,7 +552,7 @@ int main() {
 
     #[test]
     fn the_runtime_answers_the_same_report_as_the_tool() {
-        let Some(module) = trinity_build() else {
+        let Some(module) = trinity_module() else {
             println!("SKIP no Trinity build in this tree");
             return;
         };
@@ -556,7 +562,9 @@ int main() {
         assert!(from_runtime.installable);
         assert_eq!(from_runtime.source, crate::compat::Source::Runtime);
         if crate::compat::tool().is_some() {
-            let from_tool = crate::compat::analyze(&dir, None).expect("the tool answers");
+            // The tool directly, not through `analyze`, which would ask the
+            // runtime this test is checking.
+            let from_tool = crate::compat::tool_analyze(&dir, None).expect("the tool answers");
             assert_eq!(from_runtime.name, from_tool.name);
             assert_eq!(from_runtime.status, from_tool.status);
             assert_eq!(from_runtime.summary, from_tool.summary);
@@ -569,7 +577,7 @@ int main() {
 
     #[test]
     fn the_host_build_reaches_the_runtime() {
-        let Some(module) = trinity_build() else {
+        let Some(module) = trinity_module() else {
             println!("SKIP no Trinity build in this tree");
             return;
         };
