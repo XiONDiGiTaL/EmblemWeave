@@ -3389,9 +3389,9 @@ fn editor(
     running: bool,
 ) -> Option<(String, Tone)> {
     let ids = app.saves_ui.ids.clone().unwrap_or_default();
-    // `--open-unit N`: a capture run shows unit N's panel open. Read before the
-    // editor is borrowed mutably below.
-    let open_unit = app.capture_unit;
+    // `--open-unit N`: a screenshot run shows unit N's panel open. Read before
+    // the editor is borrowed mutably below.
+    let open_unit = app.open_unit();
     if app.saves_ui.editor.is_some() && app.saves_ui.scroll_to_editor {
         app.saves_ui.scroll_to_editor = false;
         ui.scroll_to_cursor(Some(egui::Align::TOP));

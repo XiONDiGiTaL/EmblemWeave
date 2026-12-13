@@ -239,9 +239,10 @@ pub struct App {
     /// The frame a capture run saves at. A package that takes a while to unpack
     /// needs more than the default.
     capture_frames: u32,
-    /// `--open-unit N`: a capture run draws unit N's "class history, masteries
-    /// and items" panel open, which is the only way a screenshot can show the
-    /// item picker without a click. It never changes what the page saves.
+    /// `--open-unit N`: a screenshot run draws unit N's "class history,
+    /// masteries and items" panel open, which is the only way a capture can show
+    /// the item picker without a click. `open_unit` answers it only when
+    /// `--screenshot` is set, and it never changes what the page saves.
     capture_unit: Option<usize>,
     /// Where the capture run's pointer is: the title's, then the card's.
     capture_pointer: Option<egui::Pos2>,
@@ -1537,7 +1538,22 @@ fn preview_text(p: &mods::Prepared) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{audio_boost_master, game_arg, parse_capture_devices, App};
+    use super::{audio_boost_master, capture_unit, game_arg, parse_capture_devices, App};
+
+    #[test]
+    fn open_unit_applies_only_to_a_screenshot_run() {
+        assert_eq!(
+            capture_unit(false, Some(3)),
+            None,
+            "a normal launch forces nothing"
+        );
+        assert_eq!(
+            capture_unit(true, Some(3)),
+            Some(3),
+            "a capture opens unit 3"
+        );
+        assert_eq!(capture_unit(true, None), None, "no flag, no panel");
+    }
 
     #[test]
     fn game_takes_the_path_after_it_and_nothing_else() {
@@ -1806,6 +1822,13 @@ impl App {
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 impl App {
+    /// `--open-unit N` for a screenshot run only, the way `--scroll` is applied
+    /// only when `--screenshot` is set. A normal launch answers `None`, so a
+    /// player who once started with the flag never finds a panel forced open.
+    pub fn open_unit(&self) -> Option<usize> {
+        capture_unit(self.screenshot.is_some(), self.capture_unit)
+    }
+
     /// Everything that runs every frame without drawing: background caches and
     /// jobs, the signals the watcher threads post (play alerts, crash notices,
     /// settings changed in the game's F1 menu), update checks and autosave.
@@ -2444,6 +2467,17 @@ fn capture_scroll(args: &[String]) -> f32 {
         .and_then(|s| s.parse::<f32>().ok())
         .filter(|s| s.is_finite() && *s >= 0.0)
         .unwrap_or(0.0)
+}
+
+/// `--open-unit N` for a screenshot run only, the way `--scroll` is applied only
+/// when `--screenshot` is set: without a capture nothing is forced open, so a
+/// later normal launch of the same install cannot inherit an open panel.
+fn capture_unit(screenshot: bool, unit: Option<usize>) -> Option<usize> {
+    if screenshot {
+        unit
+    } else {
+        None
+    }
 }
 
 /// `--gpu-list NAME|KIND|VRAM_MB|AV1;...` for a screenshot of the GPU row with a
