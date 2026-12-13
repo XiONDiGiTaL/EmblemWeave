@@ -10,6 +10,11 @@ The Linux release is not a second engine build. It is:
   * the Linux Steam integration that ships inside the launcher,
   * the game data the player supplies.
 
+`--native` packs the native Linux engine instead: an x86-64 ELF `fefw` at the
+same path, started by the launcher directly, with no Proton, umu or Wine in the
+picture. That mode writes `EmblemWeave-v<version>-linux-x64.tar.gz` and carries
+no compatibility-runner text.
+
 The archive uses POSIX paths, keeps the launcher executable, writes no drive
 letters, and is checked by `tools/verify_archive.py` before the command reports
 success. An AppImage is not produced here: it needs a Linux runtime packer on a
@@ -17,6 +22,12 @@ Linux host, and a tar.gz is the format the project can build reproducibly today.
 
   python tools/package_linux.py \
       --version 0.1.42 \
+      --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
+      --engine engine/fefw-recomp \
+      --out-dir target/pkg-linux
+
+  python tools/package_linux.py --native \
+      --version 0.1.47 \
       --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
       --engine engine/fefw-recomp \
       --out-dir target/pkg-linux
@@ -104,9 +115,66 @@ each feature and the list of what is still unverified.
 """
 
 
+NATIVE_README = """EmblemWeave {version} for Linux and Steam Deck (native engine)
+=============================================================
+
+This is the native Linux launcher together with the native Linux engine it
+starts directly, as one application: the engine is an x86-64 ELF executable at
+engine/fefw-recomp/game-build/fefw/build/release/fefw and the launcher spawns it
+with a generated fefw.ini.
+{engine_note}
+Requirements
+------------
+* x86-64 Linux with a Vulkan 1.3 driver (Mesa RADV, NVIDIA or Intel) and SDL3.
+* Your own extracted game data: an ExeFS folder, a RomFS folder and control.nacp.
+  The ExeFS `main` must be an uncompressed NSO. A ZBIC-compressed `main` (the
+  retail file) is decoded once by the launcher's Decode step, and Play reports
+  which file it needs until that copy is in place.
+
+First run
+---------
+1. Extract this archive anywhere you can write (for example ~/EmblemWeave).
+2. Run ./EmblemWeave.
+3. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
+4. Press Play. The launcher writes fefw.ini with plain Linux paths and starts
+   the native engine.
+
+Diagnostics
+-----------
+* ~/.config/EmblemWeave/play/fefw.log is the engine log.
+* ~/.config/EmblemWeave/play/fefw.ini is the generated run configuration.
+
+Limitations
+-----------
+The engine is a build from the dump on this machine or from the archive's own
+build; it is not an emulator and ships no game data. Steam Deck hardware
+verification is not implied by a working Linux desktop run.
+
+See docs/LINUX_PORT_STATUS.md in the source repository for the evidence behind
+each feature and the list of what is still unverified.
+"""
+
+
 def fail(message: str):
     print(f"package_linux: {message}", file=sys.stderr)
     raise SystemExit(1)
+
+
+NATIVE_ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
+
+
+def head_bytes(path: Path, n: int) -> bytes:
+    """The first n bytes, without reading a 200 MB engine into memory."""
+    with path.open("rb") as handle:
+        return handle.read(n)
+
+
+def request_exec(path: Path) -> bool:
+    """True when the staged file carries an executable bit."""
+    try:
+        return bool(path.stat().st_mode & 0o111)
+    except OSError:
+        return False
 
 
 def stage_file(src: Path, dst: Path, mode: int | None = None) -> None:
@@ -116,14 +184,21 @@ def stage_file(src: Path, dst: Path, mode: int | None = None) -> None:
         dst.chmod(mode)
 
 
-def copy_tree(src: Path, dst: Path) -> None:
+def copy_tree(src: Path, dst: Path, skip=None) -> None:
     if not src.is_dir():
         return
     for item in sorted(src.rglob("*")):
         if item.is_dir():
             continue
         rel = item.relative_to(src)
+        if skip is not None and skip(rel):
+            continue
         stage_file(item, dst / rel)
+
+
+def is_local_only(rel: Path) -> bool:
+    """Engine work notes that live in the checkout but are not release material."""
+    return "local-only" in rel.parts
 
 
 def pack(stage: Path, version: str, out: Path) -> None:
@@ -142,8 +217,12 @@ def pack(stage: Path, version: str, out: Path) -> None:
             info.mtime = epoch
             # The archive's modes must not depend on the filesystem that built
             # it: a Windows NTFS copy reports 0o666, and the launcher then
-            # extracts without its executable bit.
-            if rel in ("EmblemWeave", "tools/proton_validation.sh"):
+            # extracts without its executable bit. Programs the archive ships
+            # are listed here, and any other entry that is executable on the
+            # staging disk (the native engine) keeps that bit too.
+            if rel in ("EmblemWeave", "tools/proton_validation.sh", NATIVE_ENGINE_REL):
+                info.mode = 0o755
+            elif request_exec(path):
                 info.mode = 0o755
             if info.isfile():
                 with path.open("rb") as handle:
@@ -165,6 +244,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="engine checkout with a built fefw.exe; without it the archive is launcher-only and says so",
     )
+    parser.add_argument(
+        "--native",
+        action="store_true",
+        help="pack the native Linux engine (ELF fefw, no Proton/umu/Wine) instead of the Windows engine",
+    )
     parser.add_argument("--out-dir", type=Path, default=Path("target/pkg-linux"))
     parser.add_argument(
         "--sums",
@@ -182,13 +266,27 @@ def main(argv: list[str] | None = None) -> int:
 
     launcher = args.launcher.resolve()
     engine = args.engine.resolve() if args.engine else None
-    exe = engine / "game-build" / "fefw" / "build" / "release" / "fefw.exe" if engine else None
+    exe_name = "fefw" if args.native else "fefw.exe"
+    exe = engine / "game-build" / "fefw" / "build" / "release" / exe_name if engine else None
     if not launcher.is_file():
         fail(f"the Linux launcher was not found at {launcher}; build it with `cargo build -p emblemweave --release --target x86_64-unknown-linux-gnu`")
     if exe is not None and not exe.is_file():
+        if args.native:
+            fail(
+                f"no native Linux engine at {exe}. Build it with "
+                "engine/fefw-recomp/recomp/scripts/build_game.sh fefw, or omit --engine for a launcher-only package"
+            )
         fail(f"no built engine at {exe}. Build the game on Windows and copy the engine checkout, or omit --engine for a launcher-only package")
-    if launcher.read_bytes()[:4] != b"\x7fELF":
+    if head_bytes(launcher, 4) != b"\x7fELF":
         fail(f"{launcher} is not an ELF executable; the launcher must be built for Linux")
+    if exe is not None:
+        if args.native and head_bytes(exe, 4) != b"\x7fELF":
+            fail(
+                f"{exe} is not an ELF executable; --native packs the native Linux engine, "
+                "not the Windows build (drop --native for the Proton package)"
+            )
+        if not args.native and head_bytes(exe, 2) != b"MZ":
+            fail(f"{exe} is not a Windows PE image; --native packs the native Linux engine instead")
 
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -226,16 +324,30 @@ def main(argv: list[str] | None = None) -> int:
         "contain that folder already.\n"
     )
 
+    if args.native:
+        # The Windows note above belongs to the Proton package: always fills its
+        # engine_note from the native engine the archive actually carries.
+        engine_note = ""
+
     if engine is not None:
         engine_note = ""
-        # The engine binary, its DLLs and the game's fonts. Build directories,
-        # .lib/.pdb files and the player's own pipeline cache are not release files.
+        # The engine binary, the libraries beside it and the game's fonts. Build
+        # directories, .lib/.pdb files and the player's own pipeline cache are
+        # not release files. The native engine is one ELF file, but a build can
+        # also drop shared objects beside it, so both kinds travel.
         release = exe.parent
+        wanted_suffixes = (".so", ".json") if args.native else (".dll", ".json")
         for item in sorted(release.iterdir()):
-            if item.is_file() and (
-                item.name.lower() == "fefw.exe" or item.suffix.lower() in (".dll", ".json")
-            ):
-                stage_file(item, stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / item.name)
+            if not item.is_file():
+                continue
+            name = item.name.lower()
+            keep = name == exe_name or name.startswith(exe_name + ".so") or item.suffix.lower() in wanted_suffixes
+            if keep:
+                stage_file(
+                    item,
+                    stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / item.name,
+                    0o755 if item.name == exe_name else None,
+                )
         copy_tree(
             release / "fonts",
             stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fonts",
@@ -253,33 +365,52 @@ def main(argv: list[str] | None = None) -> int:
             if src.is_file():
                 stage_file(src, stage / "engine" / "fefw-recomp" / rel)
 
-        # The Proton Play test rides along with the only archive that can run it: the harness looks one folder up for
+        # The Proton Play test rides along with the only archive that can run it. It is not shipped in --native mode,
+        # where no compatibility runner exists. The harness looks one folder up for
         # `EmblemWeave` and `engine/fefw-recomp`, which is exactly this archive's root, so `./tools/proton_validation.sh`
         # works from an extracted copy with no arguments. A launcher-only package cannot play, so a Play test there would
         # only reach preflight's "no fefw.exe" and does not ship it.
-        stage_file(ROOT / "tools" / "proton_validation.sh", stage / "tools" / "proton_validation.sh", 0o755)
+        if not args.native:
+            stage_file(ROOT / "tools" / "proton_validation.sh", stage / "tools" / "proton_validation.sh", 0o755)
 
     if args.translator:
         copy_tree(args.translator.resolve(), stage / "engine" / "fefw-recomp" / "tools" / "shaders" / "prebuilt" / "win-x64")
 
-    # Optional files that live beside the launcher in a Windows install.
+    # Optional files that live beside the launcher in a Windows install. The
+    # Windows packager takes only Git-tracked docs; the Linux one copies the
+    # folder, so it filters the untracked local-only working notes by name.
     for rel in ("upscalers", "docs"):
-        copy_tree(ROOT / rel, stage / rel)
+        copy_tree(ROOT / rel, stage / rel, skip=is_local_only)
     license_file = ROOT / "LICENSE"
     if license_file.is_file():
         stage_file(license_file, stage / "LICENSE")
-    (stage / "README-LINUX.txt").write_text(
-        README.format(version=args.version, engine_note=engine_note), encoding="utf-8"
-    )
+    if args.native:
+        # `engine_note` is empty once the engine is staged: an empty note must stay
+        # empty, or the README would say both that the engine is here and that it is not.
+        native_note = "" if engine is not None else (
+            "The native engine is not in this archive. Build it with\n"
+            "engine/fefw-recomp/recomp/scripts/build_game.sh fefw and copy the\n"
+            "release folder into the same path inside this folder. Until then Play\n"
+            "reports that the game is not built.\n"
+        )
+        (stage / "README-LINUX.txt").write_text(
+            NATIVE_README.format(version=args.version, engine_note=native_note), encoding="utf-8"
+        )
+    else:
+        (stage / "README-LINUX.txt").write_text(
+            README.format(version=args.version, engine_note=engine_note), encoding="utf-8"
+        )
 
     if args.stage_only:
         print(stage)
         return 0
 
-    # The name says "launcher", because that is all this archive is: the engine
-    # is the Windows build and a Linux runner cannot produce it. A download named
-    # like a game package would be the one thing this asset must not look like.
-    archive = out_dir / f"EmblemWeave-v{args.version}-linux-x64-launcher.tar.gz"
+    # The Proton name says "launcher", because that archive only carries the
+    # Linux launcher: its engine is the Windows build. The native archive does
+    # carry a playable native engine, so it drops the suffix and takes the plain
+    # platform name the Windows zip already uses for its own target.
+    suffix = "linux-x64" if args.native else "linux-x64-launcher"
+    archive = out_dir / f"EmblemWeave-v{args.version}-{suffix}.tar.gz"
     pack(stage, args.version, archive)
     top = f"EmblemWeave-v{args.version}-linux-x64"
     required = [
@@ -290,8 +421,9 @@ def main(argv: list[str] | None = None) -> int:
         f"{top}/share/icons/hicolor/256x256/apps/emblemweave.png",
     ]
     if engine is not None:
-        required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/fefw.exe")
-        required.append(f"{top}/tools/proton_validation.sh")
+        required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
+        if not args.native:
+            required.append(f"{top}/tools/proton_validation.sh")
     command = [sys.executable, str(VERIFY), str(archive)]
     for name in required:
         command += ["--require", name]
