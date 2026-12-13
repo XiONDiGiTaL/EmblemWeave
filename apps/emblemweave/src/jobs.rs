@@ -319,6 +319,9 @@ pub struct Ctx {
     pub steps: Arc<AtomicU64>,
     /// The job's log file, when one could be created.
     file: Arc<Mutex<Option<std::fs::File>>>,
+    /// A job run from the command line has no window to show its work in, so every log line
+    /// and stage result also goes to stdout.
+    console: bool,
 }
 
 impl Ctx {
@@ -342,6 +345,9 @@ impl Ctx {
     pub fn log(&self, line: impl Into<String>) {
         let line = line.into();
         self.write(&line);
+        if self.console {
+            println!("{line}");
+        }
         self.with(|p| {
             p.message = line.clone();
             // The activity panel shows the running step's latest output, so a long compile reads as work rather
@@ -413,6 +419,9 @@ impl Ctx {
     pub fn end(&self, i: usize, status: StageStatus, detail: impl Into<String>) {
         let detail = detail.into();
         self.write(&format!("({status:?}) {detail}"));
+        if self.console {
+            println!("[{status:?}] {detail}");
+        }
         self.with(|p| {
             if let Some(s) = p.stages.get_mut(i) {
                 s.status = status;
@@ -465,6 +474,31 @@ impl Ctx {
     }
 }
 
+/// A context for a job that runs on the command line instead of in a thread: the same stages
+/// the window shows, no log file of its own, and every line goes to stdout too.
+pub fn console(stages: &[&'static str]) -> Ctx {
+    let progress = Arc::new(Mutex::new(Progress {
+        stages: stages
+            .iter()
+            .map(|&name| Stage {
+                name,
+                status: StageStatus::Pending,
+                detail: String::new(),
+                started: None,
+                elapsed: None,
+            })
+            .collect(),
+        ..Default::default()
+    }));
+    Ctx {
+        progress,
+        cancel: Arc::new(AtomicBool::new(false)),
+        steps: Arc::new(AtomicU64::new(0)),
+        file: Arc::new(Mutex::new(None)),
+        console: true,
+    }
+}
+
 pub(crate) fn spawn(
     kind: JobKind,
     stages: &[&'static str],
@@ -493,6 +527,7 @@ pub(crate) fn spawn(
         cancel: Arc::new(AtomicBool::new(false)),
         steps: Arc::new(AtomicU64::new(0)),
         file: Arc::new(Mutex::new(log)),
+        console: false,
     };
     let job = Job {
         kind,

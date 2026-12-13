@@ -387,7 +387,7 @@ fn last_log_line(text: &str) -> Option<String> {
 /// game through `engine::play`, which reads the ExeFS and RomFS paths, so `--game` has to
 /// reach those two the way Game Setup's detection does: a folder, a `.nup` dump and a
 /// package all resolve to the same pair.
-fn apply_game_arg(config: &mut crate::config::Config, game: &str) -> Result<(), String> {
+pub(crate) fn apply_game_arg(config: &mut crate::config::Config, game: &str) -> Result<(), String> {
     if !Path::new(game).exists() {
         return Err(format!("--game {game}: that path is not there"));
     }

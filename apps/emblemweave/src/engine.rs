@@ -3338,7 +3338,10 @@ fn romfs_folder_for_play(root: &Path, romfs: &Path, ctx: &Ctx) -> Result<Option<
     Ok(Some(dest))
 }
 
-fn shader_romfs(root: &Path, romfs: &Path) -> Result<(PathBuf, Option<(usize, u64)>), String> {
+pub(crate) fn shader_romfs(
+    root: &Path,
+    romfs: &Path,
+) -> Result<(PathBuf, Option<(usize, u64)>), String> {
     if romfs.is_dir() {
         return Ok((romfs.to_path_buf(), None));
     }
@@ -4298,6 +4301,30 @@ pub fn build(
     })
 }
 
+/// What this checkout can build here. A source checkout has the recompiler and runs the whole
+/// build; a packaged install carries the engine executable and the shader tools only, so the
+/// dump's shaders can be translated and nothing else can be compiled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinuxBuild {
+    Native,
+    ShadersOnly,
+    Unavailable,
+}
+
+pub(crate) fn linux_build_plan(
+    recomp_sources: bool,
+    toolchain: bool,
+    shader_tools: bool,
+) -> LinuxBuild {
+    if recomp_sources && toolchain {
+        LinuxBuild::Native
+    } else if shader_tools {
+        LinuxBuild::ShadersOnly
+    } else {
+        LinuxBuild::Unavailable
+    }
+}
+
 fn build_steps(
     ctx: &Ctx,
     exefs: PathBuf,
@@ -4315,9 +4342,35 @@ fn build_steps(
     // folders. Keep it before the damage probe and the MSVC steps so a Linux
     // build cannot accidentally execute a Windows helper through Wine.
     #[cfg(target_os = "linux")]
-    if crate::linux::native_toolchain_available() {
-        ctx.log(format!("native Linux build: {}", root.display()));
-        return crate::linux::build_native(ctx, &root, &exefs, &romfs, dlc.as_deref(), forced_cpu);
+    match linux_build_plan(
+        crate::linux::recomp_sources(&root),
+        crate::linux::native_toolchain_available(),
+        crate::linux::shader_tools_available(&root),
+    ) {
+        LinuxBuild::Native => {
+            ctx.log(format!("native Linux build: {}", root.display()));
+            return crate::linux::build_native(
+                ctx,
+                &root,
+                &exefs,
+                &romfs,
+                dlc.as_deref(),
+                forced_cpu,
+            );
+        }
+        // A package carries the engine executable and the shader tools, not the lifter. The
+        // shaders are the one part of the build that can still run there, and without them the
+        // engine links no program and draws black frames.
+        LinuxBuild::ShadersOnly => {
+            ctx.log("packaged install: the recompiler's sources are not here, so this build translates the dump's shaders only");
+            return crate::linux::build_shaders_only(ctx, &root, &exefs, &romfs, dlc.as_deref());
+        }
+        // Nothing here can build: no recompiler sources, no C++ toolchain and no shader tools.
+        // Saying so is better than the Windows steps that follow, which would fail at their
+        // first tool lookup without naming this install.
+        LinuxBuild::Unavailable => {
+            return Err("this install cannot build the game: it has neither the recompiler's sources with a C++ toolchain, nor the shader tools a package carries. Unpack the archive whole, or point EW_ENGINE at an engine checkout.".into())
+        }
     }
     let paths = build_paths(&root);
     if paths.launcher {
@@ -10648,6 +10701,32 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             ),
             None,
             "a run that never presented has no present line"
+        );
+    }
+
+    /// A package has the shader tools and no recompiler, so it gets the shader half of the build;
+    /// a checkout with the toolchain gets the whole one, and one with neither gets nothing.
+    #[test]
+    fn a_linux_build_is_chosen_from_what_the_install_has() {
+        assert_eq!(
+            super::linux_build_plan(true, true, true),
+            super::LinuxBuild::Native,
+            "a checkout with the toolchain builds the game"
+        );
+        assert_eq!(
+            super::linux_build_plan(true, false, true),
+            super::LinuxBuild::ShadersOnly,
+            "no compiler: only the shaders are translated"
+        );
+        assert_eq!(
+            super::linux_build_plan(false, false, true),
+            super::LinuxBuild::ShadersOnly,
+            "a packaged install has no recompiler and gets the shaders"
+        );
+        assert_eq!(
+            super::linux_build_plan(false, true, false),
+            super::LinuxBuild::Unavailable,
+            "no shader tools and no sources: nothing can be built here"
         );
     }
 

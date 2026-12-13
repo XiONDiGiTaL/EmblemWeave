@@ -124,6 +124,12 @@ A build beside a local engine can be packaged with `tools/package_linux.py --eng
 playable one, and it is not what CI publishes. CI has no Windows toolchain, so the asset it attaches is always the
 launcher-only form.
 
+That playable archive carries the shader tools beside the engine: `tools/shaders/ampere/extract_corpus.py`, the cache
+validator, the published `linux-x64/spirv_harness` with its notices, and `recomp/requirements-player.txt`. It does not
+carry the recompiler, so **Build the game** there translates the dump's shaders into `work/shaders/spirv` and writes the
+run configuration, and reports the five compiling stages as skipped. `EmblemWeave --build-shaders` runs the same job
+from a terminal.
+
 ## Size
 
 The engine sources and the shader translator are most of the download; the translator is published as a single

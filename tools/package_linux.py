@@ -359,6 +359,31 @@ def main(argv: list[str] | None = None) -> int:
         if args.include_caches:
             for rel in ("work/shaders/spirv", "work/bc7_cache"):
                 copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel)
+        # The shader step runs on the player's machine: a package carries the engine executable,
+        # not the recompiler, so Build there can only translate the dump's shaders. The extractor
+        # and the validator are Python from the engine tree; the translator is the published ELF.
+        shader_tools = [
+            "tools/shaders/ampere/extract_corpus.py",
+            "tools/shaders/scripts/validate_cache.py",
+            "tools/shaders/README.md",
+            # The extractor's Python packages, installed into a venv on first use.
+            "recomp/requirements-player.txt",
+        ]
+        if args.native:
+            shader_tools += [
+                "tools/shaders/prebuilt/linux-x64/spirv_harness",
+                "tools/shaders/licenses/LICENSE.Ryujinx.MIT.txt",
+                "tools/shaders/licenses/LICENSE.SuperMarioWonderRecomp.MIT.txt",
+                "tools/shaders/licenses/LICENSE.smo-recomp.GPL-3.0",
+                "tools/shaders/licenses/DOTNET-LICENSE.txt",
+                "tools/shaders/licenses/DOTNET-THIRD-PARTY-NOTICES.txt",
+            ]
+        for rel in shader_tools:
+            src = engine / rel
+            if src.is_file():
+                mode = 0o755 if src.name == "spirv_harness" else None
+                stage_file(src, stage / "engine" / "fefw-recomp" / rel, mode)
+
         copy_tree(engine / "reshade", stage / "engine" / "fefw-recomp" / "reshade")
         for rel in ("runtime/docs/CONFIG.md", "runtime/third_party/renhdrum/renhdrum.dll"):
             src = engine / rel

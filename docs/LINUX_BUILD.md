@@ -181,6 +181,21 @@ presents black frames; `results.tsv` is the report. The cache is reused when its
 `.romfs` stamp still names the same RomFS, so a rebuild translates only what is
 missing.
 
+A packaged install carries the engine executable, the shader extractor and the published
+translator, but not the recompiler's sources. There **Build the game** runs the shader half only:
+the five stages that compile the game report as skipped with the engine they would have produced,
+then the corpus is extracted, the cache translated and the whole cache validated. The same job
+runs without the window:
+
+```bash
+./EmblemWeave --build-shaders                    # the saved game
+./EmblemWeave --build-shaders --game /dumps/131072
+```
+
+It prints each stage result and exits 0 only when the cache is complete and validated. Without a
+built engine beside it, or without the extractor, the validator and the translator, it says which
+of them is missing instead of starting.
+
 The Windows build and the Proton path are unchanged.
 
 ### 3.3 Shader cache on its own

@@ -57,6 +57,67 @@ fn python_for(root: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "Python 3 is not on PATH; install it and try again.".into())
 }
 
+/// A Python the shader extractor can run. It imports `lz4` and `zstandard` while it reads the
+/// dump, and a bare `python3` has neither. The documented venv is used when it is there;
+/// otherwise one is made in the launcher's data folder and the player requirements are
+/// installed into it, so a packaged install with no recompiler can still read the shaders.
+fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
+    fn usable(python: &Path) -> bool {
+        Command::new(python)
+            .args(["-I", "-c", "import lz4.block, zstandard"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    let documented = python_for(root)?;
+    if usable(&documented) {
+        return Ok(documented);
+    }
+    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    let env = data.join("tools/pyenv");
+    let python = env.join("bin/python");
+    if usable(&python) {
+        return Ok(python);
+    }
+    if !python.is_file() {
+        ctx.log(format!(
+            "making a Python environment for the shader tools: {}",
+            env.display()
+        ));
+        let mut cmd = Command::new(&documented);
+        cmd.arg("-m").arg("venv").arg(&env);
+        run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
+            format!(
+                "{e}. The shader extractor needs the lz4 and zstandard modules; install python3-venv and try again"
+            )
+        })?;
+    }
+    let requirements = root.join("recomp/requirements-player.txt");
+    let mut cmd = Command::new(&python);
+    cmd.args([
+        "-m",
+        "pip",
+        "install",
+        "--quiet",
+        "--disable-pip-version-check",
+    ]);
+    if requirements.is_file() {
+        cmd.arg("-r").arg(&requirements);
+    } else {
+        cmd.args(["lz4", "zstandard"]);
+    }
+    run_logged(ctx, "install the shader tools' Python packages", &mut cmd)?;
+    if !usable(&python) {
+        return Err(format!(
+            "{} cannot import lz4 and zstandard even after the install; the shader extractor needs both",
+            python.display()
+        ));
+    }
+    Ok(python)
+}
+
 /// Where the native build leaves its executable. Kept under the launcher's data
 /// folder so a launcher update does not delete a build the user just made.
 pub fn native_exe() -> Option<PathBuf> {
@@ -293,7 +354,9 @@ fn ensure_shader_corpus(
     ctx: &crate::jobs::Ctx,
     root: &Path,
     exefs: &Path,
+    main: &Path,
     romfs: &Path,
+    python: &Path,
 ) -> Result<PathBuf, String> {
     let (corpus, _) = shader_paths(root);
     let unique = corpus.join("unique.tsv");
@@ -312,7 +375,6 @@ fn ensure_shader_corpus(
         return Ok(corpus);
     }
 
-    let python = python_for(root)?;
     let extractor = root
         .join("tools")
         .join("shaders")
@@ -324,7 +386,6 @@ fn ensure_shader_corpus(
             extractor.display()
         ));
     }
-    let main = exefs.join("main");
     ctx.log(format!(
         "extracting the shader corpus from {} with {}",
         romfs.display(),
@@ -370,10 +431,12 @@ fn translate_shaders(
     ctx: &crate::jobs::Ctx,
     root: &Path,
     exefs: &Path,
+    main: &Path,
     romfs: &Path,
     harness: &ShaderHarness,
+    python: &Path,
 ) -> Result<crate::engine::ShaderReport, String> {
-    let corpus = ensure_shader_corpus(ctx, root, exefs, romfs)?;
+    let corpus = ensure_shader_corpus(ctx, root, exefs, main, romfs, python)?;
     let (_, spirv) = shader_paths(root);
     std::fs::create_dir_all(&spirv).map_err(|e| format!("creating {}: {e}", spirv.display()))?;
     let mut report = crate::engine::shader_report(&corpus, &spirv)?;
@@ -444,7 +507,6 @@ fn translate_shaders(
             validator.display()
         ));
     }
-    let python = python_for(root)?;
     let mut cmd = Command::new(python);
     cmd.current_dir(root)
         .arg("-I")
@@ -460,6 +522,138 @@ fn translate_shaders(
         )
     })?;
     Ok(report)
+}
+
+/// Whether this checkout holds the recompiler's sources. A packaged install ships the engine
+/// executable and the shader tools, not the lifter, so there the game code cannot be built.
+pub fn recomp_sources(root: &Path) -> bool {
+    root.join("recomp/scripts/build_game.sh").is_file()
+}
+
+/// Whether this install can translate the dump's shaders: the corpus extractor, the cache
+/// validator, and a translator that can run (a published ELF, or its sources with `dotnet`).
+pub fn shader_tools_available(root: &Path) -> bool {
+    root.join("tools/shaders/ampere/extract_corpus.py")
+        .is_file()
+        && root
+            .join("tools/shaders/scripts/validate_cache.py")
+            .is_file()
+        && (crate::engine::bundled_harness_in(root).is_some()
+            || root
+                .join("tools/shaders/harness/SpirvHarness.csproj")
+                .is_file())
+}
+
+/// The shader half of a build, for an install that has the shader tools and a built engine but
+/// no recompiler sources: extract the dump's shader corpus, translate it into the SPIR-V cache
+/// the engine reads, validate the whole cache, and write the run configuration. The five stages
+/// that compile the game are reported as skipped, with the engine they would have produced.
+pub fn build_shaders_only(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    exefs: &Path,
+    romfs: &Path,
+    dlc: Option<&Path>,
+) -> Result<crate::jobs::JobResult, String> {
+    use crate::jobs::StageStatus;
+    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    if !exefs.is_dir() && !exefs.join("main").is_file() {
+        return Err(format!(
+            "Choose the ExeFS folder on Game Setup before building: {} is not there.",
+            exefs.display()
+        ));
+    }
+    // Nothing is compiled here, so the engine the package already has is the one the shaders
+    // are translated for. Without it the cache would have no reader.
+    let exe = crate::engine::game_exe(root);
+    if !exe.is_file() {
+        return Err(format!(
+            "this install has no built engine ({} is missing), so a shader cache would have nothing to draw with",
+            exe.display()
+        ));
+    }
+    let python = shader_python(ctx, root)?;
+    for (i, _) in [
+        "Python environment",
+        "Prepare the ExeFS",
+        "Recompile the game code",
+        "Texture transcoders",
+        "Build fefw.exe",
+    ]
+    .iter()
+    .enumerate()
+    {
+        ctx.start(i);
+        let detail = match i {
+            0 => format!("python3: {}", python.display()),
+            _ => format!(
+                "not needed: the package carries the built engine ({})",
+                exe.display()
+            ),
+        };
+        ctx.end(i, StageStatus::Skipped, detail);
+    }
+
+    // The extractor reads the whole ExeFS for its compute blocks, and one `main`. The package's
+    // prepared copy is already decompressed; the dump's own `main` can be ZBIC-compressed, which
+    // the extractor cannot read, so the prepared one is preferred and the dump is the fallback.
+    let prepared = root.join("game/dump/exefs");
+    let main_for_corpus = if prepared.join("main").is_file() {
+        prepared.join("main")
+    } else {
+        exefs.join("main")
+    };
+
+    ctx.start(5);
+    let harness = shader_harness(ctx, root)?;
+    ctx.end(
+        5,
+        StageStatus::Done,
+        format!("using {}", harness.program.display()),
+    );
+
+    ctx.start(6);
+    let (romfs_dir, copied) = crate::engine::shader_romfs(root, romfs)?;
+    if let Some((files, bytes)) = copied {
+        ctx.log(format!(
+            "copied {files} shader archives ({:.1} GiB) out of the package: the shader extractor walks a folder, and a .nup or .nx is a file",
+            bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+        ));
+    }
+    let report = translate_shaders(
+        ctx,
+        root,
+        exefs,
+        &main_for_corpus,
+        &romfs_dir,
+        &harness,
+        &python,
+    )?;
+    ctx.end(
+        6,
+        StageStatus::Done,
+        format!(
+            "{} shaders translated{}",
+            report.expected,
+            report.failed_summary()
+        ),
+    );
+
+    ctx.start(7);
+    let run_dir = data.join("play");
+    let mut config = crate::config::Config::default();
+    config.paths.exefs = exefs.display().to_string();
+    config.paths.romfs = romfs_dir.display().to_string();
+    if let Some(dlc) = dlc {
+        config.paths.dlc = dlc.display().to_string();
+    }
+    ensure_run_config_native(root, &run_dir, &config)?;
+    ctx.end(
+        7,
+        StageStatus::Done,
+        format!("{}", run_dir.join("fefw.ini").display()),
+    );
+    Ok(crate::jobs::JobResult::Engine(run_dir))
 }
 
 /// Compile the lifted modules and the native executable, then write the paths
@@ -573,7 +767,15 @@ pub fn build_native(
     ctx.end(5, StageStatus::Done, detail);
 
     ctx.start(6);
-    let report = translate_shaders(ctx, root, &prepared_exefs, &romfs, &harness)?;
+    let report = translate_shaders(
+        ctx,
+        root,
+        &prepared_exefs,
+        &prepared_exefs.join("main"),
+        &romfs,
+        &harness,
+        &python,
+    )?;
     let detail = format!(
         "{} shaders translated{}",
         report.expected,
@@ -1670,6 +1872,46 @@ mod tests {
     #[test]
     fn known_crc() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    /// A package carries the shader tools and the engine, not the recompiler: the shader half of
+    /// the build is the one that can run there, and it is offered only when both are present.
+    #[test]
+    fn a_package_is_offered_the_shader_build_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(!recomp_sources(root), "an empty tree has no recompiler");
+        assert!(!shader_tools_available(root), "nor shader tools yet");
+
+        for rel in [
+            "tools/shaders/ampere/extract_corpus.py",
+            "tools/shaders/scripts/validate_cache.py",
+        ] {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"#shader tool\n").unwrap();
+        }
+        assert!(
+            !shader_tools_available(root),
+            "the extractor and the validator are not enough without a translator"
+        );
+
+        let harness = root.join("tools/shaders/prebuilt/linux-x64/spirv_harness");
+        std::fs::create_dir_all(harness.parent().unwrap()).unwrap();
+        std::fs::write(&harness, b"ELF").unwrap();
+        assert!(
+            shader_tools_available(root),
+            "the published translator completes the set"
+        );
+        assert!(
+            !recomp_sources(root),
+            "a package still has no recompiler sources"
+        );
+
+        let script = root.join("recomp/scripts/build_game.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, b"#!/bin/sh\n").unwrap();
+        assert!(recomp_sources(root), "a checkout has the recompiler");
     }
 
     #[test]

@@ -2370,6 +2370,51 @@ fn verify_log_cli(path: Option<&str>) -> i32 {
 ///
 /// Exit codes: 0 ready, 1 a piece is missing or too old, 2 the pieces are there
 /// but they cannot compile and link the test file.
+/// `--build-shaders`: the shader half of the build, for an install that has the shader tools and
+/// a built engine but no recompiler sources. `--game PATH` names the dump, as it does for `--play`.
+fn build_shaders_cli(args: &[String]) -> i32 {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = args;
+        eprintln!(
+            "--build-shaders: this is the packaged Linux build path; Windows runs the whole build with Build the game"
+        );
+        return 2;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let (mut config, _warning) = Config::load();
+        if let Some(game) = game_arg(args) {
+            if let Err(e) = crate::playtest::apply_game_arg(&mut config, &game) {
+                eprintln!("--build-shaders: {e}");
+                return 1;
+            }
+        }
+        let Some(root) = engine::root() else {
+            eprintln!(
+                "--build-shaders: the engine folder engine/fefw-recomp is missing beside the launcher"
+            );
+            return 1;
+        };
+        let exefs = std::path::PathBuf::from(config.paths.exefs.trim());
+        let romfs = std::path::PathBuf::from(config.paths.romfs.trim());
+        let dlc = Some(config.paths.dlc.trim().to_string())
+            .filter(|d| !d.is_empty())
+            .map(std::path::PathBuf::from);
+        let ctx = crate::jobs::console(&engine::STAGES);
+        match crate::linux::build_shaders_only(&ctx, &root, &exefs, &romfs, dlc.as_deref()) {
+            Ok(_) => {
+                println!("shaders: the cache is complete and validated");
+                0
+            }
+            Err(e) => {
+                eprintln!("--build-shaders: {e}");
+                1
+            }
+        }
+    }
+}
+
 fn check_toolchain_cli() -> i32 {
     // The registry first: it is what the Requirements page and the pre-build
     // check read, and it names every log the player can act on.
@@ -2771,6 +2816,11 @@ fn main() -> eframe::Result<()> {
     }
     if args.iter().any(|a| a == "--check-toolchain") {
         std::process::exit(check_toolchain_cli());
+    }
+    // Build the shader half without the window. A packaged install has no recompiler sources, so
+    // this is the only build there: extract the dump's shaders, translate them, validate the cache.
+    if args.iter().any(|a| a == "--build-shaders") {
+        std::process::exit(build_shaders_cli(&args));
     }
     // The dependency table the docs carry, from the registry the build checks:
     // the same text goes into README.md and docs/TROUBLESHOOTING.md.
