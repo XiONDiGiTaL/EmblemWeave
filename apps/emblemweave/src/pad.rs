@@ -233,12 +233,26 @@ pub fn poll() -> Option<Live> {
     crate::pad_linux::poll()
 }
 
+/// The name of the pad whose events are being read but which has not sent one yet, if any.
+/// A pad that is plugged in and readable is connected and waiting; it is not missing.
+#[cfg(target_os = "linux")]
+pub fn waiting() -> Option<String> {
+    crate::pad_linux::waiting()
+}
+
 /// What the kernel lists and whether this user may read it: the sentence the page shows
 /// when there is no live pad. A missing pad and a pad without permission have different
 /// fixes, so they are reported apart.
 #[cfg(target_os = "linux")]
 pub fn diagnostics() -> String {
     crate::pad_linux::diagnostics()
+}
+
+/// Only the kernel backend reports a pad that is open but silent; XInput always returns
+/// the pad's current state, so a Windows pad never waits for its first event.
+#[cfg(not(target_os = "linux"))]
+pub fn waiting() -> Option<String> {
+    None
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

@@ -31,6 +31,9 @@ struct Shared {
     live: Mutex<Option<Live>>,
     started: Mutex<bool>,
     pad: Mutex<Option<PathBuf>>,
+    /// The pad whose reader is open and has not reported a state yet. Such a pad is
+    /// connected and readable: it is waiting for its first event, not missing.
+    waiting: Mutex<Option<String>>,
 }
 
 fn shared() -> &'static Arc<Shared> {
@@ -40,6 +43,7 @@ fn shared() -> &'static Arc<Shared> {
             live: Mutex::new(None),
             started: Mutex::new(false),
             pad: Mutex::new(None),
+            waiting: Mutex::new(None),
         })
     })
 }
@@ -54,6 +58,15 @@ pub fn poll() -> Option<Live> {
     let s = shared();
     start_watcher(s.clone());
     lock(&s.live).clone()
+}
+
+/// The name of the pad whose events are being read but which has not sent one yet.
+/// Reading can open the device at once, so a pad that is plugged in and readable shows
+/// here before its first press; it is not the same as no pad at all.
+pub fn waiting() -> Option<String> {
+    let s = shared();
+    start_watcher(s.clone());
+    lock(&s.waiting).clone()
 }
 
 /// What the kernel lists and whether this user may read it. A missing pad, a pad without
@@ -119,6 +132,7 @@ fn start_watcher(s: Arc<Shared>) {
                 // The old pad's state means nothing now: a new pad may hold its sticks
                 // anywhere, and the page must not keep showing the old one.
                 *lock(&s.live) = None;
+                *lock(&s.waiting) = None;
                 if let Some(device) = first {
                     spawn_reader(s.clone(), device);
                 }
@@ -133,8 +147,13 @@ fn spawn_reader(s: Arc<Shared>, device: Device) {
         .spawn(move || {
             let Ok(mut file) = File::open(&device.path) else {
                 *lock(&s.live) = None;
+                *lock(&s.waiting) = None;
                 return;
             };
+            // Open is not the same as heard from: a pad can sit still for as long as the
+            // page is open. Until an event arrives the page says it is connected and
+            // waiting, which is what this name is for.
+            *lock(&s.waiting) = Some(device.name.clone());
             let mut live = Live::default();
             let mut event = [0u8; EVENT_LEN];
             loop {
@@ -142,10 +161,12 @@ fn spawn_reader(s: Arc<Shared>, device: Device) {
                 // splits an event. A disconnect ends the read with an error.
                 if file.read_exact(&mut event).is_err() {
                     *lock(&s.live) = None;
+                    *lock(&s.waiting) = None;
                     return;
                 }
                 if decode(&event, &mut live) {
                     *lock(&s.live) = Some(live);
+                    *lock(&s.waiting) = None;
                 }
             }
         });

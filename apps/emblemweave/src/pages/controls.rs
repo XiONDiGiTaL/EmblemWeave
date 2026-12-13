@@ -9,6 +9,23 @@ use eframe::egui::{self};
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// The headline and sentence for the Controller section when no pad state has arrived yet.
+/// A pad whose device is open and readable is connected and waiting for its first event:
+/// calling that "No controller input" is wrong, because the game can use that pad now.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn idle_status(waiting: Option<&str>, diagnostics: String) -> (Tone, String, String) {
+    match waiting {
+        Some(name) => (
+            Tone::Ok,
+            format!("{name} connected — waiting for input"),
+            "The pad is open and the game can use it. Press a button or move a stick and the map \
+             below follows it; some pads send nothing until they are touched."
+                .to_string(),
+        ),
+        None => (Tone::Warn, "No controller input".to_string(), diagnostics),
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     widgets::page_header(
@@ -108,18 +125,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             }
             None => {
-                // Why there is no pad is the useful part: a pad that is not on the bus and a pad
-                // this user cannot read have different fixes.
+                // Why there is no state yet is the useful part: a pad that is not on the bus, a pad
+                // this user cannot read, and a pad that is open but has not sent an event have
+                // different fixes, and the last one is connected.
                 #[cfg(target_os = "linux")]
-                widgets::status_line(
-                    ui,
-                    &p,
-                    Tone::Warn,
-                    "No controller input",
-                    &pad::diagnostics(),
-                );
+                {
+                    let (tone, headline, detail) =
+                        idle_status(pad::waiting().as_deref(), pad::diagnostics());
+                    widgets::status_line(ui, &p, tone, &headline, &detail);
+                }
                 #[cfg(not(target_os = "linux"))]
-            widgets::status_line(
+                widgets::status_line(
                 ui,
                 &p,
                 Tone::Neutral,
@@ -928,6 +944,33 @@ fn controller_map(
 mod tests {
     use super::SPOTS;
     use crate::config::default_bindings;
+
+    /// A pad that is plugged in and readable but has not sent an event is connected and waiting:
+    /// the page must not call it "No controller input".
+    #[test]
+    fn an_open_pad_with_no_event_yet_is_connected_and_waiting() {
+        let (tone, headline, detail) = super::idle_status(
+            Some("Microsoft X-Box 360 pad"),
+            "Connected: Microsoft X-Box 360 pad.".into(),
+        );
+        assert_eq!(tone, crate::widgets::Tone::Ok);
+        assert_eq!(
+            headline,
+            "Microsoft X-Box 360 pad connected — waiting for input"
+        );
+        assert_ne!(headline, "No controller input");
+        assert!(detail.contains("Press a button"), "{detail}");
+    }
+
+    /// With no pad at all the headline stays as it was, with the sentence that says why.
+    #[test]
+    fn no_pad_at_all_keeps_the_no_controller_input_headline() {
+        let (tone, headline, detail) =
+            super::idle_status(None, "The kernel lists no gamepad".into());
+        assert_eq!(tone, crate::widgets::Tone::Warn);
+        assert_eq!(headline, "No controller input");
+        assert_eq!(detail, "The kernel lists no gamepad");
+    }
 
     /// Every binding the game ships with has somewhere to sit on the map.
     #[test]
