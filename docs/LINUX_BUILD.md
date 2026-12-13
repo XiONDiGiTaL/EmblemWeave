@@ -247,6 +247,15 @@ vulkan devices: 1
 Exit codes: `0` loader and at least one device, `1` loader but no device, `2` loader missing, `3` instance/entry
 points failed.
 
+### 3.4 Graphics tests: a validation layer and a video-capable SDL3
+
+`scripts/build_linux.sh` configures the runtime with `-DNXRT_BUILD_GFX=OFF`, so no graphics test is in its run. If you build the graphics targets yourself (`nxrt nxrt_gfx nxrt_tests nxrt_gfx_tests`), the graphics groups in `tests/gfx` need two host pieces that a plain install does not have:
+
+* **The Khronos validation layer.** Many `gfx_*` and `gfx_nvn_*` tests assert `validation_enabled()`. Without `VK_LAYER_KHRONOS_validation` they log `gfx: validation requested but VK_LAYER_KHRONOS_validation is not installed (Vulkan SDK): continuing without` and the group fails. On Arch: `sudo pacman -S --needed vulkan-validation-layers` (Ubuntu: `vulkan-validationlayers`). The layer appears in `/usr/share/vulkan/explicit_layer.d`; the Mesa device-select layer alone is not enough.
+* **SDL3 built with video support.** The window, present and pacing tests stop at `SDL_Init failed: SDL not built with video support`, which a build made with `-DSDL_VIDEO=OFF` cannot avoid. Build SDL3 with its video backends, and run these tests in a desktop session.
+
+Measured on Arch Linux x86-64, 2026-12-13, with the graphics targets built and the two pieces above missing: 134 of 153 groups passed. The 13 failures were all in that graphics set, and their messages name the two causes above. The six `launcher_*` groups report Not Run in the same run, because their test binary (`mpr_launcher_tests`) includes `windows.h` and cannot be built on Linux.
+
 ## 4. Launcher: type-check and build
 
 ```bash
