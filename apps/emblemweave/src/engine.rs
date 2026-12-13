@@ -7276,8 +7276,14 @@ fn write_settings(
     // A folder built before the launcher wrote an absolute mods path still says `mods = mods`. Rewrite it at Play so an update
     // fixes an existing game folder too, not only one built from now on (#39).
     let mods_path = dir.join("mods");
+    // Only the Windows engine under a compatibility runner needs the `Z:` form. Writing it for a
+    // native run pointed the engine at `<run>/Z:/…/mods`, so that run loaded no mods at all.
     #[cfg(target_os = "linux")]
-    let mods = crate::linux::wine_path(&mods_path);
+    let mods = if proton {
+        crate::linux::wine_path(&mods_path)
+    } else {
+        mods_path.display().to_string()
+    };
     #[cfg(not(target_os = "linux"))]
     let mods = mods_path.display().to_string().replace('\\', "/");
     if ini_parse(&fefw).get("fs.mods") != Some(&mods) {
@@ -8747,6 +8753,39 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A native run reads Linux paths. A `Z:` value there made the engine look for
+    /// `<run>/Z:/…/mods`, which does not exist, so the game loaded no mods.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_native_run_gets_a_linux_mods_path_and_proton_gets_the_z_form() {
+        let d = tempfile::tempdir().unwrap();
+        let run = d.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("fefw.ini"), "[fs]\nmods = mods\n").unwrap();
+        let mods = run.join("mods");
+        let written = |proton: bool| {
+            let mut applied = Values::new();
+            super::write_settings(
+                &run,
+                &crate::config::Graphics::default(),
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                proton,
+                &mut applied,
+            )
+            .unwrap();
+            super::ini_parse(&std::fs::read_to_string(run.join("fefw.ini")).unwrap())
+                .get("fs.mods")
+                .cloned()
+        };
+        assert_eq!(written(false), Some(mods.display().to_string()));
+        assert_eq!(
+            written(true),
+            Some(crate::linux::wine_path(&mods)),
+            "the Windows engine keeps reading the Z: form"
+        );
+    }
 
     #[test]
     fn nasm_is_probed_with_its_documented_version_flag() {
