@@ -314,7 +314,7 @@ fn frame_lines(text: &str) -> usize {
 /// `results.tsv`, a program whose shader is not in it, or the count of blocks with no SPIR-V.
 /// The first such line is returned with the number of lines that said it, so a run that logged
 /// frames and skipped every draw reports the reason instead of a pass.
-fn shader_skips(text: &str) -> (usize, Option<String>) {
+pub(crate) fn shader_skips(text: &str) -> (usize, Option<String>) {
     let mut count = 0;
     let mut first = None;
     for line in text.lines() {

@@ -8548,6 +8548,72 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
     (warnings, errors)
 }
 
+/// The steps the one-click shader repair runs: find what the cache lacks, translate that, and
+/// check the cache it leaves.
+pub const REPAIR_SHADER_STAGES: [&str; 3] = [
+    "Find the missing shaders",
+    "Translate them",
+    "Check the cache",
+];
+
+/// The engine lines the last run wrote about draws with no translated shader: how many, and the
+/// first as the engine wrote it. `None` when the run said nothing about it, so a healthy run
+/// never offers a repair.
+pub fn missing_shaders_in_log() -> Option<(usize, String)> {
+    let log = run_dir()?.join("fefw.log");
+    missing_shaders_in(&std::fs::read_to_string(log).ok()?)
+}
+
+/// The count and the first line in a log's text. Split from the file read so a test can use a
+/// log the engine really wrote.
+pub fn missing_shaders_in(text: &str) -> Option<(usize, String)> {
+    let (count, first) = crate::playtest::shader_skips(text);
+    first.map(|line| (count, line))
+}
+
+/// The sentence that reports a shader repair, with all three counts in it.
+pub fn repair_summary(expected: usize, missing_before: usize, missing_after: usize) -> String {
+    if missing_before == 0 {
+        return format!("The shader cache already held all {expected} blocks this dump needs");
+    }
+    if missing_after == 0 {
+        return format!(
+            "Translated the {missing_before} shader blocks that were missing; the cache now holds all {expected} the dump needs"
+        );
+    }
+    format!(
+        "{} of {expected} shader blocks still have no translated shader after translating {}; the translator cannot make them and results.tsv lists them",
+        missing_after,
+        missing_before - missing_after
+    )
+}
+
+/// Translate only the blocks the cache lacks, for the repair the launcher offers when a run's log
+/// says draws had no translated shader.
+pub fn repair_shaders(ctx: &Ctx, config: &crate::config::Config) -> Result<JobResult, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path")?;
+        let exefs = PathBuf::from(config.paths.exefs.trim());
+        let romfs = PathBuf::from(config.paths.romfs.trim());
+        if exefs.as_os_str().is_empty() || romfs.as_os_str().is_empty() {
+            return Err("Choose your extracted game folder on Game Setup first: the shader corpus is built from it.".into());
+        }
+        let (expected, missing_before, missing_after) =
+            crate::linux::translate_missing_shaders(ctx, &root, &exefs, &romfs)?;
+        return Ok(JobResult::ShaderRepair {
+            expected,
+            missing_before,
+            missing_after,
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (ctx, config);
+        Err("the shader cache is written by the build on this platform; run Build the game".into())
+    }
+}
+
 /// The steps a fresh install runs before its first start.
 pub const PREPARE_STAGES: [&str; 4] = [
     "Prepare the main",
@@ -8948,6 +9014,37 @@ mod tests {
         std::fs::remove_file(release.join("fefw")).unwrap();
         std::fs::write(release.join("fefw.exe"), b"MZ").unwrap();
         assert_eq!(super::install_game_exe(&root), release.join("fefw.exe"));
+    }
+
+    /// The lines below are from a real run with a partial cache: 60 fps and a black window.
+    const BLACK_RUN_LOG: &str = "[  0.657 I t146429 -] nvn: shader cache /x/work/shaders/spirv: 12088 records\n\
+[  3.127730 W t164091 main] nvn: nvnProgramSetShaders: no translated shader for block 4f4382857294f0d8; program not linked (every draw that uses it is skipped)\n\
+[  3.127761 W t164091 main] nvn: nvnProgramSetShaders: no translated shader for block 6834d4ce5782a14e; program not linked (every draw that uses it is skipped)\n";
+
+    /// A run that skipped draws offers the repair, with the count and the engine's own line.
+    #[test]
+    fn a_black_run_offers_the_shader_repair() {
+        let (lines, first) = super::missing_shaders_in(BLACK_RUN_LOG).expect("the run says so");
+        assert_eq!(lines, 2);
+        assert!(first.contains("no translated shader for block"), "{first}");
+        // A run whose cache was complete says nothing about it.
+        let healthy =
+            "[  0.6 I t1 -] nvn: shader cache /x: 12088 records\n  1.0 I t1 - gfx: fps 60.0\n";
+        assert_eq!(super::missing_shaders_in(healthy), None);
+    }
+
+    /// The repair reports what it found, what it translated, and what is still missing.
+    #[test]
+    fn a_shader_repair_reports_its_counts() {
+        let done = super::repair_summary(12_088, 31, 0);
+        assert!(done.contains("31 shader blocks"), "{done}");
+        assert!(done.contains("12088"), "{done}");
+        let partly = super::repair_summary(12_088, 31, 4);
+        assert!(partly.contains("4 of 12088"), "{partly}");
+        assert!(partly.contains("27"), "{partly}");
+        assert!(partly.contains("results.tsv"), "{partly}");
+        let nothing = super::repair_summary(12_088, 0, 0);
+        assert!(nothing.contains("already held"), "{nothing}");
     }
 
     #[test]

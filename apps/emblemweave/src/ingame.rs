@@ -174,6 +174,14 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
                 Tone::Ok,
             );
         }
+        if was && !app.ingame.running {
+            // A run that logged draws with no translated shader left a black window at 60 fps.
+            // Offer the one-click repair here, with the count, instead of leaving the player to
+            // read the log and find the build page.
+            if let Some((lines, first)) = crate::engine::missing_shaders_in_log() {
+                app.offer_shader_repair(lines, &first);
+            }
+        }
         if !app.ingame.running {
             app.ingame.open = false;
             app.ingame.paused = false;

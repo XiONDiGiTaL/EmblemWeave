@@ -500,6 +500,18 @@ fn translate_shaders(
     // A .spv beside a supported results.tsv row is not enough: a stale or
     // malformed module can still be present. Validate the complete cache, not
     // a sample, so the native build cannot install a partially valid cache.
+    validate_shader_cache(ctx, root, &spirv, python)?;
+    Ok(report)
+}
+
+/// Check every module in a cache with `spirv-val`: a stale or malformed file beside a supported
+/// results.tsv row still makes the picture wrong, so the whole cache is checked, not a sample.
+fn validate_shader_cache(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    spirv: &Path,
+    python: &Path,
+) -> Result<(), String> {
     let validator = root.join("tools/shaders/scripts/validate_cache.py");
     if !validator.is_file() {
         return Err(format!(
@@ -512,7 +524,7 @@ fn translate_shaders(
         .arg("-I")
         .arg(&validator)
         .arg("--cache")
-        .arg(&spirv)
+        .arg(spirv)
         .arg("--jobs")
         .arg("4");
     run_logged(ctx, "validate shaders", &mut cmd).map_err(|e| {
@@ -520,8 +532,223 @@ fn translate_shaders(
             "{e}; the complete cache validation failed (see {}).",
             spirv.join("validation-summary.txt").display()
         )
-    })?;
-    Ok(report)
+    })
+}
+
+/// Copy a folder tree with hard links where the file system allows them, so a corpus of 12 000
+/// blocks costs no second copy of its data.
+fn link_tree(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("creating {}: {e}", to.display()))?;
+    let entries =
+        std::fs::read_dir(from).map_err(|e| format!("reading {}: {e}", from.display()))?;
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            link_tree(&src, &dst)?;
+        } else if std::fs::hard_link(&src, &dst).is_err() {
+            std::fs::copy(&src, &dst)
+                .map_err(|e| format!("copying {} to {}: {e}", src.display(), dst.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// A corpus folder holding only the blocks `missing` names. The block files are hard links, and
+/// `unique.tsv` is the list the translator walks, so the run touches nothing that is already
+/// in the cache.
+fn pending_corpus(corpus: &Path, missing: &[String]) -> Result<(PathBuf, PathBuf), String> {
+    let base = corpus
+        .parent()
+        .ok_or_else(|| format!("{} has no parent folder", corpus.display()))?;
+    let pending = base.join("pending");
+    let out = base.join("pending-out");
+    for dir in [&pending, &out] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    link_tree(corpus, &pending)?;
+    let unique = corpus.join("unique.tsv");
+    let text = std::fs::read_to_string(&unique)
+        .map_err(|e| format!("reading {}: {e}", unique.display()))?;
+    let wanted: std::collections::HashSet<&str> = missing.iter().map(String::as_str).collect();
+    let mut kept = String::new();
+    if let Some(header) = text.lines().next() {
+        kept.push_str(header);
+        kept.push('\n');
+    }
+    for line in text.lines().skip(1) {
+        if line
+            .split('\t')
+            .next()
+            .is_some_and(|hash| wanted.contains(hash))
+        {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    // The link would share the inode with the real corpus, and writing through it would replace
+    // the complete list with this subset.
+    let target = pending.join("unique.tsv");
+    std::fs::remove_file(&target).map_err(|e| format!("replacing {}: {e}", target.display()))?;
+    std::fs::write(&target, kept).map_err(|e| format!("writing {}: {e}", target.display()))?;
+    Ok((pending, out))
+}
+
+/// Put what a pending run produced into the real cache: its modules, and its rows of results.tsv.
+/// Answers how many modules were added.
+fn absorb_translation(from: &Path, spirv: &Path) -> Result<usize, String> {
+    let mut added = 0;
+    let entries =
+        std::fs::read_dir(from).map_err(|e| format!("reading {}: {e}", from.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "spv") {
+            let dst = spirv.join(entry.file_name());
+            std::fs::copy(&path, &dst)
+                .map_err(|e| format!("copying {} to {}: {e}", path.display(), dst.display()))?;
+            added += 1;
+        }
+    }
+    let report = from.join("results.tsv");
+    let rows = std::fs::read_to_string(&report)
+        .map_err(|e| format!("reading {}: {e}", report.display()))?;
+    let target = spirv.join("results.tsv");
+    let mut existing = std::fs::read_to_string(&target).unwrap_or_default();
+    let header = rows.lines().next().unwrap_or_default().to_string();
+    if existing.trim().is_empty() {
+        existing = format!("{header}\n");
+    } else if !existing.ends_with('\n') {
+        existing.push('\n');
+    }
+    let known: std::collections::HashSet<String> = existing
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split('\t').next())
+        .map(str::to_string)
+        .collect();
+    for line in rows.lines().skip(1) {
+        let Some(hash) = line.split('\t').next() else {
+            continue;
+        };
+        if !known.contains(hash) {
+            existing.push_str(line);
+            existing.push('\n');
+        }
+    }
+    std::fs::write(&target, existing).map_err(|e| format!("writing {}: {e}", target.display()))?;
+    Ok(added)
+}
+
+/// Translate only the blocks the cache has no module for, for the repair the launcher offers
+/// after a run whose log said draws had no translated shader. The translator resumes from its
+/// journal, so the blocks already in the cache are not translated again. Answers the blocks the
+/// dump has, those missing before, and those still missing after.
+pub fn translate_missing_shaders(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    exefs: &Path,
+    romfs: &Path,
+) -> Result<(usize, usize, usize), String> {
+    use crate::jobs::StageStatus;
+    if !shader_tools_available(root) {
+        return Err(format!(
+            "this install has no shader tools: the corpus extractor, the cache validator and the translator are not under {}; a package carries them",
+            root.join("tools/shaders").display()
+        ));
+    }
+    let python = shader_python(ctx, root)?;
+    ctx.start(0);
+    let prepared = prepare_exefs(ctx, root, exefs, &python)?;
+    let harness = shader_harness(ctx, root)?;
+    let (romfs_dir, _) = crate::engine::shader_romfs(root, romfs)?;
+    let corpus = ensure_shader_corpus(
+        ctx,
+        root,
+        exefs,
+        &prepared.join("main"),
+        &romfs_dir,
+        &python,
+    )?;
+    let (_, spirv) = shader_paths(root);
+    let before = crate::engine::shader_report(&corpus, &spirv)?;
+    if before.expected == 0 {
+        return Err(format!(
+            "{} lists no shader blocks, so the dump could not be read for shaders. The game cannot draw without them.",
+            corpus.join("unique.tsv").display()
+        ));
+    }
+    ctx.end(
+        0,
+        StageStatus::Done,
+        format!(
+            "{} of {} shader blocks have no translated shader",
+            before.missing.len(),
+            before.expected
+        ),
+    );
+    if before.missing.is_empty() {
+        ctx.end(1, StageStatus::Skipped, "nothing is missing");
+        ctx.end(
+            2,
+            StageStatus::Skipped,
+            format!("the cache holds all {} blocks", before.expected),
+        );
+        return Ok((before.expected, 0, 0));
+    }
+    ctx.start(1);
+    // Only the missing blocks go to the translator: a corpus of just those hashes, with the block
+    // files hard-linked, so the thousands already in the cache are not translated again.
+    ctx.log(format!(
+        "translating {} of {} blocks; the other {} are already in the cache",
+        before.missing.len(),
+        before.expected,
+        before.translated
+    ));
+    let (pending, out) = pending_corpus(&corpus, &before.missing)?;
+    let program = if harness.through_dotnet {
+        "dotnet".to_string()
+    } else {
+        harness.program.to_string_lossy().into_owned()
+    };
+    let mut cmd = Command::new(program);
+    if harness.through_dotnet {
+        cmd.arg(&harness.program);
+    }
+    cmd.current_dir(root)
+        .arg("--batch")
+        .arg(&pending)
+        .arg("--out")
+        .arg(&out)
+        .arg("--jobs")
+        .arg("4")
+        .arg("--no-val");
+    let ran = run_logged(ctx, "translate the missing shaders", &mut cmd);
+    let added = absorb_translation(&out, &spirv)?;
+    let _ = std::fs::remove_dir_all(&pending);
+    let _ = std::fs::remove_dir_all(&out);
+    ran?;
+    ctx.end(
+        1,
+        StageStatus::Done,
+        format!(
+            "{added} module(s) written for the {} blocks that were missing",
+            before.missing.len()
+        ),
+    );
+    ctx.start(2);
+    let after = crate::engine::shader_report(&corpus, &spirv)?;
+    validate_shader_cache(ctx, root, &spirv, &python)?;
+    ctx.end(
+        2,
+        StageStatus::Done,
+        format!(
+            "{} of {} translated, {} still missing",
+            after.translated,
+            after.expected,
+            after.missing.len()
+        ),
+    );
+    Ok((after.expected, before.missing.len(), after.missing.len()))
 }
 
 /// Whether this checkout holds the recompiler's sources. A packaged install ships the engine

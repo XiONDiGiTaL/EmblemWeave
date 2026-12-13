@@ -136,6 +136,8 @@ pub struct Toast {
 pub enum ToastAction {
     BuildAgain,
     InstallUpdate,
+    /// Translate only the shader blocks the cache lacks, then start the game again.
+    TranslateMissing,
 }
 
 /// The buttons on an automatic crash report notification.
@@ -153,6 +155,7 @@ impl ToastAction {
         match self {
             ToastAction::BuildAgain => "Build again",
             ToastAction::InstallUpdate => "Update now",
+            ToastAction::TranslateMissing => "Translate the missing shaders",
         }
     }
 
@@ -725,6 +728,21 @@ impl App {
     }
 
     /// A toast that carries the action that answers it, and stays long enough to be used.
+    /// Offer the one-click shader repair after a run whose log said draws had no translated
+    /// shader. The count and the engine's own first line make it about this run, not a guess.
+    pub fn offer_shader_repair(&mut self, lines: usize, first: &str) {
+        if self.running(JobKind::ShaderRepair).is_some() {
+            return;
+        }
+        self.notify_action(
+            format!(
+                "The last run had {lines} engine log line(s) about draws with no translated shader, so the picture stayed black; the first was: {first}. Translate only the missing shaders and start the game again?"
+            ),
+            Tone::Warn,
+            ToastAction::TranslateMissing,
+        );
+    }
+
     pub fn notify_action(&mut self, text: String, tone: Tone, action: ToastAction) {
         self.toasts.push(Toast {
             text,
@@ -788,6 +806,7 @@ impl App {
                 }
             },
             JobKind::Shaders => jobs::prepare_shaders(&self.config),
+            JobKind::ShaderRepair => jobs::repair_shaders(&self.config),
             JobKind::Repair => match self.game.nup.clone().or_else(|| self.game.romfs.clone()) {
                 Some(romfs) => jobs::spawn(JobKind::Repair, engine::REPAIR_STAGES, move |ctx| {
                     engine::repair(ctx, romfs)
@@ -813,6 +832,11 @@ impl App {
     pub fn play(&mut self) {
         // The preparation a fresh install needs is already running: it starts the game when it ends.
         if self.running(JobKind::Shaders).is_some() {
+            self.play_after_repair = true;
+            return;
+        }
+        // The shader repair is running: it starts the game when it ends and the cache is complete.
+        if self.running(JobKind::ShaderRepair).is_some() {
             self.play_after_repair = true;
             return;
         }
@@ -907,7 +931,7 @@ impl App {
                     self.notify(text, Tone::Bad);
                 }
                 // A Play waiting on the check has to be dropped, or it would start the game after a failure.
-                if kind == JobKind::Repair {
+                if matches!(kind, JobKind::Repair | JobKind::ShaderRepair) {
                     self.play_after_repair = false;
                 }
                 continue;
@@ -967,6 +991,25 @@ impl App {
                     );
                     if std::mem::take(&mut self.play_after_repair) {
                         self.play();
+                    }
+                }
+                Some(JobResult::ShaderRepair {
+                    expected,
+                    missing_before,
+                    missing_after,
+                }) => {
+                    drop(p);
+                    let text = engine::repair_summary(expected, missing_before, missing_after);
+                    let waiting = std::mem::take(&mut self.play_after_repair);
+                    // A start with blocks still missing would draw the same black window, so the
+                    // game starts only when the cache is complete.
+                    if missing_after == 0 {
+                        self.notify(text, Tone::Ok);
+                        if waiting {
+                            self.play();
+                        }
+                    } else {
+                        self.note(text, Tone::Warn);
                     }
                 }
                 Some(JobResult::Repaired(overlay)) => {
@@ -1264,6 +1307,12 @@ impl App {
                     self.toasts
                         .retain(|t| !matches!(t.action, Some(ToastAction::InstallUpdate)));
                     self.install_update();
+                }
+                ToastAction::TranslateMissing => {
+                    self.toasts
+                        .retain(|t| !matches!(t.action, Some(ToastAction::TranslateMissing)));
+                    self.play_after_repair = true;
+                    self.start(JobKind::ShaderRepair);
                 }
             }
         }

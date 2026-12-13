@@ -54,6 +54,13 @@ pub enum JobResult {
     Repaired(Option<PathBuf>),
     /// The first start's preparation finished; the number of shader blocks in the cache.
     Shaders(usize),
+    /// The one-click shader repair finished: the blocks the dump has, those the cache lacked,
+    /// and those still missing.
+    ShaderRepair {
+        expected: usize,
+        missing_before: usize,
+        missing_after: usize,
+    },
     /// The optional D3D11VA movie runtime was downloaded and installed.
     VideoRuntime(PathBuf),
     /// The carried build toolchain's damaged pieces were fetched again.
@@ -90,6 +97,9 @@ pub enum JobKind {
     Repair,
     /// The first start on a fresh install: the uncompressed `main`, then the shader cache.
     Shaders,
+    /// The repair offered after a run whose log said draws had no translated shader: translate
+    /// only the blocks the cache lacks.
+    ShaderRepair,
     /// Downloads and verifies the optional FFmpeg/D3D11VA movie runtime.
     VideoRuntime,
     /// Re-fetches the carried build-tool pieces an antivirus quarantine partly removed.
@@ -106,6 +116,7 @@ impl JobKind {
             JobKind::Engine => "Building the game",
             JobKind::Repair => "Checking the game folder",
             JobKind::Shaders => "Preparing the game for its first start",
+            JobKind::ShaderRepair => "Translating the missing shaders",
             JobKind::VideoRuntime => "Installing the D3D11VA runtime",
             JobKind::Toolchain => "Repairing the build tools",
         }
@@ -120,6 +131,7 @@ impl JobKind {
             JobKind::Engine => "engine",
             JobKind::Repair => "repair",
             JobKind::Shaders => "shaders",
+            JobKind::ShaderRepair => "shader-repair",
             JobKind::VideoRuntime => "video-runtime",
             JobKind::Toolchain => "toolchain",
         }
@@ -592,6 +604,16 @@ pub fn prepare_shaders(config: &Config) -> Job {
         JobKind::Shaders,
         &crate::engine::PREPARE_STAGES,
         move |ctx| crate::engine::prepare_play(ctx, &config),
+    )
+}
+
+/// Translate only the shader blocks the cache lacks, then leave the game ready to start again.
+pub fn repair_shaders(config: &Config) -> Job {
+    let config = config.clone();
+    spawn(
+        JobKind::ShaderRepair,
+        &crate::engine::REPAIR_SHADER_STAGES,
+        move |ctx| crate::engine::repair_shaders(ctx, &config),
     )
 }
 
