@@ -43,9 +43,10 @@ jobs:
           path: Trinity-main
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      # Build Trinity.dll from the checkout beside this repository, so the
-      # launcher's Windows runtime path is proven before a new payload is
-      # bundled. The host headers come from this workspace.
+      # Build Trinity.dll from the main checkout, so the launcher's Windows
+      # runtime path is proven before a new payload is bundled. The host headers
+      # come from this workspace. Ninja names no Visual Studio version: the
+      # hosted image already moved to VS 2026, and a generator name would rot.
       - name: Build Trinity.dll
         shell: cmd
         run: |
@@ -53,9 +54,9 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
           if not defined VSPATH (echo no Visual Studio C++ tools & exit /b 1)
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -S "%GITHUB_WORKSPACE%\Trinity-main" -B "%RUNNER_TEMP%\trinity-build" -G "Visual Studio 17 2022" -A x64 -DNXP_NXMOD_ROOT="%GITHUB_WORKSPACE%/engine/fefw-recomp" -DTRINITY_BUILD_TESTS=OFF -DTRINITY_BUILD_DEMO=OFF -DTRINITY_BUILD_EXAMPLES=OFF || exit /b 1
-          cmake --build "%RUNNER_TEMP%\trinity-build" --config Release --target trinity_core || exit /b 1
-          if not exist "%RUNNER_TEMP%\trinity-build\Release\Trinity.dll" (echo Trinity.dll was not built & exit /b 1)
+          cmake -S "%GITHUB_WORKSPACE%\Trinity-main" -B "%RUNNER_TEMP%\trinity-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DNXP_NXMOD_ROOT="%GITHUB_WORKSPACE%/engine/fefw-recomp" -DTRINITY_BUILD_TESTS=OFF -DTRINITY_BUILD_DEMO=OFF -DTRINITY_BUILD_EXAMPLES=OFF || exit /b 1
+          cmake --build "%RUNNER_TEMP%\trinity-build" --target trinity_core || exit /b 1
+          if not exist "%RUNNER_TEMP%\trinity-build\Trinity.dll" (echo Trinity.dll was not built & exit /b 1)
 
       # The layout test compiles a small probe against Trinity's headers, so
       # this job needs a C++ compiler on PATH. vcvars64 puts cl.exe, INCLUDE and
@@ -69,7 +70,7 @@ jobs:
           TRINITY_ROOT: ${{ github.workspace }}/Trinity
           TRINITY_HEADERS: ${{ github.workspace }}/Trinity-main/include
           TRINITY_LAYOUT_REQUIRED: 1
-          EMBLEMWEAVE_TRINITY: ${{ runner.temp }}/trinity-build/Release/Trinity.dll
+          EMBLEMWEAVE_TRINITY: ${{ runner.temp }}/trinity-build/Trinity.dll
         run: |
           set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
           for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
