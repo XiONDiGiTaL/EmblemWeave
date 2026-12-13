@@ -32,8 +32,77 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux audio | Build and fallback verified; playback not verified | SDL3 `AudioSink` and device enumeration; 61/61 portable CTest groups pass with `SDL_AUDIODRIVER=dummy`; no-server logs `audio: no audio output device: using the null sink (no sound)`. No PipeWire/PulseAudio/ALSA server or device exists on this host, so real playback, hotplug and 5.1 output were not run |
 | Launcher native build mode | Implemented, type-checked | `platform::build_supported()` detects Linux tools; `linux::build_native` runs `build_game.sh`, builds/finds the Linux shader translator, writes `programs.bin` and the SPIR-V cache, writes POSIX `fefw.ini`, and `game_exe`/`exe_defect` accept ELF. `cargo check` and the focused Linux tests pass; the GUI path was not run |
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
-| Linux desktop gameplay | Not verified | No Steam installation with Proton and a game dump was used; WSLg has no GPU and no Proton |
+| Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-12 — Arch Linux desktop: native build, first real frames, and the host-import limit
+
+The first run of this workstream on the project's own hardware: Arch Linux x86-64, Ryzen 7 5700X3D, Radeon RX 7900
+XT (Mesa RADV 26.3.1), 32 GB, with the retail dump present at `/mnt/WD/FEFW/{exefs,romfs}` (28 GB RomFS). No
+WSL, Wine, Proton or Windows tool took part. Versions: clang 23.1.5, CMake 4.5.1, Ninja 1.13.2, rustc 1.100.1,
+SDL3 3.4.22.
+
+* **The launcher builds and runs on Arch.** `cargo check` and `cargo build -p emblemweave --release --locked` exit
+  0 (224 warnings, none of them errors) and produce a 36 MB `ELF 64-bit LSB pie` with no unresolved library. Started
+  on the KDE Wayland session it opens its window, holds three `/dev/dri/renderD128` descriptors and its Wayland
+  socket, runs 17 threads at 104 MB RSS, and prints nothing to stderr.
+* **The runtime base builds and passes.** `build_linux.sh --tests`: `100% tests passed out of 66` in 9.9 s. The first
+  attempt failed to compile `src/diag/diag_posix.cpp`, which called `::syscall(SYS_gettid)` without
+  `<sys/syscall.h>`: glibc never pulled it in transitively, so `SYS_gettid` was undeclared. The include is now
+  guarded by `__linux__`, and the non-Linux branch of `host_tid()` returns 0, which is what
+  `platform_posix.cpp::thread_id()` already did. Windows is unaffected (the file is `#ifndef _WIN32`).
+* **The native game links from the real dump.** `build_game.sh fefw` reused the existing lift
+  (`work/lift/fefw`, 2.5 GB, 0 untranslated instructions) and built all six ELF archives plus a 194 MB
+  `fefw` in a fresh build directory, exit 0, `ldd` clean.
+* **It starts the actual game on the actual GPU.** `fefw --ini <native ini>` on the retail dump loads `rtld`, `main`,
+  `sdk` and the three `subsdk` modules at their bases, registers 57 SVC handlers, creates the NVN back end on
+  `AMD Radeon RX 7900 XT (RADV NAVI31)` with 24 device extensions, and logs `gfx: first frame presented: 1280x720`;
+  a later line reports `first frame with 16+ draws (present 8, 35 draws)`. A 70 s windowed run ends only because
+  `max_seconds` was reached: `the guest is still running`. The run summary shows 202,075 SVC calls in 27 ids with
+  **0 unknown**, 6 lifted modules and 41,395 registry imports. Runs without a shader cache skip every draw
+  (`no translated shader for block ...`); pointed at the existing `work/shaders/spirv` (12,088 records) the count is
+  0 misses.
+* **Audio plays on a real server.** The SDL3 sink reports `written 2030640, accepted 2030640, dropped 0, underruns 0`,
+  so PipeWire accepted frames for the whole run. This is the playback the earlier entries could not test.
+* **The open runtime problem was 4.5 fps where Windows gets 60: the guest-memory import, now ended by
+  `[memory] heap_import_private = 1`.** The present pass cost 0.03 ms of GPU time and `top -H` put ~94% of one core
+  in the `nvn-render` thread, so the cost was CPU-side. `nvn.pool` asked for `VK_EXT_external_memory_host` and the
+  driver answered `VK_ERROR_INVALID_EXTERNAL_HANDLE` (printed as `-1000072003`) 13–16 times in the first seconds,
+  after which the engine fell back to synchronized copies. Three requirements of AMD's RADV were measured with small
+  Vulkan probes on this device (a `vkAllocateMemory` of a
+  `VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT` import): the pages must be `MAP_PRIVATE` anonymous memory
+  (a `memfd` mapping, `MAP_SHARED` anonymous memory and a `memfd` `MAP_PRIVATE` view are all refused); every page of
+  the range must be committed (`PROT_NONE` anywhere in the range refuses the whole import); and the CPU mapping must
+  be read-write at the moment of the pin (`PROT_READ` refused, `PROT_READ|PROT_WRITE` accepted, with no `mlock` at
+  all, so the 8 MiB `RLIMIT_MEMLOCK` is not the limit). The default heap is a `memfd` section, and every import ran
+  under the import freeze, which makes those pages read-only: no import could ever succeed.
+* **The flag, and the before/after measurement.** `[memory] heap_import_private = 1` (on by default on Linux since
+  2026-12-12; off on Windows, where the section heap imports; `NXRT_MEMORY_HEAP_IMPORT_PRIVATE`) makes `heap_create`
+  use private memory, commits the range a pool import covers
+  before the pin, and leaves the import freeze out of that pin. Same binary, same dump, same ini, 60 s windowed
+  runs: **off — 16 refused imports, 5 copy fallbacks, 4.4–7.1 fps; on — 0 refused imports, 0 fallbacks, 60.0 fps from
+  the second sample, and 60.0 fps minimum across a 100 s run** (5,815 presents, 289,983 draws, 193 pipelines, 2,911
+  textures, 0 error lines, 4.7 M audio frames accepted with 0 underruns). The game now reaches its own 60 fps cap.
+  Not measured: a longer session, a scene-for-scene comparison against the Windows build, and whether the skipped
+  freeze can lose a guest write during a pin (issue 97). In this mode the driver pins the guest's own pages, so
+  there is no separate copy for a write to land beside, but only a play session can prove that. The freeze is therefore
+  left out on AMD only (`vendorID 0x1002`, RADV); NVIDIA, Intel and every other driver keep it, because they accept the
+  read-only mapping and the freeze is their defence against that write. Those drivers were not measured.
+* **The launcher writes the flag, so Play needs no hand-edited ini.** Graphics → Engine memory → **Private game heap**
+  (`Graphics::heap_import_private`) is on by default on Linux and off on Windows. The native build writes
+  `[memory] heap_import_private` into the `fefw.ini` it creates, Play rewrites the key into an ini an older build
+  left behind, and the Proton path keeps its section heap. A run folder made before this change gets the key at the
+  next Play; no rebuild is needed.
+* **A play session through the tutorial holds 60 fps, with the right picture, clean audio and working saves.** The
+  same native binary and dump ran past the boot screen into the opening cutscenes, the character creator and the
+  tutorial battle. The picture was correct in all three: no missing or wrong textures, no swapped colours, no black
+  frames. The frame rate stayed at 60 fps. Audio ran at 48 kHz with 0 dropped voices. The first cold run logged
+  1,069 underruns, where the sink starved while the shader cache filled; no run after it logged one. The game wrote
+  its saves as `save/account/.../000/Global` and `000/Auto`, and read them back, with the same names the Windows
+  build uses.
+* **Not verified:** mods, the controller, the Proton path (no Steam installation is present on this host), ReShade,
+  upscalers, Deck hardware, and a scene-for-scene comparison against the Windows build. The launcher's **Build the
+  game** button was not clicked; its steps were run by hand from the shell.
 
 ## 2026-12-10 — re-verified end to end, and the shader order file
 

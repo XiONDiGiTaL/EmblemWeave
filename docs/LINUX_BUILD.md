@@ -12,6 +12,35 @@ has only been compiled.
 * For the platform layer: no GPU is required. For the engine: a Vulkan 1.3 driver (Mesa RADV, NVIDIA, Intel).
 * For Proton mode: a real Steam installation with the Proton Hotfix installed. WSL is not a supported host for it.
 
+## 1.1 Arch Linux
+
+Arch reports different package names, and the distribution's `rust` package is split from `rustup`. Install the set
+below on a fresh Arch system; nothing here needs the AUR.
+
+```bash
+sudo pacman -S --needed clang lld cmake ninja pkg-config vulkan-icd-loader vulkan-headers \
+                   vulkan-radeon spirv-tools sdl3 libpipewire alsa-lib python python-pip \
+                   git tar zip unzip glibc zlib
+# the launcher links X11, Wayland and the GL stack:
+sudo pacman -S --needed libxkbcommon wayland libx11 libxcursor libxi libxrandr mesa
+# Rust, without root, into ~/.cargo:
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+```
+
+`vulkan-radeon` is the open driver for AMD cards (RADV); `spirv-tools` provides `spirv-val`, which the shader-cache
+validation step requires. The header package is `vulkan-headers` (there is no `libvulkan-dev`).
+
+Two Arch details matter when you build in a checkout that was copied from Windows:
+
+* `target/`, `build/` and `tmp/` in the repository root can be symlinks into an old Windows path. Use
+  `CARGO_TARGET_DIR=$HOME/ew-linux/cargo-target` (as every command below does) so cargo never touches them.
+* `runtime/build` and `game-build/fefw/build` can be symlinks to the same missing path. Pass `BUILD_DIR` and
+  `NX_BUILD` so the C++ builds land outside the tree.
+
+Verified on Arch Linux x86-64, 2026-12-12, with clang 23.1.5, CMake 4.5.1, Ninja 1.13.2, rustc 1.100.1, Mesa 26.3.1
+and SDL3 3.4.22: the runtime builds and passes 66/66 CTest groups, the launcher builds as a 36 MB ELF, and
+`build_game.sh fefw` links a 194 MB native `fefw` that starts the real game on a Radeon RX 7900 XT.
+
 ## 2. Dependency manifest
 
 | Package | Why | Upstream licence |
