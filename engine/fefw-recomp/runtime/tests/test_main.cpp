@@ -6,6 +6,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#ifndef _WIN32
+#include <chrono>
+#include <csignal>
+#include <sys/wait.h>
+#include <thread>
+#endif
 
 #ifdef NXRT_TEST_GAME_REGISTER
 void NXRT_TEST_GAME_REGISTER();     // the test game (CMakeLists.txt NXRT_TEST_GAME): the tests run with its tables registered (docs/GAME_BOUNDARY.md)
@@ -30,6 +36,43 @@ void fail(const char* file, int line, const char* expr, const std::string& detai
 void skip(const char* why) {
     std::printf("    SKIP: %s\n", why);
     t_skipped = true;
+}
+int run_self_child(const char* mode) {
+    char exe[MAX_PATH * 4] = {};
+    if (GetModuleFileNameA(nullptr, exe, sizeof exe) == 0) return -1;
+#ifdef _WIN32
+    const std::string cmd = std::string("\"") + exe + "\" --child " + mode;
+    std::vector<char> cmdline(cmd.begin(), cmd.end());
+    cmdline.push_back('\0');
+    STARTUPINFOA si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(exe, cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return -1;
+    const bool finished = WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0;
+    DWORD code = 0;
+    if (finished) GetExitCodeProcess(pi.hProcess, &code);
+    else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return finished ? static_cast<int>(code) : -1;
+#else
+    char* const argv[] = {exe, const_cast<char*>("--child"), const_cast<char*>(mode), nullptr};
+    const pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execv(exe, argv);
+        _exit(127);   // the child could not start the same executable
+    }
+    int status = 0;
+    for (int waited_ms = 0; waited_ms < 60000; waited_ms += 100) {
+        const pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
+    return -1;
+#endif
 }
 }  // namespace nxtest
 

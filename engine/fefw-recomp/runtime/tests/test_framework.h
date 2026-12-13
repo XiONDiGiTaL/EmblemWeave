@@ -24,6 +24,10 @@ std::vector<Case>& cases();
 std::vector<Child>& children();
 void fail(const char* file, int line, const char* expr, const std::string& detail);
 void skip(const char* why);  // mark the running case as skipped (counts as pass, printed as SKIP)
+/// Runs this test executable again as `<exe> --child <mode>` and answers the child's exit code, or -1 when it could not
+/// start or did not finish within a minute. Windows starts it through CreateProcess with a quoted command line; other
+/// platforms fork and execv the path, because a `cmd /c` quoting string is not a command line there.
+int run_self_child(const char* mode);
 struct Registrar {
     Registrar(const char* g, const char* n, void (*f)()) { cases().push_back({g, n, f}); }
 };

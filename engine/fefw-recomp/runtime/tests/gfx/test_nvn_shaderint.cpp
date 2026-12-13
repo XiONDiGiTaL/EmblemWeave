@@ -826,11 +826,9 @@ NXTEST_CHILD(float16_scene_store_child) {
 }
 
 NXTEST(float16_scene_promotes_at_the_first_store) {
-    char exe[MAX_PATH] = {};
-    GetModuleFileNameA(nullptr, exe, MAX_PATH);
-    // cmd /c strips the outer pair of quotes, so the whole command is wrapped in one more pair.
-    const std::string cmd = std::string("\"\"") + exe + "\" --child float16_scene_store_child\"";
-    const int rc = std::system(cmd.c_str());
+    // The scene runs in a child process so its own device and float16 state start clean. The framework starts it with a
+    // quoted command line on Windows and with fork and execv here: a `cmd /c` string is one long path to sh.
+    const int rc = nxtest::run_self_child("float16_scene_store_child");
     CHECK_MSG(rc == 0, "child returned " + std::to_string(rc));
 }
 
