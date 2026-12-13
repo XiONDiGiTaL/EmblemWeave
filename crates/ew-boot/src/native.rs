@@ -143,8 +143,25 @@ struct Entry {
 }
 
 impl Native {
-    #[cfg(windows)]
+    /// Open the library built by `ew-native`. Only Windows has a loader for
+    /// it: the image is a PE file and the loader is `LoadLibraryW`. Other
+    /// platforms report that at run time, so `ew-run` builds everywhere.
     pub fn load(path: &Path) -> Result<Native, String> {
+        #[cfg(windows)]
+        {
+            Self::load_windows(path)
+        }
+        #[cfg(not(windows))]
+        {
+            Err(format!(
+                "cannot load {}: native libraries need Windows, this build has no LoadLibraryW",
+                path.display()
+            ))
+        }
+    }
+
+    #[cfg(windows)]
+    fn load_windows(path: &Path) -> Result<Native, String> {
         let lib = Library::open(path)?;
         let shards: unsafe extern "C" fn() -> u32 = unsafe {
             std::mem::transmute(
