@@ -1006,7 +1006,29 @@ pub fn ensure_run_config_native(
         |p| p.display().to_string(),
         "Written by EmblemWeave for the native Linux engine.",
         config.graphics.heap_import_private,
-    )
+    )?;
+    // The native engine boots `<exefs>/main` unless `[fs] main` names a file, and a
+    // retail dump's `main` is ZBIC-compressed, which its NSO loader refuses. The
+    // build's prepare step leaves an uncompressed copy for the lifter at
+    // game/dump/exefs/main, so the run configuration points at that copy.
+    let prepared = root.join("game").join("dump").join("exefs").join("main");
+    if prepared.is_file() {
+        let ini = dir.join("fefw.ini");
+        let text = std::fs::read_to_string(&ini)
+            .map_err(|e| format!("reading {}: {e}", ini.display()))?;
+        let patched = set_ini_key(
+            &text,
+            "fs",
+            "main",
+            &prepared.display().to_string(),
+        );
+        if patched != text {
+            let tmp = dir.join("fefw.ini.tmp");
+            std::fs::write(&tmp, patched).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn ensure_run_config_with(
@@ -1741,6 +1763,37 @@ mod tests {
         assert!(text.contains(&format!("exefs = Z:{}", dump.join("exefs").display())));
         assert!(!text.contains("C:/old/exefs"));
         assert!(text.contains("mods = Z:"));
+    }
+
+    /// A retail dump's `main` is ZBIC-compressed and the native NSO loader refuses it, so the run configuration names
+    /// the uncompressed copy the build's prepare step leaves for the lifter.
+    #[test]
+    fn the_native_run_configuration_points_at_the_uncompressed_main() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("engine");
+        let dump = dir.path().join("dump");
+        std::fs::create_dir_all(dump.join("exefs")).unwrap();
+        std::fs::create_dir_all(dump.join("romfs")).unwrap();
+        let prepared_dir = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&prepared_dir).unwrap();
+        let prepared = prepared_dir.join("main");
+        std::fs::write(&prepared, b"NSO0").unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.exefs = dump.join("exefs").display().to_string();
+        config.paths.romfs = dump.join("romfs").display().to_string();
+
+        let run = dir.path().join("play");
+        ensure_run_config_native(&root, &run, &config).unwrap();
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(
+            text.contains(&format!("main = {}", prepared.display())),
+            "the ini names the uncompressed main: {text}"
+        );
+
+        // Play rewrites the ini on every launch: the key must not be added twice.
+        ensure_run_config_native(&root, &run, &config).unwrap();
+        let again = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert_eq!(again.matches("main = ").count(), 1, "one key only: {again}");
     }
 
     /// The native run configuration carries the heap backing the Graphics page shows, both when the launcher writes
