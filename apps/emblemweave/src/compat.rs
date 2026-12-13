@@ -1,11 +1,16 @@
 //! Asking Trinity what a mod package holds.
 //!
 //! The rules live in Trinity's `trinity-compat` (C++), not here: the launcher
-//! runs the tool and shows its answer. That keeps one compatibility database
+//! asks Trinity and shows its answer. That keeps one compatibility database
 //! for every host, and means a package the launcher accepts is a package
-//! Trinity's other hosts recognise. The tool reads a folder that the launcher
-//! has already extracted; it never runs anything from the package and never
-//! writes to it.
+//! Trinity's other hosts recognise. The analysis reads a folder that the
+//! launcher has already extracted; it never runs anything from the package and
+//! never writes to it.
+//!
+//! Two ways to ask, one answer. When a native Trinity module is loaded, the
+//! launcher calls `trinity.compat` through its registry, the same service a
+//! plugin uses ([`crate::compat_runtime`]). Otherwise it runs the bundled tool.
+//! Both return the same JSON, so the page cannot show a second opinion.
 //!
 //! A missing tool is reported, never guessed around: the page then says the
 //! analysis is unavailable instead of inventing a second opinion.
@@ -170,7 +175,22 @@ impl Report {
 
 /// Ask Trinity about a folder. `host_build` is the executable build the
 /// launcher has, so a patch made for another build is refused by name.
+///
+/// A native Trinity module answers first, through `trinity.compat`, so the
+/// launcher and a plugin read one report. When no module is present, or it
+/// cannot answer, the tool does the work.
 pub fn analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> {
+    if let Some(module) = crate::compat_runtime::module() {
+        if let Some(report) = crate::compat_runtime::report(&module, path, host_build) {
+            return Ok(report);
+        }
+    }
+    tool_analyze(path, host_build)
+}
+
+/// Run the bundled tool. This is the path a clean install uses, and the
+/// fallback when the runtime is not loaded.
+fn tool_analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> {
     let tool = tool().ok_or_else(|| {
         format!("{TOOL} is not installed: the compatibility analysis is unavailable")
     })?;

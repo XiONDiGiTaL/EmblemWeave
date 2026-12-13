@@ -14,6 +14,7 @@ mod build_versioning;
 mod build_versioning_cli;
 mod cheats;
 mod compat;
+mod compat_runtime;
 mod config;
 mod cpu;
 mod crash;

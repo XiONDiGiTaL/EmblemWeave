@@ -161,10 +161,26 @@ it did not click through every state or test gameplay.
 
 ## Compatibility analysis
 
-The launcher does not keep its own compatibility database. It asks Trinity's `trinity-compat` tool what a package
-holds and shows that answer, so a package the launcher accepts is a package Trinity's other hosts recognise.
-`EmblemWeave --compat PATH` prints the same report for a script or a bug report, and exits 0 when the package can be
-installed and 2 when it cannot.
+The launcher does not keep its own compatibility database. It asks Trinity what a package holds and shows that
+answer, so a package the launcher accepts is a package Trinity's other hosts recognise. `EmblemWeave --compat PATH`
+prints the same report for a script or a bug report, and exits 0 when the package can be installed and 2 when it
+cannot.
+
+There are two ways to ask, and one answer:
+
+| When | Who answers |
+| --- | --- |
+| A native Trinity module is loaded | The runtime, through `trinity.compat` version 1: the same service a plugin asks for |
+| No module, or it cannot answer | The bundled `trinity-compat` tool |
+
+The launcher looks for a native module in this order: `EMBLEMWEAVE_TRINITY`, beside the launcher
+(`libTrinity.so` on Linux, `Trinity.dll` on Windows), `<data>/tools/trinity/`, and on Windows the installed
+`mods/TrinityCore/exefs/Trinity.dll`. The installed DLL is copied to the temp folder before it is loaded, so the
+launcher never holds the file the updater must replace. On Linux the installed payload is a Windows DLL, so only a
+native build can answer there; the tool is the normal path.
+
+Both paths return the same JSON from the same engine, so the page cannot show a second opinion. A module that loads
+but does not publish the interface is treated as absent, and the tool answers.
 
 The tool travels with the launcher, the way Trinity Core and `trinity-modweave` do: the build embeds
 `assets/compat/trinity-compat` (or `trinity-compat.exe` on Windows) and the launcher writes it to
@@ -228,5 +244,6 @@ reported as `native-port-required` or `unsupported`.
 - A successful update is an installation result, not a claim that every code
   mod using Trinity is compatible with the new release. Mod compatibility is
   the mod author's and Trinity's compatibility documentation's subject.
-- Linux uses the Windows runtime archive by design; the launcher itself does
-  not load Trinity's DLL.
+- Linux uses the Windows runtime archive by design. The launcher loads a
+  native Trinity module only when one is present for its own platform; it
+  never loads the installed Windows DLL on Linux.
