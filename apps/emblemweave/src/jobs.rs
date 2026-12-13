@@ -558,15 +558,22 @@ const ZBIC_BRIDGE: &str = include_str!("../../../tools/zbic_extract.py");
 /// says which version it is: the Microsoft Store alias named `python` prints nothing and opens the Store instead, which
 /// is the silent decode failure in issue #11.
 fn interpreter() -> Vec<String> {
-    let venv = crate::engine::root().map(|r| {
-        r.join("tools")
-            .join(".venv")
-            .join("Scripts")
-            .join("python.exe")
-    });
+    // The venv the documented setup creates carries the lifter's dependencies (lz4,
+    // capstone, zbic). Windows puts the interpreter in Scripts\python.exe and Linux in
+    // bin/python, so both layouts are tried before a system Python, which usually has
+    // none of them.
     let mut candidates: Vec<Vec<String>> = Vec::new();
-    if let Some(p) = venv.filter(|p| p.is_file()) {
-        candidates.push(vec![p.to_string_lossy().into_owned()]);
+    if let Some(root) = crate::engine::root() {
+        for rel in [
+            ["tools", ".venv", "Scripts", "python.exe"],
+            ["tools", ".venv", "bin", "python"],
+            ["recomp", ".venv", "bin", "python"],
+        ] {
+            let p = rel.iter().fold(root.clone(), |acc, part| acc.join(part));
+            if p.is_file() {
+                candidates.push(vec![p.to_string_lossy().into_owned()]);
+            }
+        }
     }
     candidates.push(vec!["py".into(), "-3".into()]);
     candidates.push(vec!["python".into()]);
