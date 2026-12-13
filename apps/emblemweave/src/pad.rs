@@ -38,6 +38,151 @@ pub mod button {
     pub const NORTH: u16 = 0x8000;
 }
 
+/// The physical pad controls the engine's `[padmap]` names, in the engine's own order
+/// (`kPadSrcNames` in `play_types.cpp`). The same file is read on Windows and on Linux, so
+/// both platforms use these words.
+pub const SOURCES: [(&str, &str); 16] = [
+    ("south", "Bottom face button"),
+    ("east", "Right face button"),
+    ("west", "Left face button"),
+    ("north", "Top face button"),
+    ("left_shoulder", "Left shoulder (LB)"),
+    ("right_shoulder", "Right shoulder (RB)"),
+    ("left_trigger", "Left trigger (LT)"),
+    ("right_trigger", "Right trigger (RT)"),
+    ("start", "Start"),
+    ("back", "Back"),
+    ("left_stick", "Left stick click"),
+    ("right_stick", "Right stick click"),
+    ("dpad_up", "D-pad up"),
+    ("dpad_down", "D-pad down"),
+    ("dpad_left", "D-pad left"),
+    ("dpad_right", "D-pad right"),
+];
+
+/// What a physical control can be set to press, in the engine's own words. `default` keeps
+/// the built-in mapping; `none` presses nothing.
+pub const CHOICES: [(&str, &str); 18] = [
+    ("default", "Default (built-in)"),
+    ("none", "Nothing"),
+    ("A", "A"),
+    ("B", "B"),
+    ("X", "X"),
+    ("Y", "Y"),
+    ("L", "L"),
+    ("R", "R"),
+    ("ZL", "ZL"),
+    ("ZR", "ZR"),
+    ("PLUS", "Plus (+)"),
+    ("MINUS", "Minus (\u{2212})"),
+    ("UP", "D-pad up"),
+    ("DOWN", "D-pad down"),
+    ("LEFT", "D-pad left"),
+    ("RIGHT", "D-pad right"),
+    ("LSTICK", "Left stick click"),
+    ("RSTICK", "Right stick click"),
+];
+
+/// One row of the game's `[padmap]`: a physical control and the text the engine reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PadRow {
+    /// The engine's word for the control, which is the key in `[padmap]`.
+    pub source: &'static str,
+    /// The name the page shows.
+    pub label: &'static str,
+    /// `default`, `none`, or a `+` list of the game's pad buttons.
+    pub value: String,
+}
+
+/// The game's `[padmap]` section: which game-pad button each physical control presses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PadMap {
+    pub rows: Vec<PadRow>,
+}
+
+impl Default for PadMap {
+    fn default() -> Self {
+        PadMap::from_ini("")
+    }
+}
+
+impl PadMap {
+    /// The map in `text` (a `controls.ini`). A control the file does not name keeps the
+    /// built-in mapping, which is also what the engine does. An empty value is the engine's
+    /// "presses nothing", not a default: its own writer leaves the value empty for that.
+    pub fn from_ini(text: &str) -> PadMap {
+        let rows = SOURCES
+            .iter()
+            .map(|(source, label)| PadRow {
+                source,
+                label,
+                value: match value(text, "padmap", source).map(str::trim) {
+                    None => "default".to_string(),
+                    Some("") => "none".to_string(),
+                    Some(v) => v.to_string(),
+                },
+            })
+            .collect();
+        PadMap { rows }
+    }
+
+    /// The text the file holds for `source`, or `None` when that is not one of the engine's controls.
+    pub fn get(&self, source: &str) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|r| r.source == source)
+            .map(|r| r.value.as_str())
+    }
+
+    /// Set one row. False when `source` is not one of the engine's controls.
+    pub fn set(&mut self, source: &str, value: &str) -> bool {
+        match self.rows.iter_mut().find(|r| r.source == source) {
+            Some(row) => {
+                row.value = canonical(value);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Every control back to the built-in mapping.
+    pub fn reset(&mut self) {
+        for row in &mut self.rows {
+            row.value = "default".to_string();
+        }
+    }
+
+    /// The offered choice this row holds, or `None` for a combination the game's own menu
+    /// can write (for example `A+B`), which the page keeps until it is changed.
+    pub fn choice(&self, row: &PadRow) -> Option<usize> {
+        choice_index(&row.value)
+    }
+}
+
+/// The index in [`CHOICES`] of `value`, or `None` when it is not one of them.
+pub fn choice_index(value: &str) -> Option<usize> {
+    CHOICES
+        .iter()
+        .position(|(word, _)| word.eq_ignore_ascii_case(value.trim()))
+}
+
+/// A choice in the spelling the engine writes, so a stored value does not depend on how it was typed.
+fn canonical(value: &str) -> String {
+    match choice_index(value) {
+        Some(i) => CHOICES[i].0.to_string(),
+        None => value.trim().to_string(),
+    }
+}
+
+/// Write one `[padmap]` row into the game's `controls.ini`, keeping every other line of the
+/// file as it was. The engine reads the section at the next start.
+pub fn write_padmap(path: &Path, source: &str, value: &str) -> Result<(), String> {
+    if !SOURCES.iter().any(|(name, _)| *name == source) {
+        return Err(format!("{source} is not a pad control the game knows"));
+    }
+    write_in(path, "padmap", source, &canonical(value))
+}
+
 /// A pad as it is this frame. Sticks run -1..1 with up positive, triggers 0..1.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Live {
@@ -418,10 +563,14 @@ pub fn write_dualsense_volume(path: &Path, volume: u32) -> Result<(), String> {
 }
 
 fn write_text(path: &Path, key: &str, value: &str) -> Result<(), String> {
+    write_in(path, "pad", key, value)
+}
+
+fn write_in(path: &Path, section: &str, key: &str, value: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     }
-    crate::ingame::ini_set(path, "pad", key, value)
+    crate::ingame::ini_set(path, section, key, value)
 }
 
 #[cfg(test)]
@@ -549,5 +698,97 @@ rumble_scale = 0.20
         );
         let _ = std::fs::remove_file(&fresh);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_file_without_a_padmap_keeps_the_built_in_mapping() {
+        let map = PadMap::from_ini("");
+        assert_eq!(map.rows.len(), SOURCES.len());
+        for row in &map.rows {
+            assert_eq!(row.value, "default", "{} has no default", row.source);
+        }
+        // A file that names other sections only is the same as an empty one.
+        let map = PadMap::from_ini("[pad]\ndeadzone = 0.20\n");
+        assert!(map.rows.iter().all(|r| r.value == "default"));
+    }
+
+    #[test]
+    fn the_pad_map_is_read_by_the_engine_s_own_names() {
+        let text = "[padmap]\nsouth = X\nstart = none\neast = A+B\ntriangle = A\n";
+        let map = PadMap::from_ini(text);
+        assert_eq!(map.get("south"), Some("X"));
+        assert_eq!(map.get("start"), Some("none"));
+        // A combination the game's own menu can write is kept exactly as it is.
+        assert_eq!(map.get("east"), Some("A+B"));
+        assert_eq!(map.get("west"), Some("default"));
+        assert_eq!(map.rows.len(), SOURCES.len(), "an unknown key adds no row");
+    }
+
+    #[test]
+    fn an_empty_value_is_nothing_not_a_default() {
+        // The engine's own writer leaves the value empty for "presses nothing".
+        let map = PadMap::from_ini("[padmap]\nsouth =\n");
+        assert_eq!(map.get("south"), Some("none"));
+        assert_eq!(map.choice(&map.rows[0]), Some(1));
+    }
+
+    #[test]
+    fn a_binding_lands_in_the_padmap_section_and_leaves_the_rest_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("controls.ini");
+        std::fs::write(
+            &path,
+            "[pad]\ndeadzone = 0.10\n\n[padmap]\nsouth = default\nstart = default\n",
+        )
+        .unwrap();
+        write_padmap(&path, "south", "ZR").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(value(&text, "padmap", "south"), Some("ZR"));
+        assert_eq!(value(&text, "padmap", "start"), Some("default"));
+        assert_eq!(value(&text, "pad", "deadzone"), Some("0.10"));
+        assert_eq!(PadMap::from_ini(&text).get("south"), Some("ZR"));
+        // A file without the section gets one, and a control that is not the engine's is refused.
+        write_padmap(&path, "west", "none").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(value(&text, "padmap", "west"), Some("none"));
+        assert!(write_padmap(&path, "triangle", "A").is_err());
+    }
+
+    #[test]
+    fn a_choice_is_written_in_the_spelling_the_engine_uses() {
+        let mut map = PadMap::default();
+        assert!(map.set("south", "x"));
+        assert_eq!(map.get("south"), Some("X"));
+        assert!(map.set("east", "Default"));
+        assert_eq!(map.get("east"), Some("default"));
+        // A combination the page does not offer is kept as it was typed.
+        assert!(map.set("north", "A+B"));
+        assert_eq!(map.get("north"), Some("A+B"));
+        assert!(!map.set("triangle", "A"));
+        map.reset();
+        assert!(map.rows.iter().all(|r| r.value == "default"));
+    }
+
+    #[test]
+    fn every_control_and_choice_has_a_name() {
+        assert_eq!(SOURCES.len(), 16);
+        assert_eq!(CHOICES.len(), 2 + 16);
+        assert_eq!(CHOICES[0].0, "default");
+        assert_eq!(CHOICES[1].0, "none");
+        for (source, label) in SOURCES {
+            assert!(!source.is_empty() && !label.is_empty(), "{source}");
+            assert!(
+                source == source.to_ascii_lowercase(),
+                "{source} is not a file key"
+            );
+        }
+        for (word, label) in CHOICES {
+            assert!(!word.is_empty() && !label.is_empty(), "{word}");
+        }
+        // The names are the engine's: no two controls may share one.
+        let mut names: Vec<&str> = SOURCES.iter().map(|(s, _)| *s).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), SOURCES.len());
     }
 }

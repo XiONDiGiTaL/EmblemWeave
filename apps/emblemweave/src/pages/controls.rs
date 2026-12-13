@@ -141,6 +141,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| controller_map(ui, &p, &app.config.input.bindings, live));
     });
 
+    // The engine's own pad map: what each physical control presses in the game. It is the
+    // `[padmap]` section of the game's controls.ini, which the engine reads before every
+    // start on both platforms, so a choice here is the mapping the game applies.
+    widgets::section(ui, &p, "Pad map", |ui| pad_map(app, ui, &p));
+
     widgets::section(ui, &p, "Pad tuning", |ui| pad_tuning(app, ui, &p));
 
     widgets::section(ui, &p, "Bindings", |ui| {
@@ -184,6 +189,84 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.confirm = Some(crate::Confirm::ResetBindings);
         }
     });
+}
+
+/// The engine's `[padmap]`: one row per physical control, each with the game-pad button it
+/// presses. The file is read on every frame, so a value the game's own F1 menu wrote is shown
+/// as it is, and a choice here is written straight back.
+fn pad_map(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
+    ui.label(
+        crate::i18n::text(
+            "What each control on the pad presses in the game. The engine reads this from the \
+             [padmap] section of controls.ini before every start. Default keeps its built-in \
+             mapping; Nothing makes the control do nothing.",
+        )
+        .size(12.5)
+        .color(p.muted),
+    );
+    let Some(ini) = crate::ingame::controls_ini() else {
+        widgets::status_line(
+            ui,
+            p,
+            Tone::Warn,
+            "No settings folder",
+            "The launcher cannot find the folder that holds the game's controls.ini, so it cannot read or write the pad map.",
+        );
+        return;
+    };
+    let text = std::fs::read_to_string(&ini).unwrap_or_default();
+    let mut map = pad::PadMap::from_ini(&text);
+    // A change is written after the grid, so the borrow of the row ends first.
+    let mut write: Option<(&'static str, String)> = None;
+    egui::Grid::new("padmap")
+        .num_columns(2)
+        .spacing([24.0, 8.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for row in map.rows.iter() {
+                ui.label(crate::i18n::text(row.label).color(p.ink));
+                let chosen = map.choice(row);
+                let shown = match chosen {
+                    Some(i) => pad::CHOICES[i].1.to_string(),
+                    None => format!("Custom ({})", row.value),
+                };
+                egui::ComboBox::from_id_salt(format!("padmap-{}", row.source))
+                    .selected_text(crate::i18n::text(shown))
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        for (i, (word, label)) in pad::CHOICES.iter().enumerate() {
+                            if ui
+                                .selectable_label(chosen == Some(i), crate::i18n::text(*label))
+                                .clicked()
+                                && chosen != Some(i)
+                            {
+                                write = Some((row.source, (*word).to_string()));
+                            }
+                        }
+                    });
+                ui.end_row();
+            }
+        });
+    if let Some((source, value)) = write {
+        if let Err(e) = pad::write_padmap(&ini, source, &value) {
+            app.notify(e, Tone::Bad);
+        }
+    }
+    ui.add_space(theme::SPACE_M);
+    if widgets::button(ui, p, "Reset pad map", true)
+        .on_hover_text(crate::i18n::tr(
+            "Every control returns to the game's built-in mapping.",
+        ))
+        .clicked()
+    {
+        for (source, _) in pad::SOURCES {
+            if let Err(e) = pad::write_padmap(&ini, source, "default") {
+                app.notify(e, Tone::Bad);
+                break;
+            }
+        }
+        app.notify("Pad map reset to the built-in mapping", Tone::Ok);
+    }
 }
 
 /// A slider in whole percent, returning the new value when it moved.
