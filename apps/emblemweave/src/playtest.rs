@@ -364,11 +364,22 @@ fn last_log_line(text: &str) -> Option<String> {
         .map(|line| line.trim().to_string())
 }
 
+/// Why the game's memory cannot be read when its process could not be opened at all. The
+/// report line is the first thing a reader sees, so it says the reason in plain words and
+/// not that a numbered process is "gone".
+fn attach_failed(game_running: bool) -> String {
+    if game_running {
+        "the launcher may not open it; start the game from Play so the launcher is its parent process".into()
+    } else {
+        "the game had exited".into()
+    }
+}
+
 /// Done for the game `pid`: what the cheat backend makes of it, and whether a page of
 /// its memory reads back.
 fn probe_memory(report: &mut Report, pid: u32) {
     let Some(game) = crate::cheats::process::Process::open(pid) else {
-        report.attach = Some(format!("process {pid} is gone"));
+        report.attach = Some(attach_failed(crate::platform::game_running()));
         return;
     };
     report.alive = game.alive();
@@ -801,6 +812,36 @@ mod tests {
             ..Report::default()
         };
         assert!(gone.problems().iter().any(|p| p.contains("exited")));
+    }
+
+    /// The report line says why the memory cannot be read, in words a player can act on.
+    #[test]
+    fn a_memory_that_cannot_be_read_says_why() {
+        let exited = attach_failed(false);
+        assert_eq!(exited, "the game had exited");
+        let running = attach_failed(true);
+        assert!(running.contains("start the game from Play"), "{running}");
+
+        let report = Report {
+            pid: Some(34366),
+            frame_lines: 1,
+            alive: false,
+            attach: Some(exited),
+            ..Report::default()
+        };
+        let text = report.lines();
+        assert!(
+            text.contains(&"attach=the game had exited".to_string()),
+            "{text:?}"
+        );
+        assert!(
+            !text.iter().any(|line| line.contains("is gone")),
+            "the line must not say that a numbered process is gone: {text:?}"
+        );
+        assert!(report
+            .problems()
+            .iter()
+            .any(|p| p == "cheat memory is not readable: the game had exited"));
     }
 
     #[test]
