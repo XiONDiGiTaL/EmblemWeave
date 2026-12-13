@@ -27,7 +27,16 @@ OPTIONAL = ('main.npdm',)
 
 def supported_builds(game):
     """BUILDS of recomp/games/<game>/config.py (build id -> version), read as text so nothing of the lifter is imported."""
-    text = open(os.path.join(ROOT, 'recomp', 'games', game, 'config.py'), encoding='utf-8').read()
+    path = os.path.join(ROOT, 'recomp', 'games', game, 'config.py')
+    # A packaged install ships the built engine and no recompiler sources, so the file is not
+    # there: the build id is then not checked, the same state as a config with no BUILDS. The
+    # first press of Play in such an install still has to write the uncompressed main, which is
+    # why this tool travels with the package.
+    try:
+        text = open(path, encoding='utf-8').read()
+    except OSError:
+        print(f'prepare_exefs: {path} is not here, so the build id is not checked against a supported list', flush=True)
+        return {}
     block = re.search(r'BUILDS\s*=\s*\{(.*?)\}', text, re.S)
     return dict(re.findall(r"'([0-9A-Fa-f]{40})'\s*:\s*'([^']*)'", block.group(1))) if block else {}
 
