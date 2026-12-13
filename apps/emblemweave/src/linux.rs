@@ -557,6 +557,12 @@ pub fn build_shaders_only(
 ) -> Result<crate::jobs::JobResult, String> {
     use crate::jobs::StageStatus;
     let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    if !shader_tools_available(root) {
+        return Err(format!(
+            "this install has no shader tools: the corpus extractor, the cache validator and the translator are not under {}; a package carries them",
+            root.join("tools/shaders").display()
+        ));
+    }
     if !exefs.is_dir() && !exefs.join("main").is_file() {
         return Err(format!(
             "Choose the ExeFS folder on Game Setup before building: {} is not there.",
