@@ -1513,8 +1513,15 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
         run_on_render_thread([&] { gp->output_ok = gp->output.init(dev); });
         if (!gp->output_ok) NXLOG_W(kTag, "output pass (HDR, FSR 1) failed to initialise: those extras are off");
     }
+    // The extension says the API is there; one import of a heap page says whether this driver takes it, and a driver that
+    // refuses one copies every pool instead (4-7 fps). Ask the pool for its one answer here, so this line and the pools
+    // cannot disagree.
+    bool import_ok = false;
+    if (dev.features().external_memory_host) run_on_render_thread([&] { import_ok = host_import_ok(dev); });
     NXLOG_I(kTag, "NVN back end up on %s (%u submission slots, timeline semaphore, host-memory import %s)", dev.properties().deviceName, kSlots,
-            dev.features().external_memory_host ? "available" : "NOT available");
+            !dev.features().external_memory_host ? "NOT available (VK_EXT_external_memory_host is missing)"
+            : import_ok                         ? "available"
+                                                : "NOT available (the driver refused a host pointer, so pools are copied)");
     astc_gpu_start();   // [gfx] astc_gpu: its pipelines and self-test start now, on a thread of their own, so the first texture does not wait for them
     return true;
 }

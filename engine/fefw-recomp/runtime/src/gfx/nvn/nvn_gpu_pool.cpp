@@ -134,7 +134,7 @@ constexpr uint64_t kSlab = 16ull << 20;
 std::mutex g_probe_mu;
 int g_host_import = 0;   // 0: not probed, 1: imports, -1: refused
 bool probe_host_import(gfx::Device& dev);
-bool host_import_ok(gfx::Device& dev) {
+bool probe_once(gfx::Device& dev) {
     std::lock_guard<std::mutex> lk(g_probe_mu);
     if (g_host_import == 0) g_host_import = probe_host_import(dev) ? 1 : -1;
     return g_host_import > 0;
@@ -232,7 +232,7 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     if (!dev.features().external_memory_host) { c.failed = true; return false; }
     // The extension says the API is there; the probe says whether this driver takes a host pointer. Without it a driver
     // that refuses one fails every import, and each failure costs a buffer and an allocation attempt.
-    if (!host_import_ok(dev)) { c.failed = true; return false; }
+    if (!probe_once(dev)) { c.failed = true; return false; }
 
     // Small pools share one import rather than consuming an allocation each. The weak
     // cache releases the slab after its last pool's deferred GPU retirement.
@@ -416,7 +416,7 @@ PoolGpu* import_pool(MemoryPool* p) {
         g->failed = true;
         NXLOG_E(kTag, "pool at %p size 0x%llx cannot be imported (%s)", static_cast<void*>(p->base), static_cast<unsigned long long>(p->size),
                 !dev.features().external_memory_host ? "VK_EXT_external_memory_host is missing"
-                : !host_import_ok(dev)            ? "this driver refuses a host pointer (see the probe line)"
+                : !probe_once(dev)                ? "this driver refuses a host pointer (see the probe line)"
                                                   : "no storage");
         return g;
     }
@@ -674,6 +674,10 @@ void make_dummy() {
 }
 
 }  // namespace
+
+// The one answer the pools and the back-end line share: whether this driver takes a host pointer, which one import of a
+// heap page above decides. The extension alone is not the answer.
+bool host_import_ok(gfx::Device& dev) { return probe_once(dev); }
 
 void prefetch_pool(MemoryPool* p) {
     static const bool enabled = config_get_bool("nvn", "pool_prefetch", true);   // [nvn] pool_prefetch = false: import on first use only

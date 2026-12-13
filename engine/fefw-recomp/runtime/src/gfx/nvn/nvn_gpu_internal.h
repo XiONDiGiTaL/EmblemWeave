@@ -34,6 +34,9 @@ bool on_render_thread();
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
 VkDevice vkdev();
+// Whether this driver takes a host pointer, decided once by one import of a heap page (nvn_gpu_pool.cpp): the extension
+// alone is not the answer. The pools and the back-end line read this one answer.
+bool host_import_ok(gfx::Device& dev);
 
 struct Counters {
     std::atomic<uint64_t> submits{0}, lists_replayed{0}, draws{0}, draws_skipped{0}, dispatches{0}, clears{0}, copies{0}, presents{0};
