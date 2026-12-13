@@ -2,6 +2,16 @@
 /target/
 **/target/
 
+# These five build trees are symlinks into a build elsewhere. A pattern with
+# a trailing slash matches directories only, so each one is named in full,
+# without a slash, which covers the symlink. The names are anchored to their
+# paths so a source directory called tmp or build stays visible.
+/build
+/target
+/tmp
+/engine/fefw-recomp/game-build/fefw/build
+/engine/fefw-recomp/runtime/build
+
 # Derived from the user's own dump — never committed
 /work/
 /build/
