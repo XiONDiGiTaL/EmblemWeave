@@ -201,7 +201,9 @@ pub fn report(module: &Path, folder: &Path, host_build: Option<&str>) -> Option<
         .to_string_lossy()
         .into_owned();
     unsafe { free_report(text) };
-    parse_report(&json).ok()
+    let mut report = parse_report(&json).ok()?;
+    report.source = crate::compat::Source::Runtime;
+    Some(report)
 }
 
 #[cfg(unix)]
@@ -552,6 +554,7 @@ int main() {
         let from_runtime = report(&module, &dir, None).expect("the runtime answers");
         assert_eq!(from_runtime.status, "direct");
         assert!(from_runtime.installable);
+        assert_eq!(from_runtime.source, crate::compat::Source::Runtime);
         if crate::compat::tool().is_some() {
             let from_tool = crate::compat::analyze(&dir, None).expect("the tool answers");
             assert_eq!(from_runtime.name, from_tool.name);

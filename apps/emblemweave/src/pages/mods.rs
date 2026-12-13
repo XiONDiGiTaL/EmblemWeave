@@ -190,6 +190,8 @@ enum CompatLine {
         summary: String,
         reasons: Vec<String>,
         unsupported: Vec<String>,
+        /// "runtime" or "tool": who answered, so a wrong report is easy to trace.
+        source: &'static str,
     },
     /// The tool is missing or failed. The page says so instead of guessing.
     Failed(String),
@@ -598,6 +600,7 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
                 .filter(|r| !r.is_empty())
                 .collect(),
             unsupported: report.unsupported.clone(),
+            source: report.source.label(),
         },
     }
 }
@@ -2381,11 +2384,14 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         summary,
                                         reasons,
                                         unsupported,
+                                        source,
                                     } => {
                                         ui.label(
-                                            RichText::new(format!("Trinity: {label}  ·  {summary}"))
-                                                .size(12.0)
-                                                .color(p.muted),
+                                            RichText::new(format!(
+                                                "Trinity: {label}  ·  {summary}  ·  from the {source}"
+                                            ))
+                                            .size(12.0)
+                                            .color(p.muted),
                                         );
                                         for r in reasons {
                                             ui.label(RichText::new(r.clone()).size(11.5).color(p.muted));
@@ -3024,7 +3030,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     match &compat {
                         CompatLine::Pending => bits.push("Trinity: checking…".into()),
                         CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
-                        CompatLine::Ready { label, .. } => bits.push(format!("Trinity: {label}")),
+                        CompatLine::Ready { label, source, .. } => {
+                            bits.push(format!("Trinity: {label} (from the {source})"))
+                        }
                     }
                     // A code mod whose hook sites the built game lacks still needs
                     // a build: that is a build fact, not a compatibility class.

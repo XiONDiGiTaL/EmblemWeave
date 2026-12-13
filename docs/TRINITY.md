@@ -243,9 +243,10 @@ The classes are `direct`, `preparation`, `build-integration`, `runtime-integrati
 `unsupported`. A package takes the class of its most demanding installable part, and a part that cannot be used is
 listed without hiding the parts that can. Trinity's `docs/COMPAT.md` is the contract.
 
-Each installed row shows the class as `Trinity: <class>` and, under it, the reason every part gives. The install
-review shows the same report for the choice being installed, so a package is described once, by Trinity, before and
-after it is installed. The question runs off the UI thread and is asked once per folder; a folder that changes is
+Each installed row shows the class as `Trinity: <class>` with who answered, `from the runtime` or `from the tool`, and,
+under it, the reason every part gives. `--compat` ends its report with `from: the loaded Trinity runtime` or `from: the
+bundled trinity-compat tool`, so a report that looks wrong is easy to trace. The install review shows the same report
+for the choice being installed, so a package is described once, by Trinity, before and after it is installed. The question runs off the UI thread and is asked once per folder; a folder that changes is
 asked again. When the tool is missing the row says `Trinity: unavailable` and names the reason: the page does not fall
 back to a classification of its own.
 

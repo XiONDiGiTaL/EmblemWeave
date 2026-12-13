@@ -134,6 +134,34 @@ pub struct Component {
     pub reason: String,
 }
 
+/// Where an answer came from, so a report that looks wrong is easy to trace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    /// The bundled tool answered.
+    #[default]
+    Tool,
+    /// A loaded Trinity module answered, through `trinity.compat`.
+    Runtime,
+}
+
+impl Source {
+    /// The short word the page shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Runtime => "runtime",
+            Source::Tool => "tool",
+        }
+    }
+
+    /// The phrase the `--compat` output prints.
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Source::Runtime => "the loaded Trinity runtime",
+            Source::Tool => "the bundled trinity-compat tool",
+        }
+    }
+}
+
 /// Trinity's answer for one package.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
@@ -145,6 +173,9 @@ pub struct Report {
     pub target_build: String,
     pub unsupported: Vec<String>,
     pub components: Vec<Component>,
+    /// Who answered. [`analyze`] sets it; the JSON document itself does not
+    /// carry it.
+    pub source: Source,
 }
 
 impl Report {
@@ -169,6 +200,7 @@ impl Report {
         for line in &self.unsupported {
             out.push_str(&format!("  ! {line}\n"));
         }
+        out.push_str(&format!("  from: {}\n", self.source.phrase()));
         out
     }
 }
@@ -185,7 +217,9 @@ pub fn analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> 
             return Ok(report);
         }
     }
-    tool_analyze(path, host_build)
+    let mut report = tool_analyze(path, host_build)?;
+    report.source = Source::Tool;
+    Ok(report)
 }
 
 /// Run the bundled tool. This is the path a clean install uses, and the
@@ -230,6 +264,7 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
         target_build: string_field(text, "target_build").unwrap_or_default(),
         unsupported: array_field(text, "unsupported"),
         components: Vec::new(),
+        source: Source::Tool,
     };
     for object in objects_in(text, "components") {
         report.components.push(Component {
@@ -365,6 +400,23 @@ mod tests {
         assert_eq!(report.components[0].kind, "exefs-code");
         assert!(report.components[1].reason.contains("hook addresses"));
         assert!(report.text().contains("needs the runtime"));
+        assert!(
+            report
+                .text()
+                .contains("from: the bundled trinity-compat tool"),
+            "{}",
+            report.text()
+        );
+    }
+
+    #[test]
+    fn the_source_says_who_answered() {
+        let mut report = parse_report(SAMPLE).expect("the sample parses");
+        assert_eq!(report.source, Source::Tool);
+        report.source = Source::Runtime;
+        assert!(report.text().contains("from: the loaded Trinity runtime"));
+        assert_eq!(Source::Runtime.label(), "runtime");
+        assert_eq!(Source::Tool.label(), "tool");
     }
 
     #[test]
