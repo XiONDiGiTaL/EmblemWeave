@@ -463,6 +463,18 @@ bool heap_create(uint64_t reserve_bytes) {
     // [memory] heap_section: auto (default) = a section unless running under Wine (memory.h), 1 = always, 0 = never.
     // true / on / yes and false / off / no work too (heap_section_parse).
     const std::string mode_text = nxrt::config_get_str("memory", "heap_section", "auto");
+    // [memory] heap_import_private = 1: keep the heap in anonymous private memory instead of a section. AMD's RADV
+    // accepts a VK_EXT_external_memory_host import only when the pages are MAP_PRIVATE anonymous memory: memfd and
+    // MAP_SHARED pages are refused with VK_ERROR_INVALID_EXTERNAL_HANDLE, and the pools then fall back to copies (4-7
+    // fps where the same run holds 60). On by default on Linux, where that refusal was measured; Windows keeps the
+    // section heap, which its driver imports. An explicit heap_section = 1 still wins.
+    constexpr bool kImportPrivateDefault =
+#if defined(__linux__)
+        true;
+#else
+        false;
+#endif
+    const bool import_private = nxrt::config_get_bool("memory", "heap_import_private", kImportPrivateDefault);
     bool mode_known = true;
     const int mode = heap_section_parse(mode_text, &mode_known);
     if (!mode_known)
@@ -475,7 +487,7 @@ bool heap_create(uint64_t reserve_bytes) {
     const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     wine = ntdll && GetProcAddress(ntdll, "wine_get_version");
 #endif
-    if (mode == 0 || (mode != 1 && wine)) {
+    if (mode == 0 || (mode != 1 && (wine || import_private))) {
         void* p = nxrt::platform::reserve_fixed(reinterpret_cast<void*>(kHeapBase), static_cast<std::size_t>(size));
         if (!p || reinterpret_cast<uint64_t>(p) != kHeapBase) {
             NXLOG_E(kTag, "heap_create: platform::reserve_fixed(%llu MiB) at %llx failed", static_cast<unsigned long long>(size >> 20),
@@ -489,7 +501,10 @@ bool heap_create(uint64_t reserve_bytes) {
         g_committed = 0;
         NXLOG_I(kTag, "heap: private memory of %llu MiB at %llx, no section (%s): no alias views, pools import at their own address",
                 static_cast<unsigned long long>(size >> 20), static_cast<unsigned long long>(kHeapBase),
-                wine ? "Wine" : (mode_text.empty() ? "[memory] heap_section" : mode_text.c_str()));
+                wine                       ? "Wine"
+                : import_private           ? "[memory] heap_import_private"
+                : mode_text.empty()        ? "[memory] heap_section"
+                                           : mode_text.c_str());
         return true;
     }
     nxrt::platform::Section* sec = nxrt::platform::section_create(size);

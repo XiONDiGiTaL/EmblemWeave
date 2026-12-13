@@ -181,6 +181,22 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     // Small pools share one import rather than consuming an allocation each. The weak
     // cache releases the slab after its last pool's deferred GPU retirement.
     const uint64_t slab = start & ~(kSlab - 1);
+    // [memory] heap_import_private: the heap is anonymous private memory, which RADV imports, but it also refuses a
+    // host-pointer import that covers even one uncommitted (PROT_NONE) page, and the heap reserves far more than the
+    // guest commits. Commit the range this import (and the shared slab view, if any) will pin. On by default on Linux:
+    // without the flag the driver's refusal stays the engine's copy fallback, which is 4-7 fps instead of 60.
+    constexpr bool kImportPrivateDefault =
+#if defined(__linux__)
+        true;
+#else
+        false;
+#endif
+    static const bool import_private = config_get_bool("memory", "heap_import_private", kImportPrivateDefault);
+    if (import_private) {
+        const uint64_t lo = slab;
+        const uint64_t hi = start + size;
+        if (lo >= mem::kHeapBase && hi <= mem::kHeapBase + mem::heap_reserved()) mem::heap_commit(lo - mem::kHeapBase, hi - lo);
+    }
     if (batch && g->viewed && start + size <= slab + kSlab &&
         slab >= mem::kHeapBase && slab + kSlab <= mem::kHeapBase + mem::heap_reserved()) {
         std::lock_guard<std::mutex> lock(g_slabs_mu);
@@ -227,7 +243,13 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     // For non-viewed pools (pool_view = false), the import uses the pool's own address directly, and the Vulkan driver may change
     // page protections during import. ImportFreeze protects against this for all pool types.
     std::optional<mem::ww::ImportFreeze> freeze;
-    freeze.emplace(reinterpret_cast<const void*>(start), size);
+    // [memory] heap_import_private: AMD's RADV pins the pages read-write, and it refuses an import while the CPU mapping
+    // is read-only, which is what the freeze makes it. The heap is private anonymous memory in this mode, so the driver
+    // pins the guest's own pages (there is no copy for a write to land beside), and the freeze is left out there.
+    // Only AMD: every other driver accepts the read-only mapping, and the freeze is its defence against a guest write
+    // landing while the import pins the pages (issue 97). Those keep it even with the flag on.
+    const bool radv = dev.properties().vendorID == 0x1002;
+    if (!(import_private && radv)) freeze.emplace(reinterpret_cast<const void*>(start), size);
     VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     VkResult r;
     const auto tm0 = std::chrono::steady_clock::now();
