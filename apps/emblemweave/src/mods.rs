@@ -2625,16 +2625,53 @@ fn game_running() -> bool {
 
 /// A rename, tried a few times: on Windows an indexer or a virus scanner can
 /// hold a just-written folder for a moment.
+///
+/// A rename cannot cross a filesystem boundary at all (`EXDEV`): the mods folder
+/// may sit on another drive from the launcher's data folder, and a test's
+/// `/tmp` staging is a RAM disk. Then the folder is copied, the copy is renamed
+/// into place under the destination's own filesystem, and the source is removed
+/// last, so the destination still appears in one step and never half written.
 fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut last = None;
     for _ in 0..4 {
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                return move_across(from, to)
+            }
             Err(e) => last = Some(e),
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     Err(last.expect("tried at least once"))
+}
+
+/// A move onto another filesystem, where a rename is refused: copy beside the
+/// destination under a temporary name, rename that into place (one step on the
+/// destination's filesystem), then remove the source.
+fn move_across(from: &Path, to: &Path) -> std::io::Result<()> {
+    let parent = to
+        .parent()
+        .ok_or_else(|| std::io::Error::other(format!("{} has no folder", to.display())))?;
+    std::fs::create_dir_all(parent)?;
+    let name = to
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "mod".into());
+    let staging = parent.join(format!(".{name}.moving"));
+    let _ = std::fs::remove_dir_all(&staging);
+    let _ = std::fs::remove_file(&staging);
+    copy_tree(from, &staging).map_err(std::io::Error::other)?;
+    if let Err(e) = std::fs::rename(&staging, to) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    if from.is_dir() {
+        std::fs::remove_dir_all(from)?;
+    } else {
+        std::fs::remove_file(from)?;
+    }
+    Ok(())
 }
 
 fn walk_rel_cased(dir: &Path, base: &Path, out: &mut Vec<String>) {
