@@ -729,15 +729,17 @@ impl App {
 
     /// A toast that carries the action that answers it, and stays long enough to be used.
     /// Offer the one-click shader repair after a run whose log said draws had no translated
-    /// shader. The count and the engine's own first line make it about this run, not a guess.
+    /// shader. The sentence is the one `--play` reports, word for word, so a player who never opens
+    /// a terminal reads the same reason.
     pub fn offer_shader_repair(&mut self, lines: usize, first: &str) {
         if self.running(JobKind::ShaderRepair).is_some() {
             return;
         }
+        let reason = crate::playtest::shader_skip_problem(lines, first);
+        // The toast lasts a minute; the Activity list keeps the sentence after it is gone.
+        self.note(reason.clone(), Tone::Warn);
         self.notify_action(
-            format!(
-                "The last run had {lines} engine log line(s) about draws with no translated shader, so the picture stayed black; the first was: {first}. Translate only the missing shaders and start the game again?"
-            ),
+            format!("{reason}. Translate only the missing shaders and start the game again?"),
             Tone::Warn,
             ToastAction::TranslateMissing,
         );

@@ -162,11 +162,7 @@ impl Report {
         // A frame at 60 fps with a black picture is not a pass: the engine says it found no
         // translated shader, so every draw was skipped and only the last clear is on screen.
         if let Some(note) = &self.shader_note {
-            out.push(format!(
-                "the engine skipped draws and the picture stays black: {} log line(s) say a shader \
-                 is missing, first: {note}",
-                self.shader_skips
-            ));
+            out.push(shader_skip_problem(self.shader_skips, note));
         }
         if !self.alive {
             out.push("the game exited before this check finished".to_string());
@@ -308,6 +304,15 @@ fn yes_no(value: bool) -> &'static str {
 /// How many times the engine wrote its once-a-second frame-rate line.
 fn frame_lines(text: &str) -> usize {
     text.matches("gfx: fps ").count()
+}
+
+/// The one sentence that says a run drew nothing because shaders are missing. `--play` prints it
+/// as its `problem=` line, and the window shows the same words, so a player who never opens a
+/// terminal reads the same reason.
+pub fn shader_skip_problem(skips: usize, note: &str) -> String {
+    format!(
+        "the engine skipped draws and the picture stays black: {skips} log line(s) say a shader is missing, first: {note}"
+    )
 }
 
 /// The engine lines that say the picture cannot be drawn: a cache with no readable
@@ -938,6 +943,14 @@ mod tests {
         assert!(problems[0].contains("9 log line"), "{problems:?}");
         assert!(problems[0].contains("results.tsv"), "{problems:?}");
         assert!(report.lines().contains(&"result=fail".to_string()));
+        // The window shows this same sentence, so the report and the window cannot drift apart.
+        assert_eq!(
+            problems[0],
+            shader_skip_problem(
+                9,
+                "nvn: shader cache /x: no readable results.tsv, so every draw is skipped and the picture stays black"
+            )
+        );
     }
 
     #[test]
