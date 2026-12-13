@@ -39,6 +39,9 @@
 #include <map>
 #include <mutex>
 #include <string>
+#ifdef __linux__
+#include <sys/syscall.h>   // SYS_gettid
+#endif
 #include <thread>
 #include <ucontext.h>
 #include <unistd.h>
@@ -60,7 +63,11 @@ namespace nxrt {
 namespace {
 
 uint32_t host_tid() {
+#ifdef __linux__
     return static_cast<uint32_t>(::syscall(SYS_gettid));
+#else
+    return 0;
+#endif
 }
 
 std::mutex& reg_mu() {
