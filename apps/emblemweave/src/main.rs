@@ -832,6 +832,15 @@ impl App {
     /// Play, after preparing the game folder when it needs it: a package that keeps some of its files packed cannot be read in place, so
     /// the same check Game Setup offers runs first, and the game starts on its own the moment that finishes (issue #24).
     pub fn play(&mut self) {
+        // Two copies share one dump, one save folder and one GPU, and that reads as lag spikes.
+        // The native engine runs as "main", which the process-name check now recognises.
+        if crate::platform::game_running() {
+            self.notify(
+                "The game is already running. Close it before you start another copy: two copies share the game folder and the graphics card, which shows as lag spikes.",
+                Tone::Warn,
+            );
+            return;
+        }
         // The preparation a fresh install needs is already running: it starts the game when it ends.
         if self.running(JobKind::Shaders).is_some() {
             self.play_after_repair = true;

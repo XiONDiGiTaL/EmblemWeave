@@ -302,6 +302,17 @@ pub mod process {
             // wrapper are read this way: reading every `/proc/<pid>/cmdline` each frame would cost
             // more than the answer is worth, and no other process names the game.
             let comm = comm.trim().to_ascii_lowercase();
+            // The native engine renames its main thread, and the kernel takes a process's name from
+            // that thread: it runs as "main", so its name never matches. The executable link still
+            // names the engine, and a second copy of the game shares the dump, the save folder and
+            // the GPU, which the player sees as lag spikes.
+            if comm == "main" {
+                if let Ok(target) = std::fs::read_link(dir.join("exe")) {
+                    if names_exe(&target.to_string_lossy(), exe) {
+                        return true;
+                    }
+                }
+            }
             let is_wrapper = comm.contains("wine")
                 || comm.contains("proton")
                 || comm.starts_with("python")
@@ -485,6 +496,26 @@ pub mod process {
                 line.push(0);
             }
             std::fs::write(slot.join("cmdline"), line).unwrap();
+        }
+
+        /// The native Linux engine runs as "main": its name says nothing, the executable link
+        /// names it. Without this the launcher cannot see the game that is already running.
+        #[cfg(not(windows))]
+        #[test]
+        fn a_game_whose_process_name_is_main_is_found_by_its_executable() {
+            use std::os::unix::fs::symlink;
+            let root = proc_root("renamed");
+            pid(&root, 21, "main", &[]);
+            symlink(
+                "/games/EmblemWeave/engine/game-build/fefw/build/release/fefw",
+                root.join("21").join("exe"),
+            )
+            .unwrap();
+            // A program that is called main but is not the game is still not the game.
+            pid(&root, 22, "main", &[]);
+            symlink("/usr/bin/main", root.join("22").join("exe")).unwrap();
+            assert_eq!(find_in(&root, "fefw"), Some(21));
+            let _ = std::fs::remove_dir_all(&root);
         }
 
         #[test]
