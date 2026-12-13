@@ -278,7 +278,9 @@ pub(crate) fn devices_from(proc_input: &str, dev_input: &Path) -> Vec<Device> {
         let (Some(name), Some(path)) = (name, event) else {
             continue;
         };
-        if !bitmap_bit(key, 0x130) || !bitmap_bit(abs, ABS_X as u32) || !bitmap_bit(abs, ABS_Y as u32)
+        if !bitmap_bit(key, 0x130)
+            || !bitmap_bit(abs, ABS_X as u32)
+            || !bitmap_bit(abs, ABS_Y as u32)
         {
             continue;
         }

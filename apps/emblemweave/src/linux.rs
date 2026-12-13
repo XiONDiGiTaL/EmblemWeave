@@ -1014,14 +1014,9 @@ pub fn ensure_run_config_native(
     let prepared = root.join("game").join("dump").join("exefs").join("main");
     if prepared.is_file() {
         let ini = dir.join("fefw.ini");
-        let text = std::fs::read_to_string(&ini)
-            .map_err(|e| format!("reading {}: {e}", ini.display()))?;
-        let patched = set_ini_key(
-            &text,
-            "fs",
-            "main",
-            &prepared.display().to_string(),
-        );
+        let text =
+            std::fs::read_to_string(&ini).map_err(|e| format!("reading {}: {e}", ini.display()))?;
+        let patched = set_ini_key(&text, "fs", "main", &prepared.display().to_string());
         if patched != text {
             let tmp = dir.join("fefw.ini.tmp");
             std::fs::write(&tmp, patched).map_err(|e| format!("writing {}: {e}", tmp.display()))?;

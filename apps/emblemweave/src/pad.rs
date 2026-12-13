@@ -129,10 +129,12 @@ pub fn rumble_test() -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub fn rumble_test() -> Result<(), String> {
-    Err("Vibration is tested by the game: the launcher has no force-feedback handle on \
+    Err(
+        "Vibration is tested by the game: the launcher has no force-feedback handle on \
          Linux, and the kernel interface for it is per-device. Start the game and use its \
          own controller test."
-        .into())
+            .into(),
+    )
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

@@ -54,40 +54,50 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     widgets::section(ui, &p, "Controller", |ui| {
         match live {
-        Some(l) => {
-            widgets::status_line(
+            Some(l) => {
+                widgets::status_line(
                 ui,
                 &p,
                 Tone::Ok,
                 &format!("Controller {} connected — listening", l.slot + 1),
                 "Press a button or move a stick and the map below follows it. The game uses this pad as player 1.",
             );
-            ui.add_space(10.0);
-            egui::Grid::new("live-pad").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
-                for (label, text) in [
-                    ("Left stick", format!("{:+.2}, {:+.2}", l.left.0, l.left.1)),
-                    ("Right stick", format!("{:+.2}, {:+.2}", l.right.0, l.right.1)),
-                ] {
-                    ui.label(crate::i18n::text(label).size(12.5).color(p.muted));
-                    ui.label(crate::i18n::text(text).font(theme::mono(12.5)).color(p.ink));
-                    ui.end_row();
-                }
-            });
-            ui.add_space(10.0);
-            // Travel reads better as a filled bar than as a number on its own:
-            // a trigger that only reaches 60 % is obvious at a glance.
-            for (label, value) in [("ZL travel", l.lt), ("ZR travel", l.rt)] {
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::text(label).size(12.5).color(p.muted));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(crate::i18n::text(format!("{:.0} %", value * 100.0)).font(theme::mono(12.0)).color(p.ink));
+                ui.add_space(10.0);
+                egui::Grid::new("live-pad")
+                    .num_columns(2)
+                    .spacing([24.0, 6.0])
+                    .show(ui, |ui| {
+                        for (label, text) in [
+                            ("Left stick", format!("{:+.2}, {:+.2}", l.left.0, l.left.1)),
+                            (
+                                "Right stick",
+                                format!("{:+.2}, {:+.2}", l.right.0, l.right.1),
+                            ),
+                        ] {
+                            ui.label(crate::i18n::text(label).size(12.5).color(p.muted));
+                            ui.label(crate::i18n::text(text).font(theme::mono(12.5)).color(p.ink));
+                            ui.end_row();
+                        }
                     });
-                });
-                widgets::progress_bar(ui, &p, Some(value));
-                ui.add_space(6.0);
-            }
-            ui.add_space(4.0);
-            if widgets::button(ui, &p, "Test vibration", true)
+                ui.add_space(10.0);
+                // Travel reads better as a filled bar than as a number on its own:
+                // a trigger that only reaches 60 % is obvious at a glance.
+                for (label, value) in [("ZL travel", l.lt), ("ZR travel", l.rt)] {
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::text(label).size(12.5).color(p.muted));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                crate::i18n::text(format!("{:.0} %", value * 100.0))
+                                    .font(theme::mono(12.0))
+                                    .color(p.ink),
+                            );
+                        });
+                    });
+                    widgets::progress_bar(ui, &p, Some(value));
+                    ui.add_space(6.0);
+                }
+                ui.add_space(4.0);
+                if widgets::button(ui, &p, "Test vibration", true)
                 .on_hover_text(crate::i18n::tr("Runs both motors for about half a second through XInput, without starting the game. If this buzzes but play does not, set Vibration backend below to Standard."))
                 .clicked()
             {
@@ -96,13 +106,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     Err(e) => app.notify(e, Tone::Bad),
                 }
             }
-        }
-        None => {
-            // Why there is no pad is the useful part: a pad that is not on the bus and a pad
-            // this user cannot read have different fixes.
-            #[cfg(target_os = "linux")]
-            widgets::status_line(ui, &p, Tone::Warn, "No controller input", &pad::diagnostics());
-            #[cfg(not(target_os = "linux"))]
+            }
+            None => {
+                // Why there is no pad is the useful part: a pad that is not on the bus and a pad
+                // this user cannot read have different fixes.
+                #[cfg(target_os = "linux")]
+                widgets::status_line(
+                    ui,
+                    &p,
+                    Tone::Warn,
+                    "No controller input",
+                    &pad::diagnostics(),
+                );
+                #[cfg(not(target_os = "linux"))]
             widgets::status_line(
                 ui,
                 &p,
@@ -110,8 +126,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 "No controller connected",
                 "Plug one in and it is picked up on the next frame: the game reads player 1 from the first XInput pad. Keyboard bindings work meanwhile.",
             );
+            }
         }
-    }
     });
 
     // The map sits first, where it is fully in view: it is the page's picture
