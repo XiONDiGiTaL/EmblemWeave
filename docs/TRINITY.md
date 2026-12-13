@@ -162,10 +162,42 @@ it did not click through every state or test gameplay.
 ## Compatibility analysis
 
 The launcher does not keep its own compatibility database. It asks Trinity's `trinity-compat` tool what a package
-holds and shows that answer, so a package the launcher accepts is a package Trinity's other hosts recognise. The tool
-lives beside the launcher, in its `tools` folder, or in the managed tools folder; `EMBLEMWEAVE_COMPAT` points at a
-development build. `EmblemWeave --compat PATH` prints the same report for a script or a bug report, and exits 0 when
-the package can be installed and 2 when it cannot.
+holds and shows that answer, so a package the launcher accepts is a package Trinity's other hosts recognise.
+`EmblemWeave --compat PATH` prints the same report for a script or a bug report, and exits 0 when the package can be
+installed and 2 when it cannot.
+
+The tool travels with the launcher, the way Trinity Core and `trinity-modweave` do: the build embeds
+`assets/compat/trinity-compat` (or `trinity-compat.exe` on Windows) and the launcher writes it to
+`<data>/tools/trinity-compat/` on start, so a clean install analyses packages without anyone building Trinity first.
+A copy named by `EMBLEMWEAVE_COMPAT`, beside the launcher or in its `tools` folder is used first and never replaced.
+
+### Building the bundled tool
+
+Linux, from a Trinity checkout (a static binary, so it runs on any distribution):
+
+```bash
+g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp tools/compat/main.cpp -o trinity-compat
+strip trinity-compat
+cp trinity-compat ../EmblemWeave/assets/compat/trinity-compat
+```
+
+Windows x64, from the same checkout, with CMake and Visual Studio 2022:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DTRINITY_BUILD_TESTS=OFF
+cmake --build build --config Release --target trinity-compat
+copy build\Release\trinity-compat.exe ..\EmblemWeave\assets\compat\trinity-compat.exe
+```
+
+A Linux machine can also cross-compile it with mingw-w64:
+
+```bash
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp tools/compat/main.cpp \
+    -o trinity-compat.exe
+```
+
+Until `assets/compat/trinity-compat.exe` exists, a Windows build still compiles: `build.rs` prints a warning and the
+page says `Trinity: unavailable`. The Windows asset is not in the repository yet.
 
 The classes are `direct`, `preparation`, `build-integration`, `runtime-integration`, `native-port-required` and
 `unsupported`. A package takes the class of its most demanding installable part, and a part that cannot be used is

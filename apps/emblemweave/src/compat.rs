@@ -15,6 +15,12 @@ use std::path::{Path, PathBuf};
 /// The tool's name on disk.
 pub const TOOL: &str = "trinity-compat";
 
+/// The build for this platform, embedded the way Trinity Core and
+/// trinity-modweave are, so a clean install analyses a package without anyone
+/// building Trinity first. `build.rs` writes this: a platform whose asset is
+/// missing gets `None`, and the page then says the analysis is unavailable.
+include!(concat!(env!("OUT_DIR"), "/compat_asset.rs"));
+
 fn exe_name() -> String {
     if cfg!(windows) {
         format!("{TOOL}.exe")
@@ -45,6 +51,74 @@ pub fn tool() -> Option<PathBuf> {
         candidates.push(dir.join("tools").join(TOOL).join(&exe));
     }
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Install the embedded copy where [`tool`] looks for it. `Ok(Some(message))`
+/// means the file was written; `Ok(None)` means there is nothing to install
+/// (no bundled build for this platform, or the installed copy already is the
+/// bundled one). An error is a startup diagnostic, not a reason to stop the
+/// launcher: the page then says the analysis is unavailable.
+pub fn ensure_installed() -> Result<Option<String>, String> {
+    let Some(bytes) = BUNDLED else {
+        return Ok(None);
+    };
+    let dir = crate::config::Config::dir()
+        .ok_or_else(|| "the launcher data folder is unavailable".to_string())?
+        .join("tools")
+        .join(TOOL);
+    install_in(&dir, bytes)
+}
+
+/// The testable part: write `bytes` as the tool under `dir` unless that file
+/// already holds exactly them. The launcher owns this folder, so a different
+/// copy is replaced; a copy named by `EMBLEMWEAVE_COMPAT`, beside the launcher
+/// or in its `tools` folder is never touched ([`tool`] uses it first).
+fn install_in(dir: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
+    let name = exe_name();
+    let target = dir.join(&name);
+    if std::fs::read(&target)
+        .map(|have| have == bytes)
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let temporary = dir.join(format!("{name}.tmp"));
+    std::fs::write(&temporary, bytes)
+        .map_err(|e| format!("writing {}: {e}", temporary.display()))?;
+    // The tool is run, not read: on a Unix host it must be executable.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("making {} runnable: {e}", temporary.display()))?;
+    }
+    // Keep the copy being replaced until the new one is in place, so a failed
+    // swap leaves a working tool rather than none.
+    let updated = target.exists();
+    let previous = dir.join(format!("{name}.old"));
+    if updated {
+        let _ = std::fs::remove_file(&previous);
+        std::fs::rename(&target, &previous).map_err(|e| {
+            let _ = std::fs::remove_file(&temporary);
+            format!("replacing {}: {e}", target.display())
+        })?;
+    }
+    if let Err(e) = std::fs::rename(&temporary, &target) {
+        if updated {
+            let _ = std::fs::rename(&previous, &target);
+        }
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("moving the tool to {}: {e}", target.display()));
+    }
+    if updated {
+        let _ = std::fs::remove_file(&previous);
+    }
+    Ok(Some(format!(
+        "trinity-compat {} for the compatibility analysis ({})",
+        if updated { "updated" } else { "installed" },
+        target.display()
+    )))
 }
 
 /// One part of a package, as Trinity reported it.
@@ -289,6 +363,47 @@ mod tests {
     #[test]
     fn an_answer_that_is_not_a_report_is_refused() {
         assert!(parse_report("{\"hello\": 1}").is_err());
+    }
+
+    #[test]
+    fn the_bundled_tool_is_a_binary_for_this_platform() {
+        let Some(bytes) = BUNDLED else {
+            println!("SKIP this build has no bundled trinity-compat");
+            return;
+        };
+        if cfg!(windows) {
+            assert!(bytes.starts_with(b"MZ"), "a Windows build embeds a PE");
+        } else {
+            assert!(bytes.starts_with(b"\x7fELF"), "a Unix build embeds an ELF");
+        }
+    }
+
+    #[test]
+    fn the_bundled_tool_is_installed_once() {
+        let Some(bytes) = BUNDLED else {
+            println!("SKIP this build has no bundled trinity-compat");
+            return;
+        };
+        let dir = std::env::temp_dir().join("emblemweave-compat-install");
+        let _ = std::fs::remove_dir_all(&dir);
+        let message = install_in(&dir, bytes).expect("the tool is written");
+        assert!(message
+            .unwrap_or_default()
+            .starts_with("trinity-compat installed"));
+        assert_eq!(std::fs::read(dir.join(exe_name())).unwrap(), bytes);
+        // A second run finds the same bytes and writes nothing.
+        assert!(install_in(&dir, bytes).unwrap().is_none());
+        // A different copy is replaced, and the old one is not left behind.
+        let message = install_in(&dir, b"MZ a newer build").expect("the tool is replaced");
+        assert!(message
+            .unwrap_or_default()
+            .starts_with("trinity-compat updated"));
+        assert_eq!(
+            std::fs::read(dir.join(exe_name())).unwrap(),
+            b"MZ a newer build"
+        );
+        assert!(!dir.join(format!("{}.old", exe_name())).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

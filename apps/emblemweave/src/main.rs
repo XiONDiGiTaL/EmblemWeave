@@ -415,6 +415,9 @@ impl App {
         // Trinity build to answer the Conflicts panel.
         #[cfg(windows)]
         let modweave = modweave::ensure_installed();
+        // The compatibility tool travels the same way, on every platform: the Mods page runs it to
+        // describe a package, so a clean install needs no Trinity build for that either.
+        let compat_tool = compat::ensure_installed();
         let mut app = App {
             stale_build_cache: None,
             stale_build_cached_at: None,
@@ -496,6 +499,11 @@ impl App {
                 format!("trinity-modweave not installed: {error}"),
                 Tone::Warn,
             ),
+        }
+        match compat_tool {
+            Ok(Some(note)) => app.note(note, Tone::Accent),
+            Ok(None) => {}
+            Err(error) => app.notify(format!("trinity-compat not installed: {error}"), Tone::Warn),
         }
         match repaired {
             Some(Ok(n)) if n > 0 => app.note(

@@ -59,6 +59,40 @@ fn main() {
     watch_git();
     println!("cargo:rerun-if-changed=assets/icon.ico");
 
+    // The compatibility tool travels with the launcher the way Trinity Core and trinity-modweave do: a clean install
+    // analyses a package without anyone building Trinity first. The asset is per platform, and a missing one is a
+    // warning rather than a build failure, so a source build still works; the page then says the analysis is
+    // unavailable instead of shipping a binary the build does not have.
+    // The paths are relative to this package (`apps/emblemweave`), so the shared
+    // asset folder at the workspace root is two levels up, as `include_bytes!`
+    // in `src/modweave.rs` already assumes.
+    let compat_asset = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        "../../assets/compat/trinity-compat.exe"
+    } else {
+        "../../assets/compat/trinity-compat"
+    };
+    println!("cargo:rerun-if-changed={compat_asset}");
+    let asset_path = PathBuf::from(compat_asset);
+    let bundled = if asset_path.is_file() {
+        let absolute = asset_path
+            .canonicalize()
+            .unwrap_or_else(|_| asset_path.clone());
+        format!("Some(include_bytes!({:?}))", absolute.display().to_string())
+    } else {
+        println!(
+            "cargo:warning={compat_asset} is missing: the launcher will report the compatibility analysis as unavailable"
+        );
+        "None".to_string()
+    };
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
+    std::fs::write(
+        out.join("compat_asset.rs"),
+        format!(
+            "/// The bundled trinity-compat for this platform, when the build has one.\npub const BUNDLED: Option<&[u8]> = {bundled};\n"
+        ),
+    )
+    .expect("writing the compat asset include");
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico")
