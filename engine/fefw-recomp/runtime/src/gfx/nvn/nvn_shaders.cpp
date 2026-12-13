@@ -1358,7 +1358,10 @@ bool ShaderCache::open(const std::string& dir) {
     dir_ = dir;
     std::string text;
     if (!read_file(dir + "/results.tsv", text)) {
-        NXLOG_W("nvn", "shader cache %s: no readable results.tsv", dir.c_str());
+        // The consequence belongs in this line: without the cache every draw is skipped, and the window stays black with no
+        // other sign of why. The launcher's native build writes the cache; [nvn] shader_cache names the folder.
+        NXLOG_W("nvn", "shader cache %s: no readable results.tsv, so every draw is skipped and the picture stays black (the launcher's native build writes this cache; [nvn] shader_cache names the folder)",
+                dir.c_str());
         return false;
     }
     results_ = std::move(text);
