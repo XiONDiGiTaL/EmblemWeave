@@ -302,18 +302,43 @@ int main() {
 }
 "#;
 
-    /// Trinity's headers, when this tree has them.
+    /// Trinity's headers, when this tree has them: an explicit
+    /// `TRINITY_HEADERS`, then a Trinity checkout beside this repository (what
+    /// CI does), then `TRINITY_ROOT` (the pinned checkout the manifest tests
+    /// use).
     fn trinity_include() -> Option<PathBuf> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Trinity/include");
-        dir.join("trinity")
-            .join("compat_interface.h")
-            .is_file()
-            .then_some(dir)
+        let has_header = |dir: &Path| {
+            dir.join("trinity")
+                .join("compat_interface.h")
+                .is_file()
+                .then(|| dir.to_path_buf())
+        };
+        if let Some(dir) = std::env::var_os("TRINITY_HEADERS").map(PathBuf::from) {
+            if let Some(found) = has_header(&dir) {
+                return Some(found);
+            }
+        }
+        let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Trinity/include");
+        if let Some(found) = has_header(&beside) {
+            return Some(found);
+        }
+        std::env::var_os("TRINITY_ROOT")
+            .map(PathBuf::from)
+            .and_then(|root| has_header(&root.join("include")))
+    }
+
+    /// CI sets this so a missing checkout fails the job instead of skipping.
+    fn layout_required() -> bool {
+        std::env::var_os("TRINITY_LAYOUT_REQUIRED").is_some()
     }
 
     #[test]
     fn the_rust_tables_match_trinity_headers() {
         let Some(include) = trinity_include() else {
+            assert!(
+                !layout_required(),
+                "TRINITY_LAYOUT_REQUIRED is set but no Trinity headers were found"
+            );
             println!("SKIP no Trinity headers in this tree");
             return;
         };
@@ -325,6 +350,10 @@ int main() {
                 .unwrap_or(false)
         });
         let Some(compiler) = compiler else {
+            assert!(
+                !layout_required(),
+                "TRINITY_LAYOUT_REQUIRED is set but no C++ compiler was found"
+            );
             println!("SKIP no C++ compiler to read the headers with");
             return;
         };
