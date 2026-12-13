@@ -339,8 +339,20 @@ NXTEST(bounded_soak_records_memory_and_gpu_gauges) {
         return;
     }
     CHECK_EQ(r.frames, 180ull);
+#ifndef _WIN32
+    // The soak CSV sampler has no POSIX backend (src/diag/gauge_posix.cpp: soak_start and soak_stop do nothing;
+    // runtime/docs/LINUX.md lists the soak CSV among the absent diagnostics), so it writes no line here. This case
+    // used to read the empty list after failing the size check, and that read is what crashed it.
+    if (lines.empty()) {
+        nxtest::skip("the soak CSV sampler is a Windows-only diagnostic, so it writes no line on Linux");
+        return;
+    }
+#endif
     CHECK_MSG(lines.size() >= 3, "the sampler wrote too few lines for a 3 s run");
     CHECK_MSG(lines.size() <= 20, "the sampler wrote more lines than the bounded run allows");
+    // Too few lines is already a failure with its own message: reading the last line then would report the same thing
+    // again from an empty list, which is undefined behaviour.
+    if (lines.size() < 3) return;
     const std::string& last = lines.back();
     CHECK_MSG(last.find("\"ws\":") != std::string::npos, "working set missing");
     CHECK_MSG(last.find("\"private\":") != std::string::npos, "private bytes missing");
