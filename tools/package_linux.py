@@ -494,6 +494,26 @@ def main(argv: list[str] | None = None) -> int:
             for rel in ("runtime", "recomp", "game-build"):
                 copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel, skip=is_build_output)
 
+            # The runtime's CMake compiles tools/tiling and reads the ASTC encoder source in tools/textures, so a
+            # build from this folder needs both. The ISPC toolchain (601 MiB) and the encoder's test corpus are not
+            # read, and are left out.
+            def is_tool_extra(rel: Path) -> bool:
+                if is_build_output(rel):
+                    return True
+                parts = rel.parts
+                return (
+                    parts[:2] == ("third_party", "ispc")
+                    or parts[:3] == ("third_party", "astc-encoder", "Test")
+                    or parts[:3] == ("third_party", "astc-encoder", "Docs")
+                )
+
+            for rel in ("tiling", "textures"):
+                copy_tree(
+                    engine / "tools" / rel,
+                    stage / "engine" / "fefw-recomp" / "tools" / rel,
+                    skip=is_tool_extra,
+                )
+
         # Shader caches are optional: a full Windows build's spirv folder can be
         # well over a gigabyte, and the runtime rebuilds what it needs. ReShade
         # presets are small and are part of the launcher's Graphics page.
