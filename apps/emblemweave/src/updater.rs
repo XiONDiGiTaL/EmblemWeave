@@ -8,8 +8,9 @@
 //! docs and the engine sources are written over the install, while the player's
 //! data, built game and fetched tools stay where they are. A running executable
 //! cannot be overwritten on Windows, but it can be replaced after exit: the new
-//! binary is staged as `EmblemWeave.exe.new`, the current one is kept as
-//! `backups\EmblemWeave.exe.old`, and a short script swaps them and starts the new one.
+//! binary is staged as `EmblemWeave.exe.new`, the current one is kept in `Old versions`,
+//! and a short script swaps them and starts the new one. A kept copy takes the name the
+//! launcher has on this system: `EmblemWeave.exe.old` on Windows, `EmblemWeave.old` on Linux.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -375,7 +376,7 @@ pub fn current_exe() -> Option<PathBuf> {
     std::env::current_exe().ok()
 }
 
-/// Where builds replaced by updates are kept: `Old versions\EmblemWeave.exe.old*`
+/// Where builds replaced by updates are kept: `Old versions\EmblemWeave.exe.old*` and `Old versions/EmblemWeave.old*`
 /// beside the launcher, so an update never leaves an `.old` file in the install root.
 ///
 /// Multiple previous builds are kept, with incrementing extensions: .old, .old.1, .old.2, etc.
@@ -436,8 +437,8 @@ fn old_versions_dir(exe: &Path) -> PathBuf {
     exe.with_file_name("Old versions")
 }
 
-/// Move the `EmblemWeave.exe.old` an earlier version wrote beside the launcher into `Old versions\`, so the install root is
-/// clear again after the first start of this build.
+/// Move the `.old` an earlier version wrote beside the launcher into `Old versions`, and give every kept copy this
+/// system's launcher name, so the install root is clear and the folder reads the same on every install.
 pub fn migrate_legacy_backup() {
     if let Some(exe) = current_exe() {
         migrate_backup(&exe);
@@ -445,24 +446,54 @@ pub fn migrate_legacy_backup() {
 }
 
 fn migrate_backup(exe: &Path) {
-    // EmblemWeave.exe becomes EmblemWeave.exe.old.
-    let legacy = exe.with_extension("exe.old");
-    if !legacy.is_file() {
-        return;
-    }
     let dir = old_versions_dir(exe);
-    // Use the new naming scheme: find the next available version number
-    let backup_name = next_old_version_name(&dir);
-    let kept = dir.join(&backup_name);
-    if kept.is_file() {
-        // Restore offers the newest previous build, which `kept` already holds; this older one is only clutter.
-        let _ = std::fs::remove_file(&legacy);
-        return;
+    rename_to_platform_names(&dir);
+    for legacy in legacy_backup_paths(exe) {
+        if !legacy.is_file() {
+            continue;
+        }
+        // The next free number keeps the older copy behind the ones already kept, so Restore still offers the newest.
+        let kept = dir.join(next_old_version_name(&dir));
+        // A move keeps the install from holding two copies of the same build; if it fails the file stays put and the next
+        // start tries again.
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::fs::rename(&legacy, &kept);
+        }
     }
-    // A move keeps the install from holding two copies of the same build; if it fails the file stays put and the next
-    // start tries again.
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::rename(&legacy, &kept);
+}
+
+/// The `.old` files an earlier build could have written beside the launcher. Builds before the `Old versions` folder
+/// wrote `EmblemWeave.exe.old` on every system, so that name is checked on Linux too.
+fn legacy_backup_paths(exe: &Path) -> Vec<PathBuf> {
+    let mut names = vec!["EmblemWeave.exe.old".to_string(), format!("{}.old", backup_base())];
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| exe.with_file_name(name))
+        .collect()
+}
+
+/// Give a kept copy the launcher name this system uses, keeping its number: `EmblemWeave.exe.old.1` becomes
+/// `EmblemWeave.old.1` on Linux, and the other way round on Windows. Restore reads both spellings, so the order and the
+/// copy it picks do not change; the folder just stops mixing the two names.
+fn rename_to_platform_names(dir: &Path) {
+    for path in kept_launchers(dir) {
+        let Some(number) = path.file_name().and_then(|n| n.to_str()).and_then(backup_number) else {
+            continue;
+        };
+        let wanted = if number == 0 {
+            format!("{}.old", backup_base())
+        } else {
+            format!("{}.old.{number}", backup_base())
+        };
+        if path.file_name().is_some_and(|n| n == wanted.as_str()) {
+            continue;
+        }
+        let target = dir.join(&wanted);
+        if !target.exists() {
+            let _ = std::fs::rename(&path, &target);
+        }
     }
 }
 
@@ -1827,19 +1858,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The build an older version kept beside the launcher is moved into `backups\`, so upgrading does not leave the
-    /// install root with an `.old` file after the update that starts using the folder.
+    /// The `.old` an older version kept beside the launcher is moved into `Old versions`, under this system's launcher
+    /// name, so upgrading does not leave the install root with an `.old` file after the update that starts using the
+    /// folder.
     #[test]
     fn a_backup_beside_the_launcher_moves_into_the_old_versions_folder() {
         let root = std::env::temp_dir().join(format!("ew-migrate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let exe = root.join("EmblemWeave.exe");
+        let exe = root.join(backup_base());
+        let legacy = root.join(format!("{}.old", backup_base()));
         write(&exe, "current launcher");
-        write(&root.join("EmblemWeave.exe.old"), "previous launcher");
+        write(&legacy, "previous launcher");
 
         migrate_backup(&exe);
 
-        assert!(!root.join("EmblemWeave.exe.old").exists());
+        assert!(!legacy.exists());
         assert_eq!(
             read(&root.join("Old versions").join(kept_first())),
             "previous launcher"
@@ -1847,15 +1880,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The root copy an older version left behind is older than the one the last update kept: the kept backup wins and
-    /// the root file is removed instead of replacing it.
+    /// The root copy an older version left behind goes behind the kept one, so Restore still offers the newest build.
     #[test]
     fn an_older_backup_beside_the_launcher_does_not_replace_the_kept_one() {
         let root = std::env::temp_dir().join(format!("ew-migrate-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let exe = root.join("EmblemWeave.exe");
+        let exe = root.join(backup_base());
+        let legacy = root.join(format!("{}.old", backup_base()));
         write(&exe, "current launcher");
-        write(&root.join("EmblemWeave.exe.old"), "older");
+        write(&legacy, "older");
         write(
             &root.join("Old versions").join(kept_first()),
             "kept",
@@ -1863,11 +1896,49 @@ mod tests {
 
         migrate_backup(&exe);
 
-        assert!(!root.join("EmblemWeave.exe.old").exists());
+        assert!(!legacy.exists());
         assert_eq!(
             read(&root.join("Old versions").join(kept_first())),
             "kept"
         );
+        // The older copy is kept too, behind the one the update wrote.
+        assert_eq!(
+            read(&root.join("Old versions").join(format!("{}.old.1", backup_base()))),
+            "older"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A build for the other system names its kept copy `EmblemWeave.exe.old.1` on Linux. The start renames it to this
+    /// system's name, keeps its number, and leaves Restore reading the same copy.
+    #[test]
+    fn a_kept_copy_written_for_the_other_system_takes_this_systems_name() {
+        let root = std::env::temp_dir().join(format!("ew-migrate-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = root.join(backup_base());
+        let kept_dir = root.join("Old versions");
+        let foreign = if cfg!(windows) {
+            "EmblemWeave.old.1".to_string()
+        } else {
+            "EmblemWeave.exe.old.1".to_string()
+        };
+        write(&exe, "current launcher");
+        write(&kept_dir.join(kept_first()), "first kept");
+        write(&kept_dir.join(&foreign), "second kept");
+
+        migrate_backup(&exe);
+
+        let platform = format!("{}.old.1", backup_base());
+        assert!(!kept_dir.join(&foreign).exists(), "the other name is gone");
+        assert_eq!(read(&kept_dir.join(&platform)), "second kept");
+        // The number is kept, so this copy is still the last one and Restore still takes it.
+        let texts: Vec<String> = kept_launchers(&kept_dir)
+            .iter()
+            .map(|p| read(p))
+            .collect();
+        assert_eq!(texts, vec!["first kept".to_string(), "second kept".to_string()]);
+        // The launcher itself is only replaced by the swap, never by the rename.
+        assert_eq!(read(&exe), "current launcher");
         let _ = std::fs::remove_dir_all(root);
     }
 
