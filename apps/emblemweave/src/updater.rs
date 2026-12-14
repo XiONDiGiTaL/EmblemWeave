@@ -210,11 +210,23 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     fetch_bytes(url, "application/vnd.github+json")
 }
 
+/// Where the release answer is read from. `EMBLEMWAVE_RELEASES_API` points it at another address: a mirror, or a test
+/// release on this machine.
+pub fn releases_api() -> String {
+    std::env::var("EMBLEMWAVE_RELEASES_API")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"))
+}
+
 /// The newest published release.
 pub fn latest() -> Result<Release, String> {
-    let body = fetch(&format!(
-        "https://api.github.com/repos/{REPO}/releases/latest"
-    ))?;
+    let api = releases_api();
+    if !api.starts_with("https://") && !loopback_http(&api) {
+        return Err("the release address is not https".into());
+    }
+    let body = fetch(&api)?;
     release_from_json(&body)
 }
 
@@ -858,6 +870,9 @@ fn install_to(
             .map_err(|e| format!("replacing {}: {e}", target.display()))?;
         Command::new(target)
             .current_dir(target.parent().unwrap_or(Path::new(".")))
+            // Tells the new process that an update started it, so a test can have that window draw itself without
+            // changing a launch made by hand.
+            .env("EMBLEMWAVE_STARTED_BY_UPDATE", "1")
             .spawn()
             .map_err(|e| format!("starting the new launcher: {e}"))?;
         Ok(())

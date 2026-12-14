@@ -233,6 +233,9 @@ pub struct App {
     allow_empty_play: bool,
     /// `--screenshot PATH`: save the window's own rendered frame and close.
     screenshot: Option<(std::path::PathBuf, u32)>,
+    /// `--install-update`: install the release the check finds, as if the card's button had been pressed. A run that
+    /// points `EMBLEMWAVE_RELEASES_API` at a test release uses it; nothing else sets it.
+    install_on_start: bool,
     /// `--scroll`: the page's vertical offset in a screenshot run, so a row below the fold can be captured.
     capture_scroll: f32,
     /// `--hover TITLE`: a screenshot run puts the pointer on that mod's title,
@@ -456,6 +459,7 @@ impl App {
             play_after_repair: false,
             allow_empty_play: false,
             screenshot: None,
+            install_on_start: false,
             capture_scroll: 0.0,
             capture_hover: None,
             capture_enter: false,
@@ -610,6 +614,7 @@ impl App {
                 "--screenshot-after" => {
                     app.capture_frames = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(90)
                 }
+                "--install-update" => app.install_on_start = true,
                 // `--install PATH` runs an import for a capture run: the same
                 // prepare and install the review dialog calls, without a click.
                 "--install" => {
@@ -693,6 +698,17 @@ impl App {
                 format!("This game folder was built by {built}; it still plays. Overview can compare what a rebuild would change."),
                 Tone::Neutral,
             );
+        }
+        // A restart can prove itself: the launcher the update starts inherits this environment, and only that one is
+        // marked, so the image comes from the window the restart opened rather than one started by hand.
+        if app.screenshot.is_none()
+            && std::env::var_os("EMBLEMWAVE_CAPTURE_ON_START").is_some_and(|p| !p.is_empty())
+            && std::env::var_os("EMBLEMWAVE_STARTED_BY_UPDATE").is_some()
+        {
+            let path = std::env::var_os("EMBLEMWAVE_CAPTURE_ON_START")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default();
+            app.screenshot = Some((path, 0));
         }
         app.start(JobKind::Detect);
         // Started from RecompLauncher, which installs the releases itself.
@@ -1206,6 +1222,14 @@ impl App {
                         self.update.state = UpdateState::InstallFailed(e);
                     }
                 }
+            }
+        }
+        // `--install-update`: press the card's button once a newer release has been found, so a test release can be
+        // installed without a click.
+        if self.install_on_start {
+            if matches!(self.update.state, UpdateState::Ready(_)) {
+                self.install_on_start = false;
+                self.install_update();
             }
         }
         if self.update.restart {
@@ -1903,6 +1927,7 @@ impl App {
             play_after_repair: false,
             allow_empty_play: false,
             screenshot: None,
+            install_on_start: false,
             capture_scroll: 0.0,
             capture_hover: None,
             capture_enter: false,
