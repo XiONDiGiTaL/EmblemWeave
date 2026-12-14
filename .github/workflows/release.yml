@@ -209,7 +209,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       dry_run: ${{ needs.prepare.outputs.dry_run }}
-      # Empty unless the draft was published: the site job waits for it.
+      # true only when this run turned a draft into a live release: the site job waits for that, so re-running an
+      # older tag cannot put the site back to an older version.
       published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -391,11 +392,12 @@ jobs:
           tag="v${VERSION}"
           if [ "$DRAFT" = "true" ]; then
             gh release edit "$tag" --repo "$REPO" --draft=false
+            echo "published=true" >> "$GITHUB_OUTPUT"
             echo "$tag was a draft and is published now"
           else
-            echo "$tag was already published; this run did not change its draft state"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "$tag was already published: no draft changed in this run, so the site is not stamped for it"
           fi
-          echo "published=true" >> "$GITHUB_OUTPUT"
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
       - name: Say why the release did not go public
@@ -419,7 +421,9 @@ jobs:
 
   site:
     needs: [prepare, publish]
-    # A draft release is not on the site: no badge, no download link, no version the public page cannot serve.
+    # Only a release this run published is stamped: a draft is not on the site, and a release that was already live
+    # is not stamped again, so re-running an older tag cannot move the site backwards. stamp_site.py refuses an older
+    # version anyway, in case this job is started some other way.
     if: needs.prepare.outputs.dry_run != 'true' && needs.publish.outputs.published == 'true'
     runs-on: ubuntu-latest
     steps:
