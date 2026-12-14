@@ -1,0 +1,29 @@
+# cargo-audit configuration for EmblemWeave.
+#
+# Path matters: cargo-audit reads `.cargo/audit.toml`, not a root-level
+# `audit.toml`. The `cargo audit` job in .github/workflows/audit.yml runs
+# `cargo audit --deny yanked` from the repository root, so this file applies
+# to it without any extra flag.
+#
+# Every entry here is a decision, not silence: one advisory ID, with the
+# reason written next to it. Nothing else is ignored.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0543 - chrono is unmaintained.
+    #
+    # This is an informational advisory about project status, not a
+    # vulnerability: there is no patched version to move to, and no CVE.
+    #
+    # chrono arrives only through `rars`, the crate that reads RAR mod
+    # packages, and only in Windows builds: `rars` declares it as
+    # `[target."cfg(windows)".dependencies.chrono]` with the `clock` feature,
+    # used by `rars/src/local_zone.rs` under `#[cfg(windows)]`. The Linux
+    # build graph contains no chrono at all, and no feature of `rars` 0.13
+    # turns it off. `cargo audit` reads Cargo.lock, which lists every target,
+    # so it sees chrono even on the Linux runner.
+    #
+    # Revisit when `rars` drops chrono or replaces it, or when a maintained
+    # drop-in appears; at that point delete this entry.
+    "RUSTSEC-2026-0543",
+]

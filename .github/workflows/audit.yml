@@ -1,9 +1,11 @@
 name: Audit
 
 # The lockfile is checked against the RustSec advisory database. A run happens
-# whenever Cargo.toml, Cargo.lock or this file changes, and once a week on its
-# own: a new advisory can name a crate that this tree already uses, and only a
-# scheduled run can see that.
+# whenever Cargo.toml, Cargo.lock, the allowlist in .cargo/audit.toml or this
+# file changes, and once a week on its own: a new advisory can name a crate that
+# this tree already uses, and only a scheduled run can see that. The allowlist
+# is a path of its own so that adding or removing an entry starts a run, and the
+# result of the change is visible before it merges.
 #
 # A vulnerable crate, or a yanked one, fails the job. Unmaintained warnings
 # stay warnings: zbus_names, zvariant and zvariant_derive arrive with the Linux
@@ -15,11 +17,13 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.cargo/audit.toml'
       - '.github/workflows/audit.yml'
   pull_request:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.cargo/audit.toml'
       - '.github/workflows/audit.yml'
   schedule:
     - cron: '23 6 * * 1'
