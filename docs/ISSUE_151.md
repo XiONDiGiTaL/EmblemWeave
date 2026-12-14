@@ -1,12 +1,26 @@
 
 # Issue #151: cheats, save editing and mods
 
-**Status date:** 2026-12-07  
+**Status date:** 2026-12-07 (a native Linux run on 2026-12-14 changed none of it, see the last section)  
 **Related issue:** [#76 – Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76)
 
 **Reported symptoms:** Find Units returns no units, another cheat does not work, repeated save edits can make a slot unloadable, and installed mods do not work. The reporter used extracted `romfs`/`exefs` folders rather than a `.nup`, and tested the cheats during a live battle.
 
 This document records the investigation and code-level fixes completed so far. It deliberately separates source-level evidence from installed-build and live-gameplay verification. A passing unit test, successful build, completed memory scan, or successful mod installation is not proof that the corresponding feature works in-game.
+
+## 0. The 2026-12-14 native Linux run
+
+A native Linux engine built and ran on the test machine on 2026-12-14
+([evidence](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md)). It does not close either issue and is recorded here so
+nobody reads that run as verification:
+
+* the launcher's `--play` probe wrote and restored one guest value (42 → 999 → 42) in the live process, which proves the
+  write-and-restore path and nothing about a cheat row's effect;
+* Find Units was never opened, because the machine has no way to inject input;
+* the run logged one `AudioRenderer: slow DSP frame: 29.2 ms` line at start and no repeat over 120 s, which is not the
+  reported stutter;
+* a Windows code-mod DLL cannot load into the native Linux runtime at all, so the "mods do not work" part of the report
+  has a separate, documented cause on that platform.
 
 ## 1. Find Units (#76)
 
