@@ -236,6 +236,9 @@ pub struct App {
     /// `--install-update`: install the release the check finds, as if the card's button had been pressed. A run that
     /// points `EMBLEMWAVE_RELEASES_API` at a test release uses it; nothing else sets it.
     install_on_start: bool,
+    /// `--restore-previous`: put the newest kept launcher back and restart, as the About card's button does. It lets a
+    /// run check what Restore picks without a click.
+    restore_on_start: bool,
     /// `--scroll`: the page's vertical offset in a screenshot run, so a row below the fold can be captured.
     capture_scroll: f32,
     /// `--hover TITLE`: a screenshot run puts the pointer on that mod's title,
@@ -460,6 +463,7 @@ impl App {
             allow_empty_play: false,
             screenshot: None,
             install_on_start: false,
+            restore_on_start: false,
             capture_scroll: 0.0,
             capture_hover: None,
             capture_enter: false,
@@ -615,6 +619,7 @@ impl App {
                     app.capture_frames = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(90)
                 }
                 "--install-update" => app.install_on_start = true,
+                "--restore-previous" => app.restore_on_start = true,
                 // `--install PATH` runs an import for a capture run: the same
                 // prepare and install the review dialog calls, without a click.
                 "--install" => {
@@ -1230,6 +1235,14 @@ impl App {
             if matches!(self.update.state, UpdateState::Ready(_)) {
                 self.install_on_start = false;
                 self.install_update();
+            }
+        }
+        // `--restore-previous`: press Restore on the About card, so a run can show which kept launcher it picks.
+        if self.restore_on_start {
+            self.restore_on_start = false;
+            match updater::restore_previous() {
+                Ok(()) => self.update.restart = true,
+                Err(e) => self.notify(e, Tone::Bad),
             }
         }
         if self.update.restart {
@@ -1928,6 +1941,7 @@ impl App {
             allow_empty_play: false,
             screenshot: None,
             install_on_start: false,
+            restore_on_start: false,
             capture_scroll: 0.0,
             capture_hover: None,
             capture_enter: false,

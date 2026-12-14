@@ -381,29 +381,54 @@ pub fn current_exe() -> Option<PathBuf> {
 /// Multiple previous builds are kept, with incrementing extensions: .old, .old.1, .old.2, etc.
 pub fn backup_exes() -> Vec<PathBuf> {
     current_exe()
-        .map(|exe| {
-            let dir = old_versions_dir(&exe);
-            let mut exes: Vec<_> = std::fs::read_dir(&dir)
-                .ok()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| {
-                    let p = e.ok()?.path();
-                    let is_old = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                        n.starts_with("EmblemWeave.exe.old") || n.starts_with("EmblemWeave.old")
-                    });
-                    is_old.then_some(p)
-                })
-                .collect();
-            exes.sort_by(|a, b| {
-                // Sort by extension: .old < .old.1 < .old.2 ...
-                let a_ext = a.extension().and_then(|s| s.to_str()).unwrap_or("");
-                let b_ext = b.extension().and_then(|s| s.to_str()).unwrap_or("");
-                a_ext.cmp(b_ext)
-            });
-            exes
-        })
+        .map(|exe| kept_launchers(&old_versions_dir(&exe)))
         .unwrap_or_default()
+}
+
+/// The launcher's file name without its extension: `EmblemWeave.exe` on Windows, `EmblemWeave` on Linux. A kept copy
+/// takes that name and `.old`, `.old.1`, … after it.
+fn backup_base() -> &'static str {
+    if cfg!(windows) {
+        "EmblemWeave.exe"
+    } else {
+        "EmblemWeave"
+    }
+}
+
+/// The number a kept copy carries: `<base>.old` is 0, `<base>.old.2` is 2. Both spellings are read, so a folder
+/// written by a build for the other system is still understood, and the order of the copies is the number.
+fn backup_number(name: &str) -> Option<u32> {
+    for base in ["EmblemWeave.exe", "EmblemWeave"] {
+        let Some(rest) = name.strip_prefix(base).and_then(|r| r.strip_prefix(".old")) else {
+            continue;
+        };
+        if rest.is_empty() {
+            return Some(0);
+        }
+        return rest.strip_prefix('.').and_then(|n| n.parse().ok());
+    }
+    None
+}
+
+/// The kept launchers in `dir`, oldest first. The order comes from the number in the name, not from the text: a plain
+/// string sort puts `.old.10` before `.old.2`, so Restore used to hand back the oldest copy.
+fn kept_launchers(dir: &Path) -> Vec<PathBuf> {
+    let mut kept: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let number = backup_number(path.file_name()?.to_str()?)?;
+            Some((number, path))
+        })
+        .collect();
+    kept.sort_by_key(|(number, _)| *number);
+    kept.into_iter().map(|(_, path)| path).collect()
 }
 
 /// The folder beside the launcher that keeps previous builds.
@@ -931,33 +956,17 @@ fn install_into(
     Ok(staged)
 }
 
-/// Determine the next old version filename: EmblemWeave.exe.old, EmblemWeave.exe.old.1, EmblemWeave.exe.old.2, etc.
-/// The name is the same on every system, so `Old versions` reads the same wherever it was filled, and it is the copy
-/// `restore_previous` puts back.
+/// The next kept-copy name for the launcher on this system: `EmblemWeave.exe.old`, then `.old.1`, `.old.2`, … on
+/// Windows, and `EmblemWeave.old`, `.old.1`, … on Linux. `restore_previous` puts the highest number back.
 fn next_old_version_name(old_versions: &Path) -> String {
-    let existing = backup_exes();
-    if existing.is_empty() {
-        "EmblemWeave.exe.old".to_string()
-    } else {
-        // Find the highest numbered extension
-        let mut max_num = 0;
-        for p in &existing {
-            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
-            if ext == "old" {
-                max_num = max_num.max(1);
-            } else if let Some(num_str) = ext.strip_prefix("old.") {
-                if let Ok(num) = num_str.parse::<u32>() {
-                    max_num = max_num.max(num + 1);
-                }
-            }
-        }
-        if max_num == 0 {
-            "EmblemWeave.exe.old".to_string()
-        } else if max_num == 1 {
-            "EmblemWeave.exe.old.1".to_string()
-        } else {
-            format!("EmblemWeave.exe.old.{max_num}")
-        }
+    let base = backup_base();
+    let highest = kept_launchers(old_versions)
+        .iter()
+        .filter_map(|p| p.file_name()?.to_str().and_then(backup_number))
+        .max();
+    match highest {
+        None => format!("{base}.old"),
+        Some(n) => format!("{base}.old.{}", n + 1),
     }
 }
 
@@ -1169,6 +1178,11 @@ mod tests {
         std::fs::read_to_string(path).unwrap()
     }
 
+    /// The first kept copy's name on this system: `EmblemWeave.exe.old` on Windows, `EmblemWeave.old` on Linux.
+    fn kept_first() -> String {
+        format!("{}.old", backup_base())
+    }
+
     #[test]
     fn only_recomplauncher_one_leaves_updates_to_recomplauncher() {
         let with = |value: Option<&str>| {
@@ -1278,6 +1292,35 @@ mod tests {
                 .name
                 .ends_with(LINUX_ASSET_SUFFIX));
         }
+    }
+
+    /// More than one kept copy: the newest is the one with the highest number, and the order must not come from the
+    /// text, which puts `.old.10` before `.old.2`. Restore takes the last one.
+    #[test]
+    fn the_newest_kept_copy_comes_last() {
+        let dir = std::env::temp_dir().join(format!("ew-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base = backup_base();
+        let oldest = format!("{base}.old");
+        let middle = format!("{base}.old.2");
+        let newest = format!("{base}.old.10");
+        for name in [&oldest, &middle, &newest] {
+            write(&dir.join(name), name);
+        }
+        write(&dir.join("notes.txt"), "not a kept launcher");
+
+        let kept: Vec<String> = kept_launchers(&dir)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(kept, vec![oldest.clone(), middle.clone(), newest.clone()]);
+        assert!(kept.last().unwrap().ends_with(".old.10"));
+        assert_eq!(
+            next_old_version_name(&dir),
+            format!("{base}.old.11"),
+            "the next copy continues past the highest number"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The launcher names the commit it was built from, and an update refuses one that does not.
@@ -1469,9 +1512,9 @@ mod tests {
         assert_eq!(read(&install.join("docs/PACKAGE.md")), "release manifest");
         assert_eq!(read(&install.join("data/save/Keep")), "my save");
         assert_eq!(
-            read(&install.join("Old versions/EmblemWeave.exe.old")),
+            read(&install.join("Old versions").join(kept_first())),
             "old launcher",
-            "the previous launcher is kept"
+            "the previous launcher is kept under this system's name"
         );
         assert_eq!(
             read(&install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw")),
@@ -1714,7 +1757,7 @@ mod tests {
         assert_eq!(read(&install.join("EmblemWeave.exe")), "old launcher");
         // The backup goes in `Old versions\`, which the update creates; nothing is written beside the launcher.
         assert_eq!(
-            read(&install.join("Old versions/EmblemWeave.exe.old")),
+            read(&install.join("Old versions").join(kept_first())),
             "old launcher"
         );
         assert!(!install.join("EmblemWeave.exe.old").exists());
@@ -1738,7 +1781,7 @@ mod tests {
 
         assert!(!root.join("EmblemWeave.exe.old").exists());
         assert_eq!(
-            read(&root.join("Old versions/EmblemWeave.exe.old")),
+            read(&root.join("Old versions").join(kept_first())),
             "previous launcher"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -1753,12 +1796,18 @@ mod tests {
         let exe = root.join("EmblemWeave.exe");
         write(&exe, "current launcher");
         write(&root.join("EmblemWeave.exe.old"), "older");
-        write(&root.join("Old versions/EmblemWeave.exe.old"), "kept");
+        write(
+            &root.join("Old versions").join(kept_first()),
+            "kept",
+        );
 
         migrate_backup(&exe);
 
         assert!(!root.join("EmblemWeave.exe.old").exists());
-        assert_eq!(read(&root.join("Old versions/EmblemWeave.exe.old")), "kept");
+        assert_eq!(
+            read(&root.join("Old versions").join(kept_first())),
+            "kept"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
