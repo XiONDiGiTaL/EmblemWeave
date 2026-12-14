@@ -1408,42 +1408,57 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(theme::SPACE_S);
             let game = crate::engine::game_folder();
             ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &p, "Set up ReShade…", true)
-                .on_hover_text(crate::i18n::tr("Opens the official ReShade setup for this build with Vulkan preselected. Windows asks for administrator approval when it registers the layer."))
-                .clicked()
-            {
-                let picked = crate::engine::find_reshade_setup().or_else(|| {
-                    rfd::FileDialog::new()
-                        .set_title("Choose ReShade Setup")
-                        .add_filter("ReShade Setup", &["exe"])
-                        .pick_file()
-                });
-                if let Some(path) = picked {
-                    match crate::engine::launch_reshade_setup(&path) {
-                        Ok(()) => app.notify("ReShade setup opened for fefw.exe. Choose Vulkan, effects and any add-ons there; Windows will ask for permission to register the layer.", Tone::Ok),
-                        Err(e) => app.notify(e, Tone::Bad),
+            if cfg!(windows) {
+                if widgets::button(ui, &p, "Set up ReShade…", true)
+                    .on_hover_text(crate::i18n::tr("Opens the official ReShade setup for this build with Vulkan preselected. Windows asks for administrator approval when it registers the layer."))
+                    .clicked()
+                {
+                    let picked = crate::engine::find_reshade_setup().or_else(|| {
+                        rfd::FileDialog::new()
+                            .set_title("Choose ReShade Setup")
+                            .add_filter("ReShade Setup", &["exe"])
+                            .pick_file()
+                    });
+                    if let Some(path) = picked {
+                        match crate::engine::launch_reshade_setup(&path) {
+                            Ok(()) => app.notify("ReShade setup opened for fefw.exe. Choose Vulkan, effects and any add-ons there; Windows will ask for permission to register the layer.", Tone::Ok),
+                            Err(e) => app.notify(e, Tone::Bad),
+                        }
                     }
                 }
+            } else {
+                // The setup program is a Windows installer, so the launcher cannot run
+                // it here. The layer itself works on Linux; only this one-click step does not.
+                widgets::pill(ui, &p, "Windows-Only Feature", Tone::Warn);
+                ui.label(
+                    crate::i18n::text(
+                        "ReShade's setup program is a Windows installer, so the launcher cannot run it here. Install ReShade's Vulkan layer with your distribution's package or its own installer, then use the buttons below.",
+                    )
+                    .size(11.5)
+                    .color(p.muted),
+                );
             }
             if widgets::button(ui, &p, "ReShade website", true).clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(RESHADE_URL));
             }
             if let Some(dir) = game.as_ref().filter(|dir| dir.is_dir()) {
                 if widgets::button(ui, &p, "Open game folder", true).clicked() {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    if let Err(e) = crate::platform::open_folder(dir) {
+                        app.notify(format!("The file manager did not open: {e}"), Tone::Warn);
+                    }
                 }
                 if status.configured {
                     if widgets::button(ui, &p, "Open ReShade.ini", true).clicked() {
-                        let _ = std::process::Command::new("explorer")
-                            .arg(format!("/select,{}", dir.join("ReShade.ini").display()))
-                            .spawn();
+                        if let Err(e) = crate::platform::reveal_file(&dir.join("ReShade.ini")) {
+                            app.notify(format!("The file manager did not open: {e}"), Tone::Warn);
+                        }
                     }
                 }
                 if status.logged {
                     if widgets::button(ui, &p, "Open ReShade log", true).clicked() {
-                        let _ = std::process::Command::new("explorer")
-                            .arg(format!("/select,{}", dir.join("ReShade.log").display()))
-                            .spawn();
+                        if let Err(e) = crate::platform::reveal_file(&dir.join("ReShade.log")) {
+                            app.notify(format!("The file manager did not open: {e}"), Tone::Warn);
+                        }
                     }
                 }
             }

@@ -656,7 +656,14 @@ pub fn install_row(ui: &mut egui::Ui, p: &Palette, state: &mut Ui) {
             .color(p.muted),
         );
         if !cfg!(windows) {
-            widgets::pill(ui, p, "Windows only", Tone::Warn);
+            widgets::pill(ui, p, "Windows-Only Feature", Tone::Warn);
+            ui.label(
+                RichText::new(
+                    "ReWeaver's installer is a Windows program, so the launcher cannot install it here. Download it from GameBanana and run it with Wine, or on a Windows PC.",
+                )
+                .size(11.5)
+                .color(p.muted),
+            );
             return;
         }
         if state.busy() {

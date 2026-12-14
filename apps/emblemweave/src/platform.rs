@@ -35,6 +35,38 @@ pub fn name() -> &'static str {
     }
 }
 
+/// The program that opens a folder in this desktop's file manager. Windows has
+/// Explorer; a Linux desktop has `xdg-open`, which every desktop installs.
+pub fn file_manager() -> &'static str {
+    if WINDOWS {
+        "explorer"
+    } else {
+        "xdg-open"
+    }
+}
+
+/// Open `path` in the file manager. The caller reports the error: a missing
+/// `xdg-open` is the only way this fails on a desktop Linux install.
+pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new(file_manager())
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+}
+
+/// Show `path` in the file manager: Explorer selects the file, `xdg-open` opens
+/// the folder that holds it.
+pub fn reveal_file(path: &std::path::Path) -> std::io::Result<()> {
+    if WINDOWS {
+        std::process::Command::new(file_manager())
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map(|_| ())
+    } else {
+        open_folder(path.parent().unwrap_or(path))
+    }
+}
+
 /// Whether the game's process is running.
 ///
 /// Windows reads its process list; Linux reads `/proc`, where Proton's Wine process carries the
@@ -1116,6 +1148,16 @@ mod native_drag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folder buttons must call the file manager this platform has. On Linux
+    /// `explorer` does not exist, so the buttons did nothing at all.
+    #[test]
+    fn the_folder_buttons_use_the_platform_file_manager() {
+        #[cfg(windows)]
+        assert_eq!(file_manager(), "explorer");
+        #[cfg(not(windows))]
+        assert_eq!(file_manager(), "xdg-open");
+    }
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| {
