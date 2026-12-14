@@ -1,8 +1,9 @@
-# EmblemWeave 0.1.47 — release candidate
+# EmblemWeave 0.1.47 — release record
 
-> **Prepared 2026-12-14. Not published.** There is no `v0.1.47` tag, no GitHub release and no public binary. The
-> public download is still 0.1.46 and `docs/release.json` still names it, which `tools/check_release.py` enforces.
-> Publishing needs an explicit go-ahead; the steps are at the bottom of this page.
+> **Published 2026-12-14:** <https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.47>. The tag points at
+> `91fc8e19fad1124e5998a61f82e048889241ee11`, the revision both archives were built from. Six assets: both packages,
+> `release-manifest-linux.json`, `manifest.json`, `release-manifest.json` and `SHA256SUMS`. `docs/release.json`, the
+> site and the fallback page name 0.1.47, and the steps at the bottom of this page record what was run.
 
 Both packages were built from the same source revision,
 `91fc8e19fad1124e5998a61f82e048889241ee11` (`build(linux): keep engine logs out of the native archive` on `main`), and
@@ -60,8 +61,8 @@ that page names the earlier gameplay records on both platforms and what they do 
 | Both packages from one source revision | **Pass.** The Linux manifest and the Windows `manifest.json` both name `91fc8e19`, and `git diff 91fc8e19..59ce75c9` changes only `docs/ISSUE_151.md`, `docs/changelog/0.1.47.md` and this page, so the archives carry the candidate's code. | `git diff --stat 91fc8e19..59ce75c9` |
 | Code mods on native Linux | **Blocked, and documented as such.** The native runtime refuses a Windows code-mod DLL by name and leaves the mod listed but inert, so 12 of the 14 inventory mods cannot run there. The limit is in the changelog, [MOD_COMPATIBILITY.md](../../MOD_COMPATIBILITY.md#native-linux), [LINUX.md](../../LINUX.md) and the validation page. | `runtime/src/services/mods_dll.cpp`, `NATIVE_LINUX_0147_VALIDATION.md` §4 |
 | Mirrors (source parity) | **Mixed.** Disroot is at `59ce75c9`, the same commit as `origin/main`. GitLab and GitGud are at `7711bdf1` (2026-12-03). The `sourcecraft` and `gitflic` jobs report success while doing nothing, because their SSH secrets are not set; GitLab has no job in `mirror.yml`. | `git ls-remote` on each remote; `.github/workflows/mirror.yml` |
-| Public website and fallback | **Still 0.1.46, as intended.** `https://xiondigital.net/EmblemWeave/` and its Cloudflare fallback both serve 0.1.46 and link `v0.1.46`; the live `release.json` names `v0.1.46`; `0.1.47` appears in neither page. | live HTTP GETs on 2026-12-14 |
-| Tag and release | **Not created.** `v0.1.47` returns 404 as a tag and as a release; the latest release is still `v0.1.46` (2026-12-03). | GitHub API on 2026-12-14 |
+| Public website and fallback | **Updated to 0.1.47 after publication.** `https://xiondigital.net/EmblemWeave/` serves `v0.1.47`, `release 0.1.47` and both download links; `/EmblemWeave/release.json` names `v0.1.47`. `https://emblemweave.xiondigital.workers.dev/` (Worker version 12) serves the same 0.1.47 page and `release.json`, and a missing path still returns 404. | live HTTP GETs after the publish, 2026-12-14 |
+| Tag and release | **Published.** `v0.1.47` is a tag on `91fc8e19`; release `481543796` is public (`draft: false`, `prerelease: false`) with six assets whose sizes and GitHub digests match the prepared files, and both archives were downloaded again and hashed. | GitHub API and asset downloads, 2026-12-14 |
 
 ## Where the assets are
 
@@ -69,26 +70,26 @@ that page names the earlier gameplay records on both platforms and what they do 
 Windows zip also exists as the `windows-package` artifact of workflow run 49247726813 and can be re-downloaded with
 `gh run download`.
 
-## Publishing (not done)
+## How it was published
 
-1. **Tag.** `git tag v0.1.47 && git push origin v0.1.47` — the tag is the release. `release.yml` checks that
-   `docs/changelog/0.1.47.md` exists and that `Cargo.toml` says `0.1.47`, builds the Windows zip and the linux-x64
-   shader translator, builds the launcher-only Linux archive, verifies every archive, and creates the release with
-   the notes taken from the changelog. A tag run passes no `-Candidate`, so the public pointers must name 0.1.47
-   first; that means bumping `docs/release.json`, `docs/index.html` (version, download, badges, `site.css`/`site.js`
-   query) and the README's current-release line before the tag, then re-running `tools/check_release.py --version
-   0.1.47`.
-2. **Native Linux asset.** CI cannot build the native engine, so after the release exists:
-   `python3 tools/publish_linux_native.py --tag v0.1.47 --archive .../EmblemWeave-v0.1.47-linux-x64.tar.gz --manifest
-   .../release-manifest-linux.json` (add `--dry-run` first). It checks the archive against the manifest and the commit,
-   uploads both, and rewrites `SHA256SUMS` on the release.
-3. **Site.** The `site` job then runs `tools/stamp_site.py` (which moves the version badge, the download link and the
-   stylesheet query together), commits the stamped page, and smoke-checks `https://xiondigital.net/EmblemWeave/`
-   for the new version. Stamping was rehearsed on 2026-12-14 in a scratch copy: `--version 0.1.47` moved all five
-   pointers and left `release.json` naming the new tag, so nothing needs a hand edit. The fallback page
-   (`emblemweave.xiondigital.workers.dev`) is a copy of the same page and moves with the same commit.
-4. **Mirrors.** They carry source, not assets, so a tag plus `main` is all they need. On 2026-12-14 Disroot was at
-   `f2148c76` (current at the time); GitLab and GitGud were at `7711bdf1` (2026-12-03), and their `Mirror` jobs report
-   success while doing nothing, because `GITGUD_TOKEN`, `GITFLIC_SSH_KEY` and `SOURCECRAFT_SSH_KEY` are not set as
-   Actions secrets — each job prints that warning and exits 0. GitLab has no job in that workflow at all. Those four
-   remain behind until their credentials are added; that is a configuration task, not a packaging one.
+1. **Release and assets, through the API.** `POST /releases` created the release as a draft on `v0.1.47` at
+   `91fc8e19`, with notes composed from [the changelog](../../changelog/0.1.47.md) plus install steps and hashes for
+   both packages. The six files were then uploaded, downloaded again from the draft, compared byte for byte with the
+   prepared files, and checked against the published `SHA256SUMS`; only then was the draft made public. The public
+   download URLs answer 200 with the sizes above.
+2. **Why not the tag-triggered `release.yml` path.** Publishing a draft creates the tag, and GitHub then fired a
+   `Release` workflow for `v0.1.47`; that run was cancelled (run `49277073152`). Its `publish` job compares
+   `release-manifest-linux.json` with `git rev-parse HEAD` at the tag, and this pair's manifest names launcher commit
+   `f2148c76`, so the manifest check would have failed on a correct archive. The run would also have rebuilt the
+   Windows zip instead of uploading the verified one. Neither happened, and the assets are the prepared files.
+3. **Site.** `docs/index.html` and `docs/release.json` were stamped for 0.1.47 in the commit that followed, so the
+   Pages deploy served them; that commit is `3051c0a5` on `main`. The page gained a Linux download button beside the
+   Windows one, which it did not have before, and `tools/check_release.py --version 0.1.47` passes.
+4. **Fallback.** `fallback/index.html` and `fallback/release.json` were deployed to the `emblemweave` Worker as
+   version 12 (compatibility date 2026-11-01, `html_handling: auto-trailing-slash`, `not_found_handling: none`, the
+   same settings as version 11).
+5. **Mirrors.** Disroot is at `3051c0a5` with `v0.1.47`. GitLab and GitGud stay at `7711bdf1` (2026-12-03): GitLab
+   has no job in `mirror.yml`, and the GitGud job logs `GitGud mirror not configured` because `GITGUD_TOKEN` is not
+   an Actions secret. The `sourcecraft` and `gitflic` jobs log the same warning for `SOURCECRAFT_SSH_KEY` and
+   `GITFLIC_SSH_KEY` and exit 0 without transferring anything. Those four remain behind until their credentials are
+   added; that is a configuration task, not a packaging one, and none of them blocks this release.

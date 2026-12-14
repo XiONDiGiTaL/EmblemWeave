@@ -46,11 +46,27 @@ removed, uses `%APPDATA%\EmblemWeave` (Windows) or `$XDG_CONFIG_HOME/EmblemWeave
 
 When RecompLauncher starts EmblemWeave, `RECOMPLAUNCHER_DATA` names the game's `{data}` folder and takes precedence over
 portable mode: settings, saves, mods and logs go there, **About > Storage** marks it RecompLauncher-managed, and
-`--portable` refuses instead of creating a second storage location. In 0.1.47 (in development) the compiled engine build and its caches
+`--portable` refuses instead of creating a second storage location. In 0.1.47 the compiled engine build and its caches
 live under `{data}\build` and `{data}\cache\sccache`; an independent install keeps the engine checkout.
 
 The zip and what it deliberately leaves out are listed in [PACKAGE.md](PACKAGE.md), and
 `tools/package_release.ps1` builds it reproducibly.
+
+## Install the native Linux package
+
+0.1.47 publishes `EmblemWeave-v0.1.47-linux-x64.tar.gz` beside the Windows zip, and it needs no Proton and no Wine:
+
+1. Download `EmblemWeave-v<version>-linux-x64.tar.gz` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases)
+   and extract it into a folder of its own.
+2. Run `./EmblemWeave`, choose your own dump on **Game Setup**, then press **Play**. The archive carries the native
+   engine, so there is no build step.
+
+You need a 64-bit x86 Linux system with a working Vulkan driver, plus your own dump of the game. The launcher's
+**Requirements** page checks the machine. `release-manifest-linux.json` on the release pins the archive, its hash and
+the commit it was built from, and the launcher's updater checks both before it installs a newer one.
+[LINUX.md](LINUX.md) covers the graphics and audio paths, and what is still experimental. Windows code mods cannot
+load on the native runtime; RomFS mods and `.ips` or `.pchtxt` patches do. See
+[MOD_COMPATIBILITY.md](MOD_COMPATIBILITY.md#native-linux).
 
 ## Updating
 
