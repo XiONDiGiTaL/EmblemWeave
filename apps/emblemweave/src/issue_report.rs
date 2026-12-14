@@ -26,6 +26,9 @@ const MAX_DIAGNOSTIC_CHARS: usize = 3_000;
 /// How much of the newest crash report goes into the body. The whole file is still an attachment; this is the part
 /// that survives a report filed without one (issue #160 arrived with three crash file names and no file contents).
 const MAX_CRASH_CHARS: usize = 4_000;
+/// The section a crash report opens its evidence with: the game's own run log for that start. The head of a report can
+/// end in the graphics and ini blocks before it, so the excerpt keeps room for this section.
+const RUN_LOG_MARKER: &str = "== game log: fefw.log";
 
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -1171,7 +1174,30 @@ pub fn newest_crash_text(dir: &Path, max: usize) -> Option<(String, String)> {
     let path = crate::crash_report::reports_in(dir).into_iter().next()?;
     let text = std::fs::read_to_string(&path).ok()?;
     let name = path.file_name()?.to_string_lossy().into_owned();
-    Some((name, limit(&text, max)))
+    Some((name, crash_excerpt(&text, max)))
+}
+
+/// The part of a crash report that goes into the issue body. The head names the stage and the reason. When the head
+/// ends before the run log, that section is added after it: the line that says why a start failed is written in the
+/// run log and nowhere else, and an attachment that never arrives would take it away again.
+fn crash_excerpt(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head_len = max.saturating_sub(max / 3).max(1);
+    let head_end = text
+        .char_indices()
+        .nth(head_len)
+        .map(|(at, _)| at)
+        .unwrap_or(text.len());
+    let mut out = text[..head_end].to_string();
+    if let Some(at) = text.find(RUN_LOG_MARKER).filter(|at| *at >= head_end) {
+        out.push_str("\n… [the report continues; this run's game log follows]\n");
+        let left = max.saturating_sub(out.chars().count());
+        out.extend(text[at..].chars().take(left));
+    }
+    out.push_str("\n… [truncated; the full log is in the log folder]");
+    out
 }
 
 fn limit(text: &str, max: usize) -> String {
@@ -1426,16 +1452,18 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
     if draft.diagnostics.runtime && !facts.runtime.is_empty() {
         details.push_str(&format!("### Runtime\n\n{}\n\n", facts.runtime));
     }
-    if draft.diagnostics.logs && !facts.logs.is_empty() {
-        details.push_str(&format!(
-            "### Recent build log\n\n```text\n{}\n```\n\n",
-            facts.logs
-        ));
-    }
+    // The crash report goes before the build log: the body is capped for the URL, and the build log is the longest
+    // section and the least useful when a start crashed. This order keeps the crash evidence inside the cap.
     if draft.diagnostics.logs && !facts.crash.is_empty() {
         details.push_str(&format!(
             "### Newest crash report\n\n```text\n{}\n```\n\n",
             facts.crash
+        ));
+    }
+    if draft.diagnostics.logs && !facts.logs.is_empty() {
+        details.push_str(&format!(
+            "### Recent build log\n\n```text\n{}\n```\n\n",
+            facts.logs
         ));
     }
     if !details.trim().is_empty() {
@@ -1684,6 +1712,45 @@ mod tests {
         assert!(text.starts_with("stage: startup"), "{text}");
         assert!(text.contains("truncated"), "{text}");
         assert!(text.chars().count() < 260, "{}", text.chars().count());
+    }
+
+    #[test]
+    fn the_crash_report_comes_before_the_build_log_in_the_body() {
+        let mut d = filled(Category::Bug);
+        d.diagnostics.logs = true;
+        let mut f = facts();
+        f.logs = "BUILD LOG MARKER".into();
+        f.crash = "CRASH MARKER".into();
+        let body = markdown(&d, &f);
+        let crash = body.find("CRASH MARKER").expect("the crash section");
+        let logs = body.find("BUILD LOG MARKER").expect("the build log section");
+        assert!(
+            crash < logs,
+            "the build log would lose the crash evidence to the URL cap: {body}"
+        );
+    }
+
+    #[test]
+    fn the_run_log_reaches_the_body_when_the_head_ends_before_it() {
+        // A report opens with the incident, the graphics block and the ini excerpt; the run log comes after them and
+        // can sit past any head. The excerpt must carry it, because its lines name why the start failed.
+        let dir = tempfile::tempdir().unwrap();
+        let report = format!(
+            "EmblemWeave crash report\n\nstage: startup\nreason: ended with exit code 1\n\n{}\n== game log: fefw.log (this run) ==\nfile: C:/play/fefw.log\nboot: module file C:/game/main not found\n",
+            "ini line\n".repeat(400)
+        );
+        std::fs::write(dir.path().join("EmblemWeave_Crash_2026-12-13_21-27-32.log"), &report).unwrap();
+        let (_, text) = newest_crash_text(dir.path(), 900).expect("a crash report");
+        assert!(text.starts_with("EmblemWeave crash report"), "{text}");
+        assert!(text.contains("stage: startup"), "{text}");
+        assert!(text.contains(RUN_LOG_MARKER), "the run log section is kept: {text}");
+        assert!(text.contains("boot: module file"), "{text}");
+        assert!(text.contains("truncated"), "{text}");
+        assert!(text.chars().count() < 1_050, "{}", text.chars().count());
+
+        // A report that is short enough keeps its text whole, with no notes added.
+        let whole = newest_crash_text(dir.path(), 10_000).expect("a crash report").1;
+        assert_eq!(whole, report);
     }
 
     #[test]

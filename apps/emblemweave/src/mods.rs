@@ -2124,7 +2124,7 @@ fn sha256_file(path: &Path) -> Option<String> {
 
 fn sha256_bytes(b: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(b))
+    ew_format::hex(Sha256::digest(b))
 }
 
 /// What a freshly built copy shipped of its settings files, for `Info::shipped`.

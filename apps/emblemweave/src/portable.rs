@@ -1413,7 +1413,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(ew_format::hex(hasher.finalize()))
 }
 
 fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {

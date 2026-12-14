@@ -117,7 +117,7 @@ fn calculate_sha256(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(ew_format::hex(hasher.finalize()))
 }
 
 /// Validate ZIP archive contents and return list of files.

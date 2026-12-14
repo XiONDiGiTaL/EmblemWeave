@@ -516,7 +516,7 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(ew_format::hex(hasher.finalize()))
 }
 
 /// The archive hash and size `release-manifest.json` pins, and the commit its launcher was built from.

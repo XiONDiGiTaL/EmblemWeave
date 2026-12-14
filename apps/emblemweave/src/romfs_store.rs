@@ -154,13 +154,13 @@ impl HardLinkStoreManager {
         if (content.len() as u64) < self.config.min_hardlink_size {
             let mut hasher = Sha256::new();
             hasher.update(&content);
-            let sha256 = format!("{:x}", hasher.finalize());
+            let sha256 = ew_format::hex(hasher.finalize());
             return Ok((sha256, false));
         }
 
         let mut hasher = Sha256::new();
         hasher.update(&content);
-        let sha256 = format!("{:x}", hasher.finalize());
+        let sha256 = ew_format::hex(hasher.finalize());
 
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let is_new = !self.content_index.contains_key(&sha256);
@@ -314,7 +314,7 @@ impl HardLinkStoreManager {
             image_hasher.update(entry.path.as_bytes());
             image_hasher.update(&entry.size_bytes.to_le_bytes());
         }
-        let image_sha256 = format!("{:x}", image_hasher.finalize());
+        let image_sha256 = ew_format::hex(image_hasher.finalize());
 
         let metadata = RomfsMetadata {
             image_sha256,
@@ -364,7 +364,7 @@ impl HardLinkStoreManager {
 
                 let mut hasher = Sha256::new();
                 hasher.update(&content);
-                let sha256 = format!("{:x}", hasher.finalize());
+                let sha256 = ew_format::hex(hasher.finalize());
 
                 if let Some(original) = seen_hashes.get(&sha256) {
                     // Duplicate found - replace with hard link or copy
@@ -855,7 +855,7 @@ mod phase_d_tests {
         let content = fs::read(&content_path).unwrap();
         let mut hasher = Sha256::new();
         hasher.update(&content);
-        let computed_hash = format!("{:x}", hasher.finalize());
+        let computed_hash = ew_format::hex(hasher.finalize());
         assert_eq!(computed_hash, sha256);
         assert_eq!(entry.size_bytes, content.len() as u64);
     }
