@@ -110,6 +110,78 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertEqual(names.count(harness), 1, names)
             self.assertTrue(modes[harness] & 0o111, oct(modes[harness]))
 
+    def test_native_package_can_ship_the_wheels_the_first_build_installs(self):
+        """--lifter-wheels puts the wheels in the archive, so Build the game needs no network."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            engine = base / "engine"
+            release = engine / "game-build" / "fefw" / "build" / "release"
+            release.mkdir(parents=True)
+            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            wheels = base / "wheels"
+            wheels.mkdir()
+            (wheels / "capstone-5.0.9-py3-none-any.whl").write_bytes(b"wheel")
+            out = base / "out"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--native",
+                    "--launcher",
+                    str(launcher),
+                    "--engine",
+                    str(engine),
+                    "--lifter-wheels",
+                    str(wheels),
+                    "--out-dir",
+                    str(out),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            archive = out / "EmblemWeave-v9.9.9-linux-x64.tar.gz"
+            with tarfile.open(archive) as tar:
+                names = tar.getnames()
+            wheel = (
+                "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/wheels/"
+                "capstone-5.0.9-py3-none-any.whl"
+            )
+            self.assertIn(wheel, names)
+
+            # The other archive has no engine, so it cannot build: the option says so.
+            refused = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--launcher",
+                    str(launcher),
+                    "--lifter-wheels",
+                    str(wheels),
+                    "--out-dir",
+                    str(out / "refused"),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(refused.returncode, 0, refused.stdout)
+            self.assertIn("--native", refused.stderr)
+
     def test_launcher_only_archive_says_the_engine_is_missing(self):
         """CI on Linux cannot build the Windows engine; that package must say so."""
         with tempfile.TemporaryDirectory() as tmp:

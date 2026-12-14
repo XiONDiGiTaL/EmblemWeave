@@ -32,6 +32,12 @@ Linux host, and a tar.gz is the format the project can build reproducibly today.
       --engine engine/fefw-recomp \
       --out-dir target/pkg-linux
 
+A native package can carry the Python wheels the first build installs, so
+`Build the game` works with no network:
+
+  python3 -m pip wheel -r engine/fefw-recomp/recomp/requirements-player.txt -w wheels
+  python tools/package_linux.py --native --lifter-wheels wheels ...
+
 `--engine` is the engine checkout that holds
 `game-build/fefw/build/release/fefw.exe`; normally that is copied from a Windows
 machine (or a future Windows CI build artifact). Without `--engine` the archive
@@ -369,6 +375,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="ship work/shaders/spirv and work/bc7_cache (hundreds of MB; the runtime can rebuild them)",
     )
+    parser.add_argument(
+        "--lifter-wheels",
+        type=Path,
+        help="folder of Python wheels (python3 -m pip wheel -r recomp/requirements-player.txt -w DIR) "
+        "to ship inside the native package, so the first build installs them with no network; needs --native",
+    )
     parser.add_argument("--stage-only", action="store_true")
     parser.add_argument(
         "--commit",
@@ -402,6 +414,29 @@ def main(argv: list[str] | None = None) -> int:
         fail(f"no built engine at {exe}. Build the game on Windows and copy the engine checkout, or omit --engine for a launcher-only package")
     if head_bytes(launcher, 4) != b"\x7fELF":
         fail(f"{launcher} is not an ELF executable; the launcher must be built for Linux")
+    wheels = args.lifter_wheels.resolve() if args.lifter_wheels else None
+    if wheels is not None:
+        if not args.native:
+            fail(
+                "--lifter-wheels ships the Python packages the build installs, and only the --native "
+                "package builds the game on the player's machine"
+            )
+        if engine is None:
+            fail(
+                "--lifter-wheels needs --engine: a launcher-only package builds nothing, so the "
+                "wheels in it would never be installed"
+            )
+        if not wheels.is_dir():
+            fail(
+                f"the wheels folder {wheels} was not found; make it with "
+                f"`python3 -m pip wheel -r engine/fefw-recomp/recomp/requirements-player.txt -w {wheels}`"
+            )
+        if not any(wheels.glob("*.whl")):
+            fail(
+                f"{wheels} holds no .whl files, so it would not let the build install offline; "
+                "make it with `python3 -m pip wheel -r engine/fefw-recomp/recomp/requirements-player.txt -w "
+                f"{wheels}`"
+            )
     source = args.source_tree.resolve() if args.source_tree else ROOT
     archive_commit = args.commit or git_output(source, "rev-parse", "HEAD")
     if problem := launcher_stamp_problem(launcher, archive_commit, source):
@@ -423,6 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     stage.mkdir(parents=True)
 
     stage_file(launcher, stage / "EmblemWeave", 0o755)
+    wheel_names: list[str] = []
 
     # The desktop identity: the hicolor icon set and the `.desktop` entry, plus the
     # installer that puts them in ~/.local/share with this folder's absolute path.
@@ -493,6 +529,14 @@ def main(argv: list[str] | None = None) -> int:
 
             for rel in ("runtime", "recomp", "game-build"):
                 copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel, skip=is_build_output)
+
+            if wheels is not None:
+                # The wheels the first build installs. They are the packages
+                # recomp/requirements-player.txt names, so a clean extraction
+                # builds with no network. The launcher reads this folder when it
+                # is present and asks the package index when it is not.
+                copy_tree(wheels, stage / "engine" / "fefw-recomp" / "wheels")
+                wheel_names = [p.name for p in sorted((stage / "engine" / "fefw-recomp" / "wheels").glob("*.whl"))]
 
             # The runtime's CMake compiles tools/tiling and reads the ASTC encoder source in tools/textures, so a
             # build from this folder needs both. The ISPC toolchain (601 MiB) and the encoder's test corpus are not
@@ -582,9 +626,15 @@ def main(argv: list[str] | None = None) -> int:
             "release folder into the same path inside this folder. Until then Play\n"
             "reports that the game is not built.\n"
         )
-        (stage / "README-LINUX.txt").write_text(
-            NATIVE_README.format(version=args.version, engine_note=native_note), encoding="utf-8"
-        )
+        native_text = NATIVE_README.format(version=args.version, engine_note=native_note)
+        if wheel_names:
+            native_text += (
+                "\nOffline build\n-------------\n"
+                f"This archive carries the Python wheels the first build installs ({len(wheel_names)} files in\n"
+                "engine/fefw-recomp/wheels), so Build the game needs no network. If those wheels do not fit\n"
+                "this Python version, the build falls back to the package index.\n"
+            )
+        (stage / "README-LINUX.txt").write_text(native_text, encoding="utf-8")
     else:
         (stage / "README-LINUX.txt").write_text(
             README.format(version=args.version, engine_note=engine_note), encoding="utf-8"
@@ -613,6 +663,8 @@ def main(argv: list[str] | None = None) -> int:
         required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
         if not args.native:
             required.append(f"{top}/tools/proton_validation.sh")
+        for name in wheel_names:
+            required.append(f"{top}/engine/fefw-recomp/wheels/{name}")
     command = [sys.executable, str(VERIFY), str(archive)]
     for name in required:
         command += ["--require", name]

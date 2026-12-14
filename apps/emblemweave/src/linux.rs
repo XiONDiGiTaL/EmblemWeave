@@ -91,6 +91,68 @@ pub fn lifter_setup_problem() -> Option<String> {
     }
 }
 
+/// The folder of Python wheels a package can carry, so the first build installs them with no network. `None`
+/// when the archive ships none; the install then asks the package index, as before.
+fn lifter_wheels_dir(root: &Path) -> Option<PathBuf> {
+    let dir = root.join("wheels");
+    dir.is_dir().then_some(dir)
+}
+
+/// The pip command that installs the player requirements into `python`. `offline` names a wheel folder: pip then
+/// reads only that folder, so a wheel built for another Python version fails there instead of using the network.
+fn pip_install_command(
+    python: &Path,
+    requirements: &Path,
+    fallback: &[&str],
+    offline: Option<&Path>,
+) -> Command {
+    let mut cmd = Command::new(python);
+    cmd.args([
+        "-m",
+        "pip",
+        "install",
+        "--quiet",
+        "--disable-pip-version-check",
+    ]);
+    if let Some(dir) = offline {
+        cmd.arg("--no-index").arg("--find-links").arg(dir);
+    }
+    if requirements.is_file() {
+        cmd.arg("-r").arg(requirements);
+    } else {
+        cmd.args(fallback);
+    }
+    cmd
+}
+
+/// Install the packages the lifter and the shader tools import. A package that carries wheels installs them with
+/// no network. When those wheels do not fit this Python (a wheel is built for one Python version), the install
+/// falls back to the package index, so the build still runs on a machine that has network.
+fn install_player_packages(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    python: &Path,
+    fallback: &[&str],
+    label: &str,
+) -> Result<(), String> {
+    let requirements = root.join("recomp/requirements-player.txt");
+    if let Some(wheels) = lifter_wheels_dir(root) {
+        ctx.log(format!(
+            "installing the build's Python packages from the wheels in {}",
+            wheels.display()
+        ));
+        let mut cmd = pip_install_command(python, &requirements, fallback, Some(&wheels));
+        match run_logged(ctx, label, &mut cmd) {
+            Ok(()) => return Ok(()),
+            Err(error) => ctx.log(format!(
+                "{error}; the package's wheels do not fit this Python, so the install uses the package index"
+            )),
+        }
+    }
+    let mut cmd = pip_install_command(python, &requirements, fallback, None);
+    run_logged(ctx, label, &mut cmd)
+}
+
 /// A Python the lifter can run. A package carries the build sources and `recomp/requirements-player.txt`
 /// but no environment, so this makes one in the launcher's data folder and installs the four packages the
 /// lifter imports (capstone, lz4, zbic, zstandard) on the first build. The same environment serves the
@@ -131,21 +193,13 @@ fn lifter_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
             )
         })?;
     }
-    let requirements = root.join("recomp/requirements-player.txt");
-    let mut cmd = Command::new(&python);
-    cmd.args([
-        "-m",
-        "pip",
-        "install",
-        "--quiet",
-        "--disable-pip-version-check",
-    ]);
-    if requirements.is_file() {
-        cmd.arg("-r").arg(&requirements);
-    } else {
-        cmd.args(["capstone", "lz4", "zbic", "zstandard"]);
-    }
-    run_logged(ctx, "install the build's Python packages", &mut cmd)?;
+    install_player_packages(
+        ctx,
+        root,
+        &python,
+        &["capstone", "lz4", "zbic", "zstandard"],
+        "install the build's Python packages",
+    )?;
     if !usable(&python) {
         return Err(format!(
             "{} cannot import capstone, lz4, zbic and zstandard after the install; the lifter needs all four",
@@ -192,21 +246,13 @@ fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
             )
         })?;
     }
-    let requirements = root.join("recomp/requirements-player.txt");
-    let mut cmd = Command::new(&python);
-    cmd.args([
-        "-m",
-        "pip",
-        "install",
-        "--quiet",
-        "--disable-pip-version-check",
-    ]);
-    if requirements.is_file() {
-        cmd.arg("-r").arg(&requirements);
-    } else {
-        cmd.args(["lz4", "zstandard"]);
-    }
-    run_logged(ctx, "install the shader tools' Python packages", &mut cmd)?;
+    install_player_packages(
+        ctx,
+        root,
+        &python,
+        &["lz4", "zstandard"],
+        "install the shader tools' Python packages",
+    )?;
     if !usable(&python) {
         return Err(format!(
             "{} cannot import lz4 and zstandard even after the install; the shader extractor needs both",
@@ -2286,6 +2332,41 @@ mod tests {
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| v.to_string())
         }
+    }
+
+    #[test]
+    fn a_package_with_wheels_installs_them_with_no_network() {
+        let root = tempfile::tempdir().unwrap();
+        let requirements = root.path().join("recomp/requirements-player.txt");
+        std::fs::create_dir_all(requirements.parent().unwrap()).unwrap();
+        std::fs::write(&requirements, "capstone\nlz4\n").unwrap();
+        let python = Path::new("/usr/bin/python3");
+        let args = |cmd: &Command| -> Vec<String> {
+            cmd.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        // No wheel folder: the install asks the package index, as before.
+        assert!(lifter_wheels_dir(root.path()).is_none());
+        let online = pip_install_command(python, &requirements, &["lz4"], None);
+        let online = args(&online);
+        assert!(!online.iter().any(|a| a == "--no-index"), "{online:?}");
+        assert!(online.iter().any(|a| a == "-r"), "{online:?}");
+
+        // A wheel folder: pip reads only that folder, so the build needs no network.
+        let wheels = root.path().join("wheels");
+        std::fs::create_dir_all(&wheels).unwrap();
+        std::fs::write(wheels.join("capstone-5.0.9-py3-none-any.whl"), b"").unwrap();
+        assert_eq!(lifter_wheels_dir(root.path()), Some(wheels.clone()));
+        let offline = pip_install_command(python, &requirements, &["lz4"], Some(&wheels));
+        let offline = args(&offline);
+        assert!(offline.iter().any(|a| a == "--no-index"), "{offline:?}");
+        let at = offline
+            .iter()
+            .position(|a| a == "--find-links")
+            .expect("find-links");
+        assert_eq!(offline[at + 1], wheels.to_string_lossy(), "{offline:?}");
     }
 
     #[test]
