@@ -286,97 +286,17 @@ jobs:
           # true, re-run the publish job, and unset it again when this run's generated notes should replace them.
           REFRESH_NOTES: ${{ vars.REFRESH_RELEASE_NOTES }}
         run: |
+          # The decision lives in tools/publish_release.py: it reads the release's state, chooses what to upload
+          # (a live release keeps its files and, by default, its title and notes), merges SHA256SUMS, and runs
+          # the gh calls. Its rules are covered by tools/tests/test_publish_release.py.
           set -euo pipefail
           tag="v${VERSION}"
-          notes="dist/release-notes-$VERSION.md"
-          assets="dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS"
-          # SHA256SUMS lists files this job does not build: the Linux archive and its manifest, added by
-          # tools/publish_linux_native.py. Merge the copy already on the release so those lines survive, because a
-          # checksum file written only from this job's files would drop them. Only the names given here get a new
-          # hash; every other line is copied as the release has it. Returns 1 when the release has no checksum file.
-          merge_release_sums() {
-            rm -f dist/SHA256SUMS.on-release
-            if ! gh release download "$tag" --repo "$REPO" --pattern SHA256SUMS --output dist/SHA256SUMS.on-release --clobber 2>/dev/null; then
-              rm -f dist/SHA256SUMS.on-release
-              echo "$tag has no checksum file yet, so dist/SHA256SUMS goes up as this job wrote it"
-              return 1
-            fi
-            args=()
-            for path in "$@"; do
-              args+=(--artifact "$path")
-            done
-            python3 tools/release_sums.py merge --sums dist/SHA256SUMS --keep dist/SHA256SUMS.on-release "${args[@]}"
-          }
-          state=missing
-          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            if [ "$(gh release view "$tag" --repo "$REPO" --json isDraft --jq .isDraft)" = "true" ]; then
-              state=draft
-            else
-              state=published
-            fi
+          args=(--tag "$tag" --version "$VERSION" --repo "$REPO" --dist dist --notes "dist/release-notes-$VERSION.md")
+          if [ "${REFRESH_NOTES:-}" = "true" ]; then
+            args+=(--refresh-notes)
+            echo "::notice::REFRESH_RELEASE_NOTES is true, so a live release's title and notes are written again"
           fi
-          case "$state" in
-            missing)
-              gh release create "$tag" --repo "$REPO" --verify-tag --draft \
-                --title "EmblemWeave $VERSION" --notes-file "$notes" $assets
-              state=draft
-              ;;
-            draft)
-              # A draft is not downloadable yet, so replacing its own files is harmless.
-              gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
-              rebuilt=()
-              for path in $assets; do
-                if [ "$(basename "$path")" != "SHA256SUMS" ]; then
-                  rebuilt+=("$path")
-                fi
-              done
-              merge_release_sums "${rebuilt[@]}" || true
-              gh release upload "$tag" --repo "$REPO" --clobber $assets
-              rm -f dist/SHA256SUMS.on-release
-              ;;
-            published)
-              # A re-run must not undo a hand-written title or notes, so a live release keeps the ones it has.
-              if [ "${REFRESH_NOTES:-}" = "true" ]; then
-                echo "::notice::REFRESH_RELEASE_NOTES is true, so the title and notes of $tag are written again"
-                gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
-              else
-                echo "$tag is live, so its title and notes are left as they are"
-              fi
-              # The same source built twice gives different bytes, so replacing a live release's files would change
-              # what people already downloaded and break the hashes they kept. No file on a live release is replaced:
-              # only a file it does not have yet is added, without --clobber.
-              on_release=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')
-              missing=()
-              for path in $assets; do
-                name=$(basename "$path")
-                if grep -qxF "$name" <<<"$on_release"; then
-                  echo "$tag already carries $name; it is left as it is"
-                else
-                  missing+=("$path")
-                fi
-              done
-              if [ ${#missing[@]} -eq 0 ]; then
-                echo "$tag carries every file this job builds; nothing was uploaded and nothing was replaced"
-              else
-                gh release upload "$tag" --repo "$REPO" "${missing[@]}"
-                # The checksum file on the release has to name the files just added, else a download cannot be
-                # checked. Its merged copy keeps every line it already had and changes only the names uploaded above,
-                # so it is the one file a live release may be given again. If it names them all already, it is left.
-                if grep -qxF "SHA256SUMS" <<<"$on_release" && merge_release_sums "${missing[@]}"; then
-                  # The lines are compared as a set, so an order change alone never replaces the release's file.
-                  if cmp -s <(sort dist/SHA256SUMS) <(sort dist/SHA256SUMS.on-release); then
-                    echo "$tag has a SHA256SUMS that already names the added file; it is left as it is"
-                  else
-                    echo "updating SHA256SUMS on $tag to name the added file; every line it had stays"
-                    gh release upload "$tag" --repo "$REPO" dist/SHA256SUMS --clobber
-                  fi
-                fi
-                rm -f dist/SHA256SUMS.on-release
-              fi
-              ;;
-          esac
-          echo "$tag was $state; it is $state now"
-          echo "draft=$([ "$state" = draft ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          python3 tools/publish_release.py "${args[@]}" --github-output "$GITHUB_OUTPUT"
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
       # A draft without the two Linux files is not a failure: it is a release that is not ready yet. Say what is
