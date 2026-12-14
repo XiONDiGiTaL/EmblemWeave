@@ -23,6 +23,9 @@ pub const NEW_ISSUE_URL: &str = "https://github.com/XiONDiGiTaL/EmblemWeave/issu
 /// browsers and proxies; the full report always exists in the handoff folder.
 const MAX_URL_BODY: usize = 6_000;
 const MAX_DIAGNOSTIC_CHARS: usize = 3_000;
+/// How much of the newest crash report goes into the body. The whole file is still an attachment; this is the part
+/// that survives a report filed without one (issue #160 arrived with three crash file names and no file contents).
+const MAX_CRASH_CHARS: usize = 4_000;
 
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -1048,6 +1051,8 @@ pub struct Facts {
     pub build: String,
     pub runtime: String,
     pub logs: String,
+    /// The name and head of the newest crash report the launcher wrote, when the log folder holds one.
+    pub crash: String,
 }
 
 impl Facts {
@@ -1148,9 +1153,25 @@ impl Facts {
         }
         if sel.logs {
             f.logs = limit(&crate::crash::environment_text(), MAX_DIAGNOSTIC_CHARS);
+            // The crash report names the stage a start-up crash reached, and it is the one thing an attachment often
+            // loses: the files are dragged in by hand, and a report filed without them has no evidence at all.
+            if let Some(dir) = crate::crash_report::reports_dir() {
+                if let Some((name, text)) = newest_crash_text(&dir, MAX_CRASH_CHARS) {
+                    f.crash = format!("{name}\n\n{text}");
+                }
+            }
         }
         f
     }
+}
+
+/// The newest crash report in `dir`, as its file name and the head of its text. `None` when the folder holds none or
+/// the newest one cannot be read, which is a missing diagnostic and not a reason to fail the report.
+pub fn newest_crash_text(dir: &Path, max: usize) -> Option<(String, String)> {
+    let path = crate::crash_report::reports_in(dir).into_iter().next()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    Some((name, limit(&text, max)))
 }
 
 fn limit(text: &str, max: usize) -> String {
@@ -1411,6 +1432,12 @@ pub fn markdown(draft: &Draft, facts: &Facts) -> String {
             facts.logs
         ));
     }
+    if draft.diagnostics.logs && !facts.crash.is_empty() {
+        details.push_str(&format!(
+            "### Newest crash report\n\n```text\n{}\n```\n\n",
+            facts.crash
+        ));
+    }
     if !details.trim().is_empty() {
         out.push_str(
             "\n## Diagnostics\n\n<details>\n<summary>Collected by EmblemWeave</summary>\n\n",
@@ -1618,7 +1645,45 @@ mod tests {
             build: "Built game ready: yes".into(),
             runtime: "No boot test".into(),
             logs: "LOG MARKER".into(),
+            crash: String::new(),
         }
+    }
+
+    #[test]
+    fn the_body_carries_the_newest_crash_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = dir.path();
+        std::fs::write(
+            reports.join("EmblemWeave_Crash_2026-12-13_21-27-32.log"),
+            "stage: startup, before the graphics device was created\nclassification: CRASH\n",
+        )
+        .unwrap();
+        std::fs::write(
+            reports.join("EmblemWeave_Crash_2026-12-13_21-35-26.log"),
+            "stage: graphics initialization\nclassification: CRASH\n",
+        )
+        .unwrap();
+        let (name, text) = newest_crash_text(reports, 4_000).expect("a crash report");
+        assert_eq!(name, "EmblemWeave_Crash_2026-12-13_21-35-26.log");
+        assert!(text.contains("graphics initialization"), "{text}");
+        assert!(!text.contains("before the graphics device"), "{text}");
+
+        // An empty folder is a missing diagnostic, not an error.
+        assert!(newest_crash_text(&dir.path().join("empty"), 4_000).is_none());
+    }
+
+    #[test]
+    fn the_newest_crash_report_is_shortened_before_it_goes_into_the_body() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("EmblemWeave_Crash_2026-12-13_21-27-32.log"),
+            "stage: startup\n".to_string() + &"line\n".repeat(2_000),
+        )
+        .unwrap();
+        let (_, text) = newest_crash_text(dir.path(), 200).expect("a crash report");
+        assert!(text.starts_with("stage: startup"), "{text}");
+        assert!(text.contains("truncated"), "{text}");
+        assert!(text.chars().count() < 260, "{}", text.chars().count());
     }
 
     #[test]
