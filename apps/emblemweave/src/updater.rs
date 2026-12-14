@@ -20,17 +20,20 @@ use sha2::{Digest, Sha256};
 pub const REPO: &str = "XiONDiGiTaL/EmblemWeave";
 /// The asset name a Windows build is published under.
 pub const ASSET_SUFFIX: &str = "-windows-x64.zip";
+/// The asset name a native Linux build is published under: the whole install, launcher and engine sources.
+pub const LINUX_ASSET_SUFFIX: &str = "-linux-x64.tar.gz";
+/// The string `apps/emblemweave/build.rs` writes into the launcher to name the commit it was built from. The packager
+/// and `tools/verify_archive.py` read the same string, so an archive and an update can both be tied to a commit.
+pub const STAMP: &str = "ew-build-commit:";
 
-/// Whether this launcher can install a release itself. The download is a Windows zip, unpacked with Windows' own
-/// `tar`, and the swap waits for a running `EmblemWeave.exe` to exit; none of that exists off Windows. Everywhere
-/// else the About card shows the release page instead of an install button.
+/// Whether this launcher can install a release itself. Windows downloads a zip and swaps the executable after it exits;
+/// Linux downloads a tar.gz, replaces the launcher by rename and starts it. Other systems get their release page.
 pub fn install_supported() -> bool {
-    cfg!(windows)
+    cfg!(any(windows, target_os = "linux"))
 }
 
-/// What the card says where [`install_supported`] is false. It names the archive and the page, so a Linux reader
-/// knows what to do with the release.
-pub const INSTALL_UNAVAILABLE: &str = "This launcher installs updates on Windows only. On Linux, download the new \
+/// What the card says where [`install_supported`] is false.
+pub const INSTALL_UNAVAILABLE: &str = "This launcher installs updates on Windows and Linux only. Download the new \
      archive from the releases page and unpack it over this copy; your data and saves are kept.";
 
 /// One file attached to a release, with the size and SHA-256 GitHub records for it when the response carries them.
@@ -51,8 +54,31 @@ pub struct Release {
     pub page: String,
     /// The Windows zip: its name, download URL and published hash.
     pub asset: Option<Asset>,
-    /// The release's `release-manifest.json`, which also pins the zip's SHA-256 and size.
+    /// The native Linux archive (`-linux-x64.tar.gz`), when the release carries one.
+    pub linux: Option<Asset>,
+    /// The release's `release-manifest.json`, which also pins an archive's SHA-256 and size.
     pub manifest: Option<Asset>,
+}
+
+/// What `release-manifest.json` pins for one archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pin {
+    sha256: String,
+    size: Option<u64>,
+    /// The commit the release's launcher was built from, when the manifest names one.
+    commit: Option<String>,
+}
+
+impl Release {
+    /// The archive this system installs: the Windows zip, or the native Linux tar.gz. `None` when the release carries
+    /// no archive for this system, and the card then offers the release page instead of an install.
+    pub fn asset_for_platform(&self) -> Option<&Asset> {
+        if cfg!(windows) {
+            self.asset.as_ref()
+        } else {
+            self.linux.as_ref()
+        }
+    }
 }
 
 /// Whether RecompLauncher started this copy. It sets `RECOMPLAUNCHER=1` on the programs it starts and installs every
@@ -251,6 +277,11 @@ pub fn release_from_json(body: &[u8]) -> Result<Release, String> {
             a.sha256 = zip_sha;
         }
     }
+    let linux = assets.and_then(|a| {
+        a.iter()
+            .filter_map(asset_from_json)
+            .find(|a| a.name.ends_with(LINUX_ASSET_SUFFIX))
+    });
     let manifest = assets.and_then(|a| {
         a.iter()
             .filter_map(asset_from_json)
@@ -265,6 +296,7 @@ pub fn release_from_json(body: &[u8]) -> Result<Release, String> {
             .unwrap_or_default()
             .to_string(),
         asset,
+        linux,
         manifest,
         tag,
     })
@@ -336,10 +368,9 @@ pub fn backup_exes() -> Vec<PathBuf> {
                 .flatten()
                 .filter_map(|e| {
                     let p = e.ok()?.path();
-                    let is_old = p
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("EmblemWeave.exe.old"));
+                    let is_old = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.starts_with("EmblemWeave.exe.old") || n.starts_with("EmblemWeave.old")
+                    });
                     is_old.then_some(p)
                 })
                 .collect();
@@ -411,8 +442,12 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// The zip hash and size `release-manifest.json` pins, checked against the file the updater is about to install.
-fn expected_from_manifest(body: &[u8], zip_name: &str) -> Result<(String, Option<u64>), String> {
+/// The archive hash and size `release-manifest.json` pins, and the commit its launcher was built from.
+///
+/// `None` when the manifest describes a different archive of the same release: a manifest written for the Windows zip
+/// says nothing about the Linux tar.gz, so it cannot verify it. The digest GitHub records and the hash in the notes
+/// still do.
+fn manifest_pin(body: &[u8], archive_name: &str) -> Result<Option<Pin>, String> {
     let v: serde_json::Value = serde_json::from_slice(body)
         .map_err(|e| format!("release-manifest.json is not JSON: {e}"))?;
     let archive = v
@@ -422,10 +457,8 @@ fn expected_from_manifest(body: &[u8], zip_name: &str) -> Result<(String, Option
         .get("name")
         .and_then(|n| n.as_str())
         .ok_or("release-manifest.json does not name its archive")?;
-    if !name.eq_ignore_ascii_case(zip_name) {
-        return Err(format!(
-            "release-manifest.json describes {name}, not {zip_name}"
-        ));
+    if !name.eq_ignore_ascii_case(archive_name) {
+        return Ok(None);
     }
     let sha = archive
         .get("sha256")
@@ -436,22 +469,31 @@ fn expected_from_manifest(body: &[u8], zip_name: &str) -> Result<(String, Option
             "release-manifest.json's archive SHA-256 is malformed: {sha}"
         ));
     }
-    Ok((
-        sha.to_ascii_lowercase(),
-        archive.get("size").and_then(|s| s.as_u64()),
-    ))
+    let commit = v
+        .get("build")
+        .and_then(|b| b.get("launcher"))
+        .and_then(|l| l.get("commit"))
+        .or_else(|| v.get("source").and_then(|s| s.get("commit")))
+        .and_then(|c| c.as_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
+    Ok(Some(Pin {
+        sha256: sha.to_ascii_lowercase(),
+        size: archive.get("size").and_then(|s| s.as_u64()),
+        commit,
+    }))
 }
 
 /// Reject a download that is not the exact file the release published: the wrong size (an interrupted download) or the
-/// wrong SHA-256 (a corrupted or substituted zip). The hash comes from GitHub's asset digest, the release notes, or the
-/// release's `release-manifest.json`. When more than one is published they must agree.
-fn verify_download(zip: &Path, release: &Release) -> Result<(), String> {
+/// wrong SHA-256 (a corrupted or substituted archive). The hash comes from GitHub's asset digest, the release notes, or
+/// the release's `release-manifest.json`. When more than one is published they must agree. Returns the commit the
+/// release's launcher was built from, when its manifest names one.
+fn verify_download(file: &Path, release: &Release) -> Result<Option<String>, String> {
     let asset = release
-        .asset
-        .as_ref()
-        .ok_or("that release has no Windows download")?;
-    let size = std::fs::metadata(zip)
-        .map_err(|e| format!("reading the downloaded zip: {e}"))?
+        .asset_for_platform()
+        .ok_or("that release has no download for this system")?;
+    let size = std::fs::metadata(file)
+        .map_err(|e| format!("reading the downloaded archive: {e}"))?
         .len();
     if let Some(want) = asset.size {
         if size != want {
@@ -462,30 +504,35 @@ fn verify_download(zip: &Path, release: &Release) -> Result<(), String> {
     }
     let mut sha = asset.sha256.clone();
     let mut published_size = asset.size;
+    let mut commit: Option<String> = None;
     if let Some(manifest) = &release.manifest {
         if !manifest.url.starts_with("https://") {
             return Err("the release manifest address is not https".into());
         }
         match fetch(&manifest.url) {
             Ok(body) => {
-                let (manifest_sha, manifest_size) = expected_from_manifest(&body, &asset.name)?;
-                if let Some(known) = &sha {
-                    if !known.eq_ignore_ascii_case(&manifest_sha) {
-                        return Err(format!(
-                            "the release's SHA-256 ({known}) and release-manifest.json ({manifest_sha}) disagree; nothing was installed"
-                        ));
+                // A manifest written for another archive of this release pins nothing here.
+                if let Some(pin) = manifest_pin(&body, &asset.name)? {
+                    if let Some(known) = &sha {
+                        if !known.eq_ignore_ascii_case(&pin.sha256) {
+                            return Err(format!(
+                                "the release's SHA-256 ({known}) and release-manifest.json ({}) disagree; nothing was installed",
+                                pin.sha256
+                            ));
+                        }
                     }
-                }
-                if let (Some(a), Some(b)) = (published_size, manifest_size) {
-                    if a != b {
-                        return Err(format!(
-                            "the release's zip size ({a}) and release-manifest.json ({b}) disagree; nothing was installed"
-                        ));
+                    if let (Some(a), Some(b)) = (published_size, pin.size) {
+                        if a != b {
+                            return Err(format!(
+                                "the release's archive size ({a}) and release-manifest.json ({b}) disagree; nothing was installed"
+                            ));
+                        }
                     }
-                }
-                sha = Some(manifest_sha);
-                if manifest_size.is_some() {
-                    published_size = manifest_size;
+                    sha = Some(pin.sha256);
+                    if pin.size.is_some() {
+                        published_size = pin.size;
+                    }
+                    commit = pin.commit;
                 }
             }
             // The manifest is a second source, not the only one: a digest or the hash in the notes still verifies the zip.
@@ -499,11 +546,11 @@ fn verify_download(zip: &Path, release: &Release) -> Result<(), String> {
     }
     let Some(expected) = sha else {
         return Err(
-            "the release publishes no SHA-256 for its Windows zip, so EmblemWeave cannot verify the download. Install it from the release page and check SHA256SUMS."
+            "the release publishes no SHA-256 for its archive, so EmblemWeave cannot verify the download. Install it from the release page and check SHA256SUMS."
                 .into(),
         );
     };
-    let got = sha256_file(zip)?;
+    let got = sha256_file(file)?;
     if got != expected {
         return Err(format!(
             "the download does not match the SHA-256 the release publishes: got {got}, expected {expected}. Nothing was installed; try the update again."
@@ -516,27 +563,30 @@ fn verify_download(zip: &Path, release: &Release) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    Ok(commit)
 }
 
-/// Download a release's zip, check it against the hash the release publishes, and unpack its executable into `dir`,
-/// returning the unpacked `EmblemWeave.exe`. A zip that does not match is deleted and never unpacked.
+/// Download this system's archive, check it against the hash the release publishes, unpack it into `dir`, and return the
+/// launcher inside it. An archive that does not match is deleted and never unpacked.
+///
+/// On Linux the launcher must also carry a `ew-build-commit` stamp, and that stamp must agree with the commit the
+/// release's manifest names: a hand-built archive with no stamp, or one built from another commit, never replaces the
+/// install.
 pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     if !install_supported() {
         return Err(INSTALL_UNAVAILABLE.into());
     }
     let asset = release
-        .asset
-        .as_ref()
-        .ok_or("that release has no Windows download")?;
+        .asset_for_platform()
+        .ok_or("that release has no download for this system")?;
     let (name, url) = (&asset.name, &asset.url);
     if !url.starts_with("https://") {
         return Err("the download address is not https".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let zip = dir.join(crate::mods::clean_name(name));
-    // An interrupted download must not be mistaken for the new zip.
-    let _ = std::fs::remove_file(&zip);
+    let archive = dir.join(crate::mods::clean_name(name));
+    // An interrupted download must not be mistaken for the new archive.
+    let _ = std::fs::remove_file(&archive);
     let out = hidden(Command::new(system_tool("curl.exe")).args([
         "-sSfL",
         "--proto-redir",
@@ -547,7 +597,7 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
         concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
         "-o",
     ]))
-    .arg(&zip)
+    .arg(&archive)
     .arg(url)
     .output()
     .map_err(|e| format!("running curl: {e}"))?;
@@ -557,18 +607,23 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    if let Err(e) = verify_download(&zip, release) {
-        let _ = std::fs::remove_file(&zip);
-        return Err(e);
-    }
+    let commit = match verify_download(&archive, release) {
+        Ok(commit) => commit,
+        Err(e) => {
+            let _ = std::fs::remove_file(&archive);
+            return Err(e);
+        }
+    };
     let unpacked = dir.join("unpacked");
 
     let _ = std::fs::remove_dir_all(&unpacked);
     std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
+    // Windows tar reads the zip; GNU tar reads the Linux release with -xzf.
+    let flags = if cfg!(windows) { "-xf" } else { "-xzf" };
     let out = hidden(
         Command::new(system_tool("tar.exe"))
-            .arg("-xf")
-            .arg(&zip)
+            .arg(flags)
+            .arg(&archive)
             .arg("-C")
             .arg(&unpacked),
     )
@@ -580,7 +635,17 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    find_exe(&unpacked, 3).ok_or_else(|| "the download has no EmblemWeave.exe in it".to_string())
+    let exe = if cfg!(windows) {
+        find_exe(&unpacked, 3).ok_or_else(|| "the download has no EmblemWeave.exe in it".to_string())?
+    } else {
+        find_linux_launcher(&unpacked, 3).ok_or_else(|| {
+            "the download has no EmblemWeave launcher with engine sources beside it".to_string()
+        })?
+    };
+    if !cfg!(windows) {
+        check_launcher_stamp(&exe, commit.as_deref())?;
+    }
+    Ok(exe)
 }
 
 /// Finish an update that an older launcher started but could not complete.
@@ -652,6 +717,80 @@ fn find_exe(dir: &Path, depth: usize) -> Option<PathBuf> {
     None
 }
 
+/// The commit a launcher was built from: the `ew-build-commit:<sha>` string `build.rs` writes into the binary. It is
+/// the same string `tools/verify_archive.py` reads out of a packed archive.
+pub fn launcher_stamp(exe: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(exe).map_err(|e| format!("reading {}: {e}", exe.display()))?;
+    let needle = STAMP.as_bytes();
+    let mut i = 0;
+    while i + needle.len() + 40 <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            let hex = &bytes[i + needle.len()..i + needle.len() + 40];
+            if hex.iter().all(u8::is_ascii_hexdigit) {
+                return Ok(String::from_utf8_lossy(hex).to_ascii_lowercase());
+            }
+        }
+        i += 1;
+    }
+    Err(format!(
+        "the launcher in the download carries no {STAMP} stamp, so nothing ties it to a commit; nothing was installed"
+    ))
+}
+
+/// Refuse a launcher that names no commit, or that names a different commit than the release does. This is the check
+/// `tools/verify_archive.py --expect-commit` makes on a packed archive, made again before an update replaces an install.
+fn check_launcher_stamp(exe: &Path, expect: Option<&str>) -> Result<String, String> {
+    let stamp = launcher_stamp(exe)?;
+    if let Some(want) = expect {
+        if !stamp.eq_ignore_ascii_case(want) {
+            return Err(format!(
+                "the archive's launcher was built from {stamp}, but the release names {want}; nothing was installed"
+            ));
+        }
+    }
+    Ok(stamp)
+}
+
+/// The `EmblemWeave` launcher inside an unpacked Linux release. Its folder also holds `engine/fefw-recomp`, so a stray
+/// script in a sub-folder is not mistaken for it.
+fn find_linux_launcher(dir: &Path, depth: usize) -> Option<PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if depth > 0 {
+                if let Some(f) = find_linux_launcher(&p, depth - 1) {
+                    return Some(f);
+                }
+            }
+        } else if p.file_name().is_some_and(|n| n == "EmblemWeave")
+            && p.parent()
+                .is_some_and(|d| d.join("engine").join("fefw-recomp").is_dir())
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Give a file the executable bits a launcher needs.
+fn executable(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(path)
+            .map_err(|e| format!("reading {}: {e}", path.display()))?
+            .permissions();
+        perms.set_mode(0o755);
+        return std::fs::set_permissions(path, perms)
+            .map_err(|e| format!("making {} runnable: {e}", path.display()));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 /// Replace the release in this install with the downloaded one, then start the new launcher.
 ///
 /// The launcher, its docs and the engine sources are the release; `data`, the built game, the Python environment and the
@@ -679,7 +818,21 @@ pub fn install(
         keep_previous,
         release_tag,
     )?;
-    swap_script(&staged, &target, &update_log(), failure_marker().as_deref())
+    if cfg!(windows) {
+        // Windows locks a running executable: the script moves the staged file into place after this process exits.
+        swap_script(&staged, &target, &update_log(), failure_marker().as_deref())
+    } else {
+        // Linux can replace a running program's file: the rename keeps this process on the old file and puts the new
+        // launcher at the same path. Start it now; the caller closes this window.
+        executable(&staged)?;
+        std::fs::rename(&staged, &target)
+            .map_err(|e| format!("replacing {}: {e}", target.display()))?;
+        Command::new(&target)
+            .current_dir(target.parent().unwrap_or(Path::new(".")))
+            .spawn()
+            .map_err(|e| format!("starting the new launcher: {e}"))?;
+        Ok(())
+    }
 }
 
 /// The part of [`install`] that runs before the restart, with the running launcher's paths passed in so a test can drive
@@ -735,6 +888,8 @@ fn install_into(
 }
 
 /// Determine the next old version filename: EmblemWeave.exe.old, EmblemWeave.exe.old.1, EmblemWeave.exe.old.2, etc.
+/// The name is the same on every system, so `Old versions` reads the same wherever it was filled, and it is the copy
+/// `restore_previous` puts back.
 fn next_old_version_name(old_versions: &Path) -> String {
     let existing = backup_exes();
     if existing.is_empty() {
@@ -769,9 +924,23 @@ pub fn restore_previous() -> Result<(), String> {
         .last()
         .ok_or("there is no previous version to go back to")?;
     let target = current_exe().ok_or("the launcher's own path is unknown")?;
-    let tmp = std::env::temp_dir().join(format!("emblemweave-rollback-{}.exe", std::process::id()));
+    if cfg!(windows) {
+        let tmp =
+            std::env::temp_dir().join(format!("emblemweave-rollback-{}.exe", std::process::id()));
+        std::fs::copy(backup, &tmp).map_err(|e| format!("reading the previous version: {e}"))?;
+        return swap_script(&tmp, &target, &update_log(), failure_marker().as_deref());
+    }
+    // Linux replaces the running program's file with a rename, then starts it.
+    let tmp = std::env::temp_dir().join(format!("emblemweave-rollback-{}", std::process::id()));
     std::fs::copy(backup, &tmp).map_err(|e| format!("reading the previous version: {e}"))?;
-    swap_script(&tmp, &target, &update_log(), failure_marker().as_deref())
+    executable(&tmp)?;
+    std::fs::rename(&tmp, &target)
+        .map_err(|e| format!("putting the previous launcher back: {e}"))?;
+    Command::new(&target)
+        .current_dir(target.parent().unwrap_or(Path::new(".")))
+        .spawn()
+        .map_err(|e| format!("starting the previous launcher: {e}"))?;
+    Ok(())
 }
 
 /// The release's files that are not generated on this PC. The build folder, the engine's work folder, the Python
@@ -1020,32 +1189,59 @@ mod tests {
         );
     }
 
+    /// The full Linux archive is found beside the Windows zip, and the launcher-only archive is not taken for it.
     #[test]
-    fn a_release_with_no_windows_zip_has_no_installable_asset() {
-        // The updater installs the Windows zip only. A release that carries Linux archives alone is offered as a page
-        // link, not as an install, because `download` has no Linux path.
-        let linux_only = V0_1_46
-            .replace("v0.1.46", "v0.1.47")
-            .replace("EmblemWeave-v0.1.47-windows-x64.zip", "EmblemWeave-v0.1.47-linux-x64.tar.gz");
-        let rel = release_from_json(linux_only.as_bytes()).unwrap();
-        assert_eq!(rel.version, Some((0, 1, 47)));
-        assert!(rel.asset.is_none());
+    fn a_linux_release_is_installed_from_its_linux_archive() {
+        let body = br#"{
+            "tag_name": "v0.9.0",
+            "assets": [
+                {"name": "EmblemWeave-v0.9.0-windows-x64.zip", "browser_download_url": "https://example.com/app.zip"},
+                {"name": "EmblemWeave-v0.9.0-linux-x64-launcher.tar.gz", "browser_download_url": "https://example.com/launcher.tar.gz",
+                 "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"},
+                {"name": "EmblemWeave-v0.9.0-linux-x64.tar.gz", "browser_download_url": "https://example.com/app.tar.gz",
+                 "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555"}
+            ]
+        }"#;
+        let r = release_from_json(body).unwrap();
+        assert_eq!(
+            r.asset.as_ref().unwrap().name,
+            "EmblemWeave-v0.9.0-windows-x64.zip"
+        );
+        // The whole install wins over the launcher-only archive.
+        assert_eq!(
+            r.linux.as_ref().unwrap().name,
+            "EmblemWeave-v0.9.0-linux-x64.tar.gz"
+        );
+        if cfg!(windows) {
+            assert!(r.asset_for_platform().unwrap().name.ends_with(ASSET_SUFFIX));
+        } else {
+            assert!(r
+                .asset_for_platform()
+                .unwrap()
+                .name
+                .ends_with(LINUX_ASSET_SUFFIX));
+        }
     }
 
+    /// The launcher names the commit it was built from, and an update refuses one that does not.
     #[test]
-    fn an_install_is_refused_where_no_windows_exe_can_run() {
-        if install_supported() {
-            return; // this machine installs updates itself; the refusal is for the others
-        }
-        let rel = release_from_json(V0_1_46.as_bytes()).unwrap();
-        let dir = std::env::temp_dir().join(format!("ew-update-refused-{}", std::process::id()));
+    fn the_launcher_stamp_is_the_commit_the_archive_was_built_from() {
+        let dir = std::env::temp_dir().join(format!("ew-stamp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(download(&rel, &dir).unwrap_err(), INSTALL_UNAVAILABLE);
-        assert!(!dir.exists(), "nothing is downloaded and no folder is made");
-        assert_eq!(
-            install(&dir.join("EmblemWeave.exe"), None, false, "v0.1.46").unwrap_err(),
-            INSTALL_UNAVAILABLE
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("EmblemWeave");
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::write(&exe, format!("junk\0ew-build-commit:{sha}\0more")).unwrap();
+        assert_eq!(launcher_stamp(&exe).unwrap(), sha);
+        assert!(check_launcher_stamp(&exe, Some(sha)).is_ok());
+        assert!(
+            check_launcher_stamp(&exe, Some("ffffffffffffffffffffffffffffffffffffffff")).is_err(),
+            "a launcher built from another commit is refused"
         );
+        std::fs::write(&exe, "a launcher built by hand").unwrap();
+        let err = launcher_stamp(&exe).unwrap_err();
+        assert!(err.contains("carries no ew-build-commit"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1424,8 +1620,10 @@ mod tests {
     #[test]
     fn release_manifest_pins_the_zip_it_describes() {
         let sha = "a".repeat(64);
+        let commit = "b".repeat(40);
         let body = serde_json::json!({
             "schema": 1,
+            "source": { "commit": commit },
             "archive": {
                 "name": "EmblemWeave-v0.9.0-windows-x64.zip",
                 "sha256": sha,
@@ -1433,16 +1631,20 @@ mod tests {
             }
         });
         let text = body.to_string();
-        let (got, size) =
-            expected_from_manifest(text.as_bytes(), "EmblemWeave-v0.9.0-windows-x64.zip").unwrap();
-        assert_eq!(got, sha);
-        assert_eq!(size, Some(1234));
+        let pin = manifest_pin(text.as_bytes(), "EmblemWeave-v0.9.0-windows-x64.zip")
+            .unwrap()
+            .expect("a pin for the archive it names");
+        assert_eq!(pin.sha256, sha);
+        assert_eq!(pin.size, Some(1234));
+        assert_eq!(pin.commit.as_deref(), Some(commit.as_str()));
         assert!(
-            expected_from_manifest(text.as_bytes(), "EmblemWeave-v0.9.0-other.zip").is_err(),
-            "a manifest for another archive cannot verify this download"
+            manifest_pin(text.as_bytes(), "EmblemWeave-v0.9.0-other.zip")
+                .unwrap()
+                .is_none(),
+            "a manifest for another archive pins nothing for this download"
         );
-        assert!(expected_from_manifest(b"{}", "EmblemWeave-v0.9.0-windows-x64.zip").is_err());
-        assert!(expected_from_manifest(b"not json", "EmblemWeave-v0.9.0-windows-x64.zip").is_err());
+        assert!(manifest_pin(b"{}", "EmblemWeave-v0.9.0-windows-x64.zip").is_err());
+        assert!(manifest_pin(b"not json", "EmblemWeave-v0.9.0-windows-x64.zip").is_err());
     }
 
     fn zip_with_launcher() -> Vec<u8> {
@@ -1470,6 +1672,13 @@ mod tests {
             asset: Some(Asset {
                 name: name.into(),
                 url: "https://example.com/app.zip".into(),
+                size: Some(size),
+                sha256: Some(sha.clone()),
+            }),
+            // The same file stands in for this system's archive, so the verification is the same on every system.
+            linux: Some(Asset {
+                name: name.into(),
+                url: "https://example.com/app.tar.gz".into(),
                 size: Some(size),
                 sha256: Some(sha),
             }),

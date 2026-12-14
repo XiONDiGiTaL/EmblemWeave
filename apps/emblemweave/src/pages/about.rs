@@ -668,8 +668,13 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 let can_install = updater::install_supported();
                 ui.horizontal_wrapped(|ui| {
                     if can_install
-                        && widgets::primary_button(ui, p, "Download and install", rel.asset.is_some())
-                            .clicked()
+                        && widgets::primary_button(
+                            ui,
+                            p,
+                            "Download and install",
+                            rel.asset_for_platform().is_some(),
+                        )
+                        .clicked()
                     {
                         app.install_update();
                     }
@@ -688,10 +693,10 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                             .size(12.0)
                             .color(p.warn),
                     );
-                } else if rel.asset.is_none() {
+                } else if rel.asset_for_platform().is_none() {
                     ui.label(
                         crate::i18n::text(
-                            "That release has no Windows download; use the release page.",
+                            "That release has no download for this system; use the release page.",
                         )
                         .size(12.0)
                         .color(p.warn),

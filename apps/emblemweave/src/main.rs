@@ -1165,8 +1165,8 @@ impl App {
                         if rel.tag == self.config.updates.skipped {
                             UpdateState::Idle
                         } else {
-                            // A release without the Windows zip cannot be installed from here; the card offers its page instead.
-                            if rel.asset.is_some() {
+                            // A release with no archive for this system cannot be installed from here; the card offers its page instead.
+                            if rel.asset_for_platform().is_some() {
                                 self.notify_action(
                                     format!("EmblemWeave {} is available", rel.tag),
                                     Tone::Accent,
