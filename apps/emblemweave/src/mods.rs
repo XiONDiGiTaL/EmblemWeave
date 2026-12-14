@@ -3346,10 +3346,27 @@ fn prepare_dir(dir: &Path, stage: Option<PathBuf>, info: Info) -> Result<Prepare
 }
 
 fn staging() -> Result<PathBuf, String> {
+    let run = crate::engine::run_dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    staging_under(&run)
+}
+
+/// A staging folder under the given run folder, or under the launcher's own when
+/// the caller did not name one.
+fn staged_here(root: Option<&Path>) -> Result<PathBuf, String> {
+    match root {
+        Some(run) => staging_under(run),
+        None => staging(),
+    }
+}
+
+/// The staging folder inside a given run folder.
+///
+/// `prepare` is the one caller that can name the folder itself, so a test that
+/// checks where an archive stages does not have to change the process-wide data
+/// folder that every other test in the binary shares.
+fn staging_under(run: &std::path::Path) -> Result<PathBuf, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let base = crate::engine::run_dir()
-        .ok_or(crate::platform::NO_DATA_DIR)?
-        .join("mods-incoming");
+    let base = run.join("mods-incoming");
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3460,7 +3477,17 @@ fn single_top_folder(staged: &Path) -> Option<String> {
 }
 
 /// Unpack an archive (.zip, .7z, .rar) or look at a folder, ready for `finish`.
-pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
+pub fn prepare(source: &Path, info: Info) -> Result<Prepared, String> {
+    prepare_in(None, source, info)
+}
+
+/// `prepare` with the launcher's data folder given, so a test can check where a
+/// package stages without changing the folder every other test shares.
+pub(crate) fn prepare_under(root: &Path, source: &Path, info: Info) -> Result<Prepared, String> {
+    prepare_in(Some(root), source, info)
+}
+
+fn prepare_in(root: Option<&Path>, source: &Path, mut info: Info) -> Result<Prepared, String> {
     // Whether the name is this file's, which a package's own top folder names better.
     let defaulted = info.title.is_empty();
     if info.title.is_empty() {
@@ -3479,7 +3506,7 @@ pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
     if crate::modclass::PATCH_EXTENSIONS.contains(&ext.as_str()) {
         // A patch picked or dropped on its own is a package with one part:
         // the same `exefs` layout every patch mod uses.
-        let stage = staging()?;
+        let stage = staged_here(root)?;
         let unpacked = stage.join("unpacked");
         let exefs = unpacked.join("exefs");
         let name = source
@@ -3502,7 +3529,7 @@ pub fn prepare(source: &Path, mut info: Info) -> Result<Prepared, String> {
     if !source.is_file() {
         return Err(format!("{} is not a file or a folder", source.display()));
     }
-    let stage = staging()?;
+    let stage = staged_here(root)?;
     let unpacked = stage.join("unpacked");
     let r = check_archive(source)
         .and_then(|_| unpack(source, &unpacked))

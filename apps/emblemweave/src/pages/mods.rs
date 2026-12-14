@@ -4639,19 +4639,13 @@ mod tests {
             "a .tar.gz is a drop the page accepts"
         );
 
-        // `prepare` stages under the launcher's data folder: point it at the
-        // scratch directory, then put the process back as it was, because every
-        // other test in this binary shares the environment.
-        let previous = std::env::var("RECOMPLAUNCHER_DATA").ok();
-        std::env::set_var("RECOMPLAUNCHER_DATA", root.join("data"));
-        crate::platform::forget_data_root();
-        let prep = crate::mods::prepare(&archive, crate::mods::Info::default())
-            .expect("the archive unpacks");
-        match &previous {
-            Some(v) => std::env::set_var("RECOMPLAUNCHER_DATA", v),
-            None => std::env::remove_var("RECOMPLAUNCHER_DATA"),
-        }
-        crate::platform::forget_data_root();
+        // `prepare` stages under the launcher's data folder, which is named here
+        // instead of through `RECOMPLAUNCHER_DATA`. That variable and the cached
+        // resolution behind it belong to the whole test binary: changing them made
+        // another test stage into this folder, and this test removed it underneath.
+        let prep =
+            crate::mods::prepare_under(&root.join("data"), &archive, crate::mods::Info::default())
+                .expect("the archive unpacks");
         let staged = prep
             .choices
             .iter()
