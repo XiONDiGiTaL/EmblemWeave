@@ -164,7 +164,9 @@ already downloaded. A file the live release does not have yet is added, so a run
 `SHA256SUMS` then gains a line for that file. The merged checksum file keeps every line it already had, so the archive
 lines on the release stay as they are. It is the one file a live release can be given again, and only when the added
 file is not in it yet. No archive on a live release is ever replaced: a file that must change needs a new release. The
-step log names the files it kept and the files it uploaded.
+step log names the files it kept and the files it uploaded. The title and the notes of a live release are left as they
+are too, because they may have been written by hand; to have this run's generated notes replace them, set the
+repository variable `REFRESH_RELEASE_NOTES` to `true`, re-run the publish job, and unset it again afterwards.
 
 ## Size
 

@@ -282,6 +282,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           REPO: ${{ github.repository }}
+          # A live release's title and notes may have been written or changed by hand. Set this repository variable to
+          # true, re-run the publish job, and unset it again when this run's generated notes should replace them.
+          REFRESH_NOTES: ${{ vars.REFRESH_RELEASE_NOTES }}
         run: |
           set -euo pipefail
           tag="v${VERSION}"
@@ -332,7 +335,13 @@ jobs:
               rm -f dist/SHA256SUMS.on-release
               ;;
             published)
-              gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
+              # A re-run must not undo a hand-written title or notes, so a live release keeps the ones it has.
+              if [ "${REFRESH_NOTES:-}" = "true" ]; then
+                echo "::notice::REFRESH_RELEASE_NOTES is true, so the title and notes of $tag are written again"
+                gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
+              else
+                echo "$tag is live, so its title and notes are left as they are"
+              fi
               # The same source built twice gives different bytes, so replacing a live release's files would change
               # what people already downloaded and break the hashes they kept. No file on a live release is replaced:
               # only a file it does not have yet is added, without --clobber.
