@@ -389,12 +389,12 @@ fn game_exe_at(paths: &BuildPaths) -> PathBuf {
     #[cfg(target_os = "linux")]
     {
         // The launcher's native build keeps CMake's output folder intact under
-        // `native-fefw`; a release layout may also carry `release/fefw`.
-        if paths.launcher {
-            if let Some(native) = crate::linux::native_exe() {
-                if native.is_file() {
-                    return native;
-                }
+        // `native-fefw`; a release layout may also carry `release/fefw`. The build is
+        // written under the launcher's own data folder, so a portable copy finds it the
+        // same way a launcher-managed one does.
+        if let Some(native) = crate::linux::native_exe() {
+            if native.is_file() {
+                return native;
             }
         }
         let native = paths.fefw.join("release").join("fefw");
