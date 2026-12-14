@@ -32,7 +32,7 @@
   <a href="https://github.com/XiONDiGiTaL/EmblemWeave/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/XiONDiGiTaL/EmblemWeave/total?label=downloads&color=3F80FF"></a>
   <img alt="Status: playable" src="https://img.shields.io/badge/status-playable-2EA043">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-121923">
-  <img alt="Platform: Linux x64 (experimental launcher)" src="https://img.shields.io/badge/platform-Linux%20x64%20(experimental%20launcher)-121923">
+  <img alt="Platform: Linux x64" src="https://img.shields.io/badge/platform-Linux%20x64-121923">
   <img alt="Language: Rust" src="https://img.shields.io/badge/language-Rust-C9A227">
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-252F3E">
   <img alt="Development: AI-assisted" src="https://img.shields.io/badge/development-AI--assisted-8957E5">
@@ -42,7 +42,7 @@
 
 EmblemWeave is a feature-rich recompilation launcher for *Fire Emblem: Fortune's
 Weave*. It builds the game ahead of time from your own dump and plays it natively
-on Windows with no emulator, and it gathers everything around that into one
+on Windows and Linux with no emulator, and it gathers everything around that into one
 application: integrated mod management, save profiles and a save editor,
 an in-game menu, and a recompilation pipeline you can watch run.
 
@@ -98,7 +98,7 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Engine](docs/ENGINE.md) | The engine research log and the supporting Rust crates. |
 | [Graphics](docs/GRAPHICS.md) | Upscalers, frame generation and ReShade. |
 | [Performance](docs/PERFORMANCE.md) | Measured performance and the hardware matrix. |
-| [Linux](docs/LINUX.md) | The Linux plan: what already works, and what is still to do. |
+| [Linux](docs/LINUX.md) | Native Linux installation, compatibility, and known limitations. |
 | [Proton validation](docs/PROTON_VALIDATION.md) | The Steam-desktop test for Play through Proton, and the evidence it collects. |
 | [Security](docs/SECURITY.md) | What the launcher runs and reaches, and how to report a problem. |
 | 📁 **Project** |  |
