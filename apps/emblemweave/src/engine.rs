@@ -8903,6 +8903,13 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             cmd.env("DISABLE_VK_LAYER_reshade_1", "1")
                 .env("DISABLE_VK_LAYER_reshade", "1");
         }
+        // Its own process group: a terminal that closes, or one SIGTERM sent to the group (a shell timing out, Ctrl+C),
+        // must not end a game the player started. SDL turns SIGTERM into a window-close event, so a group signal would
+        // otherwise be logged as "window closed", which reads as if the player closed the game.
+        {
+            use std::os::unix::process::CommandExt as _;
+            cmd.process_group(0);
+        }
         cmd.spawn()
             .map_err(|e| format!("starting {}: {e}", exe.display()))?
     } else {
@@ -9067,6 +9074,55 @@ mod tests {
         std::fs::remove_file(release.join("fefw")).unwrap();
         std::fs::write(release.join("fefw.exe"), b"MZ").unwrap();
         assert_eq!(super::install_game_exe(&root), release.join("fefw.exe"));
+    }
+
+    /// A portable copy keeps its data in `<install>/data` and RecompLauncher does not start it, so
+    /// `RECOMPLAUNCHER_DATA` is unset. Play still has to run the native build the launcher made under that data
+    /// folder. It used to look only when the variable was set, and a portable copy then said the game was not
+    /// built although the file was there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_portable_install_finds_the_native_build_with_no_launcher_variable() {
+        let d = tempfile::tempdir().unwrap();
+        let elf = |bytes: usize| {
+            let mut elf = vec![0u8; bytes];
+            elf[..4].copy_from_slice(b"\x7fELF");
+            elf[4] = 2;
+            elf[5] = 1;
+            elf[16..18].copy_from_slice(&2u16.to_le_bytes());
+            elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+            elf
+        };
+        // The archive's shipped engine, the fallback: if the native build is not found, this is what Play starts.
+        let root = d.path().join("engine").join("fefw-recomp");
+        let shipped = root.join("game-build/fefw/build/release/fefw");
+        std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
+        std::fs::write(&shipped, elf(0x400)).unwrap();
+        // The profile data folder stands in for a portable `<install>/data`: the same "no launcher variable" case.
+        let data = d.path().join("EmblemWeave");
+        let native = data.join("build/native-fefw/game/fefw");
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, elf(0x400)).unwrap();
+
+        let before = (std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("RECOMPLAUNCHER_DATA"));
+        std::env::set_var("XDG_CONFIG_HOME", d.path());
+        std::env::remove_var("RECOMPLAUNCHER_DATA");
+        crate::platform::forget_data_root();
+        let found = super::game_exe(&root);
+        // The build is gone next time: the shipped engine still answers, so this is not a test of the file alone.
+        std::fs::remove_file(&native).unwrap();
+        let fallback = super::game_exe(&root);
+        match before.0 {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        if let Some(v) = before.1 {
+            std::env::set_var("RECOMPLAUNCHER_DATA", v);
+        }
+        crate::platform::forget_data_root();
+
+        assert_eq!(found, native, "a portable install runs the build in its own data folder");
+        assert_eq!(fallback, shipped, "without a build it still runs the shipped engine");
     }
 
     /// The lines below are from a real run with a partial cache: 60 fps and a black window.

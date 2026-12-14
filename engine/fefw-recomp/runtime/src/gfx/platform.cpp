@@ -27,6 +27,9 @@ constexpr Uint64 kFullscreenWaitMs = 2000;
 // All SDL state lives in this file. Everything runs on the thread that created the window.
 bool g_inited = false;
 bool g_quit = false;
+// The player (or the window manager working for them) closed the window. SDL sends SDL_EVENT_QUIT as well in that
+// case, so this flag is what separates a close the player asked for from an outside quit signal.
+bool g_close_requested = false;
 SDL_Window* g_window = nullptr;
 bool g_borderless_only = false;
 
@@ -210,10 +213,25 @@ void gamepad_closed(SDL_JoystickID id, uint64_t ts) {
 void translate(const SDL_Event& ev) {
     const uint64_t ts = ev.common.timestamp;
     switch (ev.type) {
-        case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            // The close button, Alt+F4, or the window manager asking for this window to close.
+            g_close_requested = true;
             g_quit = true;
+            NXLOG_I(kTag, "the window was closed: ending the game");
             input::queue_push(make_event(input::EventType::Quit, ts));
+            break;
+
+        case SDL_EVENT_QUIT:
+            // SDL sends this for SIGINT/SIGTERM, for the session asking to quit, and again right after a close request
+            // for the last window. Without a close request and with the window still open, it is an outside signal:
+            // a game the player is playing must not end from it. The log names it, so the next run shows the cause
+            // instead of the misleading "window closed".
+            if (g_close_requested || g_window == nullptr || window_flag(SDL_WINDOW_HIDDEN)) {
+                g_quit = true;
+                input::queue_push(make_event(input::EventType::Quit, ts));
+            } else {
+                NXLOG_W(kTag, "a quit signal arrived (SIGINT, SIGTERM or the session asking to quit) and the window is still open: the game keeps running");
+            }
             break;
 
         case SDL_EVENT_KEY_DOWN:
@@ -400,6 +418,7 @@ bool init(const InitOptions& opt) {
     }
     g_inited = true;
     g_quit = false;
+    g_close_requested = false;
     const int v = SDL_GetVersion();
     NXLOG_I(kTag, "SDL %d.%d.%d initialised (gamepads %s)", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
             SDL_VERSIONNUM_MICRO(v), opt.gamepads ? "on" : "off");
@@ -667,7 +686,10 @@ int pump_events(bool wait, int timeout_ms) {
 
 bool quit_requested() { return g_quit; }
 
-void clear_quit() { g_quit = false; }
+void clear_quit() {
+    g_quit = false;
+    g_close_requested = false;
+}
 
 void request_quit() { g_quit = true; }
 
