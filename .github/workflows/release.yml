@@ -282,9 +282,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           REPO: ${{ github.repository }}
-          # The builds are not byte-for-byte repeatable, so a live release keeps the files it already has. Set this
-          # repository variable to true, re-run the job, and unset it again when those files really must be replaced.
-          REFRESH_ASSETS: ${{ vars.REFRESH_RELEASE_ASSETS }}
         run: |
           set -euo pipefail
           tag="v${VERSION}"
@@ -330,28 +327,29 @@ jobs:
               ;;
             published)
               gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
-              if [ "${REFRESH_ASSETS:-}" = "true" ]; then
-                echo "::notice::REFRESH_RELEASE_ASSETS is true, so the live release's files are replaced"
-                merge_release_sums
-                gh release upload "$tag" --repo "$REPO" --clobber $assets
-              else
-                # The same source built twice gives different bytes, so replacing a live release's files would change
-                # what people already downloaded. Only files it does not have yet are added.
-                on_release=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')
-                missing=()
-                for path in $assets; do
-                  name=$(basename "$path")
-                  if grep -qxF "$name" <<<"$on_release"; then
-                    echo "$tag already carries $name; it is left as it is"
-                  else
-                    missing+=("$path")
+              # The same source built twice gives different bytes, so replacing a live release's files would change
+              # what people already downloaded and break the hashes they kept. No file on a live release is replaced:
+              # only a file it does not have yet is added, without --clobber.
+              on_release=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')
+              missing=()
+              for path in $assets; do
+                name=$(basename "$path")
+                if grep -qxF "$name" <<<"$on_release"; then
+                  echo "$tag already carries $name; it is left as it is"
+                else
+                  missing+=("$path")
+                fi
+              done
+              if [ ${#missing[@]} -gt 0 ]; then
+                # A checksum file this run has to add still keeps the lines the release already has.
+                for path in "${missing[@]}"; do
+                  if [ "$(basename "$path")" = "SHA256SUMS" ]; then
+                    merge_release_sums
                   fi
                 done
-                if [ ${#missing[@]} -gt 0 ]; then
-                  gh release upload "$tag" --repo "$REPO" "${missing[@]}"
-                else
-                  echo "$tag carries every file this job builds; nothing was uploaded"
-                fi
+                gh release upload "$tag" --repo "$REPO" "${missing[@]}"
+              else
+                echo "$tag carries every file this job builds; nothing was uploaded and nothing was replaced"
               fi
               ;;
           esac

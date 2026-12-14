@@ -160,9 +160,9 @@ manifest and an updated `SHA256SUMS`. `--dry-run` prints the upload and changes 
 The publish job in `.github/workflows/release.yml` creates a missing release as a draft, and updates a draft as a
 draft. It publishes a draft once the Linux archive and its manifest are on it. A release that is already live keeps
 the files it has, because the builds are not byte-for-byte repeatable and a replacement would change what people
-already downloaded. A file the live release does not have yet is added, so a run that stopped partway can finish. To
-replace the files on purpose, set the repository variable `REFRESH_RELEASE_ASSETS` to `true`, re-run the publish job,
-and unset it again afterwards. The step log names the files it kept and the files it uploaded.
+already downloaded. A file the live release does not have yet is added, so a run that stopped partway can finish. No
+file on a live release is ever replaced, not even with a setting: a file that must change needs a new release. The step
+log names the files it kept and the files it uploaded, and `SHA256SUMS` keeps every line the release already had.
 
 ## Size
 
