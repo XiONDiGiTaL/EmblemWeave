@@ -209,6 +209,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       dry_run: ${{ needs.prepare.outputs.dry_run }}
+      # Empty unless the draft was published: the site job waits for it.
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -267,7 +269,10 @@ jobs:
             --tar "dist/EmblemWeave-v${VERSION}-shader-translator-linux-x64.tar.gz" \
             --linux "dist/EmblemWeave-v${VERSION}-linux-x64-launcher.tar.gz" \
             --out "dist/release-notes-$VERSION.md"
-      - name: Publish the release
+      # The release is created as a draft. CI cannot build the Linux archive (it needs the game files), so the two
+      # Linux files come from a local run of tools/publish_linux_native.py. A draft waits for them: the run stays green
+      # and nothing is published, then a re-run publishes the draft once both files pass the manifest check.
+      - name: Create or update the draft release
         if: needs.prepare.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -276,22 +281,21 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${VERSION}"
+          notes="dist/release-notes-$VERSION.md"
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "dist/release-notes-$VERSION.md"
+            gh release edit "$tag" --repo "$REPO" --draft --title "EmblemWeave $VERSION" --notes-file "$notes"
             gh release upload "$tag" --repo "$REPO" --clobber dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS
           else
-            gh release create "$tag" --repo "$REPO" --verify-tag \
-              --title "EmblemWeave $VERSION" --notes-file "dist/release-notes-$VERSION.md" \
+            gh release create "$tag" --repo "$REPO" --verify-tag --draft \
+              --title "EmblemWeave $VERSION" --notes-file "$notes" \
               dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS
           fi
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
-      # The Linux updater installs EmblemWeave-v<version>-linux-x64.tar.gz and reads release-manifest-linux.json beside
-      # it. CI cannot build that archive (it needs the game files), so it comes from a local run of
-      # tools/publish_linux_native.py. The release must carry both files, and the manifest must name that archive, its
-      # SHA-256 and this release's commit: an update refuses a download that does not match the manifest, so a manifest
-      # that names something else would stop every Linux update. A missing or disagreeing file fails the run here.
-      - name: Check the Linux update files and their manifest
+      # A draft without the two Linux files is not a failure: it is a release that is not ready yet. Say what is
+      # missing, leave the draft in place, and let the run end green so the tag is not retried for nothing.
+      - name: Look for the Linux update files on the draft
+        id: linux
         if: needs.prepare.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -304,21 +308,39 @@ jobs:
           manifest="release-manifest-linux.json"
           list=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[] | [.name, (.digest // "")] | @tsv')
           have() { awk -F'\t' -v want="$1" '$1 == want { found = 1 } END { exit !found }' <<<"$list"; }
-          missing=0
+          missing=""
           for name in "$archive" "$manifest"; do
             if have "$name"; then
               echo "$tag has $name"
             else
-              echo "::error::$tag has no $name, so the Linux update has nothing to install from it"
-              missing=1
+              echo "::warning::$tag has no $name"
+              missing="$missing $name"
             fi
           done
-          if [ "$missing" -ne 0 ]; then
-            echo "Add both files from the machine that built the native engine:"
+          if [ -n "$missing" ]; then
+            echo "linux_ready=false" >> "$GITHUB_OUTPUT"
+            echo "The release stays a draft until these files are attached:$missing"
+            echo "Add them from the machine that built the native engine:"
             echo "  python tools/publish_linux_native.py --tag ${tag} --archive <$archive> --manifest <$manifest>"
-            echo "then re-run this job."
-            exit 1
+            echo "Then re-run this job. It publishes the draft once both files pass the manifest check."
+          else
+            echo "linux_ready=true" >> "$GITHUB_OUTPUT"
           fi
+      # The manifest must name that archive, its SHA-256 and this release's commit: an update refuses a download that
+      # does not match the manifest, so a manifest that names something else would stop every Linux update. That is a
+      # broken file, not a release waiting for one, so it fails the run.
+      - name: Check the manifest against the release
+        if: needs.prepare.outputs.dry_run != 'true' && steps.linux.outputs.linux_ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          archive="EmblemWeave-v${VERSION}-linux-x64.tar.gz"
+          manifest="release-manifest-linux.json"
+          list=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[] | [.name, (.digest // "")] | @tsv')
           work=$(mktemp -d)
           gh release download "$tag" --repo "$REPO" --pattern "$manifest" --dir "$work" --clobber
           # GitHub's own digest is the hash of the uploaded file; when it recorded none, hash the download instead.
@@ -333,6 +355,27 @@ jobs:
             --archive "$archive" \
             --sha256 "${digest#sha256:}" \
             --commit "$(git rev-parse HEAD)"
+      # Only a release that carries both Linux files goes public. The site job waits for this step.
+      - name: Publish the draft
+        id: publish
+        if: needs.prepare.outputs.dry_run != 'true' && steps.linux.outputs.linux_ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          gh release edit "$tag" --repo "$REPO" --draft=false
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
+            --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
+      - name: Say the release is still a draft
+        if: needs.prepare.outputs.dry_run != 'true' && steps.linux.outputs.linux_ready != 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          echo "::warning::v${VERSION} stays a draft: the Linux archive and manifest are not on it yet. No site file was stamped and no release was published."
       - name: Dry run summary
         if: needs.prepare.outputs.dry_run == 'true'
         env:
@@ -343,7 +386,8 @@ jobs:
 
   site:
     needs: [prepare, publish]
-    if: needs.prepare.outputs.dry_run != 'true'
+    # A draft release is not on the site: no badge, no download link, no version the public page cannot serve.
+    if: needs.prepare.outputs.dry_run != 'true' && needs.publish.outputs.published == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
