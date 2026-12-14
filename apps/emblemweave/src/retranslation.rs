@@ -1,4 +1,4 @@
-//! The UNBURGER English retranslation, recognised as what it is.
+//! The UNBURGER English retranslation, recognized as what it is.
 //!
 //! The public release (`rsc-pl/Fire-Emblem-Fortune-Weave-Unburger`, `v0.1.0`)
 //! is a plain RomFS and ExeFS patch in the layout every mod uses, so nothing
@@ -23,7 +23,7 @@
 //! This module only answers the questions the pages ask about that patch: is
 //! this it, which variant is it, is it the patch for this game build, and are
 //! both variants switched on at once. It reads no fixed version string, so a
-//! later release with the same layout is recognised the same way.
+//! later release with the same layout is recognized the same way.
 
 use std::path::Path;
 
@@ -64,7 +64,7 @@ impl Variant {
     }
 }
 
-/// What a recognised copy holds, from its files.
+/// What a recognized copy holds, from its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
     /// The variant its name gives, when the name gives one.
@@ -462,7 +462,7 @@ fn shared_files(a: &Mod, b: &Mod) -> usize {
     pb.iter().filter(|p| have.contains(p)).count()
 }
 
-/// Switch the translation to `to`: that variant on, every other recognised
+/// Switch the translation to `to`: that variant on, every other recognized
 /// copy off. Each copy is its own folder and a switched-off one is skipped by
 /// the engine, so no file of the other variant stays in play. The ExeFS copy is
 /// part of the folder too, so the build sees the variant that is left.
@@ -839,7 +839,7 @@ mod tests {
         assert!(variant_pairs(&findings(&after, Some(BID))).is_empty());
     }
 
-    /// Each variant on its own is recognised and on, and is no clash at all.
+    /// Each variant on its own is recognized and on, and is no clash at all.
     /// The build its patch is named after is the required build: the same copy
     /// against another build says which build it needs.
     #[test]
@@ -1091,7 +1091,7 @@ mod tests {
                 .expect("the installed mod is listed");
             assert_eq!(m.kind, Kind::Combined);
             assert!(m.enabled, "{}: a new install is on", m.info.title);
-            let s = inspect(&m).expect("the installed copy is recognised");
+            let s = inspect(&m).expect("the installed copy is recognized");
             assert_eq!(s.messages, 519, "the release's message tables");
             assert_eq!(
                 s.build.as_deref(),

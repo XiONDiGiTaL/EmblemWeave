@@ -110,7 +110,7 @@ namespace SpirvHarness
                 _ => TessSpacing.EqualSpacing,
             };
             if (prim is not (0x4 or 0x7 or 0x8e7a) || spacing is not (0x202 or 0x8e7b or 0x8e7c) || order is not (0x900 or 0x901))
-                lock (messages) messages.Add($"tessellation layout not recognised: control +0x58 0x{prim:x} +0x5c 0x{spacing:x} +0x64 0x{order:x}");
+                lock (messages) messages.Add($"tessellation layout not recognized: control +0x58 0x{prim:x} +0x5c 0x{spacing:x} +0x64 0x{order:x}");
             return (pt, sp, order == 0x900);
         }
 

@@ -242,7 +242,7 @@ class Fn:
             return SET(rt, 1, 'c->fpcr')
         if (w & 0xffffffe0) == 0xd53b4420:               # mrs xt, fpsr
             return SET(rt, 1, 'c->fpsr')
-        if (w & 0xffffffe0) == 0xd51b4400:               # msr fpcr, xt   (stored, not honoured: docs/GAPS.md)
+        if (w & 0xffffffe0) == 0xd51b4400:               # msr fpcr, xt   (stored, not honored: docs/GAPS.md)
             return 'c->fpcr = %s & 0x07f70000ULL;' % X(rt)      # the bits a Cortex-A57 implements
         if (w & 0xffffffe0) == 0xd51b4420:               # msr fpsr, xt
             return 'c->fpsr = %s & 0xf800009fULL;' % X(rt)
@@ -641,7 +641,7 @@ class Fn:
                     return setf('fp_sqrt%d(%s)' % (nbits, a))
                 if op in (4, 5):
                     tf, tt = ('df[0]', 'double') if op == 5 else ('f[0]', 'float')
-                    # FCVT single <-> double: a signalling NaN is quietened on the bit patterns (fp_s2d / fp_d2s, fpexact.h)
+                    # FCVT single <-> double: a signaling NaN is quietened on the bit patterns (fp_s2d / fp_d2s, fpexact.h)
                     return '{ %s t = %s(%s); vzero(&c->v[%d]); c->v[%d].%s = t; }' % (tt, 'fp_s2d' if op == 5 else 'fp_d2s', a, rd, rd, tf)
                 # FRINTN (8) nearest-even, FRINTP (9) ceiling, FRINTM (10) floor, FRINTZ (11) towards zero,
                 # FRINTA (12) nearest ties away, FRINTX (14) and FRINTI (15) the current mode = nearest-even

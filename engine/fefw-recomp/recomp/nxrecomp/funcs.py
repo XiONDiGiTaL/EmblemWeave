@@ -30,7 +30,7 @@ def sext(v, n):
     return v - (1 << n) if v & (1 << (n - 1)) else v
 
 
-def analyse(img):
+def analyze(img):
     """(rows, stats): rows are dicts start/end/src/end_from/names, offsets module-relative."""
     ts = img.text_start
     te = img.text_start + img.text_size
@@ -171,7 +171,7 @@ def main(argv=None):
         img = Image.from_static_elf(a.input)
     else:
         sys.exit('not an NSO or an ELF file: magic %r' % data[:4])
-    rows, stats = analyse(img)
+    rows, stats = analyze(img)
     print('module: %s  base 0x%x  text 0x%x size 0x%x' % (img.name, img.base, img.text_start, img.text_size))
     for k, v in stats.items():
         print('%s: %s' % (k, v))

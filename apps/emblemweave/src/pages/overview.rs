@@ -113,7 +113,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let missing = if host_builds { crate::engine::missing_tools() } else { Vec::new() };
                     let damage = if cfg!(windows) { crate::portable::damage() } else { Vec::new() };
                     let fetch = crate::portable::fetch_status();
-                    let (text, colour) = if building {
+                    let (text, color) = if building {
                         ("Building the game from your dump; progress is in the status bar and on Diagnostics.".to_string(), p.body)
                     } else if fetch.running {
                         (
@@ -147,7 +147,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         ("Not built yet: press Build the game. It runs once, on this PC, from your own dump.".to_string(), p.warn)
                     };
-                    ui.label(RichText::new(text).size(12.5).color(colour));
+                    ui.label(RichText::new(text).size(12.5).color(color));
                     // An antivirus quarantine removes individual files but leaves the carried-toolchain stamps, so without
                     // this report the first sign was a build that failed at its first link or .rc compile (issue #116).
                     if !building && !damage.is_empty() {
@@ -432,7 +432,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(RichText::new(&a.at).font(theme::mono(11.5)).color(p.muted));
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&a.text).size(13.0).color(a.tone.colour(&p)),
+                            RichText::new(&a.text).size(13.0).color(a.tone.color(&p)),
                         )
                         .wrap(),
                     );
@@ -475,7 +475,7 @@ fn card(
         ui.label(
             crate::i18n::text(value)
                 .font(theme::display(20.0))
-                .color(tone.colour(p)),
+                .color(tone.color(p)),
         );
         ui.add_space(2.0);
         ui.label(crate::i18n::text(detail).size(12.5).color(p.body));
@@ -637,7 +637,7 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
             ui.label(crate::i18n::text("Steam").color(p.muted));
             // Either engine can be a non-Steam game: a native Linux archive ships
             // `release/fefw`, and Steam starts that file directly. Asking only for
-            // `fefw.exe` greyed the button out on every native install.
+            // `fefw.exe` grayed the button out on every native install.
             let exe = crate::engine::root().map(|r| crate::engine::game_exe(&r));
             let can_add = exe.as_ref().is_some_and(|e| e.is_file());
             let native = exe.as_deref().is_some_and(crate::linux::is_native_exe);
@@ -749,7 +749,7 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
         .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-18.0, 54.0))
         .order(egui::Order::Foreground)
         // This is a notice, not a tool window: dragging it would move the comparison away from the edge it belongs to
-        // and can leave it half off-screen. The other popups keep their existing behaviour.
+        // and can leave it half off-screen. The other popups keep their existing behavior.
         .movable(kind != Popup::BuildChanges);
     area.show(ctx, |ui| {
         let frame = egui::Frame::new()
@@ -792,7 +792,7 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         ui.painter().hline(rule.x_range(), rule.top(), egui::Stroke::new(1.0_f32, p.line));
                         ui.add_space(theme::SPACE_S);
                         // egui's default scrollbar is a 2 px dormant line that nearly disappears against this
-                        // surface. A solid, accent-coloured bar makes the scrollable body legible at a glance.
+                        // surface. A solid, accent-colored bar makes the scrollable body legible at a glance.
                         let style = ui.style_mut();
                         style.spacing.scroll.floating = false;
                         style.spacing.scroll.bar_width = 8.0;

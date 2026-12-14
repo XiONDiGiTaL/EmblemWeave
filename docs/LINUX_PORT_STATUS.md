@@ -25,7 +25,7 @@ compilation and unit tests; it is not a runtime verification.
 | Linux `.tar.gz` packaging | Release verified | 213 files in 29 folders, 110 MB, `verify_archive.py` clean, `sha256sum -c` OK, two runs gave one digest; an engine-backed archive carries the required `tools/proton_validation.sh` |
 | Linux launcher on a desktop | Runtime verified (WSLg) | 1440x900 window, `WM_DELETE_WINDOW` close exits 0, `data/config.json` with 24 keys |
 | Linux CI job | Launcher, platform, runtime and native game link | `.github/workflows/linux.yml` builds/tests the release launcher and packages it, builds the full portable runtime and its tests, and now configures/links/runs the native `fefw` with stub module tables (no dump in public CI) |
-| Native Linux runtime base | Build, link and tests verified | clang 21.1.8, CMake 4.2.3, Ninja 1.13.2: runtime build, 6.3 MB `libnxrt.a`, 3.9 MB `nxrt_linux_link_check` that initialised ABI 3 and shut down cleanly; 61/61 CTest groups passed after the SDL3 audio group was added (59 before); 65/65 on 2026-12-10. [Pipeline map](LINUX_BUILD_PIPELINE.md) |
+| Native Linux runtime base | Build, link and tests verified | clang 21.1.8, CMake 4.2.3, Ninja 1.13.2: runtime build, 6.3 MB `libnxrt.a`, 3.9 MB `nxrt_linux_link_check` that initialized ABI 3 and shut down cleanly; 61/61 CTest groups passed after the SDL3 audio group was added (59 before); 65/65 on 2026-12-10. [Pipeline map](LINUX_BUILD_PIPELINE.md) |
 | Native lifted modules | Build and link verified | All six modules lifted natively with 0 untranslated instructions; six ELF static archives built by `build_game.sh`; `fefw_link_check` reports every `NxModule` table and ABI 3 `ok` |
 | Native Linux graphics | Build and start verified | `nxrt_gfx` and the ASTC-to-BC7 transcoder compile from source with Vulkan; `fefw --list-gpus` enumerates llvmpipe through lavapipe. No real-GPU presentation or frame test |
 | Native game executable | Build, link and headless start verified | `fefw` is a 186 MB unstripped ELF PIE; `ldd` has no unresolved library. A headless boot reaches ABI 3, registers 57 SVC handlers and stops at the missing RomFS (no dump on this host). Not a gameplay test |
@@ -108,7 +108,7 @@ SDL3 3.4.22.
   freeze can lose a guest write during a pin (issue 97). In this mode the driver pins the guest's own pages, so
   there is no separate copy for a write to land beside, but only a play session can prove that. The freeze is therefore
   left out on AMD only (`vendorID 0x1002`, RADV); NVIDIA, Intel and every other driver keep it, because they accept the
-  read-only mapping and the freeze is their defence against that write. Those drivers were not measured.
+  read-only mapping and the freeze is their defense against that write. Those drivers were not measured.
 * **The launcher writes the flag, so Play needs no hand-edited ini.** Graphics → Engine memory → **Private game heap**
   (`Graphics::heap_import_private`) is on by default on Linux and off on Windows. The native build writes
   `[memory] heap_import_private` into the `fefw.ini` it creates, Play rewrites the key into an ini an older build
@@ -116,7 +116,7 @@ SDL3 3.4.22.
   next Play; no rebuild is needed.
 * **A play session through the tutorial holds 60 fps, with the right picture, clean audio and working saves.** The
   same native binary and dump ran past the boot screen into the opening cutscenes, the character creator and the
-  tutorial battle. The picture was correct in all three: no missing or wrong textures, no swapped colours, no black
+  tutorial battle. The picture was correct in all three: no missing or wrong textures, no swapped colors, no black
   frames. The frame rate stayed at 60 fps. Audio ran at 48 kHz with 0 dropped voices. The first cold run logged
   1,069 underruns, where the sink starved while the shader cache filled; no run after it logged one. The game wrote
   its saves as `save/account/.../000/Global` and `000/Auto`, and read them back, with the same names the Windows
@@ -249,7 +249,7 @@ builds natively after the cheat and overlay work:
   reports 7 passed, 0 failed. Windows `cargo check` also exits 0 after the shared `engine.rs`/`exe_defect` changes.
 * **Still not verified:** real GPU presentation, windowing, real audio playback (the SDL3 sink is built and its no-server
   fallback is tested), controller, saves in the game, Steam/Proton, Deck hardware, and a full GUI native build. The headless run proves linking, ELF loading, Vulkan
-  enumeration and runtime initialisation only.
+  enumeration and runtime initialization only.
 
 ## 2026-12-03 — native recompiler wrapper and ELF guest code
 
@@ -284,7 +284,7 @@ builds natively after the cheat and overlay work:
   its output as a game build.
 * **Results (WSL2 Ubuntu 26.04, clang 21.1.8, CMake 4.2.3, Ninja 1.13.2, x86-64):** configure succeeded; 118
   build steps produced `libnxrt.a` (6.3 MB) and `nxrt_linux_link_check` (3.9 MB); the smoke ELF printed
-  `runtime linked and initialised (recomp/include/nxrecomp/ctx.h, ABI version 3)`; 59/59 CTest groups passed in
+  `runtime linked and initialized (recomp/include/nxrecomp/ctx.h, ABI version 3)`; 59/59 CTest groups passed in
   15.68 s. The groups include the platform self-test, runtime E2E, EH, loader, IPC, services and `fefw_sort`.
 * **What is still absent:** `nxrt_gfx` is not in the Linux build, there is no SDL3 audio sink, the six lifted
   libraries are still COFF/MSVC objects, `fefw_main.cpp` is Win32-only, and the launcher still refuses native
@@ -540,7 +540,7 @@ rejected for now:
   Proton prefix, and write Steam's `shortcuts.vdf` under `~/.local/share/Steam`. Inside the sandbox that needs broad
   filesystem overrides, and it needs a shared-module runtime build the project does not produce.
 * **`.deb`/`.rpm`** would suit a prebuilt engine; today the payload is a launcher plus an engine the player builds,
-  and a system package fights the portable first-run behaviour.
+  and a system package fights the portable first-run behavior.
 
 ## Blockers requiring intervention
 

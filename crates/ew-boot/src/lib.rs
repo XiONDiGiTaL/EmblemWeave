@@ -242,7 +242,7 @@ impl Module {
     /// The calls nnSdk's `nn::init::Start` makes into a program module, in
     /// order, as far as this module provides them: `nninitStartup` (which sets
     /// up the allocator the static constructors use), the module's own entry
-    /// (relocation protection and C++ static initialisation), then `nnMain`.
+    /// (relocation protection and C++ static initialization), then `nnMain`.
     pub fn startup_sequence(&self) -> Vec<(String, u64)> {
         let mut seq = Vec::new();
         if let Some(a) = self.imports.export("nninitStartup") {
@@ -315,12 +315,12 @@ pub struct BootOptions {
     /// do not have one pass 0 and read the fault instead of guessing.
     pub x0: u64,
     /// Functions to call, in order, each time the previous one returns. This is
-    /// how the run follows nnSdk's `nn::init::Start`: module initialisation,
+    /// how the run follows nnSdk's `nn::init::Start`: module initialization,
     /// then `nnMain`, on one continuous guest state.
     pub then: Vec<(String, u64)>,
     /// Name of the first phase, for the report.
     pub entry_name: String,
-    /// Bytes of guest heap arena. The memory is zero-initialised, which the
+    /// Bytes of guest heap arena. The memory is zero-initialized, which the
     /// host OS commits lazily, so an untouched gigabyte costs nothing.
     pub heap_bytes: u64,
     /// The user's extracted romfs, mounted read-only by `nn::fs::MountRom`.
@@ -420,7 +420,7 @@ pub enum Stop {
     Deadlock { waits: String },
     /// Every guest thread, including the main thread, has exited.
     AllThreadsExited,
-    /// The caller cancelled the run.
+    /// The caller canceled the run.
     Cancelled,
     /// One function ran its per-entry budget without leaving, which means a spin
     /// loop or a block set that does not contain the exit.
@@ -451,7 +451,7 @@ impl Stop {
                 format!("deadlock: every guest thread is waiting ({waits})")
             }
             Stop::AllThreadsExited => "every guest thread exited".to_string(),
-            Stop::Cancelled => "cancelled by the user".to_string(),
+            Stop::Cancelled => "canceled by the user".to_string(),
             Stop::LeftText {
                 pc,
                 from,
@@ -738,7 +738,7 @@ pub fn boot_with(
     }
 
     // Bind every jump slot to its own stub. This is the loader's job in the real
-    // system; here the stub address is how the dispatcher recognises an import
+    // system; here the stub address is how the dispatcher recognizes an import
     // call and can name it instead of jumping to zero.
     for (i, import) in jumps.iter().enumerate() {
         let target = main_binds[i].unwrap_or(stub_base + i as u64 * 16);
@@ -952,7 +952,7 @@ pub fn boot_with(
     let mut queue: std::collections::VecDeque<(String, u64)> = opts.then.iter().cloned().collect();
     let mut phases: Vec<String> = Vec::new();
     let mut phase = opts.entry_name.clone();
-    // Libraries initialise first, as the loader does before any program code
+    // Libraries initialize first, as the loader does before any program code
     // runs: each library's DT_INIT constructs its static objects.
     let lib_inits: Vec<(String, u64)> = placed
         .iter()

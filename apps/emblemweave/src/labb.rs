@@ -516,14 +516,14 @@ pub struct Sample {
 }
 
 /// A benchmark session records engine snapshots; it never owns GPU resources or
-/// changes the engine configuration, so cancelling it needs no GPU teardown.
+/// changes the engine configuration, so canceling it needs no GPU teardown.
 #[derive(Debug, Clone)]
 pub struct Recorder {
     pub mode: Mode,
     pub started_ms: u64,
     pub active_since_ms: Option<u64>,
     pub samples: Vec<Sample>,
-    pub cancelled: bool,
+    pub canceled: bool,
 }
 
 impl Recorder {
@@ -533,7 +533,7 @@ impl Recorder {
             started_ms: now_ms,
             active_since_ms: None,
             samples: Vec::new(),
-            cancelled: false,
+            canceled: false,
         }
     }
 
@@ -584,7 +584,7 @@ impl Recorder {
     }
 
     pub fn cancel(&mut self) {
-        self.cancelled = true;
+        self.canceled = true;
         self.samples.clear();
     }
 }
@@ -2086,7 +2086,7 @@ pub fn delete_partial_soak(path: &Path) {
     }
 }
 
-/// Advance a run, finalise it when the target or the game ends, and persist the
+/// Advance a run, finalize it when the target or the game ends, and persist the
 /// result. Called from the launcher's frame loop, not from the page, so leaving
 /// Performance Lab does not lose an extended run.
 pub fn tick(ui: &mut Ui, config: &Config) {
@@ -2567,7 +2567,7 @@ mod tests {
         r.observe(2000, &status, &memory::Snapshot::default(), None, None);
         assert_eq!(r.samples.len(), 1);
         r.cancel();
-        assert!(r.cancelled);
+        assert!(r.canceled);
         assert!(r.samples.is_empty());
         assert!(summarize(&r.samples, SoakTotals::unavailable())
             .unavailable

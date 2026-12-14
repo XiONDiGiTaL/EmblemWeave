@@ -23,8 +23,8 @@ The probe does not alter the game: it opens it read-only, and the scan is the sa
 | Run | Configuration | Result |
 | --- | --- | --- |
 | Normal (8 consecutive runs) | product defaults: 2 GB fallback cap, 8 threads, 30 s deadline | **0.80 s each**, 182–184 reads, 2,147,480,992 bytes, **slowest read 10–15 ms**, read time 0.26–0.32 s (36–44 % of the scan), 60 fps with two frames at 55.8 |
-| Uncapped (0.1.42 behaviour) | `max_fallback_bytes` raised to 64 GB, 8 threads | **31.4 s, timed out at 31.3 s**, 4,762 reads, **30.8 GB** read, **slowest read 20.247 s at `0x1bd46d000`**, 0 units, fps **6.9 and 6.4** |
-| Cancel | 8 threads, cancel after 0.15 s | returned in 0.20 s, `cancelled=true`, zero reads, `scan_outcome` = “Scan cancelled by user” |
+| Uncapped (0.1.42 behavior) | `max_fallback_bytes` raised to 64 GB, 8 threads | **31.4 s, timed out at 31.3 s**, 4,762 reads, **30.8 GB** read, **slowest read 20.247 s at `0x1bd46d000`**, 0 units, fps **6.9 and 6.4** |
+| Cancel | 8 threads, cancel after 0.15 s | returned in 0.20 s, `canceled=true`, zero reads, `scan_outcome` = “Scan canceled by user” |
 | Deadline | 1 thread, 0.2 s timeout | returned in 0.40 s, `timed_out=true` after 15 reads / 80 MB |
 | Device loss | 1 thread, game terminated at 1.2 s | returned in 0.20 s, `device_lost=true`, `scan_outcome` = “The game closed during the scan; no partial results were used.” |
 
@@ -63,7 +63,7 @@ BLOCKED addr=0x7600960000 len=35848192 in flight 8.183s;
 - **Read-only:** the child opens the game with `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` rights through the same
   `Process` type; it never writes. Killing it cannot corrupt the game, the save or the save volume.
 - **Fallback:** if the helper cannot be started (no executable, restricted machine), the launcher runs the in-process
-  scan exactly as before, with the uninterruptible-read behaviour. The UI and result handling are unchanged.
+  scan exactly as before, with the uninterruptible-read behavior. The UI and result handling are unchanged.
 
 ## 4. Tests against the real game
 
@@ -72,7 +72,7 @@ All tests are `#[ignore]` and require a running `fefw.exe` plus `EW_HELPER_EXE` 
 | Test | Result |
 | --- | --- |
 | `supervised_scan_matches_the_in_process_scan_and_reaps_the_helper` | **PASS** — direct and supervised scans returned the same address list (empty in the field at that time), supervised took 7.25 s, a second scan started immediately, no helper left running |
-| `cancel_mid_scan_terminates_the_helper_promptly` | **PASS** — cancel at 1.0 s returned in 1.05 s with `cancelled=true` and no helper left |
+| `cancel_mid_scan_terminates_the_helper_promptly` | **PASS** — cancel at 1.0 s returned in 1.05 s with `canceled=true` and no helper left |
 | `the_deadline_kills_a_helper_that_is_stuck_in_a_read` | **PASS** — 0.5 s deadline returned in 1.44 s (deadline + grace) with `timed_out=true`, 146/956 pieces |
 | `the_game_exiting_mid_scan_is_device_lost_and_reaps_the_helper` | **PASS** — the game was terminated at 1.0 s; the scan returned in 1.29 s with `device_lost=true`, 115/957 pieces, no helper left |
 
@@ -87,7 +87,7 @@ After every run, `tasklist` showed no `EmblemWeave.exe` child: the job is reaped
 - The 20 s read was observed in one uncapped run; other uncapped runs finished in ~3 s. Whether a read blocks depends
   on what the game is doing with that page, which is exactly why the supervisor must not rely on the read returning.
 - Windows only, x86-64 (the page is Windows-only). The POSIX path returns a disconnected scan as before.
-- The in-process fallback keeps the old behaviour when the helper cannot start; that path is what the earlier audit
+- The in-process fallback keeps the old behavior when the helper cannot start; that path is what the earlier audit
   described.
 
 ## 6. What changed in the product

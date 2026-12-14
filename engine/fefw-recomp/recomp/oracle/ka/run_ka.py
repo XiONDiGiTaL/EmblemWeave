@@ -277,7 +277,7 @@ def translate(case):
 
     body, bases = [], []
     if any(op[0] == 'SETFPCR' and op[1] & 0xFFFFFFFF for op in ops):
-        body.append(('ka_case_fpcr();', None))     # a non-zero FPCR: a failure here is FPCR-not-honoured
+        body.append(('ka_case_fpcr();', None))     # a non-zero FPCR: a failure here is FPCR-not-honored
     win = None                      # base of the window the ops use, None when none is set
     fpsr_read = False               # an executed mrs of FPSR came before this point
     for op in ops:
@@ -528,11 +528,11 @@ def main():
     if r.returncode and seen == n_cases:
         print('the runner exited %d' % r.returncode)
     reason_text = ', '.join('%s: %d' % kv for kv in sorted(reasons.items())) or 'none'
-    print('ka: %d cases pass, %d fail, %d skipped (%s), %d FPSR-not-modelled, %d FPCR-not-honoured' % (
+    print('ka: %d cases pass, %d fail, %d skipped (%s), %d FPSR-not-modeled, %d FPCR-not-honored' % (
         results['PASS'], results['FAIL'], results['SKIP'], reason_text, results['FPSR-NOT-MODELLED'],
         results['FPCR-NOT-HONOURED']))
     if fpcr_names:
-        print('FPCR-not-honoured (a documented gap: the lifted FP code ignores FPCR): ' + '; '.join(fpcr_names))
+        print('FPCR-not-honored (a documented gap: the lifted FP code ignores FPCR): ' + '; '.join(fpcr_names))
     sys.exit(0 if results['FAIL'] == 0 and r.returncode == 0 else 1)
 
 

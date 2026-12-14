@@ -8,9 +8,9 @@
    Enclosed regions that are compact, bright and flat become background; long
    thin runs (the silver rail along the bar) stay.
 3. Around the background (grown a few pixels to take in antialiased edges),
-   colour-to-alpha against white turns the soft edge into transparency, and
+   color-to-alpha against white turns the soft edge into transparency, and
    only a narrow halo next to the logo keeps any alpha, so the backdrop's faint
-   grey gradient does not survive as a haze.
+   gray gradient does not survive as a haze.
 
 Usage: python tools/cutout_logo.py <render> <out.png>
 """
@@ -95,9 +95,9 @@ unmixed = np.clip((rgb - 255.0 * (1.0 - safe)) / safe, 0, 255)
 alpha = np.where(edge, a, 1.0)
 alpha = np.where(bg & ~halo, 0.0, alpha)
 alpha = np.where(alpha < 0.05, 0.0, alpha)
-colour = np.where(edge[..., None], unmixed, rgb)
+color = np.where(edge[..., None], unmixed, rgb)
 
-rgba = np.dstack([colour, alpha * 255.0]).astype(np.uint8)
+rgba = np.dstack([color, alpha * 255.0]).astype(np.uint8)
 img = Image.fromarray(rgba, "RGBA")
 img = img.crop(img.getbbox())
 img.save(out)

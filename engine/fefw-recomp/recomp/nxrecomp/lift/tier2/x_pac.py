@@ -2,12 +2,12 @@
 """Tier-2 handlers for pointer authentication (register forms) and the MTE tag stores. A method named i_<mnemonic> here
 OVERRIDES the same-named handler of the ported mixins (this class comes first in Tier2's base list).
 
-Pointer authentication is not modelled (the console's CPU has none): PAC* sign nothing and AUT* never fail, so both leave
+Pointer authentication is not modeled (the console's CPU has none): PAC* sign nothing and AUT* never fail, so both leave
 the pointer unchanged, and XPAC* has no code to strip. This is the register-form counterpart of the hint-space PACIASP /
 AUTIASP / XPACLRI (no-ops in tier 1) and of RETAA / RETAB (lifted as RET). PACGA yields 0 (the generic code is never
 checked, so any value does).
 
-MTE is not modelled: a tag store changes no data; STZG / STZ2G zero the 16 / 32 bytes of the granule(s) at the address
+MTE is not modeled: a tag store changes no data; STZG / STZ2G zero the 16 / 32 bytes of the granule(s) at the address
 (rounded down to 16) and ST2G / STZ2G cover two granules. The pre- and post-indexed forms write the base register back."""
 from capstone import arm64_const as A
 

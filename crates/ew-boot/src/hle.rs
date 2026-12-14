@@ -2,10 +2,10 @@
 //!
 //! Every entry here is a claim that the host can provide the exact semantics of
 //! that symbol, so the set is deliberately small: the C memory and string
-//! routines, whose behaviour is fully specified. Anything else stays
+//! routines, whose behavior is fully specified. Anything else stays
 //! unimplemented and stops the run with its name.
 //!
-//! Two Nintendo runtime initialisers are also modelled, and both are marked as
+//! Two Nintendo runtime initialisers are also modeled, and both are marked as
 //! assumptions rather than facts, because their exact side effects live in a
 //! module this project does not translate yet.
 
@@ -101,7 +101,7 @@ impl HostServices {
 
         // nn::ro memory protection. The flat guest address space has no page
         // permissions, so protecting RELRO cannot fail and has nothing to do;
-        // reporting success is the exact behaviour in this memory model, not a
+        // reporting success is the exact behavior in this memory model, not a
         // shortcut around a missing feature.
         s.register_prefix(
             "_ZN2nn2ro12ProtectRelroE",
@@ -116,7 +116,7 @@ impl HostServices {
 
         // C runtime registration. The host never exits through the guest's
         // exit path, so registering a handler and returning success is the
-        // complete behaviour available in this model.
+        // complete behavior available in this model.
         for name in ["atexit", "at_quick_exit", "__cxa_finalize"] {
             s.register(
                 name,

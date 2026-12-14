@@ -11,7 +11,7 @@
 //! br    x9
 //! ```
 //!
-//! This module recognises that shape in a decoded instruction window and reads
+//! This module recognizes that shape in a decoded instruction window and reads
 //! the actual entries out of the text image, so an indirect `br` becomes a set
 //! of concrete successor blocks. Anything that does not fit is left alone and
 //! reported as an unresolved edge: a wrong table would silently corrupt the
@@ -215,7 +215,7 @@ pub fn detect(text: &[u8], segments: Segments, known: &Known, insns: &[Insn]) ->
     detect_with_reason(text, segments, known, insns).ok()
 }
 
-/// Why a `br` was not recognised as a jump table. Reported by the `ew-tables`
+/// Why a `br` was not recognized as a jump table. Reported by the `ew-tables`
 /// diagnostic so a missing instruction pattern is measured, not guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unresolved {

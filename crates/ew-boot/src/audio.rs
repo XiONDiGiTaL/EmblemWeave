@@ -152,7 +152,7 @@ fn ok(_state: &mut State) -> HostResult {
 }
 
 /// `AcquireAudioOutputDeviceNotification(os::SystemEvent*)`: the output
-/// device never changes on the host, so the event is never signalled.
+/// device never changes on the host, so the event is never signaled.
 fn device_notification(state: &mut State) -> HostResult {
     match crate::threads::init_timer_event(state, state.x[0], true) {
         Ok(()) => HostResult::Returned(OK),
@@ -197,7 +197,7 @@ pub fn register(s: &mut HostServices) {
         ("audio:IAudioRenderer::RequestUpdate", crate::audio_update::request_update, "voices play forward in time; wave buffers are released as they finish"),
         ("audio:IAudioRenderer::unimplemented", unimplemented_service, "any other renderer service call stops the run"),
         ("_ZN2nn5audio29ExecuteAudioRendererRenderingENS0_19AudioRendererHandleE", ok, "accepted; nothing is mixed yet"),
-        ("_ZN2nn5audio36AcquireAudioOutputDeviceNotificationEPNS_2os11SystemEventE", device_notification, "never signalled: the output device does not change"),
+        ("_ZN2nn5audio36AcquireAudioOutputDeviceNotificationEPNS_2os11SystemEventE", device_notification, "never signaled: the output device does not change"),
         ("_ZN2nn5audio25ListAudioOutputDeviceNameEPNS0_15AudioDeviceNameEi", list_devices, "one output device"),
         ("_ZN2nn5audio30GetActiveAudioOutputDeviceNameEPNS0_15AudioDeviceNameE", active_device, "the one output device"),
         ("_ZN2nn5audio26SetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameEf", ok, "accepted"),

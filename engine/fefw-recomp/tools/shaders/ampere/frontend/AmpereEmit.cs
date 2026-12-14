@@ -1155,7 +1155,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             if (o[0].Kind != OperandKind.Reg) throw Unsup("destination");
             if (IsPredKind(o[1])) throw Unsup("predicate destination");
             // .CENTROID samples at the covered centroid of a multisampled pixel; Ryujinx's Maxwell IPA decodes the sample mode (Msi)
-            // and ignores it, so the input is read as at the pixel centre, which equals centroid without multisampling (Mario Kart
+            // and ignores it, so the input is read as at the pixel center, which equals centroid without multisampling (Mario Kart
             // World: nearly every fragment shader).
             if (Has(i, "OFFSET") || Has(i, "SAT")) throw Unsup("interpolation mode");
             (int reg, int imm) = AttrAddress(o[1]);
@@ -1693,7 +1693,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
         static void EmitFswzaddAmpere(EmitterContext ctx, SassInst i)
         {
             // FSWZADD Rd, Ra, Rb, ops: per quad lane l, Rd = Ra op_l Rb with op_l = bits 32 + 2l..33 + 2l (0 a+b, 1 b-a, 2 a-b,
-            // 3 b): Ryujinx's Maxwell SwizzleAdd (same per-lane op table). The neighbour value comes from a SHFL before it.
+            // 3 b): Ryujinx's Maxwell SwizzleAdd (same per-lane op table). The neighbor value comes from a SHFL before it.
             IReadOnlyList<Op> o = i.Operands;
             int ops = (int)((i.Lo >> 32) & 0xff);
             Dst(ctx, o[0], ctx.FPSwizzleAdd(Src(ctx, o[1]), Src(ctx, o[2]), ops));

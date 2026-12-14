@@ -1,7 +1,7 @@
 # Code adapted from other projects
 
 EmblemWeave is GPL-3.0-only. This file lists source code adapted from other free-software projects, with where it came from and
-under which licence. Libraries used as dependencies are listed in [LEGAL.md](LEGAL.md).
+under which license. Libraries used as dependencies are listed in [LEGAL.md](LEGAL.md).
 
 ## fefw-recomp
 

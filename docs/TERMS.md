@@ -14,7 +14,7 @@ by Nintendo, Intelligent Systems, or any of their subsidiaries or partners.
 "Fire Emblem", "Fortune's Weave", Nintendo Switch, and related names, logos and
 marks are the property of their respective owners. They are used only to
 identify the software this project interoperates with. Their use does not grant
-any licence to them, and this project claims no ownership of them.
+any license to them, and this project claims no ownership of them.
 
 ## Bring your own game
 
@@ -36,8 +36,8 @@ on your machine; they must not be redistributed.
 
 EmblemWeave is free software under the GNU General Public License, version 3
 only (`GPL-3.0-only`). The source is public so you can inspect it, build it, and
-share it under the same licence. These terms add no non-commercial restriction
-to that licence: the rights the GPL gives you are unchanged.
+share it under the same license. These terms add no non-commercial restriction
+to that license: the rights the GPL gives you are unchanged.
 
 EmblemWeave is not sold, and no payment is required to use it, to receive
 support, to report a problem, or to obtain a release. There is no paid tier, no
@@ -50,7 +50,7 @@ general creator-support page (Buy Me a Coffee). Those contributions support
 XiØN's broader independent software and creative work. They are not payment
 for EmblemWeave, for the game, for Nintendo content, or for any feature or
 access; they do not create a contract for a deliverable,
-and they grant no licence to any third-party intellectual property. They are
+and they grant no license to any third-party intellectual property. They are
 not charitable donations and are not tax-deductible.
 
 ## Changes, availability and support
@@ -63,7 +63,7 @@ continued availability.
 Suggestions, bug reports and contributions are welcome, but they are considered
 at the maintainer's discretion. Opening an issue does not create an obligation
 to implement it. A contribution may be declined, changed, or incorporated under
-the project's licence.
+the project's license.
 
 ## No warranty
 
@@ -90,7 +90,7 @@ law.
 
 ## Third-party software and services
 
-EmblemWeave includes or invokes third-party components with their own licences
+EmblemWeave includes or invokes third-party components with their own licenses
 and terms. `docs/THIRD_PARTY.md` and the notices in `engine/fefw-recomp` name
 them. GitHub, GameBanana, LLVM, AMD, NVIDIA, Intel, Microsoft, Python, and the
 other services and tools mentioned in the documentation are independent of this
@@ -118,5 +118,5 @@ personal data in a public issue.
 
 By submitting code, documentation, artwork, or other material, you confirm that
 you have the right to contribute it and agree that it may be distributed under
-the project's licence. Adapted third-party code must keep its attribution and
-licence notice.
+the project's license. Adapted third-party code must keep its attribution and
+license notice.

@@ -1,6 +1,6 @@
 //! `std::__1::__hash_memory`, which is libc++'s 64-bit cityhash64.
 //!
-//! The title hashes strings during static initialisation, so this has to return
+//! The title hashes strings during static initialization, so this has to return
 //! exactly what libc++ returns: a different value would change the hash tables
 //! the game builds, not just its progress. The implementation below is a direct
 //! port of `__murmur2_or_cityhash<size_t, 64>` from libc++'s

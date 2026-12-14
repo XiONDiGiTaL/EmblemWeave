@@ -234,7 +234,7 @@ Emitted once at build end (success or failure).
 
 #### 9. build_cancelled
 
-Emitted when build is explicitly cancelled.
+Emitted when build is explicitly canceled.
 
 ```json
 {

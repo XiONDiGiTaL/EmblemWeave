@@ -307,8 +307,8 @@ static void put_bits(uint64_t& lo, uint64_t& hi, int pos, int len, uint32_t v) {
 }
 
 // Makes a BC7 block of an opaque source decode to alpha exactly 255 without touching any data channel.
-//   modes 0..3 have no alpha (always 255). Mode 4 (rotation r, 5-bit colour, 6-bit alpha endpoints) and mode 5 (7-bit colour,
-//   8-bit alpha endpoints): the original alpha lives in the alpha slot when r = 0, else in colour slot r (the data channel went
+//   modes 0..3 have no alpha (always 255). Mode 4 (rotation r, 5-bit color, 6-bit alpha endpoints) and mode 5 (7-bit color,
+//   8-bit alpha endpoints): the original alpha lives in the alpha slot when r = 0, else in color slot r (the data channel went
 //   to the alpha slot); that slot's two endpoints are set to all ones, which decodes to 255 whatever the indices say. Mode 6:
 //   A0 = A1 = 127 and both p-bits 1. Mode 7 (alpha 5 bits + p-bit) does not occur for opaque blocks in bc7e; treated like mode 6
 //   would be wrong, so it is left alone (the caller's tests check alpha).
@@ -350,14 +350,14 @@ a2b_status a2b_encode_bc7(uint32_t width, uint32_t height, const uint8_t* rgba, 
     }
 
     // Opaque source blocks must keep alpha exactly 255. Left alone, bc7e (a) stores opaque mode-6 alpha in the shared p-bit
-    // (decodes as 254 half the time) and (b) uses mode 4/5 channel rotation, which swaps a colour channel with alpha, and does
+    // (decodes as 254 half the time) and (b) uses mode 4/5 channel rotation, which swaps a color channel with alpha, and does
     // not pin the swapped-in original alpha (alpha 244..253 on normal maps). The first version of this library therefore turned
     // mode 6 and rotation off for opaque blocks, which costs 2 to 12 dB on two-channel (RG, B = 0) normal maps: rotation is what
     // gives the data channel in the alpha slot its own index set, i.e. a BC5-like encoding. Now opaque blocks are encoded with
     // mode 6 off (pinning it costs more RGB PSNR than the mode gains) and the preset's rotations, and pin_opaque_alpha then
     // fixes the alpha of the result exactly. Rotation on every opaque block costs about 45% more encode time at quality 3 than
     // the first version; limiting it to blocks with a flat channel saved only a fifth of that and lost up to 1.3 dB on
-    // colour textures.
+    // color textures.
     // allow_opaque_mode6: 0 (default) that; 1 raw bc7e output (alpha may drift); 2 the first version (no mode 6, no rotation).
     const int m6 = opt ? opt->allow_opaque_mode6 : 0;
     const bool exact_opaque = m6 != 1;

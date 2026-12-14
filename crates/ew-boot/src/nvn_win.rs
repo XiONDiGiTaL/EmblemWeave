@@ -119,7 +119,7 @@ fn with_window(state: &mut State, f: impl FnOnce(&mut Window) -> u64) -> HostRes
 
 /// `nvnWindowAcquireTexture(NVNwindow*, NVNsync*, int* textureIndex)`: the next
 /// texture in turn. Its previous frame has been presented already, so the sync
-/// is signalled at once.
+/// is signaled at once.
 fn window_acquire_texture(state: &mut State) -> HostResult {
     let (w, sync, out) = (state.x[0], state.x[1], state.x[2]);
     let Some(index) = win(state, |x| {
@@ -136,7 +136,7 @@ fn window_acquire_texture(state: &mut State) -> HostResult {
     state
         .host
         .ext
-        .with::<crate::nvn_mem::Memory, _>(|m| m.signalled.insert(sync, true));
+        .with::<crate::nvn_mem::Memory, _>(|m| m.signaled.insert(sync, true));
     match write_bytes(state, out, &(index as i32).to_le_bytes()) {
         Ok(()) => HostResult::Returned(ACQUIRE_SUCCESS),
         Err(e) => e,
@@ -383,7 +383,7 @@ pub fn register(s: &mut HostServices) {
         (
             "nvnWindowAcquireTexture",
             window_acquire_texture,
-            "next texture in turn, sync signalled",
+            "next texture in turn, sync signaled",
         ),
         (
             "nvnQueuePresentTexture",

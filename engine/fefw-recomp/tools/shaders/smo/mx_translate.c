@@ -699,7 +699,7 @@ static void hres(Mx *e, uint64_t i, const char *expr, int sat, unsigned merge, i
 }
 
 /* ---------------------------------------------------------------- one instruction */
-/* GLSL layout qualifier of an OpenGL internal format usable for images; *cls: 0 float / normalised, 1 unsigned integer, 2 signed integer.
+/* GLSL layout qualifier of an OpenGL internal format usable for images; *cls: 0 float / normalized, 1 unsigned integer, 2 signed integer.
  * NULL when the format is unknown (0) or has no image format qualifier. */
 static const char *img_qualifier(uint16_t fmt, int *cls) {
     static const struct { uint16_t gl; uint8_t cls; const char *q; } t[] = {
@@ -1618,7 +1618,7 @@ static void analyze(Mx *e) {
         int sid = wst[nw];
         for (; pc < e->words; pc++) {
             if ((pc & 3) == 0) continue;
-            if (e->reach[pc]) break;                              /* joins an analysed path (first stack wins, as in suyu) */
+            if (e->reach[pc]) break;                              /* joins an analyzed path (first stack wins, as in suyu) */
             e->reach[pc] = 1; e->stk_of[pc] = (uint16_t)sid;
             uint64_t i = MXW(pc);
             int op = decode(i), never = MXB(i, 16, 3) == 7 && MXB(i, 19, 1), always = MXB(i, 16, 3) == 7 && !MXB(i, 19, 1);
@@ -1849,7 +1849,7 @@ int mx_translate(const MxIn *in, MxOut *out) {
         if (in->stage == MX_VERTEX) {
             int nclip = 0;
             for (int k = 0; k < 8; k++) if (e->clip_out >> k & 1) nclip = k + 1;
-            /* invariant position. A depth pre-pass and the colour pass that tests EQUAL against it run two programs
+            /* invariant position. A depth pre-pass and the color pass that tests EQUAL against it run two programs
              * with the same position code; Maxwell executes it identically, a GLSL compiler may not (contraction, order)
              * unless the output is invariant. Without it SMO's title-screen Mario passed the EQUAL test only at random
              * pixels: black speckles everywhere and no Mario (boot93, pass 11). */

@@ -13,7 +13,7 @@ hardware subgroup requirement. A single module works at Vulkan subgroup sizes
   preserves native votes. REDUX and MATCH use these same ballot/shuffle helpers.
 * MATCH.ANY (32/64-bit values) now builds the per-invocation equality mask;
   MATCH.ALL retains its predicate and all-active-mask-or-zero result.
-* SHFL masks b to five bits, honours UP's clamp as well as the segment, and
+* SHFL masks b to five bits, honors UP's clamp as well as the segment, and
   returns the original value and false predicate when invalid. Wider subgroups
   shuffle from the invocation itself for invalid sources. The native-32 source
   path is preserved. See NVIDIA's [SHFL semantics](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-shfl-sync).

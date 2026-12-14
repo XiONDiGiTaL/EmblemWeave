@@ -12,7 +12,7 @@
 //! corrupt the save or the game state.
 //!
 //! The launcher falls back to the in-process scan when the helper cannot be started, so a locked-down machine still
-//! gets a scan (with the old, uninterruptible-read behaviour).
+//! gets a scan (with the old, uninterruptible-read behavior).
 
 use crate::cheats::{self, ScanCancelToken, ScanProgress, ScanUnitsConfig};
 use std::sync::Mutex;
@@ -32,7 +32,7 @@ fn zero_progress(remaining: f64) -> ScanProgress {
         units_found: 0,
         elapsed_secs: 0.0,
         remaining_secs: remaining,
-        cancelled: false,
+        canceled: false,
         timed_out: false,
         device_lost: false,
         regions_examined: 0,
@@ -69,7 +69,7 @@ pub fn scan_units_supervised(
     publish(progress, &prog);
 
     let Some(mut run) = win::spawn(pid, &config) else {
-        // No second process available: the in-process scan is the old behaviour, including its uninterruptible read.
+        // No second process available: the in-process scan is the old behavior, including its uninterruptible read.
         return match cheats::process::Process::open(pid) {
             Some(p) => cheats::scan_units(&p, config, cancel, progress),
             None => {
@@ -81,7 +81,7 @@ pub fn scan_units_supervised(
     };
 
     let mut final_units: Option<Vec<u64>> = None;
-    let mut cancelled = false;
+    let mut canceled = false;
     let mut timed_out = false;
     let mut lost = false;
 
@@ -103,7 +103,7 @@ pub fn scan_units_supervised(
             break;
         }
         if cancel.is_some_and(ScanCancelToken::is_cancelled) {
-            cancelled = true;
+            canceled = true;
             run.terminate();
             break;
         }
@@ -122,7 +122,7 @@ pub fn scan_units_supervised(
                 }
             }
             if final_units.is_none() {
-                lost = !cancelled && !timed_out;
+                lost = !canceled && !timed_out;
             }
             break;
         }
@@ -138,8 +138,8 @@ pub fn scan_units_supervised(
         .saturating_duration_since(Instant::now())
         .as_secs_f64();
     // A killed helper never reports its own last state; the caller's request wins.
-    prog.cancelled = cancelled || prog.cancelled;
-    prog.timed_out = prog.timed_out || (timed_out && !prog.cancelled);
+    prog.canceled = canceled || prog.canceled;
+    prog.timed_out = prog.timed_out || (timed_out && !prog.canceled);
     prog.device_lost = prog.device_lost || lost;
     publish(progress, &prog);
     (units, prog)
@@ -374,7 +374,7 @@ mod win {
             "units_found": p.units_found,
             "elapsed_secs": p.elapsed_secs,
             "remaining_secs": p.remaining_secs,
-            "cancelled": p.cancelled,
+            "canceled": p.canceled,
             "timed_out": p.timed_out,
             "device_lost": p.device_lost,
             "regions_examined": p.regions_examined,
@@ -403,7 +403,7 @@ mod win {
             units_found: g("units_found").as_u64().unwrap_or(0) as usize,
             elapsed_secs: g("elapsed_secs").as_f64().unwrap_or(0.0),
             remaining_secs: g("remaining_secs").as_f64().unwrap_or(0.0),
-            cancelled: g("cancelled").as_bool().unwrap_or(false),
+            canceled: g("canceled").as_bool().unwrap_or(false),
             timed_out: g("timed_out").as_bool().unwrap_or(false),
             device_lost: g("device_lost").as_bool().unwrap_or(false),
             regions_examined: g("regions_examined").as_u64().unwrap_or(0) as usize,
@@ -505,7 +505,7 @@ mod tests {
             direct.len(),
             units.len()
         );
-        assert!(!prog.device_lost && !prog.timed_out && !prog.cancelled);
+        assert!(!prog.device_lost && !prog.timed_out && !prog.canceled);
         assert_eq!(
             units, direct,
             "the helper returns the same addresses as the in-process scan"
@@ -539,10 +539,10 @@ mod tests {
         let (units, prog) = scan_units_supervised(pid, config(30.0, 64 << 30), Some(&cancel), None);
         let took = start.elapsed().as_secs_f64();
         eprintln!(
-            "cancelled units={} taken={took:.2}s progress={prog:?}",
+            "canceled units={} taken={took:.2}s progress={prog:?}",
             units.len()
         );
-        assert!(prog.cancelled, "the scan reports the cancellation");
+        assert!(prog.canceled, "the scan reports the cancellation");
         assert!(
             took < 6.0,
             "a cancel must not wait for a blocked read (took {took:.2}s)"

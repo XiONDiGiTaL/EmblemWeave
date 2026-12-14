@@ -102,7 +102,7 @@ static inline int ew_mrs(Cpu *cpu, ew_u64 pc, ew_u32 reg, ew_u64 *out)
     case 0x5A10: *out = (ew_u64)cpu->nzcv << 28; return 1;
     case 0x5801: *out = 0x8444C004ULL; return 1;         /* ctr_el0 */
     case 0x5807: *out = 4; return 1;                     /* dczid_el0 */
-    default: ew_halt(cpu, pc, "mrs from a system register that is not modelled"); return 0;
+    default: ew_halt(cpu, pc, "mrs from a system register that is not modeled"); return 0;
     }
 }
 
@@ -113,7 +113,7 @@ static inline int ew_msr(Cpu *cpu, ew_u64 pc, ew_u32 reg, ew_u64 v)
     case 0x5A20: cpu->fpcr = v; return 1;
     case 0x5A21: cpu->fpsr = v; return 1;
     case 0x5A10: cpu->nzcv = (ew_u32)((v >> 28) & 0xF); return 1;
-    default: ew_halt(cpu, pc, "msr to a system register that is not modelled"); return 0;
+    default: ew_halt(cpu, pc, "msr to a system register that is not modeled"); return 0;
     }
 }
 

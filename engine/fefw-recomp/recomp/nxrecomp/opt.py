@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Function-level optimisation of the lifter's C++ (program.lift_function output): guest registers and NZCV in locals.
+"""Function-level optimization of the lifter's C++ (program.lift_function output): guest registers and NZCV in locals.
 
 The plain output keeps every guest register in the context (`c->x[n]`, `c->v[n]`, `c->N` ...). The host compiler can keep those
 in host registers only between two calls, and not at all across an atomic access (an acquire or seq_cst access orders every
@@ -9,11 +9,11 @@ or a loop back edge follows before the next flag-setting instruction.
 
 This pass rewrites one lifted function so that it works on locals (gx<n>, gv<n>, gf) and meets the context only where something
 outside the function can look at it:
-  - entry: every register the function names is loaded from the context (unused loads cost nothing after optimisation);
+  - entry: every register the function names is loaded from the context (unused loads cost nothing after optimization);
   - before a call (BL, BLR, tail calls, host imports), a return and an SVC: the registers that may have changed since the last such
     point (a forward data-flow over the function's control-flow graph) are stored;
   - after a call: x0..x18, x30 and v0..v31 are read back; x19..x29 and SP are kept, because the callee preserves them (AAPCS64:
-    callee-saved, which every compiled guest function honours: its epilogue writes back exactly what the caller had);
+    callee-saved, which every compiled guest function honors: its epilogue writes back exactly what the caller had);
   - after an SVC every X register is read back (the kernel writes outputs, the rest are its inputs unchanged); after an inline
     site callout or a mid-function hook, everything (flags included);
   - helpers that index the vector registers at run time (v_tbl, v_ldn, v_stn) see the vector registers synced around them.
@@ -21,10 +21,10 @@ outside the function can look at it:
 NZCV ('flags' mode) follows the AAPCS64 too: the flags are not preserved across a call and carry no argument or result, so they live
 in the local `gf` only and are never stored. The pass checks that per function with a backward liveness over the same graph: a
 function that may read the flags before writing them on entry, or after a call returns, is reported in the result (`flag_entry`,
-`flag_after_call`) and keeps the context flags (`gf` stored at every call and return, read back after calls), so its own behaviour
+`flag_after_call`) and keeps the context flags (`gf` stored at every call and return, read back after calls), so its own behavior
 is unchanged even then. Without 'flags' mode, the flags are local but always written back and read back like that.
 
-The result is the same guest behaviour: the same values reach guest memory, calls see the same registers, and on return the context
+The result is the same guest behavior: the same values reach guest memory, calls see the same registers, and on return the context
 holds the same registers as before (in 'flags' mode except NZCV, which the ABI leaves undefined there). Functions the pass does
 not understand (an unknown helper that takes the context, optnone functions) are left as they are.
 
@@ -161,7 +161,7 @@ class Func:
         # Both ends of every edge are trusted by the flag liveness, the fusion and the register dataflow below (they index
         # live_in and their worklist by the successor nodes), so the graph is checked once here: one list per node, every
         # target a node of this function. A graph that breaks it leaves the function as it was lifted (the same guest
-        # behaviour, merely unoptimised) instead of stopping the build in the middle of a module.
+        # behavior, merely unoptimised) instead of stopping the build in the middle of a module.
         if len(self.succ) != len(nodes) or any(not isinstance(t, int) or not 0 <= t < len(nodes)
                                               for succ in self.succ for t in succ):
             raise Skip('successor outside the function')
@@ -455,9 +455,9 @@ def optimize(text, flags_abi=True, vregs=True, keep_cs=True, xregs=True, vstore=
     if m.group(1).startswith('NX_OPTNONE'):
         return text, {'skipped': 'optnone'}
     if '\n  NxFlags gf = ' in text:
-        # the pass's own locals: nothing the lifter writes declares them, so this text was optimised already (a second
+        # the pass's own locals: nothing the lifter writes declares them, so this text was optimized already (a second
         # run over a lift, optimize_shard). Working on it again would declare them twice and rewrite the locals twice.
-        return text, {'skipped': 'already optimised'}
+        return text, {'skipped': 'already optimized'}
     try:
         func = Func(lines, vregs, xregs, vstore)
     except Skip as e:

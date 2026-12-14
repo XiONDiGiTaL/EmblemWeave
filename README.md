@@ -124,7 +124,7 @@ The canonical repository and releases are on GitHub. The other repositories are 
 
 ## Disclaimer
 
-EmblemWeave contains no game code, no game assets, no firmware and no keys, and downloads none of them. It does not provide decryption keys, circumvention instructions or links to game content. You need your own legally obtained copy of the game, and you are responsible for using it lawfully where you live. It is not affiliated with, endorsed by or supported by Nintendo or Intelligent Systems; the names identify the software it interoperates with. The launcher is GPL-3.0-only; the engine keeps its own GPL-3.0 licence and notices, and third-party components keep theirs. See [Legal](docs/LEGAL.md), [Terms](docs/TERMS.md) and [Copyright and takedown](docs/DMCA.md). This documentation is not legal advice.
+EmblemWeave contains no game code, no game assets, no firmware and no keys, and downloads none of them. It does not provide decryption keys, circumvention instructions or links to game content. You need your own legally obtained copy of the game, and you are responsible for using it lawfully where you live. It is not affiliated with, endorsed by or supported by Nintendo or Intelligent Systems; the names identify the software it interoperates with. The launcher is GPL-3.0-only; the engine keeps its own GPL-3.0 license and notices, and third-party components keep theirs. See [Legal](docs/LEGAL.md), [Terms](docs/TERMS.md) and [Copyright and takedown](docs/DMCA.md). This documentation is not legal advice.
 
 ## Credits
 
@@ -162,4 +162,4 @@ EmblemWeave contains no game code, no game assets, no firmware and no keys, and 
 
 Copyright © 2026 [XiØN](https://github.com/XiONDiGiTaL). EmblemWeave is free software under the GNU General Public License,
 version 3 ([LICENSE](LICENSE)). Third-party code
-keeps its own licence; [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) lists it.
+keeps its own license; [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) lists it.

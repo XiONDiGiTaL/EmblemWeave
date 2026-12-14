@@ -3,7 +3,7 @@
 //! The title links the C++ standard library dynamically, so its own code calls
 //! into symbols this host has to provide. Two are here:
 //!
-//! * `std::random_device`, an object that must exist for static initialisation
+//! * `std::random_device`, an object that must exist for static initialization
 //!   to finish, and a generator whose result must be real entropy rather than a
 //!   constant;
 //! * `std::__hash_memory`, which is cityhash64. See [`crate::hash`]: the values
@@ -59,7 +59,7 @@ fn random_device_call(state: &mut State) -> HostResult {
 /// `__cxa_guard_acquire(unsigned long long*)`.
 ///
 /// The guard is two bytes in the guest's own `.bss`: byte 0 is "already
-/// initialised", byte 1 is "initialisation in progress". Returns 1 when the
+/// initialized", byte 1 is "initialization in progress". Returns 1 when the
 /// caller must run the initialiser and 0 when it has already run. With a single
 /// guest thread the in-progress byte can never be observed by a second thread,
 /// so the protocol is implemented exactly as specified rather than approximated.
@@ -78,7 +78,7 @@ fn cxa_guard_acquire(state: &mut State) -> HostResult {
     }
 }
 
-/// `__cxa_guard_release(unsigned long long*)`: mark the static as initialised.
+/// `__cxa_guard_release(unsigned long long*)`: mark the static as initialized.
 fn cxa_guard_release(state: &mut State) -> HostResult {
     let guard = state.x[0];
     match write_bytes(state, guard, &[1, 0]) {
@@ -237,12 +237,12 @@ pub fn register(services: &mut HostServices) {
     services.register(
         "__cxa_guard_acquire",
         cxa_guard_acquire as _,
-        "the two-byte static-initialisation guard from libc++abi, implemented on guest memory",
+        "the two-byte static-initialization guard from libc++abi, implemented on guest memory",
     );
     services.register(
         "__cxa_guard_release",
         cxa_guard_release as _,
-        "marks the static initialised, exactly as libc++abi does",
+        "marks the static initialized, exactly as libc++abi does",
     );
     services.register(
         "__cxa_guard_abort",
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(s.mem[0x301], 1, "in-progress is recorded");
         assert_eq!(cxa_guard_release(&mut s), HostResult::Returned(0));
         assert_eq!(&s.mem[0x300..0x302], &[1, 0]);
-        // Second entry sees the initialised byte and does not run it again.
+        // Second entry sees the initialized byte and does not run it again.
         s.x[0] = 0x300;
         assert_eq!(cxa_guard_acquire(&mut s), HostResult::Returned(0));
     }

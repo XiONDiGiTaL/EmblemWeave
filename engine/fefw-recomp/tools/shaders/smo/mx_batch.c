@@ -115,7 +115,7 @@ static int run_capture(char *cmd, char *text, size_t cap) {
     sa.nLength = sizeof sa;
     sa.bInheritHandle = TRUE;
     memset(&pi, 0, sizeof pi);
-    /* the pipe's write end is inherited by the child only: spawning is serialised so no other child inherits it */
+    /* the pipe's write end is inherited by the child only: spawning is serialized so no other child inherits it */
     EnterCriticalSection(&g_spawn_cs);
     if (CreatePipe(&rd, &wr, &sa, 0)) {
         SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);

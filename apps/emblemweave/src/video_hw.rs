@@ -5,7 +5,7 @@
 //! leaves it out), the same manifest can install the exact ABI from the
 //! project's pinned source, with a SHA-256 check before any file is written.
 //!
-//! The download is about 97 MB, including the licence and source notes.
+//! The download is about 97 MB, including the license and source notes.
 //!
 //! D3D11VA is a Windows path. The capability check reads the Vulkan AV1
 //! video-decode extension because the launcher already enumerates Vulkan
@@ -29,7 +29,7 @@ pub struct RuntimeFile {
     pub bytes: u64,
 }
 
-/// Everything needed for a complete runtime, including the licence and the
+/// Everything needed for a complete runtime, including the license and the
 /// source notes. The three DLLs are the files `engine::sdk_ffmpeg` checks.
 pub const FILES: &[RuntimeFile] = &[
     RuntimeFile {
@@ -233,7 +233,7 @@ pub fn download(
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_file(&part);
-                return Err("the download was cancelled".into());
+                return Err("the download was canceled".into());
             }
             let now = fs::metadata(&part)
                 .map(|m| m.len())

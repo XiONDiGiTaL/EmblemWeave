@@ -155,7 +155,7 @@ def main():
     for case, msg in failed:
         print('FAIL %s   %s' % (case, msg))
     total = len(results) + len(failed)
-    print('e2e: %d of %d cases identical (%d programs x %d optimisation levels, %.0fs)' % (passed, total, len(srcs), len(opts), time.time() - t0))
+    print('e2e: %d of %d cases identical (%d programs x %d optimization levels, %.0fs)' % (passed, total, len(srcs), len(opts), time.time() - t0))
     return 0 if passed == total and total > 0 else 1
 
 

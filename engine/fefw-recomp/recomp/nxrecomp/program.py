@@ -147,7 +147,7 @@ class Env:
         self.catchers = set()         # entries of functions entered through nx_catch_call
         self.eh_starts = set()        # entries of functions that have an LSDA
         self._syms = None
-        # function-level optimisation of the output (opt.py): the game config's `opt`, or NXRECOMP_OPT (comma-separated: flags, vstore,
+        # function-level optimization of the output (opt.py): the game config's `opt`, or NXRECOMP_OPT (comma-separated: flags, vstore,
         # fuse, xregs, vregs; 'none' for none). Functions whose flags are live at their entry or after a call keep the context flags
         # (noted here).
         o = os.environ.get('NXRECOMP_OPT')
@@ -227,9 +227,9 @@ class Env:
 
     # ---- function list
     def compute_starts(self, extra=()):
-        """Function entries and exact ends: funcs.analyse(img) plus the config's extra entries (module offsets)."""
+        """Function entries and exact ends: funcs.analyze(img) plus the config's extra entries (module offsets)."""
         from . import funcs
-        rows, self.stats = funcs.analyse(self.img)
+        rows, self.stats = funcs.analyze(self.img)
         self.ends = {}
         for r in rows:
             self.ends[self.base + r['start']] = self.base + r['end']

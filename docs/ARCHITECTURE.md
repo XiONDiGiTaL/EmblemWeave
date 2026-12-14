@@ -108,7 +108,7 @@ clamps 31 so the unused branch of the ternary is never an out-of-bounds access.
   lives in the caller's guest object with a magic tag, so no handler needs global
   state and two runs cannot see each other.
 * `cxx`: the libc++ entry points the module imports (`std::random_device`,
-  the static-initialisation guards, `__hash_memory`, `__next_prime`, nothrow
+  the static-initialization guards, `__hash_memory`, `__next_prime`, nothrow
   `operator new`).
 * `pmr`: `std::pmr` with a real `new_delete_resource` object whose vtable
   forwards into the game's own `operator new` and `operator delete`.
@@ -186,7 +186,7 @@ guest instead of corrupting state.
 
 ## The launcher
 
-`apps/emblemweave` is organised by responsibility: `config` (versioned, atomic
+`apps/emblemweave` is organized by responsibility: `config` (versioned, atomic
 settings), `theme` (palettes, type and spacing tokens), `widgets` (shared
 components), `gamedata` (detection and validation), `toolchain` (Visual Studio
 through `vswhere`, the MSVC toolset and Windows SDK read from `vcvars`, LLVM's

@@ -47,7 +47,7 @@ tools\.venv\Scripts\python.exe tools\tiling\oracle\run_oracle.py [--regen]
 
 Result on this machine: ORACLE PASS (332 cases, 0 failed; 5,944 / 5,926 / 5,940 round-trip textures, 0 failed).
 
-## Provenance and licences
+## Provenance and licenses
 
 | Files | From | Licence |
 |---|---|---|

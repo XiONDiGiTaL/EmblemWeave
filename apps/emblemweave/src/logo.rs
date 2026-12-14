@@ -52,7 +52,7 @@ fn texture(ctx: &egui::Context, png: &'static [u8]) -> Option<egui::TextureHandl
     Some(handle)
 }
 
-/// Draw the logo into `rect`, fitted and centred, with a soft accent glow.
+/// Draw the logo into `rect`, fitted and centered, with a soft accent glow.
 pub fn lockup(painter: &egui::Painter, rect: Rect, palette: &Palette) {
     lockup_tinted(painter, rect, palette, Color32::WHITE);
 }
@@ -81,19 +81,19 @@ pub fn lockup_tinted(painter: &egui::Painter, rect: Rect, palette: &Palette, tin
 }
 
 /// An elliptical glow from the accent to clear, as one mesh.
-fn glow(p: &egui::Painter, centre: egui::Pos2, radius: Vec2, colour: Color32) {
-    let [r, g, b, _] = colour.to_array();
+fn glow(p: &egui::Painter, center: egui::Pos2, radius: Vec2, color: Color32) {
+    let [r, g, b, _] = color.to_array();
     let peak = 34u8;
     let mut mesh = egui::Mesh::default();
     let (rings, segments) = (10u32, 40u32);
-    mesh.colored_vertex(centre, Color32::from_rgba_unmultiplied(r, g, b, peak));
+    mesh.colored_vertex(center, Color32::from_rgba_unmultiplied(r, g, b, peak));
     for ring in 1..=rings {
         let t = ring as f32 / rings as f32;
         let a = (peak as f32 * (1.0 - t * t).powi(2)) as u8;
         for s in 0..segments {
             let ang = s as f32 / segments as f32 * std::f32::consts::TAU;
             mesh.colored_vertex(
-                centre + Vec2::new(ang.cos() * radius.x * t, ang.sin() * radius.y * t),
+                center + Vec2::new(ang.cos() * radius.x * t, ang.sin() * radius.y * t),
                 Color32::from_rgba_unmultiplied(r, g, b, a),
             );
         }
@@ -117,7 +117,7 @@ fn glow(p: &egui::Painter, centre: egui::Pos2, radius: Vec2, colour: Color32) {
     p.add(egui::Shape::mesh(mesh));
 }
 
-/// Draw the square application icon into `rect`, fitted and centred.
+/// Draw the square application icon into `rect`, fitted and centered.
 pub fn icon(painter: &egui::Painter, rect: Rect, tint: Color32) {
     let Some(tex) = texture(painter.ctx(), ICON) else {
         return;

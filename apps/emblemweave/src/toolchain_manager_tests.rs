@@ -236,8 +236,8 @@ fn test_build_event_emitter_all_events() {
     };
     emitter.build_completed(true, summary).unwrap();
 
-    // Build cancelled
-    emitter.build_cancelled("user cancelled").unwrap();
+    // Build canceled
+    emitter.build_cancelled("user canceled").unwrap();
 
     // Drop emitter to close the channel
     drop(emitter);

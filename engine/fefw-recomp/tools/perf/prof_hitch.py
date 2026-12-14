@@ -6,7 +6,7 @@
 
 The folded file's lines are `<label>;<thread>;<outermost>;...;<leaf> <count>`; in slow-frame mode the label is `f<frame>`. Frames of
 fefw_rt.dll are written as `fefw_rt.dll!+0x<offset>` and resolved here with the DLL's linker map (/MAP), lifted game code is
-`f_<guest address>`. For each slow frame (over --min-ms in the log, or every labelled frame without a log) and each thread it prints the
+`f_<guest address>`. For each slow frame (over --min-ms in the log, or every labeled frame without a log) and each thread it prints the
 share of samples spent waiting in the kernel and the functions that hold most samples (inclusive: anywhere on the stack; the leaf-most
 runtime function of each sample is also counted as "self"). --summary adds the same tables over all slow frames together.
 """

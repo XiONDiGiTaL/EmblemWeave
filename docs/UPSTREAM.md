@@ -41,7 +41,7 @@ The packaged `fefw_rt.dll`, the bundled Python and Zig runtimes and the
 standalone launcher's translation files stay out of this repository.
 EmblemWeave has its own launcher, and the runtime is built from source here;
 the engine's old standalone launcher has been removed from this tree.
-One library is the exception: `renhdrum.dll` is vendored with its licences at
+One library is the exception: `renhdrum.dll` is vendored with its licenses at
 `engine/fefw-recomp/runtime/third_party/renhdrum` (MIT OR Apache-2.0), because
 the haptics backends load it from beside `fefw.exe` and there is no source
 build of it in this repository. The archive itself contains no game data.
@@ -122,7 +122,7 @@ render scale, DLC discovery, movies and Atmosphere cheat codes are all present i
 
 Two of its notes are worth keeping, and neither is a file to copy:
 
-- `simd.h` lowers AArch64 FP/AdvSIMD to portable C with hardware-exact semantics (first signalling NaN quietened then
+- `simd.h` lowers AArch64 FP/AdvSIMD to portable C with hardware-exact semantics (first signaling NaN quietened then
   the first quiet NaN, `FPCR.DN` default NaN, `FPCR.FZ` flushing, `FPCR.RMode` for arithmetic and conversions, the ARM
   estimate tables), and says plainly what it does not model (FPSR cumulative bits and QC, FP16 arithmetic). It prompted
   the same work here: `ew-lift` now applies `FPCR.RMode`, `FPCR.FZ` and `FPCR.DN` to every scalar operation in both the

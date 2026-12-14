@@ -54,7 +54,7 @@ class GameConfig:
     # the caller's translation unit and the caller calls that, so the host compiler can inline it across shards. Same code.
     inline_edges = None
 
-    # function-level optimisation of the generated C++ (nxrecomp/opt.py), a tuple of: 'flags' (NZCV in locals and never stored
+    # function-level optimization of the generated C++ (nxrecomp/opt.py), a tuple of: 'flags' (NZCV in locals and never stored
     # across calls and returns, which the AAPCS64 leaves undefined; 'flagsafe': in locals but kept in the context too), 'vstore'
     # (a scalar result into a V register as one whole-register store), 'fuse' (a CMP / CMN / TST / FCMP whose only reader is the next
     # conditional branch becomes that branch's comparison; experimental), 'xregs' / 'vregs' (X / V registers in locals, loaded at

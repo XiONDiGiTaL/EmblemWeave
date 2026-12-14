@@ -2,7 +2,7 @@
 // sassdecode: decode Ampere SM86 code blocks with SassDecoder.
 //   --verify  <oracle dir> <corpus dir> [--every N] [--show OPC] [--examples K] [--jobs 4]
 //             decodes every instruction of every block listed in <oracle>/index.tsv from the corpus code and compares
-//             ToSassText() with the nvdisasm oracle line (whitespace normalised only). Prints match %, weighted by occurrence,
+//             ToSassText() with the nvdisasm oracle line (whitespace normalized only). Prints match %, weighted by occurrence,
 //             per-mnemonic gaps and example mismatches.
 //   --corpus  <corpus dir> [--jobs 4]   decode the whole corpus (every unique block's program range), counts only.
 //   --dump    <code.bin> <ctrl.bin>      print one block.

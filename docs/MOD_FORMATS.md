@@ -4,7 +4,7 @@ EmblemWeave installs a mod from its **contents**, not from where it came from. A
 GameBanana download, a ZIP from a forum, a folder a player assembled and a
 project built on this PC go through the same inspection, the same review dialog
 and the same install. This page is the reference for what the launcher
-recognises, what it refuses, and how to lay out a mod of your own.
+recognizes, what it refuses, and how to lay out a mod of your own.
 
 The rules live in one module, `apps/emblemweave/src/modclass.rs`. Trinity
 carries a copy (`integrations/launcher-plugins/mod_compat.rs`) and the same rules
@@ -141,8 +141,11 @@ review lets you change it before installing.
 
 ## Limitations
 
-- An archive must be one the platform's `tar` can read (ZIP, 7z, RAR, TAR,
-  TAR.GZ); an archive it cannot list fails before extraction.
+- An archive must be one the launcher can read: ZIP, 7z, RAR, TAR, TAR.GZ. On
+  Windows the system `tar.exe` (bsdtar) reads ZIP, 7z and TAR. A RAR is read by
+  the `rars` crate on every system. On Linux the launcher reads ZIP and 7z with
+  the `zip` and `sevenz-rust2` crates. An archive it cannot list fails before
+  extraction.
 - A patch whose name has no build ID and whose content has no `@nsobid` still
   installs, but the launcher cannot compare it with the game build; the build's
   patcher decides when the game is built.

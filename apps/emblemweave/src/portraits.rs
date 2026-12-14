@@ -152,7 +152,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, p: &theme::Palette, key: &str)
     };
     painter.image(tex.id(), rect, uv, Color32::WHITE);
     // The artwork is bright; a foot of shade keeps the name and badges legible
-    // without dimming the part of the portrait people recognise.
+    // without dimming the part of the portrait people recognize.
     let shaded = Rect::from_min_max(
         Pos2::new(rect.left(), rect.top() + rect.height() * 0.64),
         rect.max,

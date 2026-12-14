@@ -138,7 +138,7 @@ fn ours(first_id: u16) -> Option<(Vec<(u16, Vec<u8>)>, Vec<u8>)> {
         let off = u32::from_le_bytes(e[12..16].try_into().ok()?) as usize;
         let id = first_id + i as u16;
         images.push((id, d.get(off..off + size)?.to_vec()));
-        group.extend(&e[0..12]); // width, height, colours, reserved, planes, bit count, bytes
+        group.extend(&e[0..12]); // width, height, colors, reserved, planes, bit count, bytes
         group.extend(id.to_le_bytes());
     }
     Some((images, group))

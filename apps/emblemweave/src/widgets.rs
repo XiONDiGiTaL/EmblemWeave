@@ -1,4 +1,4 @@
-//! Shared interface components. Every one takes its colours from the active
+//! Shared interface components. Every one takes its colors from the active
 //! [`Palette`] and its sizes from `theme`, so pages compose them instead of
 //! styling widgets themselves.
 
@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
-/// Status colours with their meaning, so a page never picks a raw colour.
+/// Status colors with their meaning, so a page never picks a raw color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Neutral,
@@ -19,7 +19,7 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub fn colour(self, p: &Palette) -> Color32 {
+    pub fn color(self, p: &Palette) -> Color32 {
         match self {
             Tone::Neutral => p.body,
             Tone::Accent => p.accent_hi,
@@ -40,7 +40,7 @@ pub fn tracked(
     ui: &mut egui::Ui,
     text: &str,
     size: f32,
-    colour: Color32,
+    color: Color32,
     tracking: f32,
 ) -> egui::Response {
     let text = crate::i18n::tr(text);
@@ -48,7 +48,7 @@ pub fn tracked(
         text,
         egui::TextFormat {
             font_id: theme::semibold(size),
-            color: colour,
+            color: color,
             extra_letter_spacing: tracking,
             ..Default::default()
         },
@@ -66,12 +66,12 @@ pub fn tracked(
     ui.painter().with_clip_rect(clip).galley(
         Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0),
         galley,
-        colour,
+        color,
     );
     response
 }
 
-/// A section's small caps label in the accent colour.
+/// A section's small caps label in the accent color.
 pub fn eyebrow(ui: &mut egui::Ui, p: &Palette, text: &str) {
     tracked(
         ui,
@@ -91,7 +91,7 @@ pub fn list_height(ui: &egui::Ui, share: f32) -> f32 {
 /// A glowing status dot.
 pub fn status_dot(ui: &mut egui::Ui, p: &Palette, tone: Tone) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-    let c = tone.colour(p);
+    let c = tone.color(p);
     let painter = ui.painter();
     painter.circle_filled(rect.center(), 5.0, alpha(c, 40));
     painter.circle_filled(rect.center(), 2.6, c);
@@ -316,7 +316,7 @@ pub fn header_chip(
         let hover = ui
             .ctx()
             .animate_bool(response.id.with("h"), response.hovered());
-        let c = tone.colour(p);
+        let c = tone.color(p);
         let painter = ui.painter();
         painter.rect_filled(
             rect,
@@ -504,7 +504,7 @@ pub fn shortcut_pill(
         painter.circle_filled(
             Pos2::new(rect.right() - 10.0, rect.center().y),
             2.4,
-            tone.colour(p),
+            tone.color(p),
         );
         if response.has_focus() {
             painter.rect_stroke(
@@ -636,7 +636,7 @@ pub fn card_face(r: Rect, p: &Palette) -> egui::Shape {
 
 /// A small rounded label: status, counts, flags.
 pub fn pill(ui: &mut egui::Ui, p: &Palette, text: &str, tone: Tone) -> egui::Response {
-    let c = tone.colour(p);
+    let c = tone.color(p);
     egui::Frame::new()
         .fill(alpha(c, 30))
         .stroke(Stroke::new(1.0_f32, alpha(c, 90)))
@@ -648,11 +648,11 @@ pub fn pill(ui: &mut egui::Ui, p: &Palette, text: &str, tone: Tone) -> egui::Res
         .response
 }
 
-/// A coloured dot followed by text, for check lists.
+/// A colored dot followed by text, for check lists.
 pub fn status_line(ui: &mut egui::Ui, p: &Palette, tone: Tone, label: &str, detail: &str) {
     ui.horizontal_wrapped(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 4.0, tone.colour(p));
+        ui.painter().circle_filled(r.center(), 4.0, tone.color(p));
         ui.label(
             crate::i18n::text(label)
                 .font(theme::semibold(13.5))
@@ -680,8 +680,8 @@ pub fn gradient_fill(
 ///
 /// The mesh is built column by column: each column runs from the rectangle's top
 /// edge to its bottom edge at that x, shortened by the corner arc, with the
-/// colour going from `top` at the top edge to `bottom` at the bottom. The
-/// silhouette follows the corners exactly and the colour is interpolated across
+/// color going from `top` at the top edge to `bottom` at the bottom. The
+/// silhouette follows the corners exactly and the color is interpolated across
 /// the whole height, so there is no banding and no seam between rows, and —
 /// unlike a triangle fan around the outline — no geometry that can leave the
 /// rectangle when a corner radius is large next to a short side.
@@ -1219,7 +1219,7 @@ fn backdrop_shape(rect: Rect, p: &Palette) -> egui::Shape {
             let mut y = rect.top();
             while y < rect.bottom() {
                 let d = ((Pos2::new(x, y) - focus).length() / reach).min(1.0);
-                // Neon grid lines in the scheme's highlight colour.
+                // Neon grid lines in the scheme's highlight color.
                 let a = (13.0 * (1.0 - d).powi(2)) as u8;
                 if a > 0 {
                     let line = Stroke::new(1.0_f32, alpha(p.electric, a));
@@ -1335,7 +1335,7 @@ pub fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A labelled settings row: label and help on the left, control on the right.
+/// A labeled settings row: label and help on the left, control on the right.
 pub fn setting_row(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -1420,7 +1420,7 @@ pub fn stage_list(ui: &mut egui::Ui, p: &Palette, stages: &[Stage]) {
                     .font(theme::mono(12.0))
                     .color(p.muted),
             );
-            ui.label(crate::i18n::text(mark).size(15.0).color(tone.colour(p)));
+            ui.label(crate::i18n::text(mark).size(15.0).color(tone.color(p)));
             let name_colour = if s.status == StageStatus::Pending {
                 p.body
             } else {
@@ -1679,12 +1679,12 @@ pub fn demangle_line(line: &str) -> String {
 }
 
 /// A wrapped monospace line, for logs and reports.
-pub fn mono_line(ui: &mut egui::Ui, text: &str, colour: Color32) {
+pub fn mono_line(ui: &mut egui::Ui, text: &str, color: Color32) {
     ui.add(
         egui::Label::new(
             crate::i18n::text(text)
                 .font(theme::mono(12.0))
-                .color(colour),
+                .color(color),
         )
         .wrap(),
     );

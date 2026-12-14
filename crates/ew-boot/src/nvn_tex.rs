@@ -341,7 +341,7 @@ fn builder_set(state: &mut State) -> HostResult {
     if ok {
         HostResult::Returned(0)
     } else {
-        HostResult::Unavailable(format!("{name} is not modelled"))
+        HostResult::Unavailable(format!("{name} is not modeled"))
     }
 }
 
@@ -389,7 +389,7 @@ fn builder_get(state: &mut State) -> HostResult {
     let d = builder_desc(state, state.x[0]);
     match desc_field(&d, name.trim_start_matches("nvnTextureBuilderGet")) {
         Some(v) => HostResult::Returned(v),
-        None => HostResult::Unavailable(format!("{name} is not modelled")),
+        None => HostResult::Unavailable(format!("{name} is not modeled")),
     }
 }
 
@@ -429,7 +429,7 @@ fn texture_get(state: &mut State) -> HostResult {
     };
     match v {
         Some(v) => HostResult::Returned(v),
-        None => HostResult::Unavailable(format!("{name} is not modelled")),
+        None => HostResult::Unavailable(format!("{name} is not modeled")),
     }
 }
 
@@ -467,7 +467,7 @@ fn pool_get(state: &mut State) -> HostResult {
         "MemoryPool" => HostResult::Returned(mp),
         "MemoryOffset" => HostResult::Returned(off),
         "Size" => HostResult::Returned(n),
-        _ => HostResult::Unavailable(format!("{name} is not modelled")),
+        _ => HostResult::Unavailable(format!("{name} is not modeled")),
     }
 }
 
@@ -518,7 +518,7 @@ fn view_get(state: &mut State) -> HostResult {
         "Levels" | "Layers" => 2,
         "Swizzle" => 4,
         "Format" | "DepthStencilMode" | "Target" => 1,
-        _ => return HostResult::Unavailable(format!("{name} is not modelled")),
+        _ => return HostResult::Unavailable(format!("{name} is not modeled")),
     };
     let args = state
         .host
@@ -810,7 +810,7 @@ fn clear_block(format: u32, value: &[u8], as_float: bool) -> Option<Vec<u8>> {
         0x25..=0x28 | 0x37 | 0x38 => vec![channel(0), channel(1), channel(2), channel(3)],
         // BGRA8.
         0x9A | 0x9C => vec![channel(2), channel(1), channel(0), channel(3)],
-        // RGB10A2: 10 bits a colour channel, 2 for alpha.
+        // RGB10A2: 10 bits a color channel, 2 for alpha.
         0x3D | 0x3E => {
             let ten = |i: usize| -> u32 {
                 if as_float {
@@ -888,7 +888,7 @@ pub fn clear_texture(
         .ok_or_else(|| format!("texture 0x{texture:x} has no CPU-visible storage"))?;
     let r = region(region_bytes).ok_or("a clear needs a 24-byte region")?;
     let texel = clear_block(d.format, value, as_float)
-        .ok_or_else(|| format!("clearing a 0x{:x} texture is not modelled", d.format))?;
+        .ok_or_else(|| format!("clearing a 0x{:x} texture is not modeled", d.format))?;
     let (level, layer) = view_target(state, view);
     let blocks = region_blocks(
         &lay,
@@ -1252,7 +1252,7 @@ mod tests {
         let l = layout(&d).unwrap();
         let base = 0x100u64;
         let mut mem = vec![0u8; base as usize + l.size() as usize];
-        // RGBA8 pixels, one distinct colour per texel.
+        // RGBA8 pixels, one distinct color per texel.
         for y in 0..4u32 {
             for x in 0..8u32 {
                 let at = base + l.offset(0, 0, x as u64, y as u64, 0);

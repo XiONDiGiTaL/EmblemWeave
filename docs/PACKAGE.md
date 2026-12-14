@@ -25,7 +25,7 @@ SHA256SUMS               combined checksums for the zip, translator and manifest
 ├── EmblemWeave.exe        the launcher (Rust, Release build) - this is the program you run
 ├── portable.txt           keeps settings, saves, mods and logs in data/ beside the exe
 ├── recomplauncher.json    how RecompLauncher sets the game up and starts EmblemWeave.exe
-├── LICENSE                EmblemWeave's own licence
+├── LICENSE                EmblemWeave's own license
 ├── README.md              the README from the tag the zip was built from
 ├── docs/                  every guide page the README links, the changelog and its screenshots
 │   ├── PACKAGE.md         this file
@@ -81,7 +81,7 @@ Microsoft .NET redistribution notices; all three are required by archive verific
 `upscalers\ffmpeg` is the only vendor-DLL folder in the zip. It carries `avcodec-62.dll`, `avutil-60.dll` and
 `swresample-6.dll` so the optional movie decoder works without a separate download; the AMD, NVIDIA and Intel upscaler
 DLLs are still the player's to obtain. The launcher finds the shipped folder beside `EmblemWeave.exe` and writes its path
-into `[media] ffmpeg_dir`; `upscalers\ffmpeg\README.md` records the version, hashes, licence and source links, and
+into `[media] ffmpeg_dir`; `upscalers\ffmpeg\README.md` records the version, hashes, license and source links, and
 `SHA256SUMS` is checked by the packaging script before it writes the zip.
 
 `engine/fefw-recomp/game-build/release/BUNDLED_TOOLS.txt` describes the tool bundle the engine's own build ships (Zig, an
@@ -97,8 +97,8 @@ Generated documentation and examples use generic drive paths (`C:\Program Files\
 a contributor's home folder, and the package carries no credentials, no `.env`, no keys and no logs. The two test
 `.elf` fixtures and `recomp/oracle/difftest/corpus.json` are synthetic (hand-built instruction fixtures and AArch64 instruction
 encodings), and `tools/shaders/corpus/sascha_dksh/` is Sascha Willems' MIT-licensed Vulkan sample shaders
-rewritten into the Maxwell dialect, shipped with its licence. `runtime/assets/prompts/prompt_icons.pak` is built from
-Kenney's CC0 Input Prompts by `runtime/scripts/build_prompt_pack.py`, again with its licence beside it. No file in the
+rewritten into the Maxwell dialect, shipped with its license. `runtime/assets/prompts/prompt_icons.pak` is built from
+Kenney's CC0 Input Prompts by `runtime/scripts/build_prompt_pack.py`, again with its license beside it. No file in the
 zip is derived from a game dump: those live in `game/` and `work/` and never leave your PC.
 
 ## The Linux translator
@@ -233,7 +233,7 @@ python tools\verify_install.py --root . --manifest ..\release-manifest.json
 ```
 
 The last command checks an unpacked install against the manifest; user data and generated build output are ignored. The source for the tag is public, so the strongest
-check is to build the launcher yourself (`cargo build --release -p emblemweave`) and compare behaviour.
+check is to build the launcher yourself (`cargo build --release -p emblemweave`) and compare behavior.
 
 **`release-manifest.json` and `SHA256SUMS` describe the published archive only.** A clean extraction of the zip matches them; a folder stops being that extraction once it is played, updated, hotfixed or used as a working tree, so do not expect `verify_install.py` to pass there and do not edit the sidecars to make it. `sha256sum -c SHA256SUMS` also needs the published archives beside it, so it cannot succeed inside an extracted folder.
 

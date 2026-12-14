@@ -99,7 +99,7 @@ Preset sweep (56 files, 16 threads; encode MPix/s measured on one 10x10 sRGB fil
 
 SSIM is computed on luma of the RGB channels, also for normal maps, where it is only a rough guide.
 
-## Provenance and licences
+## Provenance and licenses
 
 | Component | Source | Licence |
 |---|---|---|

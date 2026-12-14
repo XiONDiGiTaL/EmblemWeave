@@ -18,9 +18,9 @@
 //! A zero size returns a null pointer, as the interface specifies.
 //!
 //! One boot-order fact shapes the rest of this module. The title allocates
-//! through a **static** `StandardAllocator` that nnSdk initialises inside its
+//! through a **static** `StandardAllocator` that nnSdk initializes inside its
 //! own code, which this host does not run. Rather than fail a call whose
-//! contract the host can honour, an allocator that was never initialised serves
+//! contract the host can honor, an allocator that was never initialized serves
 //! from the dispatcher's reserved guest heap.
 
 use crate::hle::{HostResult, HostServices};
@@ -136,7 +136,7 @@ impl Heap {
 }
 
 /// Every allocator object's heap, plus blocks served from the reserved guest
-/// heap for allocators nnSdk would have initialised.
+/// heap for allocators nnSdk would have initialized.
 #[derive(Default)]
 pub struct Heaps {
     pub by_object: BTreeMap<u64, Heap>,
@@ -183,7 +183,7 @@ fn allocate(state: &mut State) -> HostResult {
             "StandardAllocator 0x{this:x} is exhausted: asked for 0x{size:x} bytes aligned {align}, largest free span 0x{largest:x}"
         )),
         None => {
-            // Never initialised on this host: nnSdk set it up in code that is
+            // Never initialized on this host: nnSdk set it up in code that is
             // not executed here. The reserved guest heap keeps the pointer
             // valid, aligned and inside guest memory.
             match state.host.allocate(size, align) {
@@ -372,7 +372,7 @@ pub fn register(services: &mut HostServices) {
         (
             "_ZN2nn3mem19NumberLineAllocator4FreeEi",
             nl_free,
-            "returns the range, coalescing neighbours",
+            "returns the range, coalescing neighbors",
         ),
     ];
     for (name, handler, claim) in nl {
@@ -396,12 +396,12 @@ pub fn register(services: &mut HostServices) {
     services.register(
         "_ZN2nn3mem17StandardAllocator8AllocateEmm",
         allocate as _,
-        "aligned first-fit allocation from this allocator's own heap once Initialize has run, and from the reserved guest heap for the static allocator nnSdk would have initialised",
+        "aligned first-fit allocation from this allocator's own heap once Initialize has run, and from the reserved guest heap for the static allocator nnSdk would have initialized",
     );
     services.register(
         "_ZN2nn3mem17StandardAllocator4FreeEPv",
         free as _,
-        "returns the block to its heap's free list, coalescing neighbours",
+        "returns the block to its heap's free list, coalescing neighbors",
     );
     services.register(
         "_ZNK2nn3mem17StandardAllocator9GetSizeOfEPKv",
@@ -411,7 +411,7 @@ pub fn register(services: &mut HostServices) {
     services.register(
         "_ZNK2nn3mem17StandardAllocator18GetAllocatableSizeEv",
         allocatable_size as _,
-        "largest free span in this allocator's heap, or the reserved guest heap when it was never initialised",
+        "largest free span in this allocator's heap, or the reserved guest heap when it was never initialized",
     );
     services.register(
         "_ZN2nn3mem17StandardAllocator8FinalizeEv",

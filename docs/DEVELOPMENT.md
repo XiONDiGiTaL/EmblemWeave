@@ -84,7 +84,7 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
 
 - Game data validation and preparation, builds with eight visible stages, save profiles and a save editor, Atmosphere
   cheats and Cheat Engine tables, quick cheats, an in-game menu, RomFS and code mods with profiles and conflict listing,
-  GameBanana browsing, graphics and control settings, diagnostics with export, crash reports, six colour schemes and
+  GameBanana browsing, graphics and control settings, diagnostics with export, crash reports, six color schemes and
   portable mode.
 
 ## Experimental components

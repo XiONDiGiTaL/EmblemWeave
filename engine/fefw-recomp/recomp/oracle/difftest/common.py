@@ -23,7 +23,7 @@ M64 = (1 << 64) - 1
 EDGES = [0, 1, M64, 1 << 63, (1 << 63) - 1, 0x80000000, 0x7FFFFFFF, 0xFFFFFFFF, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA,
          8, 16, 32, 63, 64, 127, 128, 0xFF, 0x80, 0xFFFF, 0x8000, 0x100000000, 0xFFFFFFFF00000000, 2, M64 - 1]
 
-# special floating-point operands (bit patterns): zeros, ones, halves, ties, infinities, quiet / signalling NaNs with payloads,
+# special floating-point operands (bit patterns): zeros, ones, halves, ties, infinities, quiet / signaling NaNs with payloads,
 # denormals, the largest / smallest normals, integer-conversion boundaries
 SPECIAL = {
     32: [0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x40200000, 0xc0200000, 0x7f800000, 0xff800000, 0x7fc00000,

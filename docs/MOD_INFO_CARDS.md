@@ -56,7 +56,7 @@ leaves the launched card in place instead of closing it.
 
 - The card appears after roughly 320 ms of hover and stays while the pointer
   moves into it.
-- A short grace period avoids flicker when moving between neighbouring rows.
+- A short grace period avoids flicker when moving between neighboring rows.
 - It is clamped to the launcher window, so it does not open off-screen.
 - Descriptions are truncated to 420 characters; a cut ends with an ellipsis
   rather than in the middle of a word, so long text never grows without bound.

@@ -546,7 +546,7 @@ fn pad_tuning(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
 
 /// The controller artwork, as a white-on-alpha mask. The supplied image is
 /// black ink over a transparent body; the mask keeps the ink's darkness as
-/// alpha and makes its colour white, so one tint recolours every stroke and
+/// alpha and makes its color white, so one tint recolours every stroke and
 /// button while the body lets the page show through.
 const OUTLINE_PNG: &[u8] = include_bytes!("../../assets/controller-outline.png");
 
@@ -578,10 +578,10 @@ enum Face {
     /// A round face button: the artwork draws the circle and its letter, so the
     /// overlay is only a hover or held fill inside it.
     Circle,
-    /// A shoulder button: the artwork has one unlabelled bumper per side, so
+    /// A shoulder button: the artwork has one unlabeled bumper per side, so
     /// the overlay is a small keycap carrying the button's name.
     Keycap,
-    /// A control the artwork draws in full, such as a D-pad arm or a centre
+    /// A control the artwork draws in full, such as a D-pad arm or a center
     /// pill: the overlay only lights the area.
     Bare,
 }
@@ -606,7 +606,7 @@ struct Spot {
 
 /// The game's pad, button by button, on the artwork's own layout: the left
 /// stick and D-pad on the left, the face buttons and right stick on the right,
-/// the centre pills below them, and the bumpers on top. Every position is a
+/// the center pills below them, and the bumpers on top. Every position is a
 /// fraction of the 711 × 496 artwork, measured from its pixels, so each hit
 /// area sits exactly over the control it binds.
 const SPOTS: [Spot; 15] = [

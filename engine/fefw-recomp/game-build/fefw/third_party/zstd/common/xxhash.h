@@ -1075,7 +1075,7 @@ XXH_PUBLIC_API XXH_PUREF XXH64_hash_t XXH64_hashFromCanonical(XXH_NOESCAPE const
  * XXH3 implementation is portable:
  * it has a generic C90 formulation that can be compiled on any platform,
  * all implementations generate exactly the same hash value on all platforms.
- * Starting from v0.8.0, it's also labelled "stable", meaning that
+ * Starting from v0.8.0, it's also labeled "stable", meaning that
  * any future version will also generate the same hash value.
  *
  * XXH3 offers 2 variants, _64bits and _128bits.
@@ -4641,11 +4641,11 @@ XXH3_len_0to16_64b(const xxh_u8* input, size_t len, const xxh_u8* secret, XXH64_
  * against specially crafted inputs, only random inputs.
  *
  * Compared to classic UMAC where a 1 in 2^31 chance of 4 consecutive bytes
- * cancelling out the secret is taken an arbitrary number of times (addressed
+ * canceling out the secret is taken an arbitrary number of times (addressed
  * in XXH3_accumulate_512), this collision is very unlikely with random inputs
  * and/or proper seeding:
  *
- * This only has a 1 in 2^63 chance of 8 consecutive bytes cancelling out, in a
+ * This only has a 1 in 2^63 chance of 8 consecutive bytes canceling out, in a
  * function that is only called up to 16 times per hash with up to 240 bytes of
  * input.
  *

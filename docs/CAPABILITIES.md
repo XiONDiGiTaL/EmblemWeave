@@ -23,6 +23,6 @@ The deeper technical capabilities behind the feature list.
   baseline engine.
 - **A complete launcher** with game-data detection, save profiles and editing,
   mod management and cheats, an in-game enhancements menu, a staged
-  recompilation pipeline, diagnostics with search and export, and six colour
+  recompilation pipeline, diagnostics with search and export, and six color
   schemes, all built from one set of liquid-glass controls that take their
-  colour and glow from the scheme.
+  color and glow from the scheme.

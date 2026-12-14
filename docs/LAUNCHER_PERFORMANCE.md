@@ -88,7 +88,7 @@ Two PowerShell profiling scripts using synthetic `SendInput` mouse events:
 | Script | Duration | Description |
 |--------|----------|-------------|
 | `move_cpu_probe.ps1` | 3s caption drag | Synthetic caption press + 92-95 move steps, measures CPU during drag |
-| `launcher_cpu_probe.ps1` | 6s pointer sweep | Slow oval across page centre, exercises hover/tooltips/hit-testing |
+| `launcher_cpu_probe.ps1` | 6s pointer sweep | Slow oval across page center, exercises hover/tooltips/hit-testing |
 
 All runs at 1440x900 on development PC (Ryzen 7 3700X, RTX 3080 Ti).
 
@@ -153,7 +153,7 @@ All runs at 1440x900 on development PC (Ryzen 7 3700X, RTX 3080 Ti).
 | `WM_EXITSIZEMOVE` | Clears `IN_MOVE`, requests one repaint via `InvalidateRect` if was move | ✅ Code inspection |
 | `WM_LBUTTONUP` | Clears `MOVE_INTENT` (not on `WM_CAPTURECHANGED` which fires early) | ✅ Code inspection |
 | `WM_CAPTURECHANGED` | Clears `MAXIMIZED_PRESS` fallback state only | ✅ Code inspection |
-| `WM_NCHITTEST` | Returns `HTCAPTION` for brand strip (44-240, 572-896 at 1440w) and centre; edges → HTLEFT/HTRIGHT/HTTOP/HTBOTTOM/HTTOPLEFT/etc. | ✅ Unit tests pass: `every_window_edge_and_corner_has_a_resize_band`, `the_middle_of_the_window_is_not_an_edge` |
+| `WM_NCHITTEST` | Returns `HTCAPTION` for brand strip (44-240, 572-896 at 1440w) and center; edges → HTLEFT/HTRIGHT/HTTOP/HTBOTTOM/HTTOPLEFT/etc. | ✅ Unit tests pass: `every_window_edge_and_corner_has_a_resize_band`, `the_middle_of_the_window_is_not_an_edge` |
 
 **State machine verified**:
 - `IN_MOVE` only true during caption drag (not resize)
@@ -207,7 +207,7 @@ All runs at 1440x900 on development PC (Ryzen 7 3700X, RTX 3080 Ti).
 | Display scaling (100%, 125%, 150%) | ❌ | Not tested |
 | Move across monitor boundaries | ❌ | Not available |
 | Minimize/Restore/Maximize cycle | ✅ | 10 cycles, window returns to correct rect |
-| Caption hit-test excludes chips/actions | ✅ | Brand strip (logo/title) and centre band report HTCAPTION |
+| Caption hit-test excludes chips/actions | ✅ | Brand strip (logo/title) and center band report HTCAPTION |
 
 ### 6. Regression Test Results
 

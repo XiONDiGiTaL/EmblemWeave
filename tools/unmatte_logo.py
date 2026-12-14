@@ -1,7 +1,7 @@
 """Cut a logo out of a white background, keeping soft edges and glows.
 
 Each pixel is treated as the logo composited over white and solved for its
-true colour and opacity ("colour to alpha"): a cyan glow fading into white
+true color and opacity ("color to alpha"): a cyan glow fading into white
 becomes cyan fading to transparent, so it sits correctly on a dark theme.
 JPEG noise in the background (pixels within `--floor` of white) becomes fully
 transparent, and the result is trimmed to the logo with a small margin.
@@ -22,9 +22,9 @@ def unmatte(rgb: np.ndarray, floor: float) -> np.ndarray:
     f = floor / 255.0
     alpha = np.clip((alpha - f) / (1.0 - f), 0.0, 1.0)
     safe = np.where(alpha > 0, alpha, 1.0)[..., None]
-    # c = a * colour + (1 - a) * white  =>  colour = (c - (1 - a)) / a
-    colour = np.clip((c - (1.0 - safe)) / safe, 0.0, 1.0)
-    out = np.dstack([colour, alpha])
+    # c = a * color + (1 - a) * white  =>  color = (c - (1 - a)) / a
+    color = np.clip((c - (1.0 - safe)) / safe, 0.0, 1.0)
+    out = np.dstack([color, alpha])
     return (out * 255.0 + 0.5).astype(np.uint8)
 
 

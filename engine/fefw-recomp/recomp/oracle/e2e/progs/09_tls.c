@@ -4,7 +4,7 @@
 // EXPECT-INSN: msr\s+TPIDR_EL0
 // EXPECT-INSN: mrs\s+x\d+,\s*FPCR
 /* Thread-local storage as the console code uses it: __thread variables of several sizes/alignments, local-exec model,
- * TPIDR_EL0 / TPIDRRO_EL0 / FPCR / FPSR system registers. TLS blocks are NOT initialised by the harness, so every
+ * TPIDR_EL0 / TPIDRRO_EL0 / FPCR / FPSR system registers. TLS blocks are NOT initialized by the harness, so every
  * __thread variable is written before it is read. */
 #include "t.h"
 

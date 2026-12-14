@@ -61,7 +61,7 @@ typedef struct Ctx {
     uint64_t x[32];              /* x0..x30; x[31] is SP. XZR is handled by the lifter, never stored */
     V128 v[32];
     uint32_t N, Z, C, V;         /* PSTATE.NZCV, each 0 or 1 */
-    uint64_t fpcr, fpsr;         /* stored and read back by MSR/MRS, NOT honoured by the FP code (docs/GAPS.md) */
+    uint64_t fpcr, fpsr;         /* stored and read back by MSR/MRS, NOT honored by the FP code (docs/GAPS.md) */
     uint64_t tpidr;              /* TPIDR_EL0   (read/write at EL0) */
     uint64_t tpidrro;            /* TPIDRRO_EL0 (read-only at EL0; the console keeps the thread's TLS block here) */
     uint64_t ex_addr;            /* exclusive monitor: address of the last LDXR / LDXP, or ~0 when open */

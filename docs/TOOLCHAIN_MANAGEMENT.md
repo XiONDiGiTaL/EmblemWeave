@@ -226,7 +226,7 @@ All build events are emitted as JSON Lines (one JSON object per line) to stdout.
 | `warning` | Non-fatal warning | `stage_id`, `message` |
 | `error` | Recoverable/non-recoverable error | `stage_id`, `error`, `recoverable` |
 | `build_completed` | Build finished | `build_id`, `duration_ms`, `success`, `summary` |
-| `build_cancelled` | Build cancelled | `build_id`, `reason` |
+| `build_cancelled` | Build canceled | `build_id`, `reason` |
 
 ### Example Events
 

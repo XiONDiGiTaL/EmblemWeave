@@ -171,7 +171,7 @@ fs: open Contents:/Map/Btl/..., Map/Com/Obj/..., Map/Tex/... (battle-map data)
 
 1. **Into the frame loop.** Two decoder bugs (`csinv` and `fmov` immediates)
    were silently corrupting the game's arithmetic. Fixing them, keeping mutex
-   and condition-variable state from overwriting neighbouring objects, and
+   and condition-variable state from overwriting neighboring objects, and
    adding multi-wait, play reports, `std::thread` and a movie layer took the
    boot from 1.4 billion instructions to the frame loop, the autosave notice
    and the first map load.
@@ -215,7 +215,7 @@ fs: open Contents:/Map/Btl/..., Map/Com/Obj/..., Map/Tex/... (battle-map data)
    presents the swap texture; until the draws run, it is not the game's picture.
 3. **ZBIC needs an external decoder.** The bridge runs the GPL-2.0 `zbic`
    package out of process. A clean-room Rust decoder is planned.
-4. **Floating point environment.** Only round to nearest is modelled; the
+4. **Floating point environment.** Only round to nearest is modeled; the
    flush-to-zero and default-NaN mode bits are accepted but not applied.
 5. **Time zone.** Calendar conversion is UTC.
 6. **Optimised native builds.** The launcher compiles the translation at `-O0`

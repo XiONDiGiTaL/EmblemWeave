@@ -308,7 +308,7 @@ try {
         # The configure check below fetches the pinned decoder sources; the script has to be in the zip even though
         # the fetched sources themselves are not.
         'engine/fefw-recomp/tools/textures/scripts/fetch_third_party.ps1',
-        # The optional FFmpeg movie decoder compiles against these; the licence must travel with them.
+        # The optional FFmpeg movie decoder compiles against these; the license must travel with them.
         'engine/fefw-recomp/runtime/third_party/ffmpeg/include/libavcodec/avcodec.h',
         'engine/fefw-recomp/runtime/third_party/ffmpeg/COPYING.LGPLv2.1',
         # The shipped decoder itself, beside the launcher where sdk_dirs()/sdk_ffmpeg() looks for it. A zip without

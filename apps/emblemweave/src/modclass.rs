@@ -37,7 +37,7 @@ impl Part {
     }
 }
 
-/// One recognised part of a package.
+/// One recognized part of a package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
     pub part: Part,

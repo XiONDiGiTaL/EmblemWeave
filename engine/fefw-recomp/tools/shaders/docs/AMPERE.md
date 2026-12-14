@@ -50,7 +50,7 @@ Statistics over all 99,012 distinct code blocks; confirmed on the 12 control sec
 |---|---|---|
 | +0x00 | u32 magic 0x98761234 | all |
 | +0x04 | u32 0xc9 (201) | all; *inferred* version major |
-| +0x08 | u32 0xb / 0x11 / 0x4 | 3 values; not the stage; *inferred* version minor or compiler flavour |
+| +0x08 | u32 0xb / 0x11 / 0x4 | 3 values; not the stage; *inferred* version minor or compiler flavor |
 | +0x0c | u32 0x000e0170 | all |
 | +0x18 | u16 0x15, u16 0x22 | = GLSLC version |
 | +0x1c | u32 0x00288000 | all |
@@ -123,12 +123,12 @@ C# library `AmpereDecoder` (shared model `SassInst.cs`; `SassDecoder.Decode(lo, 
 - Provenance tags in the code: **[NAK]** = inverted from Mesa NAK `sm70_encode.rs` (MIT); **[probe]** = found by flipping bits
   of corpus words and reading nvdisasm (`ampere\probe\sass_probe.py`, findings in `probe\findings\*.tsv`, tables generated
   by `probe\gen_tables.py` into `SassDecoder.Probed.cs`); **[oracle]** = spelling read from the oracle text.
-- Spelling rules learnt from nvdisasm: `.reuse` follows the printed source slot (A bit 122, B 123, C 124; FADD/HADD2 second
+- Spelling rules learned from nvdisasm: `.reuse` follows the printed source slot (A bit 122, B 123, C 124; FADD/HADD2 second
   source uses C) and is never printed on RZ or texture operands; fp32 immediates are C `%.20g` (|v| ≥ 2^63: `%.20e`), INF/NaN
   as `+INF `/`-QNAN ` (trailing space); fp16 pairs print the high half first; scalar selectors (`.H1`) sit inside `|..|`,
   packed ones (`.H0_H0`) outside; IMAD aliases MOV/SHL/IADD (SHL for 2^1..2^30 except 2^16).
 - `sassdecode --verify <oracle> <corpus>` decodes every reference block from the corpus and compares each line with the
-  oracle (whitespace normalised). `--corpus <corpus>` decodes every unique block. `--dump <code.bin> <ctrl.bin>`.
+  oracle (whitespace normalized). `--corpus <corpus>` decodes every unique block. `--dump <code.bin> <ctrl.bin>`.
 - `Sched` = hi >> 41 (stall 105..108, yield 109, write barrier 110..112, read barrier 113..115, wait mask 116..121, reuse
   122..125). `DstCount` = leading written operands (predicate destinations included; barrier/PR/special destinations count).
 

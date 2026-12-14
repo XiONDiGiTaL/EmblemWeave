@@ -108,7 +108,7 @@ def launcher_stamp_problem(path, expect=''):
 
     A hand-built or CI-built archive has to pass the same check after packing that
     the packager runs before it: an archive whose launcher carries no commit, or a
-    different one than expected, ships behaviour nobody can trace.
+    different one than expected, ships behavior nobody can trace.
     """
     name, data = read_launcher(path)
     if name is None:

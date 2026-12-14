@@ -10,7 +10,7 @@ executable and loads in a packaged build with no file beside it.
   python tools/make_menu_logo.py
   python tools/make_menu_logo.py --px 128
 
-The artwork is trimmed to its visible edge and centred on a transparent square,
+The artwork is trimmed to its visible edge and centered on a transparent square,
 the same crop `tools/make_icon_from_png.py` uses for the Windows icon, so the
 menu mark and the taskbar icon show the same picture.
 """
@@ -27,7 +27,7 @@ DEFAULT_OUT = "engine/fefw-recomp/runtime/games/fefw/fefw_logo_rgba.h"
 
 
 def square_artwork(image: Image.Image) -> Image.Image:
-    """The visible artwork, centred on a transparent square with a 5% margin."""
+    """The visible artwork, centered on a transparent square with a 5% margin."""
     alpha = image.getchannel("A")
     box = alpha.getbbox()
     if box is None:

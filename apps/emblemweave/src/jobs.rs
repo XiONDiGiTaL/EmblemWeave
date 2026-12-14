@@ -347,7 +347,7 @@ impl Ctx {
         let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut p)
     }
-    pub fn cancelled(&self) -> bool {
+    pub fn canceled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
     /// Append one line to the job's log file. The file is the record that
@@ -885,8 +885,8 @@ pub fn pipeline(game: GameData, limit: usize) -> Job {
     spawn(JobKind::Pipeline, &PIPELINE_STAGES, move |ctx| {
         let mut summary = PipelineSummary::default();
         let check = |ctx: &Ctx| {
-            if ctx.cancelled() {
-                Err("cancelled by the user".to_string())
+            if ctx.canceled() {
+                Err("canceled by the user".to_string())
             } else {
                 Ok(())
             }
@@ -1281,11 +1281,11 @@ fn compile_shards(
     let (mut built, mut failed) = (0usize, 0usize);
     let mut first_error: Option<String> = None;
     loop {
-        if ctx.cancelled() {
+        if ctx.canceled() {
             for (_, mut child) in running {
                 let _ = child.kill();
             }
-            return Err("cancelled by the user".into());
+            return Err("canceled by the user".into());
         }
         while running.len() < threads {
             let Some(src) = pending.pop_front() else {

@@ -169,10 +169,10 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                     Stroke::new(1.0_f32, p.line),
                 );
                 // A soft crown across the header: the accent is strongest at
-                // the horizontal centre, fades to both ends, and dissolves
+                // the horizontal center, fades to both ends, and dissolves
                 // downward. Drawing it as columns keeps that falloff smooth
                 // and symmetric; a triangle fan leaves a diagonal edge from
-                // the centre point to each corner.
+                // the center point to each corner.
                 let screen = ctx.content_rect();
                 let peak = alpha(p.accent, 12);
                 let [r, g, b, a] = peak.to_array();
@@ -497,9 +497,9 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
                 let header_w = ui.available_width();
                 ui.horizontal_top(|ui| {
                     // Equal side gutters keep the lockup on the rail's true
-                    // centre in every theme; the collapse control occupies the
+                    // center in every theme; the collapse control occupies the
                     // right gutter instead of pushing the artwork left. Both
-                    // gutters shrink with the rail, so the wordmark is centred by
+                    // gutters shrink with the rail, so the wordmark is centered by
                     // what is left rather than by a fixed 28 px that a narrow
                     // rail cannot pay for.
                     let gutter = ((header_w - 96.0) / 2.0).clamp(4.0, 28.0);
@@ -604,7 +604,7 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
                             ui.label(
                                 crate::i18n::text(ready)
                                     .font(theme::semibold(10.0))
-                                    .color(tone.colour(&p)),
+                                    .color(tone.color(&p)),
                             );
                         });
                     }
@@ -740,7 +740,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(
                         crate::i18n::text(text.to_uppercase())
                             .font(theme::semibold(9.0))
-                            .color(tone.colour(&p)),
+                            .color(tone.color(&p)),
                     );
                     // The readiness line is the one thing the strip must always say. The data state is the first to go
                     // when the window is too narrow to hold it beside the buttons on the right, instead of the two
@@ -766,7 +766,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                     // used to decide from the screen width, which is not the space the strip has: a narrow window drew
                     // the clock on top of LOG. The clock keeps a fixed slot so it cannot jitter as the time changes.
                     if ui.available_width() >= 104.0 {
-                        // A zero-height slot left the clock hanging below the strip's centre; give it the row's height.
+                        // A zero-height slot left the clock hanging below the strip's center; give it the row's height.
                         let clock_h = ui.available_height();
                         ui.allocate_ui_with_layout(
                             Vec2::new(80.0, clock_h),
@@ -1137,7 +1137,7 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
                                         egui::Label::new(
                                             crate::i18n::text(&a.text)
                                                 .size(10.0)
-                                                .color(a.tone.colour(&p)),
+                                                .color(a.tone.color(&p)),
                                         )
                                         .wrap(),
                                     );

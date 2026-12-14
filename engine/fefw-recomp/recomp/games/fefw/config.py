@@ -32,7 +32,7 @@ class Config(GameConfig):
         ModuleSpec('rtld', 0x7700000000, 'rtld'),
     ]
     overrides = {}
-    # nxrecomp/opt.py (perf/codegen; fewer and shorter x86 instructions, the same guest behaviour): NZCV in function locals, and
+    # nxrecomp/opt.py (perf/codegen; fewer and shorter x86 instructions, the same guest behavior): NZCV in function locals, and
     # scalar results written to a V register as one whole-register store (perf/codegen2: every V register write), and x8..x17 in
     # function locals in functions that make calls ('tregs', opt.temps_local: AAPCS64 temporaries, not written back at calls and
     # returns). tregs changes the control flow clang sees in ~40 % of the functions it touches: build PGO with a profile of tregs code.

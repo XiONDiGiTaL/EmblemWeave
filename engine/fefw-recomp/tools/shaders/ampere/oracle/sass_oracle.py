@@ -10,7 +10,7 @@ The range is disassembled as one raw binary with `nvdisasm -b <SM> -hex` (base a
 the SPH). If nvdisasm refuses the block, each instruction is disassembled alone (with --base-address, so branch
 targets stay right) and the ones it refuses are written as `.ILLEGAL <hex>` lines.
 
-Output (--out): <h>.sass per block (instruction lines only, normalised whitespace), index.tsv (h, stage, bytes,
+Output (--out): <h>.sass per block (instruction lines only, normalized whitespace), index.tsv (h, stage, bytes,
 instructions, illegal, mode, sha256 of the .sass), census.tsv (base opcode: instruction count, blocks using it),
 census_full.tsv (opcode with modifiers), summary.txt. Deterministic: sorted input, output independent of --jobs.
 

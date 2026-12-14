@@ -202,7 +202,7 @@ pub fn exception(code: u32) -> Option<(&'static str, &'static str)> {
             "ENTRYPOINT_NOT_FOUND",
             "a DLL was found but does not export what it imports",
         )),
-        0xC000_0142 => Some(("DLL_INIT_FAILED", "a DLL it loads could not initialise")),
+        0xC000_0142 => Some(("DLL_INIT_FAILED", "a DLL it loads could not initialize")),
         0xC000_0374 => Some((
             "HEAP_CORRUPTION",
             "its process heap was damaged earlier, elsewhere",
@@ -1854,7 +1854,7 @@ pub fn enable_dumps() -> Result<PathBuf, String> {
         )?;
         forget_dump_cache();
         if !dumps_enabled() {
-            return Err("the dump setting was written but could not be read back; Windows may not honour it".into());
+            return Err("the dump setting was written but could not be read back; Windows may not honor it".into());
         }
         Ok(dir)
     }

@@ -89,7 +89,7 @@ inline 0x7100b76bb0
 inline 0x7100b76cfc
 inline 0x7100b76d9c
 # stat radar chart (0x17d8e80, this port's own): after its loop has put the 8 ring points at sp + 0x20 (x, y floats in 1920x1080 layout pixels)
-# and the centre at sp + 0x10 (x) / sp + 0 (y), before they are pushed into the 2D primitive buffer (which is mapped over the whole output)
+# and the center at sp + 0x10 (x) / sp + 0 (y), before they are pushed into the 2D primitive buffer (which is mapped over the whole output)
 inline 0x71017d90b0
 # world / quest map (this port's own): the location dots (0x16bb860) and the route lines (0x16bd660) are pushed into the same 2D primitive
 # buffer in 1920x1080 layout pixels. A batch's start (where x0 / [x0] is the renderer, before its batch start 0x19ca6c0) and its end (the
@@ -179,7 +179,7 @@ entryhook 0x710115d330
 # model limit: before `str w8, [x19, #16]`, w8 = the game parameter "hub character model hash limit" (how many distinct NPC models the
 # crowd keeps loaded; at the limit an NPC whose model is not loaded yet is not shown, even close by)
 inline 0x7101041b18
-# display distance: after s8 = the game parameter "hub character display distance" (an int, metres) and before `fmul s0, s8, s8`; the
+# display distance: after s8 = the game parameter "hub character display distance" (an int, meters) and before `fmul s0, s8, s8`; the
 # update stores R^2, R^2, (R + 40)^2 and (R + 100)^2 as the crowd's show / hide distances
 inline 0x7101041c54
 # draw budget: after each of the update's three `fmov s9, #1.0` (the limit of max(cost / 600000, count / 80); once reached, every

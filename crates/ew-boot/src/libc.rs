@@ -3,7 +3,7 @@
 //! the guest scheduler, `rand`, the floating point environment, and the zstd
 //! trace hooks.
 //!
-//! Observable behaviour follows musl where it differs from other C libraries:
+//! Observable behavior follows musl where it differs from other C libraries:
 //! `%p` prints sixteen hex digits, `rand` is musl's 64-bit LCG, `strto*`
 //! saturate and set `errno` to `ERANGE`. Variadic arguments are read with the
 //! AAPCS64 rules: general registers then the stack for integers, vector
@@ -1239,7 +1239,7 @@ fn fesetenv(s: &mut State) -> HostResult {
         let fpcr = t!(r32(s, p));
         if fpcr & (3 << 22) != 0 {
             return HostResult::Unavailable(format!(
-                "fesetenv selects rounding mode {}, and only round-to-nearest is modelled",
+                "fesetenv selects rounding mode {}, and only round-to-nearest is modeled",
                 (fpcr >> 22) & 3
             ));
         }
@@ -1250,12 +1250,12 @@ fn fesetenv(s: &mut State) -> HostResult {
 /// beside it, the AHP/DN/FZ mode bits (26:24). The game asks for
 /// flush-to-zero (0x1000000) around some maths; flushing denormals changes
 /// results only in the last bits of values below 2^-126, so round-to-nearest
-/// with those mode bits is accepted. Any other rounding mode is not modelled.
+/// with those mode bits is accepted. Any other rounding mode is not modeled.
 fn fesetround(s: &mut State) -> HostResult {
     let mode = s.x[0] as u32;
     if mode & !0x0700_0000 != 0 {
         return HostResult::Unavailable(format!(
-            "fesetround(0x{mode:x}): only round-to-nearest is modelled"
+            "fesetround(0x{mode:x}): only round-to-nearest is modeled"
         ));
     }
     HostResult::Returned(0)

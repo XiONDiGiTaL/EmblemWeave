@@ -4,7 +4,7 @@
 // EXPECT-INSN: \bblr\s+x\d+
 /* 14_eh_calls: exceptions crossing different kinds of calls: a virtual call through a base pointer, a call through a
  * function pointer with a tail call behind it, a member function called from a member, a 20-level recursion with an RAII
- * guard per level, and an initialisation-style function called from test_main. Each part also has inputs that do not
+ * guard per level, and an initialization-style function called from test_main. Each part also has inputs that do not
  * throw, so both paths are compared. Freestanding: no std::, no new/delete, no globals with constructors. */
 #include "rt.h"
 
@@ -77,7 +77,7 @@ static NOINLINE u64 recurse(u64 level, u64 limit, u64 throw_at) {
     return recurse(level + 1, limit, throw_at) + level;
 }
 
-/* E. initialisation-style function: fills a global table, may fail half way through */
+/* E. initialization-style function: fills a global table, may fail half way through */
 static u64 init_table[8];
 static NOINLINE u64 init_tables(u64 seed) {
     for (u64 i = 0; i < 8; i++) {
@@ -140,7 +140,7 @@ extern "C" void test_main(void) {
             }                                                                     /* 8 */
         }
 
-        /* E: initialisation-style function called from test_main */
+        /* E: initialization-style function called from test_main */
         for (u64 s = 0; s < 6; s++) {                                             /* 6 */
             try {
                 rec(init_tables(s + 1));

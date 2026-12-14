@@ -1428,7 +1428,7 @@ impl PythonEnv {
 
 /// The probe prints one machine-readable line after checking the interpreter
 /// identity, its virtual-environment root, its version and every import the build needs.
-/// Python computes `identity` itself so Windows path normalisation (case,
+/// Python computes `identity` itself so Windows path normalization (case,
 /// short names, junctions) is the platform's own rather than a string compare
 /// here. `sys.prefix != sys.base_prefix` rejects a global interpreter that was
 /// copied into `tools/.venv`; `sys.executable` names what actually ran. `socket`
@@ -2405,7 +2405,7 @@ fn run_env(
     // Both streams are drained on their own threads, so the wait below can
     // notice a cancel while a long configure is still printing: reading stdout
     // inline would block until the process ends, which is how Cancel used to do
-    // nothing until the step it was cancelling had finished.
+    // nothing until the step it was canceling had finished.
     let mut readers = Vec::new();
     for pipe in [
         child.stdout.take().map(Either::Out),
@@ -2438,7 +2438,7 @@ fn run_env(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if ctx.cancelled() {
+                if ctx.canceled() {
                     // The whole tree: cmd starts cmake, which starts ninja,
                     // which starts one clang-cl per core. Killing the child
                     // alone leaves those compiling into the build folder after
@@ -2448,7 +2448,7 @@ fn run_env(
                     for r in readers {
                         let _ = r.join();
                     }
-                    return Err("cancelled".into());
+                    return Err("canceled".into());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(80));
             }
@@ -2466,8 +2466,8 @@ fn run_env(
             .unwrap_or_else(|| "(no code)".into()),
         started.elapsed().as_secs_f32()
     ));
-    if ctx.cancelled() {
-        return Err("cancelled".into());
+    if ctx.canceled() {
+        return Err("canceled".into());
     }
     if status.success() {
         Ok(())
@@ -2631,13 +2631,13 @@ enum Either {
 }
 
 /// Stop a process and everything it started. `taskkill /T` walks the tree, so a
-/// cancelled build does not leave ninja and a core's worth of `clang-cl` writing
+/// canceled build does not leave ninja and a core's worth of `clang-cl` writing
 /// into the build folder after the launcher has moved on.
 fn kill_tree(pid: u32, log: &mut impl FnMut(String)) {
     if pid == 0 {
         return;
     }
-    log(format!("cancelling: stopping the process tree of {pid}"));
+    log(format!("canceling: stopping the process tree of {pid}"));
     let mut cmd = Command::new("taskkill");
     cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
@@ -5264,7 +5264,7 @@ fn build_steps(
     event_emitter
         .stage_progress("fefw_exe", 0.8, "cleaning up linker temps")
         .ok();
-    // lld keeps its scratch files when a link is interrupted (a cancelled build, a
+    // lld keeps its scratch files when a link is interrupted (a canceled build, a
     // crash). They are never read again and one build folder had eight of them at
     // 1.2 GB. A successful link means they are dead weight, so take them with it.
     let swept = tidy_link_temps(&builds);
@@ -7774,7 +7774,7 @@ fn gpu_name(text: &str) -> Option<String> {
         let rest = l.split("using GPU ").nth(1)?;
         let name = rest.split(": ").nth(1)?;
         // "Name (discrete, Vulkan …, 12.0 GiB)" and "Name (default rule)":
-        // the name alone is what a player recognises.
+        // the name alone is what a player recognizes.
         Some(name.split(" (").next()?.trim().to_string())
     })
 }

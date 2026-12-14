@@ -56,7 +56,7 @@ ROW_TITLES = {
 }
 ROW_EXPECT = {
     16: "the ini points at stale-target; when it exists the old save loads and the new root stays unchanged. Delete stale-target to exercise the empty-create branch.",
-    17: "same stale-ini check as row 16, with a portable marker beside the fixture; the marker does not change the engine's ini behaviour.",
+    17: "same stale-ini check as row 16, with a portable marker beside the fixture; the marker does not change the engine's ini behavior.",
     19: "the game starts a new game; the log says no such save data and then creates account/DEFAULT_USER. The source must stay unchanged.",
     20: "the game starts a new game; the log does not say no such save data. The source must stay unchanged.",
     22: "the runtime writes the missing .meta and opens the existing tree; the game offers Continue. The source must stay unchanged.",

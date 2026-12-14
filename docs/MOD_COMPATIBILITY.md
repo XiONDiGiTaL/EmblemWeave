@@ -38,7 +38,7 @@ did not open in the attract/story states used on 2026-12-10).
 
 **Live in-game verification: Blocked for every mod in this document.** The audit machine has no decoded game data and
 no engine build, and obtaining or copying a dump was out of scope. Nothing below is called Verified, no mod's gameplay
-behaviour was observed, and no claim is made about runtime stability, memory, input, rendering or save data.
+behavior was observed, and no claim is made about runtime stability, memory, input, rendering or save data.
 
 ## Inventory and status
 
@@ -47,7 +47,7 @@ behaviour was observed, and no claim is made about runtime stability, memory, in
 | 1 | [Carry Weight — Better Build & Build+](https://gamebanana.com/mods/745342) (745342) | ebo900 | 1.0.0 | Code mod: `nxmod_early` + `edit_file("GameData/Skill.bin")`; no hook sites | Automated | n/a | Real package installed through `prepare`/`finish` (`exefs` only, no build). Source read: NxModApi v3 (`edit_file`/`alloc`/`free_mem`), SHA-256 of the stock table plus four 16-byte code guards, declines cleanly when they do not match |
 | 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | — | Code mod, declares "DLL mod API v2 or later"; the package carries `source/one_tend.cpp` | Automated | n/a | Real package installed (`exefs` only, no build). Source read, and the shipped 3.5 KB DLL matches it: mod API ≥ 2 with `size ≥ 0x70`, an 8-byte Stable signature, then a command-table patch; see the static inspection section |
 | 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: only `nxmod_init`; requires mod API ≥ 2 and `size ≥ 0x70`, matches `game_id` against `fefw`, checks five addresses with `is_function`, then patches a vtable slot with `make_function`/`make_writable` |
-| 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS, 12 variants | Automated | n/a | Real package: 12 choices recognised as platform builds, so the launcher picked the recommended one (`1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]`) and installed it; RomFS only, no build |
+| 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS, 12 variants | Automated | n/a | Real package: 12 choices recognized as platform builds, so the launcher picked the recommended one (`1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]`) and installed it; RomFS only, no build |
 | 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
 | 6 | [Universal in game Wardrobe & Appearance Editor](https://gamebanana.com/mods/743199) (743199) | ebo900 | 4.0.7 | Code mod (F8) | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: exports **`nxmod_early` and `nxmod_init`**; early needs mod API ≥ 3 and `size ≥ 0xb8` plus six members; it registers **no site hooks at all** and hooks by vtable patch instead (`make_function` + `make_writable`); F8 and compatibility notes below |
 | 7 | [No More Clicking!](https://gamebanana.com/mods/743629) (743629) | ebo900 | 2.0.0 | Code mod: vtable hooks, no hook sites | Automated | n/a | Real package installed (`exefs` only, no build). Source read (2137 lines): NxModApi v2+ checked against `sizeof(NxModApi)`, `game_id == "fefw"`, instruction signatures plus vtable/RTTI validation, every failure path declines cleanly before patching |
@@ -184,7 +184,7 @@ run for this section.
 | Build guard | `known_build()` accepts the image only if `main+kScheduleVtable-8` points at `main+kScheduleTypeinfo` and that typeinfo's name is the string `N4game12_GLOBAL__N_14ImplE` (131-139), otherwise `nxmod_init` returns `-2`. This is a real guard, but it checks **one** RTTI name; the other hard-coded offsets (clock `+0x30`, `fnVarFind`, facility records, and the `kVtSystem`/`kVtMouseGuide` vtable slots used by the System sub-menu) are trusted once it passes. |
 | Hard-coded paths | None absolute: `settings.ini` is `"%s/settings.ini"` under `mod_dir` (885), and XInput comes from `xinput1_4/1_3/9_1_0.dll` by bare name (268-275). No `%APPDATA%`, no writes outside the mod folder and the game's own heap. |
 | Hook conflicts | No inline hooks on our runtime. Keys are polled with `GetAsyncKeyState`, only while the window has focus, only while the Mods panel is closed, and **ignored entirely while Shift is held** (246), which is what keeps F5 clear of Quick Save. The controller combo (LT+RT + D-pad) is read through XInput directly. The only patching is the System-menu vtable wrap (691-700), and that path is skipped whenever a panel exists (900), i.e. always on EmblemWeave. |
-| Teardown | No `nxmod_shutdown`; it registers one `on_frame` callback and one panel and never unregisters. Every decline path returns before either registration (876-895), so the host never holds a callback into a half-initialised module. Acceptable because EmblemWeave never unloads a module that started (see below); a future live-disable feature would need a shutdown export. |
+| Teardown | No `nxmod_shutdown`; it registers one `on_frame` callback and one panel and never unregisters. Every decline path returns before either registration (876-895), so the host never holds a callback into a half-initialized module. Acceptable because EmblemWeave never unloads a module that started (see below); a future live-disable feature would need a shutdown export. |
 | Residual risk | The runtime is identified by exe filename and version number only, and "version ≥ 4 means the panel table" is assumed to hold across runtimes. A renamed exe or a fork with a different v4 table would be treated as EmblemWeave. On 131072 with `fefw.exe` this does not fire. |
 
 ### Quick Save 1.0.0 — `quick_save.cpp`
@@ -332,7 +332,7 @@ Limits, stated plainly:
 - **No combination testing.** Conflicts above are author claims.
 - **Binary reading stops at exports, imports, strings and entry prologues.** That covers Bust Slider, Inventory 9,999,
   the wardrobe, Just Take Me There and Level-Up Reroll. What runs past those prologues — hook callbacks, patched code,
-  input handling such as Bust Slider's unresolved `GetAsyncKeyState` — is not analysed. The remaining code mods
+  input handling such as Bust Slider's unresolved `GetAsyncKeyState` — is not analyzed. The remaining code mods
   (Carry Weight, No More Clicking, Turn Control, Quick Save, One Tend, Character Loader) publish sources and were read
   there instead.
 - Trinity's NXP paths (input ownership, capture) were not exercised by any mod in this inventory, so nothing here

@@ -5,10 +5,10 @@ lifter, generated game code, runtime, graphics, audio and services that Build th
 around it, and that division does not change.
 
 The Rust crates described here are supporting work: the recompiler in `crates/ew-lift` and the host services in `crates/ew-boot`,
-reached through the opt-in `ew-run`/`ew-native` research path. They exist to verify the lifter, test host-service behaviour and
+reached through the opt-in `ew-run`/`ew-native` research path. They exist to verify the lifter, test host-service behavior and
 measure how NVN work maps to Vulkan. They are not a second shipping engine, they do not replace fefw-recomp, and Play does not
-start them. fefw-recomp remains the reference for every behaviour the launcher ships; where it has already worked something out,
-this work reads its code and docs, which its GPL-3.0 licence allows.
+start them. fefw-recomp remains the reference for every behavior the launcher ships; where it has already worked something out,
+this work reads its code and docs, which its GPL-3.0 license allows.
 
 This page is a research log, not a replacement roadmap. [docs/STATUS.md](STATUS.md) records the project's state and the
 measurements taken on the game data. Native execution below is opt-in (`ew-run --native`), which is why the status page's older
@@ -54,7 +54,7 @@ renderer's voice release is the last known blocker), as the interpreter runs did
 The game draws with NVN. EmblemWeave already tracks NVN's devices, memory pools, textures, programs, state and command buffers
 (`nvn_*.rs`). Next:
 
-1. ~~A Vulkan device and window (the `ew-gfx` crate) presenting the game's colour buffers.~~ **Window and presentation are in.** `ew-gfx::present` owns a
+1. ~~A Vulkan device and window (the `ew-gfx` crate) presenting the game's color buffers.~~ **Window and presentation are in.** `ew-gfx::present` owns a
    Windows window, its Vulkan surface and swap chain; the NVN layer untiles the presented swap texture straight out of its block-linear storage (RGBA8,
    BGRA8 and RGB10A2 so far) and uploads it on every present, scaled to the window. `ew-run --window` turns it on. What is on screen is still whatever
    the game last left in that texture, because clears and draws are not executed yet: that is the next step, and the first frame that is the game's own.

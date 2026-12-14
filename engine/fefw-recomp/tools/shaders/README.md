@@ -18,7 +18,7 @@ then it is tested on a stand-in corpus of real Maxwell binaries.
 | `scripts/` | `setup_ryujinx.ps1` / `setup_ryujinx.sh` (stage Ryujinx sources), `apply_patch.py`, `dksh_to_corpus.py`, `corpus_to_mxs.py`, `build_corpus.py` |
 | `oracle/` | `run_oracle.py` and `expected_sascha.json` |
 | `corpus/sascha_dksh/` | 289 stand-in Maxwell binaries (`.dksh`) plus the build report |
-| `licenses/` | licence texts of the borrowed code |
+| `licenses/` | license texts of the borrowed code |
 | `third_party/`, `build/` | git-ignored: staged Ryujinx sources, build output |
 
 ## Build
@@ -110,7 +110,7 @@ and an agreement table, and exits 0 only when the totals equal the locked baseli
 count equals what each translator claimed. Current result: 222 blocks; Ryujinx 222 valid (206 first try, 16 after the
 DebugMode retry); smo 135 valid (87 not translated, 72 of them texture handles, see the corpus caveat). About 8 s.
 
-## Provenance and licences
+## Provenance and licenses
 
 | Files | From | Licence |
 |---|---|---|
@@ -118,7 +118,7 @@ DebugMode retry); smo 135 valid (87 not translated, 72 of them texture handles, 
 | staged `third_party/ryubing` (not committed) | Ryubing, Codeberg archive `a82350bb77`, via `refs\ryubing` | MIT (`licenses/LICENSE.Ryubing.MIT`) |
 | `smo/mx_translate.c`, `mx_translate.h`, `mx_ops.h` | smo-recomp `runtime/gfx/` | GPL-3.0 (`licenses/LICENSE.smo-recomp.GPL-3.0`), unmodified |
 | `smo/mx_batch.c`, `scripts/corpus_to_mxs.py` | derived from smo-recomp `tests/mx_all.c`, `tests/check_all_shaders.py` | GPL-3.0 |
-| `corpus/sascha_dksh/*.dksh` | compiled from SaschaWillems/Vulkan GLSL by `uam` 1.0.0 | sources MIT (Sascha Willems); `uam` is zlib-style plus Mesa MIT; output carries the source licence |
+| `corpus/sascha_dksh/*.dksh` | compiled from SaschaWillems/Vulkan GLSL by `uam` 1.0.0 | sources MIT (Sascha Willems); `uam` is zlib-style plus Mesa MIT; output carries the source license |
 | `ampere/decoder/*.cs` (decode rules) | inverted from Mesa NAK `src/nouveau/compiler/nak/sm70_encode.rs` (no code copied); gaps filled by nvdisasm bit probing (`ampere/probe`) | MIT, Copyright © 2022 Collabora, Ltd. (`licenses/LICENSE.mesa-nak.MIT`) |
 
 The Windows package copies `licenses/LICENSE.Ryujinx.MIT.txt`, `licenses/DOTNET-LICENSE.txt` and

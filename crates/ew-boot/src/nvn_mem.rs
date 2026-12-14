@@ -7,7 +7,7 @@
 //! gets addresses from a range above guest memory that nothing can map.
 //!
 //! Work submitted to a queue completes before the submitting call returns,
-//! which is why a fence is signalled as soon as it is placed.
+//! which is why a fence is signaled as soon as it is placed.
 
 use crate::hle::{HostResult, HostServices};
 use crate::nvn::{called, field, set_field};
@@ -33,8 +33,8 @@ pub struct Memory {
     pub next_virtual: u64,
     /// Buffers: object to (pool, offset, size).
     pub buffers: BTreeMap<u64, (u64, u64, u64)>,
-    /// Syncs that a queue has signalled.
-    pub signalled: BTreeMap<u64, bool>,
+    /// Syncs that a queue has signaled.
+    pub signaled: BTreeMap<u64, bool>,
 }
 
 fn mem<R>(state: &State, f: impl FnOnce(&mut Memory) -> R) -> R {
@@ -199,21 +199,21 @@ fn buffer_finalize(state: &mut State) -> HostResult {
 /// `nvnSyncInitialize(NVNsync*, NVNdevice*)`.
 fn sync_initialize(state: &mut State) -> HostResult {
     let sync = state.x[0];
-    mem(state, |m| m.signalled.insert(sync, false));
+    mem(state, |m| m.signaled.insert(sync, false));
     HostResult::Returned(NVN_TRUE)
 }
 
 fn sync_finalize(state: &mut State) -> HostResult {
     let sync = state.x[0];
-    mem(state, |m| m.signalled.remove(&sync));
+    mem(state, |m| m.signaled.remove(&sync));
     HostResult::Returned(0)
 }
 
 /// `nvnQueueFenceSync(NVNqueue*, NVNsync*, condition, flags)`: work before the
-/// fence has already completed on the host, so the fence is signalled now.
+/// fence has already completed on the host, so the fence is signaled now.
 fn queue_fence_sync(state: &mut State) -> HostResult {
     let sync = state.x[1];
-    mem(state, |m| m.signalled.insert(sync, true));
+    mem(state, |m| m.signaled.insert(sync, true));
     HostResult::Returned(0)
 }
 
@@ -225,7 +225,7 @@ const WAIT_TIMEOUT_EXPIRED: u64 = 2;
 /// fenced can never signal, so the wait reports its timeout.
 fn sync_wait(state: &mut State) -> HostResult {
     let sync = state.x[0];
-    let done = mem(state, |m| m.signalled.get(&sync).copied().unwrap_or(false));
+    let done = mem(state, |m| m.signaled.get(&sync).copied().unwrap_or(false));
     HostResult::Returned(if done {
         WAIT_ALREADY_SIGNALED
     } else {
@@ -334,12 +334,12 @@ pub fn register(s: &mut HostServices) {
         (
             "nvnQueueFenceSync",
             queue_fence_sync,
-            "signalled at once: queue work completes before the call returns",
+            "signaled at once: queue work completes before the call returns",
         ),
         (
             "nvnSyncWait",
             sync_wait,
-            "already signalled when fenced, timeout otherwise",
+            "already signaled when fenced, timeout otherwise",
         ),
         (
             "nvnQueueWaitSync",

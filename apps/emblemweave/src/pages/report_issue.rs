@@ -968,7 +968,7 @@ fn actions(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             widgets::status_dot(ui, p, tone);
-            ui.label(RichText::new(msg).size(11.0).color(tone.colour(p)));
+            ui.label(RichText::new(msg).size(11.0).color(tone.color(p)));
         });
     }
     handoff_status(app, ui, p, state);
@@ -1098,7 +1098,7 @@ fn handoff_status(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) 
             };
             ui.horizontal_wrapped(|ui| {
                 widgets::status_dot(ui, p, tone);
-                ui.label(RichText::new(title).font(theme::semibold(12.0)).color(tone.colour(p)));
+                ui.label(RichText::new(title).font(theme::semibold(12.0)).color(tone.color(p)));
             });
             if state.truncated && !state.draft.confirmed_submitted {
                 ui.label(RichText::new("The URL body was shortened; paste the complete issue.md from the folder if any section is missing.").size(10.5).color(p.warn));

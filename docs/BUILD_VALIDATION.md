@@ -235,7 +235,7 @@ attributable to one process; the generated sources plus the cache are ~1.8 GB). 
 clang-cl processes reach 5.1 GB of working set and push system memory to 28.6 GB of 31.9 GB, which is why the launcher's
 memory-gated job count matters and why raising parallelism further is not indicated.
 
-`NX_LIFT_JOBS` is honoured: `FEFW_LIFT_JOBS` takes it from the environment (the CMake list re-runs with a changed value),
+`NX_LIFT_JOBS` is honored: `FEFW_LIFT_JOBS` takes it from the environment (the CMake list re-runs with a changed value),
 and the lifter's pool size follows it. It is deliberately not part of the lift keys, so changing it never invalidates
 generated code.
 
@@ -330,7 +330,7 @@ verification, and this document does not claim it.
 3. **The configure itself, when it does run (~10 s).** The stamp removes it from the no-change path; a first configure or a
    CMake/toolchain change still pays it.
 4. **sccache across trees.** If a build tree is regularly thrown away (CI), a stable generated-source path (or an sccache
-   `--base-dir`-style normalisation of paths) would be needed for hits; that is a larger change than this validation
+   `--base-dir`-style normalization of paths) would be needed for hits; that is a larger change than this validation
    justifies.
 5. **The lift's write volume.** A cold lift writes the generated sources and the cache (~1.8 GB); the cache is the larger
    half and is kept for reuse.

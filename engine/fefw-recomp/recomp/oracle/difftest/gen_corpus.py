@@ -11,7 +11,7 @@ binary; there is no binary yet, so this enumerates the encoding space instead:
      rest of the project's scope is Cortex-A57 = ARMv8.0 incl. crypto + CRC32. SVE / SME / FP16 arithmetic / dot product
      ... are not instructions of the console's CPU: counted per reason in `out_of_scope`, listed in docs/GAPS.md. Two
      families the lifter handles are out of scope here because Unicorn is no reference for them: pointer authentication
-     (PACIA ... AUTDZB, XPACI, XPACD, PACGA; identity in the lifter, PAC is not modelled, whereas Unicorn's `max` models
+     (PACIA ... AUTDZB, XPACI, XPACD, PACGA; identity in the lifter, PAC is not modeled, whereas Unicorn's `max` models
      real PAC and changes the pointer bits) and the MTE tag stores (STG, STZG, ST2G, STZ2G; Unicorn's `max` has MTE as
      instructions-only without tag memory and raises an exception for them);
   4. drop encodings whose result is architecturally UNPREDICTABLE (base register = transfer register with writeback, ...).

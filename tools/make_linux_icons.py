@@ -11,7 +11,7 @@ copies it into `~/.local/share` (or a system prefix).
   python tools/make_linux_icons.py
 
 The crop is the one `tools/make_icon_from_png.py` uses for the Windows icon:
-trimmed to the visible edge, centred on a transparent square with a 5% margin.
+trimmed to the visible edge, centered on a transparent square with a 5% margin.
 """
 
 from __future__ import annotations

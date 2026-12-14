@@ -2,7 +2,7 @@
 """Regression tests of nxrecomp/opt.py: the control-flow graph it builds from one lifted function and the dataflow that
 runs on it (issue #150: SDK lifting stopped inside the flag liveness).
 
-The fixtures are the shapes nxrecomp/program.py emits, so a change to the lifter's output and a change to the optimiser
+The fixtures are the shapes nxrecomp/program.py emits, so a change to the lifter's output and a change to the optimizer
 meet here. Everything is standard library only: run it with
 
     python -m unittest discover -s recomp/tests -v
@@ -204,7 +204,7 @@ class Conservatism(unittest.TestCase):
                                         'L_100c: return;']))
         self.assertNotIn('skipped', info)
         self.assertEqual(once.count('NxFlags gf = {'), 1)
-        self.assertEqual(production(once), (once, {'skipped': 'already optimised'}))
+        self.assertEqual(production(once), (once, {'skipped': 'already optimized'}))
 
     def test_two_function_unit(self):
         # program.py appends the catch shim after the closing brace: not a single function, so left alone
@@ -213,7 +213,7 @@ class Conservatism(unittest.TestCase):
 
 
 class GeneratedCode(unittest.TestCase):
-    """The optimised function keeps the guest behaviour: every effect and every branch stays, on well-formed C++."""
+    """The optimized function keeps the guest behavior: every effect and every branch stays, on well-formed C++."""
 
     def test_structure_is_preserved(self):
         text = lifted(['  (void)(adds64(c, c->x[0], c->x[1], 0));',
@@ -278,7 +278,7 @@ class GeneratedCode(unittest.TestCase):
 
 
 class SdkFunctions(unittest.TestCase):
-    """A minimised copy of the two shapes the SDK module is made of, end to end through optimize()."""
+    """A minimized copy of the two shapes the SDK module is made of, end to end through optimize()."""
 
     def test_report_shape(self):
         text = lifted(['L_1000: {  uint64_t a = c->x[0] + 68ULL; c->x[8] = (uint64_t)(rd32(a));  }',

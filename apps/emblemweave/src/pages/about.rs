@@ -20,7 +20,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // Measure the two pieces and allocate a row exactly that wide. A
         // `with_layout` child fills the remaining height, which left a large
         // scroll gap, while `ui.horizontal` keeps its contents on the left.
-        // A fixed-width child is centred by `vertical_centered`.
+        // A fixed-width child is centered by `vertical_centered`.
         let by_text = crate::i18n::tr("by");
         let name_text = crate::i18n::tr("XiØN");
         let by_font = egui::FontId::proportional(15.0);
@@ -79,7 +79,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-/// The canonical site and its mirrors, as one row of brand-coloured tiles. The
+/// The canonical site and its mirrors, as one row of brand-colored tiles. The
 /// old page linked only GitHub and the arcade site; the mirror and fallback are
 /// first-class links now, because the main host can be blocked.
 fn links(ui: &mut egui::Ui, p: &theme::Palette) {

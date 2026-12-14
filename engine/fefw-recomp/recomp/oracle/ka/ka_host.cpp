@@ -283,12 +283,12 @@ void ka_check_same(Ctx *c) {
 
 void call_indirect(Ctx *c, uint64_t addr) {
     (void)c;
-    add_msg(false, "call_indirect to %llx is not modelled by the known-answer tests", LL(addr));
+    add_msg(false, "call_indirect to %llx is not modeled by the known-answer tests", LL(addr));
 }
 
 void host_import(Ctx *c, uint32_t sym) {
     (void)c;
-    add_msg(false, "host_import %u is not modelled by the known-answer tests", sym);
+    add_msg(false, "host_import %u is not modeled by the known-answer tests", sym);
 }
 
 void guest_trap(const char *what, uint64_t addr) {
@@ -308,14 +308,14 @@ void guest_svc(Ctx *c, uint32_t number) {
 
 uint64_t guest_mrs(Ctx *c, uint32_t sysreg) {
     (void)c;
-    add_msg(false, "system register %x read is not modelled by the known-answer tests", sysreg);
+    add_msg(false, "system register %x read is not modeled by the known-answer tests", sysreg);
     return 0;
 }
 
 void guest_msr(Ctx *c, uint32_t sysreg, uint64_t value) {
     (void)c;
     (void)value;
-    add_msg(false, "system register %x write is not modelled by the known-answer tests", sysreg);
+    add_msg(false, "system register %x write is not modeled by the known-answer tests", sysreg);
 }
 
 void stx_diag(Ctx *c, uint64_t a, uint64_t expected, uint64_t seen, uint64_t v, int bits) {

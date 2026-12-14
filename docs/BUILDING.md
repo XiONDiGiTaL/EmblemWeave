@@ -168,6 +168,6 @@ crates/ew-boot/      experimental runtime work: image, startup, scheduler, host 
 crates/ew-gfx/       experimental host Vulkan device and presenter
 crates/ew-runtime/   experimental guest memory and service registry
 docs/                status, architecture, graphics, legal, upstream, changelog
-engine/fefw-recomp/  the integrated primary engine (GPL-3.0, its own licence and notices)
+engine/fefw-recomp/  the integrated primary engine (GPL-3.0, its own license and notices)
 tools/               decoding helper, release and verification scripts
 ```

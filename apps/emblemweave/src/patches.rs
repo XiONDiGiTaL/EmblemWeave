@@ -380,7 +380,7 @@ fn parse_offset(text: &str) -> Result<usize, String> {
 }
 
 /// Parse an IPSwitch `.pchtxt`. The build ID is mandatory and must name main.
-/// `@enabled` / `@disabled` sections are honoured, `@stop` ends the file, and an
+/// `@enabled` / `@disabled` sections are honored, `@stop` ends the file, and an
 /// `@flag offset_shift` must come before the first record. A section disabled in
 /// the file is a valid no-op, not an error.
 pub fn parse_pchtxt(

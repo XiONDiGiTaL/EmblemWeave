@@ -292,7 +292,7 @@ fn sampler_get(state: &mut State) -> HostResult {
         };
     }
     let Some(g) = SAMPLER_GETTERS.iter().find(|g| g.name == field) else {
-        return HostResult::Unavailable(format!("{name} is not modelled"));
+        return HostResult::Unavailable(format!("{name} is not modeled"));
     };
     let rec = recorded_args(state, smp, &format!("nvnSamplerBuilderSet{}", g.setter));
     let arg = |i: usize, d: u64| rec.as_ref().map(|a| a[i]).unwrap_or(d);

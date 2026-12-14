@@ -4,7 +4,7 @@
 //! has to wait returns [`HostResult::Block`] with a continuation; the scheduler
 //! parks the thread and retries the continuation, with that thread's registers
 //! loaded, whenever it next considers the thread. Waits are therefore real
-//! waits: a mutex held by another thread, an unsignalled event, a condition
+//! waits: a mutex held by another thread, an unsignaled event, a condition
 //! variable or `WaitThread` all suspend the caller until another thread changes
 //! the state, and a run in which every thread waits on something only another
 //! thread could provide stops as a deadlock with every waiter named.
@@ -95,7 +95,7 @@ fn block_timed(resume: fn(&mut State) -> HostResult) -> HostResult {
 // Mutex state lives on the host, keyed by the guest object's address: the
 // guest objects differ in size (nn::os::MutexType is 32 bytes, this SDK's
 // pthread_mutex_t is 8, and a condition variable often follows directly), so
-// writing state into them would corrupt their neighbours. An address the host
+// writing state into them would corrupt their neighbors. An address the host
 // has not seen is a zeroed static mutex: unlocked and not recursive.
 
 /// (depth, recursive, owner) by mutex address.
@@ -259,7 +259,7 @@ fn cv_resume(state: &mut State) -> HostResult {
     let (cv, ticket) = (state.x[0], state.x[2] as u32);
     let (_, released) = t!(cv_fields(state, cv));
     // Tickets are handed out in order and released in order, so a ticket below
-    // the release mark has been signalled.
+    // the release mark has been signaled.
     if ticket.wrapping_sub(released) as i32 >= 0 {
         return block(cv_resume);
     }
@@ -301,13 +301,13 @@ fn cv_timed_wait(state: &mut State) -> HostResult {
 }
 
 // ---- events, light events, semaphores, reader/writer locks -------------------
-// Layouts match `services`: event [magic, signalled, manual-clear],
-// light event [signalled], semaphore [magic, count, max], rw [magic, readers, writer].
+// Layouts match `services`: event [magic, signaled, manual-clear],
+// light event [signaled], semaphore [magic, count, max], rw [magic, readers, writer].
 
 fn event_wait(state: &mut State) -> HostResult {
     let e = state.x[0];
     if t!(r32(state, e)) != EVENT_MAGIC {
-        return HostResult::Unavailable(format!("0x{e:x} is not an initialised event"));
+        return HostResult::Unavailable(format!("0x{e:x} is not an initialized event"));
     }
     if t!(r32(state, e + 4)) == 0 {
         return block(event_wait);
@@ -333,7 +333,7 @@ fn light_event_wait(state: &mut State) -> HostResult {
 fn sem_acquire(state: &mut State) -> HostResult {
     let s = state.x[0];
     if t!(r32(state, s)) != SEM_MAGIC {
-        return HostResult::Unavailable(format!("0x{s:x} is not an initialised semaphore"));
+        return HostResult::Unavailable(format!("0x{s:x} is not an initialized semaphore"));
     }
     let count = t!(r32(state, s + 4));
     if count == 0 {
@@ -347,7 +347,7 @@ fn rw_read(state: &mut State) -> HostResult {
     let l = state.x[0];
     if t!(r32(state, l)) != RW_MAGIC {
         return HostResult::Unavailable(format!(
-            "0x{l:x} is not an initialised reader/writer lock"
+            "0x{l:x} is not an initialized reader/writer lock"
         ));
     }
     if t!(r32(state, l + 8)) != 0 {
@@ -362,7 +362,7 @@ fn rw_write(state: &mut State) -> HostResult {
     let l = state.x[0];
     if t!(r32(state, l)) != RW_MAGIC {
         return HostResult::Unavailable(format!(
-            "0x{l:x} is not an initialised reader/writer lock"
+            "0x{l:x} is not an initialized reader/writer lock"
         ));
     }
     if t!(r32(state, l + 4)) != 0 || t!(r32(state, l + 8)) != 0 {
@@ -512,7 +512,7 @@ fn system_tick(_state: &mut State) -> HostResult {
     HostResult::Returned(now_ticks())
 }
 
-// ---- timer events: [magic, signalled, manual, active, next u64, period u64] ----
+// ---- timer events: [magic, signaled, manual, active, next u64, period u64] ----
 
 fn timer_init(state: &mut State) -> HostResult {
     let e = state.x[0];
@@ -536,7 +536,7 @@ fn timer_finalize(state: &mut State) -> HostResult {
 fn timer_poll(state: &mut State, e: u64) -> Result<bool, HostResult> {
     if r32(state, e)? != TIMER_MAGIC {
         return Err(HostResult::Unavailable(format!(
-            "0x{e:x} is not an initialised timer event"
+            "0x{e:x} is not an initialized timer event"
         )));
     }
     if r32(state, e + 12)? != 0 {
@@ -565,7 +565,7 @@ fn timer_consume(state: &mut State, e: u64) -> Result<(), HostResult> {
 
 fn timer_start(state: &mut State, e: u64, first_ns: u64, period_ns: u64) -> HostResult {
     if t!(r32(state, e)) != TIMER_MAGIC {
-        return HostResult::Unavailable(format!("0x{e:x} is not an initialised timer event"));
+        return HostResult::Unavailable(format!("0x{e:x} is not an initialized timer event"));
     }
     state.host.log.push(format!(
         "os: timer 0x{e:x} armed, first {first_ns} ns, period {period_ns} ns"
@@ -627,7 +627,7 @@ fn timer_try_wait(state: &mut State) -> HostResult {
 // Holders and their links are kept on the host, keyed by the guest objects'
 // addresses, so the guest structures' own sizes never matter. A holder waits
 // on an event or a system event (an ordinary event or a host timer event).
-// WaitAny reports a signalled holder without consuming the signal, as on the
+// WaitAny reports a signaled holder without consuming the signal, as on the
 // console: the caller then waits on or clears the object itself.
 
 #[derive(Default)]
@@ -642,12 +642,12 @@ fn multi<R>(state: &State, f: impl FnOnce(&mut MultiWaits) -> R) -> R {
     state.host.ext.with::<MultiWaits, R>(f)
 }
 
-/// Whether an event or system event is signalled, without consuming it.
+/// Whether an event or system event is signaled, without consuming it.
 fn object_signalled(state: &mut State, e: u64) -> Result<bool, HostResult> {
     match r32(state, e)? {
         TIMER_MAGIC => timer_poll(state, e),
         EVENT_MAGIC => Ok(r32(state, e + 4)? != 0),
-        // Never initialised by the host: nothing can have signalled it.
+        // Never initialized by the host: nothing can have signaled it.
         _ => Ok(false),
     }
 }
@@ -687,7 +687,7 @@ fn mw_link(state: &mut State) -> HostResult {
     match linked {
         Some(()) => HostResult::Returned(0),
         None => HostResult::Unavailable(format!(
-            "LinkMultiWaitHolder: holder 0x{holder:x} was never initialised"
+            "LinkMultiWaitHolder: holder 0x{holder:x} was never initialized"
         )),
     }
 }
@@ -720,7 +720,7 @@ fn mw_get_user_data(state: &mut State) -> HostResult {
 }
 
 /// `WaitAny(MultiWaitType*)`: the first linked holder whose object is
-/// signalled, else wait.
+/// signaled, else wait.
 fn mw_wait_any(state: &mut State) -> HostResult {
     let mw = state.x[0];
     let linked: Vec<(u64, u64)> = multi(state, |m| {
@@ -797,7 +797,7 @@ fn system_event_try_wait(state: &mut State) -> HostResult {
     }
     let e = state.x[0];
     if t!(r32(state, e)) != EVENT_MAGIC {
-        return HostResult::Unavailable(format!("0x{e:x} is not an initialised system event"));
+        return HostResult::Unavailable(format!("0x{e:x} is not an initialized system event"));
     }
     if t!(r32(state, e + 4)) == 0 {
         return HostResult::Returned(0);
@@ -844,7 +844,7 @@ const MQ_MAGIC: u32 = u32::from_le_bytes(*b"EWMQ");
 fn mq(state: &State, q: u64) -> Result<(u32, u32, u32, u64), HostResult> {
     if r32(state, q)? != MQ_MAGIC {
         return Err(HostResult::Unavailable(format!(
-            "0x{q:x} is not an initialised message queue"
+            "0x{q:x} is not an initialized message queue"
         )));
     }
     Ok((
@@ -954,8 +954,8 @@ pub fn register(s: &mut HostServices) {
         ("_ZN2nn2os21UnlinkMultiWaitHolderEPNS0_19MultiWaitHolderTypeE", mw_unlink, "unlinks"),
         ("_ZN2nn2os26SetMultiWaitHolderUserDataEPNS0_19MultiWaitHolderTypeEm", mw_set_user_data, "kept on the host"),
         ("_ZN2nn2os26GetMultiWaitHolderUserDataEPKNS0_19MultiWaitHolderTypeE", mw_get_user_data, "what was set"),
-        ("_ZN2nn2os7WaitAnyEPNS0_13MultiWaitTypeE", mw_wait_any, "the first signalled holder in link order; signals are not consumed"),
-        ("_ZN2nn2os15WaitSystemEventEPNS0_15SystemEventTypeE", system_event_wait, "blocks until the event is signalled or its timer fires"),
+        ("_ZN2nn2os7WaitAnyEPNS0_13MultiWaitTypeE", mw_wait_any, "the first signaled holder in link order; signals are not consumed"),
+        ("_ZN2nn2os15WaitSystemEventEPNS0_15SystemEventTypeE", system_event_wait, "blocks until the event is signaled or its timer fires"),
         ("_ZN2nn2os18TryWaitSystemEventEPNS0_15SystemEventTypeE", system_event_try_wait, "reports and consumes a pending signal"),
         ("_ZN2nn2os20TimedWaitSystemEventEPNS0_15SystemEventTypeENS_8TimeSpanE", system_event_timed_wait, "waits up to the timeout"),
         ("_ZN2nn2os16ClearSystemEventEPNS0_15SystemEventTypeE", system_event_clear, "clears the signal"),
@@ -1213,7 +1213,7 @@ pub fn register(s: &mut HostServices) {
         (
             "_ZN2nn2os14WaitTimerEventE",
             timer_wait,
-            "blocks until the timer fires or is signalled",
+            "blocks until the timer fires or is signaled",
         ),
         (
             "_ZN2nn2os17TryWaitTimerEventE",

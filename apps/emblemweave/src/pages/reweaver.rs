@@ -1,7 +1,7 @@
 //! The ReWeaver card on the Mods page.
 //!
 //! It is drawn only while [`crate::reweaver::detect`] finds an installation.
-//! ReWeaver itself stays the editor: its licence forbids taking it apart, so
+//! ReWeaver itself stays the editor: its license forbids taking it apart, so
 //! this page manages the official build, shows its documented folders, and
 //! opens it. The install offer for a machine without ReWeaver lives in the
 //! GameBanana section, not here.

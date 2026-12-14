@@ -1,7 +1,7 @@
 # What EmblemWeave does
 
 EmblemWeave is a launcher first, and the engine underneath it is fefw-recomp: the recompiler, build system and runtime
-in `engine/fefw-recomp` (GPL-3.0, with its own licence and notices in that folder). It plays *Fire Emblem: Fortune's
+in `engine/fefw-recomp` (GPL-3.0, with its own license and notices in that folder). It plays *Fire Emblem: Fortune's
 Weave* on Windows with no emulator. The engine translates the game's code to C++, compiles it into `fefw.exe`, draws
 with Vulkan, plays audio through XAudio2 and decodes the game's movies. EmblemWeave is the application around it: it
 finds and checks your dump, drives the build, keeps your saves (including imports from Switch emulators), manages your
@@ -28,7 +28,7 @@ feature as working before it is.
 | **Saves** | Save profiles to switch between, imports saves from Switch emulators, and a save editor: gold, renown, level, experience, max HP, stat gains, classes, weapon masteries, items and spells, plus convoy quantities. Every write is validated with the game's checksums and native zstd decoder, and the untouched original is kept for restore. |
 | **Mods** | Install RomFS mods from GameBanana (browse the game's list or paste a link), a .zip, .7z or .rar archive, or a folder, and switch each on or off. Hover an installed mod to see its GameBanana thumbnail, author, description, version and page link; Trinity Core has its own first-party card. Mods are made by their authors and hosted by GameBanana; EmblemWeave does not review or host them. |
 | **Cheats** | Quick per-unit cheats (infinite HP, EXP +99, max stats), Atmosphere cheat codes, and Cheat Engine tables with live, editable, freezable values. |
-| **Launcher** | A custom shell with its own window controls, a rail of grouped pages, a status column that says where the game, the recompiler and the runtime stand, a live Game Log you can pop out, liquid-glass controls and sliders that take the colour and glow of the scheme, six schemes (XiØN, Arcade, FE, Ember, Verdant, Frost), diagnostics, and a recompilation pipeline you can watch run. |
+| **Launcher** | A custom shell with its own window controls, a rail of grouped pages, a status column that says where the game, the recompiler and the runtime stand, a live Game Log you can pop out, liquid-glass controls and sliders that take the color and glow of the scheme, six schemes (XiØN, Arcade, FE, Ember, Verdant, Frost), diagnostics, and a recompilation pipeline you can watch run. |
 | **Troubleshooter** | Re-runs the real game-data and toolchain checks, offers the safe repairs the launcher already knows (rebuild, reset graphics, open logs), and creates one timestamped `.zip` with settings, logs, the game log and any freeze report to attach to an issue. |
 
 ## The engine underneath

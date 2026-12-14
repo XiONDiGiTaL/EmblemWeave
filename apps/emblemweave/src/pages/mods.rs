@@ -283,7 +283,7 @@ struct Scan {
     at: std::time::Instant,
     installed: Vec<mods::Mod>,
     conflicts: Vec<mods::Conflict>,
-    /// The UNBURGER retranslation, when a copy is recognised
+    /// The UNBURGER retranslation, when a copy is recognized
     /// (`retranslation::findings`): both variants on, another game build, or
     /// the release's code patch missing.
     retranslation: Vec<crate::retranslation::Finding>,
@@ -3159,7 +3159,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     widgets::section(ui, &p, "Conflicts", |ui| {
         let on = installed.iter().filter(|m| m.enabled).count();
-        // A recognised translation patch: its two variants replace the same
+        // A recognized translation patch: its two variants replace the same
         // files, and the release's code patch is tied to one game build.
         for f in &retranslation {
             let (label, detail) = f.message();
@@ -3720,7 +3720,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let mut hovered = false;
                 ui.vertical(|ui| {
                     ui.set_min_width(460.0);
-                    // The link colour every other link on the page uses, so a
+                    // The link color every other link on the page uses, so a
                     // listing's name reads as something that opens.
                     let title = ui.hyperlink_to(
                         RichText::new(&m.name).font(theme::semibold(13.5)).color(p.accent_hi),
@@ -4082,7 +4082,7 @@ mod tests {
     /// The file picker ticks the recommended file; a file whose family is
     /// installed is marked and left unticked. Each ticked file is its own
     /// What the drop target accepts: an archive `tar.exe` can unpack, or a folder. The name alone never decides what
-    /// the package is: `mods::prepare` reads the archive itself and `analyse` names the structure.
+    /// the package is: `mods::prepare` reads the archive itself and `analyze` names the structure.
     #[test]
     fn the_drop_target_takes_archives_and_folders() {
         let dir = std::env::temp_dir().join(format!("ew-drop-{}", std::process::id()));

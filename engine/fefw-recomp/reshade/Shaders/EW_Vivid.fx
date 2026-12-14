@@ -1,4 +1,4 @@
-// EmblemWeave: Vivid. A small, predictable contrast and colour lift for Fire Emblem: Fortune's Weave.
+// EmblemWeave: Vivid. A small, predictable contrast and color lift for Fire Emblem: Fortune's Weave.
 // Self-contained on purpose: no ReShade.fxh, because that file ships with the shader repository, and a copy of the game with
 // only these effects beside it must still compile. ReShade supplies BUFFER_* and PostProcessVS through the header, so the
 // back buffer, the full-screen triangle and the screen size are declared here instead.
@@ -44,7 +44,7 @@ float3 PS_EW_Vivid(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 technique EW_Vivid <
     ui_label = "EmblemWeave Vivid";
-    ui_tooltip = "Slightly more colour and contrast, deeper blacks.";
+    ui_tooltip = "Slightly more color and contrast, deeper blacks.";
 >
 {
     pass

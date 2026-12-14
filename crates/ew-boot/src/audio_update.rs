@@ -1,15 +1,15 @@
 //! The audio renderer's update request, served on the host.
 //!
-//! nnSdk's own `RequestUpdateAudioRenderer` (in `sdk`) serialises the game's
+//! nnSdk's own `RequestUpdateAudioRenderer` (in `sdk`) serializes the game's
 //! renderer configuration into an input buffer, calls the renderer service
 //! through the handle's vtable, and hands the output buffer to its managers,
 //! which check every section's size against the output header. The host
 //! implements that one service call.
 //!
-//! Input: a 64-byte header of section sizes, then behaviour, memory pools,
+//! Input: a 64-byte header of section sizes, then behavior, memory pools,
 //! voice channel resources, voices, effects, splitters, mixes, sinks and
 //! performance, in that order. Output: a 64-byte header, then memory pool,
-//! voice, effect and sink statuses, performance, behaviour and render info.
+//! voice, effect and sink statuses, performance, behavior and render info.
 //! The header offsets are the ones nnSdk's code reads and writes.
 //!
 //! Voices advance by the time that passes between updates, at their sample
@@ -382,7 +382,7 @@ fn update(state: &mut State, renderer: u64, out_span: u64, in_span: u64) -> Resu
         put32(&mut o, at + 8, consumed);
         at += VOICE_OUT;
     }
-    // Effects, sinks, performance and behaviour report nothing to say: no
+    // Effects, sinks, performance and behavior report nothing to say: no
     // errors, no history. Render info carries the elapsed frame count.
     at += sizes[2] + sizes[3] + sizes[4] + sizes[5];
     o[at..at + 8].copy_from_slice(&frames.to_le_bytes());

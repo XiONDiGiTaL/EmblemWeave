@@ -3,7 +3,7 @@
 //!
 //! This is a *decoder*, not an interpreter: it produces a structured
 //! description of each instruction which `lift` turns into C. Anything not
-//! recognised is reported as `Op::Unsupported` so the emitted code traps at
+//! recognized is reported as `Op::Unsupported` so the emitted code traps at
 //! run time instead of executing a wrong guess.
 
 use serde::Serialize;
@@ -933,7 +933,7 @@ impl Op {
     }
 
     /// Instructions that exchange data between the integer and the floating
-    /// point register files, which matters when a function is summarised.
+    /// point register files, which matters when a function is summarized.
     pub fn is_fp(&self) -> bool {
         matches!(
             self,
@@ -1079,7 +1079,7 @@ fn decode_exclusive(word: u32) -> Option<Op> {
 fn decode_base_rest(word: u32, addr: u64) -> Op {
     // nop and the whole hint space. Switch 2 code is built with pointer
     // authentication, so pacibsp/paciasp/autibsp/autiasp appear in most
-    // prologues and epilogues. They are modelled as nops: the host has no
+    // prologues and epilogues. They are modeled as nops: the host has no
     // authentication keys and the guest never inspects a signed pointer.
     if word & 0xFFFF_F01F == 0xD503_201F {
         return Op::Nop;
@@ -1441,7 +1441,7 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
     // LDAPR family: load-acquire with RCpc ordering (Armv8.3). The ordering is
     // vacuous on a single-threaded runtime, so the exact semantics here is a
     // plain zero-extending load of the encoded size. `ldaprb w8, [x8]` appears
-    // in the game's static initialisation path.
+    // in the game's static initialization path.
     if word & 0x3FFF_FC00 == 0x38BF_C000 {
         let size = (word >> 30) & 3;
         return Op::LoadStore {
@@ -1786,7 +1786,7 @@ fn decode_base_rest(word: u32, addr: u64) -> Op {
         return Op::Unsupported { word };
     }
 
-    // fcmp and fcmpe. Bits 15:10 are 001000. Bit 4 is the signalling form. The
+    // fcmp and fcmpe. Bits 15:10 are 001000. Bit 4 is the signaling form. The
     // immediate form is only defined for #0.0, and it is the one place where
     // bits 3:0 are not zero, so the two forms are distinguishable.
     if word & 0xFFA0_FC00 == 0x1E20_2000 {

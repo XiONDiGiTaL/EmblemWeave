@@ -982,7 +982,7 @@ impl Default for ScanUnitsConfig {
 /// Cancellation token for long-running scans.
 #[derive(Debug, Default)]
 pub struct ScanCancelToken {
-    cancelled: std::sync::atomic::AtomicBool,
+    canceled: std::sync::atomic::AtomicBool,
 }
 
 impl ScanCancelToken {
@@ -990,11 +990,11 @@ impl ScanCancelToken {
         Self::default()
     }
     pub fn cancel(&self) {
-        self.cancelled
+        self.canceled
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+        self.canceled.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -1011,8 +1011,8 @@ pub struct ScanProgress {
     pub elapsed_secs: f64,
     /// Estimated time remaining in seconds (for countdown display).
     pub remaining_secs: f64,
-    /// Whether the scan was cancelled.
-    pub cancelled: bool,
+    /// Whether the scan was canceled.
+    pub canceled: bool,
     /// Whether the scan timed out.
     pub timed_out: bool,
     /// Whether the game process disappeared while the scan was reading it.
@@ -1072,7 +1072,7 @@ impl ScanProgress {
 
 /// One line for the launcher log: which pass finished and which record check rejected candidates. The notification is
 /// transient; this line stays in `launcher.log` for a reporter's log excerpt. `found` counts the addresses the scan
-/// returned and `kept` what survived `scan_outcome` (a cancelled, timed-out or disconnected scan keeps none).
+/// returned and `kept` what survived `scan_outcome` (a canceled, timed-out or disconnected scan keeps none).
 pub fn find_units_log_line(
     found: usize,
     kept: usize,
@@ -1159,7 +1159,7 @@ pub fn scan_units(
     let mut covered = first.covered;
     // Second pass: the rest of the guest range, but never the heap twice.
     if units.is_empty()
-        && !prog.cancelled
+        && !prog.canceled
         && !prog.device_lost
         && std::time::Instant::now() < deadline
     {
@@ -1185,7 +1185,7 @@ pub fn scan_units(
         prog = next.progress;
     }
     if units.is_empty()
-        && !prog.cancelled
+        && !prog.canceled
         && !prog.device_lost
         && std::time::Instant::now() < deadline
     {
@@ -1219,7 +1219,7 @@ pub fn scan_units(
     // A pass that spent only its slice is not a failed scan: it ran out of its own budget while the rest of the
     // deadline was still available. `timed_out` means the last pass stopped at the overall deadline without
     // finishing, which is the only case where partial results must be discarded.
-    prog.timed_out = !prog.cancelled
+    prog.timed_out = !prog.canceled
         && !prog.device_lost
         && std::time::Instant::now() >= deadline
         && prog.completed_pieces < prog.total_pieces;
@@ -1234,7 +1234,7 @@ pub fn scan_units(
         let mut pg = p.lock().unwrap_or_else(|e| e.into_inner());
         pg.elapsed_secs = prog.elapsed_secs;
         pg.remaining_secs = prog.remaining_secs;
-        pg.cancelled |= prog.cancelled;
+        pg.canceled |= prog.canceled;
         pg.timed_out |= prog.timed_out;
         pg.device_lost |= prog.device_lost;
     }
@@ -1246,8 +1246,8 @@ pub fn scan_units(
 pub fn scan_outcome(units: Vec<u64>, prog: &ScanProgress) -> Result<Vec<u64>, String> {
     if prog.device_lost {
         Err("The game closed during the scan; no partial results were used.".into())
-    } else if prog.cancelled {
-        Err("Scan cancelled by user".into())
+    } else if prog.canceled {
+        Err("Scan canceled by user".into())
     } else if prog.timed_out {
         Err(format!(
             "Scan timed out after {:.1}s ({} units found)",
@@ -1278,9 +1278,9 @@ fn publish_progress(
     pg.remaining_secs = deadline
         .saturating_duration_since(std::time::Instant::now())
         .as_secs_f64();
-    // The UI sets cancelled as soon as Cancel is pressed, even while a read is blocked. Never clear a flag another
+    // The UI sets canceled as soon as Cancel is pressed, even while a read is blocked. Never clear a flag another
     // thread already set; only add to it.
-    pg.cancelled |= cancel.is_some_and(ScanCancelToken::is_cancelled);
+    pg.canceled |= cancel.is_some_and(ScanCancelToken::is_cancelled);
     pg.timed_out |= std::time::Instant::now() >= *deadline;
     pg.device_lost |= device_lost;
 }
@@ -1592,7 +1592,7 @@ fn scan_units_in(
     v.sort_unstable();
     v.dedup();
 
-    let cancelled = cancel.is_some_and(ScanCancelToken::is_cancelled);
+    let canceled = cancel.is_some_and(ScanCancelToken::is_cancelled);
     let device_lost = lost.load(std::sync::atomic::Ordering::Relaxed);
     let prog = ScanProgress {
         total_pieces,
@@ -1602,10 +1602,10 @@ fn scan_units_in(
         remaining_secs: deadline
             .saturating_duration_since(std::time::Instant::now())
             .as_secs_f64(),
-        cancelled,
-        // A user who cancelled while a blocked read was returning should see the cancellation, not a timeout that
+        canceled,
+        // A user who canceled while a blocked read was returning should see the cancellation, not a timeout that
         // happened to expire first.
-        timed_out: !cancelled && std::time::Instant::now() >= *deadline,
+        timed_out: !canceled && std::time::Instant::now() >= *deadline,
         device_lost,
         regions_examined,
         bytes_examined: total_bytes,
@@ -3637,7 +3637,7 @@ mod tests {
             units_found: 0,
             elapsed_secs: 0.0,
             remaining_secs: 0.0,
-            cancelled: false,
+            canceled: false,
             timed_out: false,
             device_lost: false,
             regions_examined: 0,
@@ -4212,7 +4212,7 @@ mod tests {
             units_found: 0,
             elapsed_secs: 1.25,
             remaining_secs: 0.0,
-            cancelled: false,
+            canceled: false,
             timed_out: true,
             device_lost: false,
             regions_examined: 4,
@@ -4997,7 +4997,7 @@ unregistersymbol(diet)
             units_found: 0,
             elapsed_secs: 0.0,
             remaining_secs: 0.0,
-            cancelled: false,
+            canceled: false,
             timed_out: false,
             device_lost: false,
             regions_examined: 0,
@@ -5053,7 +5053,7 @@ unregistersymbol(diet)
             units_found: 0,
             elapsed_secs: 0.0,
             remaining_secs: 0.0,
-            cancelled: false,
+            canceled: false,
             timed_out: false,
             device_lost: false,
             regions_examined: 0,
@@ -5111,7 +5111,7 @@ unregistersymbol(diet)
             units_found: 0,
             elapsed_secs: 0.0,
             remaining_secs: 0.0,
-            cancelled: false,
+            canceled: false,
             timed_out: false,
             device_lost: false,
             regions_examined: 0,
@@ -5165,14 +5165,14 @@ unregistersymbol(diet)
         let (units, prog) = scan_units(&m, one_thread(5.0), None, Some(&progress));
 
         assert!(units.is_empty());
-        assert!(!prog.cancelled && !prog.timed_out && !prog.device_lost);
+        assert!(!prog.canceled && !prog.timed_out && !prog.device_lost);
         // Only the heap pass reads the region: the guest pass has no region outside it, and the fallback skips the
         // ground already read, so it has nothing left to examine.
         assert_eq!(m.reads(), 1);
         assert_eq!(scan_outcome(units, &prog), Ok(Vec::new()));
         let pg = progress.lock().unwrap();
         assert_eq!((pg.completed_pieces, pg.total_pieces), (0, 0));
-        assert!(!pg.cancelled && !pg.timed_out && !pg.device_lost);
+        assert!(!pg.canceled && !pg.timed_out && !pg.device_lost);
     }
 
     #[test]
@@ -5184,7 +5184,7 @@ unregistersymbol(diet)
         let (units, prog) = scan_units(&m, one_thread(30.0), Some(&cancel), None);
 
         assert!(units.is_empty());
-        assert!(prog.cancelled);
+        assert!(prog.canceled);
         assert!(!prog.device_lost);
         assert_eq!(
             m.reads(),
@@ -5192,7 +5192,7 @@ unregistersymbol(diet)
             "the second piece must not be read after cancellation"
         );
         let err = scan_outcome(units, &prog).unwrap_err();
-        assert!(err.contains("cancelled"), "{err}");
+        assert!(err.contains("canceled"), "{err}");
     }
 
     #[test]
@@ -5230,7 +5230,7 @@ unregistersymbol(diet)
         let lock_started = std::time::Instant::now();
         {
             let mut pg = progress.lock().unwrap_or_else(|e| e.into_inner());
-            pg.cancelled = true;
+            pg.canceled = true;
         }
         assert!(
             lock_started.elapsed() < std::time::Duration::from_millis(500),
@@ -5238,7 +5238,7 @@ unregistersymbol(diet)
         );
         assert!(
             !worker.is_finished(),
-            "ReadProcessMemory cannot be cancelled mid-call"
+            "ReadProcessMemory cannot be canceled mid-call"
         );
 
         gate.release();
@@ -5247,11 +5247,11 @@ unregistersymbol(diet)
             units.is_empty(),
             "a read that returned after cancellation is discarded"
         );
-        assert!(prog.cancelled);
+        assert!(prog.canceled);
         assert_eq!(m.reads(), 1);
         assert!(scan_outcome(units, &prog)
             .unwrap_err()
-            .contains("cancelled"));
+            .contains("canceled"));
     }
 
     #[test]
@@ -5264,7 +5264,7 @@ unregistersymbol(diet)
 
         assert!(units.is_empty());
         assert!(prog.device_lost);
-        assert!(!prog.cancelled);
+        assert!(!prog.canceled);
         assert_eq!(
             m.reads(),
             1,
@@ -5285,13 +5285,13 @@ unregistersymbol(diet)
         for _ in 0..3 {
             let (units, prog) = scan_units(&m, one_thread(30.0), Some(&cancel), None);
             assert!(
-                prog.cancelled,
+                prog.canceled,
                 "every repeated scan sees the same cancellation"
             );
             assert!(units.is_empty());
             assert!(scan_outcome(units, &prog).is_err());
         }
-        assert_eq!(m.reads(), 0, "a pre-cancelled scan reads no memory");
+        assert_eq!(m.reads(), 0, "a pre-canceled scan reads no memory");
     }
 
     #[test]
@@ -5328,12 +5328,12 @@ unregistersymbol(diet)
             Ok(vec![HEAP_BASE + 1])
         );
 
-        prog.cancelled = true;
+        prog.canceled = true;
         assert!(scan_outcome(vec![HEAP_BASE + 1], &prog)
             .unwrap_err()
-            .contains("cancelled"));
+            .contains("canceled"));
 
-        prog.cancelled = false;
+        prog.canceled = false;
         prog.timed_out = true;
         assert!(scan_outcome(vec![HEAP_BASE + 1], &prog)
             .unwrap_err()
@@ -5609,7 +5609,7 @@ mod live_probe {
             units_found: 0,
             elapsed_secs: 0.0,
             remaining_secs: timeout,
-            cancelled: false,
+            canceled: false,
             timed_out: false,
             device_lost: false,
             regions_examined: 0,
@@ -5689,7 +5689,7 @@ mod live_probe {
         let bytes = probe.bytes.load(Ordering::Relaxed);
         let read_time = probe.read_ns.load(Ordering::Relaxed) as f64 / 1e9;
         let summary = format!(
-            "SUMMARY total={total:.2}s reads={reads} bytes={bytes} read_time={read_time:.2}s ({:.0}% of scan) slowest_read=0x{:x}/{:.3}s pieces={}/{} units={} elapsed={:.2}s cancelled={} timed_out={} device_lost={} outcome={:?}",
+            "SUMMARY total={total:.2}s reads={reads} bytes={bytes} read_time={read_time:.2}s ({:.0}% of scan) slowest_read=0x{:x}/{:.3}s pieces={}/{} units={} elapsed={:.2}s canceled={} timed_out={} device_lost={} outcome={:?}",
             if prog.elapsed_secs > 0.0 { read_time / prog.elapsed_secs * 100.0 } else { 0.0 },
             slow.0,
             slow.1.as_secs_f64(),
@@ -5697,7 +5697,7 @@ mod live_probe {
             prog.total_pieces,
             prog.units_found,
             prog.elapsed_secs,
-            prog.cancelled,
+            prog.canceled,
             prog.timed_out,
             prog.device_lost,
             scan_outcome(units.clone(), &prog).map(|u| u.len())

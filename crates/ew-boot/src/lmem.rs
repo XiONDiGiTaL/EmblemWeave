@@ -172,7 +172,7 @@ pub fn register(s: &mut HostServices) {
         destroy,
         "clears the tag; the memory stays the caller's",
     );
-    s.register("_ZN2nn4lmem21AllocateFromFrameHeapEPNS0_6detail8HeapHeadEmi", allocate, "head-up for positive alignment, tail-down for negative; null when full; ZeroClear honoured");
+    s.register("_ZN2nn4lmem21AllocateFromFrameHeapEPNS0_6detail8HeapHeadEmi", allocate, "head-up for positive alignment, tail-down for negative; null when full; ZeroClear honored");
     s.register(
         "_ZN2nn4lmem15FreeToFrameHeapEPNS0_6detail8HeapHeadENS0_8FreeModeE",
         free,

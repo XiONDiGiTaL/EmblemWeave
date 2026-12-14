@@ -171,7 +171,7 @@ pub enum Confirm {
     RestoreGraphics,
     CancelJob(JobKind),
     /// The player moved the master volume above 100%. The percentage is applied only after
-    /// "I know the risks"; cancelling restores the previous master volume.
+    /// "I know the risks"; canceling restores the previous master volume.
     AudioBoost {
         pct: u32,
         previous: f32,
@@ -859,7 +859,7 @@ impl App {
     /// the same check Game Setup offers runs first, and the game starts on its own the moment that finishes (issue #24).
     pub fn play(&mut self) {
         // Two copies share one dump, one save folder and one GPU, and that reads as lag spikes.
-        // The native engine runs as "main", which the process-name check now recognises.
+        // The native engine runs as "main", which the process-name check now recognizes.
         if crate::platform::game_running() {
             self.notify(
                 "The game is already running. Close it before you start another copy: two copies share the game folder and the graphics card, which shows as lag spikes.",
@@ -1339,7 +1339,7 @@ impl App {
                             .fill(p.surface)
                             .stroke(egui::Stroke::new(
                                 1.0_f32,
-                                theme::alpha(t.tone.colour(&p), 160),
+                                theme::alpha(t.tone.color(&p), 160),
                             ))
                             .corner_radius(egui::CornerRadius::same(theme::RADIUS_M))
                             .inner_margin(egui::Margin::symmetric(14, 10))
@@ -2169,7 +2169,7 @@ impl eframe::App for App {
                 }
                 page_area.show(ui, |ui| {
                     // The page column stops growing at CONTENT_MAX and is
-                    // centred in whatever is left, so a wide window gives the
+                    // centered in whatever is left, so a wide window gives the
                     // same measure of text rather than a stretched page.
                     let avail = ui.available_width();
                     let w = (avail - 12.0).min(theme::CONTENT_MAX);

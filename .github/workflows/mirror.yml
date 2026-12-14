@@ -23,7 +23,7 @@ on:
 permissions:
   contents: read
 
-# Queue mirror runs instead of cancelling one mid-push. A fixed group keeps a
+# Queue mirror runs instead of canceling one mid-push. A fixed group keeps a
 # scheduled run and a push run from updating the same remotes at once.
 concurrency:
   group: mirror

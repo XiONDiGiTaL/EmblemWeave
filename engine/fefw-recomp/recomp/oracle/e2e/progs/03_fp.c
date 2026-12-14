@@ -18,7 +18,7 @@
 #include <arm_neon.h>
 
 /* Floating point test: scalar float and double over a table of special bit patterns (zeros, infinities, quiet and
- * signalling NaNs with payloads, denormals, boundary normals, and values around the int conversion limits). Every
+ * signaling NaNs with payloads, denormals, boundary normals, and values around the int conversion limits). Every
  * result is stored as its raw bit pattern (f2b / d2b), so NaN payload and sign handling are compared exactly.
  * Compiled with -fno-math-errno (so sqrt and friends never call libm) and -ffp-contract=off (no implicit fusing).
  * Conversions whose C result is undefined (NaN, out of range) use the arm_neon.h scalar conversion intrinsics, which
@@ -125,7 +125,7 @@ CVTF(d_fcvtnu_x, double, u64, vcvtnd_u64_f64)
         if (a > b || c == a) r = 3; else r = 4;         \
         return r; }
 
-/* ---- the operations (one NOINLINE function each, so no two are fused by the optimiser) ---- */
+/* ---- the operations (one NOINLINE function each, so no two are fused by the optimizer) ---- */
 
 #define DEF_FROMINT(T, P) \
     static NOINLINE T P##_scvtf_w(s32 v) { return (T)v; } \

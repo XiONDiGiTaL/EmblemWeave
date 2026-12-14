@@ -46,7 +46,7 @@ static const u64 sp64[16] = {0x0000000000000000ull, 0x8000000000000000ull, 0x7ff
 #define FF(v, k) __builtin_memcpy(fbytes + ((((u64)(k)) & 63) << 4), &(v), sizeof(v))
 
 /* At -O0 clang copies the 64-byte uint8x16x4_t structs with a memcpy call; there is no libc, so provide a byte loop.
- * optnone keeps the optimiser from turning this loop back into a call to memcpy. */
+ * optnone keeps the optimizer from turning this loop back into a call to memcpy. */
 __attribute__((optnone, noinline)) void *memcpy(void *d, const void *s, size_t n) {
     u8 *dd = d; const u8 *ss = s;
     for (size_t i = 0; i < n; i++) dd[i] = ss[i];

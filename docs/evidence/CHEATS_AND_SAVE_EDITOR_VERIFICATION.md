@@ -163,7 +163,7 @@ units: record 0x7806d961ec: level 99, HP 999, EXP total set
 `grep -c` found 56 such lines for one click. The class of the click did not match the label
 either: the same single click landed on **Level +1**, not on **Set Level 10**.
 
-There is no screenshot for this state, because the result is not the advertised behaviour.
+There is no screenshot for this state, because the result is not the advertised behavior.
 
 ### 1.5 Hit taken — Not proven
 
@@ -207,7 +207,7 @@ I dragged Theodora's HP cell. The title changed to **EDITING CHAPTER_SEO_1_4 —
 CHANGES**. The slot file was not touched at this point.
 
 Input limits seen here: typing into a number field does not reach the launcher, so only a
-mouse drag changes a value; a drag can land on a neighbouring cell, so I checked each value
+mouse drag changes a value; a drag can land on a neighboring cell, so I checked each value
 on screen before I saved.
 
 ### 2.3 Save — Proven

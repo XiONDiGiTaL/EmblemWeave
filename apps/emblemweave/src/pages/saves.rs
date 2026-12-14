@@ -1067,7 +1067,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         crate::i18n::text(if items.is_empty() {
             "Create your first profile below. It keeps its own slots, backups and edits apart from every other playthrough."
         } else {
-            "The centre card is selected for viewing. Nothing is loaded until you press Load Profile."
+            "The center card is selected for viewing. Nothing is loaded until you press Load Profile."
         })
         .size(12.5)
         .color(p.body),
@@ -1571,9 +1571,9 @@ impl CarouselLayout {
     }
 }
 
-/// The carousel keeps a large centre card for reading the save and two smaller
+/// The carousel keeps a large center card for reading the save and two smaller
 /// side cards for moving around it. Below 780 px there is no honest room for
-/// five columns, so the side cards leave and the centre card takes the width.
+/// five columns, so the side cards leave and the center card takes the width.
 /// The navigation row and a Create button remain, so no destination is lost.
 fn carousel_layout(available: f32, gap: f32) -> CarouselLayout {
     let available = available.max(320.0);
@@ -1662,7 +1662,7 @@ fn carousel(
     } else {
         let row = ui.horizontal(|ui| {
             // The spacer after the previous card mirrors the creation card: it
-            // keeps the selected profile on the centre line even though the
+            // keeps the selected profile on the center line even though the
             // creation card sits at the far right.
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(pad);
@@ -2112,7 +2112,7 @@ fn draw_profile_card(
             Align2::LEFT_CENTER,
             slot_text,
             theme::semibold(9.5),
-            tone.colour(p),
+            tone.color(p),
         );
         painter.text(
             Pos2::new(rect.right() - 12.0, rect.bottom() - 16.0),
@@ -2185,7 +2185,7 @@ fn draw_profile_card(
 /// A pencil drawn from two quads and a nib triangle. The project has no icon
 /// font, and the old text glyph varied with whichever fallback font the player
 /// had installed; this stays crisp at the 14 px the overlay uses.
-fn draw_pencil(painter: &egui::Painter, center: Pos2, colour: Color32) {
+fn draw_pencil(painter: &egui::Painter, center: Pos2, color: Color32) {
     let dir = Vec2::new(0.72, -0.69);
     let perp = Vec2::new(-dir.y, dir.x);
     let half = 1.9;
@@ -2198,13 +2198,13 @@ fn draw_pencil(painter: &egui::Painter, center: Pos2, colour: Color32) {
             body_end - perp * half,
             body_start - perp * half,
         ],
-        colour,
+        color,
         Stroke::NONE,
     ));
     let tip = body_start - dir * 3.0;
     painter.add(egui::Shape::convex_polygon(
         vec![body_start + perp * half, body_start - perp * half, tip],
-        colour,
+        color,
         Stroke::NONE,
     ));
     // The eraser band: a dark hairline so the silhouette reads as a pencil and
@@ -2400,17 +2400,17 @@ fn draw_art(
 
 fn draw_tag(painter: &egui::Painter, at: Pos2, p: &crate::theme::Palette, text: &str, tone: Tone) {
     let font = theme::semibold(9.5);
-    let g = painter.layout_no_wrap(text.into(), font, tone.colour(p));
+    let g = painter.layout_no_wrap(text.into(), font, tone.color(p));
     let rect = Rect::from_min_size(at, Vec2::new(g.size().x + 14.0, 21.0));
     painter.rect_filled(
         rect,
         CornerRadius::same(255),
-        theme::alpha(tone.colour(p), 34),
+        theme::alpha(tone.color(p), 34),
     );
     painter.galley(
         Pos2::new(rect.left() + 7.0, rect.center().y - g.size().y / 2.0),
         g,
-        tone.colour(p),
+        tone.color(p),
     );
 }
 
@@ -3108,7 +3108,7 @@ fn manage_dialog(
             );
             if let Some((text, tone)) = &m.notice {
                 ui.add_space(4.0);
-                ui.label(crate::i18n::text(text).size(12.0).color(tone.colour(p)));
+                ui.label(crate::i18n::text(text).size(12.0).color(tone.color(p)));
             }
             ui.separator();
             if slots.is_empty() {

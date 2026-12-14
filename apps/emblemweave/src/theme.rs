@@ -1,5 +1,5 @@
-//! The design system: colour schemes, type, spacing and the shared widget
-//! style. Every screen takes its colours from [`Palette`] and its sizes from
+//! The design system: color schemes, type, spacing and the shared widget
+//! style. Every screen takes its colors from [`Palette`] and its sizes from
 //! the constants here, so a scheme is data, never a branch inside a screen.
 //!
 //! * **XiØN** (default): the xiondigital.net tokens exactly, as its stylesheet
@@ -10,7 +10,7 @@
 //! * **Arcade**: a retro video-game palette: deep violet surfaces, hot pink,
 //!   arcade yellow and cyan over a neon grid.
 //! * **FE**: tactical fantasy, metallic gold and white silver over blackened
-//!   steel, outlined in royal blue: the colours of the original logo render.
+//!   steel, outlined in royal blue: the colors of the original logo render.
 //! * **Ember**: forge fire, ember orange and molten gold over oxblood steel.
 //! * **Verdant**: deep forest, emerald and pale gold over moss-black.
 //! * **Frost**: cold steel, glacier blue and ice silver over midnight.
@@ -44,7 +44,7 @@ pub const TOPBAR_HEIGHT: f32 = 44.0;
 pub const TOPBAR_DRAG_LEFT: f32 = 270.0;
 pub const TOPBAR_DRAG_RIGHT: f32 = 330.0;
 pub const STATUSBAR_HEIGHT: f32 = 40.0;
-/// The widest the page column grows; wider windows centre it instead of
+/// The widest the page column grows; wider windows center it instead of
 /// stretching the text across the screen.
 pub const CONTENT_MAX: f32 = 1120.0;
 /// The radius of buttons and navigation rows. Chips keep their own 255 in
@@ -56,7 +56,7 @@ pub const CARD: egui::CornerRadius = egui::CornerRadius::same(RADIUS_M);
 pub const TRACK_WIDE: f32 = 2.4;
 pub const TRACK_MID: f32 = 1.6;
 
-/// Every colour a screen may use.
+/// Every color a screen may use.
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     /// Window background.
@@ -212,7 +212,7 @@ impl Scheme {
             },
             Scheme::Fe => Palette {
                 // Royal blue over darker blues, with white text and gold as
-                // the second accent: the colours of the FE logo.
+                // the second accent: the colors of the FE logo.
                 bg: rgb(0x08, 0x0C, 0x1A),
                 bg_deep: rgb(0x05, 0x08, 0x12),
                 panel: rgb(0x0D, 0x14, 0x2A),
@@ -340,7 +340,7 @@ const fn white(a: f32) -> Color32 {
     Color32::from_rgba_premultiplied(v, v, v, v)
 }
 
-/// Translucent version of an opaque colour.
+/// Translucent version of an opaque color.
 pub fn alpha(c: Color32, a: u8) -> Color32 {
     let [r, g, b, _] = c.to_array();
     Color32::from_rgba_unmultiplied(r, g, b, a)
@@ -378,12 +378,12 @@ pub fn mono(size: f32) -> FontId {
 /// headings in: at 24 points and up, default spacing makes a two-word title
 /// read as two words rather than one phrase. `ui.label` cannot carry letter
 /// spacing, so this lays the line out itself.
-pub fn headline(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32) -> egui::Response {
+pub fn headline(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egui::Response {
     let mut job = egui::text::LayoutJob::single_section(
         crate::i18n::tr(text),
         egui::TextFormat {
             font_id: display(size),
-            color: colour,
+            color: color,
             extra_letter_spacing: -size * 0.012,
             ..Default::default()
         },
@@ -398,7 +398,7 @@ pub fn headline(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32) -> eg
 /// in: a rounded display face for titles and the wordmark, and a soft humanist
 /// sans for everything read at length. Carried in the binary, so the look does
 /// not depend on which fonts a machine has installed; both are SIL Open Font
-/// License 1.1 (the `OFL.txt` beside them is the licence text).
+/// License 1.1 (the `OFL.txt` beside them is the license text).
 const BALOO_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Baloo2-600.ttf");
 const BALOO_BOLD: &[u8] = include_bytes!("../assets/fonts/Baloo2-700.ttf");
 const NUNITO: &[u8] = include_bytes!("../assets/fonts/Nunito-400.ttf");

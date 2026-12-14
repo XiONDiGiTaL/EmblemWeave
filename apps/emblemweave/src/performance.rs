@@ -73,7 +73,7 @@ fn windows_font(name: &str) -> Option<PathBuf> {
 }
 
 /// Writes the XiØN palette into ReShade's documented custom style
-/// (`[STYLE] StyleIndex=4`, the `Col*` ImGui colour keys). ReShade's source
+/// (`[STYLE] StyleIndex=4`, the `Col*` ImGui color keys). ReShade's source
 /// reads these keys for that style; no binary is touched and nothing is
 /// injected. A one-time `.xion-backup` copy keeps the previous style
 /// recoverable.

@@ -184,7 +184,7 @@ double fma(double x, double y, double z) {
             double c = 0x1p63;
             if (sign) c = -c;
             if (r == c) {
-                /* min normal after rounding, underflow depends on arch behaviour which can be imitated by a double to float
+                /* min normal after rounding, underflow depends on arch behavior which can be imitated by a double to float
                    conversion */
                 float fltmin = (float)(0x0.ffffff8p-63 * FLT_MIN * r);
                 return DBL_MIN / FLT_MIN * fltmin;

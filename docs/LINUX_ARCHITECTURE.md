@@ -66,7 +66,7 @@ reverse.
 `runtime/include/nxrt/platform.h` is the contract: memory, threads, synchronisation, time, files, page protection,
 sections, named mutexes, fault handling. Two implementations exist:
 
-* `src/platform/win32/platform_win32.cpp` — today's calls, unchanged behaviour.
+* `src/platform/win32/platform_win32.cpp` — today's calls, unchanged behavior.
 * `src/platform/posix/platform_posix.cpp` — mmap/pthreads/clock_gettime/descriptors; the version in this branch
   builds and passes `platform_selftest`.
 
@@ -102,7 +102,7 @@ Rules for finishing the port:
   SDL3 audio, which selects PipeWire, PulseAudio or ALSA at run time. Do not emulate XAudio2 natively.
 * **Video**: `movie_ffmpeg.cpp` already exists next to `movie_mf.cpp`. On Linux the FFmpeg path is the implementation;
   Media Foundation is not.
-* **Input**: SDL3 gamepad already normalises controllers. Steam Input on Deck presents an Xbox-style pad, which the
+* **Input**: SDL3 gamepad already normalizes controllers. Steam Input on Deck presents an Xbox-style pad, which the
   existing map handles; the launcher's XInput page uses SDL on Linux (or says no pad is connected).
 
 ## 6. Files, saves, profiles

@@ -171,7 +171,7 @@ pub struct State {
     /// x0..x30; index 31 is not stored (it is XZR or SP by instruction context).
     pub x: [u64; 31],
     /// V0..V31, low eight bytes first. Only transfers and the bit copy forms
-    /// touch these until the floating point and vector units are modelled.
+    /// touch these until the floating point and vector units are modeled.
     pub v: [[u64; 2]; 32],
     pub sp: u64,
     pub pc: u64,
@@ -402,7 +402,7 @@ impl State {
 
     /// The FPCR settings that change a result. Every scalar floating point
     /// operation reads them, so a guest that switches rounding or flush mode is
-    /// modelled instead of always running round-to-nearest with denormals.
+    /// modeled instead of always running round-to-nearest with denormals.
     fn fp_env(&self) -> FpEnv {
         FpEnv::from_fpcr(self.fpcr)
     }
@@ -487,7 +487,7 @@ impl State {
             sysreg::DCZID_EL0 => 4,
             _ => {
                 return Err(format!(
-                    "mrs from system register 0x{reg:x} is not modelled"
+                    "mrs from system register 0x{reg:x} is not modeled"
                 ))
             }
         })
@@ -1577,7 +1577,7 @@ impl State {
                     sysreg::FPCR => self.fpcr = v,
                     sysreg::FPSR => self.fpsr = v,
                     sysreg::NZCV => self.nzcv = ((v >> 28) & 0xF) as u32,
-                    _ => return Err(format!("msr to system register 0x{reg:x} is not modelled")),
+                    _ => return Err(format!("msr to system register 0x{reg:x} is not modeled")),
                 }
             }
             Op::Svc { imm } => {
@@ -1607,7 +1607,7 @@ pub enum FpRMode {
 
 /// The parts of FPCR that change a result: the rounding mode, flush-to-zero
 /// (bit 26) and default NaN (bit 25). FPSR stays as written: the cumulative
-/// exception bits and QC are not modelled.
+/// exception bits and QC are not modeled.
 #[derive(Clone, Copy, Debug)]
 pub struct FpEnv {
     pub round: FpRMode,

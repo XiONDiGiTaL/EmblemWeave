@@ -4,7 +4,7 @@
 //! The comparison is deliberately independent of the build, the runtime and
 //! the launcher's `romfs_overlay`. It hashes the effective ExeFS and RomFS
 //! entries by relative path, so a report can show whether the two data sets
-//! are the same before any runtime behaviour changes.
+//! are the same before any runtime behavior changes.
 //!
 //! A `.nup` manifest reads every selected entry through
 //! `ew_format::nup::Nup::read`, which checks the entry's SHA-256 while it

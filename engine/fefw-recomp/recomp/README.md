@@ -5,7 +5,7 @@ x64 with clang-cl. The translation is done by deterministic code. There is no in
 interpreter. It is the CPU half of this port; nothing here
 is specific to the game except `games/fefw/`.
 
-Licence: GPL-3.0-or-later (`LICENSE`). Borrowed code and its licences: `THIRD_PARTY.md`.
+Licence: GPL-3.0-or-later (`LICENSE`). Borrowed code and its licenses: `THIRD_PARTY.md`.
 
 ## What it produces
 

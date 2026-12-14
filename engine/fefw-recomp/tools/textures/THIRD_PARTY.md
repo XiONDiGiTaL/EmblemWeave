@@ -18,7 +18,7 @@ Fetched into this folder (git-ignored by `tools/textures/.gitignore`). Nothing h
 - Licence file: `third_party/bc7enc_rdo/LICENSE`
 - `bc7e.ispc`: Apache-2.0 (per LICENSE: "bc7e.ispc uses the Apache 2.0 license and is Copyright (C) 2018-2021 Binomial LLC"). The file header says "Copyright (C) 2018-2020 Binomial LLC ... Apache 2.0 license - see LICENSE." The years differ between LICENSE and the header.
 - Everything else in the repo: LICENSE says "All other source code files in this repo are available under 2 licenses -- choose whichever you prefer": Alternative A MIT (Copyright 2020-2021 Richard Geldreich, Jr.) or Alternative B public domain (Unlicense wording). `bc7enc.cpp` header: "MIT license or public domain".
-- `lodepng.cpp` / `lodepng.h`: LodePNG, Copyright 2005-2016 Lode Vandevenne, zlib-style licence text included in LICENSE.
+- `lodepng.cpp` / `lodepng.h`: LodePNG, Copyright 2005-2016 Lode Vandevenne, zlib-style license text included in LICENSE.
 - The repo also ships a prebuilt `ispc.exe` (third_party/bc7enc_rdo/ispc.exe). It is not used; the official ISPC below is used instead.
 - `src/bc7e_cpp.h` and `src/bc7e_cpp.cpp` (in the tree, generated) are `bc7e.ispc` of this commit translated to C++ by
   `scripts/port_bc7e.py`: a modified version of an Apache-2.0 file, so they carry its copyright line and say that they were changed. The

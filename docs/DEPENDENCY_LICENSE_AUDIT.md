@@ -15,7 +15,7 @@ is an inventory and distribution-compliance review, not legal advice. It does no
   `engine/fefw-recomp/tools/shaders/licenses/`.
 - The Microsoft .NET files are the SDK's `LICENSE.txt` and `ThirdPartyNotices.txt`, copied as
   `DOTNET-LICENSE.txt` and `DOTNET-THIRD-PARTY-NOTICES.txt`. The Ryujinx MIT text is copied from the pinned translator
-  source's licence.
+  source's license.
 - Compared the package layout in `tools/package_release.ps1` with those files. The package ships engine sources and the
   runtime third-party licenses; it does not ship the fetched texture/shader third-party source trees.
 
@@ -120,7 +120,7 @@ and `tools/zbic_extract.py` paths are development tools, not package contents.
 
 **G1: FFmpeg GPL source offer.** The DLLs are GPL-2.0-or-later and the build includes libx264/libx265. Shipping the GPL
 text and source links is not the same as shipping the corresponding source; the current README offers links and says a
-source request will be honoured. Keep that offer working, and consider attaching the exact FFmpeg/BtbN build scripts and
+source request will be honored. Keep that offer working, and consider attaching the exact FFmpeg/BtbN build scripts and
 source archive or a written offer to the release assets. This is the highest-risk distribution item because the codec
 build is GPL, not LGPL.
 

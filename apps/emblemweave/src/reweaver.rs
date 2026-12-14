@@ -1,6 +1,6 @@
 //! ReWeaver: the independent Fortune's Weave mod and save editor.
 //!
-//! ReWeaver is closed-source and its licence forbids decompiling,
+//! ReWeaver is closed-source and its license forbids decompiling,
 //! disassembling or reverse engineering it. This module therefore does not
 //! reimplement its editors. It manages the unmodified official release
 //! published on GameBanana: it downloads it, checks the published checksum,

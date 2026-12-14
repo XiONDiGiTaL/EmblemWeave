@@ -4,7 +4,7 @@ KeyNotFoundException in GetLocalPointer: the TexelFetchScale calls of texel fetc
 replaced; the temporary and its assignment stay. Was worked around by the harness's DebugMode retry ("ok-retry"), which
 also turns off the global-to-storage-buffer pass. The Ryujinx code in the context lines is MIT.
 Second change: an assignment whose result is never read was deleted together with its operation, so atomics with
-an unused result (RED, ATOMS.POPC.INC to RZ) vanished from optimised output (only DebugMode kept them); assignments
+an unused result (RED, ATOMS.POPC.INC to RZ) vanished from optimized output (only DebugMode kept them); assignments
 from atomics and calls now stay.
 Third change: an atomic or call whose result is read once was folded into that use and, by the second change, also
 kept as a statement, so it ran twice (a compare-and-swap loop's condition repeated the CAS; an atomicAdd whose result

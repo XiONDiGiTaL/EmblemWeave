@@ -46,7 +46,7 @@ editors are private implementation details.
 `LICENSE.txt` grants personal, non-commercial use and permits sharing the
 unmodified release archive. It forbids selling ReWeaver, distributing modified
 copies, and decompiling, disassembling or reverse engineering it except where
-the law allows that regardless of the licence. GameBanana additionally marks
+the law allows that regardless of the license. GameBanana additionally marks
 the work CC BY-NC-ND 4.0.
 
 Consequences for this integration:
@@ -82,12 +82,12 @@ no bundled binaries and no unsupported IPC.
 ### Alternatives rejected
 
 - **Native integration (A):** would require reimplementing or reverse
-  engineering a closed-source application, which the licence forbids and which
+  engineering a closed-source application, which the license forbids and which
   would break on every release.
 - **Embedded UI / IPC:** no documented protocol exists. Automating the WPF
   window or injecting into the process would be fragile and outside the
-  licence.
-- **Bundling ReWeaver:** the licence does not grant redistribution, and
+  license.
+- **Bundling ReWeaver:** the license does not grant redistribution, and
   EmblemWeave has no rights to ship the creator's work.
 
 ## Installation and detection
@@ -172,7 +172,7 @@ for `ReWeaver.exe`. A running copy blocks the operation with an explanation;
 the old installation is left untouched. Windows locks a running image, so this
 check is necessary rather than cosmetic.
 
-## Mods page behaviour
+## Mods page behavior
 
 The dedicated card follows the Trinity Core pattern: an elevated card with a
 collapsed header showing `ReWeaver · version · status`, expanded on demand.
@@ -235,7 +235,7 @@ The UI is not unit-tested. Manual checks for this change:
 ## Known limitations
 
 - Windows x64 only. No Wine/Proton execution is supported or claimed.
-- The editor itself is not embedded: ReWeaver's licence and architecture make
+- The editor itself is not embedded: ReWeaver's license and architecture make
   that impossible without the author's API or permission.
 - The project format `.rwmod` is not parsed. EmblemWeave does not list or edit
   ReWeaver projects; it opens the application and shows the current project's

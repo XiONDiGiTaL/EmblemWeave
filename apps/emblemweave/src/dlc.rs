@@ -402,9 +402,9 @@ pub fn root_for(game: &crate::gamedata::GameData, paths: &crate::config::Paths) 
 }
 
 fn place(rel: &str) -> Option<(u64, String, String)> {
-    let normalised = rel.replace('\\', "/");
+    let normalized = rel.replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
-    for part in normalised.split('/') {
+    for part in normalized.split('/') {
         if part.is_empty() || part == "." {
             continue;
         }
@@ -1380,7 +1380,7 @@ mod tests {
             Some("002")
         );
         assert_eq!(walk_size(&root).0, 1, "one file on disk");
-        // A second copy is recognised as already installed, not written again.
+        // A second copy is recognized as already installed, not written again.
         let plan = inspect(archive, BASE).expect("the archive still inspects");
         let report = apply(&plan, &root, BASE, &progress()).expect("a repeat is not fatal");
         assert!(report.added.is_empty());

@@ -143,7 +143,7 @@ pub struct Nso<'a> {
 }
 
 /// A decompressed module image with the three segments laid out by their
-/// declared memory offsets, plus zero-initialised `.bss`.
+/// declared memory offsets, plus zero-initialized `.bss`.
 #[derive(Debug, Clone)]
 pub struct GameImage {
     pub module_name: String,

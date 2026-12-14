@@ -2,7 +2,7 @@
 
 The Mods page installs a mod from a downloaded archive in three ways, all of which run the same code:
 
-- **Drop the archive on the Mods page.** Drag it from Explorer onto the page; the drop target turns accent-coloured
+- **Drop the archive on the Mods page.** Drag it from Explorer onto the page; the drop target turns accent-colored
   while a file is dragged. Several archives can be dropped at once and install one after another.
 - **Click the drop target** or press **From archive…** to choose a file.
 - **Press From folder…** for a mod already unzipped by hand.
@@ -13,9 +13,10 @@ A drop is read once, by the Mods page that is on screen. Dropping a file on any 
 
 | Format | Notes |
 |---|---|
-| `.zip` | The format every GameBanana download uses. |
-| `.7z`, `.rar` | Read when the system `tar.exe` (bsdtar/libarchive) supports them, which it does on a stock Windows 10/11. |
-| `.tar`, `.tar.gz`, `.tgz` | Read the same way. |
+| `.zip` | The format every GameBanana download uses. Windows reads it with `tar.exe` (bsdtar); Linux reads it with the launcher's own ZIP reader. |
+| `.7z` | Windows reads it with `tar.exe` (bsdtar); Linux reads it with the same 7z reader the add-on packs use. |
+| `.rar` | Read with the `rars` crate, a pure-Rust RAR reader, on Windows and Linux alike. RAR 1.5 through RAR 5 are read; an encrypted member is refused with a message saying so. |
+| `.tar`, `.tar.gz`, `.tgz` | Read by `tar` on either system. |
 | A folder | A mod unzipped by hand. |
 
 Anything else is refused with a message naming the file; a file name never decides what a package *is*, only whether it
@@ -47,7 +48,7 @@ installed as an empty folder.
 
 1. The archive's listing is checked (see *Security*), then it is unpacked into a staging folder under the launcher's
    data folder.
-2. The staging tree is analysed: what it holds, which variants it offers, how many files each has, which version of
+2. The staging tree is analyzed: what it holds, which variants it offers, how many files each has, which version of
    the game's ExeFS its hook sites name.
 3. One structure installs straight away; several open the variant dialog, where each variant is listed with its file
    count and the install is confirmed.
@@ -128,7 +129,7 @@ the mod's row, so neither needs the log.
 ## Security
 
 - Everything is unpacked into a fresh staging folder; nothing is written into the mods folder until the staging tree
-  has been analysed.
+  has been analyzed.
 - Before extraction the archive's own listing is checked and refused if it holds an absolute path, a drive letter, a
   `..` component, a link (symlink or hard link) instead of a file, more than 60,000 entries, or more than 8 GiB
   uncompressed. `tar.exe` refuses the path cases itself as well; the launcher check turns that into a message and adds
@@ -144,7 +145,7 @@ the mod's row, so neither needs the log.
   at a time.
 - A local archive carries no GameBanana page, so its requirements, screenshots and update feed are unknown until it is
   installed and the page is matched by name.
-- A mod that ships only data for another mod (a character pack's `charloader/` folder, for example) is recognised as
+- A mod that ships only data for another mod (a character pack's `charloader/` folder, for example) is recognized as
   part of its parent mod only when it also ships RomFS; data alone is refused.
 - Install order inside one archive is the order the launcher names it in, not a dependency order; mods that must load
   in a particular order are ordered by mod name, which is what the game uses.

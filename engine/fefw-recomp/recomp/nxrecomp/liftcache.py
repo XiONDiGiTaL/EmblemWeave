@@ -233,7 +233,7 @@ class LiftCache(object):
         self.corrupt = 0
         self.write_failures = 0
         if self.enabled:
-            # A cache is an optimisation: a root that cannot be created (read-only tree, a file in the way, a full disk)
+            # A cache is an optimization: a root that cannot be created (read-only tree, a file in the way, a full disk)
             # must cost the full lift, never the build.  Report it once and carry on without reuse.
             try:
                 os.makedirs(root, exist_ok=True)

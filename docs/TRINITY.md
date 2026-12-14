@@ -180,7 +180,7 @@ it did not click through every state or test gameplay.
 ## Compatibility analysis
 
 The launcher does not keep its own compatibility database. It asks Trinity what a package holds and shows that
-answer, so a package the launcher accepts is a package Trinity's other hosts recognise. `EmblemWeave --compat PATH`
+answer, so a package the launcher accepts is a package Trinity's other hosts recognize. `EmblemWeave --compat PATH`
 prints the same report for a script or a bug report, and exits 0 when the package can be installed and 2 when it
 cannot.
 

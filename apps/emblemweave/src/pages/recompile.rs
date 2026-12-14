@@ -92,7 +92,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         widgets::stage_list(ui, &p, &stages);
         if !running && app.last_pipeline.is_some() {
             ui.label(
-                crate::i18n::text("The last completed run is summarised below.")
+                crate::i18n::text("The last completed run is summarized below.")
                     .size(12.5)
                     .color(p.muted),
             );

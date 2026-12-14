@@ -121,7 +121,7 @@ const COMPILE_THREADS: &[(u32, &str)] = &[
 ];
 const COMPILE_PRIORITIES: &[&str] = &["Below normal", "Normal", "Idle"];
 
-/// A combo for a number field (the compile thread count), labelled rather than typed.
+/// A combo for a number field (the compile thread count), labeled rather than typed.
 fn combo_num(ui: &mut egui::Ui, id: &str, value: &mut u32, options: &[(u32, &str)]) {
     let labels: Vec<&str> = options.iter().map(|(_, l)| *l).collect();
     let mut label = options
@@ -524,7 +524,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             "Aspect ratio",
             "21:9 and 32:9 make the game render a wider picture (3440 × 1440 at 2560 × 1440, the shape of a 3440-wide panel) and switch on the engine's \
              ultrawide hooks. That is the same change as picking Output size 3440 x 1440 or 5120 x 1440 in F1: more of the 3D world, with the menus, HUD and cutscenes \
-             kept in the centred 16:9 area. 16:10 letterboxes the 16:9 picture as before. Applies at the game's next start.",
+             kept in the centered 16:9 area. 16:10 letterboxes the 16:9 picture as before. Applies at the game's next start.",
             |ui| {
                 combo(ui, "aspect", &mut g.aspect, &["16:9", "16:10", "21:9", "32:9"]);
             },
@@ -533,7 +533,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &p,
             "Ultrawide hooks",
-            "The game-specific hooks that widen the 3D view and keep the UI centred ([fefw] ultrawide). Off stretches the 16:9 picture across a wide \
+            "The game-specific hooks that widen the 3D view and keep the UI centered ([fefw] ultrawide). Off stretches the 16:9 picture across a wide \
              output, which is what F1's Ultrawide = Off does. A wide aspect ratio needs them on.",
             |ui| {
                 widgets::toggle(ui, &p, &mut g.ultrawide);
@@ -1247,7 +1247,7 @@ fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk)
                     format!("{name} does not report AV1 decode. Enabling it is allowed, but the engine will probably fall back to dav1d."),
                 ),
             };
-            ui.label(crate::i18n::text(detail).size(12.5).color(tone.colour(&p)));
+            ui.label(crate::i18n::text(detail).size(12.5).color(tone.color(&p)));
 
             ui.add_space(theme::SPACE_S);
             ui.horizontal_wrapped(|ui| {
@@ -1297,7 +1297,7 @@ const STREAMLINE_URL: &str = "https://github.com/NVIDIA-RTX/Streamline/releases"
 const XESS_URL: &str = "https://github.com/intel/xess/releases";
 const RESHADE_URL: &str = "https://reshade.me";
 
-/// ReShade stays an external tool: its licence forbids redistributing the
+/// ReShade stays an external tool: its license forbids redistributing the
 /// binaries or shader files, so the launcher only detects the install, starts
 /// the official setup for this build, and lets the user switch the layer off for
 /// this game. The add-on build is the one with full add-on support.
@@ -1359,7 +1359,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 (Tone::Ok, "ReShade is installed and allowed for this executable. Press Home in game to open its overlay; EmblemWeave also clears the modifier rule 6.8 adds to that key.".to_string())
             };
-            ui.label(crate::i18n::text(detail).size(12.5).color(tone.colour(&p)));
+            ui.label(crate::i18n::text(detail).size(12.5).color(tone.color(&p)));
             ui.add_space(theme::SPACE_S);
 
             // The presets the release ships. Applying one copies the shaders and the preset beside fefw.exe and points
@@ -1628,11 +1628,11 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
             &p,
             "upscaler-setup-guide",
             "Upscaler setup guide",
-            "Vendor DLLs stay external because their licences do not allow shipping them.",
+            "Vendor DLLs stay external because their licenses do not allow shipping them.",
             700.0,
             |ui| {
                 ui.label(
-                        crate::i18n::text("Vendor DLLs are not shipped with EmblemWeave because their licences do not allow it. Copy the files into the folders below, then press Look for the files. The engine reads them at the next start.")
+                        crate::i18n::text("Vendor DLLs are not shipped with EmblemWeave because their licenses do not allow it. Copy the files into the folders below, then press Look for the files. The engine reads them at the next start.")
                             .size(12.5)
                             .color(p.body),
                     );
@@ -1703,7 +1703,7 @@ fn upscaler_line(
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
         ui.painter()
-            .circle_filled(dot.center(), 4.0, tone.colour(p));
+            .circle_filled(dot.center(), 4.0, tone.color(p));
         ui.vertical(|ui| {
             let reserve = if download.is_some() { 148.0 } else { 0.0 };
             ui.set_max_width((ui.available_width() - reserve).max(120.0));

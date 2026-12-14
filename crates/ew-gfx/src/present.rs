@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn scaling_keeps_every_texel_of_the_frame() {
-        // 2x2 to 4x4: every source texel becomes a 2x2 block of the same colour.
+        // 2x2 to 4x4: every source texel becomes a 2x2 block of the same color.
         let src = [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255];
         let out = scale_nearest(&src, 2, 2, 4, 4);
         assert_eq!(out.len(), 64);

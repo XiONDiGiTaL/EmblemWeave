@@ -50,7 +50,7 @@ namespace SpirvHarness
                 var ctx=AmpereTranslator.CreateContext(gpu,new TranslationOptions(TargetLanguage.Spirv,TargetApi.Vulkan,TranslationFlags.None),instructions,out var program);
                 var sp=ctx.Translate();
                 if(program.Unsupported.Count!=0 || sp.BinaryCode==null) throw new Exception(name+": "+string.Join(";",program.Unsupported));
-                // Verify that the exercised operation survived optimisation into the module.
+                // Verify that the exercised operation survived optimization into the module.
                 var ops = new HashSet<uint>();
                 var ext = new HashSet<uint>();
                 uint[] words = new uint[sp.BinaryCode.Length/4];

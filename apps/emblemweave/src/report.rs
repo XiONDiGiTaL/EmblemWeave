@@ -1,5 +1,5 @@
 //! One report a player can attach to an issue: what the launcher sees, the
-//! settings that change behaviour, and the logs that explain a failure.
+//! settings that change behavior, and the logs that explain a failure.
 //!
 //! The archive is written by the launcher itself rather than by `tar.exe`:
 //! GNU tar accepts `-a` but still writes a tar archive, and a file named
@@ -594,7 +594,7 @@ pub fn describe(path: &Path) -> String {
     }
 }
 
-/// The colour a report path uses: a zip is ready, a folder needs one more step.
+/// The color a report path uses: a zip is ready, a folder needs one more step.
 pub fn tone(path: &Path) -> Tone {
     if path
         .extension()

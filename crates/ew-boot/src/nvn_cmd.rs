@@ -394,7 +394,7 @@ fn execute(state: &mut State, cmd: &Cmd, depth: u32) -> Result<(), HostResult> {
             state
                 .host
                 .ext
-                .with::<crate::nvn_mem::Memory, _>(|m| m.signalled.insert(sync, true));
+                .with::<crate::nvn_mem::Memory, _>(|m| m.signaled.insert(sync, true));
         }
         _ => {}
     }

@@ -925,7 +925,7 @@ impl Slot {
     /// Locate the dense support-point table in `GameUserData`. The pair hashes
     /// and names come from the player's own `Reliance.bin`; the save supplies
     /// the 12-byte rows. Only a complete table for the loaded game data is
-    /// accepted, so a half-recognised region is never offered for editing.
+    /// accepted, so a half-recognized region is never offered for editing.
     pub fn support_points(&self, ids: &Ids) -> Option<SupportTable> {
         let b = self.block("GameUserData")?;
         let known = ids.support_pair_hashes();
@@ -1305,7 +1305,7 @@ fn count_flags(p: &[u8], start: usize, end: usize) -> Option<usize> {
 }
 
 /// Find the dense `[hash][points][extra]` table. Its alignment differs between
-/// saves, so the phase is taken from the recognised hashes themselves. A
+/// saves, so the phase is taken from the recognized hashes themselves. A
 /// result is returned only when the full cross-product of the loaded RID list
 /// is present in one contiguous run.
 fn scan_support_table(

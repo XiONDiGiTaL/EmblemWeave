@@ -100,7 +100,7 @@ Every decoded size matches the declaration, so `tools/zbic_extract.py` is a trus
 | --- | --- |
 | **A. Static recompilation (chosen)** | The only route that yields a native executable with no original binary at run time. Requires an AArch64→C lifter plus a Horizon/NVN2 runtime. |
 | **B. Full decompilation to source** | Not tractable: 27.5 MB of text with stripped symbols and heavy inlining. Viable only for small, hot subsystems later. |
-| **C. Hybrid** | **Recommended end state.** Static recompilation for bulk code, hand-written native implementations for the platform layer (graphics, audio, input, filesystem), and reconstructed high-level code where behaviour must be cleanly reimplemented. |
+| **C. Hybrid** | **Recommended end state.** Static recompilation for bulk code, hand-written native implementations for the platform layer (graphics, audio, input, filesystem), and reconstructed high-level code where behavior must be cleanly reimplemented. |
 
 Frameworks examined: N64Recomp and XenonRecomp target other ISAs (MIPS, PPC) and cannot be reused; McSema and Remill lift to LLVM IR but bring no Switch loader, no service layer and no graphics; static inspection answers analysis questions, not runnable translations. The public Switch recompilation projects (`ssbu-recomp`, `smo-recomp`, `dkb-pc-recomp`) are title-specific, and together they confirm the shape of the work: a lifter, a per-title runtime and shader translation.
 
@@ -121,7 +121,7 @@ Frameworks examined: N64Recomp and XenonRecomp target other ISAs (MIPS, PPC) and
 ## 5. Major obstacles (honest list)
 
 1. **CFG recovery.** Blocks currently end at the first control-flow instruction; conditional branches mark a block partial and the runtime halts instead of guessing. Jump tables and indirect branches are the next lift milestone.
-2. **14% undecoded text.** SIMD/FP, bitfield-extract and system instructions are not yet modelled. Each becomes either an emitter case or a documented trap.
+2. **14% undecoded text.** SIMD/FP, bitfield-extract and system instructions are not yet modeled. Each becomes either an emitter case or a documented trap.
 3. **No service layer.** Nothing in `nn::os`, `nn::mem`, `nn::fs`, `nn::hid`, `nn::audio`, `nn::vi` or `nn::nvn` is implemented. Nine blocked services are listed in the runtime registry, each with a reason.
 4. **NVN2 graphics.** The renderer needs Switch 2 (Ampere-class) shader translation to SPIR-V. Public work exists but is incomplete; mesh shaders, VRS and sparse virtual textures are open problems.
 5. **Threading and scheduling.** The guest's synchronisation primitives must be mapped onto the host without changing observable ordering.
@@ -134,8 +134,8 @@ Frameworks examined: N64Recomp and XenonRecomp target other ISAs (MIPS, PPC) and
 | 3a | Port ZBIC decoding to Rust (remove Python bridge) | `ew-format` decodes `app` with no external tool |
 | 3b | CFG recovery: basic blocks, conditional successors, jump tables | ≥95% of text reachable, blocks no longer partial |
 | 3c | Widen instruction coverage (SIMD/FP, bitfield, system) | ≥99% decodable |
-| 3d | `nn::os`/`nn::mem` HLE with a guest heap and threads | `app` reaches its own initialisation and reports a clean failure at the first unimplemented service |
-| 4 | NVN2 device + shader translation to Vulkan | First clear colour rendered from the game's own init path |
+| 3d | `nn::os`/`nn::mem` HLE with a guest heap and threads | `app` reaches its own initialization and reports a clean failure at the first unimplemented service |
+| 4 | NVN2 device + shader translation to Vulkan | First clear color rendered from the game's own init path |
 | 5 | Filesystem, audio, input HLE | First boot to title screen |
 | 6 | Gameplay validation matrix | Save/load, battle, cutscene, transition parity |
 | 7 | PC enhancements (widescreen, frame pacing, remapping) | Feature-complete settings surface |

@@ -15,7 +15,7 @@
 //!
 //! Failures the game is designed to handle (a missing file, an existing
 //! directory) return the real `nn::fs` result codes. Conditions the host cannot
-//! honour (add-on content, a mount that was never configured) stop the run.
+//! honor (add-on content, a mount that was never configured) stop the run.
 
 use crate::hle::{c_string, read_bytes, write_bytes, HostResult, HostServices};
 use ew_lift::State;

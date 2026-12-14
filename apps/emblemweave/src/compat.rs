@@ -3,7 +3,7 @@
 //! The rules live in Trinity's `trinity-compat` (C++), not here: the launcher
 //! asks Trinity and shows its answer. That keeps one compatibility database
 //! for every host, and means a package the launcher accepts is a package
-//! Trinity's other hosts recognise. The analysis reads a folder that the
+//! Trinity's other hosts recognize. The analysis reads a folder that the
 //! launcher has already extracted; it never runs anything from the package and
 //! never writes to it.
 //!

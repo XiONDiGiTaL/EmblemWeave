@@ -114,9 +114,9 @@ impl Page {
 
     /// A 16-pixel line icon. The shapes share one stroke weight and optical box,
     /// so the rail reads as one set rather than a row of borrowed emoji.
-    pub fn paint_icon(self, painter: &egui::Painter, rect: Rect, colour: Color32) {
+    pub fn paint_icon(self, painter: &egui::Painter, rect: Rect, color: Color32) {
         let c = rect.center();
-        let s = Stroke::new(1.35_f32, colour);
+        let s = Stroke::new(1.35_f32, color);
         let p = |x: f32, y: f32| Pos2::new(c.x + x, c.y + y);
         match self {
             Page::Overview => {
@@ -182,7 +182,7 @@ impl Page {
             }
             Page::Recompile => {
                 painter.circle_stroke(c, 5.5, s);
-                painter.circle_filled(c, 1.4, colour);
+                painter.circle_filled(c, 1.4, color);
                 for i in 0..6 {
                     let a = i as f32 * std::f32::consts::TAU / 6.0;
                     painter.line_segment(
@@ -206,8 +206,8 @@ impl Page {
             }
             Page::Performance => {
                 painter.circle_stroke(p(0.0, 1.0), 5.8, s);
-                painter.line_segment([p(0.0, 1.0), p(3.4, -2.4)], Stroke::new(1.6_f32, colour));
-                painter.circle_filled(p(0.0, 1.0), 1.2, colour);
+                painter.line_segment([p(0.0, 1.0), p(3.4, -2.4)], Stroke::new(1.6_f32, color));
+                painter.circle_filled(p(0.0, 1.0), 1.2, color);
                 painter.line_segment([p(-4.2, 5.0), p(4.2, 5.0)], s);
             }
             Page::Lab => {
@@ -223,7 +223,7 @@ impl Page {
                     ],
                     s,
                 ));
-                painter.circle_filled(p(3.7, 1.3), 1.1, colour);
+                painter.circle_filled(p(3.7, 1.3), 1.1, color);
             }
             Page::Audio => {
                 painter.add(egui::Shape::line(
@@ -238,11 +238,11 @@ impl Page {
                     ],
                     s,
                 ));
-                painter.circle_stroke(p(2.5, 0.0), 4.2, Stroke::new(1.2_f32, colour));
+                painter.circle_stroke(p(2.5, 0.0), 4.2, Stroke::new(1.2_f32, color));
                 painter.circle_stroke(
                     p(2.5, 0.0),
                     7.1,
-                    Stroke::new(1.0_f32, crate::theme::alpha(colour, 120)),
+                    Stroke::new(1.0_f32, crate::theme::alpha(color, 120)),
                 );
             }
             Page::Controls => {
@@ -254,14 +254,14 @@ impl Page {
                 );
                 painter.line_segment([p(-4.5, 0.0), p(-1.5, 0.0)], s);
                 painter.line_segment([p(-3.0, -1.5), p(-3.0, 1.5)], s);
-                painter.circle_filled(p(3.0, -1.2), 1.0, colour);
-                painter.circle_filled(p(4.4, 0.6), 1.0, colour);
+                painter.circle_filled(p(3.0, -1.2), 1.0, color);
+                painter.circle_filled(p(4.4, 0.6), 1.0, color);
             }
             Page::Appearance => {
                 painter.circle_stroke(p(0.0, 0.0), 6.0, s);
-                painter.circle_filled(p(-2.4, -2.0), 1.2, colour);
-                painter.circle_filled(p(2.2, -2.8), 1.2, colour);
-                painter.circle_filled(p(3.0, 2.2), 1.2, colour);
+                painter.circle_filled(p(-2.4, -2.0), 1.2, color);
+                painter.circle_filled(p(2.2, -2.8), 1.2, color);
+                painter.circle_filled(p(3.0, 2.2), 1.2, color);
             }
             Page::Diagnostics => {
                 painter.add(egui::Shape::line(
@@ -279,7 +279,7 @@ impl Page {
             }
             Page::Troubleshoot => {
                 painter.circle_stroke(p(-2.5, -2.5), 3.5, s);
-                painter.line_segment([p(0.0, 0.0), p(5.5, 5.5)], Stroke::new(2.0_f32, colour));
+                painter.line_segment([p(0.0, 0.0), p(5.5, 5.5)], Stroke::new(2.0_f32, color));
                 painter.circle_stroke(p(3.0, 3.0), 2.0, s);
             }
             Page::Log => {
@@ -290,12 +290,12 @@ impl Page {
                     StrokeKind::Middle,
                 );
                 for y in [-3.0, 0.0, 3.0] {
-                    painter.line_segment([p(-2.0, y), p(2.0, y)], Stroke::new(1.2_f32, colour));
+                    painter.line_segment([p(-2.0, y), p(2.0, y)], Stroke::new(1.2_f32, color));
                 }
             }
             Page::About => {
                 painter.circle_stroke(c, 6.0, s);
-                painter.circle_filled(p(0.0, -3.2), 1.0, colour);
+                painter.circle_filled(p(0.0, -3.2), 1.0, color);
                 painter.line_segment([p(0.0, -0.8), p(0.0, 3.6)], s);
             }
             Page::Requirements => {
@@ -307,12 +307,12 @@ impl Page {
                 );
                 for y in [-2.5, 1.5, 4.0] {
                     painter
-                        .line_segment([p(-2.8, y), p(-1.4, y + 1.2)], Stroke::new(1.2_f32, colour));
+                        .line_segment([p(-2.8, y), p(-1.4, y + 1.2)], Stroke::new(1.2_f32, color));
                     painter.line_segment(
                         [p(-1.4, y + 1.2), p(0.4, y - 1.2)],
-                        Stroke::new(1.2_f32, colour),
+                        Stroke::new(1.2_f32, color),
                     );
-                    painter.line_segment([p(2.0, y), p(3.6, y)], Stroke::new(1.0_f32, colour));
+                    painter.line_segment([p(2.0, y), p(3.6, y)], Stroke::new(1.0_f32, color));
                 }
             }
         }

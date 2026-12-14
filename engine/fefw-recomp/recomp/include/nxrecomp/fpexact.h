@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Bit-exact AArch64 behaviour for the few floating-point operations where x86 differs: reciprocal estimates, the sign
+ * Bit-exact AArch64 behavior for the few floating-point operations where x86 differs: reciprocal estimates, the sign
  * of generated NaNs, FMAX/FMIN, half-precision conversion. Included by ctx.h. Adapted from smo-recomp
  * runtime/core/fpexact.h (GPL-3.0-or-later); the estimate algorithms follow the Arm architecture manual pseudocode. */
 #ifndef NXRECOMP_FPEXACT_H
@@ -156,8 +156,8 @@ static inline float half_to_f32(uint16_t h) { uint32_t b = (uint32_t)fp_from_hal
 static inline double half_to_f64(uint16_t h) { uint64_t b = fp_from_half_bits(h, 1); double x; memcpy(&x, &b, 8); return x; }
 
 /* FMAX / FMIN / FMAXNM / FMINNM (FPMax, FPMin, FPMaxNum, FPMinNum of the Arm manual, FPCR.DN = 0), on bit patterns.
- * A signalling NaN operand wins (first operand first) and is returned quiet; then a quiet NaN (first operand first),
- * except that the NM forms return the other operand when exactly one operand is a quiet NaN and none is signalling.
+ * A signaling NaN operand wins (first operand first) and is returned quiet; then a quiet NaN (first operand first),
+ * except that the NM forms return the other operand when exactly one operand is a quiet NaN and none is signaling.
  * +0 is greater than -0. The C library's fmax / fmin do neither. */
 static inline uint32_t fp_maxmin32_bits(uint32_t a, uint32_t b, int is_min, int num) {
     int na = (a & 0x7fffffffu) > 0x7f800000u, nb = (b & 0x7fffffffu) > 0x7f800000u;
@@ -200,7 +200,7 @@ static inline double fp_maxmin64(double x, double y, int is_min, int num) {
 
 /* ---- Exact NaN rules of the arithmetic (FPCR.DN = 0). The host result is used whenever it is not a NaN: x86 SSE /
  * the C library already give the IEEE value for every non-NaN case. When the host result is a NaN, the result is
- * recomputed from the operand bit patterns, in Arm operand order: the first signalling NaN operand, quietened (quiet
+ * recomputed from the operand bit patterns, in Arm operand order: the first signaling NaN operand, quietened (quiet
  * bit set, payload and sign kept); else the first quiet NaN operand, unchanged; else (invalid operation, no NaN
  * operand) the positive default NaN. Operands that the Arm pseudocode negates (FPNeg) are passed already negated, so a
  * NaN taken from them keeps the flipped sign. Pure sign operations (fneg, fabs, fcsel, fmov) never go through here. */
@@ -310,7 +310,7 @@ static inline double fp_rsqrts64(double a, double b) {
     return fp_fma64(na, b, 3.0) * 0.5;
 }
 
-/* FCVT between single and double (FPConvert, FPCR.DN = 0). A signalling NaN becomes quiet with its payload kept (the
+/* FCVT between single and double (FPConvert, FPCR.DN = 0). A signaling NaN becomes quiet with its payload kept (the
  * top payload bits), sign kept. The host conversion does not quieten every such NaN (measured on Unicorn), so the NaN
  * case is done on the bit patterns. */
 static inline float fp_d2s(double x) {
@@ -327,7 +327,7 @@ static inline double fp_s2d(float x) {
 }
 
 /* FRINTx: mode 0 nearest-even (FRINTN, FRINTX, FRINTI in the default rounding mode), 1 nearest ties away (FRINTA),
- * 2 floor (FRINTM), 3 ceiling (FRINTP), 4 towards zero (FRINTZ). A quiet NaN stays; a signalling NaN is quietened
+ * 2 floor (FRINTM), 3 ceiling (FRINTP), 4 towards zero (FRINTZ). A quiet NaN stays; a signaling NaN is quietened
  * (payload and sign kept); the sign of a zero result is that of the operand. */
 static inline float fp_frint32(float x, int mode) {
     uint32_t b = fp_bits32(x);

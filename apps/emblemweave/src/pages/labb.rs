@@ -1354,7 +1354,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "This observes 15 minutes of real game frame delivery.",
             540.0,
             |ui| {
-                ui.label(crate::i18n::text("Extended testing is longer and is not a stress certification. The launcher does not raise power limits, overclock anything, or change driver settings. You can cancel at any time; cancelling stops sampling and leaves the game running.").color(p.body));
+                ui.label(crate::i18n::text("Extended testing is longer and is not a stress certification. The launcher does not raise power limits, overclock anything, or change driver settings. You can cancel at any time; canceling stops sampling and leaves the game running.").color(p.body));
             },
             |ui| {
                 if widgets::primary_button(ui, &p, "Start extended run", true).clicked() {
@@ -1408,7 +1408,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             app.lab.confirm_cancel = false;
             app.lab.notify(
-                "Benchmark cancelled; no partial run was saved. The game was not terminated.",
+                "Benchmark canceled; no partial run was saved. The game was not terminated.",
                 true,
             );
         } else if decision == Some(false) {

@@ -3,7 +3,7 @@
  * The point is to test the lifter against real clang instruction selection,
  * not against hand written assembly. One function performs every scalar
  * floating point operation the lifter models, and each result is written to a
- * volatile sink so the optimiser cannot fold or delete it. No library call is
+ * volatile sink so the optimizer cannot fold or delete it. No library call is
  * emitted: every operation here lowers to a hardware instruction, which is
  * exactly what the guest code contains.
  *

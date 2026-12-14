@@ -22,7 +22,7 @@ software and draws with Vulkan. It is not an emulator.
 
 - Runs natively on Windows, with no emulator in between
 - 60 or 120 FPS modes, any output resolution, render scale and a temporal upscaler
-- Ultrawide (21:9, 32:9 or any wider shape): a wider view with the menus and HUD kept at 16:9 in the centre
+- Ultrawide (21:9, 32:9 or any wider shape): a wider view with the menus and HUD kept at 16:9 in the center
 - Windowed, borderless or fullscreen
 - Keyboard or any controller, with matching button prompts
 - An in-game settings overlay (**F1**)
@@ -240,8 +240,8 @@ This project stands on the work of others. Thank you.
 - [Kenney input prompts](https://kenney.nl/assets/input-prompts) (CC0), DejaVu fonts, [Lucide](https://lucide.dev) icons (ISC).
 
 Licence texts: `runtime/THIRD_PARTY_NOTICES.md`, `recomp/THIRD_PARTY.md`, `tools/*/licenses/`, `tools/textures/THIRD_PARTY.md` and the
-licence files inside `runtime/third_party/`. All of these licences are compatible with the GPL-3.0 this project is released under.
+license files inside `runtime/third_party/`. All of these licenses are compatible with the GPL-3.0 this project is released under.
 
 ## License
 
-GPL-3.0 ([LICENSE](LICENSE)). Third-party code keeps its own licence.
+GPL-3.0 ([LICENSE](LICENSE)). Third-party code keeps its own license.

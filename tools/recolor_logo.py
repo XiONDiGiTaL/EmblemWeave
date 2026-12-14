@@ -6,7 +6,7 @@ by tools/unmatte_logo.py.)
 The render has three materials: gold (EMBLEM and the scrollwork), silver
 (WEAVE and the rims) and royal blue (the outline band, the bar and the glow).
 Each pixel is classified by hue and saturation and moved to the scheme's
-colour for that material. Only hue and saturation change; brightness is kept,
+color for that material. Only hue and saturation change; brightness is kept,
 so the metal shading, bevels and highlights of the render survive.
 
 Usage: python tools/recolor_logo.py assets/branding/logo-fe.png assets/branding
@@ -37,7 +37,7 @@ def hsv_of(hex_colour):
     return colorsys.rgb_to_hsv(r, g, b)
 
 
-def recolour(name, gold_to, silver_to, blue_to, gold_sat, silver_sat, blue_sat, gold_val=1.0, silver_val=1.0, blue_val=1.0):
+def recolor(name, gold_to, silver_to, blue_to, gold_sat, silver_sat, blue_sat, gold_val=1.0, silver_val=1.0, blue_val=1.0):
     h, s, v = hue.copy(), sat.copy(), val.copy()
     for mask, target, sat_scale, val_scale in (
         (gold, gold_to, gold_sat, gold_val),
@@ -59,7 +59,7 @@ def recolour(name, gold_to, silver_to, blue_to, gold_sat, silver_sat, blue_sat, 
 
 
 # One entry per scheme: the render's three materials mapped to the scheme's
-# colours. Arcade has its own pixel-art logo, cut out by tools/unmatte_logo.py.
+# colors. Arcade has its own pixel-art logo, cut out by tools/unmatte_logo.py.
 SCHEMES = {
     # xiondigital.net: silver-white faces, the site's blue band.
     "xion": dict(gold_to="#ecedef", silver_to="#c6cad0", blue_to="#3f80ff",
@@ -80,4 +80,4 @@ SCHEMES = {
 }
 
 for name in sys.argv[3:] or list(SCHEMES):
-    recolour(name, **SCHEMES[name])
+    recolor(name, **SCHEMES[name])

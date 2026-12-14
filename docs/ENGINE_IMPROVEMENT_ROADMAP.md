@@ -63,7 +63,7 @@ Maturity labels used here:
 
 | Subsystem | Key paths | Maturity | Evidence | Main limitation / opportunity |
 | --- | --- | --- | --- | --- |
-| Runtime lifecycle | `src/core/runtime.cpp` | Implemented | Lifecycle tests; session/breadcrumb integration | Startup/shutdown ordering is centralised; repeated init/shutdown is tested |
+| Runtime lifecycle | `src/core/runtime.cpp` | Implemented | Lifecycle tests; session/breadcrumb integration | Startup/shutdown ordering is centralized; repeated init/shutdown is tested |
 | Loader / modules | `src/loader`, `src/core/nxmodule.cpp` | Implemented | Loader fixtures and module tests | Lifted-module ABI version is passed by the caller because `NxModule` carries none |
 | Dispatch / ABI glue | `src/core/dispatch.cpp`, `abi_glue.cpp` | Implemented | Runtime/lift tests | Indirect-call behavior is performance- and correctness-sensitive |
 | Kernel / scheduler | `src/kernel/sched.cpp`, `thread.cpp`, `time.cpp` | Implemented | Thread, sync, starvation and lifecycle groups | One host thread per guest thread; timing semantics must not change casually |

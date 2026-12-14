@@ -136,7 +136,7 @@ pub struct Cancelled;
 
 impl std::fmt::Display for Cancelled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the unpack was cancelled")
+        write!(f, "the unpack was canceled")
     }
 }
 
@@ -316,14 +316,14 @@ impl Nsp {
     /// Copy the ExeFS, the RomFS and the control metadata into `dest`, where the
     /// launcher reads them like an NSP extraction. `progress` is told how many
     /// bytes have been copied and how many there are to copy, about every
-    /// 16 MiB and once more when the last byte lands. `cancelled` is asked
+    /// 16 MiB and once more when the last byte lands. `canceled` is asked
     /// between files; when it answers yes the unpack stops with [`Cancelled`]
     /// and leaves the caller to remove what it wrote.
     pub fn dump(
         &self,
         dest: &Path,
         progress: &mut dyn FnMut(u64, u64),
-        cancelled: &dyn Fn() -> bool,
+        canceled: &dyn Fn() -> bool,
     ) -> Result<Dumped> {
         let program = self.program()?;
         let control = self.control()?;
@@ -333,7 +333,7 @@ impl Nsp {
             control.as_ref(),
             dest,
             progress,
-            cancelled,
+            canceled,
         )
     }
 
@@ -359,7 +359,7 @@ pub(crate) fn dump_package(
     control: Option<&Nca>,
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Result<Dumped> {
     let mut f = File::open(source)?;
     let exefs = program.exefs(&mut f)?;
@@ -389,7 +389,7 @@ pub(crate) fn dump_package(
     let mut reported = 0u64;
     let mut put =
         |f: &mut File, e: &Extent, to: &Path, copied: &mut u64, reported: &mut u64| -> Result<()> {
-            if cancelled() {
+            if canceled() {
                 return Err(anyhow::Error::new(Cancelled));
             }
             safe_path(&e.path)?;
@@ -641,7 +641,7 @@ impl Nca {
 }
 
 /// Copy one add-on NCA's RomFS into `dest`, preserving its paths. `dest` is the
-/// pack's `romfs` folder; `progress` counts this NCA's bytes, and `cancelled` is
+/// pack's `romfs` folder; `progress` counts this NCA's bytes, and `canceled` is
 /// polled between files. Shared by `.nsp` and `.xci` so both containers produce
 /// exactly the same managed DLC layout as a `.nup`.
 pub fn dump_nca_romfs(
@@ -649,7 +649,7 @@ pub fn dump_nca_romfs(
     nca: &Nca,
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Result<(usize, u64)> {
     let mut f = File::open(source).with_context(|| format!("opening {}", source.display()))?;
     let files = nca.romfs(&mut f)?;
@@ -659,7 +659,7 @@ pub fn dump_nca_romfs(
     let mut done = 0u64;
     let mut reported = 0u64;
     for e in &files {
-        if cancelled() {
+        if canceled() {
             return Err(anyhow::Error::new(Cancelled));
         }
         safe_path(&e.path)?;

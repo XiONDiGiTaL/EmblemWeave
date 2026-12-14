@@ -118,7 +118,7 @@ probe, not by flipping those booleans.
 | 2 | Already cross-platform | `eframe`/`egui`, SDL3 window and gamepad, Vulkan API calls, zstd, libvpx, dav1d, FFmpeg path |
 | 3 | Portable abstraction exists or is one module away | data root, logs, config, file dialogs, process listing, updater restart |
 | 4 | Linux system library | `libvulkan.so.1`, pthreads, PipeWire/ALSA, `dlopen`, `mmap` |
-| 5 | Available through Proton/Wine | Win32 process/window/audio/path behaviour for the Windows build |
+| 5 | Available through Proton/Wine | Win32 process/window/audio/path behavior for the Windows build |
 | 6 | Unsupported or substantial redesign | MSVC-lifted libraries, SEH guest exceptions, vendor upscaler DLLs, Steam Input integration on Deck |
 
 Read against the four categories the port tracks, the table maps like this: class 2 is **fully portable**;

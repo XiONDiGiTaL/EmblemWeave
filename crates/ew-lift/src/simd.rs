@@ -11,7 +11,7 @@
 //!
 //! Floating point follows the architecture with the default FPCR (round to
 //! nearest even, no flush to zero, no default-NaN mode): NaN operands propagate
-//! by the Arm priority rule (signalling first, then quiet, first operand before
+//! by the Arm priority rule (signaling first, then quiet, first operand before
 //! second), and an operation that creates a NaN returns the Arm default NaN,
 //! not the host's.
 
@@ -447,7 +447,7 @@ impl SimdMem {
 // ---------------------------------------------------------------------------
 
 /// Decode an Advanced SIMD word, or return `None` when the word is not one of
-/// the modelled forms (including reserved encodings).
+/// the modeled forms (including reserved encodings).
 pub fn decode(w: u32) -> Option<Op> {
     let rd = (w & 31) as u8;
     let rn = ((w >> 5) & 31) as u8;
@@ -1326,7 +1326,7 @@ macro_rules! fp_width {
             pub fn dnan() -> F {
                 F::from_bits(DNAN)
             }
-            /// FPProcessNaNs: signalling NaNs first, then quiet, in operand order.
+            /// FPProcessNaNs: signaling NaNs first, then quiet, in operand order.
             pub fn nan2(a: F, b: F) -> Option<F> {
                 if is_snan(a) {
                     Some(quiet(a))
@@ -2763,7 +2763,7 @@ mod tests {
             0x7FC0_0000
         );
         assert_eq!(f64w::b(f64w::sqrt(-1.0)), 0x7FF8_0000_0000_0000);
-        // A signalling NaN outranks a quiet one in the second operand.
+        // A signaling NaN outranks a quiet one in the second operand.
         let snan = f32::from_bits(0x7F80_0001);
         let qnan = f32::from_bits(0x7FC0_0002);
         assert_eq!(f32w::b(f32w::add(qnan, snan)), 0x7FC0_0001);

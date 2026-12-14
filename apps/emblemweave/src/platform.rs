@@ -454,7 +454,7 @@ pub fn install_native_drag() {
     native_drag::install();
 }
 
-/// Tell the native caption hit test where the top bar's empty centre is. The
+/// Tell the native caption hit test where the top bar's empty center is. The
 /// shell reports the bounds each frame; fixed insets would cover the status
 /// chips or the right-hand actions once their labels change.
 pub fn set_caption_bounds(left: f32, right: f32) {
@@ -668,7 +668,7 @@ mod native_drag {
     }
 
     /// The painted top bar and this hit test share the same insets; the
-    /// non-interactive brand strip and the empty centre are caption, so the
+    /// non-interactive brand strip and the empty center are caption, so the
     /// chips and window controls keep their own clicks.
     /// A maximized window has no caption left to move from. This window is
     /// borderless, so a caption press goes through winit's procedure, which
@@ -893,7 +893,7 @@ mod native_drag {
             // It is documented for client presses but tracks this non-client
             // caption press too. If it ever returns without tracking while the
             // button is still down, the explicit threshold tracking below
-            // keeps the tested behaviour as a fallback.
+            // keeps the tested behavior as a fallback.
             let press = point_from_lparam(lparam);
             SetForegroundWindow(hwnd);
             let dragged = DragDetect(hwnd, press) != 0;
@@ -943,7 +943,7 @@ mod native_drag {
                 let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
                 // The edges win over the caption at the four corners: a press
                 // on the band resizes, exactly as a decorated window's frame
-                // does, while the centre of the title bar still moves.
+                // does, while the center of the title bar still moves.
                 if IsZoomed(hwnd) == 0 {
                     let edge = (RESIZE_EDGE * scale).round() as i32;
                     if let Some(ht) = edge_at(point.x, point.y, client.right, client.bottom, edge) {

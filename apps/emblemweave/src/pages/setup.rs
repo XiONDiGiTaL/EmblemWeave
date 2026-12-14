@@ -441,7 +441,7 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         }
         if packs.is_empty() {
             ui.label(
-                crate::i18n::text("Nothing has been imported yet. Drop an archive above, or use one of the buttons; nothing is written until the contents are recognised as add-on packs of this game.")
+                crate::i18n::text("Nothing has been imported yet. Drop an archive above, or use one of the buttons; nothing is written until the contents are recognized as add-on packs of this game.")
                     .size(12.0)
                     .color(p.muted),
             );

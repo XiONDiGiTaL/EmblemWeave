@@ -491,8 +491,8 @@ fn translate_shaders(
         if let Err(e) = run_logged(ctx, "translate shaders", &mut cmd) {
             ctx.log(format!("translator attempt {attempt} ended early: {e}"));
         }
-        if ctx.cancelled() {
-            return Err("Build cancelled.".into());
+        if ctx.canceled() {
+            return Err("Build canceled.".into());
         }
         report = crate::engine::shader_report(&corpus, &spirv)?;
         ctx.fraction(report.translated as f32 / report.expected as f32);
@@ -1113,8 +1113,8 @@ pub fn build_native(
             forced_cpu.map(|c| c.key()).unwrap_or("fma"),
         );
     run_logged(ctx, "native build", &mut cmd)?;
-    if ctx.cancelled() {
-        return Err("Build cancelled.".into());
+    if ctx.canceled() {
+        return Err("Build canceled.".into());
     }
     ctx.end(2, StageStatus::Done, "lifted modules compiled");
 

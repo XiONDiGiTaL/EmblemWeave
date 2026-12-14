@@ -339,7 +339,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 "Background texture preparation",
-                "Stable. Hashes, cache reads, untiling and BC7 work happen on workers when the game initialises a texture, not on the render thread at first use. Applies at the next start.",
+                "Stable. Hashes, cache reads, untiling and BC7 work happen on workers when the game initializes a texture, not on the render thread at first use. Applies at the next start.",
                 |ui| {
                     widgets::toggle(ui, &p, &mut perf.tex_prep);
                 },

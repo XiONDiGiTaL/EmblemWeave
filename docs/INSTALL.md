@@ -113,10 +113,10 @@ player to install what the zip can carry:
 
 | Piece | Size | Can the release carry it? | Effect |
 | --- | ---: | --- | --- |
-| LLVM `clang-cl` + `lld-link` | about 250 MB unpacked | yes, LLVM's own licence allows redistribution | removes the LLVM install |
+| LLVM `clang-cl` + `lld-link` | about 250 MB unpacked | yes, LLVM's own license allows redistribution | removes the LLVM install |
 | CMake | about 60 MB unpacked | yes, BSD-3-Clause | removes the CMake install |
 | Ninja | under 1 MB | yes, Apache-2.0 | removes the Ninja install |
-| Python + `zbic`, `capstone`, `lz4`, `zstandard` | about 120 MB | yes, PSF licence plus wheel licences | removes the Python install and the pip step; the carried interpreter is a full CPython with `venv` and pip |
+| Python + `zbic`, `capstone`, `lz4`, `zstandard` | about 120 MB | yes, PSF license plus wheel licenses | removes the Python install and the pip step; the carried interpreter is a full CPython with `venv` and pip |
 | PowerShell 7, `uv`, Git, .NET SDK | 0 to 300 MB | already optional or replaced by the bundled translator | nothing to remove |
 | Visual Studio C++ tools and the Windows SDK | 2 to 6 GB | the headers and import libraries are Microsoft's, and redistributing them is not ours to do | stays, but the launcher's one-button `winget` install already runs it unattended |
 
@@ -209,7 +209,7 @@ the manifest the engine was tested with, taken from the preserved fefw-recomp
 0.2.0 package: update 131072, `main` build `db93b0125f48…`. If all seven hashes
 agree the check says so; a different build is reported as such, and still
 recompiles, since the pipeline works from your own modules. The label on the
-folder does not decide this: a tree labelled 1.1.1 that carries these same
+folder does not decide this: a tree labeled 1.1.1 that carries these same
 seven modules is the supported build, while a folder renamed to look newer but
 holding different bytes is reported as the different build it is.
 

@@ -43,7 +43,7 @@ and SDL3 3.4.22: the runtime builds and passes 66/66 CTest groups, the launcher 
 
 ## 2. Dependency manifest
 
-| Package | Why | Upstream licence |
+| Package | Why | Upstream license |
 | --- | --- | --- |
 | `clang`, `lld` | C/C++ compiler and linker for the runtime | Apache-2.0 WITH LLVM-exception |
 | `cmake` (≥ 3.25) | build configuration | BSD-3-Clause |
@@ -112,7 +112,7 @@ Use `--no-tests` for only the runtime and link check, or
 clang 21.1.8, CMake 4.2.3 and Ninja 1.13.2:
 
 ```text
-nxrt_linux_link_check: runtime linked and initialised (recomp/include/nxrecomp/ctx.h, ABI version 3)
+nxrt_linux_link_check: runtime linked and initialized (recomp/include/nxrecomp/ctx.h, ABI version 3)
 100% tests passed, 0 tests failed out of 61
 ```
 

@@ -75,7 +75,7 @@ def main(path):
             pixels += 1
     means = [round(s / pixels, 2) for s in sums]
     print(f"{path}")
-    print(f"  {width}x{height}, {channels} channel(s), {pixels} pixels, {len(distinct)} distinct colours")
+    print(f"  {width}x{height}, {channels} channel(s), {pixels} pixels, {len(distinct)} distinct colors")
     print(f"  mean R,G,B = {means}")
     print(f"  largest per-pixel R/G/B spread = {biggest_spread}")
     luminance = [0.2126 * m for m in means]

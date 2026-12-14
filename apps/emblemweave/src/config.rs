@@ -108,7 +108,7 @@ pub struct Graphics {
     pub frame_limit: u32,
     pub aspect: String,
     /// `[fefw] ultrawide`: the game-specific hooks that widen the 3D view and
-    /// keep the menus in the centred 16:9 area. `auto` (on) is the runtime's
+    /// keep the menus in the centered 16:9 area. `auto` (on) is the runtime's
     /// default; off stretches the 16:9 picture to a wide output as before.
     pub ultrawide: bool,
     /// `[fefw] gamebanana_menu`: an opt-in host feature, not a mod. The runtime
@@ -930,7 +930,7 @@ impl Default for Hud {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NavState {
-    /// Icon-only rail instead of the labelled sidebar.
+    /// Icon-only rail instead of the labeled sidebar.
     pub rail: bool,
     /// Group keys that are folded away.
     pub collapsed: Vec<String>,

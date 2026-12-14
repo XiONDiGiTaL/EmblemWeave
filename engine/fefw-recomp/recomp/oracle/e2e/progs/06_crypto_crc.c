@@ -37,7 +37,7 @@ static volatile u32 sha256_exp[8] = {0xba7816bfu, 0x8f01cfeau, 0x414140deu, 0x5d
 static volatile u8 msg_123[9] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
 
 /* the -O0 build lowers struct and array copies to memcpy/memset calls; there is no libc, so provide them.
- * optnone keeps the optimiser from turning these loops back into calls to themselves. */
+ * optnone keeps the optimizer from turning these loops back into calls to themselves. */
 __attribute__((optnone, noinline)) void *memcpy(void *d, const void *s, size_t n) {
     u8 *dd = d; const u8 *ss = s;
     for (size_t i = 0; i < n; i++) dd[i] = ss[i];

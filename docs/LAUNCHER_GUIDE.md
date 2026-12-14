@@ -31,7 +31,7 @@ A new installation starts in **Standard** mode. **Appearance > Interface > Advan
 | Library | Saves, Mods, Cheats | Profiles and the slot editor; RomFS/code mods; quick and table cheats. |
 | Runtime | Graphics, Audio, Controls | Presets, resolution, upscaling, volume/equalizer and controller bindings. |
 | System | Troubleshooter | Real checks, safe repairs and a diagnostic ZIP. |
-| Settings | Appearance, About | Interface mode, colour scheme, storage, version and updates. |
+| Settings | Appearance, About | Interface mode, color scheme, storage, version and updates. |
 | Advanced | Recompilation, Diagnostics, Game Log | Pipeline detail, stop diagnostics and the live engine log. |
 
 ## Build and play

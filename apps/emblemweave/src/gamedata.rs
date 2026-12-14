@@ -123,7 +123,7 @@ pub struct GameData {
 
 /// The Game data card holds three lines of a reason, about thirty characters each
 /// at the card's width, so a message is cut at 84 characters with an ellipsis; a
-/// long path then cannot push that card past its neighbours.
+/// long path then cannot push that card past its neighbors.
 const CARD_LINE: usize = 84;
 
 /// `text`, cut to `max` characters at a word boundary and marked with an ellipsis.
@@ -721,7 +721,7 @@ enum AddonOutcome {
 }
 
 /// Write every add-on package for `base` into `<dest>/<title id>/romfs`.
-/// `progress` counts the bytes of the selected packages, `cancelled` is polled
+/// `progress` counts the bytes of the selected packages, `canceled` is polled
 /// between files, and the marker records the source so a later detection can
 /// reuse a finished unpack. A partial unpack is removed, never handed to the
 /// engine. Packages for other titles are ignored.
@@ -730,7 +730,7 @@ fn unpack_nup_addons(
     base: u64,
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Result<AddonOutcome, String> {
     let packs: Vec<(String, &ew_format::nup::Package)> = nup
         .packages
@@ -788,7 +788,7 @@ fn unpack_nup_addons(
             return Err(format!("creating {}: {e}", root.display()));
         }
         for (rel, index) in nup.walk(pkg.romfs) {
-            if cancelled() {
+            if canceled() {
                 return Ok(AddonOutcome::Cancelled);
             }
             let Some(out) = safe_relative(&root, &rel) else {
@@ -809,8 +809,8 @@ fn unpack_nup_addons(
             done += nup.files[index as usize].size;
             progress(done, total);
             // A progress callback may have set the stop flag; do not go on to
-            // finish the marker for an unpack the user just cancelled.
-            if cancelled() {
+            // finish the marker for an unpack the user just canceled.
+            if canceled() {
                 return Ok(AddonOutcome::Cancelled);
             }
         }
@@ -828,7 +828,7 @@ fn unpack_nup_addons(
 /// cleanup guard removes the folder, so detection cannot serve a stale pack.
 /// Unpack the add-on packages of `nup` into `dest`, for the Add-on content
 /// page's importer. The dump flow calls the same routine, so both write the
-/// same layout; this one has nothing to report and cannot be cancelled, and
+/// same layout; this one has nothing to report and cannot be canceled, and
 /// its `dest` is a staging folder the caller removes.
 pub fn unpack_addons(nup_path: &Path, base: u64, dest: &Path) -> Result<usize, String> {
     let nup = ew_format::nup::Nup::open(nup_path)
@@ -849,7 +849,7 @@ fn unpack_package_addons(
     base: u64,
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Result<AddonOutcome, String> {
     let mut packs = std::collections::BTreeMap::new();
     // A failed scan must not leave a previous complete unpack where detection
@@ -894,7 +894,7 @@ fn unpack_package_addons(
     let mut cleanup = UnpackGuard { dest, armed: true };
     for (id, nca) in &packs {
         let root = dest.join(format!("{id:016X}")).join("romfs");
-        if let Err(e) = package.dump_addon(nca, &root, progress, cancelled) {
+        if let Err(e) = package.dump_addon(nca, &root, progress, canceled) {
             if e.downcast_ref::<ew_format::nsp::Cancelled>().is_some() {
                 return Ok(AddonOutcome::Cancelled);
             }
@@ -1325,7 +1325,7 @@ fn use_nup(
     g: &mut GameData,
     path: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Option<PathBuf> {
     let nup = match ew_format::nup::Nup::open(path) {
         Ok(n) => n,
@@ -1418,12 +1418,12 @@ fn use_nup(
     // The add-on packages in the same container become the engine's [aoc] dir.
     // The base game is already usable if this fails, so an add-on problem is a
     // warning, not a failed detection.
-    match unpack_nup_addons(&nup, base, &dump.join("dlc"), progress, cancelled) {
+    match unpack_nup_addons(&nup, base, &dump.join("dlc"), progress, canceled) {
         Ok(AddonOutcome::Ready) => {}
         Ok(AddonOutcome::Cancelled) => g.checks.push(Check::new(
             Severity::Info,
             "Add-on content",
-            "the .nup add-on unpack was cancelled; those packs are not used",
+            "the .nup add-on unpack was canceled; those packs are not used",
         )),
         Err(e) => g.checks.push(Check::new(
             Severity::Warn,
@@ -1680,9 +1680,9 @@ impl Container {
         nca: &ew_format::nsp::Nca,
         dest: &Path,
         progress: &mut dyn FnMut(u64, u64),
-        cancelled: &dyn Fn() -> bool,
+        canceled: &dyn Fn() -> bool,
     ) -> anyhow::Result<(usize, u64)> {
-        ew_format::nsp::dump_nca_romfs(self.path(), nca, dest, progress, cancelled)
+        ew_format::nsp::dump_nca_romfs(self.path(), nca, dest, progress, canceled)
     }
     fn kind(&self) -> &'static str {
         match self {
@@ -1712,11 +1712,11 @@ impl Container {
         &self,
         dest: &Path,
         progress: &mut dyn FnMut(u64, u64),
-        cancelled: &dyn Fn() -> bool,
+        canceled: &dyn Fn() -> bool,
     ) -> anyhow::Result<ew_format::nsp::Dumped> {
         match self {
-            Container::Nsp(n) => n.dump(dest, progress, cancelled),
-            Container::Xci(x) => x.dump(dest, progress, cancelled),
+            Container::Nsp(n) => n.dump(dest, progress, canceled),
+            Container::Xci(x) => x.dump(dest, progress, canceled),
         }
     }
 }
@@ -1729,7 +1729,7 @@ fn use_package(
     path: &Path,
     package: Container,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Package {
     let program = match package.program() {
         Ok(p) => p,
@@ -1784,7 +1784,7 @@ fn use_package(
                 ),
             ));
             let _ = std::fs::remove_dir_all(&dir);
-            let dumped = match package.dump(&dir, progress, cancelled) {
+            let dumped = match package.dump(&dir, progress, canceled) {
                 Ok(d) => d,
                 Err(e) if e.downcast_ref::<ew_format::nsp::Cancelled>().is_some() => {
                     // A half-unpacked folder would be mistaken for a complete
@@ -1793,7 +1793,7 @@ fn use_package(
                     g.checks.push(Check::new(
                         Severity::Info,
                         "Game file",
-                        "the unpack was cancelled and the copy was removed; Detect starts it again",
+                        "the unpack was canceled and the copy was removed; Detect starts it again",
                     ));
                     return Package::Cancelled;
                 }
@@ -1851,13 +1851,13 @@ fn use_package(
         program.title_id,
         &dir.join("dlc"),
         progress,
-        cancelled,
+        canceled,
     ) {
         Ok(AddonOutcome::Ready) => {}
         Ok(AddonOutcome::Cancelled) => g.checks.push(Check::new(
             Severity::Info,
             "Add-on content",
-            "the add-on unpack was cancelled; those packs are not used",
+            "the add-on unpack was canceled; those packs are not used",
         )),
         Err(e) => g.checks.push(Check::new(
             Severity::Warn,
@@ -1881,10 +1881,10 @@ fn use_nsp(
     g: &mut GameData,
     path: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Package {
     match ew_format::nsp::Nsp::open(path) {
-        Ok(nsp) => use_package(g, path, Container::Nsp(nsp), progress, cancelled),
+        Ok(nsp) => use_package(g, path, Container::Nsp(nsp), progress, canceled),
         Err(e) => {
             g.checks
                 .push(Check::new(Severity::Error, "Game file", format!("{e:#}")));
@@ -1897,10 +1897,10 @@ fn use_xci(
     g: &mut GameData,
     path: &Path,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> Package {
     match ew_format::xci::Xci::open(path) {
-        Ok(xci) => use_package(g, path, Container::Xci(xci), progress, cancelled),
+        Ok(xci) => use_package(g, path, Container::Xci(xci), progress, canceled),
         Err(e) => {
             g.checks
                 .push(Check::new(Severity::Error, "Game file", format!("{e:#}")));
@@ -1930,7 +1930,7 @@ pub fn known_program_id() -> Option<u64> {
 pub fn detect_with(
     paths: &Paths,
     progress: &mut dyn FnMut(u64, u64),
-    cancelled: &dyn Fn() -> bool,
+    canceled: &dyn Fn() -> bool,
 ) -> GameData {
     let mut g = GameData::default();
     let root = non_empty(&paths.game_root);
@@ -1941,7 +1941,7 @@ pub fn detect_with(
         .filter(|r| r.is_file() && ew_format::nsp::Nsp::is_nsp(r))
     {
         let r = r.clone();
-        match use_nsp(&mut g, &r, progress, cancelled) {
+        match use_nsp(&mut g, &r, progress, canceled) {
             Package::Ready(exefs) => g.exefs = non_empty(&paths.exefs).or(Some(exefs)),
             // Someone who stops the unpack does not want a page of complaints
             // about the ExeFS it never finished writing.
@@ -1957,7 +1957,7 @@ pub fn detect_with(
         .filter(|r| r.is_file() && ew_format::nup::Nup::is_nup(r))
     {
         let r = r.clone();
-        if let Some(exefs) = use_nup(&mut g, &r, progress, cancelled) {
+        if let Some(exefs) = use_nup(&mut g, &r, progress, canceled) {
             g.exefs = non_empty(&paths.exefs).or(Some(exefs));
         }
         return finish(g, paths);
@@ -1985,7 +1985,7 @@ pub fn detect_with(
         .filter(|r| r.is_file() && ew_format::xci::Xci::is_xci(r))
     {
         let r = r.clone();
-        match use_xci(&mut g, &r, progress, cancelled) {
+        match use_xci(&mut g, &r, progress, canceled) {
             Package::Ready(exefs) => g.exefs = non_empty(&paths.exefs).or(Some(exefs)),
             Package::Cancelled => return g,
             Package::Failed => {}
@@ -2396,7 +2396,7 @@ mod tests {
         }
         assert!(seen > 0, "the unpack never reported progress");
         assert!(
-            g.checks.iter().any(|c| c.detail.contains("cancelled")),
+            g.checks.iter().any(|c| c.detail.contains("canceled")),
             "no cancellation check"
         );
         assert!(
@@ -2406,7 +2406,7 @@ mod tests {
         );
         assert!(
             g.exefs.is_none() && g.romfs.is_none(),
-            "a cancelled unpack was used anyway"
+            "a canceled unpack was used anyway"
         );
         let dir = Config::work_dir().expect("work dir").join("nsp");
         let left: Vec<_> = std::fs::read_dir(&dir)
@@ -2415,7 +2415,7 @@ mod tests {
         for d in &left {
             eprintln!("left behind: {}", d.display());
         }
-        assert!(left.is_empty(), "a cancelled unpack left files behind");
+        assert!(left.is_empty(), "a canceled unpack left files behind");
     }
 
     #[test]
@@ -3094,7 +3094,7 @@ mod tests {
         std::fs::write(exefs.join("main"), b"NSO0PATC").unwrap();
         std::fs::write(exefs.join("main.npdm"), b"npdm").unwrap();
 
-        let copy = work_copy_in(&work, &exefs).expect("a launcher-owned copy is recognised");
+        let copy = work_copy_in(&work, &exefs).expect("a launcher-owned copy is recognized");
         let note = restore_from(&copy, &nup)
             .expect("the package can refill the copy")
             .expect("the copy was damaged, so it was rebuilt");
@@ -3164,7 +3164,7 @@ mod tests {
         std::fs::create_dir_all(&exefs).unwrap();
         std::fs::write(exefs.join("main"), b"NSO0PATC").unwrap();
 
-        let copy = work_copy_in(&work, &exefs).expect("a launcher-owned copy is recognised");
+        let copy = work_copy_in(&work, &exefs).expect("a launcher-owned copy is recognized");
         let why = restore_from(&copy, &nup).unwrap_err();
         assert!(why.contains("belongs to"), "{why}");
         assert_eq!(
@@ -3514,7 +3514,7 @@ mod tests {
         assert!(marker.contains("04007EF01F8AF001"));
         assert!(!marker.contains("04007EF01F8BF001"));
 
-        // A cancelled callback would make a fresh unpack fail. Ready here proves
+        // A canceled callback would make a fresh unpack fail. Ready here proves
         // the dump and add-on marker were both reused.
         let g = detect_with(
             &Paths {
@@ -3745,7 +3745,7 @@ mod tests {
         assert!(marker.contains("04007EF01F8AF001"));
         assert!(!marker.contains("04007EF01F8BF001"));
 
-        // A cancelled callback would make an unpack fail; Ready here proves the
+        // A canceled callback would make an unpack fail; Ready here proves the
         // marker and the pack folders were enough to reuse the first run.
         let reused = unpack_nup_addons(
             &nup,
@@ -3757,10 +3757,10 @@ mod tests {
         .unwrap();
         assert!(matches!(reused, AddonOutcome::Ready));
 
-        let cancelled_dest = dir.join("cancelled-dlc");
-        let cancelled =
+        let cancelled_dest = dir.join("canceled-dlc");
+        let canceled =
             unpack_nup_addons(&nup, base, &cancelled_dest, &mut |_, _| {}, &|| true).unwrap();
-        assert!(matches!(cancelled, AddonOutcome::Cancelled));
+        assert!(matches!(canceled, AddonOutcome::Cancelled));
         assert!(!cancelled_dest.exists());
 
         // The folder-dump path still sees valid packs without a marker, and

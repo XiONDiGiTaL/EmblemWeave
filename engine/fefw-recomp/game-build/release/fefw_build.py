@@ -26,7 +26,7 @@ dump check, well under a second) and prints one JSON line {"current": bool, "rea
 Resumable: a module's lift counts once its marker file is written, an object once it is renamed into place, so a stopped
 build continues where it stopped. A file named <game>/build/cancel stops it (EmblemWeave's Pause).
 Output for EmblemWeave, one per line on stdout:  @progress <phase> <done> <total> <text>  /  @error <text>
-Exit codes: 0 done, 1 error, 2 cancelled.
+Exit codes: 0 done, 1 error, 2 canceled.
 """
 import argparse
 import hashlib
@@ -312,13 +312,13 @@ class Runner:
         self.cancel_file = cancel_file
         self.procs = set()
         self.lock = threading.Lock()
-        self.cancelled = False
+        self.canceled = False
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _watch(self):
         while True:
             if os.path.exists(self.cancel_file):
-                self.cancelled = True
+                self.canceled = True
                 with self.lock:
                     for p in list(self.procs):
                         try:
@@ -328,8 +328,8 @@ class Runner:
             time.sleep(0.3)
 
     def check(self):
-        if self.cancelled or os.path.exists(self.cancel_file):
-            self.cancelled = True
+        if self.canceled or os.path.exists(self.cancel_file):
+            self.canceled = True
             raise Cancelled()
 
     def run(self, cmd, env=None, cwd=None, on_line=None):
@@ -635,7 +635,7 @@ def main():
         progress('finish', 1, 1, 'fefw.exe is ready (%d s)' % (time.time() - t0))
         return 0
     except Cancelled:
-        say('cancelled', 'Build paused. Set up again continues where it stopped.')
+        say('canceled', 'Build paused. Set up again continues where it stopped.')
         return 2
     except Fail as e:
         say('error', str(e).replace('\n', '\\n'))

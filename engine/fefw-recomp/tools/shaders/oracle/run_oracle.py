@@ -210,7 +210,7 @@ def norm_stage(s):
     return s if s in STAGE_ORDER else 'unknown'
 
 
-def analyse(corpus_hashes, rows, files):
+def analyze(corpus_hashes, rows, files):
     warnings = []
     for t in TRANSLATORS:
         extra_rows = set(rows[t]) - corpus_hashes
@@ -473,7 +473,7 @@ def run_oracle(a):
         ok, msg = checked[p]
         files[t][h].append((fn, ok, msg))
 
-    res = analyse(corpus_hashes, rows, files)
+    res = analyze(corpus_hashes, rows, files)
     total = len(corpus_hashes)
     warnings = res['warnings'] + ([f'smo input skipped by corpus_to_mxs: {x}' for x in skipped])
     rep = {

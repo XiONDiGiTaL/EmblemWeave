@@ -306,7 +306,7 @@ static inline void v_fred32(V128 *d, const V128 *pn, int is_min, int num) {
 
 enum { I_ADD, I_SUB, I_MUL, I_CMEQ, I_CMGT, I_CMHI, I_CMGE, I_CMHS, I_CMTST, I_SQADD, I_UQADD, I_SQSUB, I_UQSUB, I_MLA };
 
-/* saturation of an exact result to a signed / unsigned element of size sz (FPSR.QC is not modelled; the lifter
+/* saturation of an exact result to a signed / unsigned element of size sz (FPSR.QC is not modeled; the lifter
  * reads FPSR as 0) */
 static inline uint64_t v_sat_s(__int128 v, int sz) {
     __int128 hi = sz == 3 ? (__int128)INT64_MAX : (((__int128)1 << ((8 << sz) - 1)) - 1), lo = -hi - 1;

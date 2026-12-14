@@ -1126,14 +1126,14 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 let progress = app.cheats_ui.scan_progress.clone();
                 let start = app.cheats_ui.scan_start;
 
-                let (completed, total, found, elapsed, cancelled, timed_out, device_lost, regions, bytes, rejected) = if let Some(ref p) = progress {
+                let (completed, total, found, elapsed, canceled, timed_out, device_lost, regions, bytes, rejected) = if let Some(ref p) = progress {
                     let pg = p.lock().unwrap_or_else(|e| e.into_inner());
                     (
                         pg.completed_pieces,
                         pg.total_pieces,
                         pg.units_found,
                         pg.elapsed_secs,
-                        pg.cancelled,
+                        pg.canceled,
                         pg.timed_out,
                         pg.device_lost,
                         pg.regions_examined,
@@ -1155,7 +1155,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     "The game closed; finishing the scan…".to_string()
                 } else if timed_out {
                     "Timed out; waiting for the current memory read to return".to_string()
-                } else if cancelled {
+                } else if canceled {
                     "Cancelling; waiting for the current memory read to return".to_string()
                 } else if total > 0 {
                     format!(
@@ -1172,7 +1172,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     "Searching…".to_string()
                 };
 
-                if widgets::button(ui, &p, "Cancel", !cancelled && !device_lost).clicked() {
+                if widgets::button(ui, &p, "Cancel", !canceled && !device_lost).clicked() {
                     if let Some(c) = cancel {
                         c.cancel();
                     }
@@ -1180,7 +1180,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     // read returns, so this is deliberately "Cancelling", not "Cancelled".
                     if let Some(pg) = &progress {
                         let mut pg = pg.lock().unwrap_or_else(|e| e.into_inner());
-                        pg.cancelled = true;
+                        pg.canceled = true;
                         pg.elapsed_secs = start.map_or(pg.elapsed_secs, |s| s.elapsed().as_secs_f64());
                     }
                 }
@@ -1248,7 +1248,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                             units_found: 0,
                             elapsed_secs: 0.0,
                             remaining_secs: 0.0,
-                            cancelled: false,
+                            canceled: false,
                             timed_out: false,
                             device_lost: false,
                             regions_examined: 0,

@@ -42,7 +42,7 @@ def main():
     ok, msg = build_prog.build(src, elf, '-O2')
     assert ok, msg
     img = Image.from_static_elf(elf)
-    rows, _ = funcs.analyse(img)
+    rows, _ = funcs.analyze(img)
     allt = [img.base + r['start'] + 4 * k for r in rows for k in range((r['end'] - r['start']) // 4)]
     base_run = unicorn_side.run(elf, count_addrs=allt)
     counts = {a: n for a, n in base_run['hits'].items() if n}

@@ -13,7 +13,7 @@ EmblemWeave-vX.Y.Z/
 ├── README.md
 ├── docs/                  guides, changelog and screenshots
 ├── tools/                 offline archive/manifest/install verifiers (Python standard library)
-├── upscalers/ffmpeg/      pinned FFmpeg shared libraries and their licences
+├── upscalers/ffmpeg/      pinned FFmpeg shared libraries and their licenses
 └── engine/fefw-recomp/    engine sources, runtime, game-build projects and tools
 ```
 

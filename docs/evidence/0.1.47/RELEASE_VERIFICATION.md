@@ -102,7 +102,7 @@ cd engine/fefw-recomp/runtime
 bash scripts/build_linux.sh --tests     # exit 0
 ```
 
-Result: `libnxrt.a` and `nxrt_linux_link_check` built, the link check initialised ABI 3, and
+Result: `libnxrt.a` and `nxrt_linux_link_check` built, the link check initialized ABI 3, and
 `100% tests passed, 0 tests failed out of 65` in 21.67 s. That covers the portable runtime, the platform layer,
 the SDL3 audio sink (fallback and ALSA-null paths) and the `fefw_sort` groups. It does **not** include `nxrt_gfx`
 (Vulkan) or any game code.
@@ -242,7 +242,7 @@ These two reports asked for the work this page checks:
   stutter in `#76`.
 
 Neither issue is resolved by this page. The code builds, the unit tests pass, and two of the reported
-behaviours were seen working in game. The rest of what each report asks for is still open.
+behaviors were seen working in game. The rest of what each report asks for is still open.
 
 ## Cheat fixes re-checked in the running game (2026-12-10, second run)
 
@@ -368,7 +368,7 @@ engine now writes one `presentation:` line at start, after the renderer has chos
 presentation: <mode after fallback>, vsync on|off, N image(s), N frames in flight, pacing to X fps, display Y Hz
 ```
 
-It adds no setting and changes no behaviour, so no frame-time or FPS claim is made for it. Linux: the runtime builds
+It adds no setting and changes no behavior, so no frame-time or FPS claim is made for it. Linux: the runtime builds
 and `ctest` passes 66/66. Windows: the shell builds with clang-cl. The line has not been read back from a live run of
 this build yet; the historical run below is the earlier build.
 

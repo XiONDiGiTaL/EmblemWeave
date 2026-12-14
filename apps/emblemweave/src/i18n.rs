@@ -256,7 +256,7 @@ pub fn tr(text: &str) -> String {
 }
 
 /// `RichText` with the source string translated. Used everywhere the UI builds
-/// styled text, so a page keeps its type and colour while changing language.
+/// styled text, so a page keeps its type and color while changing language.
 pub fn text(text: impl AsRef<str>) -> RichText {
     RichText::new(tr(text.as_ref()))
 }

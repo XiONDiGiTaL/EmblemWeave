@@ -454,7 +454,7 @@ int run_prepare(bool if_needed, bool force) {
         std::printf("prepare: done programs=%llu prepared=%llu missing=%llu failed=%llu parts=%llu fast=%llu seconds=%.1f%s\n",
                     static_cast<unsigned long long>(r.programs), static_cast<unsigned long long>(r.prepared), static_cast<unsigned long long>(r.missing_shaders),
                     static_cast<unsigned long long>(r.failed), static_cast<unsigned long long>(r.parts), static_cast<unsigned long long>(r.fast_parts), r.seconds,
-                    r.cancelled ? " cancelled" : "");
+                    r.canceled ? " canceled" : "");
     }
     std::fflush(stdout);
     NXLOG_I("boot", "shader preparation: %s", ok ? (r.already_ready ? "already ready" : "finished") : r.error.c_str());

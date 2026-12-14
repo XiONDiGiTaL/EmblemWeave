@@ -16,7 +16,7 @@ class XFp:
     def sign_op(self, i, ops, neg):
         """FNEG / FABS change only the sign bit: no rounding, and a NaN is not quietened. The half-precision forms (FEAT_FP16:
         v.4h, v.8h, h) are written on the integer lanes, because V128 has no half-precision view and the ported scalar path goes
-        through f16_to_f32, which quietens a signalling NaN (debug note 010). Single and double precision keep the ported path."""
+        through f16_to_f32, which quietens a signaling NaN (debug note 010). Single and double precision keep the ported path."""
         d, n = self.regop(i, ops[0]), self.regop(i, ops[1])
         if self.is_vec(i, ops[0]):
             bits, lanes = self.vinfo(ops[0])

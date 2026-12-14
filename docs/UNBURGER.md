@@ -79,14 +79,14 @@ off.
 
 ## What EmblemWeave checks
 
-`apps/emblemweave/src/retranslation.rs` recognises the patch from its files, not
+`apps/emblemweave/src/retranslation.rs` recognizes the patch from its files, not
 from a version string:
 
 - a RomFS whose files are mostly message tables (`Msg/<language>/*.msbt` or
   `*.msbt.zst`), with no code DLL, and
 - an ExeFS patch named after a game build.
 
-When it recognises a copy, the Mods page's **Conflicts** section reports:
+When it recognizes a copy, the Mods page's **Conflicts** section reports:
 
 | Situation | What the page says |
 | --- | --- |
@@ -110,7 +110,7 @@ and no code patch. The next build then uses only the variant that is on.
 The detection reads the layout above, not a version string or a fixed file list.
 A later release that keeps this layout — message tables under `romfs/Msg/`, an
 archive under `Layout/`, and one ExeFS patch named after the game build — is
-recognised the same way. A release that changes the layout, adds a manifest or
+recognized the same way. A release that changes the layout, adds a manifest or
 ships unpatchable code is not claimed to work; the installer still tries the
 archive as a normal mod, and the page reports what it found.
 
@@ -125,7 +125,7 @@ archive as a normal mod, and the page reports what it found.
 - **The variant comes from the name at install time.** The two variants differ
   in their text, not in their paths, and the launcher does not decode the
   message tables. It reads the variant from the archive, folder or title when it
-  installs a recognised copy, and writes it to `emblemweave.json`; a later
+  installs a recognized copy, and writes it to `emblemweave.json`; a later
   rename keeps it. A copy installed by an older launcher, or renamed before that
   record existed, is not identified and its folder is used as it is.
 - **Version 1.0 only.** The upstream release states this, and its code patch is
@@ -216,7 +216,7 @@ progress are the same in all three runs.
   315 of the 519 message tables do differ; a story scene was not reached in
   this run.
 - **Trinity.** Trinity was not exercised for this work. These images and tests
-  say nothing about Trinity's runtime behaviour.
+  say nothing about Trinity's runtime behavior.
 
 ### Build and headless run (earlier evidence)
 

@@ -74,7 +74,7 @@ not a mod. There is no URL field: the target is the constant
   `ShowShopPage` path remains on its known-safe branch.
 
 `runtime/src/services/am.cpp` calls the async action when the shop applet
-starts; the applet still logs and finishes cancelled immediately.
+starts; the applet still logs and finishes canceled immediately.
 
 ### Locally generated text override
 
@@ -111,7 +111,7 @@ was not changed.
 | Title menu with the setting on | The fourth entry reads **Mods**; hovering it shows the GameBanana help text. |
 | Confirm dialog | Reads **Do you want to open GameBanana?** with No selected by default. |
 | No | The dialog closed, the title menu returned, and `fefw.log` has no browser action. |
-| Yes | `am: library applet 0x1000014 started ... cancelled`, then `gamebanana: opened https://gamebanana.com/games/26274 in the default browser; the shop applet still ends cancelled`; the restart notice shows the new text; Next returns to the title menu; no crash or stuck applet. |
+| Yes | `am: library applet 0x1000014 started ... canceled`, then `gamebanana: opened https://gamebanana.com/games/26274 in the default browser; the shop applet still ends canceled`; the restart notice shows the new text; Next returns to the title menu; no crash or stuck applet. |
 | Setting off | No `gamebanana` log line and no generated overlay: the normal DLC path is untouched. |
 
 A separate clean-save run that skipped the opening movie with PLUS hit an

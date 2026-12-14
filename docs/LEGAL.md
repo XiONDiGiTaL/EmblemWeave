@@ -6,7 +6,7 @@ EmblemWeave is an independent [XiØN](https://github.com/XiONDiGiTaL) project. I
 
 ## Funding and independence
 
-EmblemWeave is independently developed and is not sold. No payment is required to use it, to receive support, or to obtain a release. XiØN may accept voluntary contributions through a general creator-support page; those contributions support XiØN's broader independent software and creative work. They are not payment for EmblemWeave, for access to the game, or for Nintendo content, and they grant no licence to any third-party intellectual property. The GPL-3.0 rights in the source are unaffected.
+EmblemWeave is independently developed and is not sold. No payment is required to use it, to receive support, or to obtain a release. XiØN may accept voluntary contributions through a general creator-support page; those contributions support XiØN's broader independent software and creative work. They are not payment for EmblemWeave, for access to the game, or for Nintendo content, and they grant no license to any third-party intellectual property. The GPL-3.0 rights in the source are unaffected.
 
 ## Bring your own game data
 
@@ -46,7 +46,10 @@ adapted into it. That project's repository has since been removed; its final rel
 | `eframe`/`egui` | MIT/Apache-2.0 | launcher UI |
 | `libm` | MIT/Apache-2.0 | the C math library, a port of musl's libm, so results match the console's |
 | `rfd` | MIT | native folder and file dialogs in the launcher |
-| `zip`, `flate2` | MIT / MIT OR Apache-2.0 | the diagnostic report archive the Troubleshooter writes |
+| `zip`, `flate2` | MIT / MIT OR Apache-2.0 | the diagnostic report archive the Troubleshooter writes; on Linux also the ZIP mod packages the launcher reads |
+| `sevenz-rust2` | Apache-2.0 | 7z mod packages, on Linux and for add-on packs |
+| `rars` | Apache-2.0 | RAR mod packages the launcher reads |
+| `chrono` (through `rars`, Windows builds only) | MIT/Apache-2.0 | `rars` reads the machine's local time zone with it, for the timestamps of old RAR entries. RustSec lists it as unmaintained (RUSTSEC-2026-0543, informational, no patched version). `rars` declares it for `cfg(windows)` with no feature to turn it off, so it cannot be removed while `rars` is the RAR reader. The Linux build does not contain it. |
 | `winresource` | MIT | build-time embedding of the launcher icon and version information |
 | FFmpeg public headers | LGPL-2.1-or-later | optional movie decoder: the libavcodec/libavutil headers used to compile the dynamic loader |
 | FFmpeg 8.1 shared libraries | GPL-2.0-or-later | optional movie decoder: `avcodec-62.dll`, `avutil-60.dll` and `swresample-6.dll` ship in `upscalers/ffmpeg`; they are loaded at run time, not linked. The folder carries the GPLv3 text, SHA-256 hashes, build/source links and upstream notices |
@@ -58,7 +61,7 @@ adapted into it. That project's repository has since been removed; its final rel
 
 The complete Rust/runtime inventory, the Intel XeSS and FFmpeg redistribution terms, and the remaining notice gaps are
 in [DEPENDENCY_LICENSE_AUDIT.md](DEPENDENCY_LICENSE_AUDIT.md). That page is a distribution audit, not a replacement for
-the licence texts in the package.
+the license texts in the package.
 
 ## Trademarks and presentation
 

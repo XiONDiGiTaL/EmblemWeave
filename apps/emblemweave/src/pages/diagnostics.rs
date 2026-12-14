@@ -535,7 +535,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .font(theme::mono(11.5))
                                 .color(p.muted),
                         );
-                        ui.label(crate::i18n::text(&a.text).color(a.tone.colour(&p)));
+                        ui.label(crate::i18n::text(&a.text).color(a.tone.color(&p)));
                     });
                 }
             });

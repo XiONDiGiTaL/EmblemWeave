@@ -5,7 +5,7 @@ EmblemWeave builds and runs as a native Linux launcher and starts the Windows en
 Wine. The portable runtime base builds, links, starts and passes its tests natively; the graphics shell and SDL3
 audio sink are built, and a native `fefw` executable links and starts headlessly. Real GPU presentation, audio
 playback with a live server, gameplay and Steam Deck hardware have not been tested by the project, and every Linux
-archive is labelled experimental. This page separates what has been built and run from what is still planned.
+archive is labeled experimental. This page separates what has been built and run from what is still planned.
 
 > **The native Linux launcher is on `main`.** `apps/emblemweave/src/linux.rs` starts the existing Windows engine
 > through Proton, `umu-run` or Wine, and can add `fefw.exe` to Steam for Desktop Mode and Game Mode. The launcher

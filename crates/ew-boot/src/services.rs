@@ -103,7 +103,7 @@ fn mutex_lock(state: &mut State) -> HostResult {
         (Ok(depth), Ok(recursive)) if u32_at(state, object).ok() == Some(MUTEX_MAGIC) => {
             (depth, recursive)
         }
-        // A mutex the guest never initialised is unlocked, which is exactly what
+        // A mutex the guest never initialized is unlocked, which is exactly what
         // a static zeroed mutex means. Tagging it here keeps later calls exact.
         (Ok(_), Ok(_)) => {
             if let Err(e) = init_object(state, object, MUTEX_MAGIC, &[0, 0, 0]) {
@@ -303,7 +303,7 @@ fn event_wait(state: &mut State) -> HostResult {
     match event_take(state, object) {
         Ok(true) => HostResult::Returned(0),
         Ok(false) => HostResult::Unavailable(format!(
-            "would block: the only guest thread waited on the unsignalled event at 0x{object:x}"
+            "would block: the only guest thread waited on the unsignaled event at 0x{object:x}"
         )),
         Err(e) => e,
     }
@@ -334,7 +334,7 @@ fn event_take(state: &mut State, object: u64) -> Result<bool, HostResult> {
     Ok(signaled)
 }
 
-// Light events are a single word: non-zero means signalled.
+// Light events are a single word: non-zero means signaled.
 
 fn light_event_init(state: &mut State) -> HostResult {
     let object = state.x[0];
@@ -367,7 +367,7 @@ fn light_event_wait(state: &mut State) -> HostResult {
             Err(e) => e,
         },
         Ok(_) => HostResult::Unavailable(format!(
-            "would block: the only guest thread waited on the unsignalled light event at 0x{object:x}"
+            "would block: the only guest thread waited on the unsignaled light event at 0x{object:x}"
         )),
         Err(e) => e,
     }
@@ -459,7 +459,7 @@ fn allocate_pages(state: &mut State) -> HostResult {
             Err(message) => HostResult::Unavailable(message),
         };
     }
-    // A fixed-address allocation is honoured when it lands inside the arena and
+    // A fixed-address allocation is honored when it lands inside the arena and
     // does not overlap what the allocator already handed out.
     if address < state.host.alloc_next || address >= state.host.alloc_end {
         return HostResult::Unavailable(format!(
@@ -705,7 +705,7 @@ pub fn register(services: &mut HostServices) {
     services.register_prefix(
         "_ZN2nn2os15InitializeMutexE",
         mutex_init as _,
-        "single guest thread: initialises the caller's mutex storage",
+        "single guest thread: initializes the caller's mutex storage",
     );
     services.register_prefix(
         "_ZN2nn2os13FinalizeMutexE",
@@ -737,7 +737,7 @@ pub fn register(services: &mut HostServices) {
     services.register_prefix(
         "_ZN2nn2os26InitializeReaderWriterLockE",
         rw_init as _,
-        "single guest thread: initialises the caller's reader/writer lock storage",
+        "single guest thread: initializes the caller's reader/writer lock storage",
     );
     services.register_prefix(
         "_ZN2nn2os24FinalizeReaderWriterLockE",
@@ -789,12 +789,12 @@ pub fn register(services: &mut HostServices) {
     services.register_prefix(
         "_ZN2nn2os9WaitEventE",
         event_wait as _,
-        "single guest thread: a signalled wait is exact, waiting on a clear event is reported instead of hanging",
+        "single guest thread: a signaled wait is exact, waiting on a clear event is reported instead of hanging",
     );
     services.register_prefix(
         "_ZN2nn2os12TryWaitEventE",
         event_try_wait as _,
-        "single guest thread: reports the signal state and honours auto-clear",
+        "single guest thread: reports the signal state and honors auto-clear",
     );
 
     // Light events.
@@ -806,7 +806,7 @@ pub fn register(services: &mut HostServices) {
     services.register_prefix(
         "_ZN2nn2os14WaitLightEventE",
         light_event_wait as _,
-        "single guest thread: a signalled wait consumes the word, a clear wait is reported",
+        "single guest thread: a signaled wait consumes the word, a clear wait is reported",
     );
     services.register_prefix(
         "_ZN2nn2os17TryWaitLightEventE",
@@ -826,7 +826,7 @@ pub fn register(services: &mut HostServices) {
     services.register_prefix(
         "_ZN2nn2os18FinalizeLightEventE",
         light_event_clear as _,
-        "single guest thread: finalising clears the light event word",
+        "single guest thread: finalizing clears the light event word",
     );
 
     // Semaphores.
@@ -1051,7 +1051,7 @@ mod tests {
     fn signalled_event_wait_clears_only_auto_clear_events() {
         let mut s = arena_state();
         s.x[0] = 0x200;
-        s.x[1] = 1; // signalled
+        s.x[1] = 1; // signaled
         s.x[2] = 1; // EventClearMode_AutoClear
         event_init(&mut s);
         assert_eq!(event_wait(&mut s), HostResult::Returned(0));

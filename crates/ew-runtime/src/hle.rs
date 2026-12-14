@@ -68,7 +68,7 @@ impl HleRegistry {
             ),
             (
                 "nn::os::Event",
-                "single guest thread: signalling is exact, and waiting on a clear event is reported instead of hanging",
+                "single guest thread: signaling is exact, and waiting on a clear event is reported instead of hanging",
             ),
             (
                 "nn::os::ThreadLocalStorage",

@@ -93,7 +93,7 @@ A failed check leaves the slot untouched and returns the reason to the page.
 current slot to `<slot>.pre-restore`, and then replaces it. Restoring is
 therefore reversible too.
 
-## UI behaviour
+## UI behavior
 
 - Current and proposed values are separate; **Revert** puts every field back
   to its saved value.

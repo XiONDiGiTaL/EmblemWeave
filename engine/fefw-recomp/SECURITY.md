@@ -12,4 +12,4 @@ Things we treat as security problems:
 - the launcher or a setup step writing outside the checkout and the run folder, or writing to the dump
 - the recompiler or a tool executing something from an input file
 
-Everything else (crashes with normal files, graphics bugs, wrong behaviour) goes through the normal issues. Only `main` gets fixes.
+Everything else (crashes with normal files, graphics bugs, wrong behavior) goes through the normal issues. Only `main` gets fixes.

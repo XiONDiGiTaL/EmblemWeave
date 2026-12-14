@@ -1517,7 +1517,7 @@ pub fn save_draft(dir: &Path, draft: &Draft) -> Result<PathBuf, String> {
     let path = draft_path(dir);
     let tmp = path.with_extension("json.tmp");
     let text =
-        serde_json::to_string_pretty(draft).map_err(|e| format!("serialising the draft: {e}"))?;
+        serde_json::to_string_pretty(draft).map_err(|e| format!("serializing the draft: {e}"))?;
     std::fs::write(&tmp, text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
     Ok(path)

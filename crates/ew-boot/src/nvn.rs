@@ -343,7 +343,7 @@ fn device_property(id: u32) -> Option<(u64, &'static str)> {
         1 => (0, "API minor version reported by the EmblemWeave NVN layer"),
         // The NVN device-info numbering. The game's own use confirms the
         // entries it has read so far (19 and 20 align its command and control
-        // memory at 0x554f4). Every value is one the host device honours: the
+        // memory at 0x554f4). Every value is one the host device honors: the
         // host stores commands and descriptors itself, so alignments and sizes
         // only shape how the game lays out its own memory.
         2 => (18, "uniform buffer bindings per stage"),

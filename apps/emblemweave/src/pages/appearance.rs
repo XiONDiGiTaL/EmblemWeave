@@ -1,4 +1,4 @@
-//! Appearance: choose the launcher's colour scheme from compact live previews.
+//! Appearance: choose the launcher's color scheme from compact live previews.
 
 use crate::config::{Config, InterfaceMode};
 use crate::pages::Page;

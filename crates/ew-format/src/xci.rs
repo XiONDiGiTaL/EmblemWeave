@@ -277,13 +277,13 @@ impl Xci {
     }
 
     /// Copy the ExeFS, RomFS and control metadata into `dest`, exactly as
-    /// `.nsp` does. A cancelled unpack leaves the caller to remove what it
+    /// `.nsp` does. A canceled unpack leaves the caller to remove what it
     /// wrote.
     pub fn dump(
         &self,
         dest: &Path,
         progress: &mut dyn FnMut(u64, u64),
-        cancelled: &dyn Fn() -> bool,
+        canceled: &dyn Fn() -> bool,
     ) -> Result<Dumped> {
         let program = self.program()?;
         let control = self.control()?;
@@ -293,7 +293,7 @@ impl Xci {
             control.as_ref(),
             dest,
             progress,
-            cancelled,
+            canceled,
         )
     }
 

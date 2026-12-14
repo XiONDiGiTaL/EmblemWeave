@@ -6,7 +6,7 @@
 //! blocks the game, and how much code sits behind that point.
 //!
 //! Nothing here executes guest code. Every number is derived from the static
-//! graph, so the report cannot drift away from the lifter's actual behaviour.
+//! graph, so the report cannot drift away from the lifter's actual behavior.
 
 use anyhow::{bail, Context, Result};
 use ew_lift::{scan, Op};

@@ -5,7 +5,7 @@
 //! and its allocation methods call the global `operator new` and
 //! `operator delete`. This title replaces those operators with its own (it
 //! exports `_Znwm`, `_ZnwmSt11align_val_t` and the matching deletes), so the
-//! exact behaviour is a vtable whose entries forward into the game's own code.
+//! exact behavior is a vtable whose entries forward into the game's own code.
 //!
 //! The host therefore builds a real object in guest memory: a vtable pointer,
 //! and an Itanium-layout vtable whose entries are host stubs. Each stub moves

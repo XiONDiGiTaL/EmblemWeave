@@ -12,11 +12,11 @@ archives are not in the repository.
 | Size | 7,450 bytes | 7,352 bytes |
 | SHA-256 | `d532bd8da990d3385cfb416bbfad29757bdcb1d643e4ce9d8802c4715e3dbe8a` | `81fa6efddc32dc43c7242735f69289741759f273a78ebc7cf05d467408eccc0f` |
 | Content | one `Engine.ini`, 40,301 bytes, 1,123 lines, 1,030 assignments, 21 sections | one `Engine.ini`, 39,547 bytes, 1,117 lines |
-| Other files | none (no readme, no licence text) | none |
+| Other files | none (no readme, no license text) | none |
 
 Extracted for reading only into `X:\REA\UET\vrr` and `X:\REA\UET\novrr`. The ZIPs stay on the Desktop, unchanged.
 
-**Licence.** The archive carries no licence or permissions text, only Unreal Engine console variables and the author's
+**Licence.** The archive carries no license or permissions text, only Unreal Engine console variables and the author's
 comments. Nexus Mods permissions are not machine-readable from the file. Nothing is copied or redistributed: every
 setting below is described, not reproduced as a file, and no value of it reaches our code.
 
@@ -139,7 +139,7 @@ to, and the display's refresh rate (or "refresh rate unknown").
 Why: during this review the review could not tell, from an existing log, which present mode the engine actually used
 after fallback, what the cap resolved to, or whether the refresh rate was known at all. Every VRR question ("is V-Sync
 really off?", "did it pick mailbox or immediate?", "is the cap under the refresh?") needed exactly this line. It adds
-no setting and changes no behaviour.
+no setting and changes no behavior.
 
 ## 8. Baseline and measurements
 

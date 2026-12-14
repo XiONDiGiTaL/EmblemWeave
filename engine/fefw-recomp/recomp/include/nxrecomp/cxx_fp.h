@@ -4,7 +4,7 @@
 namespace nx {
 
 // Bit-level IEEE 754 helpers for the fp handlers (FMULX, FRECPX, FMAXV/FMINV, FCVTXN). Everything works on the raw
-// bit pattern, so NaN payloads, signs of zero and signalling/quiet state are exact. FPCR.DN = 0 (NaNs propagate),
+// bit pattern, so NaN payloads, signs of zero and signaling/quiet state are exact. FPCR.DN = 0 (NaNs propagate),
 // round to nearest even, no flush-to-zero.
 
 template <typename F>
@@ -76,7 +76,7 @@ inline bool fpm_negative(F x) { return (fpm_raw(x) & fpm_sign_bit<F>()) != 0; }
 template <typename F>
 inline F fpm_quiet(F x) { return fpm_from<F>(fpm_raw(x) | fpm_quiet_bit<F>()); }
 
-// FPProcessNaNs for two operands (FPCR.DN = 0), at least one of them NaN: the first signalling NaN wins (quietened),
+// FPProcessNaNs for two operands (FPCR.DN = 0), at least one of them NaN: the first signaling NaN wins (quietened),
 // else the first quiet NaN, operand 1 before operand 2.
 template <typename F>
 inline F fpm_nan2(F a, F b) {

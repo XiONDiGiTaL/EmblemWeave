@@ -113,7 +113,7 @@ fn get(state: &mut State, f: fn(&Decoder) -> u32) -> HostResult {
     let d = state.x[0];
     match with(state, |m| m.get(&d).copied()) {
         Some(dec) => HostResult::Returned(f(&dec) as u64),
-        None => HostResult::Unavailable(format!("Opus decoder 0x{d:x} was never initialised")),
+        None => HostResult::Unavailable(format!("Opus decoder 0x{d:x} was never initialized")),
     }
 }
 
@@ -137,7 +137,7 @@ fn decode(state: &mut State) -> HostResult {
         state.x[0], state.x[1], state.x[2], state.x[3], state.x[4], state.x[5], state.x[6],
     );
     let Some(dec) = with(state, |m| m.get(&d).copied()) else {
-        return HostResult::Unavailable(format!("Opus decoder 0x{d:x} was never initialised"));
+        return HostResult::Unavailable(format!("Opus decoder 0x{d:x} was never initialized"));
     };
     if in_size < 8 {
         return HostResult::Returned(INVALID_PACKET);

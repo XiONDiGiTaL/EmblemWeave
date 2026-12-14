@@ -227,7 +227,7 @@ fn lookup(name: &str) -> Option<(&'static Kind, Option<&'static Method>, bool)> 
 fn handle(state: &mut State) -> HostResult {
     let name = called(state);
     let Some((kind, method, set)) = lookup(&name) else {
-        return HostResult::Unavailable(format!("{name} is not modelled"));
+        return HostResult::Unavailable(format!("{name} is not modeled"));
     };
     let obj = state.x[0];
     let args: Vec<u64> = state.x[0..8].to_vec();
