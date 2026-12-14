@@ -46,7 +46,10 @@ adapted into it. That project's repository has since been removed; its final rel
 | `eframe`/`egui` | MIT/Apache-2.0 | launcher UI |
 | `libm` | MIT/Apache-2.0 | the C math library, a port of musl's libm, so results match the console's |
 | `rfd` | MIT | native folder and file dialogs in the launcher |
-| `zip`, `flate2` | MIT / MIT OR Apache-2.0 | the diagnostic report archive the Troubleshooter writes |
+| `zip`, `flate2` | MIT / MIT OR Apache-2.0 | the diagnostic report archive the Troubleshooter writes; on Linux also the ZIP mod packages the launcher reads |
+| `sevenz-rust2` | Apache-2.0 | 7z mod packages, on Linux and for add-on packs |
+| `rars` | Apache-2.0 | RAR mod packages the launcher reads |
+| `chrono` (through `rars`, Windows builds only) | MIT/Apache-2.0 | `rars` reads the machine's local time zone with it, for the timestamps of old RAR entries. RustSec lists it as unmaintained (RUSTSEC-2026-0543, informational, no patched version). `rars` declares it for `cfg(windows)` with no feature to turn it off, so it cannot be removed while `rars` is the RAR reader. The Linux build does not contain it. |
 | `winresource` | MIT | build-time embedding of the launcher icon and version information |
 | FFmpeg public headers | LGPL-2.1-or-later | optional movie decoder: the libavcodec/libavutil headers used to compile the dynamic loader |
 | FFmpeg 8.1 shared libraries | GPL-2.0-or-later | optional movie decoder: `avcodec-62.dll`, `avutil-60.dll` and `swresample-6.dll` ship in `upscalers/ffmpeg`; they are loaded at run time, not linked. The folder carries the GPLv3 text, SHA-256 hashes, build/source links and upstream notices |

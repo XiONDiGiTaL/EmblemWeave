@@ -762,7 +762,44 @@ fn system_tool(name: &str) -> PathBuf {
     }
 }
 
+fn has_extension(archive: &Path, want: &str) -> bool {
+    archive
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(want))
+}
+
+/// Whether a ZIP or a 7z has to be read with a crate rather than `tar`.
+/// Windows' `tar.exe` is bsdtar, which reads both; a Unix launcher gets its own
+/// `tar`, which is GNU tar and reads only tar. That is why a downloaded `.zip`
+/// or `.7z` used to fail on Linux before anything was unpacked.
+fn read_by_crate(archive: &Path, want: &str) -> bool {
+    !cfg!(windows) && has_extension(archive, want)
+}
+
+fn zip_by_crate(archive: &Path) -> bool {
+    read_by_crate(archive, "zip")
+}
+
+fn seven_zip_by_crate(archive: &Path) -> bool {
+    read_by_crate(archive, "7z")
+}
+
+/// A RAR is read by the `rars` crate on every system, so one reader serves both
+/// and the Windows `tar.exe` build no longer decides whether a RAR opens.
+fn rar_by_crate(archive: &Path) -> bool {
+    has_extension(archive, "rar")
+}
+
 fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
+    if zip_by_crate(archive) {
+        return unpack_zip(archive, to);
+    }
+    if seven_zip_by_crate(archive) {
+        return unpack_7z(archive, to);
+    }
+    if rar_by_crate(archive) {
+        return unpack_rar(archive, to);
+    }
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let out = hidden(
         Command::new(system_tool("tar.exe"))
@@ -844,18 +881,367 @@ pub fn check_listing(names: &str, verbose: &str) -> Result<(), String> {
         {
             bytes = bytes.saturating_add(size);
             if bytes > MAX_ARCHIVE_BYTES {
-                return Err(format!(
-                    "it unpacks to more than {} GiB, which is not a mod",
-                    MAX_ARCHIVE_BYTES >> 30
-                ));
+                return Err(EntryChecks::too_big());
             }
         }
     }
     Ok(())
 }
 
+/// A ZIP read with the `zip` crate: the checks [`EntryChecks`] makes for every
+/// reader, from the archive's own directory.
+fn check_zip(archive: &Path) -> Result<(), String> {
+    let file =
+        std::fs::File::open(archive).map_err(|e| format!("opening {}: {e}", archive.display()))?;
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|e| format!("it is not an archive this build can read: {e}"))?;
+    let mut checks = EntryChecks::default();
+    for i in 0..zip.len() {
+        let entry = zip
+            .by_index(i)
+            .map_err(|e| format!("reading an archive entry: {e}"))?;
+        let name = entry
+            .name()
+            .map(|n| n.into_owned())
+            .map_err(|e| format!("reading an archive entry name: {e}"))?;
+        checks.check(&name, entry.size())?;
+        if entry.is_symlink() || entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(format!(
+                "\"{name}\" is a link, not a file: mod archives hold plain files and folders"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Unpack a ZIP read by [`check_zip`], writing only inside `to`. The declared
+/// size is checked before each entry is written, so a header that claims more
+/// than a mod may hold is refused before it fills the disk.
+fn unpack_zip(archive: &Path, to: &Path) -> Result<(), String> {
+    let file =
+        std::fs::File::open(archive).map_err(|e| format!("opening {}: {e}", archive.display()))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| {
+        format!(
+            "{} is not an archive this build can read: {e}",
+            archive.display()
+        )
+    })?;
+    let mut unpack = Unpack::start(to)?;
+    for i in 0..zip.len() {
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| format!("reading an archive entry: {e}"))?;
+        let name = entry
+            .name()
+            .map(|n| n.into_owned())
+            .map_err(|e| format!("reading an archive entry name: {e}"))?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err(format!(
+                "\"{name}\" points outside the folder it is unpacked into"
+            ));
+        };
+        if entry.is_dir() {
+            unpack.folder(&rel).map_err(|e| e.to_string())?;
+            continue;
+        }
+        unpack.fits(entry.size())?;
+        let dest = to.join(&rel);
+        unpack
+            .place(&rel)
+            .map_err(|e| format!("creating {}: {e}", dest.display()))?;
+        let mut out = std::fs::File::create(&dest)
+            .map_err(|e| format!("creating {}: {e}", dest.display()))?;
+        let n =
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("extracting {}: {e}", name))?;
+        unpack.wrote(n)?;
+    }
+    Ok(())
+}
+
+/// A 7z read with the crate the add-on pack reader already uses: the checks
+/// [`EntryChecks`] makes for every reader, from the archive header, so nothing
+/// is unpacked before the names are known.
+fn check_7z(archive: &Path) -> Result<(), String> {
+    let reader = sevenz_rust2::ArchiveReader::open(archive, sevenz_rust2::Password::empty())
+        .map_err(|e| format!("it is not an archive this build can read: {e}"))?;
+    let mut checks = EntryChecks::default();
+    for entry in &reader.archive().files {
+        checks.check(&entry.name, entry.size)?;
+    }
+    Ok(())
+}
+
+/// Unpack a 7z read by [`check_7z`], writing only inside `to`. A bad name stops
+/// the walk at once: `EntryDecision::Stop` leaves the rest of the archive
+/// unread, and nothing is left half written outside the staging folder.
+fn unpack_7z(archive: &Path, to: &Path) -> Result<(), String> {
+    let file =
+        std::fs::File::open(archive).map_err(|e| format!("opening {}: {e}", archive.display()))?;
+    let mut reader = sevenz_rust2::ArchiveReader::new(file, sevenz_rust2::Password::empty())
+        .map_err(|e| {
+            format!(
+                "{} is not an archive this build can read: {e}",
+                archive.display()
+            )
+        })?;
+    let mut unpack = Unpack::start(to)?;
+    let mut failure: Option<String> = None;
+    let walked = reader.for_each_entries_with_decision(|entry, input| {
+        use sevenz_rust2::EntryDecision;
+        if failure.is_some() {
+            return Ok(EntryDecision::Stop);
+        }
+        let rel = match EntryChecks::path(&entry.name) {
+            Ok(rel) => rel,
+            Err(e) => {
+                failure = Some(e);
+                return Ok(EntryDecision::Stop);
+            }
+        };
+        if entry.is_directory() {
+            if let Err(e) = unpack.folder(&rel) {
+                failure = Some(e.to_string());
+                return Ok(EntryDecision::Stop);
+            }
+            return Ok(EntryDecision::Continue);
+        }
+        let dest = to.join(&rel);
+        let copied = unpack
+            .place(&rel)
+            .and_then(|_| std::fs::File::create(&dest))
+            .and_then(|mut out| std::io::copy(input, &mut out))
+            .map_err(|e| format!("extracting {}: {e}", entry.name));
+        match copied {
+            Ok(n) => match unpack.wrote(n) {
+                Ok(()) => Ok(EntryDecision::Continue),
+                Err(e) => {
+                    failure = Some(e);
+                    Ok(EntryDecision::Stop)
+                }
+            },
+            Err(e) => {
+                failure = Some(e);
+                Ok(EntryDecision::Stop)
+            }
+        }
+    });
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    walked.map_err(|e| format!("reading 7z: {e}"))
+}
+
+/// What every archive reader checks before anything is written, so the ZIP, 7z
+/// and RAR paths cannot drift apart: a name is relative and has no `..` part, an
+/// archive holds no more than [`MAX_ARCHIVE_ENTRIES`] entries and unpacks to no
+/// more than [`MAX_ARCHIVE_BYTES`].
+#[derive(Default)]
+struct EntryChecks {
+    entries: u64,
+    bytes: u64,
+}
+
+impl EntryChecks {
+    /// One entry's name, as a path under the staging folder. The archive chooses
+    /// the name, so an absolute path, a drive letter and a `..` part are refused
+    /// before anything is created.
+    fn path(name: &str) -> Result<PathBuf, String> {
+        let text = name.replace('\\', "/");
+        if text.starts_with('/') || (text.len() >= 2 && text.as_bytes()[1] == b':') {
+            return Err(format!(
+                "\"{name}\" is an absolute path, not a file inside the mod"
+            ));
+        }
+        let mut rel = PathBuf::new();
+        for part in text.split('/').filter(|p| !p.is_empty() && *p != ".") {
+            if part == ".." {
+                return Err(format!(
+                    "\"{name}\" points outside the folder it is unpacked into"
+                ));
+            }
+            rel.push(part);
+        }
+        Ok(rel)
+    }
+
+    /// Check one entry: its name, its unpacked size, and how many entries have
+    /// been seen so far.
+    fn check(&mut self, name: &str, size: u64) -> Result<PathBuf, String> {
+        self.entries += 1;
+        if self.entries > MAX_ARCHIVE_ENTRIES {
+            return Err(format!(
+                "it holds more than {MAX_ARCHIVE_ENTRIES} files, which is not a mod"
+            ));
+        }
+        let rel = Self::path(name)?;
+        self.bytes = self.bytes.saturating_add(size);
+        if self.bytes > MAX_ARCHIVE_BYTES {
+            return Err(Self::too_big());
+        }
+        Ok(rel)
+    }
+
+    fn too_big() -> String {
+        format!(
+            "it unpacks to more than {} GiB, which is not a mod",
+            MAX_ARCHIVE_BYTES >> 30
+        )
+    }
+}
+
+/// The writes the three unpack paths share: the staging folder, the folders an
+/// entry needs above it, and the running total that stops a compressed bomb.
+/// Each reader still words a failed write itself, so a message keeps naming its
+/// format: the ZIP and RAR paths say `creating <path>`, the 7z path says
+/// `extracting <entry>`.
+struct Unpack {
+    to: PathBuf,
+    written: u64,
+}
+
+impl Unpack {
+    fn start(to: &Path) -> Result<Self, String> {
+        std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+        Ok(Self {
+            to: to.to_path_buf(),
+            written: 0,
+        })
+    }
+
+    /// The folder an entry names, made on its own.
+    fn folder(&self, rel: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(self.to.join(rel))
+    }
+
+    /// The place one file is written to, with the folders above it made first.
+    fn place(&self, rel: &Path) -> std::io::Result<PathBuf> {
+        let dest = self.to.join(rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        Ok(dest)
+    }
+
+    /// Refuse an entry whose declared size would pass the cap, before it is
+    /// written.
+    fn fits(&self, size: u64) -> Result<(), String> {
+        if self.written.saturating_add(size) > MAX_ARCHIVE_BYTES {
+            return Err(EntryChecks::too_big());
+        }
+        Ok(())
+    }
+
+    /// Count what an entry wrote, and refuse the archive once the total passes
+    /// the cap.
+    fn wrote(&mut self, n: u64) -> Result<(), String> {
+        self.written = self.written.saturating_add(n);
+        if self.written > MAX_ARCHIVE_BYTES {
+            return Err(EntryChecks::too_big());
+        }
+        Ok(())
+    }
+}
+
+/// A RAR read with the `rars` crate on every system: the checks
+/// [`EntryChecks`] makes for every reader, from the archive header.
+fn check_rar(archive: &Path) -> Result<(), String> {
+    let rar = rars::ArchiveReader::read_path(archive)
+        .map_err(|e| format!("it is not an archive this build can read: {e}"))?;
+    let mut checks = EntryChecks::default();
+    for member in rar.members() {
+        let meta = &member.meta;
+        let name = String::from_utf8_lossy(&meta.name).into_owned();
+        let rel = checks.check(&name, meta.unpacked_size)?;
+        if meta.is_encrypted {
+            return Err(format!(
+                "\"{}\" is encrypted, and a mod archive is read without a password",
+                rel.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Unpack a RAR read by [`check_rar`], writing only inside `to`. A name or a
+/// folder that fails stops the extraction at once, and `problem` keeps the
+/// message the page shows.
+fn unpack_rar(archive: &Path, to: &Path) -> Result<(), String> {
+    let rar = rars::ArchiveReader::read_path(archive).map_err(|e| {
+        format!(
+            "{} is not an archive this build can read: {e}",
+            archive.display()
+        )
+    })?;
+    let unpack = Unpack::start(to)?;
+    let mut problem: Option<String> = None;
+    let done = rar.extract_to(None, |meta| {
+        let failed = |e: String| -> rars::Error { std::io::Error::other(e).into() };
+        if problem.is_some() {
+            return Err(failed("stopped after the first failure".into()));
+        }
+        let name = String::from_utf8_lossy(&meta.name).into_owned();
+        let rel = match EntryChecks::path(&name) {
+            Ok(rel) => rel,
+            Err(e) => {
+                problem = Some(e.clone());
+                return Err(failed(e));
+            }
+        };
+        // A RAR lists its folders as members of their own: the writer this
+        // callback returns is never written to, so a folder must become one
+        // here, not an empty file the entries inside it then cannot enter.
+        if meta.is_directory {
+            if let Err(e) = unpack.folder(&rel) {
+                problem = Some(e.to_string());
+                return Err(failed(e.to_string()));
+            }
+            return Ok(Box::new(std::io::sink()) as Box<dyn std::io::Write>);
+        }
+        let dest = to.join(&rel);
+        let opened = unpack
+            .place(&rel)
+            .and_then(|_| std::fs::File::create(&dest))
+            .map_err(|e| format!("creating {}: {e}", dest.display()));
+        match opened {
+            Ok(file) => Ok(Box::new(file) as Box<dyn std::io::Write>),
+            Err(text) => {
+                problem = Some(text.clone());
+                Err(failed(text))
+            }
+        }
+    });
+    if let Some(e) = problem {
+        return Err(e);
+    }
+    done.map_err(|e| format!("reading RAR: {e}"))
+}
+
 /// The two listings `tar.exe` gives for an archive, checked by [`check_listing`].
 fn check_archive(archive: &Path) -> Result<(), String> {
+    if zip_by_crate(archive) {
+        return check_zip(archive).map_err(|e| {
+            format!(
+                "{}: {e}",
+                archive.file_name().unwrap_or_default().to_string_lossy()
+            )
+        });
+    }
+    if seven_zip_by_crate(archive) {
+        return check_7z(archive).map_err(|e| {
+            format!(
+                "{}: {e}",
+                archive.file_name().unwrap_or_default().to_string_lossy()
+            )
+        });
+    }
+    if rar_by_crate(archive) {
+        return check_rar(archive).map_err(|e| {
+            format!(
+                "{}: {e}",
+                archive.file_name().unwrap_or_default().to_string_lossy()
+            )
+        });
+    }
     let names = tar_listing(archive, "-tf")?;
     let verbose = tar_listing(archive, "-tvf")?;
     check_listing(&names, &verbose).map_err(|e| {
@@ -864,6 +1250,19 @@ fn check_archive(archive: &Path) -> Result<(), String> {
             archive.file_name().unwrap_or_default().to_string_lossy()
         )
     })
+}
+
+/// Whether the reader [`prepare`] will use can list this archive here. A ZIP,
+/// 7z and RAR each have their own reader on the systems that need one, so the
+/// question only reaches `tar` for a 7z on Windows, where `tar.exe` is bsdtar:
+/// a build of it without 7z support cannot read one. A fixture test asks this
+/// first and says SKIP, rather than turning a job red over a fixture the
+/// launcher would also refuse.
+fn reader_lists(archive: &Path) -> bool {
+    if zip_by_crate(archive) || seven_zip_by_crate(archive) || rar_by_crate(archive) {
+        return true;
+    }
+    tar_listing(archive, "-tf").is_ok()
 }
 
 /// Windows' `tar.exe` (bsdtar) cannot create an entry whose name it cannot read
@@ -5452,6 +5851,203 @@ mod tests {
         let r = finish(&p, &[at("MapsA"), at("MapsB")], &mods).unwrap();
         assert!(r.parts);
         assert!(list(&mods).iter().all(|m| m.enabled));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Write a ZIP with the crate, so the test needs no `tar`.
+    fn write_zip_at(path: &Path, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(bytes).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    /// A downloaded `.zip` is read on every platform: Windows' `tar.exe` is
+    /// bsdtar, and anywhere else the launcher reads it with the `zip` crate,
+    /// because its own `tar` is GNU tar and reads no ZIP.
+    #[test]
+    fn a_zip_is_read_on_every_platform() {
+        let root = temp("zip-read");
+        let path = root.join("bigger_bonuses.zip");
+        write_zip_at(
+            &path,
+            &[("Bigger Bonuses/romfs/GameData/Variable.bin", b"a game file")],
+        );
+        let p = prepare(&path, Info::default()).unwrap();
+        assert_eq!(
+            p.info.title, "Bigger Bonuses",
+            "named by its one top folder"
+        );
+        assert_eq!(p.choices.len(), 1);
+        assert_eq!(p.choices[0].report.summary(), "RomFS: 1 game file");
+        p.discard();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A ZIP that names `..` is refused before anything is written, as a `tar`
+    /// archive is: the entry would land outside the staging folder.
+    #[test]
+    fn a_zip_that_points_outside_is_refused() {
+        let root = temp("zip-escape");
+        let path = root.join("escape.zip");
+        write_zip_at(&path, &[("../escape.txt", b"no")]);
+        let err = prepare(&path, Info::default()).unwrap_err();
+        assert!(err.contains("points outside"), "{err}");
+        assert!(!root.join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Skip a fixture test when this build's reader cannot list the archive.
+    /// The line goes straight to stderr, because the harness captures `println!`.
+    fn skips(fixture: &Path) -> bool {
+        if reader_lists(fixture) {
+            return false;
+        }
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIP: this build's tar cannot list {}, so the fixture test cannot run",
+            fixture.display()
+        );
+        true
+    }
+
+    /// Write a 7z with the crate, so the test needs no external tool.
+    fn write_7z_at(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut w = sevenz_rust2::ArchiveWriter::new(std::fs::File::create(path).unwrap()).unwrap();
+        for (name, bytes) in entries {
+            let entry = sevenz_rust2::ArchiveEntry::new_file(name);
+            w.push_archive_entry(entry, Some(std::io::Cursor::new(bytes.to_vec())))
+                .unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    /// A downloaded `.7z` is read on every platform: Windows' `tar.exe` is
+    /// bsdtar, and anywhere else the launcher reads it with the crate the
+    /// add-on pack reader uses, because its own `tar` reads no 7z.
+    #[test]
+    fn a_7z_is_read_on_every_platform() {
+        let root = temp("7z-read");
+        let path = root.join("bigger_bonuses.7z");
+        write_7z_at(
+            &path,
+            &[("Bigger Bonuses/romfs/GameData/Variable.bin", b"a game file")],
+        );
+        if skips(&path) {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        let p = prepare(&path, Info::default()).unwrap();
+        assert_eq!(
+            p.info.title, "Bigger Bonuses",
+            "named by its one top folder"
+        );
+        assert_eq!(p.choices[0].report.summary(), "RomFS: 1 game file");
+        p.discard();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A `.7z` that names `..` is refused before anything is written.
+    #[test]
+    fn a_7z_that_points_outside_is_refused() {
+        let root = temp("7z-escape");
+        let path = root.join("escape.7z");
+        write_7z_at(&path, &[("../escape.txt", b"no")]);
+        let err = prepare(&path, Info::default()).unwrap_err();
+        assert!(err.contains("points outside"), "{err}");
+        assert!(!root.join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A RAR read through `prepare` from a checked-in fixture, the way the ZIP
+    /// and 7z tests work: no RAR writer and no archive from this machine.
+    /// `tests/fixtures/mods/rar-small.rar` holds one `romfs/GameData/Variable.bin`
+    /// in a top folder. It is packed as RAR 4 and 311 bytes long, and the same
+    /// `rars` reader opens it on Windows and on Linux.
+    #[test]
+    fn a_rar_fixture_is_read_through_prepare() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mods/rar-small.rar");
+        if skips(&path) {
+            return;
+        }
+        let p = prepare(&path, Info::default()).unwrap();
+        assert_eq!(p.info.title, "Small RAR", "named by its one top folder");
+        assert_eq!(p.choices.len(), 1);
+        assert_eq!(p.choices[0].report.summary(), "RomFS: 1 game file");
+        p.discard();
+    }
+
+    /// The guard the two fixture tests use: an archive this build's `tar` cannot
+    /// list is reported as unreadable, which is what makes the test say SKIP. A
+    /// RAR never asks `tar`, on any system.
+    #[test]
+    fn a_file_the_reader_cannot_list_is_reported() {
+        let root = temp("reader-lists");
+        let broken = root.join("broken.tar");
+        std::fs::write(&broken, b"not a tar").unwrap();
+        assert!(!reader_lists(&broken), "tar cannot list it");
+        assert!(
+            reader_lists(&root.join("small.rar")),
+            "a RAR has its own reader and never asks tar"
+        );
+        assert!(skips(&broken), "the fixture tests skip on it, with a line");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The one set of checks the ZIP, 7z and RAR readers share: a relative name
+    /// without `..`, no more than the entry count and the unpacked size allowed.
+    #[test]
+    fn entry_checks_refuse_what_every_reader_must() {
+        let mut checks = EntryChecks::default();
+        assert_eq!(
+            checks.check("romfs\\GameData\\Variable.bin", 4).unwrap(),
+            Path::new("romfs/GameData/Variable.bin")
+        );
+        assert!(checks
+            .check("/etc/passwd", 1)
+            .unwrap_err()
+            .contains("absolute path"));
+        assert!(checks
+            .check("C:/windows/system32", 1)
+            .unwrap_err()
+            .contains("absolute path"));
+        assert!(checks
+            .check("romfs/../../outside.bin", 1)
+            .unwrap_err()
+            .contains("points outside"));
+
+        let mut size = EntryChecks::default();
+        assert!(size.check("a", MAX_ARCHIVE_BYTES).is_ok());
+        assert!(size.check("b", 1).unwrap_err().contains("GiB"));
+
+        let mut count = EntryChecks::default();
+        for _ in 0..MAX_ARCHIVE_ENTRIES {
+            count.check("a", 0).unwrap();
+        }
+        assert!(count
+            .check("b", 0)
+            .unwrap_err()
+            .contains("more than 60000 files"));
+    }
+
+    /// A file named `.rar` reaches the RAR reader and its refusal names the
+    /// file, rather than failing with a `tar` complaint about the header.
+    #[test]
+    fn a_file_that_is_not_a_rar_is_refused_by_name() {
+        let root = temp("rar-reader");
+        let path = root.join("appearance_editoruniversal_wardrobe.rar");
+        std::fs::write(&path, b"Rar!\x1a\x07\x01\x00 not really").unwrap();
+        let err = prepare(&path, Info::default()).unwrap_err();
+        assert!(
+            err.contains("appearance_editoruniversal_wardrobe.rar"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -38,6 +38,7 @@ rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ruzstd.workspace = true
 tar = "0.4"
+flate2 = "1"
 zstd = "0.13"
 sha2.workspace = true
 md-5.workspace = true
@@ -49,6 +50,7 @@ regex = "1.10"
 uuid = { version = "1.8", features = ["serde", "v4"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 walkdir = "2.5"
+rars = { version = "0.13", default-features = false }
 
 [build-dependencies]
 winresource = "0.1"
