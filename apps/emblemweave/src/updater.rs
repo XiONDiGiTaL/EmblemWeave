@@ -282,10 +282,19 @@ pub fn release_from_json(body: &[u8]) -> Result<Release, String> {
             .filter_map(asset_from_json)
             .find(|a| a.name.ends_with(LINUX_ASSET_SUFFIX))
     });
+    // A release carries one manifest per archive it can install: `release-manifest.json` names the Windows zip and
+    // `release-manifest-linux.json` the Linux tar.gz. This system reads its own first.
+    let manifest_names: &[&str] = if cfg!(windows) {
+        &["release-manifest.json"]
+    } else {
+        &["release-manifest-linux.json", "release-manifest.json"]
+    };
     let manifest = assets.and_then(|a| {
-        a.iter()
-            .filter_map(asset_from_json)
-            .find(|a| a.name.eq_ignore_ascii_case("release-manifest.json"))
+        manifest_names.iter().find_map(|want| {
+            a.iter()
+                .filter_map(asset_from_json)
+                .find(|asset| asset.name.eq_ignore_ascii_case(want))
+        })
     });
     Ok(Release {
         version: parse_version(&tag),
@@ -506,7 +515,7 @@ fn verify_download(file: &Path, release: &Release) -> Result<Option<String>, Str
     let mut published_size = asset.size;
     let mut commit: Option<String> = None;
     if let Some(manifest) = &release.manifest {
-        if !manifest.url.starts_with("https://") {
+        if !manifest.url.starts_with("https://") && !loopback_http(&manifest.url) {
             return Err("the release manifest address is not https".into());
         }
         match fetch(&manifest.url) {
@@ -1277,31 +1286,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Serve an archive from this machine for one request, so no network and no publication is involved.
+    /// Serve files from this machine, one per request, in order, so no network and no publication is involved.
     #[cfg(unix)]
-    fn serve_once(bytes: Vec<u8>) -> u16 {
+    fn serve_files(files: Vec<Vec<u8>>) -> u16 {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            while std::time::Instant::now() < deadline {
-                match listener.accept() {
-                    Ok((mut sock, _)) => {
-                        sock.set_nonblocking(false).unwrap();
-                        let mut buf = [0u8; 4096];
-                        let _ = sock.read(&mut buf);
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            bytes.len()
-                        );
-                        let _ = sock.write_all(head.as_bytes());
-                        let _ = sock.write_all(&bytes);
-                        let _ = sock.flush();
-                        return;
+            for file in files {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    match listener.accept() {
+                        Ok((mut sock, _)) => {
+                            sock.set_nonblocking(false).unwrap();
+                            let mut buf = [0u8; 4096];
+                            let _ = sock.read(&mut buf);
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                file.len()
+                            );
+                            let _ = sock.write_all(head.as_bytes());
+                            let _ = sock.write_all(&file);
+                            let _ = sock.flush();
+                            break;
+                        }
+                        Err(_) if std::time::Instant::now() < deadline => {
+                            std::thread::sleep(std::time::Duration::from_millis(20))
+                        }
+                        Err(_) => return,
                     }
-                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
                 }
             }
         });
@@ -1357,7 +1371,18 @@ mod tests {
         assert!(status.success(), "the test archive is made");
         let bytes = std::fs::read(&archive).unwrap();
         let sha = sha256_file(&archive).unwrap();
-        let port = serve_once(bytes.clone());
+        let name = format!("{prefix}-linux-x64.tar.gz");
+        // The manifest the packager writes beside the archive, naming it, its hash and the commit.
+        let manifest = serde_json::json!({
+            "kind": "emblemweave-release-manifest",
+            "schema": 2,
+            "version": "0.9.9",
+            "source": {"commit": commit},
+            "build": {"launcher": {"commit": commit}},
+            "archive": {"name": name, "sha256": sha, "size": bytes.len()},
+        })
+        .to_string();
+        let port = serve_files(vec![bytes.clone(), manifest.clone().into_bytes()]);
 
         // The release answer GitHub would give, with a Windows zip beside the Linux archive.
         let json = format!(
@@ -1367,8 +1392,10 @@ mod tests {
                 "body": "test release",
                 "assets": [
                     {{"name": "{prefix}-windows-x64.zip", "browser_download_url": "https://example.invalid/app.zip"}},
-                    {{"name": "{prefix}-linux-x64.tar.gz", "size": {}, "digest": "sha256:{sha}",
-                      "browser_download_url": "http://127.0.0.1:{port}/{prefix}-linux-x64.tar.gz"}}
+                    {{"name": "{name}", "size": {}, "digest": "sha256:{sha}",
+                      "browser_download_url": "http://127.0.0.1:{port}/{name}"}},
+                    {{"name": "release-manifest-linux.json",
+                      "browser_download_url": "http://127.0.0.1:{port}/release-manifest-linux.json"}}
                 ]
             }}"#,
             bytes.len()
@@ -1382,6 +1409,11 @@ mod tests {
         assert!(
             is_newer(&release.tag, version_now()),
             "v0.9.9 is newer than this build"
+        );
+        assert_eq!(
+            release.manifest.as_ref().unwrap().name,
+            "release-manifest-linux.json",
+            "the Linux manifest is the one read here, not the Windows one"
         );
 
         // Pick, verify, unpack, stamp-check.
@@ -1444,6 +1476,29 @@ mod tests {
             "started",
             "the new launcher was started"
         );
+
+        // A manifest that names another commit stops the update, even though the launcher's own stamp is well formed.
+        let wrong = serde_json::json!({
+            "archive": {"name": name, "sha256": sha, "size": bytes.len()},
+            "build": {"launcher": {"commit": "ffffffffffffffffffffffffffffffffffffffff"}},
+        })
+        .to_string();
+        let port = serve_files(vec![bytes.clone(), wrong.into_bytes()]);
+        let json = format!(
+            r#"{{
+                "tag_name": "v0.9.9",
+                "assets": [
+                    {{"name": "{name}", "size": {}, "digest": "sha256:{sha}",
+                      "browser_download_url": "http://127.0.0.1:{port}/{name}"}},
+                    {{"name": "release-manifest-linux.json",
+                      "browser_download_url": "http://127.0.0.1:{port}/release-manifest-linux.json"}}
+                ]
+            }}"#,
+            bytes.len()
+        );
+        let wrong_release = release_from_json(json.as_bytes()).unwrap();
+        let err = download(&wrong_release, &root.join("cache-wrong")).unwrap_err();
+        assert!(err.contains("but the release names"), "{err}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1468,7 +1523,7 @@ mod tests {
         );
         let bytes = std::fs::read(&archive).unwrap();
         let sha = sha256_file(&archive).unwrap();
-        let port = serve_once(bytes.clone());
+        let port = serve_files(vec![bytes.clone()]);
         let json = format!(
             r#"{{
                 "tag_name": "v9.9.9",
@@ -1895,6 +1950,27 @@ mod tests {
         );
         assert!(manifest_pin(b"{}", "EmblemWeave-v0.9.0-windows-x64.zip").is_err());
         assert!(manifest_pin(b"not json", "EmblemWeave-v0.9.0-windows-x64.zip").is_err());
+    }
+
+    /// A release carries one manifest per archive; this system reads its own first.
+    #[test]
+    fn the_linux_manifest_is_the_one_read_on_linux() {
+        let body = br#"{
+            "tag_name": "v0.9.9",
+            "assets": [
+                {"name": "EmblemWeave-v0.9.9-windows-x64.zip", "browser_download_url": "https://example.com/app.zip"},
+                {"name": "release-manifest.json", "browser_download_url": "https://example.com/win.json"},
+                {"name": "EmblemWeave-v0.9.9-linux-x64.tar.gz", "browser_download_url": "https://example.com/app.tar.gz"},
+                {"name": "release-manifest-linux.json", "browser_download_url": "https://example.com/linux.json"}
+            ]
+        }"#;
+        let r = release_from_json(body).unwrap();
+        let chosen = r.manifest.as_ref().unwrap();
+        if cfg!(windows) {
+            assert_eq!(chosen.name, "release-manifest.json");
+        } else {
+            assert_eq!(chosen.name, "release-manifest-linux.json");
+        }
     }
 
     fn zip_with_launcher() -> Vec<u8> {

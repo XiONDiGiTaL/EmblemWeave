@@ -47,6 +47,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -374,6 +375,12 @@ def main(argv: list[str] | None = None) -> int:
         help="the commit this archive is stamped with (default: HEAD of this checkout)",
     )
     parser.add_argument(
+        "--manifest",
+        type=Path,
+        help="write the release manifest that names this archive here "
+        "(default: <out-dir>/release-manifest-linux.json)",
+    )
+    parser.add_argument(
         "--source-tree",
         type=Path,
         help="checkout whose history and working tree the launcher is checked against (default: the repository holding this script)",
@@ -578,6 +585,51 @@ def main(argv: list[str] | None = None) -> int:
     result = subprocess.run(command, check=False)
     if result.returncode != 0:
         fail(f"archive verification failed for {archive}")
+
+    # The manifest the Linux updater cross-checks the download against. It names
+    # this archive, its SHA-256 and size, and the commit the launcher inside it
+    # was built from, so an update does not have to trust the launcher's own
+    # stamp: a stamp that disagrees with this file stops the update.
+    #
+    # Only an archive that carries the engine can be installed by the updater,
+    # so only that archive gets the manifest: a launcher-only archive would
+    # publish a manifest for a file no update can use, and the release would hold
+    # two assets with the same name.
+    write_manifest = engine is not None or args.manifest is not None
+    manifest_path = args.manifest or out_dir / "release-manifest-linux.json"
+    if not write_manifest:
+        print(archive)
+        return 0
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    staged = [p for p in stage.rglob("*")]
+    manifest = {
+        "kind": "emblemweave-release-manifest",
+        "schema": 2,
+        "product": "EmblemWeave",
+        "version": args.version,
+        "target": suffix,
+        "source": {
+            "commit": archive_commit or "",
+            "dirty": False,
+            "branch": git_output(source, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD",
+        },
+        "build": {
+            "configuration": "Release",
+            "target": suffix,
+            "packager": "tools/package_linux.py",
+            "launcher": {"commit": launcher_build_commit(launcher) or "", "dirty": False},
+        },
+        "archive": {
+            "name": archive.name,
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "size": archive.stat().st_size,
+            "files": sum(1 for p in staged if p.is_file()),
+            "directories": sum(1 for p in staged if p.is_dir()),
+            "prefix": f"{top}/",
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(manifest_path)
 
     # A standalone build still needs a checksum a user can check by hand. The
     # release workflow sums every asset at the end instead, so it does not pass

@@ -132,6 +132,29 @@ from a terminal. The first press of **Play** on a fresh extraction does that pre
 `main` and the shader cache — and then starts the game, so a new install never reaches the black-window state that a
 missing cache causes.
 
+## The native Linux archive and its manifest
+
+CI cannot build this one either: the native engine needs the game's own files. A machine that has them builds it with
+`tools/package_linux.py --native --engine …`, which writes
+`EmblemWeave-vX.Y.Z-linux-x64.tar.gz` **and** `release-manifest-linux.json` beside it. The manifest names the archive,
+its SHA-256, its size, the source commit and the commit its launcher was built from. A launcher-only archive gets no
+manifest, because no update can install it.
+
+The Linux launcher reads that manifest first (`release-manifest.json` is the Windows one). It downloads the archive,
+checks the SHA-256 and size the manifest pins, unpacks it, and reads the `ew-build-commit` stamp from the launcher
+inside. A stamp that disagrees with the commit the manifest names stops the update before anything is written.
+
+Upload both files to the release with:
+
+```text
+python3 tools/publish_linux_native.py --tag vX.Y.Z \
+    --archive dist/EmblemWeave-vX.Y.Z-linux-x64.tar.gz \
+    --manifest dist/release-manifest-linux.json
+```
+
+The script checks the pair — name, SHA-256, size, and the stamp against the commit — then uploads the archive, the
+manifest and an updated `SHA256SUMS`. `--dry-run` prints the upload and changes nothing.
+
 ## Size
 
 The engine sources and the shader translator are most of the download; the translator is published as a single
