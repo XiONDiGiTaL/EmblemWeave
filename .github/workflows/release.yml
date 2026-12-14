@@ -286,6 +286,35 @@ jobs:
           fi
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
+      # The Linux updater installs EmblemWeave-v<version>-linux-x64.tar.gz and reads release-manifest-linux.json beside
+      # it. CI cannot build that archive (it needs the game files), so it comes from a local run of
+      # tools/publish_linux_native.py. Without the pair a Linux install finds nothing to update to, so the run fails
+      # here and names the files to add.
+      - name: Check the Linux update files are on the release
+        if: needs.prepare.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          assets=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')
+          missing=0
+          for name in "EmblemWeave-v${VERSION}-linux-x64.tar.gz" "release-manifest-linux.json"; do
+            if grep -qxF "$name" <<<"$assets"; then
+              echo "$tag has $name"
+            else
+              echo "::error::$tag has no $name, so the Linux update has nothing to install from it"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add both files from the machine that built the native engine:"
+            echo "  python tools/publish_linux_native.py --tag ${tag} --archive <EmblemWeave-v${VERSION}-linux-x64.tar.gz> --manifest <release-manifest-linux.json>"
+            echo "then re-run this job."
+            exit 1
+          fi
       - name: Dry run summary
         if: needs.prepare.outputs.dry_run == 'true'
         env:
