@@ -1238,7 +1238,7 @@ void write_prepare_state(const std::string& path, const std::string& key, const 
     std::ofstream f(path, std::ios::trunc);
     if (!f) return;
     const char nl = 10;
-    const bool complete = !r.cancelled && r.failed == 0;   // missing shaders are not a failed preparation; the list cannot supply them
+    const bool complete = !r.canceled && r.failed == 0;   // missing shaders are not a failed preparation; the list cannot supply them
     f << "key: " << key << nl << "programs: " << r.programs << nl << "prepared: " << r.prepared << nl << "missing: " << r.missing_shaders << nl
       << "failed: " << r.failed << nl << "seconds: " << r.seconds << nl << "complete: " << (complete ? 1 : 0) << nl;
 }
@@ -1350,7 +1350,7 @@ bool gpl_prepare(const PrepareOptions& o, PrepareResult* res) {
     if (o.progress) o.progress(done.load(), r.programs);
     r.fast_parts = g_prep_fast.load();
     r.prepared = prepared.load(); r.missing_shaders = missing.load(); r.failed = failed.load(); r.parts = parts.load();
-    r.cancelled = cancel.load();
+    r.canceled = cancel.load();
     r.seconds = ms_since(t0) / 1000.0;
     // Always replace the stamp, including after a failed or incomplete run: leaving an older complete stamp would make the next
     // --if-needed run skip work that this run did not finish.

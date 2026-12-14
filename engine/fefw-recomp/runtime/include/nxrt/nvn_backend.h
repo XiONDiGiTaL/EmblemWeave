@@ -68,7 +68,7 @@ struct ShaderPrepareResult {
     uint64_t parts = 0;
     uint64_t fast_parts = 0;        // parts made in under 2 ms: the driver already had them
     double seconds = 0;
-    bool cancelled = false;
+    bool canceled = false;
     bool already_ready = false;     // only_if_needed and nothing to do
     std::string error;              // why nothing could be done
 };
