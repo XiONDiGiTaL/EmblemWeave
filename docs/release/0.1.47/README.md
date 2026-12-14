@@ -39,16 +39,29 @@ files a worked-in checkout carried were excluded after they were found in the fi
 | Native Linux engine build | **Built and run.** Clean build dir, clang 23.1.7 / cmake 4.5.1 / ninja 1.13.2, 669 steps, 194 MB ELF. |
 | Native Linux launch and rendering | **Run.** First frame 3.5 s, "startup ready" 6.0 s, 1280x720 fifo, audio up at 48 kHz (REV16), no engine error line. |
 | Linux title-scene performance | **Measured.** 120 one-second samples: mean 19.8 fps, min 17.5, GPU 11–13 %, RSS 3.07 GB flat. Not gameplay. |
-| Interactive Linux gameplay | **Not run.** The machine cannot inject input: no chapter, movement, save, load, menu or clean quit was exercised. |
+| Interactive Linux gameplay | **Verified earlier, on 2026-12-12.** A native play session reached the opening cutscenes, the character creator and the tutorial battle at 60 fps, with correct picture, 48 kHz audio, 0 dropped voices and saves written and read back ([LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)). Not repeated on the candidate revision: the 2026-12-14 machine cannot inject input. |
 | Code mods on native Linux | **Blocked.** A Windows code-mod DLL cannot load into the native runtime; 12 of the 14 inventory mods are code mods. |
 | Linux package standalone | **Run.** Extracted to an empty folder with its own data root, `--play` reported `result=pass`, first frames at 6 s, cheat write and restore 0 → 999 → 0. |
 | Windows launcher tests and engine gate | **CI.** `cargo test -p emblemweave` green on `windows-latest`; `Build fefw.exe with ASTC2BC7` green. |
 | Windows package | **Built and verified in CI.** The zip's own configure check (`-RequireConfigureCheck`) ran in the dry run. |
-| Windows gameplay | **Not verified.** No Windows host was available. |
+| Windows gameplay | **Verified earlier, on 2026-12-09/10.** Battle maps, the F1 Cheats tab and the two unit-cheat fixes were exercised in live Windows battles, with screenshots and logs in [RELEASE_VERIFICATION.md](../../evidence/0.1.47/RELEASE_VERIFICATION.md). Not repeated on the candidate revision: no Windows host was available for this pass, so its Windows evidence is CI only. |
 | Issues #151 and #76 | **Open.** See the known-issue section of the [changelog](../../changelog/0.1.47.md). |
 
 Commands, logs and the raw numbers are in
-[evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md](../../evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
+[evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md](../../evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md). §3.3 of
+that page names the earlier gameplay records on both platforms and what they do and do not cover.
+
+## Release checks run on 2026-12-14
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| CI on the candidate revision | **Pass.** Five runs on `59ce75c9` concluded `success`: `Launcher Rust tests`; `Linux native build checks` (six jobs: launcher, runtime, POSIX self-test, recompiler/ABI, native game stub link, archive checks); `Mirror`; `Mirror to Disroot`; `pages build and deployment`. | workflow runs `49250795266`, `49250795315`, `49250795325`, `49250795309`, `49250793838` |
+| Archives and checksums | **Pass.** `sha256sum -c SHA256SUMS` reports `OK` for both archives; sizes and file counts are the ones in the table above. | `/home/xiondigital/ew-0147/pkg-0147/` |
+| Both packages from one source revision | **Pass.** The Linux manifest and the Windows `manifest.json` both name `91fc8e19`, and `git diff 91fc8e19..59ce75c9` changes only `docs/ISSUE_151.md`, `docs/changelog/0.1.47.md` and this page, so the archives carry the candidate's code. | `git diff --stat 91fc8e19..59ce75c9` |
+| Code mods on native Linux | **Blocked, and documented as such.** The native runtime refuses a Windows code-mod DLL by name and leaves the mod listed but inert, so 12 of the 14 inventory mods cannot run there. The limit is in the changelog, [MOD_COMPATIBILITY.md](../../MOD_COMPATIBILITY.md#native-linux), [LINUX.md](../../LINUX.md) and the validation page. | `runtime/src/services/mods_dll.cpp`, `NATIVE_LINUX_0147_VALIDATION.md` §4 |
+| Mirrors (source parity) | **Mixed.** Disroot is at `59ce75c9`, the same commit as `origin/main`. GitLab and GitGud are at `7711bdf1` (2026-12-03). The `sourcecraft` and `gitflic` jobs report success while doing nothing, because their SSH secrets are not set; GitLab has no job in `mirror.yml`. | `git ls-remote` on each remote; `.github/workflows/mirror.yml` |
+| Public website and fallback | **Still 0.1.46, as intended.** `https://xiondigital.net/EmblemWeave/` and its Cloudflare fallback both serve 0.1.46 and link `v0.1.46`; the live `release.json` names `v0.1.46`; `0.1.47` appears in neither page. | live HTTP GETs on 2026-12-14 |
+| Tag and release | **Not created.** `v0.1.47` returns 404 as a tag and as a release; the latest release is still `v0.1.46` (2026-12-03). | GitHub API on 2026-12-14 |
 
 ## Where the assets are
 

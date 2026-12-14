@@ -2,12 +2,14 @@
 
 **Source:** `a12af4de` (`fix(trinity): make the asset-selection test pass on a Windows host`), the commit the launcher
 and the engine below were built from.
-**Status:** build **PASS**, launch and rendering **PASS**, interactive gameplay **NOT RUN** (no input-injection tool on
-this machine), mods on native Linux **BLOCKED by a documented limitation**. Nothing here is a release: no tag, no
-GitHub release and no published binary was made.
+**Status:** build **PASS**, launch and rendering **PASS**. Interactive gameplay was **not repeated in this pass**,
+because this machine has no input-injection tool; gameplay was already observed on native Linux on 2026-12-12 and on
+Windows on 2026-12-09/10, and both records are named in §3.3. Mods on native Linux are **BLOCKED by a documented
+limitation**. Nothing here is a release: no tag, no GitHub release and no published binary was made.
 
 This page records what was actually executed on this machine on 2026-12-14. It replaces the 2026-12-10 note's
-unqualified "launches at 60 fps" line, which this run does not reproduce (see *Performance*).
+unqualified "launches at 60 fps" line, which this run does not reproduce (see *Performance*). It does not replace the
+earlier gameplay records, and it does not withdraw them.
 
 ## Machine
 
@@ -143,19 +145,49 @@ Warnings, complete list of distinct kinds:
   `mods: birb: 5 of its hook sites (exefs/*.sites) are not in this build` — see §4
 * `fefw.twprobe: the typewriter probe uses Windows memory watchpoints; disabled in native Linux builds`
 
+### 3.3 Gameplay observed before this pass, not repeated here
+
+The 2026-12-14 run above is an automated startup, package and CI check. Interactive gameplay was tested earlier, on
+the project's own hardware, and this pass did not repeat that work. These are the records:
+
+* **Native Linux, 2026-12-12.** The native engine ran a play session past the boot screen into the opening
+  cutscenes, the character creator and the tutorial battle, on this same class of machine (Arch Linux, Radeon
+  RX 7900 XT, RADV NAVI31). The evidence log
+  [LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
+  records the result: 60 fps held, the picture correct in all three scenes with no missing or wrong textures and no
+  black frames, audio at 48 kHz with 0 dropped voices, and saves written to and read back from
+  `save/account/.../000/Global` and `000/Auto`. The same entry lists that day's limits — no mods, no controller, no
+  Proton, no scene-for-scene comparison with Windows. No screenshot or recording of that session is stored in this
+  repository, so the record is the written log from the run.
+* **Windows, 2026-12-09 and 2026-12-10.** The Windows build was played on the project's Windows machine: battle maps
+  loaded, the F1 Cheats tab listed the party by name, and the two unit-cheat fixes were re-checked in a live battle.
+  Screenshots are in this repository: `cheats-set-level-10.png`, `cheats-infinite-hp-on.png` and
+  `cheats-infinite-hp-off.png` beside this page, plus `../cheats/01-cheats-tab-named-party.png` and
+  `../cheats/02-infinite-hp-999.png`. The written record is [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) and
+  [CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](../CHEATS_AND_SAVE_EDITOR_VERIFICATION.md). A live Windows run logged
+  `hitch: 596 frames in 10.0 s: mean 59.5 fps, 1% low 39.5 fps, worst 65.7 ms` in a battle scene.
+
+What separates these records from the numbers above: they were made by hand on earlier revisions (the Linux session
+on the 2026-12-12 tree, the Windows sessions on the engine from `fb3b9a53` and the build deployed on 2026-12-10),
+not on this candidate revision. They show the game can be played on both platforms. They are not a measurement of
+the candidate, and the candidate was not played: the packages in §5 were built after those sessions and were only
+started.
+
 ## 4. What was not run
 
-* **Interactive gameplay.** This machine has no `ydotool`, `wtype` or `xdotool`, so no key or menu input could be
-  injected and nothing could be driven from the title screen: no chapter load, no world or level load, no character
-  movement, no camera use, no save or load, no return to the title, no clean in-game quit. The run was stopped with
-  `SIGKILL` after 120 s (`SIGTERM` deliberately no longer ends the game, see the quit-signal change in
-  `runtime/src/gfx/platform.cpp`), so *a clean exit was not observed*.
+* **Interactive gameplay in this pass.** This machine has no `ydotool`, `wtype` or `xdotool`, so no key or menu input
+  could be injected and nothing could be driven from the title screen: no chapter load, no world or level load, no
+  character movement, no camera use, no save or load, no return to the title, no clean in-game quit. The run was
+  stopped with `SIGKILL` after 120 s (`SIGTERM` deliberately no longer ends the game, see the quit-signal change in
+  `runtime/src/gfx/platform.cpp`), so *a clean exit was not observed*. The earlier gameplay sessions in §3.3 did
+  load, save and quit; this pass simply did not repeat them.
 * **Mods on native Linux.** A Windows code-mod DLL cannot load into the native runtime at all
   (`runtime/src/services/mods_dll.cpp:669`). The only installed mod here, `birb`, is such a DLL. Twelve of the
   fourteen mods in `MOD_COMPATIBILITY.md` are code mods, so **none of them can be verified on a native Linux build
   today**; RomFS-only mods and `.ips` patches are unaffected by that limit but were not installed either. The 14-mod
   evidence in that document remains a launcher-level result from 2026-12-06.
-* **Windows gameplay.** No Windows host. Windows evidence is CI only (§6).
+* **Windows gameplay in this pass.** No Windows host. Windows gameplay itself was observed on 2026-12-09/10 (§3.3);
+  for the candidate revision the Windows evidence is CI only (§6).
 * **Controller, Steam Deck, Game Mode, HDR, ultrawide.** Not run.
 
 ## 5. Package for Linux

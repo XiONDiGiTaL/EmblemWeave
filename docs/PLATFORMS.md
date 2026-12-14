@@ -127,7 +127,11 @@ that has to agree between the two.
 * **BLOCKED:** the Windows launcher under Wine and under Proton. The test machine has `wine`, but no Windows
   launcher binary, no mingw or MSVC toolchain to build one, and no Proton or `umu-run`. No run is recorded, so no
   page may say it works.
-* **BLOCKED:** a native Windows build and launch in this pass. No Windows host was available.
+* Verified earlier, not in this pass: Windows gameplay on 2026-12-09/10 (battle maps, the F1 Cheats tab, the two
+  unit-cheat fixes, with screenshots in [evidence/0.1.47](evidence/0.1.47/RELEASE_VERIFICATION.md)) and native Linux
+  gameplay on 2026-12-12 (cutscenes, character creator, tutorial battle, saves, in
+  [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
+* **BLOCKED:** a native Windows build and launch of the candidate revision. No Windows host was available for it.
 * Not run: controller input on Linux, SteamOS and Steam Deck Game Mode, and a long-session frame-pacing test.
 * Not claimed: Wine or Proton compatibility for 0.1.47. The runner order and the `Z:` path translation are code
   paths, not tested results.

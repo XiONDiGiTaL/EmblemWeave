@@ -26,7 +26,7 @@ no recorded run, so no page, note or release text may say it works.
 | Trinity Core on native Linux | **PASS** | static ELF `trinity-compat` payload present and loaded |
 | Windows launcher under **Wine** | **BLOCKED** | no Windows launcher binary in this checkout, and no mingw or MSVC toolchain to build one; `wine` itself is installed |
 | Windows launcher under **Proton** | **BLOCKED** | no Proton and no `umu-run` installed, and no Windows launcher binary to run |
-| Windows engine build and launch | **BLOCKED** | no Windows host on the test machine |
+| Windows engine build and launch | **BLOCKED here** | no Windows host on the test machine. Windows gameplay itself was verified on the project's Windows machine on 2026-12-09/10; see [evidence/0.1.47/RELEASE_VERIFICATION.md](evidence/0.1.47/RELEASE_VERIFICATION.md) |
 | Controller input on Linux | **NOT RUN** | no controller test has been recorded |
 | Steam Deck Game Mode | **NOT RUN** | the harness needs a terminal and a desktop session |
 

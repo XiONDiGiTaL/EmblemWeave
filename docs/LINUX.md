@@ -4,14 +4,20 @@
 EmblemWeave builds and runs as a native Linux launcher and starts the Windows engine through Proton, `umu-run` or
 Wine. The portable runtime base builds, links, starts and passes its tests natively; the graphics shell and SDL3
 audio sink are built, and a native `fefw` executable links and starts headlessly. Real GPU presentation, audio
-playback with a live server, gameplay and Steam Deck hardware have not been tested by the project, and every Linux
-archive is labeled experimental. This page separates what has been built and run from what is still planned.
+playback with a live server and gameplay were verified later: the native engine presented frames on 2026-12-12 and
+played through the opening cutscenes, the character creator and the tutorial battle on that day
+([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
+Steam Deck hardware is still untested, code mods do not load natively, and every Linux archive is labeled
+experimental. This page separates what has been built and run from what is still planned.
 
 > **Update 2026-12-14: a native build was built and run.** On an Arch Linux machine with a Radeon RX 7900 XT, a clean
 > native engine build produced a working `fefw` ELF that boots the player's own dump, presents frames (first frame at
-> 3.5 s), brings audio up on the host sink and holds a title scene at 19.8 fps with no engine error line. Interactive
-> gameplay was not driven (no input-injection tool), Windows code-mod DLLs cannot load into the native runtime, and
-> Steam Deck hardware is still untested. The commands, logs and measurements are in
+> 3.5 s), brings audio up on the host sink and holds a title scene at 19.8 fps with no engine error line. That pass
+> did not drive interactive gameplay (no input-injection tool); a native play session on 2026-12-12 had already
+> reached the cutscenes, the character creator and the tutorial battle at 60 fps with sound and working saves, as
+> [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
+> records. Windows code-mod DLLs cannot load into the native runtime, and Steam Deck hardware is still untested. The
+> commands, logs and measurements of the 2026-12-14 pass are in
 > [evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
 
 > **The native Linux launcher is on `main`.** `apps/emblemweave/src/linux.rs` starts the existing Windows engine
@@ -24,8 +30,9 @@ archive is labeled experimental. This page separates what has been built and run
 > The exact stage-by-stage dependency map is [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md); build commands
 > are in [LINUX_BUILD.md](LINUX_BUILD.md). The POSIX platform layer builds and passes its self-test, the launcher's
 > full test suite runs on Linux, and the runtime base builds, links into `nxrt_linux_link_check` and passes 61/61
-> portable tests. That smoke ELF is not a game: the graphics shell is off in that build, and no gameplay has been
-> tested. The native game target, with the shell and SDL3 audio, links separately and starts headlessly.
+> portable tests. That smoke ELF is not a game: the graphics shell is off in that build. Gameplay was tested on the
+> native game target instead, not through this smoke binary. The native game target, with the shell and SDL3 audio,
+> links separately and starts headlessly.
 
 ## What already works on Linux
 
