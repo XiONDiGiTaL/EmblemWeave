@@ -525,7 +525,9 @@ def main(argv: list[str] | None = None) -> int:
             def is_build_output(rel: Path) -> bool:
                 if set(rel.parts) & {"build", "work", "CMakeFiles", "_deps", "__pycache__", ".venv", ".git"}:
                     return True
-                return rel.suffix.lower() in {".o", ".obj", ".a", ".lib", ".pdb", ".ilk"}
+                # A checkout a developer worked in holds engine logs and test logs beside the sources.
+                # They are not release files, and a package built from the working tree must not carry them.
+                return rel.suffix.lower() in {".o", ".obj", ".a", ".lib", ".pdb", ".ilk", ".log"}
 
             for rel in ("runtime", "recomp", "game-build"):
                 copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel, skip=is_build_output)
