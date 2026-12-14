@@ -179,7 +179,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(ew_format::hex(hasher.finalize()))
 }
 
 fn matches(path: &Path, file: &RuntimeFile) -> bool {

@@ -163,7 +163,7 @@ impl Inspection {
             h.update(e.as_bytes());
             h.update(b"\n");
         }
-        format!("{:x}", h.finalize())
+        ew_format::hex(h.finalize())
     }
 
     pub fn for_mod(&self, name: &str) -> Vec<&Patch> {
@@ -175,7 +175,7 @@ impl Inspection {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    ew_format::hex(Sha256::digest(bytes))
 }
 
 /// The 40-hex build ID from an NSO header. It is the first 20 bytes of the

@@ -14,6 +14,18 @@ pub mod nx;
 pub mod romfs;
 pub mod xci;
 
+/// Lowercase hex of a byte string. `sha2` 0.11's digest type has no hex `Display`, and every hash the
+/// launcher writes into a file name, a log line or a comparison goes through here.
+pub fn hex(bytes: impl AsRef<[u8]>) -> String {
+    use std::fmt::Write as _;
+    let bytes = bytes.as_ref();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 pub use exefs::{ExeFs, ModuleEntry, NpdmInfo};
 pub use nso::{Compression, GameImage, Mod0, Nso, NsoHeader, Segment, SegmentKind};
 pub use romfs::{probe_samples, FormatGuess, Inventory, ProbeResult};

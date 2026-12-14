@@ -39,17 +39,17 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 ruzstd.workspace = true
 tar = "0.4"
 flate2 = "1"
-zstd = "0.13"
+zstd = "0.14"
 sha2.workspace = true
 md-5.workspace = true
-roxmltree = "0.20"
+roxmltree = "0.21"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 sevenz-rust2 = "0.28"
 jiff = "1"
 regex = "1.10"
 uuid = { version = "1.8", features = ["serde", "v4"] }
 clap = { version = "4.5", features = ["derive", "env"] }
-walkdir = "2.5"
+walkdir = "3.1"
 rars = { version = "0.13", default-features = false }
 
 [build-dependencies]
@@ -63,4 +63,4 @@ tempfile = "3.10"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Console", "Win32_UI_Input_XboxController", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Console", "Win32_UI_Input_XboxController", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem"] }
