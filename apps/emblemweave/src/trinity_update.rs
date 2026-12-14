@@ -1246,7 +1246,6 @@ mod tests {
             release.asset.name,
             format!("Trinity-v0.3.0{}", payload().asset_suffix)
         );
-        assert_eq!(payload().asset_suffix, LINUX_PAYLOAD.asset_suffix);
         assert!(
             release_from_json(body)
                 .unwrap()
@@ -1256,10 +1255,17 @@ mod tests {
             "the asset this system installs is the one it can load"
         );
         assert_eq!(release.sums.name, "SHA256SUMS");
-        assert_eq!(
-            release.asset.sha256.as_deref(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        );
+        // The digest belongs to the asset this host picks: the tar.gz on Linux, the zip on Windows.
+        let expected = if cfg!(windows) {
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        } else {
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        };
+        assert_eq!(release.asset.sha256.as_deref(), Some(expected));
+        // The Linux payload is the tar.gz this test is written around; a Windows host installs the zip instead.
+        if cfg!(not(windows)) {
+            assert_eq!(payload().asset_suffix, LINUX_PAYLOAD.asset_suffix);
+        }
     }
 
     #[test]
