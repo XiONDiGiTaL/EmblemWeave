@@ -6,10 +6,11 @@
 > fixed.
 
 **Date:** 2026-12-10
-**Version in the tree:** `Cargo.toml` = `0.1.47`; the public download is still 0.1.46.
-**Status:** **not a release.** This pass fixed two defects and recorded what it could and could not
-prove. No tag, no GitHub release and no E: drive update were made, because the acceptance list
-below is not met. Nothing in this page claims otherwise.
+**Version in the tree:** `Cargo.toml` = `0.1.47`; 0.1.47 is the public download since 2026-12-14.
+**Status:** **a defect pass on 2026-12-10, not a release run.** This pass fixed two defects and recorded what it could
+and could not prove. No tag and no GitHub release were made on that date, because the acceptance list below is not met
+by this page alone. The release itself was published on 2026-12-14 from the CI-built package and the native Linux
+archive; what this page records is the Windows gameplay that was in hand.
 
 ## Wine and Proton: not verified
 

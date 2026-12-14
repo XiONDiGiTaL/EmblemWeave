@@ -49,22 +49,21 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
-> **Current release: 0.1.46.** The 0.1.46 Windows package is the current public download.
-> The [0.1.46 changelog](docs/changelog/0.1.46.md) covers RecompLauncher-managed storage in
-> `{data}`, NASM detection for late and PATH-less installs, a readable NASM search diagnostic and
-> archive-only release-metadata notes. **0.1.47 is in development** and is prepared, tested and packaged but not
-> published: its [changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}` and the
+> **Current release: 0.1.47.** It ships the Windows package and the native Linux package together:
+> [`EmblemWeave-v0.1.47-windows-x64.zip`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-windows-x64.zip) and
+> [`EmblemWeave-v0.1.47-linux-x64.tar.gz`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-linux-x64.tar.gz).
+> The [0.1.47 changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}`, the
 > hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476),
-> plus `nxp.host` and a defined order for two mods at one hook site. On 2026-12-14 the native Linux engine built and
+> `nxp.host`, and a defined order for two mods at one hook site. On 2026-12-14 the native Linux engine built and
 > ran on the test machine (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors). Gameplay was
 > verified earlier on both platforms — native Linux on 2026-12-12 (cutscenes, character creator, tutorial battle,
-> saves) and Windows on 2026-12-09/10 (battles, cheats) — but not repeated on the candidate revision; code mods on
-> native Linux stay blocked by the documented DLL limit. The
+> saves) and Windows on 2026-12-09/10 (battles, cheats) — but not repeated on this revision, so those records stand
+> for the builds that were played; code mods on native Linux stay blocked by the documented DLL limit. The
 > [validation page](docs/evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) says so line by line. Read
 > [docs/LINUX.md](docs/LINUX.md) before using the Linux build. Field limitations from 0.1.42 for
 > #37, #41, #75, #77, #78 and #79 remain documented in the changelog, and the #117 replay
-> chapter-select back-out is still untested. The 0.1.45 release material remains in
-> [docs/changelog/0.1.45.md](docs/changelog/0.1.45.md).
+> chapter-select back-out is still untested. The 0.1.46 release material remains in
+> [docs/changelog/0.1.46.md](docs/changelog/0.1.46.md).
 
 ## Documentation
 
