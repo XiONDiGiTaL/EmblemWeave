@@ -489,8 +489,8 @@ fn installation_status(ui: &mut egui::Ui, p: &Palette, core: Option<&Mod>) {
             ui,
             p,
             Tone::Bad,
-            "Trinity Core's DLL is missing",
-            "The folder and its manifest are there, but exefs/Trinity.dll is not: the game cannot load it.\
+            "Trinity Core's code mod is missing",
+            "The folder and its manifest are there, but its code mod file is not: the game cannot load it.\
              Reinstall from the release above, or restart EmblemWeave to restore the bundled copy.",
         );
     } else if !core.enabled {
@@ -569,9 +569,7 @@ fn compatibility(
         .map(|abi| format!("NXP ABI {}–{}", abi.min, abi.max))
         .unwrap_or_else(|| "NXP ABI not declared".to_string());
     let dll_modified = target
-        .and_then(|dir| {
-            std::fs::metadata(dir.join("exefs").join(crate::trinity_bundle::DLL_NAME)).ok()
-        })
+        .and_then(|dir| std::fs::metadata(trinity_update::payload().file(dir)).ok())
         .and_then(|m| m.modified().ok());
     ui.add_space(theme::SPACE_S);
     widgets::section(ui, p, "Compatibility", |ui| {

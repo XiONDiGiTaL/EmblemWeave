@@ -2,16 +2,17 @@
 //!
 //! The launcher already embeds a Trinity payload for first install and repair.
 //! This module is the online path: it asks the official Releases API for the
-//! latest stable release, downloads the Windows x64 runtime payload, verifies
-//! the release's `SHA256SUMS`, rejects unsafe archive entries, and stages the
-//! new `TrinityCore` folder before replacing the installed one. The previous
-//! folder is moved to `mods-removed`, never deleted in place.
+//! latest stable release, downloads the payload the game runtime here can load,
+//! verifies the release's `SHA256SUMS`, rejects unsafe archive entries, and
+//! stages the new `TrinityCore` folder before replacing the installed one. The
+//! previous folder is moved to `mods-removed`, never deleted in place.
 //!
-//! EmblemWeave's game runtime is a Windows executable on every host (Linux uses
-//! Proton/umu-run/Wine), so the runtime payload is the Windows x64 ZIP even
-//! when the launcher itself is running on Linux. The release selector is
-//! deliberately explicit about that rather than choosing the launcher's own
-//! platform and installing a `.so` the game cannot load.
+//! `[`Payload`]` is the one place that says what this system installs: the asset
+//! suffix (`-windows-x64.zip`, `-linux-x64.tar.gz`), the file inside `TrinityCore`
+//! (`exefs/Trinity.dll`, `lib/libTrinity.so`), the kind of file it must be (a PE
+//! for the Windows runtime, a 64-bit ELF for the native Linux one) and the archive
+//! format. Every step reads it from there: the asset choice, the unpack, the
+//! payload check, the checksum, the marker and the install folder.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -27,12 +28,101 @@ use crate::updater::{self, Asset};
 
 pub const REPO: &str = "XiONDiGiTaL/Trinity";
 const API_LATEST: &str = "https://api.github.com/repos/XiONDiGiTaL/Trinity/releases/latest";
-const RUNTIME_ASSET_SUFFIX: &str = "-windows-x64.zip";
 const SUM_NAME: &str = "SHA256SUMS";
 const MAX_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 128;
 const MARKER: &str = ".emblemweave-trinity.json";
+
+/// What one system installs, in one place: the asset the release carries, the file inside `TrinityCore` that the
+/// game runtime loads, the kind of file it must be, and the archive format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Payload {
+    /// Ends the release asset name, e.g. `-linux-x64.tar.gz`.
+    pub asset_suffix: &'static str,
+    /// Where the file sits inside `TrinityCore`, e.g. `lib/libTrinity.so`.
+    pub path: &'static str,
+    pub kind: FileKind,
+    pub archive: ArchiveKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// A code mod the Windows runtime loads: an `MZ` image.
+    WindowsPe,
+    /// A code mod the native Linux runtime loads: a 64-bit little-endian x86-64 ELF shared object.
+    Elf64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveKind {
+    Zip,
+    TarGz,
+}
+
+pub const WINDOWS_PAYLOAD: Payload = Payload {
+    asset_suffix: "-windows-x64.zip",
+    path: "exefs/Trinity.dll",
+    kind: FileKind::WindowsPe,
+    archive: ArchiveKind::Zip,
+};
+
+pub const LINUX_PAYLOAD: Payload = Payload {
+    asset_suffix: "-linux-x64.tar.gz",
+    path: "lib/libTrinity.so",
+    kind: FileKind::Elf64,
+    archive: ArchiveKind::TarGz,
+};
+
+/// The payload this system installs: the one this host's game runtime can load.
+pub fn payload() -> Payload {
+    if cfg!(windows) {
+        WINDOWS_PAYLOAD
+    } else {
+        LINUX_PAYLOAD
+    }
+}
+
+impl Payload {
+    /// The payload file inside a staged or installed `TrinityCore` folder.
+    pub fn file(&self, dir: &Path) -> PathBuf {
+        dir.join(self.path)
+    }
+
+    /// Whether these bytes are the kind of file this system loads, with the reason when they are not.
+    pub fn check(&self, bytes: &[u8]) -> Result<(), String> {
+        match self.kind {
+            FileKind::WindowsPe => {
+                if bytes.len() >= 1024 && bytes.starts_with(b"MZ") {
+                    Ok(())
+                } else {
+                    Err("is not a Windows PE".into())
+                }
+            }
+            FileKind::Elf64 => {
+                if bytes.len() < 64 || &bytes[..4] != b"\x7fELF" {
+                    return Err("is not an ELF file".into());
+                }
+                if bytes[4] != 2 {
+                    return Err("is not a 64-bit ELF file".into());
+                }
+                if bytes[5] != 1 {
+                    return Err("is not a little-endian ELF file".into());
+                }
+                let kind = u16::from_le_bytes([bytes[16], bytes[17]]);
+                let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
+                if machine != 0x3e {
+                    return Err("is not an x86-64 ELF file".into());
+                }
+                if kind != 3 {
+                    // ET_DYN: a shared object the runtime can load, not an executable.
+                    return Err("is not an ELF shared object".into());
+                }
+                Ok(())
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -142,13 +232,18 @@ pub fn release_from_json(body: &[u8]) -> Result<Release, String> {
             continue;
         };
         let name = parsed.name.to_ascii_lowercase();
-        if name.ends_with(RUNTIME_ASSET_SUFFIX) && name.starts_with("trinity-") {
+        if name.ends_with(payload().asset_suffix) && name.starts_with("trinity-") {
             asset = Some(parsed);
         } else if name == SUM_NAME.to_ascii_lowercase() {
             sums = Some(parsed);
         }
     }
-    let asset = asset.ok_or("the release has no Windows x64 runtime archive")?;
+    let asset = asset.ok_or_else(|| {
+        format!(
+            "the release has no {} runtime archive",
+            payload().asset_suffix.trim_start_matches('-')
+        )
+    })?;
     let sums = sums.ok_or("the release has no SHA256SUMS file")?;
     for (what, url) in [("runtime archive", &asset.url), ("SHA256SUMS", &sums.url)] {
         if !url.starts_with("https://") {
@@ -244,7 +339,7 @@ pub fn download(release: &Release) -> Result<PathBuf, String> {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let archive = dir.join("release.zip");
+    let archive = dir.join(format!("release{}", payload().asset_suffix));
     let out = updater::hidden(
         Command::new(updater::system_tool("curl.exe"))
             .args([
@@ -298,13 +393,13 @@ fn unpack_verified(archive: &Path, release: &Release, expected: &str) -> Result<
             "the download does not match SHA256SUMS: got {got}, expected {expected}; nothing was installed"
         ));
     }
-    let payload = archive
+    let staged = archive
         .parent()
         .ok_or("the download has no folder")?
         .join("payload");
-    extract_zip(archive, &payload)?;
-    validate_payload(&payload, release)?;
-    Ok(payload)
+    extract_archive(archive, &staged, payload())?;
+    validate_payload(&staged, release, payload())?;
+    Ok(staged)
 }
 
 /// Verify a downloaded release archive and install it. `download` uses the
@@ -346,14 +441,6 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
             .name()
             .map(|n| n.into_owned())
             .map_err(|e| format!("reading archive entry {index} name: {e}"))?;
-        if raw.contains('\\') || raw.chars().any(|c| c.is_control()) {
-            return Err(format!("the archive contains an unsafe path: {raw}"));
-        }
-        // enclosed_name() below would resolve an absolute name into a relative one;
-        // the payload names paths relative to TrinityCore, so an absolute one is wrong.
-        if raw.starts_with('/') || raw.as_bytes().get(1) == Some(&b':') {
-            return Err(format!("the archive contains an absolute path: {raw}"));
-        }
         if entry.is_symlink()
             || entry
                 .unix_mode()
@@ -361,27 +448,10 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
         {
             return Err(format!("the archive contains a symbolic link: {raw}"));
         }
-        let enclosed = entry
-            .enclosed_name()
-            .ok_or_else(|| format!("the archive contains an unsafe path: {raw}"))?;
-        if enclosed
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-        {
-            return Err(format!("the archive contains an unsafe path: {raw}"));
-        }
-        let Some(relative) = enclosed.strip_prefix("TrinityCore").ok() else {
-            return Err(format!(
-                "the archive contains {raw}, which is outside the TrinityCore payload"
-            ));
-        };
-        if relative.as_os_str().is_empty() {
+        let Some(relative) = payload_entry(&raw)? else {
             continue;
-        }
-        let key = relative
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
+        };
+        let key = entry_key(&relative);
         if !seen.insert(key.clone()) {
             return Err(format!("the archive lists {raw} more than once"));
         }
@@ -429,6 +499,133 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Unpack the payload in the format this system's release uses.
+fn extract_archive(archive: &Path, dest: &Path, spec: Payload) -> Result<(), String> {
+    match spec.archive {
+        ArchiveKind::Zip => extract_zip(archive, dest),
+        ArchiveKind::TarGz => extract_tar_gz(archive, dest),
+    }
+}
+
+/// The path an archive entry names inside `TrinityCore`, after every safety rule: no absolute path, no `..`, no
+/// backslash or control character, and nothing outside the payload folder. `None` for the payload folder itself.
+fn payload_entry(raw: &str) -> Result<Option<PathBuf>, String> {
+    if raw.contains('\\') || raw.chars().any(|c| c.is_control()) {
+        return Err(format!("the archive contains an unsafe path: {raw}"));
+    }
+    // The payload names paths relative to TrinityCore, so an absolute one is wrong.
+    if raw.starts_with('/') || raw.as_bytes().get(1) == Some(&b':') {
+        return Err(format!("the archive contains an absolute path: {raw}"));
+    }
+    let mut parts = Vec::new();
+    for component in Path::new(raw).components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_os_string()),
+            Component::CurDir => {}
+            _ => return Err(format!("the archive contains an unsafe path: {raw}")),
+        }
+    }
+    if parts.first().is_none_or(|part| part != "TrinityCore") {
+        return Err(format!(
+            "the archive contains {raw}, which is outside the TrinityCore payload"
+        ));
+    }
+    let relative: PathBuf = parts[1..].iter().collect();
+    Ok((!relative.as_os_str().is_empty()).then_some(relative))
+}
+
+/// The key the allowed-path lists and the duplicate check use: relative, forward slashes, lower case.
+fn entry_key(relative: &Path) -> String {
+    relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+}
+
+/// Unpack a `tar.gz` payload with the same rules as the ZIP path: only the `TrinityCore` tree, no links, no
+/// absolute or `..` names, and the same size limits.
+fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(archive).map_err(|e| format!("opening {}: {e}", archive.display()))?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    fs::create_dir_all(dest).map_err(|e| format!("creating {}: {e}", dest.display()))?;
+    let mut total = 0u64;
+    let mut seen = std::collections::BTreeSet::new();
+    let entries = tar
+        .entries()
+        .map_err(|e| format!("the download is not a readable tar.gz: {e}"))?;
+    for (index, entry) in entries.enumerate() {
+        if index >= MAX_ENTRIES {
+            return Err(format!(
+                "the archive has more than the {MAX_ENTRIES} entries a Trinity payload may have"
+            ));
+        }
+        let mut entry = entry.map_err(|e| format!("reading archive entry {index}: {e}"))?;
+        let raw = entry
+            .path()
+            .map_err(|e| format!("reading archive entry {index} name: {e}"))?
+            .to_string_lossy()
+            .into_owned();
+        let kind = entry.header().entry_type();
+        if kind.is_symlink() || kind.is_hard_link() {
+            return Err(format!("the archive contains a symbolic link: {raw}"));
+        }
+        let Some(relative) = payload_entry(&raw)? else {
+            continue;
+        };
+        let key = entry_key(&relative);
+        if !seen.insert(key.clone()) {
+            return Err(format!("the archive lists {raw} more than once"));
+        }
+        if kind.is_dir() {
+            if !allowed_payload_dir(&key) {
+                return Err(format!(
+                    "the archive contains an unexpected payload folder: {raw}"
+                ));
+            }
+            let out = dest.join(&relative);
+            fs::create_dir_all(&out).map_err(|e| format!("creating {}: {e}", out.display()))?;
+            continue;
+        }
+        if !kind.is_file() {
+            return Err(format!("the archive contains an unexpected entry: {raw}"));
+        }
+        if !allowed_payload_path(&key) {
+            return Err(format!(
+                "the archive contains an unexpected payload file: {raw}"
+            ));
+        }
+        let size = entry
+            .header()
+            .size()
+            .map_err(|e| format!("reading {raw}: {e}"))?;
+        if size > MAX_ENTRY_BYTES {
+            return Err(format!(
+                "{raw} is larger than a Trinity payload file may be"
+            ));
+        }
+        total = total
+            .checked_add(size)
+            .ok_or("the archive size overflows")?;
+        if total > MAX_TOTAL_BYTES {
+            return Err("the archive expands to more than the Trinity payload limit".into());
+        }
+        let out = dest.join(&relative);
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("reading {raw}: {e}"))?;
+        if bytes.len() as u64 != size {
+            return Err(format!("{raw} ended before its declared size"));
+        }
+        fs::write(&out, &bytes).map_err(|e| format!("writing {}: {e}", out.display()))?;
+    }
+    Ok(())
+}
+
 fn allowed_payload_path(lower: &str) -> bool {
     lower == "plugin.json"
         || lower == "emblemweave.json"
@@ -438,18 +635,21 @@ fn allowed_payload_path(lower: &str) -> bool {
         || lower.starts_with("include/")
         || lower.starts_with("src/")
         || lower == "exefs/trinity.dll"
+        || lower == "lib/libtrinity.so"
 }
 
 fn allowed_payload_dir(lower: &str) -> bool {
-    matches!(lower, "docs" | "include" | "src" | "exefs")
+    matches!(lower, "docs" | "include" | "src" | "exefs" | "lib")
         || lower.starts_with("docs/")
         || lower.starts_with("include/")
         || lower.starts_with("src/")
+        || lower.starts_with("lib/")
 }
 
 /// A payload must be the Trinity Core identity, declare the release version,
 /// carry a Windows PE with the registry export, and have a sane ABI range.
-fn validate_payload(payload: &Path, release: &Release) -> Result<(), String> {
+fn validate_payload(dir: &Path, release: &Release, spec: Payload) -> Result<(), String> {
+    let payload = dir;
     let manifest = payload.join("plugin.json");
     let text = fs::read_to_string(&manifest)
         .map_err(|e| format!("the payload has no readable plugin.json: {e}"))?;
@@ -478,14 +678,16 @@ fn validate_payload(payload: &Path, release: &Release) -> Result<(), String> {
             return Err("the payload declares an invalid NXP ABI range".into());
         }
     }
-    let dll = payload.join("exefs").join(crate::trinity_bundle::DLL_NAME);
-    let bytes = fs::read(&dll).map_err(|e| format!("the payload has no Trinity DLL: {e}"))?;
-    if !bytes.starts_with(b"MZ") || bytes.len() < 1024 {
-        return Err("the payload's exefs/Trinity.dll is not a Windows PE".into());
-    }
+    let file = spec.file(payload);
+    let bytes = fs::read(&file).map_err(|e| format!("the payload has no {}: {e}", spec.path))?;
+    spec.check(&bytes)
+        .map_err(|why| format!("the payload's {} {why}", spec.path))?;
     let export = b"trinity_get_interface";
     if !bytes.windows(export.len()).any(|w| w == export) {
-        return Err("the payload's Trinity DLL does not export trinity_get_interface".into());
+        return Err(format!(
+            "the payload's {} does not export trinity_get_interface",
+            spec.path
+        ));
     }
     Ok(())
 }
@@ -495,16 +697,17 @@ fn validate_payload(payload: &Path, release: &Release) -> Result<(), String> {
 /// settings INI and user-created configuration are copied into the new folder;
 /// only release-owned paths are replaced.
 pub fn install_payload(
-    payload: &Path,
+    staged: &Path,
     target: &Path,
     removed: &Path,
     release: &Release,
     game_running: bool,
 ) -> Result<InstallReport, String> {
     if game_running {
-        return Err("Close the game before updating Trinity Core: it holds the loaded DLL.".into());
+        return Err("Close the game before updating Trinity Core: it holds the loaded code mod.".into());
     }
-    validate_payload(payload, release)?;
+    let spec = payload();
+    validate_payload(staged, release, spec)?;
     let installed = installed_version(target);
     if let Some(version) = &installed {
         if let Some(parsed) = updater::parse_version(version) {
@@ -530,18 +733,17 @@ pub fn install_payload(
         let _ = fs::remove_dir_all(&stage);
     }
     let result = (|| {
-        copy_tree(payload, &new)?;
+        copy_tree(staged, &new)?;
         if target.is_dir() {
             copy_user_files(target, &new)?;
         }
         let old_marker = read_marker(target).unwrap_or_default();
-        let dll_sha256 =
-            updater::sha256_file(&new.join("exefs").join(crate::trinity_bundle::DLL_NAME))?;
+        let dll_sha256 = updater::sha256_file(&spec.file(&new))?;
         let marker = Marker {
             version: release.version_text(),
             tag: release.tag.clone(),
             dll_sha256: dll_sha256.clone(),
-            files: files_under(payload)?,
+            files: files_under(staged)?,
             last_checked: old_marker.last_checked,
             last_update: Some(now_secs()),
         };
@@ -611,21 +813,22 @@ pub fn install_payload(
 /// older launcher has no record; that is reported as a warning, not silently
 /// called valid.
 pub fn verify_installed(target: &Path) -> Integrity {
+    let spec = payload();
     let version = installed_version(target).unwrap_or_default();
-    let dll = target.join("exefs").join(crate::trinity_bundle::DLL_NAME);
-    let dll_sha256 = updater::sha256_file(&dll).unwrap_or_default();
+    let file = spec.file(target);
+    let dll_sha256 = updater::sha256_file(&file).unwrap_or_default();
     let marker = read_marker(target);
     let mut issues = Vec::new();
     if version.is_empty() {
         issues.push("plugin.json is missing or has no version".into());
     }
-    if !dll.is_file() {
-        issues.push("exefs/Trinity.dll is missing".into());
-    } else if fs::read(&dll)
-        .map(|b| !b.starts_with(b"MZ"))
-        .unwrap_or(true)
+    if !file.is_file() {
+        issues.push(format!("{} is missing", spec.path));
+    } else if let Err(why) = fs::read(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| spec.check(&bytes))
     {
-        issues.push("exefs/Trinity.dll is not a Windows PE".into());
+        issues.push(format!("{} {why}", spec.path));
     }
     if marker.is_none() {
         issues.push("no launcher checksum record yet; reinstall to record one".into());
@@ -656,16 +859,16 @@ fn verify_install_dir(dir: &Path, release: Option<&Release>) -> Result<(), Strin
             ));
         }
     }
-    let dll = dir.join("exefs").join(crate::trinity_bundle::DLL_NAME);
-    let bytes =
-        fs::read(&dll).map_err(|e| format!("the installed folder has no Trinity DLL: {e}"))?;
-    if !bytes.starts_with(b"MZ") {
-        return Err("the installed Trinity DLL is not a Windows PE".into());
-    }
+    let spec = payload();
+    let file = spec.file(dir);
+    let bytes = fs::read(&file)
+        .map_err(|e| format!("the installed folder has no {}: {e}", spec.path))?;
+    spec.check(&bytes)
+        .map_err(|why| format!("the installed {} {why}", spec.path))?;
     let marker = read_marker(dir).ok_or("the installed folder has no checksum record")?;
-    let got = updater::sha256_file(&dll)?;
+    let got = updater::sha256_file(&file)?;
     if !marker.dll_sha256.is_empty() && !marker.dll_sha256.eq_ignore_ascii_case(&got) {
-        return Err("the installed Trinity DLL does not match its recorded checksum".into());
+        return Err("the installed Trinity file does not match its recorded checksum".into());
     }
     Ok(())
 }
@@ -698,8 +901,7 @@ fn record_check(dir: &Path) -> Result<(), String> {
     }
     let mut marker = read_marker(dir).unwrap_or_else(|| Marker {
         version: installed_version(dir).unwrap_or_default(),
-        dll_sha256: updater::sha256_file(&dir.join("exefs").join(crate::trinity_bundle::DLL_NAME))
-            .unwrap_or_default(),
+        dll_sha256: updater::sha256_file(&payload().file(dir)).unwrap_or_default(),
         ..Marker::default()
     });
     marker.last_checked = Some(now_secs());
@@ -953,7 +1155,7 @@ mod tests {
             notes: "Registry".into(),
             page: "https://github.com/XiONDiGiTaL/Trinity/releases/tag/v0.3.0".into(),
             asset: Asset {
-                name: "Trinity-v0.3.0-windows-x64.zip".into(),
+                name: format!("Trinity-v0.3.0{}", payload().asset_suffix),
                 url: "https://example.com/a.zip".into(),
                 size: Some(42),
                 sha256: Some("a".repeat(64)),
@@ -967,9 +1169,29 @@ mod tests {
         }
     }
 
-    fn payload(root: &Path, version: &str) -> PathBuf {
+    /// The bytes a payload of this kind must carry: a PE image, or a 64-bit x86-64 ELF shared object.
+    fn sample(kind: FileKind) -> Vec<u8> {
+        let mut bytes = match kind {
+            FileKind::WindowsPe => b"MZ\0\0\0".to_vec(),
+            FileKind::Elf64 => {
+                let mut elf = vec![0u8; 64];
+                elf[..4].copy_from_slice(b"\x7fELF");
+                elf[4] = 2; // 64-bit
+                elf[5] = 1; // little endian
+                elf[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+                elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes()); // x86-64
+                elf
+            }
+        };
+        bytes.extend_from_slice(b"trinity_get_interface");
+        bytes.resize(2048, 0);
+        bytes
+    }
+
+    fn staged_payload(root: &Path, version: &str) -> PathBuf {
         let dir = root.join("payload");
-        fs::create_dir_all(dir.join("exefs")).unwrap();
+        let file = payload().file(&dir);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::create_dir_all(dir.join("docs")).unwrap();
         fs::write(
             dir.join("plugin.json"),
@@ -984,48 +1206,53 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let mut dll = b"MZ\0\0\0".to_vec();
-        dll.extend_from_slice(b"trinity_get_interface");
-        dll.resize(2048, 0);
-        fs::write(dir.join("exefs").join(crate::trinity_bundle::DLL_NAME), dll).unwrap();
+        fs::write(payload().file(&dir), sample(payload().kind)).unwrap();
         fs::write(dir.join("docs/RELEASE.md"), "notes").unwrap();
         dir
     }
 
     fn installed(root: &Path, version: &str) -> PathBuf {
         let dir = root.join("mods").join("TrinityCore");
-        fs::create_dir_all(dir.join("exefs")).unwrap();
+        fs::create_dir_all(payload().file(&dir).parent().unwrap()).unwrap();
         fs::write(
             dir.join("plugin.json"),
             format!(r#"{{"id":"org.xion.trinity.core","version":"{version}"}}"#),
         )
         .unwrap();
-        fs::write(
-            dir.join("exefs").join(crate::trinity_bundle::DLL_NAME),
-            b"MZold",
-        )
-        .unwrap();
+        fs::write(payload().file(&dir), b"MZold").unwrap();
         fs::write(dir.join(".nxp-settings.ini"), "trinity.enabled=1\n").unwrap();
         fs::write(dir.join("user-note.txt"), "mine").unwrap();
         dir
     }
 
     #[test]
-    fn selects_the_windows_runtime_asset_and_sums() {
+    fn selects_the_runtime_asset_for_this_system() {
         let body = br#"{
             "tag_name": "v0.3.0",
             "published_at": "2026-11-30T04:05:50Z",
             "body": "Registry",
             "html_url": "https://github.com/XiONDiGiTaL/Trinity/releases/tag/v0.3.0",
             "assets": [
-                {"name":"Trinity-v0.3.0-linux-x64.tar.gz","browser_download_url":"https://example.com/linux","size":1},
+                {"name":"Trinity-v0.3.0-linux-x64.tar.gz","browser_download_url":"https://example.com/linux","size":1,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 {"name":"SHA256SUMS","browser_download_url":"https://example.com/SHA256SUMS","size":2},
-                {"name":"Trinity-v0.3.0-windows-x64.zip","browser_download_url":"https://example.com/win","size":3,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+                {"name":"Trinity-v0.3.0-windows-x64.zip","browser_download_url":"https://example.com/win","size":3,"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
             ]
         }"#;
         let release = release_from_json(body).unwrap();
         assert_eq!(release.version, (0, 3, 0));
-        assert_eq!(release.asset.name, "Trinity-v0.3.0-windows-x64.zip");
+        assert_eq!(
+            release.asset.name,
+            format!("Trinity-v0.3.0{}", payload().asset_suffix)
+        );
+        assert_eq!(payload().asset_suffix, LINUX_PAYLOAD.asset_suffix);
+        assert!(
+            release_from_json(body)
+                .unwrap()
+                .asset
+                .name
+                .ends_with(payload().asset_suffix),
+            "the asset this system installs is the one it can load"
+        );
         assert_eq!(release.sums.name, "SHA256SUMS");
         assert_eq!(
             release.asset.sha256.as_deref(),
@@ -1043,8 +1270,9 @@ mod tests {
     #[test]
     fn sums_are_parsed_and_must_match_the_asset_digest() {
         let text = format!(
-            "{}  Trinity-v0.3.0-windows-x64.zip\n{} *other.zip\n",
+            "{}  Trinity-v0.3.0{}\n{} *other.zip\n",
             "a".repeat(64),
+            payload().asset_suffix,
             "b".repeat(64)
         );
         let mut release = release();
@@ -1062,9 +1290,12 @@ mod tests {
     fn unsafe_or_unexpected_paths_are_rejected() {
         assert!(allowed_payload_path("exefs/trinity.dll"));
         assert!(allowed_payload_path("docs/REGISTRY.md"));
+        assert!(allowed_payload_path("lib/libtrinity.so"));
         assert!(allowed_payload_dir("docs"));
         assert!(allowed_payload_dir("include/trinity"));
+        assert!(allowed_payload_dir("lib"));
         assert!(!allowed_payload_path("exefs/other.dll"));
+        assert!(!allowed_payload_path("lib/other.so"));
         assert!(!allowed_payload_path("romfs/evil.bin"));
         assert!(!allowed_payload_path("../outside"));
         assert!(!allowed_payload_dir("romfs"));
@@ -1073,7 +1304,7 @@ mod tests {
     #[test]
     fn install_preserves_settings_and_keeps_a_backup() {
         let root = tempfile::tempdir().unwrap();
-        let payload = payload(root.path(), "0.3.0");
+        let payload = staged_payload(root.path(), "0.3.0");
         let old = installed(root.path(), "0.2.0");
         let removed = root.path().join("mods-removed");
         let report = install_payload(&payload, &old, &removed, &release(), false).unwrap();
@@ -1096,7 +1327,7 @@ mod tests {
     #[test]
     fn refuses_to_downgrade_or_update_while_running() {
         let root = tempfile::tempdir().unwrap();
-        let payload = payload(root.path(), "0.3.0");
+        let payload = staged_payload(root.path(), "0.3.0");
         let old = installed(root.path(), "9.9.9");
         let removed = root.path().join("mods-removed");
         let error = install_payload(&payload, &old, &removed, &release(), false).unwrap_err();
@@ -1109,7 +1340,7 @@ mod tests {
     #[test]
     fn a_rejected_payload_leaves_the_installed_copy_intact() {
         let root = tempfile::tempdir().unwrap();
-        let payload = payload(root.path(), "0.3.0");
+        let payload = staged_payload(root.path(), "0.3.0");
         let old = installed(root.path(), "0.2.0");
         let mut next = release();
         next.version = (0, 4, 0);
@@ -1137,16 +1368,12 @@ mod tests {
     #[test]
     fn integrity_detects_a_changed_dll() {
         let root = tempfile::tempdir().unwrap();
-        let payload = payload(root.path(), "0.3.0");
+        let staged = staged_payload(root.path(), "0.3.0");
         let target = root.path().join("mods/TrinityCore");
         let removed = root.path().join("mods-removed");
-        install_payload(&payload, &target, &removed, &release(), false).unwrap();
+        install_payload(&staged, &target, &removed, &release(), false).unwrap();
         assert!(verify_installed(&target).ok);
-        fs::write(
-            target.join("exefs").join(crate::trinity_bundle::DLL_NAME),
-            b"MZtampered",
-        )
-        .unwrap();
+        fs::write(payload().file(&target), b"MZtampered").unwrap();
         let integrity = verify_installed(&target);
         assert!(!integrity.ok);
         assert!(integrity.issues.iter().any(|i| i.contains("checksum")));
@@ -1188,12 +1415,11 @@ mod tests {
             "entry": {"windows": "Trinity.dll"}
         })
         .to_string();
-        let mut dll = b"MZ\0\0\0".to_vec();
-        dll.extend_from_slice(b"trinity_get_interface");
-        dll.resize(2048, 0);
+        let dll = sample(payload().kind);
+        let module = format!("TrinityCore/{}", payload().path);
         for (name, bytes) in [
             ("TrinityCore/plugin.json", manifest.as_bytes()),
-            ("TrinityCore/exefs/Trinity.dll", dll.as_slice()),
+            (module.as_str(), dll.as_slice()),
             ("TrinityCore/docs/RELEASE.md", b"notes"),
         ] {
             zip.start_file(name, options).unwrap();
@@ -1207,10 +1433,7 @@ mod tests {
     /// no backup, staging folder or extracted payload left beside it.
     fn assert_previous_copy_untouched(target: &Path, mods: &Path, removed: &Path) {
         assert_eq!(installed_version(target).as_deref(), Some("0.2.0"));
-        assert_eq!(
-            fs::read(target.join("exefs").join(crate::trinity_bundle::DLL_NAME)).unwrap(),
-            b"MZold"
-        );
+        assert_eq!(fs::read(payload().file(target)).unwrap(), b"MZold");
         assert_eq!(
             fs::read_to_string(target.join(".nxp-settings.ini")).unwrap(),
             "trinity.enabled=1\n"
@@ -1236,7 +1459,7 @@ mod tests {
         let removed = root.path().join("mods-removed");
         let download = root.path().join("download");
         fs::create_dir_all(&download).unwrap();
-        let archive = download.join("release.zip");
+        let archive = download.join(format!("release{}", payload().asset_suffix));
         let mut release = release();
         release.asset.size = None;
 
@@ -1278,7 +1501,7 @@ mod tests {
         assert_previous_copy_untouched(&target, &mods, &removed);
 
         // Control: the same path installs once the archive verifies.
-        let expected = payload_zip(&archive, "0.3.0");
+        let expected = released_archive(&archive, "0.3.0");
         let report =
             install_archive(&archive, &release, &expected, &target, &removed, false).unwrap();
         assert_eq!(report.version, "0.3.0");
@@ -1416,5 +1639,161 @@ mod tests {
             !dest.join("docs/big.md").exists(),
             "the oversized entry was written"
         );
+    }
+
+    /// A release profile, so a payload can be checked for the version it claims.
+    fn manifest(version: &str) -> String {
+        serde_json::json!({
+            "schema": 1,
+            "id": "org.xion.trinity.core",
+            "name": "Trinity Core",
+            "version": version,
+            "abi": {"min": 1, "max": 1},
+            "entry": {"windows": "Trinity.dll", "linux": "libTrinity.so"}
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_linux_payload_needs_a_64_bit_x86_64_shared_object() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("payload");
+        let file = LINUX_PAYLOAD.file(&dir);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(dir.join("plugin.json"), manifest("0.3.0")).unwrap();
+        let good = sample(FileKind::Elf64);
+        fs::write(&file, &good).unwrap();
+        assert!(
+            validate_payload(&dir, &release(), LINUX_PAYLOAD).is_ok(),
+            "lib/libTrinity.so as a 64-bit ELF is the payload Linux installs"
+        );
+
+        // A 32-bit file, another machine, and an executable instead of a shared object each say why.
+        let mut elf32 = good.clone();
+        elf32[4] = 1;
+        fs::write(&file, &elf32).unwrap();
+        let error = validate_payload(&dir, &release(), LINUX_PAYLOAD).unwrap_err();
+        assert!(error.contains("64-bit"), "{error}");
+
+        let mut arm = good.clone();
+        arm[18..20].copy_from_slice(&0xb7u16.to_le_bytes());
+        fs::write(&file, &arm).unwrap();
+        let error = validate_payload(&dir, &release(), LINUX_PAYLOAD).unwrap_err();
+        assert!(error.contains("x86-64"), "{error}");
+
+        let mut exe = good.clone();
+        exe[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+        fs::write(&file, &exe).unwrap();
+        let error = validate_payload(&dir, &release(), LINUX_PAYLOAD).unwrap_err();
+        assert!(error.contains("shared object"), "{error}");
+
+        // A Windows DLL in the Linux folder is refused, not installed.
+        fs::write(&file, sample(FileKind::WindowsPe)).unwrap();
+        let error = validate_payload(&dir, &release(), LINUX_PAYLOAD).unwrap_err();
+        assert!(error.contains("ELF"), "{error}");
+    }
+
+    #[test]
+    fn a_windows_payload_still_needs_a_pe() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("payload");
+        let file = WINDOWS_PAYLOAD.file(&dir);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(dir.join("plugin.json"), manifest("0.3.0")).unwrap();
+        fs::write(&file, sample(FileKind::WindowsPe)).unwrap();
+        assert!(validate_payload(&dir, &release(), WINDOWS_PAYLOAD).is_ok());
+        fs::write(&file, sample(FileKind::Elf64)).unwrap();
+        let error = validate_payload(&dir, &release(), WINDOWS_PAYLOAD).unwrap_err();
+        assert!(error.contains("Windows PE"), "{error}");
+    }
+
+    /// The released archive this system installs, in its own format, and its sha256.
+    fn released_archive(path: &Path, version: &str) -> String {
+        if payload().archive == ArchiveKind::TarGz {
+            let bytes = sample(payload().kind);
+            let module = format!("TrinityCore/{}", payload().path);
+            let profile = manifest(version);
+            tar_gz_with(
+                path,
+                &[
+                    ("TrinityCore/plugin.json", profile.as_bytes()),
+                    (module.as_str(), bytes.as_slice()),
+                    ("TrinityCore/docs/RELEASE.md", b"notes"),
+                ],
+                None,
+            );
+            updater::sha256_file(path).unwrap()
+        } else {
+            payload_zip(path, version)
+        }
+    }
+
+    /// A `tar.gz` payload for the Linux release, built the way the Trinity packer builds it.
+    fn tar_gz_with(path: &Path, entries: &[(&str, &[u8])], link: Option<(&str, &str)>) {
+        let file = File::create(path).unwrap();
+        let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (name, bytes) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, *bytes).unwrap();
+        }
+        if let Some((name, target)) = link {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_mode(0o777);
+            header.set_cksum();
+            tar.append_link(&mut header, name, target).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn a_tar_gz_payload_extracts_into_lib_and_validates() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("release.tar.gz");
+        let module = format!("TrinityCore/{}", LINUX_PAYLOAD.path);
+        let elf = sample(FileKind::Elf64);
+        let profile = manifest("0.3.0");
+        tar_gz_with(
+            &archive,
+            &[
+                ("TrinityCore/plugin.json", profile.as_bytes()),
+                (module.as_str(), elf.as_slice()),
+                ("TrinityCore/docs/RELEASE.md", b"notes"),
+            ],
+            None,
+        );
+        let dest = root.path().join("out");
+        extract_archive(&archive, &dest, LINUX_PAYLOAD).unwrap();
+        assert!(LINUX_PAYLOAD.file(&dest).is_file(), "lib/libTrinity.so is unpacked");
+        assert!(validate_payload(&dest, &release(), LINUX_PAYLOAD).is_ok());
+    }
+
+    #[test]
+    fn a_tar_gz_traversal_or_symlink_is_refused() {
+        // The traversal rule itself, since tar's writer refuses to build such an archive.
+        let error = payload_entry("TrinityCore/../outside.txt").unwrap_err();
+        assert!(error.contains("unsafe path"), "{error}");
+        assert!(payload_entry("/etc/passwd").is_err());
+        assert!(payload_entry("Other/x.lib").is_err());
+        let relative = payload_entry("TrinityCore/lib/libTrinity.so")
+            .unwrap()
+            .expect("a payload file");
+        assert_eq!(entry_key(&relative), "lib/libtrinity.so");
+
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("out");
+        let linked = root.path().join("link.tar.gz");
+        tar_gz_with(
+            &linked,
+            &[("TrinityCore/plugin.json", b"{}")],
+            Some(("TrinityCore/lib/libTrinity.so", "../../outside.so")),
+        );
+        let error = extract_archive(&linked, &dest, LINUX_PAYLOAD).unwrap_err();
+        assert!(error.contains("symbolic link"), "{error}");
     }
 }
