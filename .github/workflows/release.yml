@@ -290,6 +290,24 @@ jobs:
           tag="v${VERSION}"
           notes="dist/release-notes-$VERSION.md"
           assets="dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS"
+          # SHA256SUMS lists files this job does not build: the Linux archive and its manifest, added by
+          # tools/publish_linux_native.py. Merge the copy already on the release so those lines survive, because a
+          # checksum file written only from this job's files would drop them.
+          merge_release_sums() {
+            if gh release download "$tag" --repo "$REPO" --pattern SHA256SUMS --output dist/SHA256SUMS.on-release --clobber 2>/dev/null; then
+              args=()
+              for path in $assets; do
+                if [ "$(basename "$path")" != "SHA256SUMS" ]; then
+                  args+=(--artifact "$path")
+                fi
+              done
+              python3 tools/release_sums.py merge --sums dist/SHA256SUMS --keep dist/SHA256SUMS.on-release "${args[@]}"
+              rm -f dist/SHA256SUMS.on-release
+            else
+              rm -f dist/SHA256SUMS.on-release
+              echo "$tag has no checksum file yet, so dist/SHA256SUMS is uploaded as it is"
+            fi
+          }
           state=missing
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
             if [ "$(gh release view "$tag" --repo "$REPO" --json isDraft --jq .isDraft)" = "true" ]; then
@@ -307,12 +325,14 @@ jobs:
             draft)
               # A draft is not downloadable yet, so replacing its own files is harmless.
               gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
+              merge_release_sums
               gh release upload "$tag" --repo "$REPO" --clobber $assets
               ;;
             published)
               gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
               if [ "${REFRESH_ASSETS:-}" = "true" ]; then
                 echo "::notice::REFRESH_RELEASE_ASSETS is true, so the live release's files are replaced"
+                merge_release_sums
                 gh release upload "$tag" --repo "$REPO" --clobber $assets
               else
                 # The same source built twice gives different bytes, so replacing a live release's files would change

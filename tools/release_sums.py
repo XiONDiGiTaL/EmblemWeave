@@ -26,6 +26,16 @@ itself.
 
 `verify` requires exactly the named artifacts: a missing line, an extra line,
 a duplicate, a malformed line, a self-entry, or a changed byte all fail.
+
+    python tools/release_sums.py merge --sums dist/SHA256SUMS \
+        --keep dist/SHA256SUMS.on-release \
+        --artifact dist/EmblemWeave-v0.1.43-windows-x64.zip \
+        --artifact dist/release-manifest.json
+
+`merge` is for a release that already carries a checksum file. It writes this
+run's entries and keeps every entry from `--keep` for a file this run does not
+build, so the Linux archive and its manifest keep their lines when CI uploads
+the Windows files again. A name in both wins with this run's hash.
 """
 
 from __future__ import annotations
@@ -262,12 +272,70 @@ def finalize(
         )
 
 
+def merge(
+    sums_path: Path | str,
+    artifact_paths: Iterable[Path | str],
+    *,
+    keep: Path | str,
+) -> list[str]:
+    """Write this run's entries plus the entries `keep` has for files it does not build.
+
+    `keep` is the checksum file already on the release. An entry whose name this
+    run builds is replaced, because the uploaded file has a new hash. Any other
+    entry is copied as it is, so a file another machine uploaded keeps its line.
+    """
+    sums_path = Path(sums_path)
+    keep_path = Path(keep)
+    paths = [Path(path) for path in artifact_paths]
+    if not paths:
+        raise SumsError("no artifacts were named")
+    if len(paths) != len({path.name.casefold() for path in paths}):
+        raise SumsError("two artifacts have the same file name")
+    if any(path.resolve() == sums_path.resolve() for path in paths):
+        raise SumsError(f"{sums_path} is one of the artifacts; it cannot list itself")
+    kept = _read_sums(keep_path)
+    mine = [_artifact_entry(path) for path in paths]
+    built = {name.casefold() for name, _ in mine}
+    copied: list[tuple[str, str]] = []
+    for name, digest in kept:
+        key = name.casefold()
+        if key == sums_path.name.casefold():
+            raise SumsError(f"checksum file {keep_path} lists itself: {name!r}")
+        if key in built:
+            continue
+        copied.append((name, digest))
+    text = _lines(mine + copied)
+    sums_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=sums_path.name + ".", suffix=".tmp", dir=sums_path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, sums_path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    problems = verify_sums(sums_path, paths)
+    problems = [problem for problem in problems if "unexpected artifact entry" not in problem]
+    if problems:
+        raise SumsError(
+            f"the merged checksum file failed verification:\n  " + "\n  ".join(problems)
+        )
+    return [name for name, _ in copied]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("finalize", "verify"):
+    for name in ("finalize", "verify", "merge"):
         command = sub.add_parser(name)
         command.add_argument("--sums", required=True)
         command.add_argument(
@@ -282,6 +350,12 @@ def main(argv: list[str] | None = None) -> int:
                 default=None,
                 help="manifest.json whose zip and release-manifest hashes must agree",
             )
+        if name == "merge":
+            command.add_argument(
+                "--keep",
+                required=True,
+                help="the checksum file already on the release; its other entries are kept",
+            )
     args = parser.parse_args(argv)
     sums = Path(args.sums)
     artifacts = [Path(path) for path in args.artifact]
@@ -289,6 +363,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "finalize":
             finalize(sums, artifacts, package_manifest=args.package_manifest)
             print(f"{sums}: wrote and verified {len(artifacts)} checksum entries")
+            return 0
+        if args.command == "merge":
+            copied = merge(sums, artifacts, keep=args.keep)
+            print(
+                f"{sums}: wrote {len(artifacts)} checksum entries and kept {len(copied)}"
+                " the release already had"
+            )
+            for name in copied:
+                print(f"  kept {name}")
             return 0
         problems = verify_sums(sums, artifacts)
     except SumsError as exc:
