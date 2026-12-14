@@ -580,7 +580,7 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
         .asset_for_platform()
         .ok_or("that release has no download for this system")?;
     let (name, url) = (&asset.name, &asset.url);
-    if !url.starts_with("https://") {
+    if !url.starts_with("https://") && !loopback_http(url) {
         return Err("the download address is not https".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -809,25 +809,45 @@ pub fn install(
         return Err(INSTALL_UNAVAILABLE.into());
     }
     let target = current_exe().ok_or("the launcher's own path is unknown")?;
+    install_to(
+        &target,
+        new_exe,
+        engine_root,
+        keep_previous,
+        release_tag,
+        crate::engine::run_dir().as_deref(),
+    )
+}
+
+/// [`install`] with the launcher's own path and the kept build's folder passed in, so a test can drive the whole
+/// sequence — overlay, kept copy, replace, restart — against a temporary install.
+fn install_to(
+    target: &Path,
+    new_exe: &Path,
+    engine_root: Option<&Path>,
+    keep_previous: bool,
+    release_tag: &str,
+    play: Option<&Path>,
+) -> Result<(), String> {
     let staged = install_into(
         new_exe,
-        &target,
-        &old_versions_dir(&target),
-        crate::engine::run_dir().as_deref(),
+        target,
+        &old_versions_dir(target),
+        play,
         engine_root,
         keep_previous,
         release_tag,
     )?;
     if cfg!(windows) {
         // Windows locks a running executable: the script moves the staged file into place after this process exits.
-        swap_script(&staged, &target, &update_log(), failure_marker().as_deref())
+        swap_script(&staged, target, &update_log(), failure_marker().as_deref())
     } else {
         // Linux can replace a running program's file: the rename keeps this process on the old file and puts the new
         // launcher at the same path. Start it now; the caller closes this window.
         executable(&staged)?;
-        std::fs::rename(&staged, &target)
+        std::fs::rename(&staged, target)
             .map_err(|e| format!("replacing {}: {e}", target.display()))?;
-        Command::new(&target)
+        Command::new(target)
             .current_dir(target.parent().unwrap_or(Path::new(".")))
             .spawn()
             .map_err(|e| format!("starting the new launcher: {e}"))?;
@@ -1005,13 +1025,18 @@ fn overlay_release(release: &Path, install: &Path, engine: &Path) -> Result<usiz
     {
         let name = entry.file_name();
         let lower = name.to_string_lossy().to_ascii_lowercase();
+        let src = entry.path();
         if matches!(
             lower.as_str(),
             "emblemweave.exe" | "portable.txt" | "data" | "engine"
         ) {
             continue;
         }
-        let src = entry.path();
+        // The launcher itself is staged and put in place by [`install_into`], on Linux by a rename after the kept copy
+        // is taken. Copying it here would replace the running launcher before that copy was made.
+        if !cfg!(windows) && lower == "emblemweave" && src.is_file() {
+            continue;
+        }
         let dst = install.join(&name);
         if src.is_dir() {
             copied += overlay_tree(&src, &dst, Path::new(""), &[])?;
@@ -1038,6 +1063,14 @@ fn update_log() -> PathBuf {
     }
     // The script redirects into this path; a directory that was not created would turn a working move into a failure.
     std::env::temp_dir().join("emblemweave-update.log")
+}
+
+/// A plain `http` address on this machine: a release a test serves itself, or a mirror on the same PC. It is the only
+/// plain `http` address the updater accepts.
+fn loopback_http(url: &str) -> bool {
+    url.strip_prefix("http://").is_some_and(|rest| {
+        rest.starts_with("127.0.0.1:") || rest.starts_with("localhost:")
+    })
 }
 
 /// A note the swap script leaves when it cannot replace the launcher; the next start shows it instead of failing silently.
@@ -1242,6 +1275,223 @@ mod tests {
         let err = launcher_stamp(&exe).unwrap_err();
         assert!(err.contains("carries no ew-build-commit"), "{err}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Serve an archive from this machine for one request, so no network and no publication is involved.
+    #[cfg(unix)]
+    fn serve_once(bytes: Vec<u8>) -> u16 {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        sock.set_nonblocking(false).unwrap();
+                        let mut buf = [0u8; 4096];
+                        let _ = sock.read(&mut buf);
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            bytes.len()
+                        );
+                        let _ = sock.write_all(head.as_bytes());
+                        let _ = sock.write_all(&bytes);
+                        let _ = sock.flush();
+                        return;
+                    }
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                }
+            }
+        });
+        port
+    }
+
+    #[cfg(unix)]
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).unwrap();
+    }
+
+    /// The whole Linux path against a release this machine serves itself: read the release JSON, pick the Linux
+    /// archive, verify its SHA-256, unpack it, read the stamp, replace the install and start the new launcher.
+    #[cfg(unix)]
+    #[test]
+    fn a_linux_update_runs_end_to_end_from_a_local_release() {
+        let root = std::env::temp_dir().join(format!("ew-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let served_dir = root.join("served");
+        let unpack_root = root.join("release");
+        std::fs::create_dir_all(&served_dir).unwrap();
+        std::fs::create_dir_all(&unpack_root).unwrap();
+
+        // The release folder, in the layout the Linux packager writes.
+        let prefix = "EmblemWeave-v0.9.9";
+        let release_dir = unpack_root.join(prefix);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let new_launcher = release_dir.join("EmblemWeave");
+        write(
+            &new_launcher,
+            &format!(
+                "#!/bin/sh\necho started > \"$(dirname \"$0\")/started.txt\"\n# ew-build-commit:{commit}\n"
+            ),
+        );
+        make_executable(&new_launcher);
+        write(&release_dir.join("docs/PACKAGE.md"), "release manifest");
+        write(&release_dir.join("engine/fefw-recomp/README.md"), "new engine readme");
+        write(&release_dir.join("data/save/Other"), "release save");
+
+        // The archive, as the packager writes it, and the hash the release publishes for it.
+        let archive = served_dir.join(format!("{prefix}-linux-x64.tar.gz"));
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&unpack_root)
+            .arg(prefix)
+            .status()
+            .expect("tar runs");
+        assert!(status.success(), "the test archive is made");
+        let bytes = std::fs::read(&archive).unwrap();
+        let sha = sha256_file(&archive).unwrap();
+        let port = serve_once(bytes.clone());
+
+        // The release answer GitHub would give, with a Windows zip beside the Linux archive.
+        let json = format!(
+            r#"{{
+                "tag_name": "v0.9.9",
+                "html_url": "https://example.invalid/v0.9.9",
+                "body": "test release",
+                "assets": [
+                    {{"name": "{prefix}-windows-x64.zip", "browser_download_url": "https://example.invalid/app.zip"}},
+                    {{"name": "{prefix}-linux-x64.tar.gz", "size": {}, "digest": "sha256:{sha}",
+                      "browser_download_url": "http://127.0.0.1:{port}/{prefix}-linux-x64.tar.gz"}}
+                ]
+            }}"#,
+            bytes.len()
+        );
+        let release = release_from_json(json.as_bytes()).unwrap();
+        assert_eq!(
+            release.asset_for_platform().unwrap().name,
+            format!("{prefix}-linux-x64.tar.gz"),
+            "the Linux archive is picked, not the zip"
+        );
+        assert!(
+            is_newer(&release.tag, version_now()),
+            "v0.9.9 is newer than this build"
+        );
+
+        // Pick, verify, unpack, stamp-check.
+        let cache = root.join("cache");
+        let exe = download(&release, &cache).expect("the local release is downloaded and checked");
+        assert!(
+            exe.ends_with(format!("{prefix}/EmblemWeave")),
+            "the unpacked launcher is {} and not a script in a sub-folder",
+            exe.display()
+        );
+
+        // The install it replaces: a launcher, a save and a compiled game that must all survive.
+        let install = root.join("install");
+        write(&install.join("EmblemWeave"), "old launcher");
+        make_executable(&install.join("EmblemWeave"));
+        write(&install.join("README.md"), "old readme");
+        write(&install.join("data/save/Keep"), "my save");
+        write(
+            &install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw"),
+            "my build",
+        );
+
+        install_to(
+            &install.join("EmblemWeave"),
+            &exe,
+            Some(&install.join("engine/fefw-recomp")),
+            true,
+            "v0.9.9",
+            None,
+        )
+        .expect("the update installs");
+
+        assert_ne!(
+            read(&install.join("EmblemWeave")),
+            "old launcher",
+            "the launcher was replaced"
+        );
+        assert_eq!(read(&install.join("docs/PACKAGE.md")), "release manifest");
+        assert_eq!(read(&install.join("data/save/Keep")), "my save");
+        assert_eq!(
+            read(&install.join("Old versions/EmblemWeave.exe.old")),
+            "old launcher",
+            "the previous launcher is kept"
+        );
+        assert_eq!(
+            read(&install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw")),
+            "my build",
+            "the compiled game is kept"
+        );
+        // The new launcher started and wrote its marker beside itself.
+        let started = install.join("started.txt");
+        for _ in 0..100 {
+            if started.is_file() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(
+            read(&started).trim(),
+            "started",
+            "the new launcher was started"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A real release archive, when one is given: it is served from this machine and goes through every check the
+    /// updater makes before it installs anything — pick, size, SHA-256, `tar -xzf`, and the launcher's stamp. Nothing is
+    /// installed, so the real launcher is not started. Ignored by default because a release archive is 170 MB and not in
+    /// the repository: `EW_E2E_ARCHIVE=<path> EW_E2E_COMMIT=<40 hex> cargo test … -- --ignored`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_real_archive_passes_the_linux_update_checks() {
+        let archive = std::env::var("EW_E2E_ARCHIVE").expect("EW_E2E_ARCHIVE=<archive path>");
+        let commit = std::env::var("EW_E2E_COMMIT").expect("EW_E2E_COMMIT=<40 hex>");
+        let archive = PathBuf::from(archive);
+        let name = archive
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .expect("the archive has a name");
+        assert!(
+            name.ends_with(LINUX_ASSET_SUFFIX),
+            "the updater picks only {LINUX_ASSET_SUFFIX} archives, and this is {name}"
+        );
+        let bytes = std::fs::read(&archive).unwrap();
+        let sha = sha256_file(&archive).unwrap();
+        let port = serve_once(bytes.clone());
+        let json = format!(
+            r#"{{
+                "tag_name": "v9.9.9",
+                "assets": [
+                    {{"name": "{name}", "size": {}, "digest": "sha256:{sha}",
+                      "browser_download_url": "http://127.0.0.1:{port}/{name}"}}
+                ]
+            }}"#,
+            bytes.len()
+        );
+        let release = release_from_json(json.as_bytes()).unwrap();
+        let root = std::env::temp_dir().join(format!("ew-e2e-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = download(&release, &root)
+            .unwrap_or_else(|e| panic!("the real archive did not pass the checks: {e}"));
+        assert_eq!(
+            launcher_stamp(&exe).unwrap(),
+            commit,
+            "the archive's launcher is built from the expected commit"
+        );
+        assert!(exe.file_name().is_some_and(|n| n == "EmblemWeave"));
+        println!("archive {}, launcher stamp {commit}", sha);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
