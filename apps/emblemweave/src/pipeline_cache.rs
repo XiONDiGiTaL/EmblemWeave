@@ -199,7 +199,7 @@ impl PipelineCacheManager {
         let content = fs::read(path)?;
         let mut hasher = Sha256::new();
         hasher.update(&content);
-        let sha256 = format!("{:x}", hasher.finalize());
+        let sha256 = ew_format::hex(hasher.finalize());
 
         // Check if already in inventory
         if self.inventory.entries.contains_key(&sha256) {
@@ -482,7 +482,7 @@ pub fn migrate_cache_on_promote(
         let content = fs::read(&runtime_cache)?;
         let mut hasher = Sha256::new();
         hasher.update(&content);
-        let sha256 = format!("{:x}", hasher.finalize());
+        let sha256 = ew_format::hex(hasher.finalize());
 
         // Migrate to build directory
         return cache_manager.migrate_to_build(&sha256, &build).map(Some);

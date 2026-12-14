@@ -228,7 +228,7 @@ impl ObjectLiftStoreManager {
         let content = fs::read(source_path)?;
         let mut hasher = Sha256::new();
         hasher.update(&content);
-        let sha256 = format!("{:x}", hasher.finalize());
+        let sha256 = ew_format::hex(hasher.finalize());
 
         // Check if already exists
         if let Some(meta) = self.objects.get_mut(&sha256) {
@@ -403,7 +403,7 @@ impl ObjectLiftStoreManager {
             hasher.update(k.as_bytes());
             hasher.update(v.as_bytes());
         }
-        let lift_hash = format!("{:x}", hasher.finalize());
+        let lift_hash = ew_format::hex(hasher.finalize());
 
         // Check if lift already exists and is valid
         if let Some(existing) = self.lifts.get(&lift_hash) {
@@ -1046,7 +1046,7 @@ mod phase_d_tests {
         let content = fs::read(&content_path).unwrap();
         let mut hasher = Sha256::new();
         hasher.update(&content);
-        let computed_hash = format!("{:x}", hasher.finalize());
+        let computed_hash = ew_format::hex(hasher.finalize());
         assert_eq!(computed_hash, hash);
     }
 
