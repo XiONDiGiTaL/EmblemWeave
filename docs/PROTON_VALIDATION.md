@@ -11,6 +11,37 @@ copy of the launcher, starts it, and afterwards pulls out the three pieces of
 evidence below into a report you can attach to the issue. You do the GUI part:
 choosing the folder, pressing Play, saving in game.
 
+## Status on 0.1.47: what is verified, and what is BLOCKED
+
+This table is the record the release notes must follow. A row marked BLOCKED has
+no recorded run, so no page, note or release text may say it works.
+
+| Check | Status | Evidence or reason |
+|---|---|---|
+| Native Linux launcher builds and starts | **PASS** | `cargo build -p emblemweave --release`; the window opens and draws the Overview |
+| Native Linux engine builds | **PASS** | ELF 64-bit x86-64 `fefw`, built on the Linux test machine |
+| Game builds from the provided files on Linux | **PASS** | ExeFS prepared, 12,088 shader blocks translated and validated, `result=pass` |
+| Game launches on native Linux | **PASS** | `--play` reported presented frames at 60 fps |
+| Cheats on native Linux | **PASS** | `cheat_write=yes`; the value was written and restored |
+| Trinity Core on native Linux | **PASS** | static ELF `trinity-compat` payload present and loaded |
+| Windows launcher under **Wine** | **BLOCKED** | no Windows launcher binary in this checkout, and no mingw or MSVC toolchain to build one; `wine` itself is installed |
+| Windows launcher under **Proton** | **BLOCKED** | no Proton and no `umu-run` installed, and no Windows launcher binary to run |
+| Windows engine build and launch | **BLOCKED** | no Windows host on the test machine |
+| Controller input on Linux | **NOT RUN** | no controller test has been recorded |
+| Steam Deck Game Mode | **NOT RUN** | the harness needs a terminal and a desktop session |
+
+What the code does provide, and what a future run has to prove:
+
+- The launcher picks a runner in this order: `EMBLEMWEAVE_LINUX_RUNNER`, Steam's
+  Proton, `umu-run`, then `wine`. This is code, not a tested result.
+- The Windows engine gets `Z:` paths for its `fefw.ini`; the native engine gets
+  plain Linux paths. This is code, not a tested result.
+- `tools/proton_validation.sh` is the harness that turns one desktop run into
+  the evidence table below. It has not been run for 0.1.47.
+
+Until a run is recorded, the honest sentence for any release note is:
+**Wine and Proton are not verified for 0.1.47.**
+
 ## What the harness does, and does not do
 
 - **It never touches your real saves.** The launcher is copied into a scratch

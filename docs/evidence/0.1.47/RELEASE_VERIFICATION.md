@@ -6,6 +6,27 @@
 prove. No tag, no GitHub release and no E: drive update were made, because the acceptance list
 below is not met. Nothing in this page claims otherwise.
 
+## Wine and Proton: not verified
+
+No Wine or Proton run is recorded for 0.1.47. The Linux test machine has `wine`
+installed, but it has no Windows launcher binary, no mingw or MSVC toolchain to
+build one, and no Proton or `umu-run`. A row marked BLOCKED below has no run
+behind it, so no release note may say it works.
+
+| Check | Status | Reason |
+| --- | --- | --- |
+| Windows launcher under Wine | **BLOCKED** | no Windows launcher binary; no mingw or MSVC to build one |
+| Windows launcher under Proton | **BLOCKED** | no Proton and no `umu-run` installed; no Windows launcher binary |
+| Windows engine build and launch | **BLOCKED** | no Windows host |
+| Native Linux launcher, engine, game build, launch, cheats, Trinity Core | **PASS** | see the acceptance table below and `docs/PROTON_VALIDATION.md` |
+| Controller input on Linux | **NOT RUN** | no controller test recorded |
+| Steam Deck Game Mode | **NOT RUN** | needs a terminal and a desktop session |
+
+The runner order (`EMBLEMWEAVE_LINUX_RUNNER`, Steam Proton, `umu-run`, `wine`)
+and the `Z:` path translation for the Windows engine are code paths, not tested
+results. The harness that would produce the evidence is
+`tools/proton_validation.sh`; it has not been run for 0.1.47.
+
 ## What this pass changed
 
 | Change | File | Status |

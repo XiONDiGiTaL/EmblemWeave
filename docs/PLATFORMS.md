@@ -1,14 +1,16 @@
 # Platforms
 
-The supported EmblemWeave release runs on Windows. A native Linux launcher is experimental, and the runtime
-library now builds on Linux; the graphics shell and the game executable do not. This page is the audit of what
-ties the project to Windows, what has been separated out so a build for another system cannot do the Windows
-thing by accident, and what is still Windows-only. The plan for Linux, including what has been built and run
-already and what has not, is [LINUX.md](LINUX.md).
+EmblemWeave has three execution paths: native Windows, the Windows launcher under Wine or Proton, and the
+native Linux launcher with the native Linux engine. This page is the audit of what ties the project to Windows,
+what has been separated out so a build for another system cannot do the Windows thing by accident, and what is
+still Windows-only. The plan for Linux, including what has been built and run already and what has not, is
+[LINUX.md](LINUX.md).
 
 The launcher builds and its full test suite runs on Linux (`cargo test -p emblemweave --locked`, 658 passed on
-rustc 1.100.1). That is not a claim that the game plays there: the launcher's Play path starts the Windows engine
-through Proton, and the native engine still has no graphics shell or game executable.
+rustc 1.100.1). The native Linux engine also builds and the game runs from it: on the Linux test machine the
+first `--play` prepared the ExeFS, translated and validated 12,088 shader blocks, started the game and presented
+frames at 60 fps. The Wine and Proton path has no recorded run; see the status table in
+[PROTON_VALIDATION.md](PROTON_VALIDATION.md#status-on-0147-what-is-verified-and-what-is-blocked).
 
 ## What the launcher asks the operating system for
 
@@ -118,8 +120,14 @@ that has to agree between the two.
   with both `unzip` and Python's `zipfile` with every nested path intact (see [PACKAGE.md](PACKAGE.md)).
 * Verified since: the release launcher builds natively on Ubuntu 26.04 and runs (a 1440x900 window, a normal
   close, and `data/config.json` written); the Linux archive is packaged, checksum-verified, reproducibly built and
-  re-run from a fresh extraction. The Play path starts the Windows engine through Proton; the *engine* still does
-  not build for Linux.
-* Not verified: the engine on Linux (it does not build), a Proton session on a real Steam installation, SteamOS
-  and Steam Deck, and any Vulkan presentation outside Windows.
-* Not claimed: native Linux support. [LINUX.md](LINUX.md) is a plan with verified pieces in it, not a release.
+  re-run from a fresh extraction.
+* Verified on the Linux test machine: the native engine builds as an ELF x86-64 binary; the game builds from the
+  provided files (ExeFS, shader corpus, 12,088 blocks translated and validated); it launches and presents frames
+  at 60 fps; cheats write and restore a value; the Trinity Core ELF payload loads.
+* **BLOCKED:** the Windows launcher under Wine and under Proton. The test machine has `wine`, but no Windows
+  launcher binary, no mingw or MSVC toolchain to build one, and no Proton or `umu-run`. No run is recorded, so no
+  page may say it works.
+* **BLOCKED:** a native Windows build and launch in this pass. No Windows host was available.
+* Not run: controller input on Linux, SteamOS and Steam Deck Game Mode, and a long-session frame-pacing test.
+* Not claimed: Wine or Proton compatibility for 0.1.47. The runner order and the `Z:` path translation are code
+  paths, not tested results.
