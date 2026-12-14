@@ -904,6 +904,15 @@ pub fn pythons() -> Vec<Py> {
             }
         }
     }
+    if cfg!(not(windows)) {
+        // The environment `linux::lifter_python` makes in the launcher's data folder on the first build of a
+        // package that carries no venv. After that first build this check reports it, not a system Python.
+        if let Some(path) = crate::config::Config::dir().map(|d| d.join("tools/pyenv/bin/python")) {
+            if path.is_file() {
+                candidates.push((path, Vec::new()));
+            }
+        }
+    }
     if cfg!(windows) {
         candidates.push((PathBuf::from("python"), Vec::new()));
         candidates.push((PathBuf::from("py"), vec!["-3"]));

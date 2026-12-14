@@ -57,6 +57,70 @@ fn python_for(root: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "Python 3 is not on PATH; install it and try again.".into())
 }
 
+/// A Python the lifter can run. A package carries the build sources and `recomp/requirements-player.txt`
+/// but no environment, so this makes one in the launcher's data folder and installs the four packages the
+/// lifter imports (capstone, lz4, zbic, zstandard) on the first build. The same environment serves the
+/// shader tools, so a clean extraction of a package can build the game with no setup step.
+fn lifter_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
+    const IMPORTS: &str = "import capstone, lz4, zbic, zstandard";
+    fn usable(python: &Path) -> bool {
+        Command::new(python)
+            .args(["-I", "-c", IMPORTS])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    if let Ok(documented) = python_for(root) {
+        if usable(&documented) {
+            return Ok(documented);
+        }
+    }
+    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    let env = data.join("tools/pyenv");
+    let python = env.join("bin/python");
+    if usable(&python) {
+        return Ok(python);
+    }
+    let base = python_for(root)?;
+    if !python.is_file() {
+        ctx.log(format!(
+            "making the Python environment the build needs: {}",
+            env.display()
+        ));
+        let mut cmd = Command::new(&base);
+        cmd.arg("-m").arg("venv").arg(&env);
+        run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
+            format!(
+                "{e}. The build needs a Python environment it can fill; install python3-venv and try again"
+            )
+        })?;
+    }
+    let requirements = root.join("recomp/requirements-player.txt");
+    let mut cmd = Command::new(&python);
+    cmd.args([
+        "-m",
+        "pip",
+        "install",
+        "--quiet",
+        "--disable-pip-version-check",
+    ]);
+    if requirements.is_file() {
+        cmd.arg("-r").arg(&requirements);
+    } else {
+        cmd.args(["capstone", "lz4", "zbic", "zstandard"]);
+    }
+    run_logged(ctx, "install the build's Python packages", &mut cmd)?;
+    if !usable(&python) {
+        return Err(format!(
+            "{} cannot import capstone, lz4, zbic and zstandard after the install; the lifter needs all four",
+            python.display()
+        ));
+    }
+    Ok(python)
+}
+
 /// A Python the shader extractor can run. It imports `lz4` and `zstandard` while it reads the
 /// dump, and a bare `python3` has neither. The documented venv is used when it is there;
 /// otherwise one is made in the launcher's data folder and the player requirements are
@@ -1056,7 +1120,7 @@ pub fn build_native(
     let game_build = build.join("game");
     std::fs::create_dir_all(&game_build)
         .map_err(|e| format!("creating {}: {e}", game_build.display()))?;
-    let python = python_for(root)?;
+    let python = lifter_python(ctx, root)?;
     let script = root.join("recomp/scripts/build_game.sh");
     if !script.is_file() {
         return Err(format!(

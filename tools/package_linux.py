@@ -480,6 +480,20 @@ def main(argv: list[str] | None = None) -> int:
             stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fonts",
         )
 
+        if args.native:
+            # A native package can build the game on the player's machine, so it carries what that build
+            # reads: the lifter, the CMake project and the runtime it links. Build products, caches and
+            # the developer's virtual environment are not release files. The launcher makes the Python
+            # environment from recomp/requirements-player.txt on the first build, so a clean extraction
+            # needs no setup step.
+            def is_build_output(rel: Path) -> bool:
+                if set(rel.parts) & {"build", "work", "CMakeFiles", "_deps", "__pycache__", ".venv", ".git"}:
+                    return True
+                return rel.suffix.lower() in {".o", ".obj", ".a", ".lib", ".pdb", ".ilk"}
+
+            for rel in ("runtime", "recomp", "game-build"):
+                copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel, skip=is_build_output)
+
         # Shader caches are optional: a full Windows build's spirv folder can be
         # well over a gigabyte, and the runtime rebuilds what it needs. ReShade
         # presets are small and are part of the launcher's Graphics page.
