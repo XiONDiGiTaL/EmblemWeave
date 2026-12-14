@@ -201,6 +201,20 @@ def same_lines(left: str, right: str) -> bool:
     return sorted(left.splitlines()) == sorted(right.splitlines())
 
 
+def sums_inputs(*, state: str, files: list[str], on_release: list[str]) -> list[str]:
+    """The files whose hashes the merged checksum file must state.
+
+    A draft is replaced in full, so every file this run built needs its new hash, whether or
+    not the draft already carried a file of that name. A live release uploads only the files
+    it lacks, so only those change.
+    """
+    rebuilt = [path for path in files if Path(path).name != SUMS]
+    if state in ("missing", "draft"):
+        return rebuilt
+    have = set(on_release)
+    return [path for path in rebuilt if Path(path).name not in have]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tag", required=True, help="release tag, such as v0.1.47")
@@ -231,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ReleaseError(f"the release has {SUMS} but it could not be downloaded")
             sums_path = dist / SUMS
             if sums_path.is_file():
-                merged = merged_into(sums_path, keep, [path for path in files if Path(path).name not in set(on_release)])
+                merged = merged_into(sums_path, keep, sums_inputs(state=state, files=files, on_release=on_release))
                 already = same_lines(merged, keep.read_text(encoding="ascii"))
             else:
                 raise ReleaseError(f"the release has {SUMS} but {sums_path} does not")

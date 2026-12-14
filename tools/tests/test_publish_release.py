@@ -169,6 +169,31 @@ class MergeTests(unittest.TestCase):
         publish_release.merged_into(self.sums, self.keep, [])
         self.assertIn(released_zip, self.sums.read_text(encoding="ascii"))
 
+    def test_a_draft_merges_every_file_this_run_rebuilt(self):
+        inputs = publish_release.sums_inputs(state="draft", files=FILES, on_release=NAMES)
+        self.assertEqual([Path(p).name for p in inputs], [n for n in NAMES if n != "SHA256SUMS"])
+
+    def test_a_live_release_merges_only_the_files_it_adds(self):
+        on_release = [n for n in NAMES if n != "release-manifest.json"]
+        inputs = publish_release.sums_inputs(state="published", files=FILES, on_release=on_release)
+        self.assertEqual([Path(p).name for p in inputs], ["release-manifest.json"])
+
+    def test_a_draft_that_already_has_every_file_gets_fresh_hashes(self):
+        old_zip = "a" * 64
+        released_archive = "b" * 64
+        self.keep.write_text(
+            f"{old_zip} *EmblemWeave-v0.1.47-windows-x64.zip\n"
+            f"{released_archive} *{LINUX}\n",
+            encoding="ascii",
+        )
+        files = [str(self.zip), str(self.dist / "SHA256SUMS")]
+        inputs = publish_release.sums_inputs(state="draft", files=files, on_release=["EmblemWeave-v0.1.47-windows-x64.zip", "SHA256SUMS"])
+        publish_release.merged_into(self.sums, self.keep, inputs)
+        text = self.sums.read_text(encoding="ascii")
+        self.assertNotIn(old_zip, text, "the draft's old line for a file this run rebuilt is replaced")
+        self.assertIn(f"{publish_release.release_sums.sha256_file(self.zip)} *EmblemWeave-v0.1.47-windows-x64.zip", text)
+        self.assertIn(f"{released_archive} *{LINUX}", text, "the Linux line the release carries stays")
+
     def test_local_files_lists_archives_manifest_and_checksums(self):
         dist = self.base / "other-dist"
         dist.mkdir()
