@@ -145,7 +145,7 @@ commit, budget and driver allocations.
 **Dependencies and risks.** The game may leak independently of the preset; a
 lower resolution can shift a bottleneck from GPU memory to CPU; driver
 allocations are not fully controllable; results on one handheld do not
-generalise to every shared-memory device.
+generalize to every shared-memory device.
 
 **Effort.** M.
 

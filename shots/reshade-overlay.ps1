@@ -24,7 +24,7 @@ $r = New-Object Win+RECT
 [Win]::GetWindowRect($h, [ref]$r) | Out-Null
 $x = [int](($r.Left + $r.Right) / 2)
 $y = [int](($r.Top + $r.Bottom) / 2)
-Write-Output ("window " + $h + " centre " + $x + "," + $y)
+Write-Output ("window " + $h + " center " + $x + "," + $y)
 [Win]::ShowWindow($h, 9) | Out-Null
 [Win]::SetCursorPos($x, $y) | Out-Null
 Start-Sleep -Milliseconds 300

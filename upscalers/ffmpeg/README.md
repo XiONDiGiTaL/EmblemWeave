@@ -26,7 +26,7 @@ FFmpeg's libavcodec major is 62 and libavutil major is 60, which is the ABI the 
 against. A different major pair is refused with a log line and the engine falls back to its built-in
 dav1d decoder.
 
-## Licence and source
+## License and source
 
 FFmpeg is free software. This GPL build is distributed under the GNU General Public License,
 version 2 or later; `LICENSE.txt` is the GPLv3 text that applies to this distribution, and
@@ -42,7 +42,7 @@ Corresponding source and build information:
   <https://github.com/BtbN/FFmpeg-Builds>
 - GPL components in this build include libx264
   (<https://code.videolan.org/videolan/x264>) and libx265
-  (<https://bitbucket.org/multicoreware/x265_git>). Their own source and licence notices are
+  (<https://bitbucket.org/multicoreware/x265_git>). Their own source and license notices are
   available from those projects and are identified by the build scripts above.
 
 `SHA256SUMS` contains the hashes of the three DLLs. The release packaging script checks these files
