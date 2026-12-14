@@ -1118,6 +1118,10 @@ impl App {
         if updater::managed_by_recomplauncher() {
             return;
         }
+        if !updater::install_supported() {
+            self.notify(updater::INSTALL_UNAVAILABLE, Tone::Warn);
+            return;
+        }
         let UpdateState::Ready(release) = self.update.state.clone() else {
             return;
         };

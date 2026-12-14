@@ -590,14 +590,13 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
 
         match app.update.state.clone() {
             UpdateState::Idle => {
-                ui.label(
-                    crate::i18n::text(
-                        "The launcher checks GitHub for a newer release and installs it in place. It replaces the launcher, the docs and the \
-                         engine sources; your data, saves, built game, fetched tools and portable-storage choice are kept.",
-                    )
-                    .size(12.5)
-                    .color(p.muted),
-                );
+                let text = if updater::install_supported() {
+                    "The launcher checks GitHub for a newer release and installs it in place. It replaces the launcher, the docs and the \
+                     engine sources; your data, saves, built game, fetched tools and portable-storage choice are kept."
+                } else {
+                    updater::INSTALL_UNAVAILABLE
+                };
+                ui.label(crate::i18n::text(text).size(12.5).color(p.muted));
             }
             UpdateState::Checking => {
                 widgets::status_line(
@@ -616,6 +615,13 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     "You are on the newest release",
                     &format!("{tag} is the newest published release."),
                 );
+                if !updater::install_supported() {
+                    ui.label(
+                        crate::i18n::text(updater::INSTALL_UNAVAILABLE)
+                            .size(12.0)
+                            .color(p.muted),
+                    );
+                }
             }
             UpdateState::Failed(e) => {
                 widgets::status_line(
@@ -659,9 +665,11 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     ),
                 );
                 ui.add_space(theme::SPACE_S);
+                let can_install = updater::install_supported();
                 ui.horizontal_wrapped(|ui| {
-                    if widgets::primary_button(ui, p, "Download and install", rel.asset.is_some())
-                        .clicked()
+                    if can_install
+                        && widgets::primary_button(ui, p, "Download and install", rel.asset.is_some())
+                            .clicked()
                     {
                         app.install_update();
                     }
@@ -674,7 +682,13 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                         app.notify(format!("Skipped {}; undo it above", rel.tag), Tone::Neutral);
                     }
                 });
-                if rel.asset.is_none() {
+                if !can_install {
+                    ui.label(
+                        crate::i18n::text(updater::INSTALL_UNAVAILABLE)
+                            .size(12.0)
+                            .color(p.warn),
+                    );
+                } else if rel.asset.is_none() {
                     ui.label(
                         crate::i18n::text(
                             "That release has no Windows download; use the release page.",

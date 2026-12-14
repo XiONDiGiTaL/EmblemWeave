@@ -21,6 +21,18 @@ pub const REPO: &str = "XiONDiGiTaL/EmblemWeave";
 /// The asset name a Windows build is published under.
 pub const ASSET_SUFFIX: &str = "-windows-x64.zip";
 
+/// Whether this launcher can install a release itself. The download is a Windows zip, unpacked with Windows' own
+/// `tar`, and the swap waits for a running `EmblemWeave.exe` to exit; none of that exists off Windows. Everywhere
+/// else the About card shows the release page instead of an install button.
+pub fn install_supported() -> bool {
+    cfg!(windows)
+}
+
+/// What the card says where [`install_supported`] is false. It names the archive and the page, so a Linux reader
+/// knows what to do with the release.
+pub const INSTALL_UNAVAILABLE: &str = "This launcher installs updates on Windows only. On Linux, download the new \
+     archive from the releases page and unpack it over this copy; your data and saves are kept.";
+
 /// One file attached to a release, with the size and SHA-256 GitHub records for it when the response carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
@@ -510,6 +522,9 @@ fn verify_download(zip: &Path, release: &Release) -> Result<(), String> {
 /// Download a release's zip, check it against the hash the release publishes, and unpack its executable into `dir`,
 /// returning the unpacked `EmblemWeave.exe`. A zip that does not match is deleted and never unpacked.
 pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
+    if !install_supported() {
+        return Err(INSTALL_UNAVAILABLE.into());
+    }
     let asset = release
         .asset
         .as_ref()
@@ -651,6 +666,9 @@ pub fn install(
     keep_previous: bool,
     release_tag: &str,
 ) -> Result<(), String> {
+    if !install_supported() {
+        return Err(INSTALL_UNAVAILABLE.into());
+    }
     let target = current_exe().ok_or("the launcher's own path is unknown")?;
     let staged = install_into(
         new_exe,
@@ -941,6 +959,93 @@ mod tests {
         assert!(!with(None));
         assert!(!with(Some("")));
         assert!(!with(Some("0")));
+    }
+
+    /// Trimmed from `https://api.github.com/repos/XiONDiGiTaL/EmblemWeave/releases/latest` on 2026-12-14, with the
+    /// asset list, the digests and the notes' hash line kept as GitHub returned them.
+    const V0_1_46: &str = r#"{
+        "tag_name": "v0.1.46",
+        "html_url": "https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.46",
+        "body": "`sha256` of the zip: `986105cd99818c88f142ee7f74fd5fdce1d691dfa60009a5f85ecdfb3ede4568`",
+        "assets": [
+            {"name": "EmblemWeave-v0.1.46-linux-x64-launcher.tar.gz", "size": 60785642,
+             "browser_download_url": "https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.46/EmblemWeave-v0.1.46-linux-x64-launcher.tar.gz",
+             "digest": "sha256:7d4b3b6504d7ee24c4fa7822a3d697369bb1e7e65a551de606e4861c816b686e"},
+            {"name": "EmblemWeave-v0.1.46-shader-translator-linux-x64.tar.gz", "size": 34134776,
+             "browser_download_url": "https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.46/EmblemWeave-v0.1.46-shader-translator-linux-x64.tar.gz",
+             "digest": "sha256:63ff3a534507b06cbd2bfaf36c9fdef314540840d14e5859863ee2da259b15ff"},
+            {"name": "EmblemWeave-v0.1.46-windows-x64.zip", "size": 100426016,
+             "browser_download_url": "https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.46/EmblemWeave-v0.1.46-windows-x64.zip",
+             "digest": "sha256:986105cd99818c88f142ee7f74fd5fdce1d691dfa60009a5f85ecdfb3ede4568"},
+            {"name": "release-manifest.json", "size": 417495,
+             "browser_download_url": "https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.46/release-manifest.json",
+             "digest": "sha256:4299ae243833294e2c31e667145a349a84d2b8d7409536eeb00e633099430ead"},
+            {"name": "SHA256SUMS", "size": 423,
+             "browser_download_url": "https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.46/SHA256SUMS",
+             "digest": "sha256:6de95dc75f919a210f1773bde767c825ac37aeb42bee36ff586fce33a90920ea"}
+        ]
+    }"#;
+
+    #[test]
+    fn the_published_0_1_46_metadata_is_read_the_way_the_updater_expects() {
+        let rel = release_from_json(V0_1_46.as_bytes()).unwrap();
+        assert_eq!(rel.tag, "v0.1.46");
+        assert_eq!(rel.version, Some((0, 1, 46)));
+        // A 0.1.47 tag is newer than the running 0.1.46, so the release is offered.
+        assert!(is_newer("v0.1.47", rel.version.unwrap()));
+        assert!(!is_newer("v0.1.46", rel.version.unwrap()));
+        // The installable asset is the Windows zip, with GitHub's own digest for it.
+        let asset = rel.asset.expect("the Windows zip");
+        assert_eq!(asset.name, "EmblemWeave-v0.1.46-windows-x64.zip");
+        assert_eq!(asset.size, Some(100426016));
+        assert_eq!(
+            asset.sha256.as_deref(),
+            Some("986105cd99818c88f142ee7f74fd5fdce1d691dfa60009a5f85ecdfb3ede4568")
+        );
+        assert!(rel.manifest.is_some(), "release-manifest.json is found");
+    }
+
+    #[test]
+    fn the_notes_hash_is_used_when_github_records_no_digest() {
+        let without = V0_1_46.replace(
+            ",\n             \"digest\": \"sha256:986105cd99818c88f142ee7f74fd5fdce1d691dfa60009a5f85ecdfb3ede4568\"",
+            "",
+        );
+        // The hash now appears once only: in the notes, not in the asset.
+        assert_eq!(without.matches("986105cd").count(), 1, "the digest was removed");
+        let rel = release_from_json(without.as_bytes()).unwrap();
+        assert_eq!(
+            rel.asset.unwrap().sha256.as_deref(),
+            Some("986105cd99818c88f142ee7f74fd5fdce1d691dfa60009a5f85ecdfb3ede4568")
+        );
+    }
+
+    #[test]
+    fn a_release_with_no_windows_zip_has_no_installable_asset() {
+        // The updater installs the Windows zip only. A release that carries Linux archives alone is offered as a page
+        // link, not as an install, because `download` has no Linux path.
+        let linux_only = V0_1_46
+            .replace("v0.1.46", "v0.1.47")
+            .replace("EmblemWeave-v0.1.47-windows-x64.zip", "EmblemWeave-v0.1.47-linux-x64.tar.gz");
+        let rel = release_from_json(linux_only.as_bytes()).unwrap();
+        assert_eq!(rel.version, Some((0, 1, 47)));
+        assert!(rel.asset.is_none());
+    }
+
+    #[test]
+    fn an_install_is_refused_where_no_windows_exe_can_run() {
+        if install_supported() {
+            return; // this machine installs updates itself; the refusal is for the others
+        }
+        let rel = release_from_json(V0_1_46.as_bytes()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ew-update-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(download(&rel, &dir).unwrap_err(), INSTALL_UNAVAILABLE);
+        assert!(!dir.exists(), "nothing is downloaded and no folder is made");
+        assert_eq!(
+            install(&dir.join("EmblemWeave.exe"), None, false, "v0.1.46").unwrap_err(),
+            INSTALL_UNAVAILABLE
+        );
     }
 
     #[test]
