@@ -89,6 +89,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let missing_lines = deps::install_lines(&rows);
     let manual = deps::manual_fixes(&rows);
     let all_ready = blocking.is_empty();
+    // A row the build fills in later is not found yet, so the drawer must not say it is.
+    let first_build = rows
+        .iter()
+        .any(|r| matches!(r.status, Status::FirstBuild { .. }));
     let fetch = crate::portable::fetch_status();
 
     if fetch.running {
@@ -275,7 +279,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         &p,
         "dependencies",
         "All dependencies",
-        if all_ready {
+        if first_build {
+            "everything found; one step on the first build"
+        } else if all_ready {
             "everything found"
         } else {
             "detailed matrix"

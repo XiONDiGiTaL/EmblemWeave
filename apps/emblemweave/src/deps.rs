@@ -1264,7 +1264,7 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                             .unwrap_or_else(|| "the launcher's data folder".into());
                         Status::FirstBuild {
                             why: format!(
-                                "installed on the first build: it makes {env} and adds capstone, lz4, zbic and zstandard"
+                                "The first build makes {env} and installs capstone, lz4, zbic and zstandard into it."
                             ),
                         }
                     }
