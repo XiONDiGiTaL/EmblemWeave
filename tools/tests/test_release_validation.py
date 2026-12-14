@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import stat
 import sys
+import tarfile
 import tempfile
 import unittest
 import warnings
@@ -327,6 +328,60 @@ class EngineTreeTests(unittest.TestCase):
             "tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt",
         ):
             self.assertIn(name, allowed)
+
+
+class LauncherStampTests(unittest.TestCase):
+    """An archive is traced to a commit by reading the launcher's stamp after the fact."""
+
+    SHA = "1f306b4ef477ddbca7f06b7b84d212c1dc4b2b54"
+
+    def tar(self, tmp: str, launcher: bytes | None) -> str:
+        path = str(Path(tmp) / "EmblemWeave-v9.9.9-linux-x64.tar.gz")
+        body = launcher if launcher is not None else b"\x7fELF" + f"ew-build-commit:{self.SHA}".encode()
+        with tarfile.open(path, "w:gz") as t:
+            info = tarfile.TarInfo("EmblemWeave-v9.9.9-linux-x64/EmblemWeave")
+            info.size = len(body)
+            info.mode = 0o755
+            import io
+
+            t.addfile(info, io.BytesIO(body))
+        return path
+
+    def test_the_stamp_is_read_from_the_packed_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            problem, stamp = verify_archive.launcher_stamp_problem(self.tar(tmp, None))
+            self.assertIsNone(problem)
+            self.assertEqual(stamp, self.SHA)
+
+    def test_a_short_expected_commit_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.tar(tmp, None)
+            problem, stamp = verify_archive.launcher_stamp_problem(path, self.SHA[:12])
+            self.assertIsNone(problem)
+            self.assertEqual(stamp, self.SHA)
+
+    def test_a_different_expected_commit_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            problem, _ = verify_archive.launcher_stamp_problem(self.tar(tmp, None), "0" * 40)
+            self.assertIsNotNone(problem)
+            self.assertIn(self.SHA, problem)
+            self.assertIn("expected commit", problem)
+
+    def test_a_launcher_without_a_stamp_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            problem, stamp = verify_archive.launcher_stamp_problem(
+                self.tar(tmp, b"\x7fELF" + b"\0" * 200)
+            )
+            self.assertIsNotNone(problem)
+            self.assertIn("no ew-build-commit stamp", problem)
+            self.assertIsNone(stamp)
+
+    def test_a_windows_zip_has_no_native_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = make_zip(Path(tmp) / "EmblemWeave-v9.9.9-windows-x64.zip", [(PREFIX + "EmblemWeave.exe", b"MZ")])
+            problem, stamp = verify_archive.launcher_stamp_problem(str(path))
+            self.assertIsNone(problem)
+            self.assertIsNone(stamp)
 
 
 if __name__ == "__main__":

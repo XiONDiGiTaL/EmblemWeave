@@ -77,6 +77,53 @@ def problems_for_name(name, where):
     return out
 
 
+# The stamp `apps/emblemweave/build.rs` writes into the launcher. Reading it from
+# the packed archive ties the file a player runs to a commit, after the fact.
+STAMP = re.compile(rb'ew-build-commit:([0-9a-f]{40})')
+
+
+def read_launcher(path):
+    """(name, bytes) of the native Linux launcher inside the archive, or (None, None).
+
+    A Windows zip has `EmblemWeave.exe` and no such file, so it answers (None, None)
+    and the stamp check does not apply to it.
+    """
+    if path.endswith('.zip'):
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if not info.is_dir() and info.filename.rsplit('/', 1)[-1] == 'EmblemWeave':
+                    return info.filename, z.read(info)
+        return None, None
+    opener = gzip.open if path.endswith(('.gz', '.tgz')) else open
+    with opener(path, 'rb') as raw, tarfile.open(fileobj=raw, mode='r:') as t:
+        for m in t.getmembers():
+            if m.isfile() and m.name.rsplit('/', 1)[-1] == 'EmblemWeave':
+                handle = t.extractfile(m)
+                return m.name, (handle.read() if handle else b'')
+    return None, None
+
+
+def launcher_stamp_problem(path, expect=''):
+    """(problem or None, stamp or None) for the launcher this archive carries.
+
+    A hand-built or CI-built archive has to pass the same check after packing that
+    the packager runs before it: an archive whose launcher carries no commit, or a
+    different one than expected, ships behaviour nobody can trace.
+    """
+    name, data = read_launcher(path)
+    if name is None:
+        return None, None
+    found = STAMP.search(data)
+    if not found:
+        return (f'{path}: the launcher {name!r} carries no ew-build-commit stamp, so nothing ties the '
+                'archive to a commit; rebuild the launcher and pack again'), None
+    stamp = found.group(1).decode('ascii')
+    wanted = (expect or '').strip().lower()
+    if wanted and not (stamp.startswith(wanted) or wanted.startswith(stamp)):
+        return (f'{path}: the launcher was built from {stamp}, but the expected commit is {expect}'), stamp
+    return None, stamp
+
+
 def check_zip(path, extract, required):
     problems, files, dirs, names, normalized, seen = [], {}, set(), {}, {}, set()
     with zipfile.ZipFile(path) as z:
@@ -202,6 +249,8 @@ def main():
     ap.add_argument('archives', nargs='+')
     ap.add_argument('--require', action='append', default=[], help='a path the archive must ship (repeatable)')
     ap.add_argument('--extract', default='', help='unpack here and check every file arrived')
+    ap.add_argument('--expect-commit', default='',
+                    help='the commit the archived launcher must say it was built from (full or short sha)')
     args = ap.parse_args()
     bad = 0
     for a in args.archives:
@@ -217,6 +266,9 @@ def main():
             print(f'{a}: unknown archive type (zip, tar, tar.gz or tgz)')
             bad += 1
             continue
+        stamp_problem, stamp = launcher_stamp_problem(a, args.expect_commit)
+        if stamp_problem:
+            problems.append(stamp_problem)
         if problems:
             print(f'{a}: {len(problems)} problem(s)')
             for p in problems[:40]:
@@ -225,7 +277,9 @@ def main():
                 print(f'  ... and {len(problems) - 40} more')
             bad += 1
         else:
-            print(f'{a}: ok, {n} files in {d} folders' + (f', extracted into {args.extract}' if args.extract else ''))
+            print(f'{a}: ok, {n} files in {d} folders'
+                  + (f', launcher built from {stamp}' if stamp else '')
+                  + (f', extracted into {args.extract}' if args.extract else ''))
     return 1 if bad else 0
 
 
