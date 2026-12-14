@@ -404,7 +404,7 @@ fn ensure_shader_corpus(
         .arg("--out")
         .arg(&corpus)
         .arg("--jobs")
-        .arg("4")
+        .arg(shader_jobs().to_string())
         .arg("--programs-bin")
         .arg(&programs);
     run_logged(ctx, "extract shader corpus", &mut cmd)?;
@@ -422,6 +422,20 @@ fn ensure_shader_corpus(
     }
     std::fs::write(&stamp, &romfs_id).map_err(|e| format!("writing {}: {e}", stamp.display()))?;
     Ok(corpus)
+}
+
+/// The most worker processes the shader tools get, however many cores a machine has.
+/// Past this the translator gains nothing: it then waits on the same disk and memory,
+/// and every worker costs a copy of the corpus state on a small machine.
+const SHADER_JOB_LIMIT: usize = 16;
+
+/// How many worker processes the shader tools get: the cores minus one, so the
+/// launcher and the desktop keep a core, never below 4, never above
+/// [`SHADER_JOB_LIMIT`]. A 16-core machine runs 15 instead of the old 4.
+fn shader_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().saturating_sub(1).clamp(4, SHADER_JOB_LIMIT))
+        .unwrap_or(4)
 }
 
 /// Translate every missing block and check the cache the way the Windows build
@@ -472,7 +486,7 @@ fn translate_shaders(
             .arg("--out")
             .arg(&spirv)
             .arg("--jobs")
-            .arg("4")
+            .arg(shader_jobs().to_string())
             .arg("--no-val");
         if let Err(e) = run_logged(ctx, "translate shaders", &mut cmd) {
             ctx.log(format!("translator attempt {attempt} ended early: {e}"));
@@ -526,7 +540,7 @@ fn validate_shader_cache(
         .arg("--cache")
         .arg(spirv)
         .arg("--jobs")
-        .arg("4");
+        .arg(shader_jobs().to_string());
     run_logged(ctx, "validate shaders", &mut cmd).map_err(|e| {
         format!(
             "{e}; the complete cache validation failed (see {}).",
@@ -720,7 +734,7 @@ pub fn translate_missing_shaders(
         .arg("--out")
         .arg(&out)
         .arg("--jobs")
-        .arg("4")
+        .arg(shader_jobs().to_string())
         .arg("--no-val");
     let ran = run_logged(ctx, "translate the missing shaders", &mut cmd);
     let added = absorb_translation(&out, &spirv)?;
