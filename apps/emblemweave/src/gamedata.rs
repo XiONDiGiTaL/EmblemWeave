@@ -330,7 +330,7 @@ fn compare_dump(dir: &Path, known: &KnownDump) -> (Vec<String>, Vec<String>, Vec
     for (name, want) in &known.sha256 {
         match std::fs::read(dir.join(name)) {
             Ok(bytes) => {
-                let got = format!("{:x}", sha2::Sha256::digest(&bytes));
+                let got = ew_format::hex(sha2::Sha256::digest(&bytes));
                 if &got == want {
                     same.push(name.clone());
                 } else {
@@ -2299,11 +2299,11 @@ mod tests {
         let mut sha256 = std::collections::BTreeMap::new();
         sha256.insert(
             "main".to_string(),
-            format!("{:x}", sha2::Sha256::digest(b"module bytes")),
+            ew_format::hex(sha2::Sha256::digest(b"module bytes")),
         );
         sha256.insert(
             "sdk".to_string(),
-            format!("{:x}", sha2::Sha256::digest(b"expected sdk")),
+            ew_format::hex(sha2::Sha256::digest(b"expected sdk")),
         );
         sha256.insert("rtld".to_string(), "00".repeat(32));
         let known = KnownDump {
@@ -4496,10 +4496,10 @@ mod tests {
                 .map(|n| format!("{} {}", n.name, n.process_category))
                 .unwrap_or_default();
             format!(
-                "build={:?} size={} sha256={:x} npdm={npdm:?} modules={} romfs={}",
+                "build={:?} size={} sha256={} npdm={npdm:?} modules={} romfs={}",
                 crate::patches::main_build_id(&main),
                 bytes.len(),
-                Sha256::digest(&bytes),
+                ew_format::hex(Sha256::digest(&bytes)),
                 g.modules.as_ref().map_or(0, |m| m.modules.len()),
                 g.romfs_entries
             )

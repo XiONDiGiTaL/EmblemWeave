@@ -923,7 +923,7 @@ fn safe_component(text: &str) -> String {
 }
 
 fn sha256_bytes(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    ew_format::hex(Sha256::digest(bytes))
 }
 
 fn now_secs() -> u64 {

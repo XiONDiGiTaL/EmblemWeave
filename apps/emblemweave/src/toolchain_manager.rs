@@ -1263,8 +1263,17 @@ fn version_in(tool: &ToolSpec, text: &str) -> Option<String> {
 fn compute_file_sha256(path: &Path) -> Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+    // `sha2` 0.11 no longer writes into a hasher through `std::io::Write`, so the file is read in
+    // blocks and each block is fed to the hasher.
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(ew_format::hex(hasher.finalize()))
 }
 
 /// Parse version string into numeric parts

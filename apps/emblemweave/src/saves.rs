@@ -2069,7 +2069,7 @@ fn sha256_for_manifest(path: &Path) -> Option<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(ew_format::hex(hasher.finalize()))
 }
 
 fn runtime_save_witness() -> String {
