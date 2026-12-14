@@ -850,6 +850,7 @@ pub fn install(
     engine_root: Option<&Path>,
     keep_previous: bool,
     release_tag: &str,
+    capture: Option<&Path>,
 ) -> Result<(), String> {
     if !install_supported() {
         return Err(INSTALL_UNAVAILABLE.into());
@@ -861,6 +862,7 @@ pub fn install(
         engine_root,
         keep_previous,
         release_tag,
+        capture,
         crate::engine::run_dir().as_deref(),
     )
 }
@@ -873,6 +875,7 @@ fn install_to(
     engine_root: Option<&Path>,
     keep_previous: bool,
     release_tag: &str,
+    capture: Option<&Path>,
     play: Option<&Path>,
 ) -> Result<(), String> {
     let staged = install_into(
@@ -893,11 +896,14 @@ fn install_to(
         executable(&staged)?;
         std::fs::rename(&staged, target)
             .map_err(|e| format!("replacing {}: {e}", target.display()))?;
-        Command::new(target)
-            .current_dir(target.parent().unwrap_or(Path::new(".")))
-            // Tells the new process that an update started it, so a test can have that window draw itself without
-            // changing a launch made by hand.
-            .env("EMBLEMWAVE_STARTED_BY_UPDATE", "1")
+        let mut child = Command::new(target);
+        child.current_dir(target.parent().unwrap_or(Path::new(".")));
+        // `--install-update PATH`: the new window draws itself and saves that frame, so a run can see the restart. The
+        // Windows swap script starts the launcher with no arguments, so the path is used on Linux only.
+        if let Some(path) = capture {
+            child.arg("--screenshot").arg(path);
+        }
+        child
             .spawn()
             .map_err(|e| format!("starting the new launcher: {e}"))?;
         Ok(())
@@ -1553,6 +1559,7 @@ mod tests {
             Some(&install.join("engine/fefw-recomp")),
             true,
             "v0.9.9",
+            None,
             None,
         )
         .expect("the update installs");

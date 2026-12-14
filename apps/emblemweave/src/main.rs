@@ -233,9 +233,12 @@ pub struct App {
     allow_empty_play: bool,
     /// `--screenshot PATH`: save the window's own rendered frame and close.
     screenshot: Option<(std::path::PathBuf, u32)>,
-    /// `--install-update`: install the release the check finds, as if the card's button had been pressed. A run that
-    /// points `EMBLEMWAVE_RELEASES_API` at a test release uses it; nothing else sets it.
+    /// `--install-update [PATH]`: install the release the check finds, as if the card's button had been pressed. A run
+    /// that points `EMBLEMWAVE_RELEASES_API` at a test release uses it; nothing else sets it. With a path, the launcher
+    /// the update starts is given `--screenshot PATH`, so its own frame shows the restart without a click.
     install_on_start: bool,
+    /// The path after `--install-update`, passed to the launcher the update starts.
+    install_capture: Option<std::path::PathBuf>,
     /// `--restore-previous`: put the newest kept launcher back and restart, as the About card's button does. It lets a
     /// run check what Restore picks without a click.
     restore_on_start: bool,
@@ -463,6 +466,7 @@ impl App {
             allow_empty_play: false,
             screenshot: None,
             install_on_start: false,
+            install_capture: None,
             restore_on_start: false,
             capture_scroll: 0.0,
             capture_hover: None,
@@ -618,7 +622,15 @@ impl App {
                 "--screenshot-after" => {
                     app.capture_frames = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(90)
                 }
-                "--install-update" => app.install_on_start = true,
+                // The path is optional and is handed to the new launcher as `--screenshot`, so the window the update
+                // opens draws itself and saves that frame.
+                "--install-update" => {
+                    app.install_on_start = true;
+                    app.install_capture = args
+                        .get(i + 1)
+                        .filter(|p| !p.starts_with("--"))
+                        .map(std::path::PathBuf::from);
+                }
                 "--restore-previous" => app.restore_on_start = true,
                 // `--install PATH` runs an import for a capture run: the same
                 // prepare and install the review dialog calls, without a click.
@@ -703,17 +715,6 @@ impl App {
                 format!("This game folder was built by {built}; it still plays. Overview can compare what a rebuild would change."),
                 Tone::Neutral,
             );
-        }
-        // A restart can prove itself: the launcher the update starts inherits this environment, and only that one is
-        // marked, so the image comes from the window the restart opened rather than one started by hand.
-        if app.screenshot.is_none()
-            && std::env::var_os("EMBLEMWAVE_CAPTURE_ON_START").is_some_and(|p| !p.is_empty())
-            && std::env::var_os("EMBLEMWAVE_STARTED_BY_UPDATE").is_some()
-        {
-            let path = std::env::var_os("EMBLEMWAVE_CAPTURE_ON_START")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_default();
-            app.screenshot = Some((path, 0));
         }
         app.start(JobKind::Detect);
         // Started from RecompLauncher, which installs the releases itself.
@@ -1164,12 +1165,20 @@ impl App {
         );
         let engine = crate::engine::root();
         let release_tag = release.tag.clone();
+        let capture = self.install_capture.take();
         let slot: Slot<std::path::PathBuf> = std::sync::Arc::new(std::sync::Mutex::new(None));
         let handle = slot.clone();
         std::thread::spawn(move || {
             let dir = std::env::temp_dir().join("emblemweave-update");
             let r = updater::download(&release, &dir).and_then(|exe| {
-                updater::install(&exe, engine.as_deref(), true, &release_tag).map(|()| exe)
+                updater::install(
+                    &exe,
+                    engine.as_deref(),
+                    true,
+                    &release_tag,
+                    capture.as_deref(),
+                )
+                .map(|()| exe)
             });
             *handle.lock().unwrap() = Some(r);
         });
@@ -1941,6 +1950,7 @@ impl App {
             allow_empty_play: false,
             screenshot: None,
             install_on_start: false,
+            install_capture: None,
             restore_on_start: false,
             capture_scroll: 0.0,
             capture_hover: None,
