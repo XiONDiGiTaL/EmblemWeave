@@ -37,7 +37,7 @@ Linux host, and a tar.gz is the format the project can build reproducibly today.
 machine (or a future Windows CI build artifact). Without `--engine` the archive
 is a launcher-only package: it carries the Linux launcher and says in its README
 that the Windows engine has to be built separately, because CI on Linux cannot
-compile it. That package is honest about what it is and is labelled
+compile it. That package is honest about what it is and is labeled
 *experimental*; it is not a playable install on its own.
 """
 
@@ -225,7 +225,7 @@ def launcher_stamp_problem(launcher: Path, archive_commit: str | None, repo: Pat
 
     A release is stamped with the commit it was built from, and the launcher carries
     the commit it was built from. When the launcher predates commits that changed the
-    launcher's own sources, the archive ships older behaviour than its source says:
+    launcher's own sources, the archive ships older behavior than its source says:
     0.1.47 shipped a launcher without the native-engine fallback while the code had
     it. Returns None when the launcher is as new as the stamp.
     """
@@ -250,7 +250,7 @@ def launcher_stamp_problem(launcher: Path, archive_commit: str | None, repo: Pat
             f"is stamped with ({short}). {rebuild} from that commit."
         )
     # A commit match is not enough: an edit that is not committed yet is not in the
-    # stamp either, so the archive would carry behaviour the commit does not have.
+    # stamp either, so the archive would carry behavior the commit does not have.
     dirty = dirty_launcher_sources(repo)
     if dirty:
         shown = ", ".join(dirty[:5])
@@ -258,7 +258,7 @@ def launcher_stamp_problem(launcher: Path, archive_commit: str | None, repo: Pat
             shown += f", and {len(dirty) - 5} more"
         return (
             f"the working tree has uncommitted changes to the launcher's own sources: {shown}. "
-            f"The archive is stamped with {short}, so a launcher built before them would ship behaviour "
+            f"The archive is stamped with {short}, so a launcher built before them would ship behavior "
             "that commit does not have. Commit or stash them, then rebuild the launcher."
         )
     newer = git_output(
@@ -597,6 +597,14 @@ def main(argv: list[str] | None = None) -> int:
     # two assets with the same name.
     write_manifest = engine is not None or args.manifest is not None
     manifest_path = args.manifest or out_dir / "release-manifest-linux.json"
+    # A standalone build still needs a checksum a user can check by hand, with or without the manifest. The release
+    # workflow sums every asset at the end instead, so it does not pass this flag: two SHA256SUMS files merged into one
+    # folder would collide.
+    if args.sums:
+        args.sums.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        args.sums.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        print(args.sums)
     if not write_manifest:
         print(archive)
         return 0
@@ -631,14 +639,6 @@ def main(argv: list[str] | None = None) -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(manifest_path)
 
-    # A standalone build still needs a checksum a user can check by hand. The
-    # release workflow sums every asset at the end instead, so it does not pass
-    # this flag: two SHA256SUMS files merged into one folder would collide.
-    if args.sums:
-        args.sums.parent.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        args.sums.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
-        print(args.sums)
     print(archive)
     return 0
 
