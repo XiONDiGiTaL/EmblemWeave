@@ -16,6 +16,8 @@ fn tone(status: &Status) -> Tone {
         Status::TooOld { .. } => Tone::Warn,
         Status::Incomplete { .. } => Tone::Bad,
         Status::Missing => Tone::Bad,
+        // The build adds this by itself, so it is a note, not a fault.
+        Status::FirstBuild { .. } => Tone::Neutral,
     }
 }
 

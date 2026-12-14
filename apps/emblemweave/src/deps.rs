@@ -424,6 +424,12 @@ pub enum Status {
     NotNeeded {
         why: &'static str,
     },
+    /// The build provides this itself on its first run, so it is not a fault to fix now: the launcher makes the
+    /// Python environment and installs the lifter packages into it. A real problem (no Python to make the
+    /// environment with, no engine folder) is `Incomplete`/`Missing` instead.
+    FirstBuild {
+        why: String,
+    },
 }
 
 /// Whether a detected path is one of the release's own copies, in `engine/fefw-recomp/tools\bin`.
@@ -521,7 +527,10 @@ pub fn system_python_ready() -> bool {
 
 impl Status {
     pub fn ok(&self) -> bool {
-        matches!(self, Status::Ready { .. } | Status::NotNeeded { .. })
+        matches!(
+            self,
+            Status::Ready { .. } | Status::NotNeeded { .. } | Status::FirstBuild { .. }
+        )
     }
     pub fn label(&self) -> &'static str {
         match self {
@@ -533,6 +542,7 @@ impl Status {
             Status::Missing => "Missing",
             Status::Incomplete { .. } => "Incomplete",
             Status::NotNeeded { .. } => "Not needed",
+            Status::FirstBuild { .. } => "First build",
         }
     }
     /// The detected version, or why there is none.
@@ -555,6 +565,7 @@ impl Status {
                 None => format!("{found} cannot build: {why}"),
             },
             Status::NotNeeded { why } => (*why).to_string(),
+            Status::FirstBuild { why } => why.clone(),
         }
     }
 }
@@ -1234,7 +1245,32 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                     version: "lifter packages import".into(),
                     path: Some(py.program),
                 },
-                None => Status::Missing,
+                None => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        // A package carries no environment: the first build makes one in the launcher's data
+                        // folder and installs the packages into it. Say that instead of calling the build
+                        // broken, and keep the real failure when the environment cannot be made.
+                        if let Some(problem) = crate::linux::lifter_setup_problem() {
+                            return Status::Incomplete {
+                                found: "the lifter environment".into(),
+                                path: Some(py.program.clone()),
+                                why: problem,
+                            };
+                        }
+                        let env = crate::config::Config::dir()
+                            .map(|d| d.join("tools/pyenv"))
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "the launcher's data folder".into());
+                        Status::FirstBuild {
+                            why: format!(
+                                "installed on the first build: it makes {env} and adds capstone, lz4, zbic and zstandard"
+                            ),
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    Status::Missing
+                }
             }
         }
     }
@@ -1405,6 +1441,37 @@ fn markdown_for(deps: &[Dep]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The packages the build installs itself are a note, not a fault: a check that called them missing sent
+    /// the player looking for an install step the build already does.
+    #[test]
+    fn the_first_build_row_does_not_block() {
+        let dep = active().iter().find(|d| d.key == "python-reqs").unwrap();
+        let status = Status::FirstBuild {
+            why: "installed on the first build".into(),
+        };
+        assert!(status.ok());
+        assert_eq!(status.label(), "First build");
+        assert!(!Row {
+            dep,
+            status: status.clone(),
+            required: true,
+        }
+        .blocking());
+        // A real problem in the same row still stops the build and carries its reason.
+        let broken = Status::Incomplete {
+            found: "the lifter environment".into(),
+            path: None,
+            why: "python3-venv is not installed".into(),
+        };
+        assert!(!broken.ok());
+        assert!(Row {
+            dep,
+            status: broken,
+            required: true,
+        }
+        .blocking());
+    }
+
     use super::*;
 
     fn dep(key: &str) -> &'static Dep {

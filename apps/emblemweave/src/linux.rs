@@ -57,6 +57,40 @@ fn python_for(root: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "Python 3 is not on PATH; install it and try again.".into())
 }
 
+/// Why the first build cannot make the Python environment the lifter needs, or `None` when it can. The build
+/// makes that environment and installs the packages; the toolchain check reads the same answer, so it never
+/// names a problem the build handles, and it still names a real one before the build starts.
+pub fn lifter_setup_problem() -> Option<String> {
+    let Some(root) = crate::engine::root() else {
+        return Some(
+            "the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole".into(),
+        );
+    };
+    let base = match python_for(&root) {
+        Ok(base) => base,
+        Err(e) => return Some(e),
+    };
+    if crate::config::Config::dir().is_none() {
+        return Some(crate::platform::NO_DATA_DIR.into());
+    }
+    // `python -m venv` without ensurepip makes an environment with no pip, and the package install then fails.
+    let can = Command::new(&base)
+        .args(["-c", "import venv, ensurepip"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if can {
+        None
+    } else {
+        Some(format!(
+            "{} cannot make a Python environment: install python3-venv and try again",
+            base.display()
+        ))
+    }
+}
+
 /// A Python the lifter can run. A package carries the build sources and `recomp/requirements-player.txt`
 /// but no environment, so this makes one in the launcher's data folder and installs the four packages the
 /// lifter imports (capstone, lz4, zbic, zstandard) on the first build. The same environment serves the
