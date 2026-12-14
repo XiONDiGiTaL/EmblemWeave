@@ -972,28 +972,46 @@ fn next_old_version_name(old_versions: &Path) -> String {
 
 /// Put the most recent kept build back (the one with the highest version number).
 pub fn restore_previous() -> Result<(), String> {
-    let exes = backup_exes();
-    let backup = exes
-        .last()
-        .ok_or("there is no previous version to go back to")?;
     let target = current_exe().ok_or("the launcher's own path is unknown")?;
+    let staged = restore_staged(&target, &old_versions_dir(&target))?;
     if cfg!(windows) {
-        let tmp =
-            std::env::temp_dir().join(format!("emblemweave-rollback-{}.exe", std::process::id()));
-        std::fs::copy(backup, &tmp).map_err(|e| format!("reading the previous version: {e}"))?;
-        return swap_script(&tmp, &target, &update_log(), failure_marker().as_deref());
+        return swap_script(&staged, &target, &update_log(), failure_marker().as_deref());
     }
     // Linux replaces the running program's file with a rename, then starts it.
-    let tmp = std::env::temp_dir().join(format!("emblemweave-rollback-{}", std::process::id()));
-    std::fs::copy(backup, &tmp).map_err(|e| format!("reading the previous version: {e}"))?;
-    executable(&tmp)?;
-    std::fs::rename(&tmp, &target)
+    executable(&staged)?;
+    std::fs::rename(&staged, &target)
         .map_err(|e| format!("putting the previous launcher back: {e}"))?;
     Command::new(&target)
         .current_dir(target.parent().unwrap_or(Path::new(".")))
         .spawn()
         .map_err(|e| format!("starting the previous launcher: {e}"))?;
     Ok(())
+}
+
+/// The part of a Restore that runs before the swap, with the launcher's paths passed in so a test can drive the whole
+/// sequence.
+///
+/// The launcher this Restore replaces is copied into `Old versions` first, under the next free number. Without that copy
+/// the version the player left disappeared: the folder went on holding only the version that had just been put back, and
+/// the launcher's file was overwritten. The copy is written before the swap, so a second Restore finds it and brings it
+/// back. The copy to put back is read first, so the launcher just saved cannot be mistaken for it.
+fn restore_staged(target: &Path, old_versions: &Path) -> Result<PathBuf, String> {
+    let kept = kept_launchers(old_versions);
+    let backup = kept
+        .last()
+        .ok_or("there is no previous version to go back to")?;
+    let staged = std::env::temp_dir().join(format!(
+        "emblemweave-rollback-{}{}",
+        std::process::id(),
+        if cfg!(windows) { ".exe" } else { "" }
+    ));
+    std::fs::copy(backup, &staged).map_err(|e| format!("reading the previous version: {e}"))?;
+    std::fs::create_dir_all(old_versions)
+        .map_err(|e| format!("creating the Old versions folder: {e}"))?;
+    let replaced = next_old_version_name(old_versions);
+    std::fs::copy(target, old_versions.join(&replaced))
+        .map_err(|e| format!("keeping the launcher Restore replaces: {e}"))?;
+    Ok(staged)
 }
 
 /// The release's files that are not generated on this PC. The build folder, the engine's work folder, the Python
@@ -1321,6 +1339,41 @@ mod tests {
             "the next copy continues past the highest number"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Restore keeps the launcher it replaces, so the version it takes out of the install is not lost. A second Restore
+    /// then brings that launcher back, and both versions stay in the folder.
+    #[test]
+    fn a_second_restore_comes_back_to_the_launcher_the_first_one_replaced() {
+        let root = std::env::temp_dir().join(format!("ew-restore-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let install = root.join("install");
+        let exe = install.join("EmblemWeave");
+        let kept = install.join("Old versions");
+        write(&exe, "newer launcher");
+        write(&kept.join(kept_first()), "older launcher");
+
+        // The swap the launcher makes after the copy: put the staged file where the launcher runs from.
+        let swap = |staged: PathBuf| {
+            std::fs::rename(&staged, &exe).unwrap();
+        };
+
+        swap(restore_staged(&exe, &kept).unwrap());
+        assert_eq!(read(&exe), "older launcher");
+        // The launcher Restore replaced is kept under the next number.
+        let replaced = format!("{}.old.1", backup_base());
+        assert_eq!(read(&kept.join(&replaced)), "newer launcher");
+
+        swap(restore_staged(&exe, &kept).unwrap());
+        assert_eq!(
+            read(&exe),
+            "newer launcher",
+            "the second Restore goes back to the launcher the first one replaced"
+        );
+        let texts: Vec<String> = kept_launchers(&kept).iter().map(|p| read(p)).collect();
+        assert!(texts.contains(&"older launcher".to_string()), "{texts:?}");
+        assert!(texts.contains(&"newer launcher".to_string()), "{texts:?}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// The launcher names the commit it was built from, and an update refuses one that does not.
