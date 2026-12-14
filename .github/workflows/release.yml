@@ -289,21 +289,20 @@ jobs:
           assets="dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS"
           # SHA256SUMS lists files this job does not build: the Linux archive and its manifest, added by
           # tools/publish_linux_native.py. Merge the copy already on the release so those lines survive, because a
-          # checksum file written only from this job's files would drop them.
+          # checksum file written only from this job's files would drop them. Only the names given here get a new
+          # hash; every other line is copied as the release has it. Returns 1 when the release has no checksum file.
           merge_release_sums() {
-            if gh release download "$tag" --repo "$REPO" --pattern SHA256SUMS --output dist/SHA256SUMS.on-release --clobber 2>/dev/null; then
-              args=()
-              for path in $assets; do
-                if [ "$(basename "$path")" != "SHA256SUMS" ]; then
-                  args+=(--artifact "$path")
-                fi
-              done
-              python3 tools/release_sums.py merge --sums dist/SHA256SUMS --keep dist/SHA256SUMS.on-release "${args[@]}"
+            rm -f dist/SHA256SUMS.on-release
+            if ! gh release download "$tag" --repo "$REPO" --pattern SHA256SUMS --output dist/SHA256SUMS.on-release --clobber 2>/dev/null; then
               rm -f dist/SHA256SUMS.on-release
-            else
-              rm -f dist/SHA256SUMS.on-release
-              echo "$tag has no checksum file yet, so dist/SHA256SUMS is uploaded as it is"
+              echo "$tag has no checksum file yet, so dist/SHA256SUMS goes up as this job wrote it"
+              return 1
             fi
+            args=()
+            for path in "$@"; do
+              args+=(--artifact "$path")
+            done
+            python3 tools/release_sums.py merge --sums dist/SHA256SUMS --keep dist/SHA256SUMS.on-release "${args[@]}"
           }
           state=missing
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
@@ -322,8 +321,15 @@ jobs:
             draft)
               # A draft is not downloadable yet, so replacing its own files is harmless.
               gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
-              merge_release_sums
+              rebuilt=()
+              for path in $assets; do
+                if [ "$(basename "$path")" != "SHA256SUMS" ]; then
+                  rebuilt+=("$path")
+                fi
+              done
+              merge_release_sums "${rebuilt[@]}" || true
               gh release upload "$tag" --repo "$REPO" --clobber $assets
+              rm -f dist/SHA256SUMS.on-release
               ;;
             published)
               gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
@@ -340,16 +346,23 @@ jobs:
                   missing+=("$path")
                 fi
               done
-              if [ ${#missing[@]} -gt 0 ]; then
-                # A checksum file this run has to add still keeps the lines the release already has.
-                for path in "${missing[@]}"; do
-                  if [ "$(basename "$path")" = "SHA256SUMS" ]; then
-                    merge_release_sums
-                  fi
-                done
-                gh release upload "$tag" --repo "$REPO" "${missing[@]}"
-              else
+              if [ ${#missing[@]} -eq 0 ]; then
                 echo "$tag carries every file this job builds; nothing was uploaded and nothing was replaced"
+              else
+                gh release upload "$tag" --repo "$REPO" "${missing[@]}"
+                # The checksum file on the release has to name the files just added, else a download cannot be
+                # checked. Its merged copy keeps every line it already had and changes only the names uploaded above,
+                # so it is the one file a live release may be given again. If it names them all already, it is left.
+                if grep -qxF "SHA256SUMS" <<<"$on_release" && merge_release_sums "${missing[@]}"; then
+                  # The lines are compared as a set, so an order change alone never replaces the release's file.
+                  if cmp -s <(sort dist/SHA256SUMS) <(sort dist/SHA256SUMS.on-release); then
+                    echo "$tag has a SHA256SUMS that already names the added file; it is left as it is"
+                  else
+                    echo "updating SHA256SUMS on $tag to name the added file; every line it had stays"
+                    gh release upload "$tag" --repo "$REPO" dist/SHA256SUMS --clobber
+                  fi
+                fi
+                rm -f dist/SHA256SUMS.on-release
               fi
               ;;
           esac
