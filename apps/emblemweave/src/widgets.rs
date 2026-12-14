@@ -1680,14 +1680,7 @@ pub fn demangle_line(line: &str) -> String {
 
 /// A wrapped monospace line, for logs and reports.
 pub fn mono_line(ui: &mut egui::Ui, text: &str, color: Color32) {
-    ui.add(
-        egui::Label::new(
-            crate::i18n::text(text)
-                .font(theme::mono(12.0))
-                .color(color),
-        )
-        .wrap(),
-    );
+    ui.add(egui::Label::new(crate::i18n::text(text).font(theme::mono(12.0)).color(color)).wrap());
 }
 
 #[cfg(test)]

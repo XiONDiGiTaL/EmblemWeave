@@ -485,11 +485,7 @@ impl State {
             sysreg::CTR_EL0 => 0x8444_C004,
             // `dc zva` zeroes 64 bytes.
             sysreg::DCZID_EL0 => 4,
-            _ => {
-                return Err(format!(
-                    "mrs from system register 0x{reg:x} is not modeled"
-                ))
-            }
+            _ => return Err(format!("mrs from system register 0x{reg:x} is not modeled")),
         })
     }
 

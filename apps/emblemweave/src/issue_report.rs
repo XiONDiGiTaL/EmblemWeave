@@ -1723,7 +1723,9 @@ mod tests {
         f.crash = "CRASH MARKER".into();
         let body = markdown(&d, &f);
         let crash = body.find("CRASH MARKER").expect("the crash section");
-        let logs = body.find("BUILD LOG MARKER").expect("the build log section");
+        let logs = body
+            .find("BUILD LOG MARKER")
+            .expect("the build log section");
         assert!(
             crash < logs,
             "the build log would lose the crash evidence to the URL cap: {body}"
@@ -1739,17 +1741,26 @@ mod tests {
             "EmblemWeave crash report\n\nstage: startup\nreason: ended with exit code 1\n\n{}\n== game log: fefw.log (this run) ==\nfile: C:/play/fefw.log\nboot: module file C:/game/main not found\n",
             "ini line\n".repeat(400)
         );
-        std::fs::write(dir.path().join("EmblemWeave_Crash_2026-12-13_21-27-32.log"), &report).unwrap();
+        std::fs::write(
+            dir.path().join("EmblemWeave_Crash_2026-12-13_21-27-32.log"),
+            &report,
+        )
+        .unwrap();
         let (_, text) = newest_crash_text(dir.path(), 900).expect("a crash report");
         assert!(text.starts_with("EmblemWeave crash report"), "{text}");
         assert!(text.contains("stage: startup"), "{text}");
-        assert!(text.contains(RUN_LOG_MARKER), "the run log section is kept: {text}");
+        assert!(
+            text.contains(RUN_LOG_MARKER),
+            "the run log section is kept: {text}"
+        );
         assert!(text.contains("boot: module file"), "{text}");
         assert!(text.contains("truncated"), "{text}");
         assert!(text.chars().count() < 1_050, "{}", text.chars().count());
 
         // A report that is short enough keeps its text whole, with no notes added.
-        let whole = newest_crash_text(dir.path(), 10_000).expect("a crash report").1;
+        let whole = newest_crash_text(dir.path(), 10_000)
+            .expect("a crash report")
+            .1;
         assert_eq!(whole, report);
     }
 

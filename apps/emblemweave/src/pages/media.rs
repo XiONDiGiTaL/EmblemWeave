@@ -1702,8 +1702,7 @@ fn upscaler_line(
 ) {
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
-        ui.painter()
-            .circle_filled(dot.center(), 4.0, tone.color(p));
+        ui.painter().circle_filled(dot.center(), 4.0, tone.color(p));
         ui.vertical(|ui| {
             let reserve = if download.is_some() { 148.0 } else { 0.0 };
             ui.set_max_width((ui.available_width() - reserve).max(120.0));

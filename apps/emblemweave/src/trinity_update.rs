@@ -704,7 +704,9 @@ pub fn install_payload(
     game_running: bool,
 ) -> Result<InstallReport, String> {
     if game_running {
-        return Err("Close the game before updating Trinity Core: it holds the loaded code mod.".into());
+        return Err(
+            "Close the game before updating Trinity Core: it holds the loaded code mod.".into(),
+        );
     }
     let spec = payload();
     validate_payload(staged, release, spec)?;
@@ -861,8 +863,8 @@ fn verify_install_dir(dir: &Path, release: Option<&Release>) -> Result<(), Strin
     }
     let spec = payload();
     let file = spec.file(dir);
-    let bytes = fs::read(&file)
-        .map_err(|e| format!("the installed folder has no {}: {e}", spec.path))?;
+    let bytes =
+        fs::read(&file).map_err(|e| format!("the installed folder has no {}: {e}", spec.path))?;
     spec.check(&bytes)
         .map_err(|why| format!("the installed {} {why}", spec.path))?;
     let marker = read_marker(dir).ok_or("the installed folder has no checksum record")?;
@@ -1769,7 +1771,10 @@ mod tests {
         );
         let dest = root.path().join("out");
         extract_archive(&archive, &dest, LINUX_PAYLOAD).unwrap();
-        assert!(LINUX_PAYLOAD.file(&dest).is_file(), "lib/libTrinity.so is unpacked");
+        assert!(
+            LINUX_PAYLOAD.file(&dest).is_file(),
+            "lib/libTrinity.so is unpacked"
+        );
         assert!(validate_payload(&dest, &release(), LINUX_PAYLOAD).is_ok());
     }
 

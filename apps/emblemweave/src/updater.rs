@@ -34,7 +34,8 @@ pub fn install_supported() -> bool {
 }
 
 /// What the card says where [`install_supported`] is false.
-pub const INSTALL_UNAVAILABLE: &str = "This launcher installs updates on Windows and Linux only. Download the new \
+pub const INSTALL_UNAVAILABLE: &str =
+    "This launcher installs updates on Windows and Linux only. Download the new \
      archive from the releases page and unpack it over this copy; your data and saves are kept.";
 
 /// One file attached to a release, with the size and SHA-256 GitHub records for it when the response carries them.
@@ -465,7 +466,10 @@ fn migrate_backup(exe: &Path) {
 /// The `.old` files an earlier build could have written beside the launcher. Builds before the `Old versions` folder
 /// wrote `EmblemWeave.exe.old` on every system, so that name is checked on Linux too.
 fn legacy_backup_paths(exe: &Path) -> Vec<PathBuf> {
-    let mut names = vec!["EmblemWeave.exe.old".to_string(), format!("{}.old", backup_base())];
+    let mut names = vec![
+        "EmblemWeave.exe.old".to_string(),
+        format!("{}.old", backup_base()),
+    ];
     names.sort();
     names.dedup();
     names
@@ -479,7 +483,11 @@ fn legacy_backup_paths(exe: &Path) -> Vec<PathBuf> {
 /// copy it picks do not change; the folder just stops mixing the two names.
 fn rename_to_platform_names(dir: &Path) {
     for path in kept_launchers(dir) {
-        let Some(number) = path.file_name().and_then(|n| n.to_str()).and_then(backup_number) else {
+        let Some(number) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(backup_number)
+        else {
             continue;
         };
         let wanted = if number == 0 {
@@ -713,7 +721,8 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
         ));
     }
     let exe = if cfg!(windows) {
-        find_exe(&unpacked, 3).ok_or_else(|| "the download has no EmblemWeave.exe in it".to_string())?
+        find_exe(&unpacked, 3)
+            .ok_or_else(|| "the download has no EmblemWeave.exe in it".to_string())?
     } else {
         find_linux_launcher(&unpacked, 3).ok_or_else(|| {
             "the download has no EmblemWeave launcher with engine sources beside it".to_string()
@@ -1156,9 +1165,8 @@ fn update_log() -> PathBuf {
 /// A plain `http` address on this machine: a release a test serves itself, or a mirror on the same PC. It is the only
 /// plain `http` address the updater accepts.
 fn loopback_http(url: &str) -> bool {
-    url.strip_prefix("http://").is_some_and(|rest| {
-        rest.starts_with("127.0.0.1:") || rest.starts_with("localhost:")
-    })
+    url.strip_prefix("http://")
+        .is_some_and(|rest| rest.starts_with("127.0.0.1:") || rest.starts_with("localhost:"))
 }
 
 /// A note the swap script leaves when it cannot replace the launcher; the next start shows it instead of failing silently.
@@ -1307,7 +1315,11 @@ mod tests {
             "",
         );
         // The hash now appears once only: in the notes, not in the asset.
-        assert_eq!(without.matches("986105cd").count(), 1, "the digest was removed");
+        assert_eq!(
+            without.matches("986105cd").count(),
+            1,
+            "the digest was removed"
+        );
         let rel = release_from_json(without.as_bytes()).unwrap();
         assert_eq!(
             rel.asset.unwrap().sha256.as_deref(),
@@ -1503,7 +1515,10 @@ mod tests {
         );
         make_executable(&new_launcher);
         write(&release_dir.join("docs/PACKAGE.md"), "release manifest");
-        write(&release_dir.join("engine/fefw-recomp/README.md"), "new engine readme");
+        write(
+            &release_dir.join("engine/fefw-recomp/README.md"),
+            "new engine readme",
+        );
         write(&release_dir.join("data/save/Other"), "release save");
 
         // The archive, as the packager writes it, and the hash the release publishes for it.
@@ -1889,21 +1904,19 @@ mod tests {
         let legacy = root.join(format!("{}.old", backup_base()));
         write(&exe, "current launcher");
         write(&legacy, "older");
-        write(
-            &root.join("Old versions").join(kept_first()),
-            "kept",
-        );
+        write(&root.join("Old versions").join(kept_first()), "kept");
 
         migrate_backup(&exe);
 
         assert!(!legacy.exists());
-        assert_eq!(
-            read(&root.join("Old versions").join(kept_first())),
-            "kept"
-        );
+        assert_eq!(read(&root.join("Old versions").join(kept_first())), "kept");
         // The older copy is kept too, behind the one the update wrote.
         assert_eq!(
-            read(&root.join("Old versions").join(format!("{}.old.1", backup_base()))),
+            read(
+                &root
+                    .join("Old versions")
+                    .join(format!("{}.old.1", backup_base()))
+            ),
             "older"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -1932,11 +1945,11 @@ mod tests {
         assert!(!kept_dir.join(&foreign).exists(), "the other name is gone");
         assert_eq!(read(&kept_dir.join(&platform)), "second kept");
         // The number is kept, so this copy is still the last one and Restore still takes it.
-        let texts: Vec<String> = kept_launchers(&kept_dir)
-            .iter()
-            .map(|p| read(p))
-            .collect();
-        assert_eq!(texts, vec!["first kept".to_string(), "second kept".to_string()]);
+        let texts: Vec<String> = kept_launchers(&kept_dir).iter().map(|p| read(p)).collect();
+        assert_eq!(
+            texts,
+            vec!["first kept".to_string(), "second kept".to_string()]
+        );
         // The launcher itself is only replaced by the swap, never by the rename.
         assert_eq!(read(&exe), "current launcher");
         let _ = std::fs::remove_dir_all(root);

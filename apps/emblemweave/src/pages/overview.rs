@@ -431,10 +431,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&a.at).font(theme::mono(11.5)).color(p.muted));
                     ui.add(
-                        egui::Label::new(
-                            RichText::new(&a.text).size(13.0).color(a.tone.color(&p)),
-                        )
-                        .wrap(),
+                        egui::Label::new(RichText::new(&a.text).size(13.0).color(a.tone.color(&p)))
+                            .wrap(),
                     );
                 });
             }

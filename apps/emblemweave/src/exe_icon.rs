@@ -10,8 +10,8 @@
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::*;
 
 const RT_ICON: u16 = 3;

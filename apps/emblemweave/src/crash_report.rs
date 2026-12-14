@@ -1854,7 +1854,10 @@ pub fn enable_dumps() -> Result<PathBuf, String> {
         )?;
         forget_dump_cache();
         if !dumps_enabled() {
-            return Err("the dump setting was written but could not be read back; Windows may not honor it".into());
+            return Err(
+                "the dump setting was written but could not be read back; Windows may not honor it"
+                    .into(),
+            );
         }
         Ok(dir)
     }

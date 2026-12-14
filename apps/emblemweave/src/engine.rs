@@ -9104,7 +9104,10 @@ mod tests {
         std::fs::create_dir_all(native.parent().unwrap()).unwrap();
         std::fs::write(&native, elf(0x400)).unwrap();
 
-        let before = (std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("RECOMPLAUNCHER_DATA"));
+        let before = (
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("RECOMPLAUNCHER_DATA"),
+        );
         std::env::set_var("XDG_CONFIG_HOME", d.path());
         std::env::remove_var("RECOMPLAUNCHER_DATA");
         crate::platform::forget_data_root();
@@ -9121,8 +9124,14 @@ mod tests {
         }
         crate::platform::forget_data_root();
 
-        assert_eq!(found, native, "a portable install runs the build in its own data folder");
-        assert_eq!(fallback, shipped, "without a build it still runs the shipped engine");
+        assert_eq!(
+            found, native,
+            "a portable install runs the build in its own data folder"
+        );
+        assert_eq!(
+            fallback, shipped,
+            "without a build it still runs the shipped engine"
+        );
     }
 
     /// The lines below are from a real run with a partial cache: 60 fps and a black window.

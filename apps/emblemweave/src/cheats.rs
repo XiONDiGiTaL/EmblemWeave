@@ -5249,9 +5249,7 @@ unregistersymbol(diet)
         );
         assert!(prog.canceled);
         assert_eq!(m.reads(), 1);
-        assert!(scan_outcome(units, &prog)
-            .unwrap_err()
-            .contains("canceled"));
+        assert!(scan_outcome(units, &prog).unwrap_err().contains("canceled"));
     }
 
     #[test]
