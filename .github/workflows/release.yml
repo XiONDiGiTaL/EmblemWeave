@@ -288,9 +288,10 @@ jobs:
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
       # The Linux updater installs EmblemWeave-v<version>-linux-x64.tar.gz and reads release-manifest-linux.json beside
       # it. CI cannot build that archive (it needs the game files), so it comes from a local run of
-      # tools/publish_linux_native.py. Without the pair a Linux install finds nothing to update to, so the run fails
-      # here and names the files to add.
-      - name: Check the Linux update files are on the release
+      # tools/publish_linux_native.py. The release must carry both files, and the manifest must name that archive, its
+      # SHA-256 and this release's commit: an update refuses a download that does not match the manifest, so a manifest
+      # that names something else would stop every Linux update. A missing or disagreeing file fails the run here.
+      - name: Check the Linux update files and their manifest
         if: needs.prepare.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -299,10 +300,13 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${VERSION}"
-          assets=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')
+          archive="EmblemWeave-v${VERSION}-linux-x64.tar.gz"
+          manifest="release-manifest-linux.json"
+          list=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[] | [.name, (.digest // "")] | @tsv')
+          have() { awk -F'\t' -v want="$1" '$1 == want { found = 1 } END { exit !found }' <<<"$list"; }
           missing=0
-          for name in "EmblemWeave-v${VERSION}-linux-x64.tar.gz" "release-manifest-linux.json"; do
-            if grep -qxF "$name" <<<"$assets"; then
+          for name in "$archive" "$manifest"; do
+            if have "$name"; then
               echo "$tag has $name"
             else
               echo "::error::$tag has no $name, so the Linux update has nothing to install from it"
@@ -311,10 +315,24 @@ jobs:
           done
           if [ "$missing" -ne 0 ]; then
             echo "Add both files from the machine that built the native engine:"
-            echo "  python tools/publish_linux_native.py --tag ${tag} --archive <EmblemWeave-v${VERSION}-linux-x64.tar.gz> --manifest <release-manifest-linux.json>"
+            echo "  python tools/publish_linux_native.py --tag ${tag} --archive <$archive> --manifest <$manifest>"
             echo "then re-run this job."
             exit 1
           fi
+          work=$(mktemp -d)
+          gh release download "$tag" --repo "$REPO" --pattern "$manifest" --dir "$work" --clobber
+          # GitHub's own digest is the hash of the uploaded file; when it recorded none, hash the download instead.
+          digest=$(awk -F'\t' -v a="$archive" '$1 == a { print $2 }' <<<"$list")
+          if [ -z "$digest" ]; then
+            echo "GitHub recorded no digest for $archive; downloading it to hash it"
+            gh release download "$tag" --repo "$REPO" --pattern "$archive" --dir "$work" --clobber
+            digest="sha256:$(sha256sum "$work/$archive" | cut -d' ' -f1)"
+          fi
+          python3 tools/check_linux_release.py \
+            --manifest "$work/$manifest" \
+            --archive "$archive" \
+            --sha256 "${digest#sha256:}" \
+            --commit "$(git rev-parse HEAD)"
       - name: Dry run summary
         if: needs.prepare.outputs.dry_run == 'true'
         env:
