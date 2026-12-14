@@ -1445,7 +1445,13 @@ mod tests {
     /// the player looking for an install step the build already does.
     #[test]
     fn the_first_build_row_does_not_block() {
-        let dep = active().iter().find(|d| d.key == "python-reqs").unwrap();
+        // The lifter-package row exists in the Linux registry only. The rule this test covers is the same on
+        // both platforms, so it reads the row from the list that declares it instead of the host's list.
+        let dep = LINUX_DEPS
+            .iter()
+            .chain(DEPS.iter())
+            .find(|d| d.key == "python-reqs")
+            .unwrap();
         let status = Status::FirstBuild {
             why: "installed on the first build".into(),
         };
