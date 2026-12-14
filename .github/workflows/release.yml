@@ -272,7 +272,10 @@ jobs:
       # The release is created as a draft. CI cannot build the Linux archive (it needs the game files), so the two
       # Linux files come from a local run of tools/publish_linux_native.py. A draft waits for them: the run stays green
       # and nothing is published, then a re-run publishes the draft once both files pass the manifest check.
-      - name: Create or update the draft release
+      # A release that is already live is left live: setting --draft on it would hide it from the players who already
+      # have its download link, so only a missing release starts as a draft.
+      - name: Create or update the release
+        id: release
         if: needs.prepare.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -282,14 +285,32 @@ jobs:
           set -euo pipefail
           tag="v${VERSION}"
           notes="dist/release-notes-$VERSION.md"
+          assets="dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS"
+          state=missing
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            gh release edit "$tag" --repo "$REPO" --draft --title "EmblemWeave $VERSION" --notes-file "$notes"
-            gh release upload "$tag" --repo "$REPO" --clobber dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS
-          else
-            gh release create "$tag" --repo "$REPO" --verify-tag --draft \
-              --title "EmblemWeave $VERSION" --notes-file "$notes" \
-              dist/*.zip dist/*.tar.gz dist/release-manifest.json dist/SHA256SUMS
+            if [ "$(gh release view "$tag" --repo "$REPO" --json isDraft --jq .isDraft)" = "true" ]; then
+              state=draft
+            else
+              state=published
+            fi
           fi
+          case "$state" in
+            missing)
+              gh release create "$tag" --repo "$REPO" --verify-tag --draft \
+                --title "EmblemWeave $VERSION" --notes-file "$notes" $assets
+              state=draft
+              ;;
+            draft)
+              gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
+              gh release upload "$tag" --repo "$REPO" --clobber $assets
+              ;;
+            published)
+              gh release edit "$tag" --repo "$REPO" --title "EmblemWeave $VERSION" --notes-file "$notes"
+              gh release upload "$tag" --repo "$REPO" --clobber $assets
+              ;;
+          esac
+          echo "$tag was $state; it is $state now"
+          echo "draft=$([ "$state" = draft ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
       # A draft without the two Linux files is not a failure: it is a release that is not ready yet. Say what is
@@ -355,7 +376,8 @@ jobs:
             --archive "$archive" \
             --sha256 "${digest#sha256:}" \
             --commit "$(git rev-parse HEAD)"
-      # Only a release that carries both Linux files goes public. The site job waits for this step.
+      # Only a release that carries both Linux files goes public, and only a draft has anything to publish here: a
+      # release that was live before this job stays live. The site job waits for this step.
       - name: Publish the draft
         id: publish
         if: needs.prepare.outputs.dry_run != 'true' && steps.linux.outputs.linux_ready == 'true'
@@ -363,19 +385,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           REPO: ${{ github.repository }}
+          DRAFT: ${{ steps.release.outputs.draft }}
         run: |
           set -euo pipefail
           tag="v${VERSION}"
-          gh release edit "$tag" --repo "$REPO" --draft=false
+          if [ "$DRAFT" = "true" ]; then
+            gh release edit "$tag" --repo "$REPO" --draft=false
+            echo "$tag was a draft and is published now"
+          else
+            echo "$tag was already published; this run did not change its draft state"
+          fi
           echo "published=true" >> "$GITHUB_OUTPUT"
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
-      - name: Say the release is still a draft
+      - name: Say why the release did not go public
         if: needs.prepare.outputs.dry_run != 'true' && steps.linux.outputs.linux_ready != 'true'
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          DRAFT: ${{ steps.release.outputs.draft }}
         run: |
-          echo "::warning::v${VERSION} stays a draft: the Linux archive and manifest are not on it yet. No site file was stamped and no release was published."
+          if [ "$DRAFT" = "true" ]; then
+            echo "::warning::v${VERSION} stays a draft: the Linux archive and manifest are not on it yet. No site file was stamped and no draft was published."
+          else
+            echo "::warning::v${VERSION} was already published before this run, so it stays live; it has no Linux archive and manifest yet. Add them and re-run: the site job only stamps a release this job published."
+          fi
       - name: Dry run summary
         if: needs.prepare.outputs.dry_run == 'true'
         env:
