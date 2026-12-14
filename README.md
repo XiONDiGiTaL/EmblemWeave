@@ -52,13 +52,14 @@ game code, no assets and no keys, and it only ever reads your files.
 > **Current release: 0.1.46.** The 0.1.46 Windows package is the current public download.
 > The [0.1.46 changelog](docs/changelog/0.1.46.md) covers RecompLauncher-managed storage in
 > `{data}`, NASM detection for late and PATH-less installs, a readable NASM search diagnostic and
-> archive-only release-metadata notes. **0.1.47 is in development**: its
-> [changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}` and the
+> archive-only release-metadata notes. **0.1.47 is in development** and is prepared, tested and packaged but not
+> published: its [changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}` and the
 > hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476),
-> plus `nxp.host` and a defined order for two mods at one hook site. The launcher also builds
-> and runs natively on Linux and starts the Windows engine through Proton; that path remains
-> **experimental**. Read
-> [docs/LINUX.md](docs/LINUX.md) before using it. Field limitations from 0.1.42 for
+> plus `nxp.host` and a defined order for two mods at one hook site. On 2026-12-14 the native Linux engine built and
+> ran on the test machine (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors); interactive
+> gameplay, Windows gameplay and code mods on native Linux stay unverified, and the
+> [validation page](docs/evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) says so line by line. Read
+> [docs/LINUX.md](docs/LINUX.md) before using the Linux build. Field limitations from 0.1.42 for
 > #37, #41, #75, #77, #78 and #79 remain documented in the changelog, and the #117 replay
 > chapter-select back-out is still untested. The 0.1.45 release material remains in
 > [docs/changelog/0.1.45.md](docs/changelog/0.1.45.md).

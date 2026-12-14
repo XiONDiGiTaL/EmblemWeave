@@ -1,5 +1,10 @@
 # EmblemWeave 0.1.47 — release verification
 
+> **Superseded in part by [NATIVE_LINUX_0147_VALIDATION.md](NATIVE_LINUX_0147_VALIDATION.md) (2026-12-14).** That page
+> records a fresh native engine build and a measured run on the release-candidate revision; read it for the Linux
+> build, launch and performance figures. This page stays as the 2026-12-10 record of the cheat and menu defects it
+> fixed.
+
 **Date:** 2026-12-10
 **Version in the tree:** `Cargo.toml` = `0.1.47`; the public download is still 0.1.46.
 **Status:** **not a release.** This pass fixed two defects and recorded what it could and could not

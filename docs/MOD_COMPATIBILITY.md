@@ -8,6 +8,11 @@ Last tested: **2026-12-06** · EmblemWeave **0.1.47** · bundled Trinity **0.3.0
 (`apps/emblemweave/src/trinity_bundle.rs:13`) · game update **131072**, main build ID
 `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`.
 
+Native Linux re-check: **2026-12-14**. A native Linux engine was built and run (see
+[evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md)), and it cannot load
+a Windows code-mod DLL, so **no code mod in this table can be verified on native Linux yet** — the limit is stated under
+*Native Linux* below. The rows below are launcher-level results on the Windows runtime and still stand.
+
 ## Links in the F1 menu
 
 The Mods tab opens a source link for a mod that has one. GameBanana installs link to their mod page; the mods that do not
@@ -39,6 +44,31 @@ did not open in the attract/story states used on 2026-12-10).
 **Live in-game verification: Blocked for every mod in this document.** The audit machine has no decoded game data and
 no engine build, and obtaining or copying a dump was out of scope. Nothing below is called Verified, no mod's gameplay
 behavior was observed, and no claim is made about runtime stability, memory, input, rendering or save data.
+
+**Update 2026-12-14:** the native Linux engine now builds and runs on the test machine, so the reason changed, not the
+result. The runtime still has no way to drive the game from the title screen on that machine (no input-injection tool),
+and it cannot load a Windows code-mod DLL at all, so a live mod run is blocked on both counts. See *Native Linux* below.
+
+## Native Linux
+
+**A Windows code-mod DLL does not load into the native Linux runtime.** The mod loader logs
+`<mod>/<file>: Windows code-mod DLLs cannot be loaded by the native Linux runtime yet`
+(`runtime/src/services/mods_dll.cpp`) and the mod stays listed but inert. Consequences for this inventory:
+
+- **The twelve EmblemWeave code mods (#1–#3, #5–#10, #12, and the DLL in #11) cannot run on a native Linux build today.**
+  Their install path works — the archive checks, classification and install are the same code on both platforms — but
+  the game never runs the DLL. Do not read a Linux run of EmblemWeave as evidence for any of them.
+- **RomFS-only content and `.ips` / `.ips32` / `.pchtxt` patches are not affected by that limit** (#4 PlayStation
+  Prompts is the only pure-RomFS entry here). None was installed in the 2026-12-14 run, so that is the code path, not a
+  tested result.
+- **Hook sites are also absent** in a native build: the loader logged `5 of its hook sites (exefs/*.sites) are not in
+  this build` for the one installed mod, so even a portable code mod would need a rebuild with its sites merged.
+- **Windows stays the platform to verify mods on.** The Windows runtime loads these DLLs; the Windows side of 0.1.47 is
+  CI-verified for compilation and packaging only (no host for a run).
+
+**What would move a row from Automated to Verified on Linux:** the loader gains a Linux PE-mod path (or the mods ship
+ELF builds), the game is built with the mod's sites merged, and the game is driven past the title screen by hand or by
+tooling that can inject input.
 
 ## Inventory and status
 

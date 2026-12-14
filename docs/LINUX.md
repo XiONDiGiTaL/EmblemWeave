@@ -7,6 +7,13 @@ audio sink are built, and a native `fefw` executable links and starts headlessly
 playback with a live server, gameplay and Steam Deck hardware have not been tested by the project, and every Linux
 archive is labeled experimental. This page separates what has been built and run from what is still planned.
 
+> **Update 2026-12-14: a native build was built and run.** On an Arch Linux machine with a Radeon RX 7900 XT, a clean
+> native engine build produced a working `fefw` ELF that boots the player's own dump, presents frames (first frame at
+> 3.5 s), brings audio up on the host sink and holds a title scene at 19.8 fps with no engine error line. Interactive
+> gameplay was not driven (no input-injection tool), Windows code-mod DLLs cannot load into the native runtime, and
+> Steam Deck hardware is still untested. The commands, logs and measurements are in
+> [evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
+
 > **The native Linux launcher is on `main`.** `apps/emblemweave/src/linux.rs` starts the existing Windows engine
 > through Proton, `umu-run` or Wine, and can add `fefw.exe` to Steam for Desktop Mode and Game Mode. The launcher
 > itself is a native ELF; the engine it launches is still the Windows build, and that is what "compatibility"
