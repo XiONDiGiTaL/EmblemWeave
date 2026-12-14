@@ -41,7 +41,7 @@ tar = "0.4"
 zstd = "0.13"
 sha2.workspace = true
 md-5.workspace = true
-roxmltree = "0.20"
+roxmltree = "0.21"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 sevenz-rust2 = "0.28"
 jiff = "1"
