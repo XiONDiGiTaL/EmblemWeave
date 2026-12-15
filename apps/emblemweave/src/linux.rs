@@ -1777,15 +1777,20 @@ fn ensure_run_config_with(
     std::fs::create_dir_all(&save).map_err(|e| format!("creating {}: {e}", save.display()))?;
     let mods = dir.join("mods");
     std::fs::create_dir_all(&mods).map_err(|e| format!("creating {}: {e}", mods.display()))?;
-    let dlc = {
-        let p = PathBuf::from(config.paths.dlc.trim());
-        p.is_dir().then(|| style(&p)).unwrap_or_default()
-    };
+    let dlc_path = PathBuf::from(config.paths.dlc.trim());
+    let dlc = dlc_path
+        .is_dir()
+        .then(|| style(&dlc_path))
+        .unwrap_or_default();
+    let dlc_exclude = dlc_path
+        .is_dir()
+        .then(|| crate::dlc::disabled_ids_any(&dlc_path).join(","))
+        .unwrap_or_default();
     let text = format!(
         "; Written by EmblemWeave on Linux. {note}\n\
          [log]\npath = fefw.log\n\
          [fs]\nexefs = {}\nromfs = {}\nsave_dir = {}\nmods = {}\n\
-         [aoc]\ndir = {}\n\
+         [aoc]\ndir = {}\nexclude = {}\n\
          [nvn]\nshader_cache = {}\nbc7_cache = {}\n\
          [upscale]\nmode = off\n\
          [dlss]\nupscaler = auto\n\
@@ -1798,6 +1803,7 @@ fn ensure_run_config_with(
         style(&save),
         style(&mods),
         dlc,
+        dlc_exclude,
         style(&root.join("work").join("shaders").join("spirv")),
         style(&root.join("work").join("bc7_cache")),
         if memory_private { 1 } else { 0 },
@@ -1858,6 +1864,8 @@ fn rewrite_ini_paths_with(
     let dlc = PathBuf::from(config.paths.dlc.trim());
     if dlc.is_dir() {
         text = set_ini_key(&text, "aoc", "dir", &style(&dlc));
+        let exclude = crate::dlc::disabled_ids_any(&dlc).join(",");
+        text = set_ini_key(&text, "aoc", "exclude", &exclude);
     }
     if let Some(save) = crate::config::Config::save_dir() {
         std::fs::create_dir_all(&save).ok();

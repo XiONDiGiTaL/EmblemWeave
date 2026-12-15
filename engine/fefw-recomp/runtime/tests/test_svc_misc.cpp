@@ -164,6 +164,21 @@ NXTEST(misc_aoc_lists_supplied_dlc) {
     // CountAddOnContentByApplicationId (cmd 0): only this title's application id counts.
     CHECK_EQ(s.call(0, nxsvc::Args().u64(services::profile().program_id)).get<int32_t>(0), 2);
     CHECK_EQ(s.call(0, nxsvc::Args().u64(services::profile().program_id + 0x10000)).get<int32_t>(0), 0);
+    // `[aoc] exclude` hides a disabled add-on without moving its files; the
+    // other pack stays listed and 0x-prefixed/lowercase forms parse the same.
+    char exclude[32];
+    std::snprintf(exclude, sizeof exclude, "0x%llx", static_cast<unsigned long long>(base + 1));
+    config_set("aoc", "exclude", exclude);
+    cnt = s.call(2, nxsvc::Args().with_pid());
+    REQUIRE(cnt.ok());
+    CHECK_EQ(cnt.get<int32_t>(0), 1);
+    std::memset(idx, 0xEE, sizeof idx);
+    list = s.call(3, nxsvc::Args().with_pid().u32(0).u32(4).buf_b(idx, sizeof idx));
+    REQUIRE(list.ok());
+    CHECK_EQ(list.get<int32_t>(0), 1);
+    CHECK_EQ(idx[0], 2u);
+    config_set("aoc", "exclude", "");
+    CHECK_EQ(s.call(2, nxsvc::Args().with_pid()).get<int32_t>(0), 2);
     std::filesystem::remove_all(dir, ec);
     config_clear();
     services::profile_reload();

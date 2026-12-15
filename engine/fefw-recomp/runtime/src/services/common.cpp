@@ -594,6 +594,21 @@ std::vector<AddOnContent> installed_aoc() {
     namespace stdfs = std::filesystem;
     std::vector<AddOnContent> out;
     const uint64_t base = profile().program_id + 0x1000ull;
+    // `[aoc] exclude`: comma/semicolon/whitespace-separated add-on ids the
+    // launcher switched off. Their files stay in place but aoc:u and
+    // OpenDataStorageByDataId ignore them.
+    std::set<uint64_t> excluded;
+    const std::string exclude_list = config_get_str("aoc", "exclude", "");
+    for (size_t pos = 0; pos < exclude_list.size();) {
+        const size_t end = std::min(exclude_list.find_first_of(",; \t\r\n", pos), exclude_list.size());
+        const std::string token = exclude_list.substr(pos, end - pos);
+        if (!token.empty()) {
+            char* tail = nullptr;
+            const unsigned long long value = std::strtoull(token.c_str(), &tail, 16);
+            if (tail && *tail == '\0') excluded.insert(static_cast<uint64_t>(value));
+        }
+        pos = end + 1;
+    }
     std::error_code ec;
     const stdfs::path root = stdfs::u8path(aoc_dir());
     if (!stdfs::is_directory(root, ec)) return out;
@@ -604,6 +619,7 @@ std::vector<AddOnContent> installed_aoc() {
             if (name.size() != 16 || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isxdigit(c) != 0; })) continue;
             const uint64_t id = std::strtoull(name.c_str(), nullptr, 16);
             if ((id & ~0xFFFull) != base || (id & 0xFFFull) == 0) continue;
+            if (excluded.count(id) != 0) continue;
             stdfs::path rom = e.path() / "romfs";
             if (!stdfs::is_directory(rom, ec)) {
                 // one level down: "<id>/<n>/romfs", the highest numbered folder that has a romfs/

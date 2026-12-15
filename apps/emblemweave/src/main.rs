@@ -790,6 +790,16 @@ impl App {
             .any(|j| !j.finished() && j.kind != JobKind::Detect)
     }
 
+    /// The configuration a Play or shader-preparation run uses. Auto-detected
+    /// add-on content is written even when the optional path field is empty.
+    fn play_config(&self) -> crate::config::Config {
+        let mut config = self.config.clone();
+        if let Some(dlc) = &self.game.dlc {
+            config.paths.dlc = dlc.display().to_string();
+        }
+        config
+    }
+
     /// Start a job of `kind` unless one is already running.
     pub fn start(&mut self, kind: JobKind) {
         if self.running(kind).is_some() {
@@ -833,7 +843,7 @@ impl App {
                     )
                 }
             },
-            JobKind::Shaders => jobs::prepare_shaders(&self.config),
+            JobKind::Shaders => jobs::prepare_shaders(&self.play_config()),
             JobKind::ShaderRepair => jobs::repair_shaders(&self.config),
             JobKind::Repair => match self.game.nup.clone().or_else(|| self.game.romfs.clone()) {
                 Some(romfs) => jobs::spawn(JobKind::Repair, engine::REPAIR_STAGES, move |ctx| {
@@ -910,7 +920,8 @@ impl App {
         // A freshly extracted install has no uncompressed `main` and no shader cache yet. Both are
         // made from the player's own dump on this PC before the first start, or the game exits in
         // under a second or presents black frames.
-        if engine::play_needs_preparation(&self.config) {
+        let config = self.play_config();
+        if engine::play_needs_preparation(&config) {
             self.play_after_repair = true;
             self.notify(
                 "Preparing the game for its first start: the main module and the shaders, then the game starts",
@@ -921,7 +932,7 @@ impl App {
         }
         let allow_empty = self.allow_empty_play;
         self.allow_empty_play = false;
-        match engine::play(&self.config, allow_empty) {
+        match engine::play(&config, allow_empty) {
             Ok(()) => {
                 self.minimize_after_play = self.config.minimize_on_play;
                 self.startup.begin();

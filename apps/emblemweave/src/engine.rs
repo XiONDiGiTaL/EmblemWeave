@@ -3835,6 +3835,8 @@ pub struct RunConfig {
     pub romfs: PathBuf,
     /// The dumped add-on content (`[aoc] dir`); None leaves the engine without DLC.
     pub dlc: Option<PathBuf>,
+    /// Add-on ids the launcher switched off; the engine skips them (`[aoc] exclude`).
+    pub dlc_exclude: Vec<String>,
     pub save_dir: PathBuf,
     /// The launcher's mods folder, written as an absolute path. The engine accepts a relative `mods`, but then it is
     /// resolved against whatever working directory the game was started from; a shortcut or a direct `fefw.exe` start
@@ -3855,11 +3857,12 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
         .unwrap_or_default();
     // An empty dir is what the engine reads as "no add-on content"; it never falls back to scanning the working folder.
     let dlc = run.dlc.as_ref().map(|p| fwd(p)).unwrap_or_default();
+    let dlc_exclude = run.dlc_exclude.join(",");
     format!(
         "; Written by EmblemWeave. Every key is described in engine/fefw-recomp/runtime/docs/CONFIG.md.\n\
          [log]\npath = fefw.log\n\
          [fs]\nexefs = {}\nromfs = {}\n{}\nsave_dir = {}\nmods = {}\n\
-         [aoc]\ndir = {}\n\
+         [aoc]\ndir = {}\nexclude = {}\n\
          [nvn]\nshader_cache = {}\nbc7_cache = {}\n\
          [upscale]\nmode = off\n\
          [dlss]\nupscaler = auto\n\
@@ -3872,6 +3875,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
         fwd(&run.save_dir),
         fwd(&run.mods),
         dlc,
+        dlc_exclude,
         fwd(&root.join("work").join("shaders").join("spirv")),
         fwd(&root.join("work").join("bc7_cache")),
         env!("CARGO_PKG_VERSION"),
@@ -5765,12 +5769,17 @@ fn build_steps(
     let save_dir = Config::save_dir().ok_or(crate::platform::NO_DATA_DIR)?;
     std::fs::create_dir_all(dir.join("mods"))
         .map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let dlc_exclude = dlc
+        .as_ref()
+        .map(|p| crate::dlc::disabled_ids_any(p))
+        .unwrap_or_default();
     let ini = ini_text(
         &root,
         &RunConfig {
             exefs: root.join("game").join("dump").join("exefs"),
             romfs,
             dlc,
+            dlc_exclude,
             save_dir,
             mods: dir.join("mods"),
             romfs_overlay: overlay,
@@ -8861,6 +8870,32 @@ pub fn launch_env(config: &crate::config::Config) -> Vec<(&'static str, &'static
     }
 }
 
+/// Keep `[aoc] dir` and `[aoc] exclude` current in an existing run folder
+/// before Play on Windows. The build wrote them, but an add-on imported or
+/// switched off after the last build must take effect without a rebuild.
+#[cfg(not(target_os = "linux"))]
+fn sync_dlc_ini(dir: &Path, config: &crate::config::Config) -> Result<(), String> {
+    let raw = config.paths.dlc.trim();
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let dlc = PathBuf::from(raw);
+    if !dlc.is_dir() {
+        return Ok(());
+    }
+    let ini = dir.join("fefw.ini");
+    let Ok(mut text) = std::fs::read_to_string(&ini) else {
+        return Ok(());
+    };
+    let path = dlc.display().to_string().replace('\\', "/");
+    let exclude = crate::dlc::disabled_ids_any(&dlc).join(",");
+    text = set_ini_key(&text, "aoc", "dir", &path);
+    text = set_ini_key(&text, "aoc", "exclude", &exclude);
+    let tmp = dir.join("fefw.ini.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))
+}
+
 /// Start the game from the run folder. It runs on its own; the launcher
 /// stays open.
 pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), String> {
@@ -9027,6 +9062,8 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             "The graphics settings could not be written, so the game was not started: {e}. This avoids applying the previous, possibly unsafe configuration. Check that the run folder is writable and press Play again."
         ));
     }
+    #[cfg(not(target_os = "linux"))]
+    sync_dlc_ini(&dir, config)?;
     save_applied(&applied);
     // ReShade is a third-party overlay; this writes only its documented custom
     // style keys and never patches a binary. A missing ReShade.ini is not a
@@ -11178,6 +11215,7 @@ add_dependencies(lift probe)
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
                 dlc: None,
+                dlc_exclude: Vec::new(),
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
                 romfs_overlay: None,
@@ -11204,12 +11242,13 @@ add_dependencies(lift probe)
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
                 dlc: Some(PathBuf::from(r"C:\dump\dlc")),
+                dlc_exclude: vec!["04007EF01F8AF001".into()],
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
                 romfs_overlay: None,
             },
         );
-        assert!(ini.contains("[aoc]\ndir = C:/dump/dlc"));
+        assert!(ini.contains("[aoc]\ndir = C:/dump/dlc\nexclude = 04007EF01F8AF001"));
     }
 
     /// Issues #12 and #15: Setup accepts a `.nup`, the game reads its RomFS in place
@@ -11255,6 +11294,7 @@ add_dependencies(lift probe)
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
                 dlc: None,
+                dlc_exclude: Vec::new(),
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
                 romfs_overlay: None,
