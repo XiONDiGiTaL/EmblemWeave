@@ -511,7 +511,7 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
             dump_it = true;
         }
     }
-    remember(offered);
+    remember(r.record);
     if (dump_it) {
         NXLOG_I(kTag, "record 0x%llx from main + 0x%llx (offered 0x%llx)", static_cast<unsigned long long>(r.record),
                 static_cast<unsigned long long>(site), static_cast<unsigned long long>(offered));
@@ -1032,7 +1032,10 @@ bool poll_scan_request() {
     if (p.empty()) return false;
     std::error_code ec;
     if (!fs::exists(p, ec) || ec) return false;
-    fs::remove(p, ec);
+    // A walk already in progress may be reading the map the request is about to replace. Leave the file for the next poll so the
+    // request starts a fresh walk after it finishes instead of being consumed with no effect.
+    if (scanning()) return false;
+    if (!fs::remove(p, ec) || ec) return false;
     NXLOG_I(kTag, "scan request: the launcher asked for a walk of the heap");
     g_unnamed_tries.store(0, std::memory_order_relaxed);
     rescan();
@@ -1204,6 +1207,8 @@ namespace {
 
 /// 0 = a scan may start, 1 = running, 2 = finished.
 std::atomic<int> g_scan{0};
+/// A rescan asked for while a walk was running: another walk starts as soon as the current one finishes.
+std::atomic<int> g_rescan_pending{0};
 /// Milliseconds (steady clock) when the last scan ended, for the once-per-15-seconds retry while nothing is known.
 std::atomic<int64_t> g_done_ms{0};
 
@@ -1251,7 +1256,7 @@ void scan_run() {
     const uint64_t hi = lo + mem::heap_reserved();
     uint64_t pages = 0;
     size_t shaped = 0;   // candidates that passed the cheap HP/level/EXP gate and reached the full record check
-    const size_t before = count();
+    const size_t before = prev.size();
     for (uint64_t page = lo; page < hi; page += 0x1000) {
         if (mem::heap_rw_pages(page, 0x1000) != 1) continue;
         ++pages;
@@ -1349,6 +1354,7 @@ bool scan_heap_async() {
         scan_run();
         g_done_ms.store(now_ms(), std::memory_order_relaxed);
         g_scan.store(2, std::memory_order_release);
+        if (g_rescan_pending.exchange(0, std::memory_order_acq_rel)) rescan();
     }).detach();
     return true;
 }
@@ -1381,12 +1387,21 @@ void retry_unnamed() {
 }
 
 bool rescan() {
-    if (scanning()) return true;
-    {
-        std::lock_guard<std::mutex> lk(st().mu);
-        st().n = 0;
+    if (scanning()) {
+        g_rescan_pending.store(1, std::memory_order_release);
+        return true;
     }
-    g_scan.store(0, std::memory_order_release);
+    // Clear the finished state only when no walk is running, so two callers cannot race one walk into existence. `scan_run`
+    // snapshots and clears the rows itself; clearing them here emptied the table before a new scan could read it, which lost
+    // the highest HP seen for every unit on the map.
+    int expected = g_scan.load(std::memory_order_acquire);
+    for (;;) {
+        if (expected == 1) {
+            g_rescan_pending.store(1, std::memory_order_release);
+            return true;
+        }
+        if (g_scan.compare_exchange_weak(expected, 0, std::memory_order_acq_rel, std::memory_order_acquire)) break;
+    }
     return scan_heap_async();
 }
 
@@ -1430,6 +1445,7 @@ uint64_t notes() {
 
 void clear() {
     g_scan.store(0, std::memory_order_release);
+    g_rescan_pending.store(0, std::memory_order_release);
     std::lock_guard<std::mutex> lk(st().mu);
     st().n = 0;
     st().logged = 0;
