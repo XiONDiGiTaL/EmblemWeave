@@ -323,6 +323,142 @@ fn runtime_summary(app: &App) -> String {
     s
 }
 
+/// A compact diagnostic summary for the clipboard. It carries the launcher and
+/// Windows versions, CPU and memory, Vulkan devices and driver, graphics
+/// configuration, game build, mods, caches, the last completed game startup
+/// stage, the newest crash incident and the ends of the relevant logs. Paths
+/// are redacted and nothing is uploaded.
+pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String {
+    let mut s = String::new();
+    s.push_str("EmblemWeave diagnostic summary\n");
+    s.push_str("==============================\n\n");
+    s.push_str(&format!("generated: {}\n", printable_time()));
+    s.push_str(&format!(
+        "EmblemWeave: {} ({}) · {} · {} build\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("EW_GIT_REV"),
+        crate::platform::name(),
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    ));
+    if let Some(win) = crate::crash_report::windows_version() {
+        s.push_str(&format!("Windows: {}\n", win.trim()));
+    }
+    let f = crate::cpu::probe();
+    let cpu = if f.brand.trim().is_empty() {
+        "(processor name unavailable)"
+    } else {
+        f.brand.as_str()
+    };
+    let build = match crate::cpu::choose(&f) {
+        Ok(v) => format!("{} ({})", v.key(), v.label()),
+        Err(why) => format!("cannot run the game: {why}"),
+    };
+    s.push_str(&format!("CPU: {cpu} · {build}\n"));
+    let memory = crate::memory::snapshot();
+    s.push_str(&format!(
+        "RAM: installed {} · available {} · commit free {} of {}\n",
+        memory
+            .installed_mb
+            .or(memory.total_mb)
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .available_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .commit_free_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into()),
+        memory
+            .commit_limit_mb
+            .map(crate::memory::gb)
+            .unwrap_or_else(|| "unknown".into())
+    ));
+
+    s.push_str("\n== game and build ==\n");
+    if let Some((name, version)) = &app.game.title {
+        s.push_str(&format!("Game: {name} ({version})\n"));
+    }
+    if let Some(id) = app.game.title_id {
+        s.push_str(&format!("Title ID: {id:016X}\n"));
+    }
+    if let Some(root) = crate::engine::root() {
+        if let Some(id) = crate::sites::main_build_id(&root) {
+            s.push_str(&format!("Game build ID (main): {id}\n"));
+        }
+    }
+    s.push_str(&game_summary(app));
+
+    s.push_str("\n== mods ==\n");
+    if let Some(mods_dir) = crate::mods::dir() {
+        let list = crate::mods::list(&mods_dir);
+        let active = list.iter().filter(|m| m.enabled).count();
+        s.push_str(&format!("installed {} · enabled {active}\n", list.len()));
+        for m in &list {
+            s.push_str(&format!(
+                "  {}: {}{}{}\n",
+                m.name,
+                if m.enabled { "enabled" } else { "disabled" },
+                if m.has_code { ", code" } else { "" },
+                if m.has_patches { ", patches" } else { "" }
+            ));
+        }
+    } else {
+        s.push_str("no run folder yet\n");
+    }
+
+    s.push_str("\n");
+    s.push_str(&crate::crash_report::graphics_diagnostics(
+        &app.config,
+        profiles,
+    ));
+
+    s.push_str("\n== last game launch ==\n");
+    if let Some(dir) = crate::engine::run_dir() {
+        let log = dir.join("fefw.log");
+        match std::fs::read_to_string(&log) {
+            Ok(text) => {
+                s.push_str(&format!("game log: {}\n", log.display()));
+                s.push_str(&format!(
+                    "last completed startup stage: {}\n",
+                    crate::crash_report::last_completed_stage(&text)
+                        .unwrap_or("none of the logged startup stages completed")
+                ));
+                let lines: Vec<&str> = text.lines().collect();
+                let from = lines.len().saturating_sub(30);
+                s.push_str("last 30 lines of fefw.log:\n");
+                s.push_str(&lines[from..].join("\n"));
+                s.push('\n');
+            }
+            Err(_) => s.push_str("game log: no fefw.log in the run folder yet\n"),
+        }
+    } else {
+        s.push_str("game log: no run folder yet\n");
+    }
+    match crate::jobs::newest_log() {
+        Some(path) => s.push_str(&format!("newest launcher log: {}\n", path.display())),
+        None => s.push_str("newest launcher log: none\n"),
+    }
+    if let Some(dir) = crate::crash_report::reports_dir() {
+        if let Some(path) = crate::crash_report::reports_in(&dir).into_iter().next() {
+            s.push_str(&format!("newest crash report: {}\n", path.display()));
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Some(incident) = crate::crash_report::incident_excerpt(&text) {
+                    s.push_str(&incident);
+                    s.push('\n');
+                }
+            }
+        }
+    }
+    s.push_str("\nGenerated locally; paths are redacted and nothing was uploaded.\n");
+    crate::crash_report::redact(&s)
+}
+
 /// Build the report bundle. Returns the `.zip` when the archive was written,
 /// otherwise the folder beside it.
 pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {

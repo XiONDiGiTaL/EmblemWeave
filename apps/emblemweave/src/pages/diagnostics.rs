@@ -299,6 +299,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if widgets::button(ui, &p, "Export report…", true).clicked() {
                 export(app);
             }
+            if widgets::button(ui, &p, "Copy diagnostic summary", true)
+                .on_hover_text(crate::i18n::tr(
+                    "Copies one redacted text block with the launcher and Windows versions, CPU, memory, Vulkan devices, game build, mods, caches, the last completed startup stage and the ends of the relevant logs. Nothing is uploaded.",
+                ))
+                .clicked()
+            {
+                let profiles = crate::gpu::cached_profiles().unwrap_or_default();
+                let text = crate::report::diagnostic_summary(app, &profiles);
+                ui.ctx().copy_text(text);
+                app.notify("Diagnostic summary copied to the clipboard", Tone::Ok);
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut app.diag_filter)
                     .hint_text(crate::i18n::tr("🔍 Filter"))

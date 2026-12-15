@@ -232,6 +232,111 @@ pub fn exception(code: u32) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// The last startup milestone the engine logged, in line order. Each marker is
+/// a line the engine writes itself: an adapter selection, device creation,
+/// shader cache load, first presented frame, and the first frame with enough
+/// draws for the game scene. `None` means none of them appeared in the text.
+pub fn last_completed_stage(text: &str) -> Option<&'static str> {
+    let mut stage = None;
+    for line in text.lines() {
+        let found = if line.contains("startup ready: first frame")
+            || line.contains("first frame with 16+ draws")
+        {
+            Some("gameplay scene ready (first frame with 16+ draws)")
+        } else if line.contains("first frame presented:") {
+            Some("first frame presented")
+        } else if line.contains("shader cache ") && line.contains(" records") {
+            Some("shader cache loaded")
+        } else if line.contains("features: geometry") {
+            Some("graphics device created")
+        } else if line.contains("using GPU ") {
+            Some("graphics adapter selected")
+        } else {
+            None
+        };
+        if found.is_some() {
+            stage = found;
+        }
+    }
+    stage
+}
+
+/// The faulting application and module fields of a Windows Application Error
+/// event (Event ID 1000), as `wevtutil qe ... /f:text` prints them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventFault {
+    pub application: Option<String>,
+    pub module: Option<String>,
+    pub module_path: Option<String>,
+    pub exception_code: Option<u32>,
+}
+
+impl EventFault {
+    /// One line for the incident block. Empty when the event named nothing.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(code) = self.exception_code {
+            match exception(code) {
+                Some((name, note)) => {
+                    parts.push(format!("exception {code:#010X} ({name}): {note}"))
+                }
+                None => parts.push(format!("exception {code:#010X}")),
+            }
+        }
+        if let Some(module) = &self.module {
+            let path = self
+                .module_path
+                .as_deref()
+                .map(|p| format!(" ({p})"))
+                .unwrap_or_default();
+            parts.push(format!("faulting module {module}{path}"));
+        } else if let Some(path) = &self.module_path {
+            parts.push(format!("faulting module {path}"));
+        }
+        if let Some(app) = &self.application {
+            parts.push(format!("faulting application {app}"));
+        }
+        parts.join("; ")
+    }
+}
+
+/// Read the faulting-module and exception fields from an Application Error
+/// event. Lines are matched by their English field labels, which is what
+/// `wevtutil /f:text` prints on a matching Windows display language; anything
+/// else yields `None` rather than a guessed module.
+pub fn parse_event_fault(text: &str) -> Option<EventFault> {
+    let mut fault = EventFault::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        let first = value.split(',').next().unwrap_or(value).trim();
+        if first.is_empty() {
+            continue;
+        }
+        match key.trim().to_ascii_lowercase().as_str() {
+            "faulting application name" => fault.application = Some(first.to_string()),
+            "faulting module name" => fault.module = Some(first.to_string()),
+            "faulting module path" => fault.module_path = Some(value.to_string()),
+            "faulting application path" => {
+                if fault.application.is_none() {
+                    fault.application = Some(value.to_string());
+                }
+            }
+            "exception code" => {
+                let hex = first.trim_start_matches("0x").trim_start_matches("0X");
+                if let Ok(code) = u32::from_str_radix(hex, 16) {
+                    fault.exception_code = Some(code);
+                }
+            }
+            _ => {}
+        }
+    }
+    (fault.exception_code.is_some() || fault.module.is_some() || fault.application.is_some())
+        .then_some(fault)
+}
+
 fn phase_from(e: &Evidence) -> Phase {
     if e.first_frame_seen {
         return Phase::Gameplay;
@@ -420,6 +525,8 @@ pub struct Report {
     pub ran_for: Option<String>,
     pub exit_code: Option<i32>,
     pub first_frame: Option<bool>,
+    pub last_stage: Option<String>,
+    pub event_fault: Option<String>,
     pub crash_artifact: Option<bool>,
     pub adopted: Option<bool>,
     pub game_exe: Option<String>,
@@ -517,6 +624,12 @@ impl Report {
                 .map(|b| if b { "yes" } else { "no" })
                 .as_deref(),
         );
+        field(
+            &mut o,
+            "last completed startup stage",
+            self.last_stage.as_deref(),
+        );
+        field(&mut o, "Windows event fault", self.event_fault.as_deref());
         field(
             &mut o,
             "crash file written by this run",
@@ -791,6 +904,16 @@ fn game_artifact(run: &Path, exe: &Path, name: &str) -> Option<PathBuf> {
     first_file(&paths)
 }
 
+/// The incident and Windows event fault block of a saved crash report, for a
+/// compact summary. It stops at the next `== ... ==` section.
+pub fn incident_excerpt(text: &str) -> Option<String> {
+    let start = text.find("== incident ==")?;
+    let rest = &text[start..];
+    let end = rest[2..].find("\n== ").map(|i| i + 2).unwrap_or(rest.len());
+    let block = rest[..end].trim();
+    (!block.is_empty()).then(|| block.to_string())
+}
+
 /// GPU, driver, swapchain and device-lost lines the engine writes. They are
 /// quoted raw so a report does not invent a driver version the engine did not
 /// name.
@@ -846,7 +969,7 @@ pub fn driver_from_gpu_line(line: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn windows_version() -> Option<String> {
+pub fn windows_version() -> Option<String> {
     let out = run_command("cmd", &["/c", "ver"], Duration::from_secs(3))?;
     let line = out.lines().map(str::trim).find(|l| !l.is_empty())?;
     // `ver` prints a blank line first; the second line is
@@ -862,7 +985,7 @@ fn windows_version() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn windows_version() -> Option<String> {
+pub fn windows_version() -> Option<String> {
     None
 }
 
@@ -1067,6 +1190,35 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             });
         }
     }
+    match log_has_new {
+        true => {
+            let mut text = head.clone().unwrap_or_default();
+            if let Some(tail) = tail_since(&game_log, inc.log_from, 400) {
+                text.push('\n');
+                text.push_str(&tail);
+            }
+            r.last_stage = Some(
+                last_completed_stage(&text)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        "none of the logged startup stages completed (no graphics adapter, device, shader cache or first frame line)"
+                            .into()
+                    }),
+            );
+        }
+        false if game_log_len.is_some_and(|len| len > 0) => {
+            r.last_stage = Some(
+                "unknown: this launch wrote no new lines to fefw.log, so the existing log cannot name a stage for this run"
+                    .into(),
+            );
+        }
+        false => {}
+    }
+    r.event_fault = inc
+        .event_log
+        .as_deref()
+        .and_then(parse_event_fault)
+        .map(|fault| fault.summary());
     r.windows = windows_version();
     r.cpu = Some(cpu_text());
 
@@ -2155,6 +2307,47 @@ mod tests {
         assert_eq!(v.confidence, Confidence::High);
         assert!(v.reason.contains("ACCESS_VIOLATION"), "{}", v.reason);
         assert!(v.reason.contains("0xC0000005"), "{}", v.reason);
+    }
+
+    #[test]
+    fn an_incident_excerpt_keeps_only_the_incident_section() {
+        let report = "header\n\n== incident ==\noutcome: unexpected termination\nlast completed startup stage: graphics device created\n\n== graphics and hardware ==\nsomething\n";
+        let excerpt = incident_excerpt(report).unwrap();
+        assert!(
+            excerpt.contains("last completed startup stage"),
+            "{excerpt}"
+        );
+        assert!(!excerpt.contains("graphics and hardware"), "{excerpt}");
+        assert_eq!(incident_excerpt("no sections"), None);
+    }
+
+    #[test]
+    fn the_last_startup_stage_comes_from_the_engine_log() {
+        let log = " 0.1 W t1 gfx] using GPU 0: Test GPU (override)\n\
+                   0.2 I t1 gfx] features: geometry 1 float64 0\n\
+                   0.3 I t1 nvn] shader cache /x: 12 records\n";
+        assert_eq!(last_completed_stage(log), Some("shader cache loaded"));
+        let ready = format!("{log} 0.4 I t1 gfx] first frame presented: 1280x720, format 44, present mode fifo, frame 1\n");
+        assert_eq!(last_completed_stage(&ready), Some("first frame presented"));
+        assert_eq!(last_completed_stage("no engine markers here\n"), None);
+    }
+
+    #[test]
+    fn a_windows_event_names_the_faulting_module_and_exception() {
+        let event = "Log Name: Application\n\
+                     Faulting application name: fefw.exe, version: 0.0.0.0, time stamp: 0x1\n\
+                     Faulting module name: nvoglv64.dll, version: 1.2.3.4, time stamp: 0x2\n\
+                     Exception code: 0xc0000005\n\
+                     Faulting module path: C:\\Windows\\System32\\DriverStore\\nvoglv64.dll\n";
+        let fault = parse_event_fault(event).expect("the event has fault fields");
+        assert_eq!(fault.application.as_deref(), Some("fefw.exe"));
+        assert_eq!(fault.module.as_deref(), Some("nvoglv64.dll"));
+        assert_eq!(fault.exception_code, Some(0xC000_0005));
+        let summary = fault.summary();
+        assert!(summary.contains("nvoglv64.dll"), "{summary}");
+        assert!(summary.contains("ACCESS_VIOLATION"), "{summary}");
+        assert!(summary.contains("0xC0000005"), "{summary}");
+        assert_eq!(parse_event_fault("no fault fields"), None);
     }
 
     #[test]
