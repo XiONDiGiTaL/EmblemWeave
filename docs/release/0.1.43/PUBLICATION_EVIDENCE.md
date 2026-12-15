@@ -29,8 +29,7 @@ commit; the tag and assets were not changed.
 
 `SHA256SUMS` pins the zip, Linux tarball and release manifest. The public zip was downloaded and measured
 at 2026-11-28T21:44Z; its SHA-256 matched the published checksum. The downloaded zip was extracted into a
-temporary folder and `EmblemWeave.exe --page saves --screenshot` exited 0 with a 1440x900 PNG. The installed
-`E:\EmblemWeave` was not used.
+temporary folder and `EmblemWeave.exe --page saves --screenshot` exited 0 with a 1440x900 PNG. The live installation was not used.
 
 ## Live surfaces
 

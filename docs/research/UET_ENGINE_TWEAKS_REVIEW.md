@@ -14,7 +14,7 @@ archives are not in the repository.
 | Content | one `Engine.ini`, 40,301 bytes, 1,123 lines, 1,030 assignments, 21 sections | one `Engine.ini`, 39,547 bytes, 1,117 lines |
 | Other files | none (no readme, no license text) | none |
 
-Extracted for reading only into `X:\REA\UET\vrr` and `X:\REA\UET\novrr`. The ZIPs stay on the Desktop, unchanged.
+Extracted for reading only into separate temporary folders. The original ZIPs were left unchanged.
 
 **Licence.** The archive carries no license or permissions text, only Unreal Engine console variables and the author's
 comments. Nexus Mods permissions are not machine-readable from the file. Nothing is copied or redistributed: every

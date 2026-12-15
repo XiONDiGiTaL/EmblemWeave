@@ -287,9 +287,9 @@ All nxrt_tests pass (pre-existing memory test failures unrelated to profiling).
 - Updated shaders/pipeline cache
 
 ### Rollback Backup
-Before deployment, create backup of `X:\EmblemWeave`:
+Before deployment, create a backup of `<install-folder>`:
 ```cmd
-robocopy X:\EmblemWeave X:\EmblemWeave.backup.%DATE:~-4,4%%DATE:~-10,2%%DATE:~-7,2% /MIR
+robocopy "<install-folder>" "<install-folder>.backup.%DATE:~-4,4%%DATE:~-10,2%%DATE:~-7,2%" /MIR
 ```
 
 ### SHA-256 Hashes (Record After Build)

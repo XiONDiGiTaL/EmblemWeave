@@ -17,7 +17,7 @@ uv venv tools\.venv --python 3.13
 uv pip install --python tools\.venv -r recomp\requirements.txt
 
 :: 2. your dump's ExeFS into game\dump\exefs (main written uncompressed; the dump itself is only read)
-tools\.venv\Scripts\python -I tools\nso\prepare_exefs.py --exefs D:\dumps\fefw\updates\131072\exefs
+tools\.venv\Scripts\python -I tools\nso\prepare_exefs.py --exefs <dump-folder>\updates\131072\exefs
 
 :: 3. lift and compile the six modules into work\build\fefw
 ::    (NX_JOBS = compile processes; EmblemWeave chooses from CPU and free RAM, a direct call uses CPUs - 2, at most 16)
@@ -34,7 +34,7 @@ pwsh -File tools\shaders\scripts\setup_ryujinx.ps1 -Ryubing work\refs\ryubing
 dotnet build tools\shaders\harness\SpirvHarness.csproj -c Release
 
 :: 6. the shaders of your romfs, translated to SPIR-V
-tools\.venv\Scripts\python -I tools\shaders\ampere\extract_corpus.py --romfs D:\dumps\fefw\updates\131072\romfs ^
+tools\.venv\Scripts\python -I tools\shaders\ampere\extract_corpus.py --romfs <dump-folder>\updates\131072\romfs ^
     --main game\dump\exefs\main --exefs game\dump\exefs --out work\shaders\corpus --jobs 8
 dotnet tools\shaders\build\bin\Release\net10.0\spirv_harness.dll --batch work\shaders\corpus --out work\shaders\spirv --jobs 8
 tools\.venv\Scripts\python -I tools\shaders\scripts\validate_cache.py ^
@@ -50,12 +50,12 @@ Then make a run folder with a `fefw.ini` and start `fefw.exe` there:
 [log]
 path = fefw.log
 [fs]
-exefs = C:/src/fefw-recomp/game/dump/exefs
-romfs = D:/dumps/fefw/updates/131072/romfs
+exefs = <engine-checkout>/game/dump/exefs
+romfs = <dump-folder>/updates/131072/romfs
 save_dir = save
 [nvn]
-shader_cache = C:/src/fefw-recomp/work/shaders/spirv
-bc7_cache = C:/src/fefw-recomp/work/bc7_cache
+shader_cache = <engine-checkout>/work/shaders/spirv
+bc7_cache = <engine-checkout>/work/bc7_cache
 [dlss]
 upscaler = taau
 [fefw]

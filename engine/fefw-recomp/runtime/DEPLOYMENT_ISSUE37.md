@@ -5,9 +5,9 @@
 **Branch:** main  
 **Status:** Local deployment record only - not a canonical or release artifact
 
-> **Historical status (2026-11-24, Freebuff consolidation).** `314f3b2e` does not contain this work; the files were
+> **Historical status (2026-11-24).** `314f3b2e` does not contain this work; the files were
 > uncommitted when the deployment was made, so this build cannot be reproduced from the commit named above. Treat the
-> hashes as evidence that *some* local build was copied to `X:\EmblemWeave`, not as provenance for a release.
+> hashes as evidence that *some* local build was copied to `<install-folder>`, not as provenance for a release.
 > `src/diag/renderer_profiling.cpp` is now `src/gfx/renderer_profiling.cpp` on `main`.
 
 ---
@@ -23,7 +23,7 @@
 
 **Note:** All libraries (nxrt, nxrt_gfx) are statically linked. No separate DLLs.
 
-**Deployed to:** X:\EmblemWeave (C:\EmblemWeave on Windows) - ✅ **VERIFIED 2026-11-24**
+**Deployed to:** <install-folder> (<install-folder> on Windows) - ✅ **VERIFIED 2026-11-24**
 
 ---
 
@@ -74,7 +74,7 @@
 - ✅ Prewarm stats counters verified: recorded, queued, built_ahead, taken, waited, etc.
 
 ### Deployment Verification (2026-11-24)
-- ✅ Target directory X:\EmblemWeave exists and contains deployed artifacts
+- ✅ Target directory <install-folder> exists and contains deployed artifacts
 - ✅ SHA-256 hashes match between build_new/ and deployed location:
   - mpr_launcher.exe: 747c2cf2d36a1b1346aa1dc3b5c8de469126ee2873bfaa0dbf956ac4fb8222f9 ✅
   - nxrt_gfx_demo.exe: 5ee43f9e8cedf6dacc3d9d67f182657c85a01cf11aba56d7960aff7141cb340f ✅
@@ -89,7 +89,7 @@
 
 ## Deployment Instructions
 
-### Target: X:\EmblemWeave
+### Target: <install-folder>
 
 **Note:** Target directory does not exist. Create it before deployment.
 
@@ -98,24 +98,24 @@
 REM Create timestamped backup
 set TIMESTAMP=%DATE:~-4,4%%DATE:~-10,2%%DATE:~-7,2%_%TIME:~0,2%%TIME:~3,2%%TIME:~6,2%
 set TIMESTAMP=%TIMESTAMP: =0%
-robocopy X:\EmblemWeave X:\EmblemWeave.backup.%TIMESTAMP% /MIR /R:1 /W:1
+robocopy <install-folder> <install-folder>.backup.%TIMESTAMP% /MIR /R:1 /W:1
 ```
 
 ### Deploy Artifacts
 ```cmd
 REM Copy main executable and required assets
-robocopy build\release X:\EmblemWeave /E /XF *.pdb *.ilk *.obj *.lib *.exp /R:1 /W:1
+robocopy build\release <install-folder> /E /XF *.pdb *.ilk *.obj *.lib *.exp /R:1 /W:1
 
 REM Verify deployment
-X:\EmblemWeave\mpr_launcher.exe --version
+<install-folder>\mpr_launcher.exe --version
 ```
 
 ### Verify SHA-256 After Deployment
 ```cmd
-certutil -hashfile X:\EmblemWeave\mpr_launcher.exe SHA256
-certutil -hashfile X:\EmblemWeave\nxrt_gfx_demo.exe SHA256
-certutil -hashfile X:\EmblemWeave\nxrt_gfx_tests.exe SHA256
-certutil -hashfile X:\EmblemWeave\nxrt_tests.exe SHA256
+certutil -hashfile <install-folder>\mpr_launcher.exe SHA256
+certutil -hashfile <install-folder>\nxrt_gfx_demo.exe SHA256
+certutil -hashfile <install-folder>\nxrt_gfx_tests.exe SHA256
+certutil -hashfile <install-folder>\nxrt_tests.exe SHA256
 ```
 
 Expected (build_new):
@@ -205,7 +205,7 @@ set NXRT_DIAG_SOAK_CSV=soak.csv
 
 ## Known Issues / Limitations
 
-1. ~~**X:\EmblemWeave does not exist** - Target directory must be created before deployment~~ **RESOLVED 2026-11-24: Directory exists and deployment verified**
+1. ~~**<install-folder> does not exist** - Target directory must be created before deployment~~ **RESOLVED 2026-11-24: Directory exists and deployment verified**
 2. **Benchmark modes not implemented in launcher** - The `--benchmark-mode` args are placeholders; actual game integration needed for realistic scenarios
 3. **Pre-existing test failures** - 4 memory tests fail (unrelated to profiling changes); 41 gfx tests fail due to missing VK_LAYER_KHRONOS_validation (pre-existing)
 4. **Static linking only** - No DLL deployment needed but larger executables
@@ -218,8 +218,8 @@ If issues detected after deployment:
 
 ```cmd
 REM Restore from backup (replace TIMESTAMP with actual backup folder)
-robocopy X:\EmblemWeave.backup.20261123_120000 X:\EmblemWeave /MIR /R:1 /W:1
+robocopy <install-folder>.backup.20261123_120000 <install-folder> /MIR /R:1 /W:1
 
 REM Verify rollback
-X:\EmblemWeave\mpr_launcher.exe --version
+<install-folder>\mpr_launcher.exe --version
 ```

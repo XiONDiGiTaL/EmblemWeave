@@ -47,7 +47,7 @@ Emitted once at build start.
   "event": "build_started",
   "timestamp": "2026-11-20T10:30:00.000Z",
   "build_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "toolchain_fingerprint": "C:\\engine\\fefw-recomp|a1b2c3d4",
+  "toolchain_fingerprint": "<engine-root>|a1b2c3d4",
   "config": {
     "jobs": 8,
     "memory_limit_mb": 16384,

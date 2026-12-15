@@ -65,12 +65,12 @@ CMake before a twenty-minute build starts.
 For example, to run the game from the command line:
 
 ```powershell
-target\release\ew-run --module work\decoded\main --romfs D:\Games\FortunesWeave\romfs --nacp D:\Games\FortunesWeave\data\control\control.nacp
+target\release\ew-run --module work\decoded\main --romfs <game-dump>\romfs --nacp <game-dump>\data\control\control.nacp
 ```
 
 The baseline engine in `engine/` is a separate checkout with its own build notes (`engine/fefw-recomp/docs/BUILDING.md`).
 It builds `fefw.exe` with CMake, Ninja and `clang-cl`; when a vcpkg `libvpx:x64-windows-static` install is present
-(under `NXRT_LIBVPX_ROOT`, or in `C:\vcpkg`), the runtime also decodes the title's VP9/VP8 movies on the host.
+(under `NXRT_LIBVPX_ROOT`, or in a vcpkg installation), the runtime also decodes the title's VP9/VP8 movies on the host.
 
 The engine's source and build path handling is covered without building the whole game:
 
@@ -102,13 +102,13 @@ pickers were really opened and clicked. They read the ComboBox popup one frame a
 a popup a frame later than the click. Set the two variables for your own copy:
 
 ```powershell
-$env:EMBLEMWEAVE_ROMFS = "E:/FEFW/romfs"   # the folder that holds GameData/
+$env:EMBLEMWEAVE_ROMFS = "<game-dump>/romfs"   # the folder that holds GameData/
 $env:EMBLEMWEAVE_SAVE  = "<save folder>/Auto"
 cargo test -p emblemweave picker
 ```
 
 `EMBLEMWEAVE_SAVE` is one `Auto` slot file from the game's save folder. Without the variables the tests look in
-`E:/FEFW/romfs` and in `%APPDATA%/EmblemWeave/save/account/…/Auto`, and print a `SKIP:` line naming each missing path.
+the configured game dump's `romfs` folder and in `%APPDATA%/EmblemWeave/save/account/…/Auto`, and print a `SKIP:` line naming each missing path.
 The line goes straight to stderr, so it shows in a CI job log without extra flags: a green job says plainly that it did not
 drive the pickers.
 

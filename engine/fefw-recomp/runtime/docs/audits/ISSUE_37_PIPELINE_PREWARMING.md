@@ -335,7 +335,7 @@ Prewarm metrics included in `renderer_profile.csv` (see ISSUE_37_RENDERER_PROFIL
 - `mpr_launcher.exe` (links nxrt_gfx)
 
 ### Rollback
-Backup `X:\EmblemWeave` before deployment.
+Back up `<install-folder>` before deployment.
 
 ### SHA-256 Hashes (Record After Build)
 ```

@@ -54,13 +54,13 @@ Do not duplicate these; keep them working:
 Run this on a clean Windows 11 x64 install or VM with a standard (non-administrator) account. Keep a copy of the original save folder and its hashes before the session. Do not use a real save as the only copy.
 
 1. **Prepare the release.** Download `EmblemWeave-vX.Y.Z-windows-x64.zip`, `release-manifest.json`, and `SHA256SUMS` from the release page. Record their SHA-256 values.
-2. **Static package check.** Extract the zip into `D:\EmblemWeave Test\EmblemWeave-vX.Y.Z` (spaces in the path). Run:
+2. **Static package check.** Extract the zip into `<install-folder-with-spaces>\EmblemWeave-vX.Y.Z` (spaces in the path). Run:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File tools\validate_windows_release.ps1 `
        -Zip "<path>\EmblemWeave-vX.Y.Z-windows-x64.zip" -KeepExtracted
    ```
    Pass: the script exits 0; manifest hash checks and `--print-requirements` pass. Save the output.
-3. **Long path check.** Copy the extracted folder to a path of at least 200 characters (for example under `D:\EmblemWeave Test\<long repeated folder name>\EmblemWeave`). Run `validate_windows_release.ps1 -InstallRoot "<that path>" -SkipExtract -KeepExtracted`. Pass: exit 0. Record the path length and whether Windows long-path support is on.
+3. **Long path check.** Copy the extracted folder to a path of at least 200 characters (for example under `<install-folder-with-spaces>\<long repeated folder name>\EmblemWeave`). Run `validate_windows_release.ps1 -InstallRoot "<that path>" -SkipExtract -KeepExtracted`. Pass: exit 0. Record the path length and whether Windows long-path support is on.
 4. **First launch with missing tools.** Run `EmblemWeave.exe` as the standard user with a PATH that has no Visual Studio, CMake, Ninja, Python, or NASM (or on a machine where they are absent). Open Requirements. Pass: the launcher opens; missing tools are named with install hints; no crash report is written.
 5. **Dependency discovery and toolchain setup.** Use the launcher's toolchain/dependency actions. Pass: every tool is found or installed and verified with its version; `--check-toolchain` reports the same state. Save its output. Do not change system settings outside the documented toolchain folders.
 6. **First-time compilation.** Point Game Setup at the test dump. Press **Build the game**. Pass: the build finishes with all stages complete; the log file is written under the data `logs` folder; the result says the build succeeded, **not** that the game launched. Save the final job log.

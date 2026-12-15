@@ -210,7 +210,7 @@ $bld = "cmake --build `"$bd`" -j $Jobs"
 ### Log Output
 
 ```
-toolchain fingerprint: C:\engine\fefw-recomp|a1b2c3d4
+toolchain fingerprint: <engine-root>|a1b2c3d4
 build jobs: 8 (conservative: 8 jobs, 16 cores, 32 GB RAM)
 ```
 

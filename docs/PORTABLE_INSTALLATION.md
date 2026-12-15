@@ -32,7 +32,7 @@ sibling first, or overlay it deliberately as described below.
 
    The verifier scripts are in the release zip under `tools/`; run them from the repository or from an already
    extracted copy. Use a new empty `verify` folder.
-3. Extract into a folder of its own, for example `D:\Games\EmblemWeave-vX.Y.Z`.
+3. Extract into a folder of its own, for example `<install-folder>`.
 4. Run `EmblemWeave.exe`.
 5. On **Game Setup**, choose your dump. On **Overview**, press **Build the game** once, then **Play**.
 
@@ -111,7 +111,7 @@ Do not use a generic zip updater that deletes the install folder first. If updat
 If the release manifest is available:
 
 ```powershell
-python tools\verify_install.py --root D:\Games\EmblemWeave-vX.Y.Z --manifest release-manifest.json
+python tools\verify_install.py --root "<install-folder>" --manifest release-manifest.json
 ```
 
 The verifier checks every file in the manifest and reports extra files. User data and generated build trees are ignored;
@@ -126,7 +126,7 @@ Use this after a manual overlay, a failed update or a support report.
 - Spaces, ampersands and Unicode in the install path are supported by the launcher and engine. The build path has
   special handling for `& | < > ^ ( ) %`; see [BUILDING.md](BUILDING.md) and [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 - Very long paths can still hit the Windows 260-character default in third-party tools. Keep the install path moderate
-  (for example `D:\EmblemWeave`), or enable long-path support in Windows.
+  (for example `<install-folder>`), or enable long-path support in Windows.
 - Do not put the install under a synced folder that rewrites timestamps or locks files during an update.
 
 ## Safety

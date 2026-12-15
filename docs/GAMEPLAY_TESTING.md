@@ -19,7 +19,7 @@ the game and read the first result from the launcher itself instead:
 
 ```
 EmblemWeave --play
-EmblemWeave --play --game "D:/FEFW/131072" --play-wait 240 --play-report /tmp/play.log
+EmblemWeave --play --game "<game-dump>" --play-wait 240 --play-report /tmp/play.log
 EmblemWeave --play --play-cheat-wait 300 --play-report /tmp/play.log
 ```
 

@@ -40,7 +40,7 @@ dotnet publish tools/shaders/harness/SpirvHarness.csproj -c Release -r linux-x64
   -p:DebugType=None -o tools/shaders/prebuilt/linux-x64
 ```
 
-Needs .NET SDK 10, the Vulkan SDK (`spirv-val`, `glslang`; the oracle defaults to `C:\VulkanSDK\1.4.363.0\Bin`) and the
+Needs .NET SDK 10, the Vulkan SDK (`spirv-val`, `glslang`; the oracle uses `%VULKAN_SDK%\Bin` when `VULKAN_SDK` is set) and the
 project venv (`tools\.venv`) for the scripts. Linux also needs `patch` for the translator's source patches. The native
 Linux launcher does the publish itself when the source tree has no `prebuilt/linux-x64/spirv_harness`; see
 [`docs/LINUX_BUILD.md`](../../../docs/LINUX_BUILD.md).
@@ -58,7 +58,7 @@ dotnet tools\shaders\build\bin\Release\net10.0\spirv_harness.dll <code.bin> <ctr
 
 # After a batch build, validate every emitted module (never a sample).
 python -I tools/shaders/scripts/validate_cache.py --cache <out> \
-  [--spirv-val C:\VulkanSDK\1.4.363.0\Bin\spirv-val.exe] [--jobs 8]
+  [--spirv-val %VULKAN_SDK%\Bin\spirv-val.exe] [--jobs 8]
 ```
 
 `validate_cache.py` requires every supported `results.tsv` row to have its
@@ -101,7 +101,7 @@ redone on the real game shaders.
 ## Oracle
 
 ```powershell
-$env:VULKAN_SDK='C:\VulkanSDK\1.4.363.0'
+$env:VULKAN_SDK='<vulkan-sdk>'
 tools\.venv\Scripts\python.exe tools\shaders\oracle\run_oracle.py --dksh tools\shaders\corpus\sascha_dksh --out work\corpus\shaders_oracle_dksh --expect tools\shaders\oracle\expected_sascha.json
 ```
 

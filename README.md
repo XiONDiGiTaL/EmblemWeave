@@ -35,7 +35,6 @@
   <img alt="Platform: Linux x64" src="https://img.shields.io/badge/platform-Linux%20x64-121923">
   <img alt="Language: Rust" src="https://img.shields.io/badge/language-Rust-C9A227">
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-252F3E">
-  <img alt="Development: AI-assisted" src="https://img.shields.io/badge/development-AI--assisted-8957E5">
 </p>
 
 ---
@@ -55,7 +54,7 @@ game code, no assets and no keys, and it only ever reads your files.
 > The [0.1.47 changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}`, the
 > hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476),
 > `nxp.host`, and a defined order for two mods at one hook site. On 2026-12-14 the native Linux engine built and
-> ran on the test machine (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors). Gameplay was
+> ran during validation (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors). Gameplay was
 > verified earlier on both platforms — native Linux on 2026-12-12 (cutscenes, character creator, tutorial battle,
 > saves) and Windows on 2026-12-09/10 (battles, cheats) — but not repeated on this revision, so those records stand
 > for the builds that were played; code mods on native Linux stay blocked by the documented DLL limit. The

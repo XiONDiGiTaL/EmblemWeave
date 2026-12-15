@@ -7,11 +7,11 @@ because this machine has no input-injection tool; gameplay was already observed 
 Windows on 2026-12-09/10, and both records are named in §3.3. Mods on native Linux are **BLOCKED by a documented
 limitation**. Nothing here is a release: no tag, no GitHub release and no published binary was made.
 
-This page records what was actually executed on this machine on 2026-12-14. It replaces the 2026-12-10 note's
+This page records what was actually executed in this validation environment on 2026-12-14. It replaces the 2026-12-10 note's
 unqualified "launches at 60 fps" line, which this run does not reproduce (see *Performance*). It does not replace the
 earlier gameplay records, and it does not withdraw them.
 
-## Machine
+## Validation environment
 
 | | |
 | --- | --- |
@@ -20,14 +20,14 @@ earlier gameplay records, and it does not withdraw them.
 | GPU | AMD Radeon RX 7900 XT (RADV NAVI31), Mesa 26.3.1 |
 | Compilers | clang 23.1.7, cmake 4.5.1, ninja 1.13.2, Python 3.14.10 |
 | Rust | rustc / cargo 1.100.1 |
-| Game data | `/mnt/Samsung870/FEFW/FEFW ROM/131072` (ExeFS + RomFS), update 131072 |
+| Game data | `<game-dump>` (ExeFS + RomFS), update 131072 |
 
 No Windows, no Wine, no Proton and no MSVC was used for anything on this page.
 
 ## 1. Launcher
 
 ```
-CARGO_TARGET_DIR=/home/xiondigital/ew-0147/launcher-target cargo build -p emblemweave --release --locked
+CARGO_TARGET_DIR=<build-dir>/launcher-target cargo build -p emblemweave --release --locked
 ```
 
 * exit 0, `Finished release profile [optimized] target(s) in 1m 35s`
@@ -42,12 +42,12 @@ project's own input, not a build product.
 
 ```
 cd engine/fefw-recomp
-NX_BUILD=/home/xiondigital/ew-0147/build-fefw-0147 NX_JOBS=16 bash recomp/scripts/build_game.sh fefw
+NX_BUILD=<build-dir>/build-fefw-0147 NX_JOBS=16 bash recomp/scripts/build_game.sh fefw
 ```
 
 * exit 0 after 669 ninja steps; the script reprinted its disclaimer:
   *"It reads the ExeFS and RomFS of your own dump at run time; nothing from the dump is copied into the build."*
-* output `/home/xiondigital/ew-0147/build-fefw-0147/game/fefw`, 194,400,816 bytes:
+* output `<build-dir>/build-fefw-0147/game/fefw`, 194,400,816 bytes:
   `ELF 64-bit LSB pie executable, x86-64, dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=cfdaf45e1191a816014281c008b9e8ee4def6005, for GNU/Linux 4.4.0, not stripped`
 * the build compiles the lifter, the CMake project and the runtime with clang against the host libc; it needs no
   Windows executable, no Wine and no compatibility layer.
@@ -66,7 +66,7 @@ Two runs, both against the same `fefw` built in §2.
 ### 3.1 Launcher `--play` probe
 
 ```
-~/ew-verify/portable/EmblemWeave --play --game "/mnt/Samsung870/FEFW/FEFW ROM/131072" \
+<portable-install>/EmblemWeave --play --game "<game-dump>" \
     --play-wait 180 --play-report /tmp/play-report-0147.txt
 ```
 
@@ -91,7 +91,7 @@ cheat_written=999
 cheat_after=999
 cheat_restored=42
 cheat_note=
-log=/home/xiondigital/ew-verify/portable/data/play/fefw.log
+log=<portable-install>/data/play/fefw.log
 result=pass
 ```
 
@@ -116,9 +116,9 @@ The launcher's own environment for a native engine was reproduced exactly (`NXRT
 `NXRT_DIAG_WATCHDOG_SECONDS=30`, `NXRT_GFX_LOG_FPS=1`, ReShade layer disabled), cwd `data/play`:
 
 ```
-NXRT_LAUNCHER_DIR=$HOME/ew-verify/portable NXRT_DIAG_WATCHDOG_SECONDS=30 NXRT_GFX_LOG_FPS=1 \
+NXRT_LAUNCHER_DIR=<portable-install> NXRT_DIAG_WATCHDOG_SECONDS=30 NXRT_GFX_LOG_FPS=1 \
 DISABLE_VK_LAYER_reshade_1=1 DISABLE_VK_LAYER_reshade=1 \
-  setsid .../data/build/native-fefw/game/fefw --ini .../data/play/fefw.ini
+  setsid <portable-install>/data/build/native-fefw/game/fefw --ini <portable-install>/data/play/fefw.ini
 ```
 
 Observed in `data/play/fefw.log`:
@@ -159,7 +159,7 @@ the project's own hardware, and this pass did not repeat that work. These are th
   `save/account/.../000/Global` and `000/Auto`. The same entry lists that day's limits — no mods, no controller, no
   Proton, no scene-for-scene comparison with Windows. No screenshot or recording of that session is stored in this
   repository, so the record is the written log from the run.
-* **Windows, 2026-12-09 and 2026-12-10.** The Windows build was played on the project's Windows machine: battle maps
+* **Windows, 2026-12-09 and 2026-12-10.** The Windows build was played on a Windows test system: battle maps
   loaded, the F1 Cheats tab listed the party by name, and the two unit-cheat fixes were re-checked in a live battle.
   Screenshots are in this repository: `cheats-set-level-10.png`, `cheats-infinite-hp-on.png` and
   `cheats-infinite-hp-off.png` beside this page, plus `../cheats/01-cheats-tab-named-party.png` and
@@ -194,18 +194,18 @@ started.
 
 ```
 python3 tools/package_linux.py --native --version 0.1.47 \
-  --launcher /home/xiondigital/ew-0147/launcher-target/release/EmblemWeave \
+  --launcher <build-dir>/launcher-target/release/EmblemWeave \
   --engine engine/fefw-recomp \
-  --lifter-wheels /home/xiondigital/ew-0147/wheels \
-  --commit <HEAD> --out-dir /home/xiondigital/ew-0147/pkg-0147 \
-  --sums /home/xiondigital/ew-0147/pkg-0147/SHA256SUMS \
-  --manifest /home/xiondigital/ew-0147/pkg-0147/release-manifest-linux.json
+  --lifter-wheels <build-dir>/wheels \
+  --commit <HEAD> --out-dir <package-output-dir> \
+  --sums <package-output-dir>/SHA256SUMS \
+  --manifest <package-output-dir>/release-manifest-linux.json
 ```
 
 * `EmblemWeave-v0.1.47-linux-x64.tar.gz`, 1865 files in 240 folders, launcher stamped from the same commit the
   archive names; `tools/verify_archive.py` accepted it
 * `--lifter-wheels` carried capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1 and zstandard 0.26.0 for CPython 3.14, which
-  is this machine's Python. On a machine with another minor version pip skips those files and asks the package index,
+  is the Python used for validation. On a machine with another minor version pip skips those files and asks the package index,
   so the offline first build is only offline on 3.14
 * extraction into an empty folder, `sha256sum -c SHA256SUMS` and the launcher's `--build-commit` were checked (§ final
   report). `--version` is not a launcher flag: the binary opens its window instead, which is why that command was
@@ -249,6 +249,6 @@ Sampled every 5 s for 120 s while the title scene ran, from `/sys/class/drm/card
 Reading: the scene is capped and light — GPU use at 11 % with CPU near half a core means neither is saturated, so the
 19.8 fps plateau is frame pacing or a wait in the frame loop, not a graphics bottleneck. The ini asks for
 `[perf] target_fps = 60` with vsync on a 180 Hz display, and the run did not reach it. **This is a title-scene
-measurement on this machine only.** No gameplay FPS was measured, no frame-time histogram was produced (the engine
+measurement in this validation environment only.** No gameplay FPS was measured, no frame-time histogram was produced (the engine
 logs one FPS line per second and no per-frame trace in this configuration), and no comparison between configurations
 was run, so nothing here supports or refutes a performance claim for 0.1.47.

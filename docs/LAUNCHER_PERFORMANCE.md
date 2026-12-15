@@ -128,7 +128,7 @@ All runs at 1440x900 on development PC (Ryzen 7 3700X, RTX 3080 Ti).
 | **Current Release** | `748e3a99` | 3.9% | 1.5% | 45.3% | All fixes applied |
 | **Post-change (target/release)** | `748e3a99` | 2.3% | 0% | 24.9% | Same binary, run variance |
 
-**Key Finding**: The deployed launcher at `E:\EmblemWeave` was an older build (SHA256: `a3c59cec`) without the Issue #59 fixes. After deploying the current release (SHA256: `748e3a99`), drag CPU dropped from **15.6% → 1.5%** (10x improvement) and idle CPU from **14.7% → 3.9%** (3.8x improvement).
+**Key Finding**: The deployed launcher in the installation folder was an older build (SHA256: `a3c59cec`) without the Issue #59 fixes. After deploying the current release (SHA256: `748e3a99`), drag CPU dropped from **15.6% → 1.5%** (10x improvement) and idle CPU from **14.7% → 3.9%** (3.8x improvement).
 
 ## Post-Fix Verification Audit (2026-11-21)
 
@@ -137,10 +137,10 @@ All runs at 1440x900 on development PC (Ryzen 7 3700X, RTX 3080 Ti).
 | Artifact | SHA256 | Match |
 |----------|--------|-------|
 | Source build (`target/release/EmblemWeave.exe`) | `748e3a9938d86523abb82d29e14b56e8697383e0fc6155f01e55f6cad3b4f378` | ✅ |
-| Deployed (`E:\EmblemWeave\EmblemWeave.exe`) | `748e3a9938d86523abb82d29e14b56e8697383e0fc6155f01e55f6cad3b4f378` | ✅ |
+| Deployed (`<install-folder>\EmblemWeave.exe`) | `748e3a9938d86523abb82d29e14b56e8697383e0fc6155f01e55f6cad3b4f378` | ✅ |
 | Git commit | `2732561` (Fix launcher window movement performance) | ✅ |
 
-**Backup preserved**: `E:\EmblemWeave\backups\pre-issue59-fix-20261121-174206\` (previous build `a3c59cec`)
+**Backup preserved**: a timestamped backup folder under `<install-folder>\backups\` (previous build `a3c59cec`)
 
 ### 2. Windows Message Handling Audit (`platform.rs::native_drag`)
 
@@ -269,7 +269,7 @@ All runs at 1440x900 on development PC (Ryzen 7 3700X, RTX 3080 Ti).
 
 1. **Sweep CPU on Log page (22.3%)**: Higher than Overview (24.9%) due to tooltip rendering on 50k rows. Could optimize further with virtualized list.
 2. **Settled CPU (21.1%)**: After sweep, hover states/tooltips take ~2s to clear. Could add explicit settle handling.
-3. **Reporter's hardware**: Measurements on development PC (discrete GPU). Mechanism removed is frame-per-WM_PAINT, independent of GPU, so applies to any hardware running same winit code.
+3. **Reporter's hardware**: Measurements on a test PC (discrete GPU). Mechanism removed is frame-per-WM_PAINT, independent of GPU, so applies to any hardware running same winit code.
 4. **Physical mouse vs synthetic**: Probe uses `SendInput` with low-level hook blocking physical motion. Physical mouse may have different characteristics but the OS move loop mechanism is identical.
 
 ## Conclusion
@@ -279,7 +279,7 @@ Issue #59 is **FIXED**. The launcher window movement performance problem was cau
 2. **Redundant per-frame filesystem/layout/mesh work** (secondary): fixed by caching and frame pacing
 3. **Uncapped frame rate with hover animations**: fixed by 16ms frame interval sleep
 
-**Deployed launcher at `E:\EmblemWeave` updated to current release (SHA256: 748e3a99) with all fixes verified.**
+**Deployed launcher in the installation folder updated to the current release (SHA256: 748e3a99) with all fixes verified.**
 
 - Caption drag: **1.5% CPU**, **0 px lag**
 - Idle: **3.9% CPU** (down from 14.7%)

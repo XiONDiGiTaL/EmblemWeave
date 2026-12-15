@@ -93,8 +93,8 @@ but not in the zip is one of the rows above.
 
 ## Nothing personal, nothing from the dump
 
-Generated documentation and examples use generic drive paths (`C:\Program Files\LLVM\bin`, `D:\dumps\fefw\…`), never
-a contributor's home folder, and the package carries no credentials, no `.env`, no keys and no logs. The two test
+Generated documentation and examples use portable placeholders or standard system paths (`C:\Program Files\LLVM\bin`, `<game-dump>\…`), never
+a contributor's personal folders, and the package carries no credentials, no `.env`, no keys and no logs. The two test
 `.elf` fixtures and `recomp/oracle/difftest/corpus.json` are synthetic (hand-built instruction fixtures and AArch64 instruction
 encodings), and `tools/shaders/corpus/sascha_dksh/` is Sascha Willems' MIT-licensed Vulkan sample shaders
 rewritten into the Maxwell dialect, shipped with its license. `runtime/assets/prompts/prompt_icons.pak` is built from

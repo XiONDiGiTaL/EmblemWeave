@@ -231,7 +231,7 @@ All build events are emitted as JSON Lines (one JSON object per line) to stdout.
 ### Example Events
 
 ```json
-{"event":"build_started","timestamp":"2026-11-20T10:30:00.000Z","build_id":"a1b2c3d4","toolchain_fingerprint":"C:\\engine|a1b2c3d4","config":{"jobs":8,"memory_limit_mb":16384,"sccache_enabled":true,"incremental":true,"target":"Release","features":[]}}
+{"event":"build_started","timestamp":"2026-11-20T10:30:00.000Z","build_id":"a1b2c3d4","toolchain_fingerprint":"<engine-root>|a1b2c3d4","config":{"jobs":8,"memory_limit_mb":16384,"sccache_enabled":true,"incremental":true,"target":"Release","features":[]}}
 {"event":"stage_started","timestamp":"2026-11-20T10:30:00.100Z","stage_id":"recompile","stage_name":"Recompile the game code","stage_index":3,"total_stages":8}
 {"event":"stage_progress","timestamp":"2026-11-20T10:30:05.000Z","stage_id":"recompile","progress":0.3,"message":"starting build_game.cmd"}
 {"event":"stage_completed","timestamp":"2026-11-20T10:35:00.000Z","stage_id":"recompile","duration_ms":300000,"success":true,"output":"six modules compiled (8 jobs)"}

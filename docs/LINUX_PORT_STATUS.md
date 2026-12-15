@@ -215,7 +215,7 @@ builds natively after the cheat and overlay work:
   `svc_audio_sdl_alsa_null`, which forces `SDL_AUDIODRIVER=alsa` with
   `ALSA_CONFIG_PATH=runtime/tests/alsa-null.conf` (the checked-in configuration whose default PCM is `type null`).
   `test_audio_sink_opts.cpp` now runs on Linux too. Result: **61/61 portable CTest groups pass** in
-  `/home/xiondigital/.cache/ew-audio-build` (clang 21.1.8, CMake 4.2.3, Ninja 1.13.2, WSL2 Ubuntu 26.04); the dummy
+  `<build-dir>` (clang 21.1.8, CMake 4.2.3, Ninja 1.13.2, WSL2 Ubuntu 26.04); the dummy
   entry reports 4 passed and 3 skipped (the three device tests skip under dummy), and the ALSA-null entry reports
   5 passed and 2 skipped (the dummy-specific fallback checks skip).
 * **Device path without a server:** ALSA's built-in `null` PCM gives SDL a real playback device with no sound server

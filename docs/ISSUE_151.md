@@ -10,7 +10,7 @@ This document records the investigation and code-level fixes completed so far. I
 
 ## 0. The 2026-12-14 native Linux run
 
-A native Linux engine built and ran on the test machine on 2026-12-14
+A native Linux engine built and ran during validation on 2026-12-14
 ([evidence](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md)). It does not close either issue and is recorded here so
 nobody reads that run as verification:
 
@@ -70,7 +70,7 @@ Each refusal leaves the slot and its directory untouched and reports the reason.
 - `a_slot_changed_on_disk_is_not_overwritten`
 - `block_table_damage_is_reported`
 
-**Real-save inspection.** The ignored test `real_saves_validate_and_survive_repeated_edits` (`#[ignore]`, local save folder) read all eight slots in the inspected account folder. This included a previously edited slot (62,712 bytes versus 24,904 bytes for its `.orig`). Every inspected slot decoded, matched both checksums, passed the game's native zstd decoder, and had a consistent 18/19-block table. Three consecutive gold edits on a copy of the already-edited slot preserved payload size and block-table structure and produced three backups.
+**Real-save inspection.** The ignored test `real_saves_validate_and_survive_repeated_edits` (`#[ignore]`, user-supplied save folder) read the inspected account's save slots. Every inspected slot decoded, matched both checksums, passed the game's native zstd decoder, and had a consistent block table. Three consecutive gold edits on a copy of an already-edited slot preserved payload size and block-table structure and produced three backups.
 
 This was a read-only inspection of copies. **The game was not launched to load an edited slot.** It does not establish that every historical damaged save can be repaired.
 
@@ -153,7 +153,7 @@ This section tracks the remaining end-to-end verification. The current source-le
 
 ### 4.1 Deploy the latest verified changes
 
-The installed application at `D:\EmblemWeave` must be brought up to date with the latest verified EmblemWeave source changes before gameplay testing.
+The installed application must be brought up to date with the latest verified EmblemWeave source changes before gameplay testing.
 
 Record:
 
@@ -166,13 +166,13 @@ Record:
 
 Deployment must be targeted and preserve existing user data, including saves, backups, mods, Photo Studio, configurations, game data, custom paths, logs, and preferences. Do not wholesale replace the installation directory or delete existing data.
 
-### 4.2 Theodora save: controlled gameplay fixture
+### 4.2 Controlled gameplay fixture
 
-Use the existing Theodora save, which is expected to load to the **Battle Preparations** screen.
+Use a user-supplied test save that is expected to load to the **Battle Preparations** screen.
 
 Before testing:
 
-1. Locate and positively identify the Theodora save and the correct slot.
+1. Locate and positively identify the test save and the correct slot.
 2. Record its original file size, timestamp, and cryptographic hash.
 3. Make and verify a separate test copy.
 4. Ensure the game is configured to load the test copy, not the original.
@@ -211,7 +211,7 @@ Run the relevant automated regression suites against the current source after an
 
 After gameplay testing:
 
-- Verify the original Theodora save hash still matches the pre-test hash.
+- Verify the original test save hash still matches the pre-test hash.
 - Keep the test copy separate from the original.
 - Record whether the game modified the test copy during normal gameplay.
 - Do not copy the test save over the original.
@@ -219,7 +219,7 @@ After gameplay testing:
 
 ### 4.6 Runtime verification status
 
-**Pending until supported by an actual test report.** No result is recorded here yet confirming that the latest application has been deployed to `D:\EmblemWeave`, that the Theodora test save reached Battle Preparations, that a battle map was entered, or that Find Units identified real units and applied its intended effect.
+**Pending until supported by an actual test report.** No result is recorded here yet confirming that the latest application has been deployed to the installed location, that the test save reached Battle Preparations, that a battle map was entered, or that Find Units identified real units and applied its intended effect.
 
 Update this subsection only with observed results and reproducible evidence. If any step cannot be completed, record the exact blocker and leave the corresponding result unverified.
 
@@ -229,7 +229,7 @@ Update this subsection only with observed results and reproducible evidence. If 
 
 - The Find Units scanner's shared-deadline/pass-coverage defects were fixed and 43 cheat tests passed in the recorded run.
 - Save Editor stale-file, payload-shape, and backup gaps were fixed and 36 savefile tests passed in the recorded run.
-- Eight local save slots passed the recorded read-only validation; repeated edits were performed on a copy, not on the original files.
+- The inspected save slots passed the recorded read-only validation; repeated edits were performed on a copy, not on the original files.
 - Firebird's Weave was identified from its GameBanana listing and its real package was inspected.
 - The Firebird package's `g0-data` overlay omission was identified and fixed in the installer.
 - The real-package installation test verified the expected combined ExeFS/RomFS installation layout and files.
@@ -241,8 +241,8 @@ Update this subsection only with observed results and reproducible evidence. If 
 - That other cheats work in live gameplay.
 - That the Save Editor can edit a save and have the game successfully load the edited save.
 - That Firebird's Weave displays its in-game Mod menu or that its hooks and features function during gameplay.
-- That the latest source changes have been deployed correctly to `D:\EmblemWeave`.
-- That the Theodora save loads to Battle Preparations and can enter a battle map in the installed build.
+- That the latest source changes have been deployed correctly to the installed location.
+- That the test save loads to Battle Preparations and can enter a battle map in the installed build.
 
 The save protections address the identified failure modes; they do not prove that every historically damaged slot can be repaired. A slot that already fails `verify()` is refused for editing, and `.orig`/`.bak` restoration remains the recovery path.
 

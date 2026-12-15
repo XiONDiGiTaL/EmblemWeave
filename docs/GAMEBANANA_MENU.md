@@ -101,7 +101,7 @@ browser is not opened: the two halves never ship separately.
 ## Verification
 
 Built with `game-build/scripts/build_fefw.ps1` and tested on the installed
-data (`D:/EmblemWeave`), using a copy of the installed save so the player's save
+data (`<install-folder>`), using a copy of the installed save so the player's save
 was not changed.
 
 | Check | Result |
@@ -141,5 +141,5 @@ feature's path and was not used for the verification above.
 - Shop applet path: `runtime/src/services/am.cpp`, `kAppletIdShop`,
   `cancelled_applet` and the `GetResult` handler.
 - Installed game: update 131072; runtime host
-  `D:\\EmblemWeave\\data\\play\\fefw.exe`; installed data and save were reused
+  `data\play\fefw.exe` in the installation folder; installed data and save were reused
   by the test run through a temporary ini.

@@ -12,7 +12,7 @@ not.
 
 ## What ReWeaver is
 
-The inspected installation (`E:\ReWeaver`) contains:
+An inspected installation (`<reweaver-install>`) contains:
 
 | File | Purpose |
 | --- | --- |

@@ -139,7 +139,7 @@ archive as a normal mod, and the page reports what it found.
 ## Verification
 
 Run in this tree on 9 December 2026 with the two published archives and the
-user's extracted RomFS (`E:\FEFW\romfs`).
+user's extracted RomFS (`<game-dump>/romfs`).
 
 ### Automated tests
 

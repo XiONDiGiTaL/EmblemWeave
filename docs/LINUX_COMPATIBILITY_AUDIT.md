@@ -3,7 +3,7 @@
 **Base revision:** `22a380c901a45da9b8a7aaa60375a819f82530a4` (`main`, 22a380c "write_watch: ensure g_transitions
 initialized before ImportFreeze use"). FCC could not be reached for a base-revision decision, so this is the
 **provisional base** and must be confirmed before integration. The work lives on branch `linux/compat-prototype` in
-the isolated worktree `ew-linux`; FCC's working tree, `E:\EmblemWeave`, the Windows build and the v0.1.42 work were
+an isolated worktree; FCC's working tree, the local Windows installation, the Windows build and the v0.1.42 work were
 not modified.
 
 **One imported snapshot.** `runtime/include/nxrt/platform.h`, `runtime/src/platform/posix/platform_posix.cpp` and

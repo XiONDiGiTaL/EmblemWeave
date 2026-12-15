@@ -14,7 +14,7 @@ each one's manifest names it: `tools/package_linux.py --commit` for Linux, `tool
 | File | Size | SHA-256 | Built by |
 | --- | --- | --- | --- |
 | `EmblemWeave-v0.1.47-windows-x64.zip` | 110,416,534 | `c00ad2369689cdd204a78cb242acf0721d5a0050ed9b23dafb3d4af33a77b849` | `release.yml` dry run 49247726813 on `windows-latest`, 2020 files |
-| `EmblemWeave-v0.1.47-linux-x64.tar.gz` | 210,525,300 | `2571c100c23c909a5ab21396bf2d531950352f28bde4c6f2b535b4d88a554c83` | `tools/package_linux.py --native` on the test machine, 1849 files |
+| `EmblemWeave-v0.1.47-linux-x64.tar.gz` | 210,525,300 | `2571c100c23c909a5ab21396bf2d531950352f28bde4c6f2b535b4d88a554c83` | `tools/package_linux.py --native` on the build host, 1849 files |
 | `release-manifest-linux.json` | 745 | — | written by the Linux packager, names the archive, its hash and its commit |
 | `manifest.json`, `release-manifest.json` | 529 / 433,092 | — | written by the Windows packager (`candidate: true`) |
 
@@ -57,7 +57,7 @@ that page names the earlier gameplay records on both platforms and what they do 
 | Check | Result | Evidence |
 | --- | --- | --- |
 | CI on the candidate revision | **Pass.** Five runs on `59ce75c9` concluded `success`: `Launcher Rust tests`; `Linux native build checks` (six jobs: launcher, runtime, POSIX self-test, recompiler/ABI, native game stub link, archive checks); `Mirror`; `Mirror to Disroot`; `pages build and deployment`. | workflow runs `49250795266`, `49250795315`, `49250795325`, `49250795309`, `49250793838` |
-| Archives and checksums | **Pass.** `sha256sum -c SHA256SUMS` reports `OK` for both archives; sizes and file counts are the ones in the table above. | `/home/xiondigital/ew-0147/pkg-0147/` |
+| Archives and checksums | **Pass.** `sha256sum -c SHA256SUMS` reports `OK` for both archives; sizes and file counts are the ones in the table above. | `<package-output-dir>/` |
 | Both packages from one source revision | **Pass.** The Linux manifest and the Windows `manifest.json` both name `91fc8e19`, and `git diff 91fc8e19..59ce75c9` changes only `docs/ISSUE_151.md`, `docs/changelog/0.1.47.md` and this page, so the archives carry the candidate's code. | `git diff --stat 91fc8e19..59ce75c9` |
 | Code mods on native Linux | **Blocked, and documented as such.** The native runtime refuses a Windows code-mod DLL by name and leaves the mod listed but inert, so 12 of the 14 inventory mods cannot run there. The limit is in the changelog, [MOD_COMPATIBILITY.md](../../MOD_COMPATIBILITY.md#native-linux), [LINUX.md](../../LINUX.md) and the validation page. | `runtime/src/services/mods_dll.cpp`, `NATIVE_LINUX_0147_VALIDATION.md` §4 |
 | Mirrors (source parity) | **Mixed.** Disroot is at `59ce75c9`, the same commit as `origin/main`. GitLab and GitGud are at `7711bdf1` (2026-12-03). The `sourcecraft` and `gitflic` jobs report success while doing nothing, because their SSH secrets are not set; GitLab has no job in `mirror.yml`. | `git ls-remote` on each remote; `.github/workflows/mirror.yml` |
@@ -66,7 +66,7 @@ that page names the earlier gameplay records on both platforms and what they do 
 
 ## Where the assets are
 
-`/home/xiondigital/ew-0147/pkg-0147/` on the build machine holds both archives, both manifests and `SHA256SUMS`. The
+The build output folder `<package-output-dir>` holds both archives, both manifests and `SHA256SUMS`. The
 Windows zip also exists as the `windows-package` artifact of workflow run 49247726813 and can be re-downloaded with
 `gh run download`.
 

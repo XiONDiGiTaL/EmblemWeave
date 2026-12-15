@@ -93,7 +93,7 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 18 | Save Editor | **Proven** on a copy: edit, save, `.orig` byte-identical, reopen, restore byte-identical. The game loading an edited slot is **not proven**. |
 | 19 | Updater | **Not tested.** |
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
-| 21 | E: drive installation | **Updated on 2026-12-10 with a backup** — see "Fourth pass" below. It reports 0.1.47. `E:\EmblemWeave\EmblemWeave.exe` has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
+| 21 | Installed build update | **Updated on 2026-12-10 with a backup** — see "Fourth pass" below. The installed launcher reports 0.1.47 and has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
 | 22 | Final package integrity | **Not applicable** — no package was built. |
 
 ## Third pass, 2026-12-10: native Linux build and shader-order validation
@@ -318,11 +318,11 @@ side and the launcher's writer were both built; only the launcher's writer did n
 - **Live mod runs:** each mod needs its package, an install into a disposable game folder and a
   gameplay session. The installs are recorded in `docs/MOD_COMPATIBILITY.md`; the runs are not.
 - **Audio and frame measurements:** no profiling capture was taken during a cutscene.
-- **E: update, tag and release:** these follow the acceptance pass, which did not pass.
+- **Installed-build update, tag and release:** these follow the acceptance pass, which did not pass.
 
 No test result on this page is inferred. Where a check did not run, the table says so.
 
-## Fourth pass, 2026-12-10: mod source links, release build, E: drive update, live run
+## Fourth pass, 2026-12-10: mod source links, release build, installed-build update, live run
 
 ### Source links for mods that have no GameBanana page
 
@@ -348,11 +348,11 @@ Deployment, each target backed up first:
 
 | Target | Backup | Check |
 |---|---|---|
-| `C:\Users\xiond\AppData\Roaming\EmblemWeave\play\fefw.exe` | `fefw.exe.pre-20261210-shaderorder`, `fefw.exe.pre-20261210-modsource` | SHA-256 of the deployed file equals the built one (`6dd1d0c0…`) |
-| `E:\EmblemWeave\EmblemWeave.exe` | `EmblemWeave.exe.pre-20261210-modsource` | FileVersion 0.1.47, ProductVersion 0.1.47 |
+| Engine in the roaming EmblemWeave `play` folder (`fefw.exe`) | `fefw.exe.pre-20261210-shaderorder`, `fefw.exe.pre-20261210-modsource` | SHA-256 of the deployed file equals the built one (`6dd1d0c0…`) |
+| Installed launcher (`EmblemWeave.exe`) | `EmblemWeave.exe.pre-20261210-modsource` | FileVersion 0.1.47, ProductVersion 0.1.47 |
 
-User data was not touched: saves stay in `C:\Users\xiond\AppData\Roaming\EmblemWeave\save`, mods in
-`...\play\mods`, and the 45 earlier `EmblemWeave.exe.pre-*` backups are still in place.
+User data was not touched: saves stay in the roaming EmblemWeave `save` folder, mods in
+`play\mods`, and the 45 earlier `EmblemWeave.exe.pre-*` backups are still in place.
 
 ### Live run of the deployed build (Windows, this machine)
 
