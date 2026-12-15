@@ -82,15 +82,41 @@ type Remote = HashMap<u64, (GbMod, Vec<GbFile>)>;
 #[derive(Default)]
 pub struct Ui {
     link: String,
+    // GameBanana browser query controls and cached metadata.
+    gb_search: String,
+    gb_search_applied: String,
+    gb_search_due: Option<std::time::Instant>,
+    gb_kind: mods::GbType,
+    gb_category: Option<u64>,
+    gb_subcategory: Option<u64>,
+    gb_sort: mods::GbSort,
+    gb_updated: mods::GbUpdatedWithin,
+    gb_featured: bool,
+    gb_meta: Option<mods::GbMeta>,
+    gb_meta_loading: Option<Slot<mods::GbMeta>>,
+    gb_meta_error: Option<String>,
+    gb_subcats: HashMap<u64, Vec<mods::GbSubcategory>>,
+    gb_sub_loading: Option<(u64, Slot<(u64, Vec<mods::GbSubcategory>)>)>,
+    gb_sub_error: Option<(u64, String)>,
     browse: Vec<GbMod>,
+    /// All matches from a locally filtered GameBanana scan, so More pages
+    /// through them without repeating the same API requests.
+    gb_local_matches: Option<Vec<GbMod>>,
     /// The GameBanana mod whose Install again was pressed once: the next
     /// press installs a second copy.
     again: Option<Again>,
     /// The egui pass the page was last drawn in, to tell when it was left.
     drawn: u64,
-    more: bool,
     page: u32,
-    listing: Option<Slot<(Vec<GbMod>, bool)>>,
+    listing: Option<Slot<(u64, u32, Result<mods::GbPage, String>)>>,
+    /// Bumped whenever a new list request starts, so a late answer from an
+    /// older filter or page never replaces the current results.
+    gb_gen: u64,
+    gb_total: Option<usize>,
+    gb_has_more: bool,
+    gb_notice: Option<String>,
+    gb_error: Option<String>,
+    gb_loaded: bool,
     /// GameBanana mods whose file lists are being read.
     fetching: Vec<(u64, Slot<(GbMod, Vec<GbFile>)>)>,
     /// The GameBanana pages read so far, by mod id: a row whose page has
@@ -798,6 +824,7 @@ fn trinity_info() -> GbMod {
         images: Vec::new(),
         likes: 0,
         url: "https://github.com/XiONDiGiTaL/Trinity".into(),
+        ..GbMod::default()
     }
 }
 
@@ -1036,6 +1063,13 @@ fn version_line(version: &str) -> String {
     }
 }
 
+/// The card is interactive: `Order::Tooltip` areas get empty egui responses,
+/// so clicks never reach the hyperlinks inside them. The foreground layer
+/// draws above the page and still delivers clicks to its links.
+fn info_card_order() -> egui::Order {
+    egui::Order::Foreground
+}
+
 fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
     let Some(mut hover) = app.mods_ui.hover.take() else {
         return;
@@ -1153,7 +1187,7 @@ fn draw_hover_card(app: &mut App, ctx: &egui::Context, p: &theme::Palette) {
         });
     let shown = egui::Area::new(egui::Id::new(("mod-info-card", hover.id)))
         .fixed_pos(pos)
-        .order(egui::Order::Tooltip)
+        .order(info_card_order())
         .show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(306.0);
@@ -1684,10 +1718,216 @@ fn day(ts: u64) -> String {
         .unwrap_or_default()
 }
 
+/// How long typing in the GameBanana search box rests before the list reloads.
+const GB_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
+
+fn gb_query_from_ui(ui: &Ui) -> mods::GbQuery {
+    mods::GbQuery {
+        kind: ui.gb_kind,
+        page: ui.page,
+        category: ui.gb_category,
+        subcategory: ui.gb_subcategory,
+        search: ui.gb_search_applied.clone(),
+        sort: ui.gb_sort,
+        updated: ui.gb_updated,
+        featured: ui.gb_featured,
+    }
+}
+
+fn start_gb_request(ui: &mut Ui) {
+    ui.gb_gen = ui.gb_gen.wrapping_add(1);
+    let gen = ui.gb_gen;
+    let page = ui.page.max(1);
+    let query = gb_query_from_ui(ui);
+    ui.gb_error = None;
+    ui.listing = Some(spawn(move || Ok((gen, page, mods::gb_query(&query)))));
+}
+
+fn restart_gb_listing(ui: &mut Ui) {
+    ui.page = 1;
+    ui.browse.clear();
+    ui.gb_local_matches = None;
+    ui.gb_total = None;
+    ui.gb_has_more = false;
+    ui.gb_notice = None;
+    start_gb_request(ui);
+}
+
+/// Apply the current search text and reload page 1 with every active filter.
+fn reload_gb_filters(ui: &mut Ui) {
+    ui.gb_search_applied = ui.gb_search.trim().to_string();
+    ui.gb_search_due = None;
+    restart_gb_listing(ui);
+}
+
+fn reset_gb_filters(ui: &mut Ui) {
+    ui.page = 1;
+    ui.gb_search.clear();
+    ui.gb_search_applied.clear();
+    ui.gb_search_due = None;
+    ui.gb_kind = mods::GbType::Mod;
+    ui.gb_category = None;
+    ui.gb_subcategory = None;
+    ui.gb_sort = mods::GbSort::Newest;
+    ui.gb_updated = mods::GbUpdatedWithin::Any;
+    ui.gb_featured = false;
+    ui.gb_sub_error = None;
+    ui.gb_sub_loading = None;
+}
+
+fn gb_filters_active(ui: &Ui) -> bool {
+    !ui.gb_search_applied.trim().is_empty()
+        || ui.gb_kind != mods::GbType::Mod
+        || ui.gb_category.is_some()
+        || ui.gb_subcategory.is_some()
+        || ui.gb_updated != mods::GbUpdatedWithin::Any
+        || ui.gb_featured
+        || ui.gb_sort != mods::GbSort::Newest
+}
+
+fn gb_active_summary(ui: &Ui) -> Vec<String> {
+    let mut bits = Vec::new();
+    if !ui.gb_search_applied.trim().is_empty() {
+        bits.push(format!("search \"{}\"", ui.gb_search_applied.trim()));
+    }
+    if ui.gb_kind != mods::GbType::Mod {
+        bits.push(ui.gb_kind.label().to_string());
+    }
+    if let Some(cat_id) = ui.gb_category {
+        let name = ui
+            .gb_meta
+            .as_ref()
+            .and_then(|m| m.categories.iter().find(|c| c.id == cat_id))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| format!("category {cat_id}"));
+        bits.push(name);
+    }
+    if let Some(sub_id) = ui.gb_subcategory {
+        let name = ui
+            .gb_category
+            .and_then(|cat| ui.gb_subcats.get(&cat))
+            .and_then(|list| list.iter().find(|s| s.id == sub_id))
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| format!("subcategory {sub_id}"));
+        bits.push(name);
+    }
+    if ui.gb_updated != mods::GbUpdatedWithin::Any {
+        bits.push(ui.gb_updated.label().to_string());
+    }
+    if ui.gb_featured {
+        bits.push("Featured only".to_string());
+    }
+    if ui.gb_sort != mods::GbSort::Newest {
+        bits.push(format!("Sort: {}", ui.gb_sort.label()));
+    }
+    bits
+}
+
+fn adopt_gb_meta(ui: &mut Ui, meta: mods::GbMeta) {
+    let subcats: HashMap<u64, Vec<mods::GbSubcategory>> = meta
+        .subcategories
+        .iter()
+        .map(|(id, cache)| (*id, cache.items.clone()))
+        .collect();
+    let has_kind = meta.types.iter().any(|t| t.kind == ui.gb_kind);
+    let first_kind = meta
+        .types
+        .first()
+        .map(|t| t.kind)
+        .unwrap_or(mods::GbType::Mod);
+    let categories = meta.categories.clone();
+    ui.gb_meta = Some(meta);
+    ui.gb_subcats = subcats;
+    ui.gb_meta_error = None;
+    ui.gb_sub_error = None;
+    if !has_kind {
+        ui.gb_kind = first_kind;
+        ui.gb_category = None;
+        ui.gb_subcategory = None;
+    } else if let Some(cat) = ui.gb_category {
+        if !categories.iter().any(|c| c.id == cat) {
+            ui.gb_category = None;
+            ui.gb_subcategory = None;
+        } else if let Some(sub) = ui.gb_subcategory {
+            let valid = ui
+                .gb_subcats
+                .get(&cat)
+                .is_some_and(|list| list.iter().any(|s| s.id == sub));
+            if !valid {
+                ui.gb_subcategory = None;
+            }
+        }
+    }
+}
+
+fn ensure_gb_meta_load(ui: &mut Ui) {
+    if ui.gb_meta_loading.is_some() {
+        return;
+    }
+    if ui.gb_meta.is_none() {
+        if let Some(meta) = mods::cached_gb_meta(mods::GAMEBANANA_GAME, true) {
+            let fresh = meta.is_fresh();
+            adopt_gb_meta(ui, meta);
+            if fresh {
+                return;
+            }
+        } else if ui.gb_meta_error.is_none() {
+            ui.gb_meta_loading = Some(spawn(|| mods::fetch_gb_meta(mods::GAMEBANANA_GAME)));
+            return;
+        }
+        if ui.gb_meta.is_some() && ui.gb_meta_error.is_none() {
+            ui.gb_meta_loading = Some(spawn(|| mods::fetch_gb_meta(mods::GAMEBANANA_GAME)));
+        }
+    } else if ui.gb_meta_error.is_none() && !ui.gb_meta.as_ref().is_some_and(|m| m.is_fresh()) {
+        ui.gb_meta_loading = Some(spawn(|| mods::fetch_gb_meta(mods::GAMEBANANA_GAME)));
+    }
+}
+
+fn ensure_gb_subcategories(ui: &mut Ui) {
+    if ui.gb_kind != mods::GbType::Mod {
+        return;
+    }
+    let Some(cat_id) = ui.gb_category else {
+        return;
+    };
+    let needs = ui
+        .gb_meta
+        .as_ref()
+        .and_then(|m| m.categories.iter().find(|c| c.id == cat_id))
+        .is_some_and(|c| c.subcategory_count > 0);
+    if !needs || ui.gb_subcats.contains_key(&cat_id) {
+        return;
+    }
+    if ui
+        .gb_sub_loading
+        .as_ref()
+        .is_some_and(|(id, _)| *id == cat_id)
+        || ui
+            .gb_sub_error
+            .as_ref()
+            .is_some_and(|(id, _)| *id == cat_id)
+    {
+        return;
+    }
+    ui.gb_sub_loading = Some((
+        cat_id,
+        spawn(move || Ok((cat_id, mods::gb_subcategories(cat_id, false)?))),
+    ));
+}
+
+fn refresh_gb_meta(ui: &mut Ui) {
+    if ui.gb_meta_loading.is_some() {
+        return;
+    }
+    ui.gb_meta_error = None;
+    ui.gb_meta_loading = Some(spawn(|| mods::fetch_gb_meta(mods::GAMEBANANA_GAME)));
+}
+
 /// Start loading the game's GameBanana list (the tour uses it too).
 pub fn load_gamebanana(app: &mut App) {
-    app.mods_ui.page = 1;
-    app.mods_ui.listing = Some(spawn(|| mods::gb_list(1)));
+    app.mods_ui.gb_search_applied = app.mods_ui.gb_search.trim().to_string();
+    app.mods_ui.gb_search_due = None;
+    restart_gb_listing(&mut app.mods_ui);
 }
 
 /// Read the GameBanana page of every installed mod that came from there.
@@ -2642,6 +2882,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         || !app.mods_ui.queued.is_empty()
         || !app.mods_ui.fetching.is_empty()
         || app.mods_ui.listing.is_some()
+        || app.mods_ui.gb_meta_loading.is_some()
+        || app.mods_ui.gb_sub_loading.is_some()
+        || app.mods_ui.gb_search_due.is_some()
         || app.mods_ui.checking.is_some()
         || !app.mods_ui.info_loading.is_empty()
         || !app.mods_ui.weaving.is_empty()
@@ -2652,20 +2895,151 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     // Results from background work.
-    if let Some(r) = take(&app.mods_ui.listing) {
-        app.mods_ui.listing = None;
-        // The rows change: a pending Install again may point at another one now.
-        app.mods_ui.again = None;
-        match r {
-            Ok((list, more)) => {
-                if app.mods_ui.page <= 1 {
-                    app.mods_ui.browse = list;
-                } else {
-                    app.mods_ui.browse.extend(list);
+    if let Some(slot) = &app.mods_ui.gb_meta_loading {
+        let result = slot.lock().ok().and_then(|mut s| s.take());
+        if let Some(result) = result {
+            app.mods_ui.gb_meta_loading = None;
+            match result {
+                Ok(meta) => {
+                    let before = (
+                        app.mods_ui.gb_kind,
+                        app.mods_ui.gb_category,
+                        app.mods_ui.gb_subcategory,
+                    );
+                    adopt_gb_meta(&mut app.mods_ui, meta);
+                    let after = (
+                        app.mods_ui.gb_kind,
+                        app.mods_ui.gb_category,
+                        app.mods_ui.gb_subcategory,
+                    );
+                    if app.mods_ui.gb_loaded || before != after || app.mods_ui.page > 1 {
+                        restart_gb_listing(&mut app.mods_ui);
+                    }
+                    ensure_gb_subcategories(&mut app.mods_ui);
                 }
-                app.mods_ui.more = more;
+                Err(e) => app.mods_ui.gb_meta_error = Some(e),
             }
-            Err(e) => messages.push((format!("GameBanana: {e}"), Tone::Bad)),
+        }
+    }
+    let mut sub_selection_cleared = false;
+    if let Some((loading_cat, _)) = &app.mods_ui.gb_sub_loading {
+        let loading_cat = *loading_cat;
+        let result = app
+            .mods_ui
+            .gb_sub_loading
+            .as_ref()
+            .and_then(|(_, slot)| slot.lock().ok().and_then(|mut s| s.take()));
+        if let Some(result) = result {
+            app.mods_ui.gb_sub_loading = None;
+            match result {
+                Ok((cat, items)) => {
+                    app.mods_ui.gb_subcats.insert(cat, items);
+                    if app
+                        .mods_ui
+                        .gb_sub_error
+                        .as_ref()
+                        .is_some_and(|(id, _)| *id == cat)
+                    {
+                        app.mods_ui.gb_sub_error = None;
+                    }
+                    if app.mods_ui.gb_category == Some(cat) {
+                        if let Some(sub) = app.mods_ui.gb_subcategory {
+                            let valid = app
+                                .mods_ui
+                                .gb_subcats
+                                .get(&cat)
+                                .is_some_and(|list| list.iter().any(|s| s.id == sub));
+                            if !valid {
+                                app.mods_ui.gb_subcategory = None;
+                                sub_selection_cleared = true;
+                            }
+                        }
+                    }
+                }
+                Err(e) => app.mods_ui.gb_sub_error = Some((loading_cat, e)),
+            }
+        }
+    }
+    if sub_selection_cleared {
+        restart_gb_listing(&mut app.mods_ui);
+    }
+    let listing_result = app
+        .mods_ui
+        .listing
+        .as_ref()
+        .and_then(|slot| slot.lock().ok().and_then(|mut s| s.take()));
+    if let Some(result) = listing_result {
+        app.mods_ui.listing = None;
+        match result {
+            Ok((gen, requested_page, outcome)) if gen == app.mods_ui.gb_gen => {
+                // The rows change: a pending Install again may point at another one now.
+                app.mods_ui.again = None;
+                match outcome {
+                    Ok(page_data) => {
+                        let total = page_data.total;
+                        let notice = page_data.notice;
+                        let all = page_data.all_matches;
+                        let mods = page_data.mods;
+                        let mut has_more = page_data.has_more;
+                        if requested_page <= 1 {
+                            app.mods_ui.page = 1;
+                            if let Some(all) = all {
+                                let len = all.len();
+                                app.mods_ui.browse = all
+                                    .iter()
+                                    .take(mods::GB_LIST_PER_PAGE as usize)
+                                    .cloned()
+                                    .collect();
+                                app.mods_ui.gb_local_matches = Some(all);
+                                has_more = app.mods_ui.browse.len() < len;
+                            } else {
+                                app.mods_ui.gb_local_matches = None;
+                                app.mods_ui.browse = mods;
+                            }
+                        } else {
+                            app.mods_ui.page = requested_page;
+                            app.mods_ui.browse.extend(mods);
+                        }
+                        app.mods_ui.gb_total = total;
+                        app.mods_ui.gb_has_more = has_more;
+                        app.mods_ui.gb_notice = notice;
+                        app.mods_ui.gb_error = None;
+                        app.mods_ui.gb_loaded = true;
+                    }
+                    Err(e) => {
+                        app.mods_ui.page = if requested_page > 1 {
+                            requested_page - 1
+                        } else {
+                            1
+                        };
+                        app.mods_ui.gb_error = Some(e.clone());
+                        app.mods_ui.gb_loaded = true;
+                        messages.push((format!("GameBanana: {e}"), Tone::Bad));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                app.mods_ui.page = if app.mods_ui.page > 1 {
+                    app.mods_ui.page - 1
+                } else {
+                    1
+                };
+                app.mods_ui.gb_error = Some(e.clone());
+                app.mods_ui.gb_loaded = true;
+                messages.push((format!("GameBanana: {e}"), Tone::Bad));
+            }
+        }
+    }
+    if let Some(due) = app.mods_ui.gb_search_due {
+        let now = std::time::Instant::now();
+        if now >= due {
+            app.mods_ui.gb_search_due = None;
+            if app.mods_ui.gb_search.trim() != app.mods_ui.gb_search_applied.trim() {
+                reload_gb_filters(&mut app.mods_ui);
+            }
+        } else {
+            ui.ctx().request_repaint_after(due - now);
         }
     }
     let mut fetched = Vec::new();
@@ -3713,26 +4087,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     widgets::section(ui, &p, "GameBanana", |ui| {
         crate::pages::reweaver::install_row(ui, &p, &mut app.reweaver_ui);
         ui.add_space(theme::SPACE_S);
-        ui.horizontal(|ui| {
+        ensure_gb_meta_load(&mut app.mods_ui);
+        ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("Fire Emblem: Fortune's Weave mods, newest first.").color(p.body),
+                RichText::new("Fire Emblem: Fortune's Weave community submissions.").color(p.body),
             );
             if widgets::button(
                 ui,
                 &p,
-                if app.mods_ui.browse.is_empty() {
-                    "Load list"
-                } else {
+                if app.mods_ui.gb_loaded {
                     "Refresh"
+                } else {
+                    "Load list"
                 },
                 app.mods_ui.listing.is_none(),
             )
             .clicked()
             {
-                app.mods_ui.page = 1;
                 // The file lists read before may be out of date: read them again when needed.
                 app.mods_ui.pages.clear();
-                app.mods_ui.listing = Some(spawn(|| mods::gb_list(1)));
+                reload_gb_filters(&mut app.mods_ui);
+            }
+            if widgets::button(
+                ui,
+                &p,
+                "Refresh categories",
+                app.mods_ui.gb_meta_loading.is_none(),
+            )
+            .clicked()
+            {
+                refresh_gb_meta(&mut app.mods_ui);
             }
             ui.hyperlink_to(
                 "Open on gamebanana.com",
@@ -3742,8 +4126,332 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ),
             );
         });
+        if app.mods_ui.gb_meta_loading.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("Loading GameBanana categories…")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+            });
+        }
+        if let Some(err) = app.mods_ui.gb_meta_error.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("GameBanana categories: {err}"))
+                        .size(12.0)
+                        .color(p.warn),
+                );
+                if widgets::button(ui, &p, "Retry", app.mods_ui.gb_meta_loading.is_none()).clicked()
+                {
+                    refresh_gb_meta(&mut app.mods_ui);
+                }
+            });
+        }
+        let mut search = app.mods_ui.gb_search.clone();
+        let mut kind = app.mods_ui.gb_kind;
+        let mut category = app.mods_ui.gb_category;
+        let mut subcategory = app.mods_ui.gb_subcategory;
+        let mut sort = app.mods_ui.gb_sort;
+        let mut updated = app.mods_ui.gb_updated;
+        let mut featured = app.mods_ui.gb_featured;
+        let meta_categories = app
+            .mods_ui
+            .gb_meta
+            .as_ref()
+            .map(|m| m.categories.clone())
+            .unwrap_or_default();
+        let meta_types = app
+            .mods_ui
+            .gb_meta
+            .as_ref()
+            .map(|m| m.types.clone())
+            .unwrap_or_else(|| {
+                vec![mods::GbTypeInfo {
+                    kind: mods::GbType::Mod,
+                    item_count: 0,
+                }]
+            });
+        let subcats = category
+            .and_then(|id| app.mods_ui.gb_subcats.get(&id).cloned())
+            .unwrap_or_default();
+        let mut search_enter = false;
+        let mut clear_clicked = false;
+        let active_before = gb_filters_active(&app.mods_ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Search").size(12.0).color(p.muted));
+            let res = ui.add_enabled(
+                !app.mods_ui.asking(),
+                egui::TextEdit::singleline(&mut search)
+                    .hint_text("Title, author, category")
+                    .desired_width(210.0),
+            );
+            if res.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                search_enter = true;
+            }
+            ui.label(RichText::new("Type").size(12.0).color(p.muted));
+            egui::ComboBox::from_id_salt("gb-type")
+                .selected_text(kind.label())
+                .width(100.0)
+                .show_ui(ui, |ui| {
+                    for info in &meta_types {
+                        let label = if info.item_count > 0 {
+                            format!("{} ({})", info.kind.label(), info.item_count)
+                        } else {
+                            info.kind.label().to_string()
+                        };
+                        ui.selectable_value(&mut kind, info.kind, label);
+                    }
+                });
+            if kind == mods::GbType::Mod {
+                ui.label(RichText::new("Category").size(12.0).color(p.muted));
+                let cat_text = category
+                    .and_then(|id| meta_categories.iter().find(|c| c.id == id))
+                    .map(|c| {
+                        if c.item_count > 0 {
+                            format!("{} ({})", c.name, c.item_count)
+                        } else {
+                            c.name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| "All categories".into());
+                egui::ComboBox::from_id_salt("gb-category")
+                    .selected_text(cat_text)
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut category, None, "All categories");
+                        for c in &meta_categories {
+                            let label = if c.item_count > 0 {
+                                format!("{} ({})", c.name, c.item_count)
+                            } else {
+                                c.name.clone()
+                            };
+                            ui.selectable_value(&mut category, Some(c.id), label);
+                        }
+                    });
+                ui.label(RichText::new("Subcategory").size(12.0).color(p.muted));
+                let cat_info = category.and_then(|id| meta_categories.iter().find(|c| c.id == id));
+                let sub_enabled =
+                    cat_info.is_some_and(|c| c.subcategory_count > 0) && !subcats.is_empty();
+                let sub_text = subcategory
+                    .and_then(|id| subcats.iter().find(|s| s.id == id))
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "All subcategories".into());
+                ui.add_enabled_ui(sub_enabled, |ui| {
+                    egui::ComboBox::from_id_salt("gb-subcategory")
+                        .selected_text(sub_text)
+                        .width(140.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut subcategory, None, "All subcategories");
+                            for s in &subcats {
+                                let label = if s.item_count > 0 {
+                                    format!("{} ({})", s.name, s.item_count)
+                                } else {
+                                    s.name.clone()
+                                };
+                                ui.selectable_value(&mut subcategory, Some(s.id), label);
+                            }
+                        });
+                });
+                if let Some(c) = cat_info {
+                    if c.subcategory_count > 0 {
+                        if app
+                            .mods_ui
+                            .gb_sub_loading
+                            .as_ref()
+                            .is_some_and(|(id, _)| *id == c.id)
+                        {
+                            ui.spinner();
+                        } else if let Some((_, err)) = app
+                            .mods_ui
+                            .gb_sub_error
+                            .as_ref()
+                            .filter(|(id, _)| *id == c.id)
+                        {
+                            ui.label(
+                                RichText::new(format!("Subcategories unavailable: {err}"))
+                                    .size(11.5)
+                                    .color(p.warn),
+                            );
+                            if widgets::button(ui, &p, "Retry", true).clicked() {
+                                app.mods_ui.gb_sub_error = None;
+                                ensure_gb_subcategories(&mut app.mods_ui);
+                            }
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("No subcategories in this category")
+                                .size(11.5)
+                                .color(p.muted),
+                        );
+                    }
+                }
+            }
+            ui.label(RichText::new("Last updated").size(12.0).color(p.muted));
+            egui::ComboBox::from_id_salt("gb-updated")
+                .selected_text(updated.label())
+                .width(145.0)
+                .show_ui(ui, |ui| {
+                    for u in mods::GbUpdatedWithin::ALL {
+                        ui.selectable_value(&mut updated, u, u.label());
+                    }
+                });
+            ui.label(RichText::new("Sort").size(12.0).color(p.muted));
+            egui::ComboBox::from_id_salt("gb-sort")
+                .selected_text(sort.label())
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for s in mods::GbSort::ALL {
+                        ui.selectable_value(&mut sort, s, s.label());
+                    }
+                });
+            ui.add_enabled_ui(!app.mods_ui.asking(), |ui| {
+                ui.checkbox(&mut featured, "Featured only");
+            });
+            if widgets::button(ui, &p, "Clear filters", active_before).clicked() {
+                clear_clicked = true;
+            }
+        });
+        let old_kind = app.mods_ui.gb_kind;
+        let mut filters_changed = false;
+        let mut kind_changed = false;
+        let mut category_changed = false;
+        if kind != old_kind {
+            app.mods_ui.gb_kind = kind;
+            app.mods_ui.gb_category = None;
+            app.mods_ui.gb_subcategory = None;
+            app.mods_ui.gb_sub_error = None;
+            filters_changed = true;
+            kind_changed = true;
+        } else if category != app.mods_ui.gb_category {
+            app.mods_ui.gb_category = category;
+            app.mods_ui.gb_subcategory = None;
+            app.mods_ui.gb_sub_error = None;
+            filters_changed = true;
+            category_changed = true;
+        } else if subcategory != app.mods_ui.gb_subcategory {
+            app.mods_ui.gb_subcategory = subcategory;
+            filters_changed = true;
+        }
+        if sort != app.mods_ui.gb_sort {
+            app.mods_ui.gb_sort = sort;
+            filters_changed = true;
+        }
+        if updated != app.mods_ui.gb_updated {
+            app.mods_ui.gb_updated = updated;
+            filters_changed = true;
+        }
+        if featured != app.mods_ui.gb_featured {
+            app.mods_ui.gb_featured = featured;
+            filters_changed = true;
+        }
+        if clear_clicked {
+            reset_gb_filters(&mut app.mods_ui);
+            filters_changed = true;
+            kind_changed = false;
+            category_changed = false;
+        } else if search != app.mods_ui.gb_search {
+            app.mods_ui.gb_search = search;
+            if search_enter {
+                reload_gb_filters(&mut app.mods_ui);
+                filters_changed = false;
+            } else {
+                app.mods_ui.gb_search_due = Some(std::time::Instant::now() + GB_SEARCH_DEBOUNCE);
+                ui.ctx().request_repaint_after(GB_SEARCH_DEBOUNCE);
+            }
+        }
+        if filters_changed {
+            if app.mods_ui.gb_kind != mods::GbType::Mod {
+                app.mods_ui.gb_category = None;
+                app.mods_ui.gb_subcategory = None;
+            }
+            reload_gb_filters(&mut app.mods_ui);
+        }
+        if kind_changed || category_changed || clear_clicked || app.mods_ui.gb_category.is_some() {
+            ensure_gb_subcategories(&mut app.mods_ui);
+        }
+        if gb_filters_active(&app.mods_ui) {
+            let summary = gb_active_summary(&app.mods_ui);
+            ui.label(
+                RichText::new(format!("Active filters: {}", summary.join(" · ")))
+                    .size(12.0)
+                    .color(p.muted),
+            );
+        } else if app
+            .mods_ui
+            .gb_meta
+            .as_ref()
+            .is_some_and(|m| m.categories.is_empty())
+        {
+            ui.label(
+                RichText::new("GameBanana returned no categories for this game.")
+                    .size(12.0)
+                    .color(p.muted),
+            );
+        }
         if app.mods_ui.listing.is_some() {
-            ui.spinner();
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("Loading GameBanana…")
+                        .size(12.5)
+                        .color(p.muted),
+                );
+            });
+        }
+        if let Some(err) = app.mods_ui.gb_error.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("GameBanana could not load this list: {err}"))
+                        .size(12.0)
+                        .color(p.bad),
+                );
+                if widgets::button(ui, &p, "Retry", app.mods_ui.listing.is_none()).clicked() {
+                    start_gb_request(&mut app.mods_ui);
+                }
+            });
+        }
+        if app.mods_ui.gb_loaded && app.mods_ui.listing.is_none() && app.mods_ui.gb_error.is_none()
+        {
+            if let Some(total) = app.mods_ui.gb_total {
+                let shown = app.mods_ui.browse.len();
+                let count = if shown < total {
+                    format!(
+                        "{shown} of {total} GameBanana result{} shown",
+                        if total == 1 { "" } else { "s" }
+                    )
+                } else {
+                    format!(
+                        "{total} GameBanana result{}",
+                        if total == 1 { "" } else { "s" }
+                    )
+                };
+                ui.label(RichText::new(count).size(12.5).color(p.muted));
+            } else {
+                ui.label(
+                    RichText::new(format!(
+                        "{} shown · complete result count unavailable",
+                        app.mods_ui.browse.len()
+                    ))
+                    .size(12.5)
+                    .color(p.muted),
+                );
+            }
+            if let Some(notice) = app.mods_ui.gb_notice.clone() {
+                ui.label(RichText::new(notice).size(12.0).color(p.warn));
+            }
+            if app.mods_ui.browse.is_empty() {
+                ui.label(
+                    RichText::new(if gb_filters_active(&app.mods_ui) {
+                        "No GameBanana submissions match these filters."
+                    } else {
+                        "No GameBanana submissions were found for this game."
+                    })
+                    .size(12.5)
+                    .color(p.muted),
+                );
+            }
         }
         let mut fetch: Option<u64> = None;
         let mut update: Option<(Mod, GbMod, GbFile)> = None;
@@ -3789,7 +4497,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         card = Some((card_seed(m), title.rect, title.id));
                         hovered = true;
                     }
-                    ui.label(RichText::new(format!("{} by {}{}", m.kind, m.author, if m.version.is_empty() { String::new() } else { format!(", {}", m.version) })).size(12.0).color(p.muted));
+                    let mut meta_line = format!(
+                        "{} by {}{}",
+                        m.kind,
+                        m.author,
+                        if m.version.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", {}", m.version)
+                        }
+                    );
+                    let mut bits = Vec::new();
+                    if m.featured {
+                        bits.push("Featured".to_string());
+                    }
+                    if let Some(ts) = m.updated_at {
+                        bits.push(format!("Updated {}", day(ts)));
+                    }
+                    if !m.category.is_empty() {
+                        if !m.subcategory.is_empty() {
+                            bits.push(format!("{} / {}", m.category, m.subcategory));
+                        } else {
+                            bits.push(m.category.clone());
+                        }
+                    }
+                    if !bits.is_empty() {
+                        meta_line.push_str(" · ");
+                        meta_line.push_str(&bits.join(" · "));
+                    }
+                    ui.label(RichText::new(meta_line).size(12.0).color(p.muted));
                 });
                 // The card hides a count it does not have, and the GameBanana feed omits
                 // `_nLikeCount` for some entries: the row agrees with the card instead of
@@ -3906,12 +4642,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if let Some((m, g, f)) = update {
             request_update(&mut app.mods_ui, m, g, f);
         }
-        if app.mods_ui.more
+        if app.mods_ui.gb_has_more
             && widgets::button(ui, &p, "More", app.mods_ui.listing.is_none()).clicked()
         {
-            app.mods_ui.page += 1;
-            let n = app.mods_ui.page;
-            app.mods_ui.listing = Some(spawn(move || mods::gb_list(n)));
+            if let Some(all) = app.mods_ui.gb_local_matches.clone() {
+                let next_page = app.mods_ui.page.saturating_add(1);
+                let page_size = mods::GB_LIST_PER_PAGE as usize;
+                let start = (next_page.saturating_sub(1) as usize).saturating_mul(page_size);
+                let more: Vec<GbMod> = all.iter().skip(start).take(page_size).cloned().collect();
+                app.mods_ui.page = next_page;
+                app.mods_ui.browse.extend(more);
+                app.mods_ui.gb_has_more = app.mods_ui.browse.len() < all.len();
+            } else {
+                app.mods_ui.page = app.mods_ui.page.saturating_add(1);
+                start_gb_request(&mut app.mods_ui);
+            }
         }
         ui.add_space(4.0);
         ui.label(RichText::new("Mods are made by their authors and installed as they are; code mods made for this engine (a DLL in exefs) load at start, but .ips / .pchtxt patches cannot apply.").size(12.5).color(p.muted));
@@ -4706,5 +5451,250 @@ mod tests {
         );
         prep.discard();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trinity_card_links_are_correct_and_deliver_clicks_in_the_foreground_layer() {
+        let tr = trinity_info();
+        assert_eq!(tr.author, "XiØN");
+        assert_eq!(tr.author_url, "https://github.com/XiONDiGiTaL");
+        assert_eq!(tr.url, "https://github.com/XiONDiGiTaL/Trinity");
+        assert_eq!(info_card_order(), egui::Order::Foreground);
+
+        fn frame(
+            ctx: &egui::Context,
+            screen: egui::Rect,
+            events: Vec<egui::Event>,
+            url: &str,
+            link_rect: &mut Option<egui::Rect>,
+        ) -> egui::FullOutput {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.label("behind the card");
+                    });
+                    egui::Area::new(egui::Id::new("click-test-card"))
+                        .fixed_pos(egui::pos2(60.0, 60.0))
+                        .order(info_card_order())
+                        .show(ctx, |ui| {
+                            let r = ui.hyperlink_to("Trinity on GitHub", url);
+                            *link_rect = Some(r.rect);
+                        });
+                },
+            );
+            out.textures_delta.clear();
+            out
+        }
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0));
+        let mut link_rect = None;
+        // An Area settles at its fixed position after its first frame.
+        frame(&ctx, screen, vec![], &tr.url, &mut link_rect);
+        frame(&ctx, screen, vec![], &tr.url, &mut link_rect);
+        let pos = link_rect.expect("the card link was drawn").center();
+        frame(
+            &ctx,
+            screen,
+            vec![egui::Event::PointerMoved(pos)],
+            &tr.url,
+            &mut link_rect,
+        );
+        frame(
+            &ctx,
+            screen,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &tr.url,
+            &mut link_rect,
+        );
+        let release = frame(
+            &ctx,
+            screen,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &tr.url,
+            &mut link_rect,
+        );
+        assert!(
+            release.platform_output.commands.iter().any(|c| matches!(
+                c,
+                egui::OutputCommand::OpenUrl(o) if o.url == tr.url
+            )),
+            "commands: {:?}",
+            release.platform_output.commands
+        );
+    }
+
+    fn gb_test_meta() -> mods::GbMeta {
+        let mut subcategories = std::collections::BTreeMap::new();
+        subcategories.insert(
+            1,
+            mods::CachedSubcategories {
+                fetched: 1,
+                items: vec![
+                    mods::GbSubcategory {
+                        id: 10,
+                        name: "Sub 10".into(),
+                        item_count: 2,
+                    },
+                    mods::GbSubcategory {
+                        id: 11,
+                        name: "Sub 11".into(),
+                        item_count: 1,
+                    },
+                ],
+            },
+        );
+        mods::GbMeta {
+            game: mods::GAMEBANANA_GAME,
+            fetched: 1,
+            categories: vec![
+                mods::GbCategory {
+                    id: 1,
+                    name: "QoL".into(),
+                    item_count: 5,
+                    subcategory_count: 2,
+                },
+                mods::GbCategory {
+                    id: 2,
+                    name: "Classes".into(),
+                    item_count: 3,
+                    subcategory_count: 0,
+                },
+            ],
+            types: vec![
+                mods::GbTypeInfo {
+                    kind: mods::GbType::Mod,
+                    item_count: 8,
+                },
+                mods::GbTypeInfo {
+                    kind: mods::GbType::Tool,
+                    item_count: 2,
+                },
+            ],
+            subcategories,
+        }
+    }
+
+    #[test]
+    fn gamebanana_filters_clear_summary_and_pagination_snapshot() {
+        let mut ui = Ui::default();
+        let meta = gb_test_meta();
+        ui.gb_subcats = meta
+            .subcategories
+            .iter()
+            .map(|(id, cache)| (*id, cache.items.clone()))
+            .collect();
+        ui.gb_meta = Some(meta);
+        ui.gb_search = "weave".into();
+        ui.gb_search_applied = "weave".into();
+        ui.gb_category = Some(1);
+        ui.gb_subcategory = Some(10);
+        ui.gb_sort = mods::GbSort::MostLiked;
+        ui.gb_updated = mods::GbUpdatedWithin::Week;
+        ui.gb_featured = true;
+        assert!(gb_filters_active(&ui));
+        let summary = gb_active_summary(&ui).join(" · ");
+        for part in [
+            "search \"weave\"",
+            "QoL",
+            "Sub 10",
+            "Updated in 7 days",
+            "Featured only",
+            "Sort: Most liked",
+        ] {
+            assert!(summary.contains(part), "{part} missing from {summary}");
+        }
+        let q = gb_query_from_ui(&ui);
+        assert_eq!(q.search, "weave");
+        assert_eq!(q.category, Some(1));
+        assert_eq!(q.subcategory, Some(10));
+        assert_eq!(q.sort, mods::GbSort::MostLiked);
+        assert_eq!(q.updated, mods::GbUpdatedWithin::Week);
+        assert!(q.featured);
+        ui.page = 3;
+        let q3 = gb_query_from_ui(&ui);
+        assert_eq!(q3.page, 3);
+        assert_eq!(q3.search, q.search);
+        assert_eq!(q3.category, q.category);
+        assert_eq!(q3.subcategory, q.subcategory);
+        assert_eq!(q3.sort, q.sort);
+        assert_eq!(q3.updated, q.updated);
+        assert_eq!(q3.featured, q.featured);
+
+        reset_gb_filters(&mut ui);
+        assert!(!gb_filters_active(&ui));
+        assert_eq!(gb_query_from_ui(&ui), mods::GbQuery::default());
+        assert_eq!(ui.page, 1);
+        assert!(ui.gb_subcategory.is_none());
+        assert!(ui.gb_sub_error.is_none());
+    }
+
+    #[test]
+    fn gamebanana_metadata_changes_update_and_validate_subcategory_selection() {
+        let mut ui = Ui::default();
+        let meta1 = gb_test_meta();
+        adopt_gb_meta(&mut ui, meta1.clone());
+        assert_eq!(ui.gb_subcats.get(&1).map(Vec::len), Some(2));
+        assert_eq!(ui.gb_subcats.get(&2), None);
+        ui.gb_category = Some(1);
+        ui.gb_subcategory = Some(10);
+
+        // Refresh changes subcategory ids: the stale selection is cleared and
+        // the new list replaces the old one.
+        let mut meta2 = meta1.clone();
+        meta2.fetched = 2;
+        meta2.subcategories.insert(
+            1,
+            mods::CachedSubcategories {
+                fetched: 2,
+                items: vec![mods::GbSubcategory {
+                    id: 20,
+                    name: "New sub".into(),
+                    item_count: 4,
+                }],
+            },
+        );
+        adopt_gb_meta(&mut ui, meta2);
+        assert_eq!(ui.gb_category, Some(1));
+        assert_eq!(ui.gb_subcategory, None, "stale subcategory is dropped");
+        assert_eq!(ui.gb_subcats[&1][0].id, 20);
+
+        // Refresh without cached subcategories clears the old list; a removed
+        // category also clears the category selection.
+        let mut meta3 = meta1.clone();
+        meta3.fetched = 3;
+        meta3.subcategories.clear();
+        meta3.categories.retain(|c| c.id == 2);
+        adopt_gb_meta(&mut ui, meta3);
+        assert_eq!(ui.gb_category, None);
+        assert_eq!(ui.gb_subcategory, None);
+        assert!(ui.gb_subcats.is_empty());
+
+        // A type that disappeared from the game's profile falls back to the
+        // first supported type instead of keeping an unreachable filter.
+        ui.gb_kind = mods::GbType::Tool;
+        let mut meta4 = meta1;
+        meta4.fetched = 4;
+        meta4.types.retain(|t| t.kind == mods::GbType::Mod);
+        adopt_gb_meta(&mut ui, meta4);
+        assert_eq!(ui.gb_kind, mods::GbType::Mod);
     }
 }
