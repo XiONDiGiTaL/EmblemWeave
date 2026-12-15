@@ -343,9 +343,7 @@ mod platform {
             if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
                 return Vec::new();
             }
-            let mut values: Vec<T> = (0..count)
-                .map(|_| std::mem::zeroed())
-                .collect();
+            let mut values: Vec<T> = (0..count).map(|_| std::mem::zeroed()).collect();
             let status = query(&mut count, values.as_mut_ptr());
             if status == VK_SUCCESS {
                 if count as usize > values.len() {
@@ -506,70 +504,70 @@ mod platform {
             enumerate(instance, count, devices)
         });
         for dev in physical {
-                    let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
-                    properties(dev, &mut props);
-                    if props.api_version < VK_API_VERSION_1_3 || props.device_type == 4 {
-                        continue;
-                    }
-                    let name = c_name(&props.device_name);
-                    if name.is_empty() {
-                        continue;
-                    }
-                    let mut mem: VkPhysicalDeviceMemoryProperties = std::mem::zeroed();
-                    memory(dev, &mut mem);
-                    let ext = extensions(dev, extension_fn);
-                    let budget_capable = ext
-                        .iter()
-                        .any(|e| e.eq_ignore_ascii_case("VK_EXT_memory_budget"));
-                    let mut budget: VkPhysicalDeviceMemoryBudgetProperties = std::mem::zeroed();
-                    let mut budget_ok = false;
-                    if budget_capable {
-                        if let Some(query) = query_memory {
-                            budget.s_type =
-                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-                            let mut mp: VkPhysicalDeviceMemoryProperties2 = std::mem::zeroed();
-                            mp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-                            mp.p_next = &mut budget as *mut _ as *mut c_void;
-                            query(dev, &mut mp);
-                            budget_ok = true;
-                        }
-                    }
-                    let heap_count = mem.memory_heap_count.min(VK_MAX_MEMORY_HEAPS as u32) as usize;
-                    let mut heaps = Vec::with_capacity(heap_count);
-                    for (i, heap) in mem.memory_heaps[..heap_count].iter().enumerate() {
-                        heaps.push(Heap {
-                            size_mb: mib(heap.size),
-                            device_local: heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0,
-                            budget_mb: budget_ok.then(|| mib(budget.heap_budget[i])),
-                            usage_mb: budget_ok.then(|| mib(budget.heap_usage[i])),
-                        });
-                    }
-                    let vram = heaps
-                        .iter()
-                        .filter(|h| h.device_local)
-                        .map(|h| h.size_mb)
-                        .max()
-                        .unwrap_or(0);
-                    let av1_decode = ext
-                        .iter()
-                        .any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
-                    let vendor_id = props.vendor_id;
-                    out.push(Profile {
-                        device: Device {
-                            name,
-                            kind: kind(props.device_type),
-                            vram_mb: vram,
-                            av1_decode,
-                        },
-                        vendor: vendor_name(vendor_id),
-                        vendor_id,
-                        device_id: props.device_id,
-                        api_version: api_version(props.api_version),
-                        driver: driver_version(vendor_id, props.driver_version),
-                        extensions: ext,
-                        heaps,
-                    });
+            let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
+            properties(dev, &mut props);
+            if props.api_version < VK_API_VERSION_1_3 || props.device_type == 4 {
+                continue;
+            }
+            let name = c_name(&props.device_name);
+            if name.is_empty() {
+                continue;
+            }
+            let mut mem: VkPhysicalDeviceMemoryProperties = std::mem::zeroed();
+            memory(dev, &mut mem);
+            let ext = extensions(dev, extension_fn);
+            let budget_capable = ext
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case("VK_EXT_memory_budget"));
+            let mut budget: VkPhysicalDeviceMemoryBudgetProperties = std::mem::zeroed();
+            let mut budget_ok = false;
+            if budget_capable {
+                if let Some(query) = query_memory {
+                    budget.s_type =
+                        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+                    let mut mp: VkPhysicalDeviceMemoryProperties2 = std::mem::zeroed();
+                    mp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+                    mp.p_next = &mut budget as *mut _ as *mut c_void;
+                    query(dev, &mut mp);
+                    budget_ok = true;
                 }
+            }
+            let heap_count = mem.memory_heap_count.min(VK_MAX_MEMORY_HEAPS as u32) as usize;
+            let mut heaps = Vec::with_capacity(heap_count);
+            for (i, heap) in mem.memory_heaps[..heap_count].iter().enumerate() {
+                heaps.push(Heap {
+                    size_mb: mib(heap.size),
+                    device_local: heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0,
+                    budget_mb: budget_ok.then(|| mib(budget.heap_budget[i])),
+                    usage_mb: budget_ok.then(|| mib(budget.heap_usage[i])),
+                });
+            }
+            let vram = heaps
+                .iter()
+                .filter(|h| h.device_local)
+                .map(|h| h.size_mb)
+                .max()
+                .unwrap_or(0);
+            let av1_decode = ext
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
+            let vendor_id = props.vendor_id;
+            out.push(Profile {
+                device: Device {
+                    name,
+                    kind: kind(props.device_type),
+                    vram_mb: vram,
+                    av1_decode,
+                },
+                vendor: vendor_name(vendor_id),
+                vendor_id,
+                device_id: props.device_id,
+                api_version: api_version(props.api_version),
+                driver: driver_version(vendor_id, props.driver_version),
+                extensions: ext,
+                heaps,
+            });
+        }
         destroy(instance, ptr::null());
         out
     }
