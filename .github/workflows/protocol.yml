@@ -1,0 +1,103 @@
+name: PRØTOCOL
+
+# Protocol is pinned to a commit on its main branch because that commit has
+# the reaction and free-provider support this repository configures.
+# See docs/PROTOCOL.md before changing the pin or the workflow permissions.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  issues:
+    types: [opened]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'review or intelligence'
+        required: true
+        default: review
+        type: choice
+        options: [review, intelligence]
+      pr_number:
+        description: 'Pull request number (required for review mode)'
+        required: false
+        type: string
+      force:
+        description: 'Review the same commit again'
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: protocol-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'review' && github.event.inputs.pr_number != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      checks: write
+    steps:
+      - name: PRØTOCOL review
+        uses: XiONDiGiTaL/protocol@8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490
+        with:
+          github_token: ${{ github.token }}
+          ai_api_key: ${{ secrets.AI_API_KEY }}
+          mode: review
+          pr_number: ${{ github.event.inputs.pr_number }}
+          force: ${{ github.event.inputs.force }}
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PROTOCOL_AI_API_KEY: ${{ secrets.PROTOCOL_AI_API_KEY }}
+
+  issues:
+    # Only newly opened issues are classified. Existing issues are never touched.
+    if: github.event_name == 'issues' && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: PRØTOCOL issue classification
+        uses: XiONDiGiTaL/protocol@8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490
+        with:
+          github_token: ${{ github.token }}
+          ai_api_key: ${{ secrets.AI_API_KEY }}
+          mode: issues
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PROTOCOL_AI_API_KEY: ${{ secrets.PROTOCOL_AI_API_KEY }}
+
+  intelligence:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'intelligence')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: PRØTOCOL repository intelligence
+        uses: XiONDiGiTaL/protocol@8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490
+        with:
+          github_token: ${{ github.token }}
+          mode: intelligence
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: protocol-intelligence-report
+          path: .protocol-state/protocol-report.md
+          if-no-files-found: warn

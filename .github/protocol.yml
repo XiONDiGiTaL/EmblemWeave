@@ -1,0 +1,116 @@
+version: 1
+
+general:
+  enabled: true
+  log_level: info
+
+pull_requests:
+  enabled: true
+  review:
+    categories: [correctness, security, performance, maintainability, testing]
+    minimum_severity: low
+    duplicate_suppression: true
+    policy: comment
+    request_changes_on: high
+    fail_check_on: high
+    secret_scan:
+      enabled: true
+    pattern_scan:
+      enabled: true
+    semgrep:
+      enabled: true
+      config: auto
+      timeout_ms: 120000
+    dependency_scan:
+      enabled: true
+      endpoint: https://api.osv.dev/v1/querybatch
+    include_existing_checks: true
+  ai:
+    enabled: true
+    free_only: true
+    priority: [openrouter, groq]
+    providers:
+      openrouter:
+        enabled: true
+        model: openrouter/free
+      groq:
+        enabled: true
+        model: auto
+    fallback_behavior: next_provider
+    max_retries: 2
+    operations:
+      review:
+        enabled: true
+      issues:
+        enabled: true
+      intelligence:
+        enabled: true
+
+issues:
+  enabled: true
+  triggers: [opened]
+  existing_issues:
+    modify: false
+    backfill: false
+    reclassify: false
+  classification:
+    minimum_confidence: 0.85
+    medium_confidence: 0.6
+    allow_multiple_labels: true
+    create_missing_labels: false
+    post_comment: false
+    max_labels: 3
+    max_issue_age_minutes: 1440
+    max_issue_chars: 12000
+  labels:
+    crash:
+      description: The game or launcher crashes
+      broad: false
+    bug:
+      description: Something isn't working
+      broad: true
+    graphics:
+      description: Rendering, shader, lighting, or upscaler problem
+      broad: false
+    performance:
+      description: Frame rate, stutter, memory, or resource-use problem
+      broad: true
+    audio:
+      description: Sound, music, voice, or audio-sync problem
+      broad: false
+    build:
+      description: Build, toolchain, or packaging failure
+      broad: false
+    cinematics:
+      description: Cutscene or cinematic playback problem
+      broad: false
+    update:
+      description: Game update, patch, or DLC notice
+      broad: false
+
+reactions:
+  enabled: true
+  pull_requests:
+    enabled: true
+    in_progress: eyes
+    approved: white_check_mark
+    denied: x
+    warning: warning
+    remove_previous: true
+  issues:
+    enabled: false
+  review_decisions:
+    mode: comment_only
+    approve_when_clean: false
+    request_changes_on_high_severity: false
+
+repository_intelligence:
+  enabled: true
+  recurring_issue_detection: true
+  recurring_review_detection: true
+  publish_report: false
+
+security:
+  least_privilege: true
+  validate_inputs: true
+  protect_secrets: true
