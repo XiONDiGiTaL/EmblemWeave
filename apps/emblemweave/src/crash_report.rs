@@ -405,7 +405,7 @@ pub fn classify(e: &Evidence) -> Verdict {
         if raw == 5 && log.contains("gpu device lost") {
             return unexpected(
                 Confidence::High,
-                Phase::GraphicsInitialization,
+                phase,
                 "the engine stopped itself after losing the graphics device (exit code 5, GPU DEVICE LOST)".into(),
             );
         }
@@ -2398,6 +2398,41 @@ mod tests {
             ..Evidence::default()
         });
         assert_eq!(gameplay.phase, Phase::Gameplay);
+    }
+
+    #[test]
+    fn a_gpu_device_loss_keeps_the_phase_it_happened_in() {
+        let startup = classify(&Evidence {
+            exit_code: Some(5),
+            ran_for: Duration::from_secs(4),
+            recent_log: "VK_ERROR_DEVICE_LOST: vkWaitForFences failed, GPU DEVICE LOST".into(),
+            ..Evidence::default()
+        });
+        assert_eq!(startup.phase, Phase::GraphicsInitialization);
+        assert!(
+            startup.reason.contains("GPU DEVICE LOST"),
+            "{}",
+            startup.reason
+        );
+
+        let gameplay = classify(&Evidence {
+            exit_code: Some(5),
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(3 * 3600),
+            recent_log: "VK_ERROR_DEVICE_LOST: vkWaitForFences failed after 410785 presented frames, GPU DEVICE LOST"
+                .into(),
+            ..Evidence::default()
+        });
+        assert_eq!(
+            gameplay.phase,
+            Phase::Gameplay,
+            "a device loss after the first frame is a gameplay failure, not a startup failure"
+        );
+        assert!(
+            gameplay.reason.contains("GPU DEVICE LOST"),
+            "{}",
+            gameplay.reason
+        );
     }
 
     #[test]
