@@ -134,9 +134,11 @@ fn scan_due(last_scan: Option<Instant>, empty: bool, now: Instant) -> bool {
 pub fn cached() -> Option<Arc<[Device]>> {
     let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot
-    let should_rescan = cache.devices.as_ref().is_some_and(|devices| {
-        scan_due(cache.last_scan, devices.is_empty(), Instant::now())
-    }) && !cache.scan_started;
+    let should_rescan = cache
+        .devices
+        .as_ref()
+        .is_some_and(|devices| scan_due(cache.last_scan, devices.is_empty(), Instant::now()))
+        && !cache.scan_started;
     if should_rescan {
         start_background_scan(&mut cache);
     }
@@ -161,9 +163,11 @@ pub fn cached() -> Option<Arc<[Device]>> {
 pub fn cached_profiles() -> Option<Arc<[Profile]>> {
     let mut cache = GPU_PROFILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot.
-    let should_rescan = cache.profiles.as_ref().is_some_and(|profiles| {
-        scan_due(cache.last_scan, profiles.is_empty(), Instant::now())
-    }) && !cache.scan_started;
+    let should_rescan = cache
+        .profiles
+        .as_ref()
+        .is_some_and(|profiles| scan_due(cache.last_scan, profiles.is_empty(), Instant::now()))
+        && !cache.scan_started;
     if should_rescan {
         start_background_profile_scan(&mut cache);
     }
@@ -338,9 +342,7 @@ mod platform {
     }
 
     /// The caller must use a `T` for which an all-zero bit pattern is valid.
-    unsafe fn enumerate_retry<T: Copy>(
-        mut query: impl FnMut(&mut u32, *mut T) -> i32,
-    ) -> Vec<T> {
+    unsafe fn enumerate_retry<T: Copy>(mut query: impl FnMut(&mut u32, *mut T) -> i32) -> Vec<T> {
         for _ in 0..ENUMERATION_RETRIES {
             let mut count = 0u32;
             let status = query(&mut count, ptr::null_mut());
@@ -350,9 +352,7 @@ mod platform {
             if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
                 return Vec::new();
             }
-            let mut values: Vec<T> = (0..count)
-                .map(|_| unsafe { std::mem::zeroed() })
-                .collect();
+            let mut values: Vec<T> = (0..count).map(|_| unsafe { std::mem::zeroed() }).collect();
             let status = query(&mut count, values.as_mut_ptr());
             if status == VK_SUCCESS {
                 if count as usize > values.len() {
@@ -375,7 +375,7 @@ mod platform {
         let Some(enumerate) = enumerate else {
             return Vec::new();
         };
-        let mut props = enumerate_retry(|count, values| unsafe {
+        let props = enumerate_retry(|count, values| unsafe {
             enumerate(device, ptr::null(), count, values)
         });
         if props.is_empty() {
@@ -509,9 +509,8 @@ mod platform {
         }
 
         let mut out = Vec::new();
-        let physical = enumerate_retry(|count, devices| unsafe {
-            enumerate(instance, count, devices)
-        });
+        let physical =
+            enumerate_retry(|count, devices| unsafe { enumerate(instance, count, devices) });
         for dev in physical {
             let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
             properties(dev, &mut props);
@@ -532,8 +531,7 @@ mod platform {
             let mut budget_ok = false;
             if budget_capable {
                 if let Some(query) = query_memory {
-                    budget.s_type =
-                        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+                    budget.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
                     let mut mp: VkPhysicalDeviceMemoryProperties2 = std::mem::zeroed();
                     mp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
                     mp.p_next = &mut budget as *mut _ as *mut c_void;
