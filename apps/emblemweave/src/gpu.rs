@@ -116,6 +116,45 @@ static GPU_PROFILE_CACHE: Mutex<GpuProfileCache> = Mutex::new(GpuProfileCache {
 const GPU_SCAN_TTL: Duration = Duration::from_secs(30);
 const GPU_EMPTY_SCAN_RETRY: Duration = Duration::from_secs(3);
 
+#[allow(dead_code)]
+const VK_SUCCESS: i32 = 0;
+#[allow(dead_code)]
+const VK_INCOMPLETE: i32 = 5;
+#[allow(dead_code)]
+const MAX_ENUMERATED_ITEMS: u32 = 4096;
+#[allow(dead_code)]
+const ENUMERATION_RETRIES: usize = 3;
+
+/// Run a Vulkan count/fill enumeration with bounded retries for `VK_INCOMPLETE`
+/// and reject unreasonable driver counts. The caller must use a `T` for which
+/// an all-zero bit pattern is valid.
+#[allow(dead_code)]
+unsafe fn enumerate_retry<T: Copy>(mut query: impl FnMut(&mut u32, *mut T) -> i32) -> Vec<T> {
+    for _ in 0..ENUMERATION_RETRIES {
+        let mut count = 0u32;
+        let status = query(&mut count, std::ptr::null_mut());
+        if status == VK_INCOMPLETE {
+            continue;
+        }
+        if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
+            return Vec::new();
+        }
+        let mut values: Vec<T> = (0..count).map(|_| unsafe { std::mem::zeroed() }).collect();
+        let status = query(&mut count, values.as_mut_ptr());
+        if status == VK_SUCCESS {
+            if count as usize > values.len() {
+                return Vec::new();
+            }
+            values.truncate(count as usize);
+            return values;
+        }
+        if status != VK_INCOMPLETE {
+            return Vec::new();
+        }
+    }
+    Vec::new()
+}
+
 fn scan_due(last_scan: Option<Instant>, empty: bool, now: Instant) -> bool {
     let ttl = if empty {
         GPU_EMPTY_SCAN_RETRY
@@ -214,7 +253,7 @@ pub fn set_for_capture(devices: Vec<Device>) -> bool {
 
 #[cfg(windows)]
 mod platform {
-    use super::{Device, Heap, Profile};
+    use super::{enumerate_retry, Device, Heap, Profile, VK_SUCCESS};
     use std::ffi::c_void;
     use std::ptr;
     use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
@@ -223,10 +262,6 @@ mod platform {
     type VkInstance = *mut c_void;
     type VkPhysicalDevice = *mut c_void;
 
-    const VK_SUCCESS: i32 = 0;
-    const VK_INCOMPLETE: i32 = 5;
-    const MAX_ENUMERATED_ITEMS: u32 = 4096;
-    const ENUMERATION_RETRIES: usize = 3;
     const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
     const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
     const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2: u32 = 1000059006;
@@ -339,33 +374,6 @@ mod platform {
     fn c_name(bytes: &[u8]) -> String {
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         String::from_utf8_lossy(&bytes[..end]).trim().to_string()
-    }
-
-    /// The caller must use a `T` for which an all-zero bit pattern is valid.
-    unsafe fn enumerate_retry<T: Copy>(mut query: impl FnMut(&mut u32, *mut T) -> i32) -> Vec<T> {
-        for _ in 0..ENUMERATION_RETRIES {
-            let mut count = 0u32;
-            let status = query(&mut count, ptr::null_mut());
-            if status == VK_INCOMPLETE {
-                continue;
-            }
-            if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
-                return Vec::new();
-            }
-            let mut values: Vec<T> = (0..count).map(|_| unsafe { std::mem::zeroed() }).collect();
-            let status = query(&mut count, values.as_mut_ptr());
-            if status == VK_SUCCESS {
-                if count as usize > values.len() {
-                    return Vec::new();
-                }
-                values.truncate(count as usize);
-                return values;
-            }
-            if status != VK_INCOMPLETE {
-                return Vec::new();
-            }
-        }
-        Vec::new()
     }
 
     unsafe fn extensions(
@@ -578,77 +586,185 @@ mod platform {
         destroy(instance, ptr::null());
         out
     }
+}
 
-    #[cfg(test)]
-    mod enumeration_tests {
-        use super::*;
+#[cfg(test)]
+mod enumeration_tests {
+    use super::{
+        enumerate_retry, ENUMERATION_RETRIES, MAX_ENUMERATED_ITEMS, VK_INCOMPLETE, VK_SUCCESS,
+    };
 
-        #[test]
-        fn retries_when_the_list_changes_between_count_and_fill() {
-            let mut calls = 0usize;
-            let values = unsafe {
-                enumerate_retry::<u32>(|count, output| {
-                    calls += 1;
-                    match calls {
-                        1 => {
-                            *count = 1;
-                            VK_SUCCESS
-                        }
-                        2 => {
-                            *count = 2;
-                            VK_INCOMPLETE
-                        }
-                        3 => {
-                            *count = 2;
-                            VK_SUCCESS
-                        }
-                        4 => {
-                            *count = 2;
-                            unsafe {
-                                output.write(11);
-                                output.add(1).write(22);
-                            }
-                            VK_SUCCESS
-                        }
-                        _ => unreachable!(),
-                    }
-                })
-            };
-            assert_eq!(values, [11, 22]);
-            assert_eq!(calls, 4);
-        }
-
-        #[test]
-        fn stops_after_a_bounded_number_of_incomplete_results() {
-            let mut calls = 0usize;
-            let values = unsafe {
-                enumerate_retry::<u32>(|count, _| {
-                    calls += 1;
-                    if calls % 2 == 1 {
+    #[test]
+    fn retries_when_the_list_changes_between_count_and_fill() {
+        let mut calls = 0usize;
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, output| {
+                calls += 1;
+                match calls {
+                    1 => {
                         *count = 1;
                         VK_SUCCESS
-                    } else {
+                    }
+                    2 => {
+                        *count = 2;
                         VK_INCOMPLETE
                     }
-                })
-            };
-            assert!(values.is_empty());
-            assert_eq!(calls, ENUMERATION_RETRIES * 2);
-        }
+                    3 => {
+                        *count = 2;
+                        VK_SUCCESS
+                    }
+                    4 => {
+                        *count = 2;
+                        unsafe {
+                            output.write(11);
+                            output.add(1).write(22);
+                        }
+                        VK_SUCCESS
+                    }
+                    _ => unreachable!(),
+                }
+            })
+        };
+        assert_eq!(values, [11, 22]);
+        assert_eq!(calls, 4);
+    }
 
-        #[test]
-        fn refuses_unreasonable_driver_reported_counts() {
-            let mut calls = 0usize;
-            let values = unsafe {
-                enumerate_retry::<u32>(|count, _| {
-                    calls += 1;
-                    *count = MAX_ENUMERATED_ITEMS + 1;
+    #[test]
+    fn retries_when_the_initial_count_query_is_incomplete() {
+        let mut calls = 0usize;
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, output| {
+                calls += 1;
+                match calls {
+                    1 => {
+                        *count = 2;
+                        VK_INCOMPLETE
+                    }
+                    2 => {
+                        *count = 1;
+                        VK_SUCCESS
+                    }
+                    3 => {
+                        *count = 1;
+                        unsafe { output.write(42) };
+                        VK_SUCCESS
+                    }
+                    _ => unreachable!(),
+                }
+            })
+        };
+        assert_eq!(values, [42]);
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn stops_after_a_bounded_number_of_incomplete_results() {
+        let mut calls = 0usize;
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, _| {
+                calls += 1;
+                if calls % 2 == 1 {
+                    *count = 1;
                     VK_SUCCESS
-                })
-            };
-            assert!(values.is_empty());
-            assert_eq!(calls, 1);
-        }
+                } else {
+                    VK_INCOMPLETE
+                }
+            })
+        };
+        assert!(values.is_empty());
+        assert_eq!(calls, ENUMERATION_RETRIES * 2);
+    }
+
+    #[test]
+    fn refuses_unreasonable_driver_reported_counts() {
+        let mut calls = 0usize;
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, _| {
+                calls += 1;
+                *count = MAX_ENUMERATED_ITEMS + 1;
+                VK_SUCCESS
+            })
+        };
+        assert!(values.is_empty());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn rejects_an_error_status_from_the_count_query() {
+        let mut calls = 0usize;
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, _| {
+                calls += 1;
+                *count = 1;
+                -3
+            })
+        };
+        assert!(values.is_empty());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn rejects_a_zero_count() {
+        let mut calls = 0usize;
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, _| {
+                calls += 1;
+                *count = 0;
+                VK_SUCCESS
+            })
+        };
+        assert!(values.is_empty());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn truncates_a_shrunk_written_count() {
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, output| {
+                if output.is_null() {
+                    *count = 2;
+                } else {
+                    unsafe {
+                        output.write(11);
+                        output.add(1).write(22);
+                    }
+                    *count = 1;
+                }
+                VK_SUCCESS
+            })
+        };
+        assert_eq!(values, [11]);
+    }
+
+    #[test]
+    fn rejects_a_written_count_larger_than_the_allocation() {
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, output| {
+                if output.is_null() {
+                    *count = 1;
+                } else {
+                    unsafe { output.write(11) };
+                    *count = 2;
+                }
+                VK_SUCCESS
+            })
+        };
+        assert!(values.is_empty());
+    }
+
+    #[test]
+    fn rejects_an_error_status_from_the_fill_query() {
+        let values = unsafe {
+            enumerate_retry::<u32>(|count, output| {
+                if output.is_null() {
+                    *count = 1;
+                    VK_SUCCESS
+                } else {
+                    -3
+                }
+            })
+        };
+        assert!(values.is_empty());
     }
 }
 

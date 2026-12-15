@@ -25,6 +25,7 @@
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 #include "nxrt/platform.h"
+#include "vk_enum_retry.h"
 #include "vk_gauges.h"
 #include "vk_layer_filter.h"
 #include <unordered_map>
@@ -740,15 +741,14 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     }
 
     // physical devices
-    uint32_t ndev = 0;
-    vkEnumeratePhysicalDevices(instance_, &ndev, nullptr);
-    if (!ndev) return fail("no Vulkan physical device");
-    std::vector<VkPhysicalDevice> devs(ndev);
-    vkEnumeratePhysicalDevices(instance_, &ndev, devs.data());
+    const auto devs = enumerate_retry<VkPhysicalDevice>([&](uint32_t* count, VkPhysicalDevice* out) {
+        return static_cast<int32_t>(vkEnumeratePhysicalDevices(instance_, count, out));
+    });
+    if (devs.empty()) return fail("no Vulkan physical device");
 
     struct Cand { VkPhysicalDevice pd; uint32_t qfam; bool eligible; std::string why; };
     std::vector<Cand> cands;
-    for (uint32_t i = 0; i < ndev; ++i) {
+    for (uint32_t i = 0; i < static_cast<uint32_t>(devs.size()); ++i) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(devs[i], &p);
         GpuInfo gi;
@@ -773,10 +773,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
             if (!f13.dynamicRendering || !f13.synchronization2) { c.eligible = false; c.why = "dynamic rendering / synchronization2 missing"; }
         }
         if (c.eligible && !headless) {
-            uint32_t ne = 0;
-            vkEnumerateDeviceExtensionProperties(devs[i], nullptr, &ne, nullptr);
-            std::vector<VkExtensionProperties> ex(ne);
-            vkEnumerateDeviceExtensionProperties(devs[i], nullptr, &ne, ex.data());
+            const auto ex = enumerate_retry<VkExtensionProperties>([&](uint32_t* count, VkExtensionProperties* out) {
+                return static_cast<int32_t>(vkEnumerateDeviceExtensionProperties(devs[i], nullptr, count, out));
+            });
             bool sw = false;
             for (auto& e : ex) if (!std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) sw = true;
             if (!sw) { c.eligible = false; c.why = "no VK_KHR_swapchain"; }
@@ -835,10 +834,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     // features: the NVN back end wants everything the GPU offers (translated Maxwell shaders use Float64, subgroup operations,
     // DrawParameters, image gather, non-uniform indexing, geometry stages ...), so the device is created with every core 1.0
     // to 1.3 feature that is available (except robustBufferAccess) plus the extension features below.
-    uint32_t next = 0;
-    vkEnumerateDeviceExtensionProperties(physical_, nullptr, &next, nullptr);
-    std::vector<VkExtensionProperties> dexts(next);
-    vkEnumerateDeviceExtensionProperties(physical_, nullptr, &next, dexts.data());
+    const auto dexts = enumerate_retry<VkExtensionProperties>([&](uint32_t* count, VkExtensionProperties* out) {
+        return static_cast<int32_t>(vkEnumerateDeviceExtensionProperties(physical_, nullptr, count, out));
+    });
     auto has_dext = [&](const char* name) {
         for (auto& e : dexts) if (!std::strcmp(e.extensionName, name)) return true;
         return false;
