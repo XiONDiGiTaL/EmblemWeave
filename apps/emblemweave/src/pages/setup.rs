@@ -602,7 +602,11 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 toggle_pack = Some((pack.clone(), on));
             }
         }
-        if packs.is_empty() {
+        let addon_preview = matches!(
+            app.dlc_ui.preview,
+            Some((_, crate::dlc::Classification::AddOn(_)))
+        );
+        if packs.is_empty() && !addon_preview {
             ui.label(
                 crate::i18n::text("Nothing has been imported yet. Drop an archive above, or use one of the buttons; nothing is written until the contents are classified and you confirm an add-on install.")
                     .size(12.0)
