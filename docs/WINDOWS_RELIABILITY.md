@@ -39,7 +39,7 @@ Do not duplicate these; keep them working:
   - when `release-manifest.json` is present, checks the zip SHA-256 and every listed file's size and SHA-256;
   - runs the packaged `EmblemWeave.exe --print-requirements` as a read-only smoke test;
   - prints PASS/FAIL lines and exits non-zero on a failure.
-- **`.github/workflows/release-validation.yml`** parses the new script with the other release scripts.
+- **`.github/workflows/release-validation.yml`** parses the new script with the other release scripts and has a `windows-package` job on `windows-latest`. That job stages the pinned shader-translator sources, runs `tools/package_release.ps1 -RequireConfigureCheck` to build the real release zip, and runs `tools/validate_windows_release.ps1 -Zip target/pkg/EmblemWeave-v<version>-windows-x64.zip -Manifest target/pkg/release-manifest.json` without `-SkipLauncherSmoke`. It checks the manifest, extracts the zip into a path with spaces, and runs the packaged `--print-requirements` smoke test.
 - The clean-machine scenarios below still require a real Windows 11 machine or VM and a legal game dump. See the manual procedure.
 
 ## Manual Windows 11 validation procedure
@@ -75,11 +75,11 @@ Run this on a clean Windows 11 x64 install or VM with a standard (non-administra
 
 ### Automated CI limits
 
-`windows-latest` can parse the PowerShell scripts, run `cargo test -p emblemweave`, and (when a package exists) run `validate_windows_release.ps1` against a built artifact. It cannot provide a clean profile, a non-administrator desktop session, real display hardware with HDR, a Vulkan driver reset, or a legal game dump. Those rows stay manual and must not be reported as automated.
+`windows-latest` parses the PowerShell scripts, runs `cargo test -p emblemweave`, and the `windows-package` job builds the release zip and runs `validate_windows_release.ps1` against it, including the packaged `--print-requirements` smoke test. It still cannot provide a clean user profile, a non-administrator desktop session, real display hardware with HDR, a Vulkan driver reset, or a legal game dump. Those rows stay manual and must not be reported as automated. The new job is configured locally but had not run in GitHub Actions when this page was updated.
 
 ## Known limitations and open issues
 
-- A clean Windows 11 non-administrator machine with real display hardware was not available for this pass. The validation workflow and script are added and their syntax and local checks are tested; the full scenario matrix remains unverified on hardware.
+- A clean Windows 11 non-administrator machine with real display hardware was not available for this pass. The validation workflow and script are added and their syntax and local checks are tested; the full scenario matrix remains unverified on hardware. The new `windows-package` CI job has not yet run on GitHub from this checkout.
 - The engine's exit-code-2 meaning comes from `engine/fefw-recomp` source (`svc_break` calls `process_exit(2)`); no retail startup failure was reproduced locally.
 - Issue #160 (startup crash on 0.1.46) is not closed. The report defects it exposed are fixed; the reporter's own Vulkan/ARM64-DLSS/cache causes remain unconfirmed.
 - `#143` (near-null crash, Chapter 6), `#121` (shader/ReShade startup crash), and `#77` (return-to-title crash with a damaged save) are separate failures and are not claimed fixed by the reporting changes.
@@ -92,7 +92,7 @@ Run this on a clean Windows 11 x64 install or VM with a standard (non-administra
 ## Recommended next steps
 
 1. Run the manual matrix on a clean Windows 11 VM/profile and record results in `docs/evidence/`.
-2. Add a packaged-release CI job that builds the Windows zip and runs `tools/validate_windows_release.ps1` against it.
+2. Run the new `windows-package` job on GitHub Actions and fix any runner-only packaging or smoke-test failures it reports.
 3. Add timestamped profile snapshots plus verified one-click rollback that builds on the existing read-only Save Health Check and backup rotations.
 4. Add engine-side startup-stage markers for the build-to-first-frame path (shader translation, pipeline prewarm, device creation) and feed them into the same report field.
 5. Add soak instrumentation for #37/#76 (RAM/commit, VRAM budget, audio allocations/underruns, frame-time percentiles) and run 30/60/120-minute sessions.

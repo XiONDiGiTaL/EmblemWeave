@@ -1,8 +1,9 @@
 name: Release validation
 
-# Fast, artifact-free checks for the release tooling and the `tools/` harnesses. The full release workflow builds the
-# launcher and engine; this one can run on every pull request and only needs Python and PowerShell. It catches a broken
-# verifier, a manifest schema change, a stale version pointer and a malformed packaging script before a tag is cut.
+# Fast, artifact-free checks for the release tooling and the `tools/` harnesses, plus one Windows job that packs the real
+# release zip and validates the extracted launcher. The full release workflow builds the engine too; this one can run
+# on every pull request and catches a broken verifier, a manifest schema change, a stale version pointer, a malformed
+# packaging script and a packaged launcher that fails to start its read-only requirements command before a tag is cut.
 on:
   pull_request:
   push:
@@ -56,3 +57,58 @@ jobs:
             }
           }
           Write-Host 'release scripts parse'
+
+  windows-package:
+    name: Packaged Windows release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # The shader translator sources are fetched, not tracked, and are needed before
+      # tools/package_release.ps1 can publish spirv_harness.exe for the zip.
+      - name: Stage the pinned shader-translator sources
+        env:
+          RYUBING_REV: a82350bb774f70fcbd41c9987bf67a3775409963
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --filter=blob:none --no-checkout https://git.ryujinx.app/ryubing/ryujinx.git "$RUNNER_TEMP/ryubing"
+          git -C "$RUNNER_TEMP/ryubing" checkout --quiet "$RYUBING_REV"
+          dst=engine/fefw-recomp/tools/shaders/third_party/ryubing
+          mkdir -p "$dst/src"
+          for p in Ryujinx.Common Spv.Generator Ryujinx.Graphics.Shader; do
+            cp -a "$RUNNER_TEMP/ryubing/src/$p" "$dst/src/"
+            rm -rf "$dst/src/$p/obj" "$dst/src/$p/bin"
+          done
+          for f in Directory.Build.props Directory.Packages.props global.json nuget.config LICENSE.txt; do
+            cp "$RUNNER_TEMP/ryubing/$f" "$dst/$f"
+          done
+      - name: Build the Windows release zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Same packager and required configure check as the release workflow. The
+          # artifact under target/pkg is the real zip, not a synthetic fixture.
+          pwsh -NoProfile -File tools/package_release.ps1 -RequireConfigureCheck
+          if ($LASTEXITCODE -ne 0) { throw "package_release.ps1 failed ($LASTEXITCODE)" }
+          Get-Content target/pkg/manifest.json
+      - name: Validate the extracted zip and packaged launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $line = Select-String -Path 'Cargo.toml' -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'no version in Cargo.toml' }
+          $version = $line.Matches[0].Groups[1].Value
+          $zip = "target/pkg/EmblemWeave-v$version-windows-x64.zip"
+          # No -SkipLauncherSmoke: the validator extracts the zip into a path with
+          # spaces, checks release-manifest.json and runs the packaged
+          # EmblemWeave.exe --print-requirements smoke test.
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/validate_windows_release.ps1 -Zip $zip -Manifest target/pkg/release-manifest.json
+          if ($LASTEXITCODE -ne 0) { throw "validate_windows_release.ps1 failed ($LASTEXITCODE)" }
