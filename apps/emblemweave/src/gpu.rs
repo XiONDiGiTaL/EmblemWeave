@@ -114,6 +114,16 @@ static GPU_PROFILE_CACHE: Mutex<GpuProfileCache> = Mutex::new(GpuProfileCache {
 });
 
 const GPU_SCAN_TTL: Duration = Duration::from_secs(30);
+const GPU_EMPTY_SCAN_RETRY: Duration = Duration::from_secs(3);
+
+fn scan_due(last_scan: Option<Instant>, empty: bool, now: Instant) -> bool {
+    let ttl = if empty {
+        GPU_EMPTY_SCAN_RETRY
+    } else {
+        GPU_SCAN_TTL
+    };
+    last_scan.is_some_and(|last| now.saturating_duration_since(last) >= ttl)
+}
 
 /// The list for this launcher run, or `None` while the scan has not completed yet.
 /// First call does a synchronous scan (like the Mods page). Subsequent calls return
@@ -124,11 +134,9 @@ const GPU_SCAN_TTL: Duration = Duration::from_secs(30);
 pub fn cached() -> Option<Arc<[Device]>> {
     let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot
-    let should_rescan = cache.devices.is_some()
-        && cache
-            .last_scan
-            .is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
-        && !cache.scan_started;
+    let should_rescan = cache.devices.as_ref().is_some_and(|devices| {
+        scan_due(cache.last_scan, devices.is_empty(), Instant::now())
+    }) && !cache.scan_started;
     if should_rescan {
         start_background_scan(&mut cache);
     }
@@ -153,11 +161,9 @@ pub fn cached() -> Option<Arc<[Device]>> {
 pub fn cached_profiles() -> Option<Arc<[Profile]>> {
     let mut cache = GPU_PROFILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot.
-    let should_rescan = cache.profiles.is_some()
-        && cache
-            .last_scan
-            .is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
-        && !cache.scan_started;
+    let should_rescan = cache.profiles.as_ref().is_some_and(|profiles| {
+        scan_due(cache.last_scan, profiles.is_empty(), Instant::now())
+    }) && !cache.scan_started;
     if should_rescan {
         start_background_profile_scan(&mut cache);
     }
@@ -693,6 +699,47 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_retry_tests {
+    use super::scan_due;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn empty_gpu_scans_retry_before_the_normal_cache_expires() {
+        let scanned = Instant::now();
+        assert!(!scan_due(
+            Some(scanned),
+            true,
+            scanned + Duration::from_secs(2)
+        ));
+        assert!(scan_due(
+            Some(scanned),
+            true,
+            scanned + Duration::from_secs(3)
+        ));
+    }
+
+    #[test]
+    fn successful_gpu_scans_keep_the_normal_cache_lifetime() {
+        let scanned = Instant::now();
+        assert!(!scan_due(
+            Some(scanned),
+            false,
+            scanned + Duration::from_secs(29)
+        ));
+        assert!(scan_due(
+            Some(scanned),
+            false,
+            scanned + Duration::from_secs(30)
+        ));
+    }
+
+    #[test]
+    fn a_scan_without_a_timestamp_is_not_due() {
+        assert!(!scan_due(None, true, Instant::now()));
     }
 }
 
