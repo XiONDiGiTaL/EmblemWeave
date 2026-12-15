@@ -3509,6 +3509,91 @@ pub fn save_check_text(check: &SaveCheck) -> String {
     s
 }
 
+/// A read-only Save Health Check: every recognized slot and its checksum,
+/// structure and native-zstd verdict; backups beside the slots and whole-save
+/// or profile backups; recoverable saves; leftover interrupted-write markers;
+/// and the configured/effective save locations. It never writes, moves,
+/// renames or deletes anything and never opens a file for writing.
+pub fn save_health_text(save_dir: &Path, title_id: u64) -> String {
+    let mut s = String::new();
+    s.push_str("EmblemWeave Save Health Check (read-only)\n");
+    s.push_str("=========================================\n\n");
+    s.push_str(&save_check_text(&current_save_check(save_dir)));
+
+    let mut slots_with_backups = 0usize;
+    let mut slot_backup_files = 0usize;
+    for slot in game_slot_paths(save_dir) {
+        let list = slot_backups(&slot);
+        if !list.is_empty() {
+            slots_with_backups += 1;
+            slot_backup_files += list.len();
+            let name = slot.file_name().unwrap_or_default().to_string_lossy();
+            s.push_str(&format!("slot backups for {name}: {}\n", list.len()));
+        }
+    }
+    s.push_str(&format!(
+        "\nslots with a backup file beside them: {slots_with_backups} ({slot_backup_files} backup file(s))\n"
+    ));
+
+    let whole = backups(save_dir);
+    s.push_str(&format!(
+        "whole-save and profile backups: {}\n",
+        whole.len()
+    ));
+    for b in &whole {
+        let slots = backup_slot_count(&b.path);
+        s.push_str(&format!(
+            "  {}: {} file(s), {slots} slot(s), {}\n",
+            b.name,
+            b.files,
+            when(b.modified)
+        ));
+    }
+
+    let recoverable = recoverable_saves(save_dir);
+    s.push_str(&format!(
+        "\nrecoverable saves (not the current save): {}\n",
+        recoverable.len()
+    ));
+    for r in &recoverable {
+        s.push_str(&format!(
+            "  {} \"{}\": {} file(s), {} slot(s), {}\n",
+            r.kind.label(),
+            r.name,
+            r.files,
+            r.slots,
+            when(r.modified)
+        ));
+    }
+
+    let mut interrupted = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(save_dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.contains(".emblemweave-import-state-") || name.contains(".emblemweave-import-")
+            {
+                interrupted.push(name);
+            }
+        }
+    }
+    interrupted.sort();
+    if interrupted.is_empty() {
+        s.push_str("\ninterrupted or incomplete write markers: none\n");
+    } else {
+        s.push_str(
+            "\ninterrupted or incomplete write markers (checked on the next import or restore):\n",
+        );
+        for n in interrupted {
+            s.push_str(&format!("  {n}\n"));
+        }
+    }
+
+    s.push_str("\n== save locations ==\n");
+    s.push_str(&describe_save_state(title_id));
+    s.push_str("\nNothing was changed, moved or deleted by this check.\n");
+    s
+}
+
 /// A slot the game could not open because its file carried the backups
 /// folder's timestamp prefix, and the name it was copied to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6396,6 +6481,31 @@ mod tests {
         assert_eq!(n, 1);
         assert!(to.join("000/Auto").is_file());
         assert!(to.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_save_health_check_is_read_only_and_names_slots_backups_and_recovery() {
+        let _lock = reset_save_check();
+        let root = temp("health-check");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(&dir.join("Auto"), &valid_slot(b"autosave"));
+        let before = std::fs::read(dir.join("Auto")).unwrap();
+        let text = save_health_text(&save, FALLBACK_TITLE_ID);
+        assert!(text.contains("Save Health Check (read-only)"), "{text}");
+        assert!(text.contains("Auto: ok"), "{text}");
+        assert!(
+            text.contains("interrupted or incomplete write markers: none"),
+            "{text}"
+        );
+        assert!(text.contains("whole-save and profile backups: 0"), "{text}");
+        assert!(text.contains("Nothing was changed"), "{text}");
+        assert_eq!(
+            std::fs::read(dir.join("Auto")).unwrap(),
+            before,
+            "the check must not modify the slot"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

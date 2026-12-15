@@ -1240,6 +1240,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // the wrong branch wants the old one back without hunting through Explorer.
     let backups = crate::saves::backups(&save_dir);
     widgets::section(ui, &p, "Backups", |ui| {
+        if widgets::button(ui, &p, "Copy save health check", true)
+            .on_hover_text(crate::i18n::tr(
+                "Copies a read-only report of every recognized slot, its checksum and structure verdict, existing backups, recoverable saves and save-location mismatches. It does not change any save.",
+            ))
+            .clicked()
+        {
+            let text = crate::saves::save_health_text(&save_dir, title);
+            ui.ctx().copy_text(text);
+            message = Some(("Save health check copied to the clipboard".into(), Tone::Ok));
+        }
+        ui.add_space(4.0);
         if backups.is_empty() {
             ui.label(crate::i18n::text("No backups yet. Importing a save, loading a profile, or deleting a profile keeps the replaced data here.").size(12.5).color(p.muted));
         }
