@@ -3,9 +3,12 @@ param(
   [string]$Shot = '',
   [switch]$Close,
   [switch]$NoStart,
+  [string]$Exe = '',
   [string]$PageName = 'graphics',
   [int]$WaitMs = 4000
 )
+$repo = Split-Path -Parent $PSScriptRoot
+if (-not $Exe) { $Exe = Join-Path $repo 'target\release\EmblemWeave.exe' }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System;
@@ -20,11 +23,10 @@ public class Ui {
   public struct RECT { public int Left, Top, Right, Bottom; }
 }
 "@
-$exe = 'C:\Users\xiond\.config\freebuff-desktop\local-projects\413b2383-4be0-4b3c-b36e-5f485402a327\EmblemWeave\target\release\EmblemWeave.exe'
 if ($NoStart) {
   $p = Get-Process -Name EmblemWeave -ErrorAction Stop | Select-Object -First 1
 } else {
-  $p = Start-Process -FilePath $exe -ArgumentList '--page',$PageName,'--size','1440x900' -PassThru
+  $p = Start-Process -FilePath $Exe -ArgumentList '--page',$PageName,'--size','1440x900' -PassThru
   Start-Sleep -Milliseconds $WaitMs
 }
 $p.Refresh()

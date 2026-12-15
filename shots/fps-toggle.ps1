@@ -1,3 +1,7 @@
+param(
+    [string]$Exe = '',
+    [string]$PlayDir = ''
+)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System;
@@ -10,9 +14,10 @@ public class Win2 {
   public struct RECT { public int Left, Top, Right, Bottom; }
 }
 "@
-$exe = 'C:\Users\xiond\.config\freebuff-desktop\local-projects\413b2383-4be0-4b3c-b36e-5f485402a327\EmblemWeave\engine\fefw-recomp\game-build\fefw\build\release\fefw.exe'
-$wd = Join-Path $env:APPDATA 'EmblemWeave\play'
-$p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
+$repo = Split-Path -Parent $PSScriptRoot
+if (-not $Exe) { $Exe = Join-Path $repo 'engine\fefw-recomp\game-build\fefw\build\release\fefw.exe' }
+if (-not $PlayDir) { $PlayDir = Join-Path $env:APPDATA 'EmblemWeave\play' }
+$p = Start-Process -FilePath $Exe -WorkingDirectory $PlayDir -PassThru
 Start-Sleep -Seconds 22
 $p.Refresh()
 $r = New-Object Win2+RECT

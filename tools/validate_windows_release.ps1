@@ -8,7 +8,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/validate_windows_release.ps1 `
 #       -Zip target\pkg\EmblemWeave-v0.1.47-windows-x64.zip
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/validate_windows_release.ps1 `
-#       -InstallRoot "D:\EmblemWeave Test\EmblemWeave-v0.1.47" -SkipExtract
+#       -InstallRoot "<extraction-folder-with-spaces>\EmblemWeave-v0.1.47" -SkipExtract
 param(
     [string]$Zip = '',
     [string]$InstallRoot = '',
@@ -62,7 +62,7 @@ try {
     if (-not $install -or -not (Test-Path -LiteralPath $install -PathType Container)) { throw "install folder not found: $install" }
     Write-Host "install folder: $install"
     if ($install -match ' ') { Add-Pass 'install path contains spaces' }
-    else { Add-Warning 'install path has no space; run once under a folder such as "D:\EmblemWeave Test" for the clean-install scenario' }
+    else { Add-Warning 'install path has no space; run once under an extraction folder whose path contains spaces for the clean-install scenario' }
     if ($install.Length -gt 220) { Add-Warning "install path is $($install.Length) characters; use a deep path below 260 characters for the long-path scenario" }
 
     $exe = Join-Path $install 'EmblemWeave.exe'

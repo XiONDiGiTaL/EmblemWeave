@@ -4579,28 +4579,27 @@ mod layout_tests {
     /// at. CI runners have neither, so they skip; a green run with the variables
     /// set means both pickers were really opened and clicked.
     fn real_data() -> Option<(crate::savefile::Ids, crate::savefile::Slot)> {
-        let romfs = std::path::PathBuf::from(
-            std::env::var("EMBLEMWEAVE_ROMFS").unwrap_or_else(|_| "E:/FEFW/romfs".into()),
-        );
-        let save =
-            std::path::PathBuf::from(std::env::var("EMBLEMWEAVE_SAVE").unwrap_or_else(|_| {
-                format!(
-                    "{}/EmblemWeave/save/account/0100000000000000706d635257464546/000/Auto",
-                    std::env::var("APPDATA").unwrap_or_default()
-                )
-            }));
+        let romfs = std::env::var_os("EMBLEMWEAVE_ROMFS").map(std::path::PathBuf::from);
+        let save = std::env::var_os("EMBLEMWEAVE_SAVE").map(std::path::PathBuf::from);
         let mut missing = Vec::new();
-        if !romfs.join("GameData").is_dir() {
-            missing.push(format!(
-                "the game data at {} (EMBLEMWEAVE_ROMFS, which must contain GameData/)",
-                romfs.display()
-            ));
+        match &romfs {
+            Some(path) if path.join("GameData").is_dir() => {}
+            Some(path) => missing.push(format!(
+                "the game data at {} (EMBLEMWEAVE_ROMFS must contain GameData/)",
+                path.display()
+            )),
+            None => missing.push(
+                "the game data (set EMBLEMWEAVE_ROMFS to a romfs folder containing GameData/)"
+                    .to_string(),
+            ),
         }
-        if !save.is_file() {
-            missing.push(format!(
+        match &save {
+            Some(path) if path.is_file() => {}
+            Some(path) => missing.push(format!(
                 "the Auto save at {} (EMBLEMWEAVE_SAVE)",
-                save.display()
-            ));
+                path.display()
+            )),
+            None => missing.push("an Auto save (set EMBLEMWEAVE_SAVE)".to_string()),
         }
         if !missing.is_empty() {
             // Straight to stderr, not `eprintln!`: the test harness captures the
@@ -4616,6 +4615,8 @@ mod layout_tests {
             let _ = writeln!(std::io::stderr(), "{line}");
             return None;
         }
+        let romfs = romfs.unwrap();
+        let save = save.unwrap();
         let ids = crate::savefile::Ids::from_romfs(&romfs);
         let slot = crate::savefile::Slot::open(&save).expect("the test save opens");
         Some((ids, slot))

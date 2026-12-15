@@ -1740,8 +1740,8 @@ mod tests {
     fn game_takes_the_path_after_it_and_nothing_else() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            game_arg(&args(&["EmblemWeave.exe", "--game", r"D:\Games\FEFW.nup"])),
-            Some(r"D:\Games\FEFW.nup".to_string())
+            game_arg(&args(&["EmblemWeave.exe", "--game", r"C:\Games\FEFW.nup"])),
+            Some(r"C:\Games\FEFW.nup".to_string())
         );
         assert_eq!(game_arg(&args(&["EmblemWeave.exe"])), None);
         assert_eq!(game_arg(&args(&["EmblemWeave.exe", "--game"])), None);

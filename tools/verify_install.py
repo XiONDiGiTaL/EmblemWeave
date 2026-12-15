@@ -18,8 +18,8 @@ generated build output are expected to be extra and are ignored by default:
 Unknown extras are warnings; --strict turns them into failures. Missing or
 changed manifest files always fail. Nothing is written or deleted.
 
-    python tools/verify_install.py --root D:\\EmblemWeave \
-        --manifest D:\\EmblemWeave\\release-manifest.json
+    python tools/verify_install.py --root <install-folder> \
+        --manifest <install-folder>\\release-manifest.json
 """
 
 from __future__ import annotations

@@ -2914,7 +2914,7 @@ mod edits {
     /// The player's own slots, read-only: every one must decode, pass its checksums, satisfy the game's own zstd
     /// decoder and keep a consistent block table. Then one copy of the most-recently edited slot takes three gold
     /// edits in a row, reopening from disk between them, which is the reported "edit, then edit again" sequence.
-    /// `#[ignore]`: it reads the local save folder, which CI does not have.
+    /// `#[ignore]`: it reads the configured save folder, which CI does not have.
     #[test]
     #[ignore]
     fn real_saves_validate_and_survive_repeated_edits() {
@@ -3027,7 +3027,10 @@ mod edits {
     /// and a support row survive a save and a reopen, with valid checksums.
     #[test]
     fn edits_survive_a_save() {
-        let romfs = Path::new("E:/FEFW/romfs");
+        let Ok(romfs) = std::env::var("EMBLEMWEAVE_ROMFS") else {
+            return;
+        };
+        let romfs = Path::new(&romfs);
         let Some(save) = crate::config::Config::save_dir() else {
             return;
         };
@@ -3425,7 +3428,10 @@ mod probe {
     #[test]
     #[ignore]
     fn print_units() {
-        let ids = super::Ids::from_romfs(std::path::Path::new("E:/FEFW/romfs"));
+        let Ok(romfs) = std::env::var("EMBLEMWEAVE_ROMFS") else {
+            return;
+        };
+        let ids = super::Ids::from_romfs(std::path::Path::new(&romfs));
         let dir =
             crate::saves::account_dir(&crate::config::Config::save_dir().unwrap()).join("000");
         let s = super::Slot::open(&dir.join("Auto")).unwrap();
@@ -3501,7 +3507,9 @@ mod probe {
             ids.skills.len(),
             ids.texts_loaded
         );
-        let save = std::path::PathBuf::from("E:/EmblemWeave/data/save");
+        let Some(save) = crate::config::Config::save_dir() else {
+            return;
+        };
         let dir = crate::saves::account_dir(&save).join("000");
         let Ok(slot) = super::Slot::open(&dir.join("Auto")) else {
             return;

@@ -159,7 +159,7 @@ NXTEST(read_control_on_first_corpus_block) {
 
 NXTEST(cache_missing_directory_fails_quietly) {
     ShaderCache c;
-    CHECK(!c.open("D:/no/such/shader/cache"));
+    CHECK(!c.open("no/such/shader/cache"));
     CHECK(!c.is_open());
     uint8_t code[64] = {}, ctrl[0x880];
     make_control(ctrl, sizeof code, 0, 0);

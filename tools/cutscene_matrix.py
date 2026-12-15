@@ -22,13 +22,13 @@ GPU, had no decoder/stall errors, and skipped no late pictures.
 Examples::
 
     python tools/cutscene_matrix.py --list \
-        --movies-dir "X:/FEFW/FEFW ROM/131072/romfs/Movie/Product"
+        --movies-dir "<extracted-romfs>/Movie/Product"
 
     python tools/cutscene_matrix.py \
         --engine engine/fefw-recomp/game-build/fefw/build/release/fefw.exe \
         --base-ini _recovery/boot-check/fefw.ini \
-        --movies-dir "X:/FEFW/FEFW ROM/131072/romfs/Movie/Product" \
-        --gpu "AMD Radeon RX 7900 XT" --headless
+        --movies-dir "<extracted-romfs>/Movie/Product" \
+        --gpu "<adapter name or index>" --headless
 
 The base ini supplies the game paths and shader caches.  The harness overrides
 ``[fs] save_dir``, ``[fs] mods``, ``[log] path``, ``[gfx] gpu`` and the movie

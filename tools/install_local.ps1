@@ -4,19 +4,22 @@
 # It also installs the bundled FFmpeg runtime (`upscalers\ffmpeg`), so a fresh local install has the same payload the
 # release zip carries and the optional movie decoder works without a separate download.
 #
-#   pwsh -File tools/install_local.ps1                         # build, then install into D:\EmblemWeave
-#   pwsh -File tools/install_local.ps1 -InstallDir D:\EmblemWeave
-#   pwsh -File tools/install_local.ps1 -SkipBuild              # reuse target\release\EmblemWeave.exe
+#   pwsh -File tools/install_local.ps1 -InstallDir <install-folder>   # build, then install
+#   $env:EMBLEMWEAVE_INSTALL_DIR = '<install-folder>'; pwsh -File tools/install_local.ps1
+#   pwsh -File tools/install_local.ps1 -InstallDir <install-folder> -SkipBuild  # reuse target\release\EmblemWeave.exe
 #
 # The launcher it replaces is saved as <install>\backups\EmblemWeave.exe.pre-install-<date>-<time>. Only those
 # pre-install copies are pruned, and only to the three newest: backups\EmblemWeave.exe.old (the launcher's Restore
 # target) and every other file in backups\ are left alone.
 param(
-    [string]$InstallDir = 'D:\EmblemWeave',
+    [string]$InstallDir = $env:EMBLEMWEAVE_INSTALL_DIR,
     [switch]$SkipBuild,
     [switch]$AllowStaleBuild
 )
 $ErrorActionPreference = 'Stop'
+if (-not $InstallDir) {
+    throw 'pass -InstallDir or set EMBLEMWEAVE_INSTALL_DIR to your EmblemWeave install folder'
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $exeName = 'EmblemWeave.exe'
 $built = Join-Path $repo "target\release\$exeName"

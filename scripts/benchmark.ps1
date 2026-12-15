@@ -6,14 +6,19 @@
     performance metrics from engine logs and perf_status.json.
     Results are saved as JSON for analysis.
 .NOTES
-    Requires: fefw.exe built and deployed to D:\EmblemWeave\data\play\
+    Requires: pass -InstallDir or set EMBLEMWEAVE_INSTALL_DIR to your EmblemWeave
+    install folder. The defaults are <InstallDir>\data\play for the game files
+    and <InstallDir>\benchmarks for output. Override -FefwPath, -PlayDir,
+    -OutputDir or -EngineDir when using a different layout.
     Game data must be configured in fefw.ini
 #>
 
 param(
-    [string]$FefwPath = "D:\EmblemWeave\data\play\fefw.exe",
-    [string]$PlayDir = "D:\EmblemWeave\data\play",
-    [string]$OutputDir = "D:\EmblemWeave\benchmarks",
+    [string]$InstallDir = $env:EMBLEMWEAVE_INSTALL_DIR,
+    [string]$FefwPath = '',
+    [string]$PlayDir = '',
+    [string]$OutputDir = '',
+    [string]$EngineDir = '',
     [string]$Scenario = "All",  # All, Menu, Hub, Crowded, Combat, Cinematic, Transition, Soak
     [int]$Duration = 0,         # 0 = use scenario default
     [switch]$Clean,
@@ -21,6 +26,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $InstallDir) {
+    throw "pass -InstallDir or set EMBLEMWEAVE_INSTALL_DIR to your EmblemWeave install folder"
+}
+$repo = Split-Path -Parent $PSScriptRoot
+if (-not $PlayDir) { $PlayDir = Join-Path $InstallDir 'data\play' }
+if (-not $FefwPath) { $FefwPath = Join-Path $PlayDir 'fefw.exe' }
+if (-not $OutputDir) { $OutputDir = Join-Path $InstallDir 'benchmarks' }
+if (-not $EngineDir) { $EngineDir = Join-Path $repo 'engine\fefw-recomp' }
 
 # Scenario definitions with durations (seconds)
 $Scenarios = @{
@@ -137,7 +150,7 @@ function Run-Scenario {
     Clear-Content $logFile -ErrorAction SilentlyContinue
 
     # Environment variables for detailed logging
-    $env:NXRT_LAUNCHER_DIR = "C:\Users\xiond\.config\freebuff-desktop\local-projects\413b2383-4be0-4b3c-b36e-5f485402a327\EmblemWeave\engine\fefw-recomp"
+    $env:NXRT_LAUNCHER_DIR = $EngineDir
     $env:NXRT_DIAG_WATCHDOG_SECONDS = "30"
     $env:NXRT_GFX_LOG_FPS = "1"
     $env:NXRT_GFX_LOG_HITCHES = "1"

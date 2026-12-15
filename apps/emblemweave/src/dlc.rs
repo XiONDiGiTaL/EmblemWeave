@@ -1311,10 +1311,18 @@ mod tests {
         ui.sync(Some(&root), Some(BASE));
         assert_eq!(ui.packs.len(), 2);
     }
-    /// The development machine's reference data. Where it is absent the two
-    /// tests below say so and return: nothing here is required to build.
-    const REFERENCE_DUMP: &str = r"E:\FEFW\dlc";
-    const REFERENCE_ARCHIVE: &str = r"C:\Users\xiond\Desktop\FEFW-DLC-04007ef01f8af001.7z";
+    /// Optional local reference fixtures for manual verification. Set
+    /// `EW_REFERENCE_DLC_DUMP` to a reference DLC dump folder and
+    /// `EW_REFERENCE_DLC_ARCHIVE` to a reference `.7z` archive. Where either is
+    /// unset or absent the tests below say so and return: nothing here is
+    /// required to build.
+    fn reference_dump() -> Option<PathBuf> {
+        std::env::var_os("EW_REFERENCE_DLC_DUMP").map(PathBuf::from)
+    }
+
+    fn reference_archive() -> Option<PathBuf> {
+        std::env::var_os("EW_REFERENCE_DLC_ARCHIVE").map(PathBuf::from)
+    }
 
     fn progress() -> Progress {
         Arc::new(Mutex::new((0, 0, String::new())))
@@ -1322,11 +1330,15 @@ mod tests {
 
     #[test]
     fn the_reference_dump_scans_and_inspects_to_its_packs() {
-        let root = Path::new(REFERENCE_DUMP);
+        let Some(root) = reference_dump() else {
+            eprintln!("skipped: set EW_REFERENCE_DLC_DUMP to a reference DLC dump");
+            return;
+        };
         if !root.is_dir() {
             eprintln!("skipped: no reference dump at {}", root.display());
             return;
         }
+        let root = root.as_path();
         let packs = scan(root, BASE);
         assert!(
             !packs.is_empty(),
@@ -1359,11 +1371,15 @@ mod tests {
 
     #[test]
     fn the_reference_archive_imports_once_and_is_refused_twice() {
-        let archive = Path::new(REFERENCE_ARCHIVE);
+        let Some(archive) = reference_archive() else {
+            eprintln!("skipped: set EW_REFERENCE_DLC_ARCHIVE to a reference DLC archive");
+            return;
+        };
         if !archive.is_file() {
             eprintln!("skipped: no reference archive at {}", archive.display());
             return;
         }
+        let archive = archive.as_path();
         let root = std::env::temp_dir().join(format!("ew-dlc-7z-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();

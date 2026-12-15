@@ -3,9 +3,12 @@
 # The launcher is a GPU-composited window, so the only dependable way to read it
 # is to raise it above every other window and copy its rectangle off the screen.
 param(
-    [string]$Out = "C:\ewtarget\shot.png",
+    [string]$Out = '',
     [string]$ProcessName = "eblemweave"
 )
+if (-not $Out) {
+    $Out = Join-Path ([System.IO.Path]::GetTempPath()) 'emblemweave-shot.png'
+}
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"

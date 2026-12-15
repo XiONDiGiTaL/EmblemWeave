@@ -46,8 +46,21 @@ class FixtureHarness(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.source = make_source(self.root)
+        self.live_root = self.root / "custom-install"
+        self.live_root.mkdir()
+        self._saved_env = {
+            name: os.environ.get(name)
+            for name in ("EMBLEMWEAVE_LIVE_ROOTS", "EMBLEMWEAVE_INSTALL_DIR")
+        }
+        for name in self._saved_env:
+            os.environ.pop(name, None)
 
     def tearDown(self) -> None:
+        for name, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         self.tmp.cleanup()
 
     def run_main(self, *args: str) -> tuple[int, str]:
@@ -56,14 +69,66 @@ class FixtureHarness(unittest.TestCase):
             code = h.main(list(args))
         return code, buf.getvalue()
 
-    def test_a_live_root_is_refused_as_a_source(self) -> None:
-        for forbidden in (Path(r"D:\EmblemWeave"), Path(r"E:\EmblemWeave"), Path.home(), Path(self.root.anchor)):
-            if os.name != "nt" and str(forbidden)[:2] in ("D:", "E:"):
-                continue
+    def test_anchors_home_and_repo_root_are_refused_as_sources(self) -> None:
+        for forbidden in (Path.home(), h.repo_root(), Path(self.root.anchor)):
             self.assertTrue(h.is_forbidden_source(forbidden), str(forbidden))
 
     def test_the_repository_data_folder_is_refused(self) -> None:
         self.assertTrue(h.is_forbidden_source(h.repo_root() / "data"))
+
+    def test_configured_live_roots_are_refused_but_same_drive_sibling_is_allowed(self) -> None:
+        live_source = make_source(self.live_root)
+        self.assertTrue(h.is_forbidden_source(live_source, [self.live_root]))
+        self.assertFalse(h.is_forbidden_source(self.source, [self.live_root]))
+        self.assertTrue(h.is_forbidden_scratch(self.live_root / "run", [self.live_root]))
+        self.assertFalse(h.is_forbidden_scratch(self.root / "run", [self.live_root]))
+
+    def test_live_root_environment_and_install_dir_are_refused(self) -> None:
+        live_source = make_source(self.live_root)
+        os.environ["EMBLEMWEAVE_LIVE_ROOTS"] = os.pathsep.join([str(self.root / "other-live"), str(self.live_root)])
+        self.assertTrue(h.is_forbidden_source(live_source))
+        self.assertFalse(h.is_forbidden_source(self.source))
+        os.environ.pop("EMBLEMWEAVE_LIVE_ROOTS")
+        os.environ["EMBLEMWEAVE_INSTALL_DIR"] = str(self.live_root)
+        self.assertTrue(h.is_forbidden_source(live_source))
+        self.assertTrue(h.is_forbidden_scratch(self.live_root / "run"))
+
+    def test_appdata_emblemweave_root_is_refused(self) -> None:
+        saved = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = str(self.root / "roaming")
+        try:
+            self.assertTrue(h.is_forbidden_source(self.root / "roaming" / "EmblemWeave" / "save"))
+        finally:
+            if saved is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = saved
+
+    def test_cli_live_root_refuses_source_and_scratch_inside_it(self) -> None:
+        live_source = make_source(self.live_root)
+        code, out = self.run_main(
+            "--source", str(live_source), "--scratch", str(self.root / "run"), "--rows", "22",
+            "--live-root", str(self.live_root),
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("refused", out.lower())
+        self.assertFalse((self.root / "run").exists())
+        code, out = self.run_main(
+            "--source", str(self.source), "--scratch", str(self.live_root / "run"), "--rows", "22",
+            "--live-root", str(self.live_root),
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("scratch", out.lower())
+        self.assertFalse((self.live_root / "run").exists())
+
+    def test_cli_live_root_allows_an_unrelated_source_on_the_same_drive(self) -> None:
+        scratch = self.root / "run"
+        code, out = self.run_main(
+            "--source", str(self.source), "--scratch", str(scratch), "--rows", "22",
+            "--live-root", str(self.live_root),
+        )
+        self.assertEqual(code, 0, out)
+        self.assertTrue((scratch / "run.json").is_file())
 
     def test_a_source_below_the_scratch_folder_is_refused(self) -> None:
         code, out = self.run_main("--source", str(self.source), "--scratch", str(self.source / "run"))
