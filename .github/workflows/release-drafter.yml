@@ -1,0 +1,30 @@
+name: Release Drafter
+
+# Keep a draft release with grouped notes for merged pull requests. The draft is
+# never published and no tag is created by this workflow; release publication
+# stays in release.yml behind an explicit tag push or authorized release step.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-drafter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update_release_draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          publish: false
+          commitish: main

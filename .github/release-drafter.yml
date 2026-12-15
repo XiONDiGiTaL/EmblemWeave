@@ -1,0 +1,61 @@
+name-template: 'EmblemWeave $NEXT_PATCH_VERSION'
+tag-template: 'v$NEXT_PATCH_VERSION'
+change-template: '- $TITLE (#$NUMBER) $AUTHORS'
+change-title-escapes: '\<*_&'
+no-changes-template: '- No changes'
+sort-by: merged_at
+sort-direction: ascending
+
+categories:
+  - title: 'Features'
+    when:
+      labels: ['enhancement', 'feature request']
+
+  - title: 'Bug Fixes'
+    when:
+      labels: ['bug', 'crash']
+
+  - title: 'Performance'
+    when:
+      labels: ['performance']
+
+  - title: 'Windows'
+    when:
+      labels: ['windows']
+
+  - title: 'Linux'
+    when:
+      labels: ['linux']
+
+  - title: 'GPU and Rendering'
+    when:
+      labels: ['graphics']
+
+  - title: 'Installer and Deployment'
+    when:
+      labels: ['build']
+
+  - title: 'Security'
+    when:
+      labels: ['security']
+
+  - title: 'Dependencies'
+    when:
+      labels: ['dependencies']
+
+  - title: 'Documentation'
+    when:
+      labels: ['documentation']
+
+  - title: 'Maintenance'
+    when:
+      labels: ['maintenance']
+
+  - type: 'pre-exclude'
+    when:
+      labels: ['skip-changelog', 'duplicate', 'invalid', 'question', 'wontfix']
+
+template: |
+  ## Changes
+
+  $CHANGES

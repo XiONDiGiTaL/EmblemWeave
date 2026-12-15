@@ -1,0 +1,50 @@
+name: OSV-Scanner
+
+# Scan the Rust workspace lockfile against the OSV.dev database. Pull requests
+# check only vulnerabilities introduced by the change; pushes to main, manual
+# runs, and the weekly schedule scan the full lockfile. SARIF goes to code
+# scanning when the repository allows it; fork pull requests stay read-only and
+# report annotations without uploading SARIF.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '43 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: osv-scanner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan-full:
+    if: github.event_name != 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --lockfile Cargo.lock
+      # The current lockfile has four unmaintained-crate advisories with no
+      # fixed version. Keep reporting them in code scanning without making
+      # every push and scheduled run fail.
+      fail-on-vuln: false
+      upload-sarif: true
+
+  scan-pr:
+    if: github.event_name == 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --lockfile Cargo.lock
+      fail-on-vuln: true
+      upload-sarif: ${{ github.event.pull_request.head.repo.full_name == github.repository }}

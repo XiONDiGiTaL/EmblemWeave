@@ -23,11 +23,15 @@ updates:
       time: '06:00'
       timezone: 'Etc/UTC'
     open-pull-requests-limit: 5
+    labels:
+      - 'dependencies'
+      - 'github_actions'
     commit-message:
       prefix: 'ci'
     groups:
-      actions:
+      actions-minor-patch:
         patterns: ['*']
+        update-types: ['minor', 'patch']
 
   - package-ecosystem: 'cargo'
     directory: '/'
@@ -37,6 +41,9 @@ updates:
       time: '06:15'
       timezone: 'Etc/UTC'
     open-pull-requests-limit: 5
+    labels:
+      - 'dependencies'
+      - 'rust'
     commit-message:
       prefix: 'deps'
     # Patch and minor bumps arrive as one pull request; a major bump keeps its
