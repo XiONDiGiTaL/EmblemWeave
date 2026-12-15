@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($file in 'tools/package_release.ps1', 'tools/release.ps1', 'tools/install_local.ps1') {
+          foreach ($file in 'tools/package_release.ps1', 'tools/release.ps1', 'tools/install_local.ps1', 'tools/validate_windows_release.ps1') {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) {

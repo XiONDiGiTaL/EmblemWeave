@@ -7,6 +7,22 @@ build and real-hardware checks before it can be described as shipped.
 Priority means what should be done first to make the next build trustworthy, not
 how interesting the work is. P0 is a release gate.
 
+## Windows Reliability Initiative (current phase, 2026-12-15)
+
+The next phase after 0.1.47 is tracked in
+[WINDOWS_RELIABILITY.md](WINDOWS_RELIABILITY.md), which keeps source work,
+automated tests and real-hardware validation separate. Implemented in source in
+this pass: crash reports keep the existing game log when a run writes nothing and
+label stale GPU lines; exit code 2 is named (`svcBreak`); the report records the
+last completed engine startup stage and parses the faulting module and exception
+from the Windows Application Error event; Diagnostics has a **Copy diagnostic
+summary** action; the Saves page has a read-only **Copy save health check**; and
+`tools/validate_windows_release.ps1` checks a packaged Windows release with a
+reproducible manual Windows 11 matrix. A clean Windows 11 non-administrator run
+of the packaged release, runtime soak work (#37, #76), mod safe mode and build
+pipeline items (#128, #115) remain open. The older roadmap entries below are
+kept as historical context.
+
 | Priority | Area | Why now | Effort |
 | --- | --- | --- | --- |
 | P0 | Real-hardware release validation | The tree contains memory and patch changes that have only synthetic tests; 1.1.1 is still unverified | M |
