@@ -214,6 +214,9 @@ mod platform {
     type VkPhysicalDevice = *mut c_void;
 
     const VK_SUCCESS: i32 = 0;
+    const VK_INCOMPLETE: i32 = 5;
+    const MAX_ENUMERATED_ITEMS: u32 = 4096;
+    const ENUMERATION_RETRIES: usize = 3;
     const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
     const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
     const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2: u32 = 1000059006;
@@ -328,6 +331,36 @@ mod platform {
         String::from_utf8_lossy(&bytes[..end]).trim().to_string()
     }
 
+    unsafe fn enumerate_retry<T: Copy>(
+        mut query: impl FnMut(&mut u32, *mut T) -> i32,
+    ) -> Vec<T> {
+        for _ in 0..ENUMERATION_RETRIES {
+            let mut count = 0u32;
+            let status = query(&mut count, ptr::null_mut());
+            if status == VK_INCOMPLETE {
+                continue;
+            }
+            if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
+                return Vec::new();
+            }
+            let mut values: Vec<T> = (0..count)
+                .map(|_| std::mem::zeroed())
+                .collect();
+            let status = query(&mut count, values.as_mut_ptr());
+            if status == VK_SUCCESS {
+                if count as usize > values.len() {
+                    return Vec::new();
+                }
+                values.truncate(count as usize);
+                return values;
+            }
+            if status != VK_INCOMPLETE {
+                return Vec::new();
+            }
+        }
+        Vec::new()
+    }
+
     unsafe fn extensions(
         device: VkPhysicalDevice,
         enumerate: Option<EnumerateDeviceExtensionProperties>,
@@ -335,15 +368,12 @@ mod platform {
         let Some(enumerate) = enumerate else {
             return Vec::new();
         };
-        let mut count = 0u32;
-        if enumerate(device, ptr::null(), &mut count, ptr::null_mut()) != VK_SUCCESS || count == 0 {
+        let mut props = enumerate_retry(|count, values| {
+            enumerate(device, ptr::null(), count, values)
+        });
+        if props.is_empty() {
             return Vec::new();
         }
-        let mut props: Vec<VkExtensionProperties> = vec![std::mem::zeroed(); count as usize];
-        if enumerate(device, ptr::null(), &mut count, props.as_mut_ptr()) != VK_SUCCESS {
-            return Vec::new();
-        }
-        props.truncate(count as usize);
         let mut out: Vec<String> = props
             .iter()
             .map(|p| c_name(&p.extension_name))
@@ -471,13 +501,11 @@ mod platform {
             return Vec::new();
         }
 
-        let mut count = 0u32;
         let mut out = Vec::new();
-        if enumerate(instance, &mut count, ptr::null_mut()) == VK_SUCCESS && count > 0 {
-            let mut physical = vec![ptr::null_mut(); count as usize];
-            if enumerate(instance, &mut count, physical.as_mut_ptr()) == VK_SUCCESS {
-                physical.truncate(count as usize);
-                for dev in physical {
+        let physical = enumerate_retry(|count, devices| {
+            enumerate(instance, count, devices)
+        });
+        for dev in physical {
                     let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
                     properties(dev, &mut props);
                     if props.api_version < VK_API_VERSION_1_3 || props.device_type == 4 {
@@ -542,10 +570,78 @@ mod platform {
                         heaps,
                     });
                 }
-            }
-        }
         destroy(instance, ptr::null());
         out
+    }
+
+    #[cfg(test)]
+    mod enumeration_tests {
+        use super::*;
+
+        #[test]
+        fn retries_when_the_list_changes_between_count_and_fill() {
+            let mut calls = 0usize;
+            let values = unsafe {
+                enumerate_retry::<u32>(|count, output| {
+                    calls += 1;
+                    match calls {
+                        1 => {
+                            *count = 1;
+                            VK_SUCCESS
+                        }
+                        2 => {
+                            *count = 2;
+                            VK_INCOMPLETE
+                        }
+                        3 => {
+                            *count = 2;
+                            VK_SUCCESS
+                        }
+                        4 => {
+                            *count = 2;
+                            output.write(11);
+                            output.add(1).write(22);
+                            VK_SUCCESS
+                        }
+                        _ => unreachable!(),
+                    }
+                })
+            };
+            assert_eq!(values, [11, 22]);
+            assert_eq!(calls, 4);
+        }
+
+        #[test]
+        fn stops_after_a_bounded_number_of_incomplete_results() {
+            let mut calls = 0usize;
+            let values = unsafe {
+                enumerate_retry::<u32>(|count, _| {
+                    calls += 1;
+                    if calls % 2 == 1 {
+                        *count = 1;
+                        VK_SUCCESS
+                    } else {
+                        VK_INCOMPLETE
+                    }
+                })
+            };
+            assert!(values.is_empty());
+            assert_eq!(calls, ENUMERATION_RETRIES * 2);
+        }
+
+        #[test]
+        fn refuses_unreasonable_driver_reported_counts() {
+            let mut calls = 0usize;
+            let values = unsafe {
+                enumerate_retry::<u32>(|count, _| {
+                    calls += 1;
+                    *count = MAX_ENUMERATED_ITEMS + 1;
+                    VK_SUCCESS
+                })
+            };
+            assert!(values.is_empty());
+            assert_eq!(calls, 1);
+        }
     }
 }
 
