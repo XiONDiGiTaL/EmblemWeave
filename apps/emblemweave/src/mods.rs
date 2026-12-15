@@ -3596,6 +3596,279 @@ pub struct GbMod {
     pub images: Vec<String>,
     pub likes: u64,
     pub url: String,
+    /// The last modification timestamp GameBanana reports for the submission.
+    /// `None` when the field is absent, zero, or not a readable timestamp.
+    #[serde(default)]
+    pub updated_at: Option<u64>,
+    /// When the submission was first uploaded (Unix seconds), when readable.
+    #[serde(default)]
+    pub submitted_at: Option<u64>,
+    /// GameBanana's root category name, when the listing carries one.
+    #[serde(default)]
+    pub category: String,
+    /// GameBanana's subcategory name, when the listing carries one.
+    #[serde(default)]
+    pub subcategory: String,
+    /// Whether GameBanana marks the submission as featured.
+    #[serde(default)]
+    pub featured: bool,
+}
+
+/// The GameBanana submission models this browser can show. Only the models
+/// the configured game actually lists are offered by the UI.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GbType {
+    #[default]
+    Mod,
+    Tool,
+    Sound,
+}
+
+impl GbType {
+    pub fn model(self) -> &'static str {
+        match self {
+            GbType::Mod => "Mod",
+            GbType::Tool => "Tool",
+            GbType::Sound => "Sound",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GbType::Mod => "Mods",
+            GbType::Tool => "Tools",
+            GbType::Sound => "Sounds",
+        }
+    }
+
+    pub fn from_model(model: &str) -> Option<Self> {
+        match model {
+            "Mod" => Some(GbType::Mod),
+            "Tool" => Some(GbType::Tool),
+            "Sound" => Some(GbType::Sound),
+            _ => None,
+        }
+    }
+}
+
+/// Which submission types the game lists, with the counts GameBanana's game
+/// profile reports. Built from the profile response, never a fixed list.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GbTypeInfo {
+    pub kind: GbType,
+    pub item_count: u64,
+}
+
+/// One root category from the game's GameBanana profile.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GbCategory {
+    pub id: u64,
+    pub name: String,
+    pub item_count: u64,
+    pub subcategory_count: u64,
+}
+
+/// One subcategory below a root category.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GbSubcategory {
+    pub id: u64,
+    pub name: String,
+    pub item_count: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CachedSubcategories {
+    #[serde(default)]
+    pub fetched: u64,
+    #[serde(default)]
+    pub items: Vec<GbSubcategory>,
+}
+
+/// Category, type and subcategory metadata for the configured game, cached on
+/// disk. Subcategories are stored by root category id and fetched lazily.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GbMeta {
+    #[serde(default)]
+    pub game: u64,
+    #[serde(default)]
+    pub fetched: u64,
+    #[serde(default)]
+    pub categories: Vec<GbCategory>,
+    #[serde(default)]
+    pub types: Vec<GbTypeInfo>,
+    #[serde(default)]
+    pub subcategories: std::collections::BTreeMap<u64, CachedSubcategories>,
+}
+
+impl GbMeta {
+    pub fn is_fresh(&self) -> bool {
+        now().saturating_sub(self.fetched) < GB_META_TTL
+    }
+}
+
+/// Sort aliases confirmed against GameBanana's `/apiv11/Mod/ListFilterConfig`
+/// and the `/apiv11/{model}/Index` endpoints. The API has no ascending
+/// "least recently updated" alias, so that option is not offered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GbSort {
+    #[default]
+    Newest,
+    RecentlyUpdated,
+    Oldest,
+    MostDownloaded,
+    MostLiked,
+    MostViewed,
+    Alphabetical,
+    ReverseAlphabetical,
+}
+
+impl GbSort {
+    pub const ALL: [GbSort; 8] = [
+        GbSort::Newest,
+        GbSort::RecentlyUpdated,
+        GbSort::Oldest,
+        GbSort::MostDownloaded,
+        GbSort::MostLiked,
+        GbSort::MostViewed,
+        GbSort::Alphabetical,
+        GbSort::ReverseAlphabetical,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GbSort::Newest => "Newest (uploaded)",
+            GbSort::RecentlyUpdated => "Recently updated",
+            GbSort::Oldest => "Oldest (uploaded)",
+            GbSort::MostDownloaded => "Most downloaded",
+            GbSort::MostLiked => "Most liked",
+            GbSort::MostViewed => "Most viewed",
+            GbSort::Alphabetical => "A-Z",
+            GbSort::ReverseAlphabetical => "Z-A",
+        }
+    }
+
+    pub fn alias(self) -> &'static str {
+        match self {
+            GbSort::Newest => "Generic_Newest",
+            GbSort::RecentlyUpdated => "Generic_LatestModified",
+            GbSort::Oldest => "Generic_Oldest",
+            GbSort::MostDownloaded => "Generic_MostDownloaded",
+            GbSort::MostLiked => "Generic_MostLiked",
+            GbSort::MostViewed => "Generic_MostViewed",
+            GbSort::Alphabetical => "Generic_Alphabetically",
+            GbSort::ReverseAlphabetical => "Generic_ReverseAlphabetically",
+        }
+    }
+}
+
+/// Preset last-updated windows. GameBanana's list endpoints do not accept a
+/// server-side date filter, so a selected window filters the scanned result
+/// pages locally using each record's last-modified timestamp.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GbUpdatedWithin {
+    #[default]
+    Any,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+impl GbUpdatedWithin {
+    pub const ALL: [GbUpdatedWithin; 6] = [
+        GbUpdatedWithin::Any,
+        GbUpdatedWithin::Day,
+        GbUpdatedWithin::Week,
+        GbUpdatedWithin::Month,
+        GbUpdatedWithin::Quarter,
+        GbUpdatedWithin::Year,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GbUpdatedWithin::Any => "Any date",
+            GbUpdatedWithin::Day => "Updated in 24 hours",
+            GbUpdatedWithin::Week => "Updated in 7 days",
+            GbUpdatedWithin::Month => "Updated in 30 days",
+            GbUpdatedWithin::Quarter => "Updated in 90 days",
+            GbUpdatedWithin::Year => "Updated in the last year",
+        }
+    }
+
+    pub fn seconds(self) -> Option<u64> {
+        match self {
+            GbUpdatedWithin::Any => None,
+            GbUpdatedWithin::Day => Some(86_400),
+            GbUpdatedWithin::Week => Some(604_800),
+            GbUpdatedWithin::Month => Some(2_592_000),
+            GbUpdatedWithin::Quarter => Some(7_776_000),
+            GbUpdatedWithin::Year => Some(31_536_000),
+        }
+    }
+}
+
+/// One GameBanana listing query. Filters that the API accepts server-side are
+/// sent in the request; search and last-updated windows scan pages locally
+/// with a bounded, clearly reported scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GbQuery {
+    pub kind: GbType,
+    pub page: u32,
+    pub category: Option<u64>,
+    pub subcategory: Option<u64>,
+    pub search: String,
+    pub sort: GbSort,
+    pub updated: GbUpdatedWithin,
+    pub featured: bool,
+}
+
+impl Default for GbQuery {
+    fn default() -> Self {
+        Self {
+            kind: GbType::Mod,
+            page: 1,
+            category: None,
+            subcategory: None,
+            search: String::new(),
+            sort: GbSort::Newest,
+            updated: GbUpdatedWithin::Any,
+            featured: false,
+        }
+    }
+}
+
+/// One page of GameBanana results, with what is known about the count.
+/// `total` is `None` when a bounded local scan could not reach the end of the
+/// server result set, so a partial count is never reported as complete.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GbPage {
+    pub mods: Vec<GbMod>,
+    pub total: Option<usize>,
+    pub has_more: bool,
+    pub page: u32,
+    /// GameBanana's own record count for the server query, when returned.
+    pub server_total: Option<usize>,
+    /// Set when a local scan stopped at its page cap before reading all matches.
+    pub notice: Option<String>,
+    /// For a locally filtered scan, all matches read (up to the scan cap), so
+    /// the UI can page through them without repeating the same requests.
+    pub all_matches: Option<Vec<GbMod>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -3870,42 +4143,577 @@ fn s(v: &serde_json::Value, k: &str) -> String {
         .to_string()
 }
 
-/// One page of the game's submissions, newest first.
-pub fn gb_list(page: u32) -> Result<(Vec<GbMod>, bool), String> {
-    let v = json(&format!(
-        "https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME}/Subfeed?_nPage={page}&_sSort=new"
-    ))?;
-    let done = v
-        .pointer("/_aMetadata/_bIsComplete")
+/// How long fetched category and subcategory metadata is reused before it is
+/// refreshed from GameBanana, unless the user presses Refresh categories.
+const GB_META_TTL: u64 = 86_400;
+/// Cards shown per page. GameBanana accepts up to 50 records per request.
+pub const GB_LIST_PER_PAGE: u32 = 15;
+const GB_SCAN_PER_PAGE: u32 = 50;
+/// Safety cap for a local scan (search or last-updated filtering): at most
+/// 1,000 records. If the server has more, the result says the scan was partial
+/// instead of presenting it as complete.
+const GB_SCAN_MAX_PAGES: u32 = 20;
+
+static GB_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Debug, Default)]
+struct GbIndexPage {
+    mods: Vec<GbMod>,
+    raw_count: usize,
+    total: usize,
+    per_page: u32,
+}
+
+fn ts_field(v: &serde_json::Value, key: &str) -> Option<u64> {
+    let n = v.get(key)?;
+    let value = n
+        .as_u64()
+        .or_else(|| n.as_i64().filter(|x| *x > 0).map(|x| x as u64))?;
+    // Zero is "not set"; reject values beyond the year 3000 as malformed.
+    (value > 0 && value <= 32_503_680_000).then_some(value)
+}
+
+fn check_gb_error(v: &serde_json::Value) -> Result<(), String> {
+    if let Some(code) = v.get("_sErrorCode").and_then(|x| x.as_str()) {
+        let detail = gb_error_detail(v).unwrap_or_default();
+        return Err(format!("GameBanana rejected the request: {code}{detail}"));
+    }
+    if v.is_object() || v.is_array() {
+        Ok(())
+    } else {
+        Err("GameBanana answered with something unexpected".into())
+    }
+}
+
+fn gb_error_detail(v: &serde_json::Value) -> Option<String> {
+    fn find(v: &serde_json::Value) -> Option<String> {
+        if let Some(obj) = v.as_object() {
+            if let Some(msg) = obj.get("_sErrorMessage").and_then(|x| x.as_str()) {
+                if !msg.trim().is_empty() {
+                    return Some(msg.trim().to_string());
+                }
+            }
+            for child in obj.values() {
+                if let Some(found) = find(child) {
+                    return Some(found);
+                }
+            }
+        } else if let Some(arr) = v.as_array() {
+            for child in arr {
+                if let Some(found) = find(child) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    find(v).map(|m| format!(" ({m})"))
+}
+
+fn parse_gb_record(r: &serde_json::Value, requested: GbType) -> Option<GbMod> {
+    if r.get("_bHasFiles")
         .and_then(|b| b.as_bool())
-        .unwrap_or(true);
-    let mods = v
-        .get("_aRecords")
-        .and_then(|r| r.as_array())
-        .map(|a| {
-            a.iter()
-                .filter(|r| {
-                    r.get("_bHasFiles")
-                        .and_then(|b| b.as_bool())
-                        .unwrap_or(true)
-                })
-                .map(|r| GbMod {
-                    id: r.get("_idRow").and_then(|x| x.as_u64()).unwrap_or(0),
-                    kind: s(r, "_sModelName"),
-                    name: s(r, "_sName"),
-                    author: r
-                        .get("_aSubmitter")
-                        .map(|a| s(a, "_sName"))
-                        .unwrap_or_default(),
-                    version: s(r, "_sVersion"),
-                    likes: r.get("_nLikeCount").and_then(|x| x.as_u64()).unwrap_or(0),
-                    url: s(r, "_sProfileUrl"),
-                    ..GbMod::default()
-                })
+        .is_some_and(|has| !has)
+    {
+        return None;
+    }
+    let id = r
+        .get("_idRow")
+        .and_then(|x| x.as_u64())
+        .filter(|id| *id > 0)?;
+    let name = s(r, "_sName");
+    if name.trim().is_empty() {
+        return None;
+    }
+    let model = s(r, "_sModelName");
+    let kind = if model.is_empty() {
+        requested.model().to_string()
+    } else {
+        model
+    };
+    let mut url = s(r, "_sProfileUrl");
+    if url.is_empty() {
+        let segment = match kind.as_str() {
+            "Tool" => "tools",
+            "Sound" => "sounds",
+            _ => "mods",
+        };
+        url = format!("https://gamebanana.com/{segment}/{id}");
+    }
+    let author = r
+        .get("_aSubmitter")
+        .map(|a| s(a, "_sName"))
+        .unwrap_or_default();
+    let author_url = r
+        .pointer("/_aSubmitter/_sProfileUrl")
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let category = r
+        .get("_aRootCategory")
+        .map(|c| s(c, "_sName"))
+        .unwrap_or_default();
+    let subcategory = r
+        .get("_aSubCategory")
+        .map(|c| s(c, "_sName"))
+        .unwrap_or_default();
+    Some(GbMod {
+        id,
+        kind,
+        name,
+        author,
+        author_url,
+        version: s(r, "_sVersion"),
+        likes: r.get("_nLikeCount").and_then(|x| x.as_u64()).unwrap_or(0),
+        url,
+        updated_at: ts_field(r, "_tsDateModified").or_else(|| ts_field(r, "_tsDateUpdated")),
+        submitted_at: ts_field(r, "_tsDateAdded"),
+        category,
+        subcategory,
+        featured: r
+            .get("_bWasFeatured")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
+        ..GbMod::default()
+    })
+}
+
+fn parse_gb_index(v: &serde_json::Value, requested: GbType) -> Result<GbIndexPage, String> {
+    check_gb_error(v)?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "GameBanana answered with something unexpected".to_string())?;
+    let metadata = obj.get("_aMetadata").and_then(|m| m.as_object());
+    let records = obj.get("_aRecords").and_then(|r| r.as_array());
+    if metadata.is_none() && records.is_none() {
+        return Err("GameBanana answered without a result list".into());
+    }
+    let mods: Vec<GbMod> = records
+        .map(|list| {
+            list.iter()
+                .filter_map(|r| parse_gb_record(r, requested))
                 .collect()
         })
         .unwrap_or_default();
-    Ok((mods, !done))
+    let raw_count = records.map(|list| list.len()).unwrap_or(0);
+    let total = metadata
+        .and_then(|m| m.get("_nRecordCount"))
+        .and_then(|x| x.as_u64())
+        .map(|n| n as usize)
+        .unwrap_or(raw_count);
+    let per_page = metadata
+        .and_then(|m| m.get("_nPerpage"))
+        .and_then(|x| x.as_u64())
+        .unwrap_or(GB_LIST_PER_PAGE as u64) as u32;
+    Ok(GbIndexPage {
+        mods,
+        raw_count,
+        total,
+        per_page: per_page.max(1),
+    })
+}
+
+fn gb_index_url(q: &GbQuery, page: u32, per_page: u32) -> String {
+    let page = page.max(1);
+    let per_page = per_page.clamp(1, 50);
+    let mut url = format!(
+        "https://gamebanana.com/apiv11/{}/Index?_nPage={page}&_nPerpage={per_page}&_sSort={}&_aFilters%5BGeneric_Game%5D={GAMEBANANA_GAME}",
+        q.kind.model(),
+        q.sort.alias()
+    );
+    if q.kind == GbType::Mod {
+        if let Some(id) = q.subcategory.or(q.category).filter(|id| *id > 0) {
+            url.push_str(&format!("&_aFilters%5BGeneric_Category%5D={id}"));
+        }
+    }
+    if q.featured {
+        url.push_str("&_aFilters%5BGeneric_WasFeatured%5D=true");
+    }
+    url
+}
+
+/// Apply the filters GameBanana's list endpoint cannot express server-side.
+/// The server order is preserved; `now` is passed in so tests are deterministic.
+fn filter_gb_records(mods: Vec<GbMod>, q: &GbQuery, now: u64) -> Vec<GbMod> {
+    let terms: Vec<String> = q
+        .search
+        .split_whitespace()
+        .map(|term| term.to_lowercase())
+        .collect();
+    let cutoff = q.updated.seconds().map(|secs| now.saturating_sub(secs));
+    mods.into_iter()
+        .filter(|m| {
+            if q.featured && !m.featured {
+                return false;
+            }
+            if let Some(cutoff) = cutoff {
+                if !m.updated_at.is_some_and(|ts| ts >= cutoff) {
+                    return false;
+                }
+            }
+            if terms.is_empty() {
+                return true;
+            }
+            let haystack = format!(
+                "{} {} {} {} {} {}",
+                m.name, m.author, m.version, m.category, m.subcategory, m.kind
+            )
+            .to_lowercase();
+            terms.iter().all(|term| haystack.contains(term))
+        })
+        .collect()
+}
+
+/// Query GameBanana's Index endpoint for one page with all active filters.
+/// Filters supported by the endpoint (type, category/subcategory, featured,
+/// sort, pagination) are sent in the URL. Search and last-updated windows scan
+/// pages locally, up to [`GB_SCAN_MAX_PAGES`], and report any truncation.
+pub fn gb_query(q: &GbQuery) -> Result<GbPage, String> {
+    gb_query_with(q, now(), |url| json(url))
+}
+
+fn gb_query_with<F>(q: &GbQuery, now: u64, fetch: F) -> Result<GbPage, String>
+where
+    F: Fn(&str) -> Result<serde_json::Value, String>,
+{
+    let page = q.page.max(1);
+    let local = !q.search.trim().is_empty() || q.updated != GbUpdatedWithin::Any;
+    if !local {
+        let url = gb_index_url(q, page, GB_LIST_PER_PAGE);
+        let v = fetch(&url)?;
+        let parsed = parse_gb_index(&v, q.kind)?;
+        let has_more = (page as u64).saturating_mul(parsed.per_page as u64) < parsed.total as u64;
+        return Ok(GbPage {
+            mods: parsed.mods,
+            total: Some(parsed.total),
+            has_more,
+            page,
+            server_total: Some(parsed.total),
+            notice: None,
+            all_matches: None,
+        });
+    }
+    let mut all = Vec::new();
+    let mut scanned = 0usize;
+    let mut server_total = 0usize;
+    let mut complete = false;
+    for p in 1..=GB_SCAN_MAX_PAGES {
+        let url = gb_index_url(q, p, GB_SCAN_PER_PAGE);
+        let v = fetch(&url)?;
+        let parsed = parse_gb_index(&v, q.kind)?;
+        server_total = parsed.total;
+        scanned += parsed.raw_count;
+        let got = parsed.mods.len();
+        all.extend(parsed.mods);
+        if server_total == 0
+            || scanned >= server_total
+            || got == 0
+            || (p as u64).saturating_mul(parsed.per_page as u64) >= server_total as u64
+        {
+            complete = true;
+            break;
+        }
+    }
+    let matches = filter_gb_records(all, q, now);
+    let start = ((page - 1) as usize).saturating_mul(GB_LIST_PER_PAGE as usize);
+    let mods: Vec<GbMod> = matches
+        .iter()
+        .skip(start)
+        .take(GB_LIST_PER_PAGE as usize)
+        .cloned()
+        .collect();
+    let has_more = start + mods.len() < matches.len();
+    let notice = (!complete).then(|| {
+        format!(
+            "GameBanana reports {server_total} matching records; this view scanned the first {scanned}, so matches after them are not included. Narrow the type, category, or search to see the rest."
+        )
+    });
+    Ok(GbPage {
+        mods,
+        total: complete.then_some(matches.len()),
+        has_more,
+        page,
+        server_total: Some(server_total),
+        notice,
+        all_matches: Some(matches),
+    })
+}
+
+/// One page of the game's Mod submissions, newest first. Kept as the simple
+/// entry point for the tour and the existing live test.
+pub fn gb_list(page: u32) -> Result<(Vec<GbMod>, bool), String> {
+    let q = GbQuery {
+        page,
+        ..GbQuery::default()
+    };
+    let p = gb_query(&q)?;
+    Ok((p.mods, p.has_more))
+}
+
+fn gb_meta_cache_path() -> Option<PathBuf> {
+    crate::config::Config::dir().map(|dir| dir.join("gamebanana-meta-cache.json"))
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct GbMetaCache {
+    #[serde(default)]
+    games: std::collections::BTreeMap<u64, GbMeta>,
+}
+
+fn read_gb_meta_cache_at(path: &Path) -> GbMetaCache {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_gb_meta_cache_at(path: &Path, cache: &GbMetaCache) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn cached_meta_at(path: &Path, game: u64, allow_stale: bool, now: u64) -> Option<GbMeta> {
+    let meta = read_gb_meta_cache_at(path).games.remove(&game)?;
+    (allow_stale || now.saturating_sub(meta.fetched) < GB_META_TTL).then_some(meta)
+}
+
+fn remember_meta_at(path: &Path, meta: &GbMeta, clear_subcategories: bool) -> Result<(), String> {
+    let mut cache = read_gb_meta_cache_at(path);
+    let mut saved = meta.clone();
+    if clear_subcategories {
+        saved.subcategories.clear();
+    }
+    cache.games.insert(meta.game, saved);
+    write_gb_meta_cache_at(path, &cache)
+}
+
+fn cached_subcategories_at(
+    path: &Path,
+    game: u64,
+    category: u64,
+    allow_stale: bool,
+    now: u64,
+) -> Option<Vec<GbSubcategory>> {
+    let cache = read_gb_meta_cache_at(path);
+    let entry = cache.games.get(&game)?.subcategories.get(&category)?;
+    (allow_stale || now.saturating_sub(entry.fetched) < GB_META_TTL).then(|| entry.items.clone())
+}
+
+fn remember_subcategories_at(
+    path: &Path,
+    game: u64,
+    category: u64,
+    items: &[GbSubcategory],
+    fetched: u64,
+) -> Result<(), String> {
+    let mut cache = read_gb_meta_cache_at(path);
+    let entry = cache.games.entry(game).or_insert_with(|| GbMeta {
+        game,
+        ..GbMeta::default()
+    });
+    entry.subcategories.insert(
+        category,
+        CachedSubcategories {
+            fetched,
+            items: items.to_vec(),
+        },
+    );
+    write_gb_meta_cache_at(path, &cache)
+}
+
+/// Cached category/type metadata for `game`, when present. Fresh entries are
+/// returned without network access; stale entries only when `allow_stale`.
+pub fn cached_gb_meta(game: u64, allow_stale: bool) -> Option<GbMeta> {
+    let path = gb_meta_cache_path()?;
+    let _guard = GB_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    cached_meta_at(&path, game, allow_stale, now())
+}
+
+/// Parse the game's profile response into category and submission-type metadata.
+/// Names and ids come from GameBanana; malformed entries are skipped instead of
+/// inventing labels. A profile without either category or section data is an
+/// error so the UI can explain that metadata is unavailable.
+pub fn parse_gb_meta(game: u64, v: &serde_json::Value, fetched: u64) -> Result<GbMeta, String> {
+    check_gb_error(v)?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "GameBanana answered with something unexpected".to_string())?;
+    if !obj.contains_key("_aModRootCategories") && !obj.contains_key("_aSections") {
+        return Err("GameBanana did not return category metadata for this game".into());
+    }
+    let mut categories = Vec::new();
+    if let Some(list) = obj.get("_aModRootCategories").and_then(|x| x.as_array()) {
+        for c in list {
+            let Some(id) = c
+                .get("_idRow")
+                .and_then(|x| x.as_u64())
+                .filter(|id| *id > 0)
+            else {
+                continue;
+            };
+            let name = s(c, "_sName").trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            if categories.iter().any(|cat: &GbCategory| cat.id == id) {
+                continue;
+            }
+            categories.push(GbCategory {
+                id,
+                name,
+                item_count: c.get("_nItemCount").and_then(|x| x.as_u64()).unwrap_or(0),
+                subcategory_count: c
+                    .get("_nCategoryCount")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0),
+            });
+        }
+    }
+    let mut types = Vec::new();
+    let mut mod_count: Option<u64> = None;
+    let mut tool_count = 0u64;
+    let mut sound_count = 0u64;
+    if let Some(sections) = obj.get("_aSections").and_then(|x| x.as_array()) {
+        for section in sections {
+            let model = s(section, "_sModelName");
+            let count = section
+                .get("_nItemCount")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0);
+            match model.as_str() {
+                "Mod" => {
+                    mod_count = Some(mod_count.unwrap_or(0).max(count));
+                }
+                "Tool" => tool_count = tool_count.max(count),
+                "Sound" => sound_count = sound_count.max(count),
+                _ => {}
+            }
+        }
+    }
+    let category_total: u64 = categories.iter().map(|c| c.item_count).sum();
+    types.push(GbTypeInfo {
+        kind: GbType::Mod,
+        item_count: mod_count.unwrap_or(category_total),
+    });
+    if tool_count > 0 {
+        types.push(GbTypeInfo {
+            kind: GbType::Tool,
+            item_count: tool_count,
+        });
+    }
+    if sound_count > 0 {
+        types.push(GbTypeInfo {
+            kind: GbType::Sound,
+            item_count: sound_count,
+        });
+    }
+    Ok(GbMeta {
+        game,
+        fetched,
+        categories,
+        types,
+        subcategories: std::collections::BTreeMap::new(),
+    })
+}
+
+/// Fetch the game's profile metadata from GameBanana and update the cache.
+/// A fresh category fetch clears old subcategory entries because the category
+/// structure may have changed; the UI reloads subcategories for the selection.
+pub fn fetch_gb_meta(game: u64) -> Result<GbMeta, String> {
+    let v = json(&format!(
+        "https://gamebanana.com/apiv11/Game/{game}/ProfilePage"
+    ))?;
+    let meta = parse_gb_meta(game, &v, now())?;
+    if let Some(path) = gb_meta_cache_path() {
+        let _guard = GB_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = remember_meta_at(&path, &meta, true);
+    }
+    Ok(meta)
+}
+
+fn category_id_from_url(url: &str) -> Option<u64> {
+    let t = url.trim().trim_end_matches('/');
+    for marker in ["/mods/cats/", "/tools/cats/", "/cats/"] {
+        if let Some(i) = t.find(marker) {
+            let tail = &t[i + marker.len()..];
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(id) = digits.parse::<u64>() {
+                if id > 0 {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parse `/apiv11/ModCategory/{id}/SubCategories`, which returns an array.
+/// Subcategory entries carry their id in `_sUrl`; `_idRow` is also accepted
+/// when a response includes it.
+pub fn parse_gb_subcategories(v: &serde_json::Value) -> Result<Vec<GbSubcategory>, String> {
+    check_gb_error(v)?;
+    let list = v
+        .as_array()
+        .ok_or_else(|| "GameBanana returned an unexpected subcategory list".to_string())?;
+    let mut out = Vec::new();
+    for item in list {
+        let name = s(item, "_sName").trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let id = item
+            .get("_idRow")
+            .and_then(|x| x.as_u64())
+            .filter(|id| *id > 0)
+            .or_else(|| category_id_from_url(&s(item, "_sUrl")));
+        let Some(id) = id else { continue };
+        if out.iter().any(|sub: &GbSubcategory| sub.id == id) {
+            continue;
+        }
+        out.push(GbSubcategory {
+            id,
+            name,
+            item_count: item
+                .get("_nItemCount")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
+        });
+    }
+    Ok(out)
+}
+
+pub fn fetch_gb_subcategories(category: u64) -> Result<Vec<GbSubcategory>, String> {
+    let v = json(&format!(
+        "https://gamebanana.com/apiv11/ModCategory/{category}/SubCategories"
+    ))?;
+    parse_gb_subcategories(&v)
+}
+
+/// Subcategories for a root category, using the disk cache unless `refresh` is
+/// true or the cached entry is stale. Each category has one cached request.
+pub fn gb_subcategories(category: u64, refresh: bool) -> Result<Vec<GbSubcategory>, String> {
+    let path = gb_meta_cache_path();
+    if !refresh {
+        if let Some(path) = &path {
+            let _guard = GB_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(items) =
+                cached_subcategories_at(path, GAMEBANANA_GAME, category, false, now())
+            {
+                return Ok(items);
+            }
+        }
+    }
+    let items = fetch_gb_subcategories(category)?;
+    if let Some(path) = &path {
+        let _guard = GB_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = remember_subcategories_at(path, GAMEBANANA_GAME, category, &items, now());
+    }
+    Ok(items)
 }
 
 /// The mod id in a GameBanana link (`https://gamebanana.com/mods/738457`).
@@ -4015,8 +4823,22 @@ fn parse_gb_mod(id: u64, v: &serde_json::Value) -> Result<GbMod, String> {
         description: plain_text(&s(v, "_sText")),
         thumbnail: images.first().cloned().unwrap_or_default(),
         images,
-        likes: 0,
+        likes: v.get("_nLikeCount").and_then(|x| x.as_u64()).unwrap_or(0),
         url: s(v, "_sProfileUrl"),
+        updated_at: ts_field(v, "_tsDateModified").or_else(|| ts_field(v, "_tsDateUpdated")),
+        submitted_at: ts_field(v, "_tsDateAdded"),
+        category: v
+            .get("_aRootCategory")
+            .map(|c| s(c, "_sName"))
+            .unwrap_or_default(),
+        subcategory: v
+            .get("_aSubCategory")
+            .map(|c| s(c, "_sName"))
+            .unwrap_or_default(),
+        featured: v
+            .get("_bWasFeatured")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
     })
 }
 
@@ -7613,6 +8435,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(mods);
     }
 
+    /// Real GameBanana discovery metadata and filtered queries (network).
+    #[test]
+    #[ignore]
+    fn live_gamebanana_discovery_filters() {
+        let profile = json(&format!(
+            "https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME}/ProfilePage"
+        ))
+        .unwrap();
+        let meta = parse_gb_meta(GAMEBANANA_GAME, &profile, now()).unwrap();
+        assert!(!meta.categories.is_empty(), "game has categories");
+        assert!(meta.types.iter().any(|t| t.kind == GbType::Mod));
+        let cat = meta
+            .categories
+            .iter()
+            .find(|c| c.item_count > 0)
+            .expect("a non-empty category")
+            .clone();
+        let q = GbQuery {
+            category: Some(cat.id),
+            sort: GbSort::MostLiked,
+            ..GbQuery::default()
+        };
+        let page = gb_query(&q).unwrap();
+        assert!(!page.mods.is_empty());
+        assert!(page.mods.iter().all(|m| m.category == cat.name));
+        assert_eq!(page.total, Some(cat.item_count as usize));
+        println!(
+            "{}: {} mods, first {}",
+            cat.name,
+            page.total.unwrap(),
+            page.mods[0].name
+        );
+        if meta.types.iter().any(|t| t.kind == GbType::Tool) {
+            let tools = gb_query(&GbQuery {
+                kind: GbType::Tool,
+                ..GbQuery::default()
+            })
+            .unwrap();
+            assert!(!tools.mods.is_empty());
+            assert!(tools.mods.iter().all(|m| m.kind == "Tool"));
+            println!(
+                "tools: {}",
+                tools.mods.iter().map(|m| &m.name).collect::<Vec<_>>().len()
+            );
+        }
+        let search = GbQuery {
+            search: "Playable".into(),
+            updated: GbUpdatedWithin::Year,
+            sort: GbSort::MostLiked,
+            ..GbQuery::default()
+        };
+        let found = gb_query(&search).unwrap();
+        assert!(!found.mods.is_empty());
+        assert!(found
+            .mods
+            .iter()
+            .all(|m| m.name.to_lowercase().contains("playable")));
+        assert!(found.total.is_some(), "small result set scans completely");
+        println!(
+            "search+date: total {:?}, first {}",
+            found.total, found.mods[0].name
+        );
+        if let Some(cat) = meta.categories.iter().find(|c| c.subcategory_count > 0) {
+            let subs = fetch_gb_subcategories(cat.id).unwrap();
+            assert_eq!(subs.len() as u64, cat.subcategory_count);
+            println!("{}: {} subcategories", cat.name, subs.len());
+        }
+    }
+
     // --- classification ---------------------------------------------------------------------------------------------------------
 
     /// Every layout the Mods page must tell apart, built with the real folder
@@ -8249,6 +9140,585 @@ mod tests {
             shared_with(&p.choices[0], &installed),
             vec![("A".to_string(), 1)]
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn gb_record(id: u64, name: &str, author: &str, modified: Option<i64>) -> serde_json::Value {
+        let mut r = serde_json::json!({
+            "_idRow": id,
+            "_sModelName": "Mod",
+            "_sName": name,
+            "_sProfileUrl": format!("https://gamebanana.com/mods/{id}"),
+            "_aSubmitter": {
+                "_sName": author,
+                "_sProfileUrl": format!("https://gamebanana.com/members/{id}")
+            },
+            "_aRootCategory": {"_sName": "QoL"},
+            "_bHasFiles": true,
+            "_bWasFeatured": false,
+            "_tsDateAdded": 1_700_000_000u64,
+        });
+        if let Some(ts) = modified {
+            r["_tsDateModified"] = serde_json::json!(ts);
+        }
+        r
+    }
+
+    fn gb_index_json(
+        total: usize,
+        perpage: usize,
+        records: Vec<serde_json::Value>,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "_aMetadata": {"_nRecordCount": total, "_nPerpage": perpage},
+            "_aRecords": records,
+        })
+    }
+
+    #[test]
+    fn gamebanana_categories_types_and_changes_come_from_profile_data() {
+        let profile = serde_json::json!({
+            "_aModRootCategories": [
+                {"_idRow": 51069, "_sName": "Other/Misc", "_nItemCount": 46, "_nCategoryCount": 0},
+                {"_idRow": 51343, "_sName": "QoL", "_nItemCount": 21, "_nCategoryCount": 2},
+                {"_idRow": 0, "_sName": "Bad id"},
+                {"_idRow": 77, "_sName": "  "}
+            ],
+            "_aSections": [
+                {"_sModelName": "Tool", "_nItemCount": 2},
+                {"_sModelName": "Sound", "_nItemCount": 0},
+                {"_sModelName": "Question", "_nItemCount": 9},
+                {"_sModelName": "Mod", "_nItemCount": 70}
+            ]
+        });
+        let meta = parse_gb_meta(GAMEBANANA_GAME, &profile, 1234).unwrap();
+        assert_eq!(meta.game, GAMEBANANA_GAME);
+        assert_eq!(meta.fetched, 1234);
+        assert_eq!(
+            meta.categories,
+            vec![
+                GbCategory {
+                    id: 51069,
+                    name: "Other/Misc".into(),
+                    item_count: 46,
+                    subcategory_count: 0,
+                },
+                GbCategory {
+                    id: 51343,
+                    name: "QoL".into(),
+                    item_count: 21,
+                    subcategory_count: 2,
+                },
+            ]
+        );
+        assert_eq!(
+            meta.types,
+            vec![
+                GbTypeInfo {
+                    kind: GbType::Mod,
+                    item_count: 70,
+                },
+                GbTypeInfo {
+                    kind: GbType::Tool,
+                    item_count: 2,
+                },
+            ],
+            "only Mod and Tool are relevant to this game; Sound has no items and Question is not shown"
+        );
+
+        // GameBanana can rename, add or remove categories without a code release.
+        let changed = serde_json::json!({
+            "_aModRootCategories": [
+                {"_idRow": 51343, "_sName": "Quality of Life", "_nItemCount": 25, "_nCategoryCount": 3}
+            ],
+            "_aSections": [
+                {"_sModelName": "Sound", "_nItemCount": 4}
+            ]
+        });
+        let meta2 = parse_gb_meta(GAMEBANANA_GAME, &changed, 5678).unwrap();
+        assert_eq!(meta2.categories[0].name, "Quality of Life");
+        assert_eq!(meta2.categories[0].item_count, 25);
+        assert_eq!(meta2.categories[0].subcategory_count, 3);
+        assert_eq!(
+            meta2.types,
+            vec![
+                GbTypeInfo {
+                    kind: GbType::Mod,
+                    item_count: 25,
+                },
+                GbTypeInfo {
+                    kind: GbType::Sound,
+                    item_count: 4,
+                },
+            ],
+            "Tool disappeared from this profile and is not carried over stale"
+        );
+
+        // Missing fields are skipped, not filled with guessed labels.
+        let sparse = serde_json::json!({
+            "_aModRootCategories": [{"_sName": "No id"}, {"_idRow": 9}]
+        });
+        let sparse = parse_gb_meta(GAMEBANANA_GAME, &sparse, 1).unwrap();
+        assert!(sparse.categories.is_empty());
+        assert_eq!(sparse.types[0].kind, GbType::Mod);
+        assert_eq!(sparse.types[0].item_count, 0);
+        let err = parse_gb_meta(
+            GAMEBANANA_GAME,
+            &serde_json::json!({"_sName": "No metadata"}),
+            1,
+        )
+        .unwrap_err();
+        assert!(err.contains("category metadata"), "{err}");
+        let api_err = parse_gb_meta(
+            GAMEBANANA_GAME,
+            &serde_json::json!({"_sErrorCode": "INPUT_ERRORS", "_aErrorData": {"_sErrorMessage": "Bad game"}}),
+            1,
+        )
+        .unwrap_err();
+        assert!(
+            api_err.contains("INPUT_ERRORS") && api_err.contains("Bad game"),
+            "{api_err}"
+        );
+    }
+
+    #[test]
+    fn subcategories_are_read_from_the_category_endpoint_payload() {
+        let list = serde_json::json!([
+            {"_sName": "Sub A", "_sUrl": "https://gamebanana.com/mods/cats/28367", "_nItemCount": 5},
+            {"_idRow": 99, "_sName": "Sub B", "_nItemCount": 2},
+            {"_sName": "No id", "_sUrl": "https://gamebanana.com/mods/cats/none"},
+            {"_sUrl": "https://gamebanana.com/mods/cats/123"},
+            {"_sName": "Sub A duplicate", "_sUrl": "https://gamebanana.com/mods/cats/28367"}
+        ]);
+        let subs = parse_gb_subcategories(&list).unwrap();
+        assert_eq!(
+            subs,
+            vec![
+                GbSubcategory {
+                    id: 28367,
+                    name: "Sub A".into(),
+                    item_count: 5,
+                },
+                GbSubcategory {
+                    id: 99,
+                    name: "Sub B".into(),
+                    item_count: 2,
+                },
+            ]
+        );
+        assert!(parse_gb_subcategories(&serde_json::json!([]))
+            .unwrap()
+            .is_empty());
+        let err = parse_gb_subcategories(&serde_json::json!({
+            "_sErrorCode": "NOT_FOUND",
+            "_aErrorData": {"_sErrorMessage": "No category"}
+        }))
+        .unwrap_err();
+        assert!(
+            err.contains("NOT_FOUND") && err.contains("No category"),
+            "{err}"
+        );
+        assert!(parse_gb_subcategories(&serde_json::json!({"x": 1})).is_err());
+    }
+
+    #[test]
+    fn index_query_uses_supported_server_aliases_and_filters() {
+        let q = GbQuery {
+            kind: GbType::Mod,
+            page: 2,
+            category: Some(51343),
+            subcategory: Some(28367),
+            search: "ignored by endpoint".into(),
+            sort: GbSort::MostLiked,
+            updated: GbUpdatedWithin::Any,
+            featured: true,
+        };
+        let url = gb_index_url(&q, 2, 15);
+        assert!(url.starts_with("https://gamebanana.com/apiv11/Mod/Index?"));
+        assert!(url.contains("_nPage=2&_nPerpage=15&_sSort=Generic_MostLiked"));
+        assert!(url.contains("_aFilters%5BGeneric_Game%5D=26274"));
+        assert!(url.contains("_aFilters%5BGeneric_Category%5D=28367"));
+        assert!(
+            !url.contains("51343"),
+            "the subcategory replaces the root filter"
+        );
+        assert!(url.contains("_aFilters%5BGeneric_WasFeatured%5D=true"));
+        assert!(!url.contains("ignored"), "search is filtered locally");
+
+        let mut tool = q.clone();
+        tool.kind = GbType::Tool;
+        let tool_url = gb_index_url(&tool, 1, 15);
+        assert!(tool_url.contains("/Tool/Index?"));
+        assert!(
+            !tool_url.contains("Generic_Category"),
+            "tool categories are hidden"
+        );
+
+        let aliases: Vec<&str> = GbSort::ALL.iter().map(|s| s.alias()).collect();
+        assert_eq!(
+            aliases,
+            vec![
+                "Generic_Newest",
+                "Generic_LatestModified",
+                "Generic_Oldest",
+                "Generic_MostDownloaded",
+                "Generic_MostLiked",
+                "Generic_MostViewed",
+                "Generic_Alphabetically",
+                "Generic_ReverseAlphabetically",
+            ]
+        );
+        assert_ne!(
+            GbSort::Newest.alias(),
+            GbSort::RecentlyUpdated.alias(),
+            "uploaded and updated are distinct sorts"
+        );
+        assert!(!aliases.iter().any(|a| a.contains("OldestModified")));
+    }
+
+    #[test]
+    fn index_pagination_keeps_filters_and_handles_empty_and_error_results() {
+        let fetch = |url: &str| {
+            let records = if url.contains("_nPage=2") {
+                vec![gb_record(2, "Two", "B", Some(1_800_000_000))]
+            } else {
+                vec![gb_record(1, "One", "A", Some(1_800_000_000))]
+            };
+            Ok(gb_index_json(20, 15, records))
+        };
+        let q = GbQuery {
+            page: 2,
+            category: Some(51343),
+            sort: GbSort::RecentlyUpdated,
+            featured: true,
+            ..GbQuery::default()
+        };
+        let page = gb_query_with(&q, 1_800_000_000, fetch).unwrap();
+        assert_eq!(page.page, 2);
+        assert_eq!(page.mods[0].name, "Two");
+        assert_eq!(page.total, Some(20));
+        assert!(!page.has_more);
+        let urls = format!("{:?}", gb_index_url(&q, 2, 15));
+        assert!(urls.contains("_nPage=2") && urls.contains("Generic_Category%5D=51343"));
+
+        let empty = gb_query_with(&GbQuery::default(), 1, |_| {
+            Ok(gb_index_json(0, 15, Vec::new()))
+        })
+        .unwrap();
+        assert!(empty.mods.is_empty());
+        assert_eq!(empty.total, Some(0));
+        assert!(!empty.has_more);
+        assert!(empty.notice.is_none());
+
+        let err = gb_query_with(&GbQuery::default(), 1, |_| {
+            Ok(serde_json::json!({
+                "_sErrorCode": "INPUT_ERRORS",
+                "_aErrorData": {"_aFilters": {"_sErrorMessage": "Invalid filter value"}}
+            }))
+        })
+        .unwrap_err();
+        assert!(
+            err.contains("INPUT_ERRORS") && err.contains("Invalid filter value"),
+            "{err}"
+        );
+        let malformed = gb_query_with(&GbQuery::default(), 1, |_| {
+            Ok(serde_json::json!({"unexpected": true}))
+        })
+        .unwrap_err();
+        assert!(malformed.contains("without a result list"), "{malformed}");
+        let offline = gb_query_with(&GbQuery::default(), 1, |_| Err("offline".into())).unwrap_err();
+        assert_eq!(offline, "offline");
+    }
+
+    #[test]
+    fn last_updated_filter_uses_modified_time_and_skips_missing_or_invalid_timestamps() {
+        let now = 1_800_000_000u64;
+        let mut recent = gb_record(1, "Recent", "Alice", Some((now - 3600) as i64));
+        recent["_bWasFeatured"] = serde_json::json!(true);
+        let mut invalid = gb_record(2, "Invalid", "Bob", None);
+        invalid["_tsDateModified"] = serde_json::json!("not-a-number");
+        invalid["_tsDateUpdated"] = serde_json::json!(-5);
+        invalid["_tsDateAdded"] = serde_json::json!(0);
+        let mut fallback = gb_record(3, "Fallback", "Cara", None);
+        fallback["_tsDateUpdated"] = serde_json::json!(now - 7200);
+        let month = gb_record(4, "Month", "Dan", Some((now - 30 * 86_400 + 60) as i64));
+        let mut old = gb_record(5, "Old", "Eve", Some((now - 40 * 86_400) as i64));
+        old["_tsDateAdded"] = serde_json::json!(now - 100);
+        let missing = gb_record(6, "Missing", "Finn", None);
+        let records = vec![recent, invalid, fallback, month, old, missing];
+        let parsed = parse_gb_index(&gb_index_json(6, 50, records.clone()), GbType::Mod).unwrap();
+        assert_eq!(parsed.mods[0].updated_at, Some(now - 3600));
+        assert_eq!(
+            parsed.mods[1].updated_at, None,
+            "invalid timestamps become missing"
+        );
+        assert_eq!(parsed.mods[1].submitted_at, None);
+        assert_eq!(
+            parsed.mods[2].updated_at,
+            Some(now - 7200),
+            "updated is a fallback"
+        );
+        assert_eq!(parsed.mods[5].updated_at, None);
+
+        let week = GbQuery {
+            updated: GbUpdatedWithin::Week,
+            ..GbQuery::default()
+        };
+        let page =
+            gb_query_with(&week, now, |_| Ok(gb_index_json(6, 50, records.clone()))).unwrap();
+        assert_eq!(
+            page.mods
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Recent", "Fallback"],
+            "old modified dates are excluded even when the upload date is recent"
+        );
+        assert_eq!(page.total, Some(2));
+        let month = GbQuery {
+            updated: GbUpdatedWithin::Month,
+            ..GbQuery::default()
+        };
+        let page =
+            gb_query_with(&month, now, |_| Ok(gb_index_json(6, 50, records.clone()))).unwrap();
+        assert_eq!(
+            page.mods
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Recent", "Fallback", "Month"]
+        );
+        assert_eq!(page.total, Some(3));
+    }
+
+    #[test]
+    fn filter_combinations_scan_pages_and_pagination_preserves_them() {
+        let now = 1_800_000_000u64;
+        let day = 86_400u64;
+        let make = |id: u64, name: &str, author: &str, days_ago: u64, featured: bool| {
+            let mut r = gb_record(id, name, author, Some((now - days_ago * day) as i64));
+            r["_bWasFeatured"] = serde_json::json!(featured);
+            r
+        };
+        let r1 = make(1, "Fortunes Weave", "Alice", 10, true);
+        let r2 = make(2, "Weave Tool", "Bob", 10, false);
+        let r3 = make(3, "Another Weave", "Alice", 50, true);
+        let r4 = make(4, "Third Weave", "Carol", 10, true);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let fetch = |url: &str| {
+            seen.lock().unwrap().push(url.to_string());
+            let records = if url.contains("_nPage=2") {
+                vec![r3.clone(), r4.clone()]
+            } else {
+                vec![r1.clone(), r2.clone()]
+            };
+            Ok(gb_index_json(4, 2, records))
+        };
+        let q = GbQuery {
+            category: Some(51343),
+            search: "weave".into(),
+            sort: GbSort::MostLiked,
+            updated: GbUpdatedWithin::Month,
+            featured: true,
+            ..GbQuery::default()
+        };
+        let page = gb_query_with(&q, now, fetch).unwrap();
+        assert_eq!(
+            page.mods
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Fortunes Weave", "Third Weave"]
+        );
+        assert_eq!(page.total, Some(2), "pagination scanned both server pages");
+        assert_eq!(page.server_total, Some(4));
+        assert!(!page.has_more);
+        assert!(page.notice.is_none());
+        let urls = seen.into_inner().unwrap();
+        assert_eq!(urls.len(), 2);
+        for url in &urls {
+            assert!(url.contains("_aFilters%5BGeneric_Game%5D=26274"));
+            assert!(url.contains("_aFilters%5BGeneric_Category%5D=51343"));
+            assert!(url.contains("_sSort=Generic_MostLiked"));
+            assert!(url.contains("_aFilters%5BGeneric_WasFeatured%5D=true"));
+            assert!(!url.contains("weave"), "search remains local");
+        }
+        assert!(urls[0].contains("_nPage=1") && urls[1].contains("_nPage=2"));
+
+        let items: Vec<serde_json::Value> = (0..18)
+            .map(|i| {
+                gb_record(
+                    i + 1,
+                    &format!("Item {i:02}"),
+                    "Tester",
+                    Some((now - 60) as i64),
+                )
+            })
+            .collect();
+        let mut list_q = GbQuery {
+            category: Some(51343),
+            search: "item".into(),
+            sort: GbSort::MostViewed,
+            ..GbQuery::default()
+        };
+        let p1 = gb_query_with(&list_q, now, |url| {
+            assert!(url.contains("_aFilters%5BGeneric_Category%5D=51343"));
+            Ok(gb_index_json(18, 50, items.clone()))
+        })
+        .unwrap();
+        assert_eq!(p1.mods.len(), 15);
+        assert_eq!(p1.total, Some(18));
+        assert!(p1.has_more);
+        list_q.page = 2;
+        let p2 = gb_query_with(&list_q, now, |url| {
+            assert!(url.contains("_aFilters%5BGeneric_Category%5D=51343"));
+            Ok(gb_index_json(18, 50, items.clone()))
+        })
+        .unwrap();
+        assert_eq!(p2.mods.len(), 3);
+        assert_eq!(p2.mods[0].name, "Item 15");
+        assert!(!p2.has_more);
+        assert_eq!(p2.total, Some(18));
+    }
+
+    #[test]
+    fn bounded_local_scan_reports_truncation_instead_of_pretending_it_is_complete() {
+        let now = 1_800_000_000u64;
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = |_url: &str| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let records: Vec<serde_json::Value> = (0..50)
+                .map(|i| {
+                    gb_record(
+                        i + 1,
+                        &format!("Recent {i}"),
+                        "Tester",
+                        Some((now - 60) as i64),
+                    )
+                })
+                .collect();
+            Ok(gb_index_json(2000, 50, records))
+        };
+        let q = GbQuery {
+            updated: GbUpdatedWithin::Day,
+            ..GbQuery::default()
+        };
+        let page = gb_query_with(&q, now, fetch).unwrap();
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            GB_SCAN_MAX_PAGES as usize,
+            "the scan stops at its page cap"
+        );
+        assert_eq!(page.mods.len(), 15);
+        assert_eq!(
+            page.total, None,
+            "partial scans do not publish an exact count"
+        );
+        assert_eq!(page.server_total, Some(2000));
+        assert!(page.has_more);
+        let notice = page.notice.unwrap();
+        assert!(notice.contains("scanned the first 1000"), "{notice}");
+        assert!(notice.contains("not included"), "{notice}");
+    }
+
+    #[test]
+    fn listing_rows_handle_missing_and_invalid_metadata() {
+        let mut row_without_url = gb_record(10, "No URL", "Author", None);
+        row_without_url
+            .as_object_mut()
+            .unwrap()
+            .remove("_sProfileUrl");
+        row_without_url
+            .as_object_mut()
+            .unwrap()
+            .remove("_aRootCategory");
+        row_without_url["_sModelName"] = serde_json::json!("Tool");
+        row_without_url["_nLikeCount"] = serde_json::json!("many");
+        row_without_url["_tsDateModified"] = serde_json::json!(0);
+        row_without_url["_tsDateAdded"] = serde_json::json!(99_999_999_999_999u64);
+        let mut no_files = gb_record(11, "No files", "Author", Some(1_800_000_000));
+        no_files["_bHasFiles"] = serde_json::json!(false);
+        let no_name = serde_json::json!({"_idRow": 12, "_bHasFiles": true});
+        let no_id = serde_json::json!({"_sName": "No id", "_bHasFiles": true});
+        let page = parse_gb_index(
+            &gb_index_json(4, 50, vec![row_without_url, no_files, no_name, no_id]),
+            GbType::Tool,
+        )
+        .unwrap();
+        assert_eq!(page.raw_count, 4);
+        assert_eq!(page.mods.len(), 1);
+        let m = &page.mods[0];
+        assert_eq!(m.id, 10);
+        assert_eq!(m.kind, "Tool");
+        assert_eq!(m.url, "https://gamebanana.com/tools/10");
+        assert_eq!(m.author_url, "https://gamebanana.com/members/10");
+        assert_eq!(m.likes, 0);
+        assert_eq!(m.category, "");
+        assert_eq!(m.updated_at, None);
+        assert_eq!(m.submitted_at, None, "out-of-range timestamp is invalid");
+        assert!(!m.featured);
+    }
+
+    #[test]
+    fn category_metadata_cache_reuses_fresh_entries_and_refreshes_changed_structure() {
+        let root = temp("gb-meta-cache");
+        let path = root.join("gamebanana-meta-cache.json");
+        let mut meta = GbMeta {
+            game: GAMEBANANA_GAME,
+            fetched: 1_000_000,
+            categories: vec![GbCategory {
+                id: 1,
+                name: "Old Name".into(),
+                item_count: 5,
+                subcategory_count: 2,
+            }],
+            types: vec![GbTypeInfo {
+                kind: GbType::Mod,
+                item_count: 5,
+            }],
+            subcategories: std::collections::BTreeMap::new(),
+        };
+        remember_meta_at(&path, &meta, true).unwrap();
+        remember_subcategories_at(
+            &path,
+            GAMEBANANA_GAME,
+            1,
+            &[GbSubcategory {
+                id: 10,
+                name: "Sub".into(),
+                item_count: 2,
+            }],
+            1_000_000,
+        )
+        .unwrap();
+        let fresh = cached_meta_at(&path, GAMEBANANA_GAME, false, 1_000_000 + 3600).unwrap();
+        assert_eq!(fresh.categories[0].name, "Old Name");
+        assert!(cached_meta_at(&path, GAMEBANANA_GAME, false, 1_000_000 + GB_META_TTL).is_none());
+        assert!(cached_meta_at(&path, GAMEBANANA_GAME, true, 1_000_000 + GB_META_TTL).is_some());
+        assert!(
+            cached_subcategories_at(&path, GAMEBANANA_GAME, 1, false, 1_000_000 + 3600).is_some()
+        );
+        assert!(
+            cached_subcategories_at(&path, GAMEBANANA_GAME, 1, false, 1_000_000 + GB_META_TTL)
+                .is_none()
+        );
+
+        // Refresh categories: changed structure replaces the old one and drops
+        // subcategory entries because they belong to the old structure.
+        meta.fetched = 1_000_000 + GB_META_TTL;
+        meta.categories[0].name = "New Name".into();
+        meta.categories[0].subcategory_count = 0;
+        remember_meta_at(&path, &meta, true).unwrap();
+        let refreshed = cached_meta_at(&path, GAMEBANANA_GAME, false, meta.fetched).unwrap();
+        assert_eq!(refreshed.categories[0].name, "New Name");
+        assert!(refreshed.subcategories.is_empty());
+        assert!(cached_subcategories_at(&path, GAMEBANANA_GAME, 1, true, meta.fetched).is_none());
+
+        // A corrupt cache file is ignored, not fatal.
+        std::fs::write(&path, "not json").unwrap();
+        assert!(cached_meta_at(&path, GAMEBANANA_GAME, true, meta.fetched).is_none());
+        remember_meta_at(&path, &meta, true).unwrap();
+        assert!(cached_meta_at(&path, GAMEBANANA_GAME, true, meta.fetched).is_some());
         let _ = std::fs::remove_dir_all(root);
     }
 }
