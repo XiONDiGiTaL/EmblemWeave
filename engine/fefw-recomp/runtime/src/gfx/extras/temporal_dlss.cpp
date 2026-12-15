@@ -15,10 +15,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "extras/framegen.h"
+#include "extras/pe_arch.h"
 #include "extras/temporal.h"
 #include "extras/upscaler_paths.h"
 #include "nxrt/config.h"
@@ -66,10 +68,24 @@ constexpr const wchar_t* kRequired[] = {L"sl.interposer.dll", L"sl.common.dll", 
 // ... and the ones DLSS Frame Generation adds (Reflex and PCL are required by DLSS-G; NvLowLatencyVk.dll is Reflex on Vulkan)
 constexpr const wchar_t* kRequiredFg[] = {L"sl.dlss_g.dll", L"sl.reflex.dll", L"sl.pcl.dll", L"nvngx_dlssg.dll", L"NvLowLatencyVk.dll"};
 
-bool has_required(const std::wstring& dir) {
-    for (const wchar_t* f : kRequired)
-        if (!upscaler_paths::is_file(dir + f)) return false;
+bool has_files(const std::wstring& dir, const wchar_t* const* files, size_t count, std::string* why = nullptr) {
+    for (size_t i = 0; i < count; ++i) {
+        const std::wstring path = dir + files[i];
+        if (!upscaler_paths::is_file(path)) {
+            if (why) *why = narrow(files[i]) + " is missing";
+            return false;
+        }
+        const pe_arch::Check pe = pe_arch::check_file(path);
+        if (!pe.ok) {
+            if (why) *why = narrow(files[i]) + " " + pe.reason;
+            return false;
+        }
+    }
     return true;
+}
+
+bool has_required(const std::wstring& dir, std::string* why = nullptr) {
+    return has_files(dir, kRequired, std::size(kRequired), why);
 }
 
 // [upscale] dlss_dll first, then the folders the runtime searches by
@@ -110,16 +126,21 @@ std::wstring sl_dir() {
                 if (_wcsicmp(other.c_str(), d.c_str()) == 0) seen = true;
             if (!seen) dirs.push_back(d);
         }
+        std::string set_problem = "lacks the four Streamline DLLs";
         for (const std::wstring& d : dirs) {
-            if (!has_required(d)) continue;
+            std::string why;
+            if (!has_required(d, &why)) {
+                if (!set.empty() && _wcsicmp(d.c_str(), set.c_str()) == 0 && !why.empty()) set_problem = why;
+                continue;
+            }
             if (!set.empty() && _wcsicmp(d.c_str(), set.c_str()) != 0)
-                NXLOG_W(kTag, "[upscale] dlss_dll names %s, which lacks the four Streamline DLLs; using %s", narrow(set).c_str(),
+                NXLOG_W(kTag, "[upscale] dlss_dll names %s, which is not usable (%s); using %s", narrow(set).c_str(), set_problem.c_str(),
                         narrow(d).c_str());
             return d;
         }
         if (!set.empty()) {
-            NXLOG_W(kTag, "[upscale] dlss_dll names %s, which lacks the four Streamline DLLs; no complete set was found in %s", narrow(set).c_str(),
-                    narrow(upscaler_paths::join(upscaler_paths::parent_dir(upscaler_paths::module_path()), L"upscalers\\streamline")).c_str());
+            NXLOG_W(kTag, "[upscale] dlss_dll names %s, which is not usable (%s); no complete x64 set was found in %s", narrow(set).c_str(),
+                    set_problem.c_str(), narrow(upscaler_paths::join(upscaler_paths::parent_dir(upscaler_paths::module_path()), L"upscalers\\streamline")).c_str());
             return set;
         }
         for (const std::wstring& d : dirs)
@@ -434,19 +455,11 @@ private:
 
 }  // namespace
 
-bool temporal_dlss_available() {
-    const std::wstring dir = sl_dir();
-    for (const wchar_t* f : kRequired)
-        if (!upscaler_paths::is_file(dir + f)) return false;
-    return true;
-}
+bool temporal_dlss_available() { return has_required(sl_dir()); }
 bool temporal_dlss_started() { return sl_state().started; }
 bool streamline_framegen_files() {
     if (!temporal_dlss_available()) return false;
-    const std::wstring dir = sl_dir();
-    for (const wchar_t* f : kRequiredFg)
-        if (!upscaler_paths::is_file(dir + f)) return false;
-    return true;
+    return has_files(sl_dir(), kRequiredFg, std::size(kRequiredFg));
 }
 
 // The NVN2 DLSS API's host upscaler (src/gfx/nvn/api_dlss_replay.cpp) wants Streamline with [dlss] upscaler = dlss, and with auto when the
@@ -467,22 +480,14 @@ PFN_vkGetInstanceProcAddr streamline_preinit() {
     if (m != UpscaleMode::Dlss && m != UpscaleMode::Dlaa && !nvn_dlss_wants_streamline()) return nullptr;
     Sl& s = sl_state();
     const std::wstring dir = sl_dir();
-    const std::wstring dll = dir + L"sl.interposer.dll";
-    if (!upscaler_paths::is_file(dll)) {
-        NXLOG_W(kTag, "DLSS selected but %s is missing: put the Streamline DLLs (sl.interposer.dll, sl.common.dll, sl.dlss.dll, nvngx_dlss.dll) in "
-                      "upscalers\\streamline next to the launcher, or name their folder in [upscale] dlss_dll", narrow(dll).c_str());
+    std::string why;
+    if (!has_required(dir, &why)) {
+        NXLOG_W(kTag, "DLSS selected but %s is not usable (%s): put the x64 Streamline DLLs (sl.interposer.dll, sl.common.dll, sl.dlss.dll, "
+                      "nvngx_dlss.dll) in upscalers\\streamline next to the launcher, or name their folder in [upscale] dlss_dll; the built-in upscaler is used",
+                narrow(dir).c_str(), why.c_str());
         return nullptr;
     }
-    {
-        std::string missing;
-        for (const wchar_t* f : kRequired)
-            if (!upscaler_paths::is_file(dir + f)) missing += (missing.empty() ? "" : ", ") + narrow(f);
-        if (!missing.empty()) {
-            NXLOG_W(kTag, "DLSS selected but %s lacks %s: copy all four Streamline files (sl.interposer.dll, sl.common.dll, sl.dlss.dll, nvngx_dlss.dll) "
-                          "there; the built-in upscaler is used", narrow(dir).c_str(), missing.c_str());
-            return nullptr;
-        }
-    }
+    const std::wstring dll = dir + L"sl.interposer.dll";
     if (!sl::security::verifyEmbeddedSignature(dll.c_str())) {
         NXLOG_E(kTag, "%s has no valid NVIDIA signature: not loaded", narrow(dll).c_str());
         return nullptr;
@@ -513,12 +518,11 @@ PFN_vkGetInstanceProcAddr streamline_preinit() {
     static const sl::Feature features[] = {sl::kFeatureDLSS, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
     bool fg = framegen_dlss();
     if (fg) {
-        std::string missing;
-        for (const wchar_t* f : kRequiredFg)
-            if (!upscaler_paths::is_file(dir + f)) missing += (missing.empty() ? "" : ", ") + narrow(f);
-        if (!missing.empty()) {
-            NXLOG_W(kTag, "DLSS Frame Generation off: %s lacks %s (Streamline SDK bin/x64; frame generation needs sl.dlss_g.dll, sl.reflex.dll, "
-                          "sl.pcl.dll, nvngx_dlssg.dll and NvLowLatencyVk.dll beside the four DLSS files)", narrow(dir).c_str(), missing.c_str());
+        std::string fg_why;
+        if (!has_files(dir, kRequiredFg, std::size(kRequiredFg), &fg_why)) {
+            NXLOG_W(kTag, "DLSS Frame Generation off: %s is not usable (%s) (Streamline SDK bin/x64; frame generation needs sl.dlss_g.dll, "
+                          "sl.reflex.dll, sl.pcl.dll, nvngx_dlssg.dll and NvLowLatencyVk.dll beside the four x64 DLSS files)",
+                    narrow(dir).c_str(), fg_why.c_str());
             fg = false;
         }
     }

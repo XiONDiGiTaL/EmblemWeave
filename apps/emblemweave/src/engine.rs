@@ -590,6 +590,121 @@ fn finish_build(root: &Path, completion: &mut BuildCompletion<'_>) -> Result<(),
     Ok(())
 }
 
+const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+
+fn is_x64_machine(machine: u16) -> bool {
+    machine == IMAGE_FILE_MACHINE_AMD64
+}
+
+/// Read the COFF machine field from a Windows PE image without loading the image.
+/// Used for the game executable and for vendor DLLs that must match the x64 Windows build.
+fn pe_machine(path: &Path) -> Result<u16, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let len = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(_) => return Err("is not a file".to_string()),
+        Err(_) => return Err("does not exist".to_string()),
+    };
+    if len < 64 {
+        return Err(format!(
+            "is truncated at {len} bytes: it has no complete executable header"
+        ));
+    }
+    let mut file = std::fs::File::open(path).map_err(|_| "cannot be read".to_string())?;
+    let mut dos = [0u8; 64];
+    file.read_exact(&mut dos).map_err(|_| {
+        format!("is truncated at {len} bytes: it has no complete executable header")
+    })?;
+    if &dos[0..2] != b"MZ" {
+        return Err("is not a Windows PE file: it has no MZ header".to_string());
+    }
+    let pe_at = u32::from_le_bytes([dos[0x3c], dos[0x3d], dos[0x3e], dos[0x3f]]) as u64;
+    if pe_at + 24 > len || file.seek(SeekFrom::Start(pe_at)).is_err() {
+        return Err(format!(
+            "is truncated at {len} bytes: its PE header starts past the end of the file"
+        ));
+    }
+    let mut coff = [0u8; 24];
+    file.read_exact(&mut coff)
+        .map_err(|_| format!("is truncated at {len} bytes: its PE header is incomplete"))?;
+    if &coff[0..4] != b"PE\0\0" {
+        return Err("is not a Windows PE file: it has no PE signature".to_string());
+    }
+    let machine = u16::from_le_bytes([coff[4], coff[5]]);
+    let optional = u16::from_le_bytes([coff[20], coff[21]]) as u64;
+    if optional < 64 {
+        return Err("has no usable optional header, so it is not a linked image".to_string());
+    }
+    if pe_at + 24 + optional > len {
+        return Err(format!(
+            "is truncated at {len} bytes: its optional header is incomplete"
+        ));
+    }
+    let mut opt = [0u8; 64];
+    if file.seek(SeekFrom::Start(pe_at + 24)).is_err() || file.read_exact(&mut opt).is_err() {
+        return Err(format!(
+            "is truncated at {len} bytes: its optional header is incomplete"
+        ));
+    }
+    let magic = u16::from_le_bytes([opt[0], opt[1]]);
+    if magic != 0x10b && magic != 0x20b {
+        return Err(format!(
+            "is not a PE32 or PE32+ image: its optional header has magic {magic:#06x}"
+        ));
+    }
+    let sections = u16::from_le_bytes([coff[6], coff[7]]);
+    if sections == 0 {
+        return Err("has no sections, so it is not a linked image".to_string());
+    }
+    if sections > 96 {
+        return Err(format!(
+            "has {sections} sections; Windows starts images with at most 96"
+        ));
+    }
+    let table_at = pe_at + 24 + optional;
+    let table_end = table_at + u64::from(sections) * 40;
+    if table_end > len {
+        return Err(format!(
+            "is truncated at {len} bytes: its section table needs {table_end} bytes"
+        ));
+    }
+    let mut table = vec![0u8; sections as usize * 40];
+    if file.seek(SeekFrom::Start(table_at)).is_err() || file.read_exact(&mut table).is_err() {
+        return Err(format!(
+            "is truncated at {len} bytes: its section table is incomplete"
+        ));
+    }
+    for entry in table.chunks_exact(40) {
+        let raw_size = u32::from_le_bytes([entry[16], entry[17], entry[18], entry[19]]);
+        let raw_at = u32::from_le_bytes([entry[20], entry[21], entry[22], entry[23]]);
+        if raw_size == 0 {
+            continue;
+        }
+        let payload_end = u64::from(raw_at) + u64::from(raw_size);
+        if payload_end > len {
+            return Err(format!(
+                "is truncated at {len} bytes: a section needs {payload_end} bytes"
+            ));
+        }
+    }
+    Ok(machine)
+}
+
+fn pe_x64_defect(path: &Path) -> Option<String> {
+    match pe_machine(path) {
+        Ok(machine) if is_x64_machine(machine) => None,
+        Ok(machine) => Some(format!(
+            "is a PE image for machine {machine:#06x}, not x86-64"
+        )),
+        Err(defect) => Some(defect),
+    }
+}
+
+fn is_x64_pe_file(path: &Path) -> bool {
+    pe_x64_defect(path).is_none()
+}
+
 /// What keeps the host from starting `path`, phrased as the rest of a sentence; `None` when the file
 /// looks like a linked executable. Existence alone is not enough: a build script can create `fefw.exe`
 /// and exit 0 before the linker writes anything (0 bytes), and a full disk or an interrupted antivirus
@@ -657,6 +772,12 @@ fn exe_defect(path: &Path) -> Option<String> {
     }
     if &coff[0..4] != b"PE\0\0" {
         return Some("is not a Windows executable: it has no PE signature".to_string());
+    }
+    let machine = u16::from_le_bytes([coff[4], coff[5]]);
+    if !is_x64_machine(machine) {
+        return Some(format!(
+            "is a PE image for machine {machine:#06x}, not x86-64"
+        ));
     }
     let optional = u16::from_le_bytes([coff[20], coff[21]]) as u64;
     if optional < 64 {
@@ -5360,7 +5481,7 @@ fn build_steps(
         ));
         // MSBuild reads item transforms written as @(Item->'...'): a path with an apostrophe in it ends the quoted string
         // early and the build fails with the transform printed as a file name (errors MSB3191 and MSB3021), which is what
-        // issue #18 hit in `D:\Games\Fire Emblem Fortune's Weave\...`. Non-ASCII characters are handled differently by
+        // issue #18 hit in a game folder with an apostrophe in its path. Non-ASCII characters are handled differently by
         // every tool in the chain, so they take the same detour. Nothing about the translator needs to live under that
         // path: it is built from a copy under the launcher's own work folder and the result is copied back, so a folder
         // named after the game, or after whoever unzipped it, builds like any other without being renamed.
@@ -5812,7 +5933,7 @@ impl Sdk {
     pub fn dlss_framegen(&self) -> bool {
         self.dlss
             .as_ref()
-            .is_some_and(|d| DLSS_FRAMEGEN_FILES.iter().all(|f| d.join(f).is_file()))
+            .is_some_and(|d| DLSS_FRAMEGEN_FILES.iter().all(|f| has_file(d, f)))
     }
 }
 
@@ -5843,11 +5964,23 @@ pub fn sdk_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+fn is_streamline_file(name: &str) -> bool {
+    DLSS_FILES
+        .iter()
+        .chain(DLSS_FRAMEGEN_FILES.iter())
+        .any(|f| f.eq_ignore_ascii_case(name))
+}
+
+fn has_file(dir: &Path, name: &str) -> bool {
+    let path = dir.join(name);
+    path.is_file() && (!is_streamline_file(name) || is_x64_pe_file(&path))
+}
+
 fn has_files(dir: &Path, needed: &[&str], every: bool) -> bool {
     if every {
-        needed.iter().all(|f| dir.join(f).is_file())
+        needed.iter().all(|f| has_file(dir, f))
     } else {
-        needed.iter().any(|f| dir.join(f).is_file())
+        needed.iter().any(|f| has_file(dir, f))
     }
 }
 
@@ -5997,7 +6130,12 @@ pub fn upscalers_dir() -> Option<PathBuf> {
 
 /// A file by name below `dir`, comparing names without case, up to `depth` folders deep. An SDK archive extracted as it
 /// came keeps its DLLs in `bin` or `bin\x64`, not loose in the folder the player unzipped.
-fn find_in_tree(dir: &Path, wanted: &str, depth: usize) -> Option<PathBuf> {
+fn find_in_tree(
+    dir: &Path,
+    wanted: &str,
+    depth: usize,
+    accept: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
     if depth == 0 {
         return None;
     }
@@ -6007,6 +6145,7 @@ fn find_in_tree(dir: &Path, wanted: &str, depth: usize) -> Option<PathBuf> {
         if p.is_file()
             && p.file_name()
                 .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(wanted))
+            && accept(&p)
         {
             return Some(p);
         }
@@ -6016,15 +6155,16 @@ fn find_in_tree(dir: &Path, wanted: &str, depth: usize) -> Option<PathBuf> {
     }
     sub.sort();
     sub.into_iter()
-        .find_map(|s| find_in_tree(&s, wanted, depth - 1))
+        .find_map(|s| find_in_tree(&s, wanted, depth - 1, accept))
 }
 
 /// The vendor DLLs, wherever an extracted SDK left them. Only folders that name a vendor are walked deeply: searching all
 /// of Downloads, the engine tree or the launcher folder four levels down would cost more than it finds.
 fn find_upscaler_file(sources: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let accept = |p: &Path| !is_streamline_file(name) || is_x64_pe_file(p);
     for s in sources {
         let p = s.join(name);
-        if p.is_file() {
+        if p.is_file() && accept(&p) {
             return Some(p);
         }
     }
@@ -6051,13 +6191,45 @@ fn find_upscaler_file(sources: &[PathBuf], name: &str) -> Option<PathBuf> {
                 .map(|n| n.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
             if HINTS.iter().any(|h| named.contains(h)) {
-                if let Some(hit) = find_in_tree(&p, name, 4) {
+                if let Some(hit) = find_in_tree(&p, name, 4, &accept) {
                     return Some(hit);
                 }
             }
         }
     }
     None
+}
+
+/// Copy missing vendor DLLs from already-collected sources into `upscalers\<vendor>`.
+fn copy_missing_upscaler_files(root_dir: &Path, sources: &[PathBuf]) -> (usize, Option<PathBuf>) {
+    let mut copied = 0usize;
+    let mut where_from: Option<PathBuf> = None;
+    for (folder, files) in [
+        ("fsr", FSR_FILES),
+        ("streamline", DLSS_FILES),
+        ("streamline", DLSS_FRAMEGEN_FILES),
+        ("xess", XESS_FILES),
+    ] {
+        for name in files {
+            let dest = root_dir.join(folder).join(name);
+            if dest.is_file() {
+                continue;
+            }
+            let Some(src) = find_upscaler_file(sources, name) else {
+                continue;
+            };
+            if std::fs::create_dir_all(root_dir.join(folder)).is_err() {
+                continue;
+            }
+            // A running game holds its DLLs; a copy that fails leaves the folder as it was and the report says what is still missing.
+            if std::fs::copy(&src, &dest).is_ok() {
+                copied += 1;
+                where_from
+                    .get_or_insert_with(|| src.parent().map(Path::to_path_buf).unwrap_or_default());
+            }
+        }
+    }
+    (copied, where_from)
 }
 
 /// Finds the vendor DLLs in the places a player is likely to have left them (beside the launcher, in the engine folder, in Downloads and on
@@ -6098,33 +6270,7 @@ pub fn adopt_upscaler_files() -> Result<String, String> {
         }
     }
     sources.dedup();
-    let mut copied = 0usize;
-    let mut where_from: Option<PathBuf> = None;
-    for (folder, files) in [
-        ("fsr", FSR_FILES),
-        ("streamline", DLSS_FILES),
-        ("streamline", DLSS_FRAMEGEN_FILES),
-        ("xess", XESS_FILES),
-    ] {
-        for name in files {
-            let dest = root_dir.join(folder).join(name);
-            if dest.is_file() {
-                continue;
-            }
-            let Some(src) = find_upscaler_file(&sources, name) else {
-                continue;
-            };
-            if std::fs::create_dir_all(root_dir.join(folder)).is_err() {
-                continue;
-            }
-            // A running game holds its DLLs; a copy that fails leaves the folder as it was and the report says what is still missing.
-            if std::fs::copy(&src, &dest).is_ok() {
-                copied += 1;
-                where_from
-                    .get_or_insert_with(|| src.parent().map(Path::to_path_buf).unwrap_or_default());
-            }
-        }
-    }
+    let (copied, where_from) = copy_missing_upscaler_files(&root_dir, &sources);
     forget_sdk();
     let sdk = sdk();
     let mut have: Vec<&str> = Vec::new();
@@ -10291,6 +10437,121 @@ mod tests {
         ));
     }
 
+    fn write_streamline_dlls(dir: &Path, files: &[&str], machine: u16) {
+        std::fs::create_dir_all(dir).unwrap();
+        for name in files {
+            std::fs::write(dir.join(name), minimal_pe_for_machine(machine)).unwrap();
+        }
+    }
+
+    #[test]
+    fn streamline_sdk_requires_x64_dlls_and_picks_an_x64_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let arm_only = root.path().join("arm-only");
+        let arm = arm_only.join("upscalers").join("streamline").join("arm64");
+        write_streamline_dlls(&arm, DLSS_FILES, 0xaa64);
+        assert!(!has_files(&arm, DLSS_FILES, true));
+        assert_eq!(
+            sdk_in(
+                std::slice::from_ref(&arm_only),
+                &["streamline"],
+                DLSS_FILES,
+                true
+            ),
+            None,
+            "an ARM64 Streamline folder must not count as available"
+        );
+        let x86 = arm_only.join("upscalers").join("streamline").join("x86");
+        write_streamline_dlls(&x86, DLSS_FILES, 0x014c);
+        assert_eq!(
+            sdk_in(
+                std::slice::from_ref(&arm_only),
+                &["streamline"],
+                DLSS_FILES,
+                true
+            ),
+            None,
+            "an x86 Streamline folder must not count as available"
+        );
+        let both = root.path().join("both");
+        let both_arm = both.join("upscalers").join("streamline").join("arm64");
+        let both_x64 = both.join("upscalers").join("streamline").join("x64");
+        write_streamline_dlls(&both_arm, DLSS_FILES, 0xaa64);
+        write_streamline_dlls(&both_x64, DLSS_FILES, 0x8664);
+        assert_eq!(
+            sdk_in(
+                std::slice::from_ref(&both),
+                &["streamline"],
+                DLSS_FILES,
+                true
+            ),
+            Some(both_x64.clone()),
+            "the x64 sibling must be selected"
+        );
+        let sdk = Sdk {
+            dlss: Some(both_x64.clone()),
+            ..Default::default()
+        };
+        assert!(!sdk.dlss_framegen());
+        write_streamline_dlls(&both_x64, DLSS_FRAMEGEN_FILES, 0xaa64);
+        assert!(!sdk.dlss_framegen());
+        write_streamline_dlls(&both_x64, DLSS_FRAMEGEN_FILES, 0x8664);
+        assert!(sdk.dlss_framegen());
+        assert!(!has_files(&both_arm, DLSS_FRAMEGEN_FILES, true));
+    }
+
+    #[test]
+    fn upscaler_search_skips_arm64_and_finds_x64_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("Downloads");
+        let sdk_root = downloads.join("nvidia-streamline-sdk");
+        let arm = sdk_root.join("arm64");
+        write_streamline_dlls(&arm, DLSS_FILES, 0xaa64);
+        assert_eq!(
+            find_upscaler_file(std::slice::from_ref(&downloads), "sl.interposer.dll"),
+            None,
+            "ARM64 DLLs must not be found"
+        );
+        let x64 = sdk_root.join("x64");
+        write_streamline_dlls(&x64, DLSS_FILES, 0x8664);
+        assert_eq!(
+            find_upscaler_file(std::slice::from_ref(&downloads), "sl.interposer.dll"),
+            Some(x64.join("sl.interposer.dll"))
+        );
+        let direct = root.path().join("direct");
+        write_streamline_dlls(&direct, DLSS_FILES, 0xaa64);
+        assert_eq!(
+            find_upscaler_file(std::slice::from_ref(&direct), "sl.common.dll"),
+            None
+        );
+    }
+
+    #[test]
+    fn adoption_skips_arm64_and_copies_only_x64_streamline_files() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("Downloads");
+        let sdk_root = downloads.join("nvidia-streamline-sdk");
+        let arm = sdk_root.join("arm64");
+        write_streamline_dlls(&arm, DLSS_FILES, 0xaa64);
+        let dest = root.path().join("dest");
+        let (copied, _) = copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
+        assert_eq!(copied, 0, "ARM64 files must not be copied");
+        assert!(!dest.join("streamline").exists());
+
+        let x64 = sdk_root.join("x64");
+        write_streamline_dlls(&x64, DLSS_FILES, 0x8664);
+        let (copied, from) = copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
+        assert_eq!(copied, DLSS_FILES.len());
+        assert_eq!(from, Some(x64.clone()));
+        for name in DLSS_FILES {
+            assert_eq!(
+                std::fs::read(dest.join("streamline").join(name)).unwrap(),
+                minimal_pe_for_machine(0x8664),
+                "{name} must be the x64 file"
+            );
+        }
+    }
+
     #[test]
     fn an_extracted_sdk_in_downloads_is_searched_for_its_dlls() {
         let root = std::env::temp_dir().join(format!("ew-adopt-{}", std::process::id()));
@@ -10942,13 +11203,13 @@ add_dependencies(lift probe)
             &RunConfig {
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
-                dlc: Some(PathBuf::from(r"E:\FEFW\dlc")),
+                dlc: Some(PathBuf::from(r"C:\dump\dlc")),
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
                 romfs_overlay: None,
             },
         );
-        assert!(ini.contains("[aoc]\ndir = E:/FEFW/dlc"));
+        assert!(ini.contains("[aoc]\ndir = C:/dump/dlc"));
     }
 
     /// Issues #12 and #15: Setup accepts a `.nup`, the game reads its RomFS in place
@@ -13427,6 +13688,73 @@ exit /b 0
         let exe = write_exe(dir.path(), &image);
         let defect = exe_defect(&exe).expect("bad optional-header magic is a defect");
         assert!(defect.contains("PE32"), "{defect}");
+    }
+
+    fn minimal_pe_for_machine(machine: u16) -> Vec<u8> {
+        let mut image = minimal_pe();
+        image[0x80 + 4..0x80 + 6].copy_from_slice(&machine.to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn pe_machine_reads_amd64_and_rejects_arm64_x86_and_truncated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let x64 = dir.path().join("x64.dll");
+        let arm64 = dir.path().join("arm64.dll");
+        let x86 = dir.path().join("x86.dll");
+        let truncated = dir.path().join("truncated.dll");
+        let truncated_optional = dir.path().join("truncated-optional.dll");
+        let no_pe = dir.path().join("no-pe.dll");
+        let no_mz = dir.path().join("no-mz.dll");
+        std::fs::write(&x64, minimal_pe_for_machine(0x8664)).unwrap();
+        std::fs::write(&arm64, minimal_pe_for_machine(0xaa64)).unwrap();
+        std::fs::write(&x86, minimal_pe_for_machine(0x014c)).unwrap();
+        std::fs::write(&truncated, &minimal_pe()[..32]).unwrap();
+        std::fs::write(&truncated_optional, &minimal_pe()[..0x80 + 24 + 8]).unwrap();
+        let mut bad_pe = minimal_pe();
+        bad_pe[0x80..0x84].copy_from_slice(b"NO\0\0");
+        std::fs::write(&no_pe, bad_pe).unwrap();
+        let mut bad_mz = minimal_pe();
+        bad_mz[0] = b'X';
+        std::fs::write(&no_mz, bad_mz).unwrap();
+
+        assert_eq!(pe_machine(&x64), Ok(0x8664));
+        assert_eq!(pe_machine(&arm64), Ok(0xaa64));
+        assert_eq!(pe_machine(&x86), Ok(0x014c));
+        assert_eq!(pe_x64_defect(&x64), None);
+        assert!(pe_x64_defect(&arm64)
+            .expect("ARM64 is not x64")
+            .contains("0xaa64"));
+        assert!(pe_x64_defect(&x86)
+            .expect("x86 is not x64")
+            .contains("0x014c"));
+        assert!(pe_machine(&truncated).unwrap_err().contains("truncated"));
+        assert!(pe_machine(&truncated_optional)
+            .unwrap_err()
+            .contains("optional header"));
+        assert!(pe_machine(&no_pe).unwrap_err().contains("PE signature"));
+        assert!(pe_machine(&no_mz).unwrap_err().contains("MZ header"));
+    }
+
+    #[test]
+    fn exe_defect_rejects_arm64_and_x86_images_but_accepts_amd64() {
+        let dir = tempfile::tempdir().unwrap();
+        let x64 = write_exe(dir.path(), &minimal_pe());
+        assert_eq!(exe_defect(&x64), None);
+        let arm = dir.path().join("arm64.exe");
+        std::fs::write(&arm, minimal_pe_for_machine(0xaa64)).unwrap();
+        let defect = exe_defect(&arm).expect("ARM64 is refused");
+        assert!(
+            defect.contains("0xaa64") && defect.contains("not x86-64"),
+            "{defect}"
+        );
+        let x86 = dir.path().join("x86.exe");
+        std::fs::write(&x86, minimal_pe_for_machine(0x014c)).unwrap();
+        let defect = exe_defect(&x86).expect("x86 is refused");
+        assert!(
+            defect.contains("0x014c") && defect.contains("not x86-64"),
+            "{defect}"
+        );
     }
 
     #[test]
