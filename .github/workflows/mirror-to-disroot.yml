@@ -1,12 +1,21 @@
 name: Mirror to Disroot
+
+# Mirror main and release tags to Disroot. This runs after every push to main
+# or a release tag. Branches other than main are not mirrored; in particular
+# Dependabot branch pushes must not start a run.
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
   group: mirror-to-disroot
   cancel-in-progress: false
+
 jobs:
   mirror:
     if: github.repository == 'XiONDiGiTaL/EmblemWeave'
@@ -23,8 +32,13 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${DISROOT_SSH_KEY:-}" ]; then
-            echo "::error title=Disroot mirror not configured::Add a DISROOT_SSH_KEY Actions secret."
-            exit 1
+            echo "::warning title=Disroot mirror not configured::Add a DISROOT_SSH_KEY Actions secret to enable the mirror."
+            {
+              echo "### Disroot mirror skipped"
+              echo
+              echo "Add a repository secret named DISROOT_SSH_KEY containing the private SSH key registered on the Disroot mirror account."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           install -m 700 -d "$HOME/.ssh"
           printf '%s\n' "$DISROOT_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/disroot"
