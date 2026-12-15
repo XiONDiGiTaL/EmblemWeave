@@ -311,6 +311,13 @@ pub fn classify(e: &Evidence) -> Verdict {
                 "the engine refused to run because this processor lacks a feature it needs (exit code 4)".into(),
             );
         }
+        if raw == 2 {
+            return unexpected(
+                Confidence::High,
+                phase,
+                "the game aborted itself through svcBreak (exit code 2): the engine logs the guest abort reason to fefw.log before it ends".into(),
+            );
+        }
         if raw == 0 {
             if e.crash_artifact {
                 return unexpected(
@@ -398,6 +405,7 @@ pub struct Section {
     pub title: String,
     pub source: Option<String>,
     pub meta: Option<String>,
+    pub note: Option<String>,
     pub text: Option<String>,
 }
 
@@ -590,6 +598,14 @@ impl Report {
             o.push_str(&format!("\n== {} ==\n", section.title));
             field(&mut o, "file", section.source.as_deref());
             field(&mut o, "timestamp and size", section.meta.as_deref());
+            if let Some(note) = section
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
+                field(&mut o, "note", Some(note));
+            }
             match section
                 .text
                 .as_deref()
@@ -696,6 +712,27 @@ fn read_head(path: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
+/// Up to `max` bytes from the position `from`. A file shorter than `from` was
+/// started over, so it is read from the beginning.
+fn read_from(path: &Path, from: u64, max: u64) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let len = meta.len();
+    let start = if len < from { 0 } else { from.min(len) };
+    if start >= len {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.take((len - start).min(max))
+        .read_to_end(&mut buf)
+        .ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// The last `max_lines` lines written at or after `from`. A log that got shorter
 /// was started over, so it is read whole. At most 1 MiB is read, so a runaway log
 /// cannot make a report take minutes.
@@ -734,6 +771,7 @@ fn log_section(title: &str, path: &Path, from: u64, max_lines: usize) -> Section
         title: title.to_string(),
         source: Some(path.display().to_string()),
         meta: file_meta(path),
+        note: None,
         text: tail_since(path, from, max_lines).filter(|t| !t.trim().is_empty()),
     }
 }
@@ -998,7 +1036,19 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     ));
 
     let game_log = inc.run_dir.join("fefw.log");
-    let head = read_head(&game_log, 1024 * 1024);
+    let game_log_len = std::fs::metadata(&game_log)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len());
+    // Bytes this launch added to fefw.log. A log shorter than the launch offset
+    // was started over, so all of it belongs to this run; a log of the same
+    // length has nothing new, and any GPU line in it describes an earlier run.
+    let log_has_new = game_log_len.is_some_and(|len| len > 0 && len != inc.log_from);
+    let head = if log_has_new {
+        read_from(&game_log, inc.log_from, 1024 * 1024)
+    } else {
+        read_head(&game_log, 1024 * 1024)
+    };
     if let Some(text) = &head {
         r.gpu = gpu_lines(text);
         if let Some(line) = text.lines().find(|l| l.contains("  GPU:")) {
@@ -1008,6 +1058,13 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
                     r.gpu.unwrap_or_else(|| line.trim().to_string())
                 ));
             }
+        }
+        if !log_has_new {
+            let note = "this launch wrote no new lines to fefw.log, so these lines are from the existing log and can come from an earlier run";
+            r.gpu = Some(match r.gpu.take() {
+                Some(gpu) => format!("{note}:\n{gpu}"),
+                None => format!("{note}; the existing log has no GPU line"),
+            });
         }
     }
     r.windows = windows_version();
@@ -1045,17 +1102,50 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         .map(|p| cache_line(p))
         .collect();
 
-    r.logs.push(log_section(
-        "game log: fefw.log (this run)",
-        &game_log,
-        inc.log_from,
-        200,
-    ));
+    if log_has_new {
+        r.logs.push(log_section(
+            "game log: fefw.log (this run)",
+            &game_log,
+            inc.log_from,
+            200,
+        ));
+    } else if let Some(len) = game_log_len.filter(|len| *len > 0) {
+        const WHOLE_LIMIT: u64 = 128 * 1024;
+        let (what, text) = if len <= WHOLE_LIMIT {
+            (
+                format!("the whole existing log ({len} bytes)"),
+                read_from(&game_log, 0, WHOLE_LIMIT),
+            )
+        } else {
+            (
+                format!("the last 200 lines of the existing log ({len} bytes)"),
+                tail_since(&game_log, 0, 200),
+            )
+        };
+        r.logs.push(Section {
+            title: "game log: fefw.log (existing log; nothing new this run)".into(),
+            source: Some(game_log.display().to_string()),
+            meta: file_meta(&game_log),
+            note: Some(format!(
+                "this launch wrote no new lines to fefw.log (launch offset {} bytes, file size {len} bytes), so the report shows {what}; it was written before this launch and can come from an earlier run",
+                inc.log_from
+            )),
+            text: text.filter(|t| !t.trim().is_empty()),
+        });
+    } else {
+        r.logs.push(log_section(
+            "game log: fefw.log (this run)",
+            &game_log,
+            inc.log_from,
+            200,
+        ));
+    }
     let crash_path = crash_file.unwrap_or_else(|| inc.run_dir.join("fefw_crash.txt"));
     r.logs.push(Section {
         title: "engine crash report: fefw_crash.txt".into(),
         source: Some(crash_path.display().to_string()),
         meta: file_meta(&crash_path),
+        note: None,
         text: read_text_capped(&crash_path, 128 * 1024),
     });
     let fatal_path = fatal_file.unwrap_or_else(|| inc.run_dir.join("fefw_fatal.txt"));
@@ -1063,6 +1153,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         title: "engine fatal report: fefw_fatal.txt".into(),
         source: Some(fatal_path.display().to_string()),
         meta: file_meta(&fatal_path),
+        note: None,
         text: read_text_capped(&fatal_path, 128 * 1024),
     });
     let freeze_path = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt")
@@ -1071,6 +1162,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         title: "freeze watchdog: fefw_freeze.txt".into(),
         source: Some(freeze_path.display().to_string()),
         meta: file_meta(&freeze_path),
+        note: None,
         text: if file_is_new(&freeze_path, inc.launched) {
             read_text_capped(&freeze_path, 128 * 1024)
         } else {
@@ -1082,6 +1174,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             title: "ReShade configuration: ReShade.ini".into(),
             source: Some(path.display().to_string()),
             meta: file_meta(path),
+            note: None,
             text: read_text_capped(path, 64 * 1024),
         });
     }
@@ -1106,6 +1199,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
                 title: "ReShade compilation errors in that log".into(),
                 source: None,
                 meta: None,
+                note: None,
                 text: Some(errors.join("\n")),
             });
         }
@@ -2109,6 +2203,20 @@ mod tests {
     }
 
     #[test]
+    fn exit_code_two_names_the_guest_abort() {
+        let v = classify(&Evidence {
+            exit_code: Some(2),
+            ran_for: Duration::from_secs(4),
+            ..Evidence::default()
+        });
+        assert!(v.is_crash());
+        assert_eq!(v.confidence, Confidence::High);
+        assert_eq!(v.phase, Phase::Startup);
+        assert!(v.reason.contains("exit code 2"), "{}", v.reason);
+        assert!(v.reason.contains("svcBreak"), "{}", v.reason);
+    }
+
+    #[test]
     fn an_adopted_process_that_vanished_with_an_error_is_reported() {
         let v = classify(&Evidence {
             adopted: true,
@@ -2323,6 +2431,136 @@ mod tests {
             "Safe Graphics is reported as ReShade off: {text}"
         );
         assert_eq!(verdict.phase, Phase::ShaderCompilation);
+    }
+
+    #[test]
+    fn a_log_with_nothing_new_is_still_quoted_and_old_gpu_is_marked() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let old_log = "gfx: using GPU 0: Old GPU (override)\n  GPU: Old GPU (vendor 0x10DE, device 0x1234, discrete, driver 0x12345678, Vulkan 1.3.0)\nboot: last line from the earlier run\n";
+        std::fs::write(run.join("fefw.log"), old_log).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(2),
+            ran_for: Duration::from_secs(4),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now(),
+            exit_code: Some(2),
+            adopted: false,
+            first_frame_seen: false,
+            ran_for: Duration::from_secs(4),
+            log_from: old_log.len() as u64,
+            event_log: None,
+            dump: None,
+        };
+        let text = report_for(&inc, &verdict).render();
+        assert!(
+            text.contains("last line from the earlier run"),
+            "the existing log is quoted: {text}"
+        );
+        assert!(
+            text.contains("== game log: fefw.log"),
+            "the game log section is kept: {text}"
+        );
+        assert!(text.contains("nothing new this run"), "{text}");
+        assert!(text.contains("from the existing log"), "{text}");
+        let section = text
+            .split("== game log: fefw.log")
+            .nth(1)
+            .and_then(|s| s.split("\n== ").next())
+            .unwrap_or("");
+        assert!(
+            !section.contains("not available or not written by this run"),
+            "the game log section is empty: {section}"
+        );
+    }
+
+    #[test]
+    fn a_grown_log_quotes_this_run_and_not_the_old_gpu() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let old = "gfx: using GPU 0: Old GPU (override)\nboot: earlier run line\n";
+        let new = "gfx: using GPU 0: New GPU (override)\nboot: this run line\n";
+        std::fs::write(run.join("fefw.log"), format!("{old}{new}")).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(2),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now(),
+            exit_code: Some(2),
+            adopted: false,
+            first_frame_seen: false,
+            ran_for: Duration::from_secs(4),
+            log_from: old.len() as u64,
+            event_log: None,
+            dump: None,
+        };
+        let text = report_for(&inc, &verdict).render();
+        assert!(text.contains("this run line"), "{text}");
+        assert!(text.contains("using GPU 0: New GPU"), "{text}");
+        assert!(
+            !text.contains("using GPU 0: Old GPU"),
+            "the old head GPU line leaked: {text}"
+        );
+        assert!(
+            !text.contains("earlier run line"),
+            "the old log line leaked: {text}"
+        );
+    }
+
+    #[test]
+    fn a_restarted_log_shorter_than_the_launch_offset_is_this_run() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("fefw.log"),
+            "gfx: using GPU 0: New GPU (override)\nboot: restarted log line\n",
+        )
+        .unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(2),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now(),
+            exit_code: Some(2),
+            adopted: false,
+            first_frame_seen: false,
+            ran_for: Duration::from_secs(4),
+            log_from: 90_000,
+            event_log: None,
+            dump: None,
+        };
+        let text = report_for(&inc, &verdict).render();
+        assert!(text.contains("game log: fefw.log (this run)"), "{text}");
+        assert!(text.contains("restarted log line"), "{text}");
+        assert!(!text.contains("nothing new this run"), "{text}");
     }
 
     #[test]
