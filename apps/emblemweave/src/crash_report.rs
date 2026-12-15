@@ -1606,6 +1606,11 @@ pub fn graphics_diagnostics(config: &Config, profiles: &[Profile]) -> String {
         }
     }
 
+    out.push_str(&format!(
+        "\n[Mods]\n{}\n",
+        crate::mods::mod_safe_mode_label(config.mod_safe_mode)
+    ));
+
     let reshade = crate::engine::reshade_status();
     out.push_str(&format!(
         "\n[ReShade]\ninstalled {} · enabled for this executable {} · ReShade.ini present {} · log present {}\n",
@@ -2854,6 +2859,11 @@ mod tests {
         assert!(text.contains("render scale 1.50×"), "{text}");
         assert!(text.contains("[ReShade]"), "{text}");
         assert!(text.contains("[Run folder and derived caches]"), "{text}");
+        assert!(text.contains("Mod safe mode: off"), "{text}");
+        config.mod_safe_mode = true;
+        let safe = graphics_diagnostics(&config, &[]);
+        assert!(safe.contains("[Mods]"), "{safe}");
+        assert!(safe.contains("Mod safe mode: on"), "{safe}");
     }
 
     #[test]

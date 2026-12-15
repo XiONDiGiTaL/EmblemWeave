@@ -925,7 +925,14 @@ impl App {
             Ok(()) => {
                 self.minimize_after_play = self.config.minimize_on_play;
                 self.startup.begin();
-                self.notify("Starting Fire Emblem: Fortune's Weave", Tone::Ok);
+                if self.config.mod_safe_mode {
+                    self.notify(
+                        "Starting Fire Emblem: Fortune's Weave in mod safe mode (code mods off)",
+                        Tone::Ok,
+                    );
+                } else {
+                    self.notify("Starting Fire Emblem: Fortune's Weave", Tone::Ok);
+                }
             }
             Err(e) => self.notify(e, Tone::Bad),
         }

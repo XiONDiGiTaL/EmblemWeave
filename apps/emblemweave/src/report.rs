@@ -395,10 +395,30 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
     s.push_str(&game_summary(app));
 
     s.push_str("\n== mods ==\n");
+    s.push_str(&format!(
+        "{}\n",
+        crate::mods::mod_safe_mode_label(app.config.mod_safe_mode)
+    ));
     if let Some(mods_dir) = crate::mods::dir() {
         let list = crate::mods::list(&mods_dir);
         let active = list.iter().filter(|m| m.enabled).count();
+        let skipped = crate::mods::safe_mode_skips(&list);
         s.push_str(&format!("installed {} · enabled {active}\n", list.len()));
+        if app.config.mod_safe_mode {
+            s.push_str(&format!(
+                "safe mode skips {} enabled code mod(s): {}\n",
+                skipped.len(),
+                if skipped.is_empty() {
+                    "none".to_string()
+                } else {
+                    skipped
+                        .iter()
+                        .map(|m| m.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            ));
+        }
         for m in &list {
             s.push_str(&format!(
                 "  {}: {}{}{}\n",
@@ -410,6 +430,13 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
         }
     } else {
         s.push_str("no run folder yet\n");
+    }
+    if let Some((_, report)) = crate::runtime_report::latest() {
+        s.push_str(&format!(
+            "latest engine mods report: code mods {} · {} code mod(s) reported\n",
+            if report.dll_mods { "on" } else { "off" },
+            report.mods.len()
+        ));
     }
 
     s.push_str("\n");

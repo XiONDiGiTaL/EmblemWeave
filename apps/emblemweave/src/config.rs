@@ -1133,6 +1133,11 @@ pub struct Config {
     /// player comes back. Off by default, so a new install keeps the launcher
     /// visible unless the player asks for this.
     pub minimize_on_play: bool,
+    /// Mod safe mode: the next Play starts the game with no code-mod DLLs
+    /// loaded. The runtime switch is per launch and does not rewrite `fefw.ini`,
+    /// rename, disable or reorder mod folders.
+    #[serde(default)]
+    pub mod_safe_mode: bool,
     /// Show the runtime's debug console window (fefw.exe). Off by default to
     /// avoid an unwanted console window; on displays the console for troubleshooting.
     /// Logging to fefw.log continues regardless of this setting.
@@ -1493,6 +1498,18 @@ mod tests {
         assert_eq!(g.compile_priority, "Idle");
         assert_eq!(g.present_guard, "Automatic");
         assert!(!g.video_hwaccel, "the CPU decoder cannot use D3D11VA");
+    }
+
+    #[test]
+    fn mod_safe_mode_defaults_off_and_roundtrips() {
+        let old: Config = serde_json::from_str("{}").unwrap();
+        assert!(!old.mod_safe_mode, "an older config starts in normal mode");
+        let mut c = Config::default();
+        c.mod_safe_mode = true;
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert!(back.mod_safe_mode);
+        assert!(json.contains("\"mod_safe_mode\":true"), "{json}");
     }
 
     #[test]

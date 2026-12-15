@@ -1923,7 +1923,7 @@ pub fn start(
     exe: &Path,
     dir: &Path,
     launcher_root: &Path,
-    _config: &crate::config::Config,
+    config: &crate::config::Config,
 ) -> Result<Child, String> {
     let setting = std::env::var("EMBLEMWEAVE_LINUX_RUNNER").unwrap_or_default();
     let runner = runner(&setting)?;
@@ -1935,6 +1935,9 @@ pub fn start(
         .env("NXRT_GFX_LOG_FPS", "1")
         .env("DISABLE_VK_LAYER_reshade_1", "1")
         .env("DISABLE_VK_LAYER_reshade", "1");
+    for (key, value) in crate::engine::launch_env(config) {
+        cmd.env(key, value);
+    }
     if is_umu(&runner) && std::env::var_os("GAMEID").is_none() {
         cmd.env("GAMEID", "0");
     }

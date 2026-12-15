@@ -317,6 +317,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
     });
+    widgets::status_line(
+        ui,
+        &p,
+        if app.config.mod_safe_mode {
+            Tone::Warn
+        } else {
+            Tone::Neutral
+        },
+        "Launch mode",
+        crate::mods::mod_safe_mode_label(app.config.mod_safe_mode),
+    );
     ui.add_space(theme::SPACE_M);
     let filter = app.diag_filter.clone();
 

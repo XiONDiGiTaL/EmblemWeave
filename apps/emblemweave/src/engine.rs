@@ -8703,6 +8703,18 @@ pub fn prepare_play(ctx: &Ctx, config: &crate::config::Config) -> Result<JobResu
     }
 }
 
+/// Environment overrides a launch passes to the game process. Normal Play
+/// passes none, so an existing `[fs] dll_mods` or environment setting stands.
+/// Mod safe mode adds the runtime's per-process DLL switch; it never rewrites
+/// `fefw.ini` or a mod folder.
+pub fn launch_env(config: &crate::config::Config) -> Vec<(&'static str, &'static str)> {
+    if config.mod_safe_mode {
+        vec![crate::mods::SAFE_MODE_ENV]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Start the game from the run folder. It runs on its own; the launcher
 /// stays open.
 pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), String> {
@@ -8899,6 +8911,9 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             .env("NXRT_LAUNCHER_DIR", &root)
             .env("NXRT_DIAG_WATCHDOG_SECONDS", "30")
             .env("NXRT_GFX_LOG_FPS", "1");
+        for (key, value) in launch_env(config) {
+            cmd.env(key, value);
+        }
         if !graphics.re_shade {
             cmd.env("DISABLE_VK_LAYER_reshade_1", "1")
                 .env("DISABLE_VK_LAYER_reshade", "1");
@@ -8928,6 +8943,9 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             // One line per second while frames are presented: the evidence the
             // watcher needs to tell a slow start from a black window.
             .env("NXRT_GFX_LOG_FPS", "1");
+        for (key, value) in launch_env(config) {
+            cmd.env(key, value);
+        }
         if !graphics.re_shade {
             // ReShade's Vulkan layer is implicit and global. The loader's disable
             // switches apply to this child only, so switching ReShade off here does
@@ -8949,9 +8967,14 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             .map_err(|e| format!("starting {}: {e}", exe.display()))?
     };
     crate::crash::note(&format!(
-        "launching {} (ReShade {})",
+        "launching {} (ReShade {}{})",
         exe.display(),
-        if graphics.re_shade { "on" } else { "off" }
+        if graphics.re_shade { "on" } else { "off" },
+        if config.mod_safe_mode {
+            ", mod safe mode: code mods off"
+        } else {
+            ""
+        }
     ));
     let mut launch_config = config.clone();
     launch_config.graphics = graphics.clone();
@@ -8982,6 +9005,17 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mod_safe_mode_passes_only_the_runtime_code_mod_switch() {
+        let mut c = crate::config::Config::default();
+        assert!(
+            launch_env(&c).is_empty(),
+            "normal Play leaves the runtime's dll_mods setting alone"
+        );
+        c.mod_safe_mode = true;
+        assert_eq!(launch_env(&c), vec![("NXRT_FS_DLL_MODS", "0")]);
+    }
 
     /// The chip named Proton on a native Linux archive, which runs no Windows
     /// image and needs no runner. It follows the engine the launcher starts.

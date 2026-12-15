@@ -282,6 +282,27 @@ impl Mod {
     }
 }
 
+/// The runtime environment switch Mod safe mode passes to the game process.
+/// The runtime reads `NXRT_FS_DLL_MODS` before `[fs] dll_mods` in `fefw.ini`, so
+/// this disables code-mod DLL loading for one child only. Mod folders, names,
+/// order, archive handling and `fefw.ini` are not changed.
+pub const SAFE_MODE_ENV: (&str, &str) = ("NXRT_FS_DLL_MODS", "0");
+
+/// One-line label for the active launch mode, shared by the UI and reports.
+pub fn mod_safe_mode_label(on: bool) -> &'static str {
+    if on {
+        "Mod safe mode: on (no code mod DLLs load; RomFS mods and built patches stay active)"
+    } else {
+        "Mod safe mode: off (enabled code mods load as usual)"
+    }
+}
+
+/// Enabled code mods that Mod safe mode skips. This only reads the installed
+/// list; it never renames, removes or reorders a mod folder.
+pub fn safe_mode_skips(list: &[Mod]) -> Vec<&Mod> {
+    list.iter().filter(|m| m.has_code && m.enabled).collect()
+}
+
 /// Whether the bytes of a DLL name the runtime's NxModApi entry points or an
 /// `nxp.*` interface. PE export names are stored as plain ASCII in the image,
 /// so this is evidence from the file itself, not a guess from its name.
@@ -4244,6 +4265,79 @@ mod tests {
     /// Firebird's Weave (GameBanana 750206) packs its overlay as `g0-data/` beside `exefs/`, the folder layout of
     /// fefw-recomp itself. Both halves are installed, the overlay as `<mod>/romfs` so the runtime mounts it — before this
     /// the mod installed as a code-only mod and its 24 MB of GameData, Layout, Msg and plans never reached the game.
+    #[test]
+    fn mod_safe_mode_skips_enabled_code_mods_and_leaves_folders_and_order_alone() {
+        let root = temp("safe-mode");
+        let mods = root.join("mods");
+        // A RomFS-only mod, an enabled code mod, a disabled code mod and the
+        // bundled runtime component. Safe mode must skip code mods only and
+        // keep every folder name, enabled state and deterministic order.
+        write(&mods.join("Data Only/romfs/data.bin"));
+        write(&mods.join("Code On/exefs/CodeOn.dll"));
+        write(&mods.join("_Code Off/exefs/CodeOff.dll"));
+        write(&mods.join("Trinity Core/exefs/TrinityCore.dll"));
+        std::fs::write(
+            mods.join("Trinity Core/plugin.json"),
+            r#"{"id":"org.xion.trinity.core","name":"Trinity Core"}"#,
+        )
+        .unwrap();
+
+        let before = list(&mods);
+        let names: Vec<&str> = before.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Code Off", "Code On", "Data Only", "Trinity Core"],
+            "the normal deterministic name order"
+        );
+        let skipped: Vec<&str> = safe_mode_skips(&before)
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(
+            skipped,
+            vec!["Code On", "Trinity Core"],
+            "only enabled code mods are skipped; the disabled code mod and RomFS mod are not renamed"
+        );
+        assert!(before.iter().find(|m| m.name == "Code On").unwrap().enabled);
+        assert!(
+            !before
+                .iter()
+                .find(|m| m.name == "Code Off")
+                .unwrap()
+                .enabled
+        );
+        assert!(mods.join("Code On/exefs/CodeOn.dll").is_file());
+        assert!(mods.join("_Code Off/exefs/CodeOff.dll").is_file());
+        assert!(mods.join("Trinity Core").is_dir());
+        assert_eq!(
+            safe_mode_skips(&before)
+                .iter()
+                .map(|m| m.path.clone())
+                .collect::<Vec<_>>(),
+            before
+                .iter()
+                .filter(|m| m.has_code && m.enabled)
+                .map(|m| m.path.clone())
+                .collect::<Vec<_>>(),
+            "safe mode is a launch flag, not a folder rewrite"
+        );
+        assert_eq!(
+            list(&mods)
+                .iter()
+                .map(|m| (m.name.clone(), m.enabled, m.path.clone()))
+                .collect::<Vec<_>>(),
+            before
+                .iter()
+                .map(|m| (m.name.clone(), m.enabled, m.path.clone()))
+                .collect::<Vec<_>>(),
+            "asking what safe mode skips leaves the mod set and order unchanged"
+        );
+        assert_eq!(SAFE_MODE_ENV, ("NXRT_FS_DLL_MODS", "0"));
+        assert!(mod_safe_mode_label(true).contains("on"));
+        assert!(mod_safe_mode_label(false).contains("off"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn a_download_that_matches_the_published_md5_is_accepted() {
         verify_md5(b"abc", "900150983cd24fb0d6963f7d28e17f72", "mod.zip")

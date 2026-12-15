@@ -1546,8 +1546,12 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui,
             p,
             Tone::Warn,
-            "Code mods are off",
-            "[fs] dll_mods = false: no code mod (exefs/*.dll) runs.",
+            "Code mods were off in that run",
+            if app.config.mod_safe_mode {
+                "Mod safe mode is on: the runtime loaded no code mod (exefs/*.dll), including Trinity Core."
+            } else {
+                "Mod safe mode or [fs] dll_mods = false stopped every code mod (exefs/*.dll) in that run."
+            },
         );
     } else if report.mods.is_empty() {
         ui.label(
@@ -2783,6 +2787,51 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         messages.push(m);
     }
     pump_updates(&mut app.mods_ui);
+
+    let safe_code_mods = mods::safe_mode_skips(&installed).len();
+    widgets::section(ui, &p, "Launch mode", |ui| {
+        let mut safe = app.config.mod_safe_mode;
+        ui.horizontal_wrapped(|ui| {
+            let changed = widgets::toggle(ui, &p, &mut safe)
+                .on_hover_text(crate::i18n::tr(
+                    "Starts the game with no code mods loaded (exefs/*.dll, including Trinity Core). RomFS mods, built patches and mod folders are not changed.",
+                ))
+                .changed();
+            ui.label(RichText::new("Mod safe mode").font(theme::semibold(13.5)).color(p.ink));
+            widgets::pill(
+                ui,
+                &p,
+                if app.config.mod_safe_mode { "Safe mode: ON" } else { "Normal mode" },
+                if app.config.mod_safe_mode { Tone::Warn } else { Tone::Neutral },
+            );
+            if changed {
+                app.config.mod_safe_mode = safe;
+                messages.push((
+                    if safe {
+                        format!(
+                            "Mod safe mode is on: the next Play loads no code mods ({safe_code_mods} enabled code mod{} skipped).",
+                            if safe_code_mods == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        "Mod safe mode is off: enabled code mods load again on the next Play.".to_string()
+                    },
+                    if safe { Tone::Warn } else { Tone::Ok },
+                ));
+            }
+        });
+        ui.label(
+            RichText::new(if app.config.mod_safe_mode {
+                format!(
+                    "Mod safe mode is on. The next Play loads no code mod DLLs ({safe_code_mods} enabled code mod{} skipped, including Trinity Core). RomFS mods and built patches stay active. No mod folder is renamed, switched off or reordered; turn this off to load code mods again.",
+                    if safe_code_mods == 1 { "" } else { "s" }
+                )
+            } else {
+                "Mod safe mode is off. Enabled code mods load when the game starts. Turn it on to launch without code mods when a mod may be causing a crash.".to_string()
+            })
+            .size(12.5)
+            .color(if app.config.mod_safe_mode { p.warn } else { p.muted }),
+        );
+    });
 
     widgets::section(ui, &p, "Installed", |ui| {
         let list = &installed;

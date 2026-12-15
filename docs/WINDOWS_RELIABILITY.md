@@ -31,6 +31,13 @@ Do not duplicate these; keep them working:
 
 - **Copy save health check** is on the Saves page's Backups section. `saves::save_health_text` builds a read-only report: every recognized slot with its checksum, structure and native-zstd verdict; backups beside each slot; whole-save and profile backups with slot counts; recoverable saves; leftover interrupted-write markers; and the configured/effective save location status. It never writes, moves, renames or deletes a save.
 
+### Mod safe mode (Priority 2)
+
+- **Per-launch Mod safe mode.** The Mods page has a **Launch mode** section with a **Mod safe mode** toggle. When it is on, Play starts the game with `NXRT_FS_DLL_MODS=0` in the child process environment. The runtime checks that variable before `[fs] dll_mods` in `fefw.ini`, so the run loads no code mod DLL (`exefs/*.dll`), including Trinity Core. Mod folders, enabled/disabled state, `fefw.ini`, archive handling and deterministic name ordering are not changed. RomFS mods and built-in ExeFS patches stay active. Normal Play passes no override, so an existing user `[fs] dll_mods` setting still applies.
+- **Clear active mode.** The Mods page shows a `Safe mode: ON` / `Normal mode` pill and how many enabled code mods will be skipped. The Overview hero shows a safe-mode pill and ready text, and the Play toast names the mode. The Diagnostics page shows the launch mode above its tabs. The diagnostic summary and automatic crash reports contain a `[Mods]` / `== mods ==` line with the launch mode; the summary also names the enabled code mods skipped and the latest engine mods report's code-mod state.
+- **Regression tests** cover the safe-mode switch and labels, the `NXRT_FS_DLL_MODS=0` launch environment only when selected, config default/round-trip, the diagnostics `[Mods]` line, and that selecting safe mode leaves mod folder names, enabled flags and deterministic order unchanged (RomFS-only, enabled code DLL, disabled code DLL, and Trinity Core fixtures). Archive safety code is unchanged.
+- **Limits.** A real Windows game launch with a code mod and with safe mode on was not run in this pass. The runtime side is verified from its source: `config.cpp` puts the environment variable above the INI value, and `mods_dll.cpp` skips all code-mod DLLs when `dll_mods` is false. The switch covers the runtime's `exefs/*.dll` mod loader; code outside that loader is out of scope.
+
 ### Reproducible Windows release validation (Priority 0)
 
 - **`tools/validate_windows_release.ps1`** checks an extracted release:
@@ -66,6 +73,8 @@ Run this on a clean Windows 11 x64 install or VM with a standard (non-administra
 
 ### Checks run for this pass (2026-12-15)
 
+- `cargo test -p emblemweave --bin EmblemWeave mod_safe_mode`: **3 passed, 0 failed** (config default/round-trip, launch environment switch, and safe-mode skipping without folder or order changes).
+- `cargo test -p emblemweave --bin EmblemWeave`: **1086 passed, 0 failed, 34 ignored** (latest run; the new mod and config tests passed).
 - `cargo test -p emblemweave --bin EmblemWeave crash_report::`: **37 passed, 0 failed**.
 - `cargo test -p emblemweave --bin EmblemWeave report::`: **70 passed, 0 failed** (includes `report::`, `issue_report::` and `runtime_report::` tests).
 - `cargo test -p emblemweave --bin EmblemWeave saves::tests::a_save_health_check`: **1 passed, 0 failed**.
@@ -86,7 +95,7 @@ Run this on a clean Windows 11 x64 install or VM with a standard (non-administra
 - `#78` is closed in the tracker; display restore is implemented in the engine, but forced termination or an OS crash cannot guarantee restoration.
 - Runtime stability items (`#37`, `#76`, `#70`, `#75`) need instrumentation and long runs on real hardware; no leak or intermittent crash is claimed fixed.
 - **Save Health Check** is added as a read-only clipboard report on the Saves page (`saves::save_health_text`): recognized slots with checksum/structure/native-zstd verdicts, per-slot and whole-save/profile backups, recoverable saves, interrupted-write markers, and configured/effective location status. It does not modify saves. Timestamped profile snapshots beyond the existing backup rotations and one-click rollback beyond the existing verified restore are not added in this pass.
-- Mod safe mode and compatibility/dependency declarations are not added in this pass; existing archive safety and deterministic ordering are unchanged.
+- Mod safe mode is added as a launch-time switch (see above). Mod compatibility/dependency declarations are not added in this pass; existing archive safety and deterministic name ordering are unchanged.
 - Build pipeline items (`#128`, `#115`) are not changed in this pass.
 
 ## Recommended next steps

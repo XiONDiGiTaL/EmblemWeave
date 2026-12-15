@@ -69,6 +69,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             widgets::pill(ui, &p, &format!("Version {version}"), Tone::Neutral);
                         }
                         widgets::pill(ui, &p, crate::engine::target_label(), Tone::Accent);
+                        if app.config.mod_safe_mode {
+                            widgets::pill(ui, &p, "Mod safe mode: code mods off", Tone::Warn);
+                        }
                     });
                     ui.add_space(theme::SPACE_S);
                     ui.label(
@@ -128,7 +131,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else if !damage.is_empty() {
                         ("Some files of the carried build toolchain are missing; Repair restores them.".to_string(), p.warn)
                     } else if ready {
-                        ("Ready to play. Saves are kept in EmblemWeave's save folder; RomFS mods go in the run folder's mods folder.".to_string(), p.ok)
+                        if app.config.mod_safe_mode {
+                            ("Ready to play in mod safe mode: the next Play loads no code mods; RomFS mods stay active.".to_string(), p.warn)
+                        } else {
+                            ("Ready to play. Saves are kept in EmblemWeave's save folder; RomFS mods go in the run folder's mods folder.".to_string(), p.ok)
+                        }
                     } else if !host_builds {
                         let runtime = crate::platform::compat_runner_available();
                         if engine_built {

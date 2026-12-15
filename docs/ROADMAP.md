@@ -16,12 +16,14 @@ this pass: crash reports keep the existing game log when a run writes nothing an
 label stale GPU lines; exit code 2 is named (`svcBreak`); the report records the
 last completed engine startup stage and parses the faulting module and exception
 from the Windows Application Error event; Diagnostics has a **Copy diagnostic
-summary** action; the Saves page has a read-only **Copy save health check**; and
+summary** action; the Saves page has a read-only **Copy save health check**; the
+Mods page has a per-launch **Mod safe mode** toggle that starts the game without
+code mod DLLs and is shown in the UI and diagnostics; and
 `tools/validate_windows_release.ps1` checks a packaged Windows release with a
 reproducible manual Windows 11 matrix. A clean Windows 11 non-administrator run
-of the packaged release, runtime soak work (#37, #76), mod safe mode and build
-pipeline items (#128, #115) remain open. The older roadmap entries below are
-kept as historical context.
+of the packaged release, runtime soak work (#37, #76), mod
+compatibility/dependency declarations and build pipeline items (#128, #115)
+remain open. The older roadmap entries below are kept as historical context.
 
 | Priority | Area | Why now | Effort |
 | --- | --- | --- | --- |
