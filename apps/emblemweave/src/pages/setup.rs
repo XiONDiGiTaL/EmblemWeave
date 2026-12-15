@@ -334,19 +334,39 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     let root = dlc_root(app);
     app.dlc_ui.sync(root.as_deref(), base);
 
-    // A finished import is reported once, and the list is read again.
+    // A finished background job is reported once. Inspection shows a preview
+    // first; only an explicit confirmation starts the install job.
     if let Some(job) = app.dlc_ui.job.take_if(|j| j.finished()) {
+        let mode = job.mode;
         match job.take() {
-            Some(Ok(report)) => app.notify(report.message(), Tone::Ok),
-            Some(Err(e)) => app.notify(format!("Add-on import failed: {e}"), Tone::Bad),
-            None => {}
+            Some(Ok(crate::dlc::JobOutcome::Classified(classification))) => {
+                let source = app.dlc_ui.source.clone().unwrap_or_default();
+                app.dlc_ui.preview = Some((source, classification));
+            }
+            Some(Ok(crate::dlc::JobOutcome::Installed(report))) => {
+                app.notify(report.message(), Tone::Ok);
+                app.dlc_ui.preview = None;
+                app.dlc_ui.source = None;
+                app.dlc_ui.dirty = true;
+                app.start(JobKind::Detect);
+            }
+            Some(Err(e)) => {
+                app.notify(format!("Add-on import failed: {e}"), Tone::Bad);
+                if mode == crate::dlc::JobMode::Install {
+                    app.dlc_ui.dirty = true;
+                }
+                app.dlc_ui.source = None;
+            }
+            Some(Ok(_)) | None => {}
         }
-        app.dlc_ui.dirty = true;
-        app.start(JobKind::Detect);
     }
     app.dlc_ui.sync(root.as_deref(), base);
 
-    let mut start: Option<std::path::PathBuf> = None;
+    let mut start_inspect: Option<std::path::PathBuf> = None;
+    let mut install_now = false;
+    let mut dismiss = false;
+    let mut open_mods = false;
+    let mut toggle_pack: Option<(crate::dlc::Pack, bool)> = None;
     let mut refresh = false;
     widgets::section(ui, p, "Add-on content", |ui| {
         let Some(root) = root.clone() else {
@@ -360,17 +380,27 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         let packs = app.dlc_ui.packs.clone();
         ui.horizontal_wrapped(|ui| {
             let count = packs.len();
+            let off = packs
+                .iter()
+                .filter(|pack| !app.dlc_ui.is_enabled(pack))
+                .count();
+            let summary = if count == 0 {
+                "No add-on packs found".to_string()
+            } else if off == 0 {
+                format!(
+                    "{count} add-on pack{} detected",
+                    if count == 1 { "" } else { "s" }
+                )
+            } else {
+                format!(
+                    "{count} add-on pack{} detected ({off} disabled)",
+                    if count == 1 { "" } else { "s" }
+                )
+            };
             ui.label(
-                egui::RichText::new(if count == 0 {
-                    "No add-on packs found".to_string()
-                } else {
-                    format!(
-                        "{count} add-on pack{} detected",
-                        if count == 1 { "" } else { "s" }
-                    )
-                })
-                .font(theme::semibold(13.5))
-                .color(if count == 0 { p.muted } else { p.ink }),
+                egui::RichText::new(summary)
+                    .font(theme::semibold(13.5))
+                    .color(if count == 0 { p.muted } else { p.ink }),
             );
             if widgets::button(ui, p, "Refresh", true).clicked() {
                 refresh = true;
@@ -396,17 +426,17 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         draw_drop_zone(ui, p, zone, hovering_files && over_zone, busy);
         if over_zone && !busy {
             if let Some(path) = take_dropped(ui) {
-                start = Some(path);
+                start_inspect = Some(path);
             }
         }
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, p, "Import archive…", !busy).clicked() {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Add-on archive", &["zip", "7z"])
-                    .set_title("Choose an add-on archive")
+                    .add_filter("Add-on archive or mod archive", &["zip", "7z"])
+                    .set_title("Choose an archive to inspect")
                     .pick_file()
                 {
-                    start = Some(path);
+                    start_inspect = Some(path);
                 }
             }
             if widgets::button(ui, p, "Import folder…", !busy).clicked() {
@@ -414,7 +444,7 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     .set_title("Choose a folder holding <title id>/<n>/romfs")
                     .pick_folder()
                 {
-                    start = Some(path);
+                    start_inspect = Some(path);
                 }
             }
             if widgets::button(ui, p, "Import .nup…", !busy).clicked() {
@@ -423,25 +453,158 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     .set_title("Choose a .nup holding add-on packages")
                     .pick_file()
                 {
-                    start = Some(path);
+                    start_inspect = Some(path);
                 }
             }
             if let Some(job) = &app.dlc_ui.job {
                 ui.spinner();
                 let (done, total, label) = job.snapshot();
-                if total > 1 {
-                    widgets::progress_bar(ui, p, Some(done as f32 / total as f32));
+                if total > 0 {
+                    widgets::progress_bar(ui, p, Some(done as f32 / total.max(1) as f32));
                 }
                 ui.label(crate::i18n::text(label).size(11.5).color(p.muted));
             }
         });
 
+        // Classification result and confirmation.
+        if let Some((source, classification)) = app.dlc_ui.preview.clone() {
+            ui.add_space(theme::SPACE_S);
+            ui.label(
+                egui::RichText::new(source.display().to_string())
+                    .font(theme::mono(11.5))
+                    .color(p.muted),
+            );
+            match classification {
+                crate::dlc::Classification::AddOn(analysis) => {
+                    let conflict = analysis.has_conflicts();
+                    let all_duplicate = analysis.all_duplicate();
+                    let title = if conflict {
+                        "Add-on content conflict"
+                    } else if all_duplicate {
+                        "Duplicate add-on content"
+                    } else if analysis.duplicate_count() > 0 {
+                        "Add-on content partly present"
+                    } else {
+                        "Add-on identified"
+                    };
+                    let tone = if conflict {
+                        Tone::Bad
+                    } else if analysis.duplicate_count() > 0 {
+                        Tone::Warn
+                    } else {
+                        Tone::Ok
+                    };
+                    widgets::status_line(ui, p, tone, title, "");
+                    if let Some(note) = analysis.duplicate_notice() {
+                        ui.label(crate::i18n::text(note).size(12.5).color(p.body));
+                    }
+                    for item in &analysis.plan.items {
+                        let duplicate = analysis
+                            .duplicates
+                            .iter()
+                            .find(|d| d.id.eq_ignore_ascii_case(&item.id) && d.slot == item.slot);
+                        let (state, pill_tone) = match duplicate {
+                            Some(d) if d.conflict => ("Conflict with installed pack", Tone::Bad),
+                            Some(_) => ("Already present", Tone::Warn),
+                            None => ("Ready to install", Tone::Ok),
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new(item.title())
+                                    .font(theme::semibold(13.0))
+                                    .color(p.ink),
+                            );
+                            widgets::pill(ui, p, state, pill_tone);
+                            ui.label(
+                                egui::RichText::new(item.id.clone())
+                                    .font(theme::mono(11.5))
+                                    .color(p.muted),
+                            );
+                            let version = item
+                                .version()
+                                .map(|v| format!("version {v}"))
+                                .unwrap_or_else(|| "version not in index".into());
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} file{}, {}, {version}",
+                                    item.files,
+                                    if item.files == 1 { "" } else { "s" },
+                                    pack_size(item.bytes)
+                                ))
+                                .size(11.5)
+                                .color(p.muted),
+                            );
+                        });
+                        if let Some(d) = duplicate {
+                            if d.conflict {
+                                let old = d.existing_version.as_deref().unwrap_or("unknown");
+                                let new = d.incoming_version.as_deref().unwrap_or("unknown");
+                                ui.label(
+                                    crate::i18n::text(format!(
+                                        "Installed release: {old}; archive release: {new}. Different content is never overwritten."
+                                    ))
+                                    .size(11.5)
+                                    .color(p.muted),
+                                );
+                            }
+                        }
+                    }
+                    widgets::kv(
+                        ui,
+                        p,
+                        "Compatibility",
+                        &format!(
+                            "Compatible add-on for title {}{}",
+                            base.map(|b| format!("{b:016X}"))
+                                .unwrap_or_else(|| "id unknown".into()),
+                            if analysis.plan.kind == crate::dlc::Kind::Folder {
+                                ""
+                            } else if analysis.plan.archive_sha256.is_some() {
+                                "; archive and file hashes verified"
+                            } else {
+                                ""
+                            }
+                        ),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if analysis.can_install()
+                            && widgets::primary_button(ui, p, "Install add-on", !busy).clicked()
+                        {
+                            install_now = true;
+                        }
+                        if widgets::button(ui, p, "Dismiss", true).clicked() {
+                            dismiss = true;
+                        }
+                    });
+                }
+                crate::dlc::Classification::Mod { detail } => {
+                    widgets::status_line(ui, p, Tone::Warn, crate::dlc::MOD_NOTICE, &detail);
+                    ui.horizontal_wrapped(|ui| {
+                        if widgets::primary_button(ui, p, "Open Mods page", true).clicked() {
+                            open_mods = true;
+                        }
+                        if widgets::button(ui, p, "Dismiss", true).clicked() {
+                            dismiss = true;
+                        }
+                    });
+                }
+                crate::dlc::Classification::Unsupported { reason, detail } => {
+                    widgets::status_line(ui, p, Tone::Bad, reason.label(), &detail);
+                    if widgets::button(ui, p, "Dismiss", true).clicked() {
+                        dismiss = true;
+                    }
+                }
+            }
+        }
+
         for pack in &packs {
-            pack_row(app, ui, p, pack);
+            if let Some(on) = pack_row(app, ui, p, pack, busy) {
+                toggle_pack = Some((pack.clone(), on));
+            }
         }
         if packs.is_empty() {
             ui.label(
-                crate::i18n::text("Nothing has been imported yet. Drop an archive above, or use one of the buttons; nothing is written until the contents are recognized as add-on packs of this game.")
+                crate::i18n::text("Nothing has been imported yet. Drop an archive above, or use one of the buttons; nothing is written until the contents are classified and you confirm an add-on install.")
                     .size(12.0)
                     .color(p.muted),
             );
@@ -461,8 +624,58 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         app.dlc_ui.sync(root.as_deref(), base);
         app.start(JobKind::Detect);
     }
-    if let (Some(source), Some(root), Some(base)) = (start, dlc_root(app), base) {
-        app.dlc_ui.job = Some(crate::dlc::Job::start(source, root, base));
+    if dismiss {
+        app.dlc_ui.preview = None;
+    }
+    if open_mods {
+        app.open(crate::pages::Page::Mods);
+    }
+    if let Some(source) = start_inspect {
+        if let (Some(root), Some(base)) = (dlc_root(app), base) {
+            app.dlc_ui.preview = None;
+            app.dlc_ui.source = Some(source.clone());
+            app.dlc_ui.job = Some(crate::dlc::Job::inspect(source, root, base));
+        }
+    }
+    if install_now {
+        if let (
+            Some((source, crate::dlc::Classification::AddOn(analysis))),
+            Some(root),
+            Some(base),
+        ) = (app.dlc_ui.preview.clone(), dlc_root(app), base)
+        {
+            app.dlc_ui.preview = None;
+            app.dlc_ui.source = Some(source);
+            app.dlc_ui.job = Some(crate::dlc::Job::install(analysis.plan, root, base));
+        }
+    }
+    if let Some((pack, on)) = toggle_pack {
+        if let (Some(root), Some(base)) = (root.as_deref(), base) {
+            match crate::dlc::set_enabled(root, base, &pack, on) {
+                Ok(()) => {
+                    app.dlc_ui.dirty = true;
+                    app.start(JobKind::Detect);
+                    app.notify(
+                        if on {
+                            format!(
+                                "Add-on {} enabled; it is included on the next build or Play",
+                                pack.id
+                            )
+                        } else {
+                            format!(
+                                "Add-on {} disabled; it is excluded from the next build and Play",
+                                pack.id
+                            )
+                        },
+                        Tone::Ok,
+                    );
+                }
+                Err(e) => app.notify(
+                    format!("The add-on setting could not be saved: {e}"),
+                    Tone::Bad,
+                ),
+            }
+        }
     }
 }
 
@@ -484,11 +697,11 @@ fn draw_drop_zone(ui: &egui::Ui, p: &theme::Palette, rect: egui::Rect, hot: bool
         egui::StrokeKind::Inside,
     );
     let text = if busy {
-        "Importing…"
+        "Working…"
     } else if hot {
         "Drop it here"
     } else {
-        "Drop an add-on .zip, .7z, .nup or folder here"
+        "Drop a .zip, .7z, .nup or folder here to classify it"
     };
     painter.text(
         rect.center(),
@@ -500,7 +713,7 @@ fn draw_drop_zone(ui: &egui::Ui, p: &theme::Palette, rect: egui::Rect, hot: bool
     painter.text(
         rect.center() + egui::vec2(0.0, 18.0),
         egui::Align2::CENTER_CENTER,
-        crate::i18n::tr("Packs go to <title id>/<n>/romfs; nothing is overwritten"),
+        crate::i18n::tr("Add-ons go to <title id>/<n>/romfs; mods are sent to the Mods page; nothing is overwritten"),
         egui::FontId::proportional(11.0),
         p.muted,
     );
@@ -525,8 +738,7 @@ fn open_folder(dir: &std::path::Path) {
     let _ = std::process::Command::new(opener).arg(dir).spawn();
 }
 
-/// A pack's size in the unit that reads honestly for it: a single small file is
-/// bytes, not "0 MB".
+/// A pack's size in the unit that reads honestly for it.
 fn pack_size(bytes: u64) -> String {
     if bytes < 1024 * 1024 {
         format!("{bytes} B")
@@ -535,17 +747,29 @@ fn pack_size(bytes: u64) -> String {
     }
 }
 
-fn pack_row(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, pack: &crate::dlc::Pack) {
+fn pack_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    pack: &crate::dlc::Pack,
+    busy: bool,
+) -> Option<bool> {
     let key = (pack.id.clone(), pack.slot.clone());
     let open = app.dlc_ui.open.as_ref() == Some(&key);
+    let enabled = app.dlc_ui.is_enabled(pack);
+    let mut toggle = None;
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.label(
             egui::RichText::new(pack.title())
                 .font(theme::semibold(13.5))
-                .color(p.ink),
+                .color(if enabled { p.ink } else { p.muted }),
         );
-        widgets::pill(ui, p, "Installed", Tone::Ok);
+        if enabled {
+            widgets::pill(ui, p, "Installed", Tone::Ok);
+        } else {
+            widgets::pill(ui, p, "Disabled", Tone::Neutral);
+        }
         ui.label(
             egui::RichText::new(format!(
                 "{:016X}",
@@ -564,6 +788,14 @@ fn pack_row(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, pack: &crate::
             .size(11.5)
             .color(p.muted),
         );
+        let mut on = enabled;
+        if ui
+            .add_enabled_ui(!busy, |ui| widgets::toggle(ui, p, &mut on))
+            .inner
+            .changed()
+        {
+            toggle = Some(on);
+        }
         let label = if open { "Hide details" } else { "Details" };
         if widgets::button(ui, p, label, true).clicked() {
             app.dlc_ui.open = if open { None } else { Some(key.clone()) };
@@ -612,12 +844,34 @@ fn pack_row(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, pack: &crate::
                 .unwrap_or_else(|| "not in the index".into()),
         );
         widgets::kv(ui, p, "Folder", &pack.dir.display().to_string());
+        if let Some(record) = app.dlc_ui.registry.get(&pack.id, &pack.slot) {
+            if let Some(source) = &record.source_archive {
+                widgets::kv(ui, p, "Source archive", source);
+            }
+            if let Some(hash) = &record.archive_sha256 {
+                widgets::kv(ui, p, "Archive SHA-256", hash);
+            }
+            if !record.content_sha256.is_empty() {
+                widgets::kv(ui, p, "Content SHA-256", &record.content_sha256);
+            }
+            widgets::kv(
+                ui,
+                p,
+                "Install status",
+                if record.status.is_empty() {
+                    "installed"
+                } else {
+                    &record.status
+                },
+            );
+        }
         ui.label(
             crate::i18n::text("Read from the pack's own Fs.bin index and its files; EmblemWeave shows nothing this data does not say.")
                 .size(11.0)
                 .color(p.muted),
         );
     }
+    toggle
 }
 
 /// Everything a player touches once and needs only for a problem: folded away
