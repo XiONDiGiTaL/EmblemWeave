@@ -58,6 +58,10 @@ jobs:
           # or compiler is a broken job, not a reason to pass.
           TRINITY_LAYOUT_REQUIRED: 1
         run: cargo test -p emblemweave --locked
+      - name: Validate native Linux DLC import and run configuration
+        env:
+          RUST_BACKTRACE: 1
+        run: cargo test -p emblemweave --locked linux::tests::native_linux_dlc_import_run_config_and_exclusion -- --exact
       - name: Build the release launcher
         run: cargo build -p emblemweave --release --locked --target x86_64-unknown-linux-gnu
       - name: Check the ELF is native and self-describing
@@ -124,6 +128,10 @@ jobs:
       # graphics shell and lifted game modules are still absent.
       - name: Build and test the native runtime
         run: bash engine/fefw-recomp/runtime/scripts/build_linux.sh --tests
+      - name: Validate native Linux runtime DLC exclusion
+        run: |
+          ctest --test-dir engine/fefw-recomp/runtime/build/linux-native \
+            -R '^(svc_misc|svc_fs)$' --no-tests=error --output-on-failure
       - name: Upload the native runtime smoke ELF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

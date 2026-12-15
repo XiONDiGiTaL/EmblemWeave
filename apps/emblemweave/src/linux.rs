@@ -2699,4 +2699,126 @@ mod tests {
             "the key follows the page: {text}"
         );
     }
+
+    /// Native Linux validation for the DLC import, run configuration and
+    /// exclusion path: import two packs, disable one, write the native ini,
+    /// then toggle it and prove Play rewrites `[aoc] exclude` without a rebuild.
+    /// The Proton configuration uses `Z:` paths with the same pack on disk.
+    #[test]
+    fn native_linux_dlc_import_run_config_and_exclusion() {
+        const BASE: u64 = 0x0100_7EF0_1F8A_F000;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("engine");
+        let dump = dir.path().join("dump");
+        let exefs = dump.join("exefs");
+        let romfs = dump.join("romfs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::create_dir_all(&romfs).unwrap();
+
+        // A folder of two packs, like an extracted add-on dump.
+        let source = dir.path().join("source");
+        for id in ["04007ef01f8af001", "04007ef01f8af002"] {
+            let pack = source.join(id).join("0").join("romfs");
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(pack.join("data.bin"), id).unwrap();
+        }
+        let dlc = dir.path().join("dlc");
+        let plan = crate::dlc::inspect(&source, BASE).expect("the folder holds add-on packs");
+        assert_eq!(plan.items.len(), 2);
+        let progress: crate::dlc::Progress =
+            std::sync::Arc::new(std::sync::Mutex::new((0, 0, String::new())));
+        let report = crate::dlc::apply(&plan, &dlc, BASE, &progress).expect("the packs import");
+        assert_eq!(report.added.len(), 2);
+        let packs = crate::dlc::scan(&dlc, BASE);
+        assert_eq!(packs.len(), 2);
+        let first = packs
+            .iter()
+            .find(|p| p.id == "04007EF01F8AF001")
+            .expect("the first pack is registered");
+        crate::dlc::set_enabled(&dlc, BASE, first, false).unwrap();
+        let retained = first.romfs().join("data.bin");
+        assert!(retained.is_file(), "a disabled pack keeps its files");
+
+        let mut config = crate::config::Config::default();
+        config.paths.exefs = exefs.display().to_string();
+        config.paths.romfs = romfs.display().to_string();
+        config.paths.dlc = dlc.display().to_string();
+        let dlc_str = dlc.display().to_string();
+        let aoc_value = |text: &str, key: &str| {
+            let prefix = format!("{key} = ");
+            text.lines()
+                .find_map(|l| l.strip_prefix(&prefix).map(|v| v.trim().to_string()))
+        };
+
+        // Fresh native run configuration: Linux paths, one disabled pack listed.
+        let run = dir.path().join("play-native");
+        ensure_run_config_native(&root, &run, &config).unwrap();
+        let ini = run.join("fefw.ini");
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert_eq!(aoc_value(&text, "dir").as_deref(), Some(dlc_str.as_str()));
+        assert_eq!(
+            aoc_value(&text, "exclude").as_deref(),
+            Some("04007EF01F8AF001")
+        );
+        assert!(
+            ini_dirs(&ini).contains(&dlc),
+            "the mount list finds the DLC folder"
+        );
+
+        // Re-enabling the pack clears the exclusion on the next Play, and a
+        // second disable adds it back. No rebuild is involved.
+        crate::dlc::set_enabled(&dlc, BASE, first, true).unwrap();
+        rewrite_ini_paths_native(&root, &run, &config).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert_eq!(aoc_value(&text, "exclude").as_deref(), Some(""));
+        crate::dlc::set_enabled(&dlc, BASE, first, false).unwrap();
+        rewrite_ini_paths_native(&root, &run, &config).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert_eq!(
+            aoc_value(&text, "exclude").as_deref(),
+            Some("04007EF01F8AF001")
+        );
+        assert_eq!(text.matches("[aoc]").count(), 1, "one aoc section: {text}");
+
+        // An existing Windows-style run configuration is corrected too: stale
+        // paths and an obsolete exclusion are replaced, not appended.
+        let stale = dir.path().join("play-stale");
+        std::fs::create_dir_all(&stale).unwrap();
+        let stale_ini = stale.join("fefw.ini");
+        std::fs::write(
+            &stale_ini,
+            "[fs]\nexefs = C:/old/exefs\nromfs = C:/old/romfs\n\
+             [aoc]\ndir = C:/old/dlc\nexclude = 04007EF01F8AF002\n",
+        )
+        .unwrap();
+        rewrite_ini_paths_native(&root, &stale, &config).unwrap();
+        let text = std::fs::read_to_string(&stale_ini).unwrap();
+        assert_eq!(aoc_value(&text, "dir").as_deref(), Some(dlc_str.as_str()));
+        assert_eq!(
+            aoc_value(&text, "exclude").as_deref(),
+            Some("04007EF01F8AF001")
+        );
+        assert_eq!(
+            text.matches("exclude = ").count(),
+            1,
+            "no duplicate key: {text}"
+        );
+
+        // The Proton run configuration carries the same DLC folder as Z: and
+        // hides the same pack; the mount helper maps it back to the host path.
+        let proton = dir.path().join("play-proton");
+        ensure_run_config(&root, &proton, &config).unwrap();
+        let proton_ini = proton.join("fefw.ini");
+        let text = std::fs::read_to_string(&proton_ini).unwrap();
+        assert_eq!(
+            aoc_value(&text, "dir").as_deref(),
+            Some(wine_path(&dlc).as_str())
+        );
+        assert_eq!(
+            aoc_value(&text, "exclude").as_deref(),
+            Some("04007EF01F8AF001")
+        );
+        assert!(ini_dirs(&proton_ini).contains(&dlc));
+        assert!(retained.is_file(), "the excluded pack remains on disk");
+    }
 }

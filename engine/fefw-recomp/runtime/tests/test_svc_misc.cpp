@@ -177,6 +177,7 @@ NXTEST(misc_aoc_lists_supplied_dlc) {
     REQUIRE(list.ok());
     CHECK_EQ(list.get<int32_t>(0), 1);
     CHECK_EQ(idx[0], 2u);
+    CHECK(std::filesystem::exists(id_dir(base + 1) / "0" / "romfs"));
     config_set("aoc", "exclude", "");
     CHECK_EQ(s.call(2, nxsvc::Args().with_pid()).get<int32_t>(0), 2);
     std::filesystem::remove_all(dir, ec);

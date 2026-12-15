@@ -387,6 +387,14 @@ NXTEST(aoc_storage_by_data_id) {
     CHECK(st.call(0, Args().i64(0).i64(0x50).buf_b(hdr, 0x50)).ok());
     CHECK_EQ(hdr[0], 0x50u);
     CHECK_EQ(s.call(202, Args().u8(0).pad(7).u64(id + 1)).result, kTargetNotFound);   // not supplied
+    // `[aoc] exclude` hides the pack from OpenDataStorageByDataId without
+    // removing its files, matching aoc:u's disabled-pack behavior.
+    nxrt::config_set("aoc", "exclude", name);
+    nxrt::services::reset_all();
+    Session excluded = open_fsp();
+    CHECK_EQ(excluded.call(202, Args().u8(0).pad(7).u64(id)).result, kTargetNotFound);
+    CHECK(stdfs::exists(f.dir / "dlc" / name / "0" / "romfs" / "dlc1.txt"));
+    nxrt::config_set("aoc", "exclude", "");
 }
 
 NXTEST(sd_card_is_absent) {
