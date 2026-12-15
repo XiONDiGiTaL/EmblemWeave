@@ -263,7 +263,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             Some(reason) => (reason, Some(summary_of_data(app))),
             None => (summary_of_data(app), None),
         };
-        card(
+        let unfinished = matches!(worst, Severity::Error);
+        let decoding = app.running(JobKind::Decode).is_some();
+        let decode_label = if app.game.decoded.is_some() || decoding {
+            "Decode again"
+        } else {
+            "Decode main module"
+        };
+        let decode_action = unfinished.then_some((
+            decode_label,
+            app.game.exefs.is_some() && !decoding,
+            "Runs the ZBIC bridge, which is built into the launcher and needs Python's zbic package. Output goes to %APPDATA%\\EmblemWeave\\work; your dump is only read.",
+        ));
+        if card(
             &mut cols[0],
             &p,
             "Game data",
@@ -271,7 +283,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             data_tone,
             &data_detail,
             data_note.as_deref(),
-        );
+            decode_action,
+        ) {
+            app.start(JobKind::Decode);
+        }
 
         let (rtext, rtone, rdetail) = match &app.last_pipeline {
             Some(s) => match (&s.report, s.verified) {
@@ -308,6 +323,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             rtone,
             &rdetail,
             None,
+            None,
         );
 
         let (btext, btone, bdetail) = match &app.last_boot {
@@ -328,7 +344,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 "Run the boot test to execute the game's code".to_string(),
             ),
         };
-        card(&mut cols[2], &p, "Runtime", &btext, btone, &bdetail, None);
+        card(&mut cols[2], &p, "Runtime", &btext, btone, &bdetail, None, None);
     });
     ui.add_space(theme::SPACE_M);
 
@@ -474,7 +490,9 @@ fn card(
     tone: Tone,
     detail: &str,
     note: Option<&str>,
-) {
+    action: Option<(&str, bool, &str)>,
+) -> bool {
+    let mut clicked = false;
     widgets::section(ui, p, title, |ui| {
         ui.set_min_height(CARD_BODY);
         ui.label(
@@ -488,7 +506,17 @@ fn card(
             ui.add_space(2.0);
             ui.label(crate::i18n::text(note).size(12.5).color(p.muted));
         }
+        if let Some((label, enabled, hover)) = action {
+            ui.add_space(theme::SPACE_XS);
+            if widgets::button(ui, p, label, enabled)
+                .on_hover_text(crate::i18n::tr(hover))
+                .clicked()
+            {
+                clicked = true;
+            }
+        }
     });
+    clicked
 }
 
 /// The Overview's save/mod/cheat summary is display-only, but reading it walks
