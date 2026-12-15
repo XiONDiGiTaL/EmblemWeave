@@ -331,6 +331,7 @@ mod platform {
         String::from_utf8_lossy(&bytes[..end]).trim().to_string()
     }
 
+    /// The caller must use a `T` for which an all-zero bit pattern is valid.
     unsafe fn enumerate_retry<T: Copy>(
         mut query: impl FnMut(&mut u32, *mut T) -> i32,
     ) -> Vec<T> {
@@ -343,7 +344,9 @@ mod platform {
             if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
                 return Vec::new();
             }
-            let mut values: Vec<T> = (0..count).map(|_| std::mem::zeroed()).collect();
+            let mut values: Vec<T> = (0..count)
+                .map(|_| unsafe { std::mem::zeroed() })
+                .collect();
             let status = query(&mut count, values.as_mut_ptr());
             if status == VK_SUCCESS {
                 if count as usize > values.len() {
@@ -366,7 +369,7 @@ mod platform {
         let Some(enumerate) = enumerate else {
             return Vec::new();
         };
-        let mut props = enumerate_retry(|count, values| {
+        let mut props = enumerate_retry(|count, values| unsafe {
             enumerate(device, ptr::null(), count, values)
         });
         if props.is_empty() {
@@ -500,7 +503,7 @@ mod platform {
         }
 
         let mut out = Vec::new();
-        let physical = enumerate_retry(|count, devices| {
+        let physical = enumerate_retry(|count, devices| unsafe {
             enumerate(instance, count, devices)
         });
         for dev in physical {
@@ -597,8 +600,10 @@ mod platform {
                         }
                         4 => {
                             *count = 2;
-                            output.write(11);
-                            output.add(1).write(22);
+                            unsafe {
+                                output.write(11);
+                                output.add(1).write(22);
+                            }
                             VK_SUCCESS
                         }
                         _ => unreachable!(),
