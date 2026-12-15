@@ -114,6 +114,16 @@ static GPU_PROFILE_CACHE: Mutex<GpuProfileCache> = Mutex::new(GpuProfileCache {
 });
 
 const GPU_SCAN_TTL: Duration = Duration::from_secs(30);
+const GPU_EMPTY_SCAN_RETRY: Duration = Duration::from_secs(3);
+
+fn scan_due(last_scan: Option<Instant>, empty: bool, now: Instant) -> bool {
+    let ttl = if empty {
+        GPU_EMPTY_SCAN_RETRY
+    } else {
+        GPU_SCAN_TTL
+    };
+    last_scan.is_some_and(|last| now.saturating_duration_since(last) >= ttl)
+}
 
 /// The list for this launcher run, or `None` while the scan has not completed yet.
 /// First call does a synchronous scan (like the Mods page). Subsequent calls return
@@ -124,10 +134,10 @@ const GPU_SCAN_TTL: Duration = Duration::from_secs(30);
 pub fn cached() -> Option<Arc<[Device]>> {
     let mut cache = GPU_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot
-    let should_rescan = cache.devices.is_some()
-        && cache
-            .last_scan
-            .is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
+    let should_rescan = cache
+        .devices
+        .as_ref()
+        .is_some_and(|devices| scan_due(cache.last_scan, devices.is_empty(), Instant::now()))
         && !cache.scan_started;
     if should_rescan {
         start_background_scan(&mut cache);
@@ -153,10 +163,10 @@ pub fn cached() -> Option<Arc<[Device]>> {
 pub fn cached_profiles() -> Option<Arc<[Profile]>> {
     let mut cache = GPU_PROFILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     // Check TTL and trigger background rescan BEFORE cloning the snapshot.
-    let should_rescan = cache.profiles.is_some()
-        && cache
-            .last_scan
-            .is_some_and(|last| last.elapsed() >= GPU_SCAN_TTL)
+    let should_rescan = cache
+        .profiles
+        .as_ref()
+        .is_some_and(|profiles| scan_due(cache.last_scan, profiles.is_empty(), Instant::now()))
         && !cache.scan_started;
     if should_rescan {
         start_background_profile_scan(&mut cache);
@@ -214,6 +224,9 @@ mod platform {
     type VkPhysicalDevice = *mut c_void;
 
     const VK_SUCCESS: i32 = 0;
+    const VK_INCOMPLETE: i32 = 5;
+    const MAX_ENUMERATED_ITEMS: u32 = 4096;
+    const ENUMERATION_RETRIES: usize = 3;
     const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
     const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
     const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2: u32 = 1000059006;
@@ -328,6 +341,33 @@ mod platform {
         String::from_utf8_lossy(&bytes[..end]).trim().to_string()
     }
 
+    /// The caller must use a `T` for which an all-zero bit pattern is valid.
+    unsafe fn enumerate_retry<T: Copy>(mut query: impl FnMut(&mut u32, *mut T) -> i32) -> Vec<T> {
+        for _ in 0..ENUMERATION_RETRIES {
+            let mut count = 0u32;
+            let status = query(&mut count, ptr::null_mut());
+            if status == VK_INCOMPLETE {
+                continue;
+            }
+            if status != VK_SUCCESS || count == 0 || count > MAX_ENUMERATED_ITEMS {
+                return Vec::new();
+            }
+            let mut values: Vec<T> = (0..count).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let status = query(&mut count, values.as_mut_ptr());
+            if status == VK_SUCCESS {
+                if count as usize > values.len() {
+                    return Vec::new();
+                }
+                values.truncate(count as usize);
+                return values;
+            }
+            if status != VK_INCOMPLETE {
+                return Vec::new();
+            }
+        }
+        Vec::new()
+    }
+
     unsafe fn extensions(
         device: VkPhysicalDevice,
         enumerate: Option<EnumerateDeviceExtensionProperties>,
@@ -335,15 +375,12 @@ mod platform {
         let Some(enumerate) = enumerate else {
             return Vec::new();
         };
-        let mut count = 0u32;
-        if enumerate(device, ptr::null(), &mut count, ptr::null_mut()) != VK_SUCCESS || count == 0 {
+        let props = enumerate_retry(|count, values| unsafe {
+            enumerate(device, ptr::null(), count, values)
+        });
+        if props.is_empty() {
             return Vec::new();
         }
-        let mut props: Vec<VkExtensionProperties> = vec![std::mem::zeroed(); count as usize];
-        if enumerate(device, ptr::null(), &mut count, props.as_mut_ptr()) != VK_SUCCESS {
-            return Vec::new();
-        }
-        props.truncate(count as usize);
         let mut out: Vec<String> = props
             .iter()
             .map(|p| c_name(&p.extension_name))
@@ -471,81 +508,147 @@ mod platform {
             return Vec::new();
         }
 
-        let mut count = 0u32;
         let mut out = Vec::new();
-        if enumerate(instance, &mut count, ptr::null_mut()) == VK_SUCCESS && count > 0 {
-            let mut physical = vec![ptr::null_mut(); count as usize];
-            if enumerate(instance, &mut count, physical.as_mut_ptr()) == VK_SUCCESS {
-                physical.truncate(count as usize);
-                for dev in physical {
-                    let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
-                    properties(dev, &mut props);
-                    if props.api_version < VK_API_VERSION_1_3 || props.device_type == 4 {
-                        continue;
-                    }
-                    let name = c_name(&props.device_name);
-                    if name.is_empty() {
-                        continue;
-                    }
-                    let mut mem: VkPhysicalDeviceMemoryProperties = std::mem::zeroed();
-                    memory(dev, &mut mem);
-                    let ext = extensions(dev, extension_fn);
-                    let budget_capable = ext
-                        .iter()
-                        .any(|e| e.eq_ignore_ascii_case("VK_EXT_memory_budget"));
-                    let mut budget: VkPhysicalDeviceMemoryBudgetProperties = std::mem::zeroed();
-                    let mut budget_ok = false;
-                    if budget_capable {
-                        if let Some(query) = query_memory {
-                            budget.s_type =
-                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-                            let mut mp: VkPhysicalDeviceMemoryProperties2 = std::mem::zeroed();
-                            mp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-                            mp.p_next = &mut budget as *mut _ as *mut c_void;
-                            query(dev, &mut mp);
-                            budget_ok = true;
-                        }
-                    }
-                    let heap_count = mem.memory_heap_count.min(VK_MAX_MEMORY_HEAPS as u32) as usize;
-                    let mut heaps = Vec::with_capacity(heap_count);
-                    for (i, heap) in mem.memory_heaps[..heap_count].iter().enumerate() {
-                        heaps.push(Heap {
-                            size_mb: mib(heap.size),
-                            device_local: heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0,
-                            budget_mb: budget_ok.then(|| mib(budget.heap_budget[i])),
-                            usage_mb: budget_ok.then(|| mib(budget.heap_usage[i])),
-                        });
-                    }
-                    let vram = heaps
-                        .iter()
-                        .filter(|h| h.device_local)
-                        .map(|h| h.size_mb)
-                        .max()
-                        .unwrap_or(0);
-                    let av1_decode = ext
-                        .iter()
-                        .any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
-                    let vendor_id = props.vendor_id;
-                    out.push(Profile {
-                        device: Device {
-                            name,
-                            kind: kind(props.device_type),
-                            vram_mb: vram,
-                            av1_decode,
-                        },
-                        vendor: vendor_name(vendor_id),
-                        vendor_id,
-                        device_id: props.device_id,
-                        api_version: api_version(props.api_version),
-                        driver: driver_version(vendor_id, props.driver_version),
-                        extensions: ext,
-                        heaps,
-                    });
+        let physical =
+            enumerate_retry(|count, devices| unsafe { enumerate(instance, count, devices) });
+        for dev in physical {
+            let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
+            properties(dev, &mut props);
+            if props.api_version < VK_API_VERSION_1_3 || props.device_type == 4 {
+                continue;
+            }
+            let name = c_name(&props.device_name);
+            if name.is_empty() {
+                continue;
+            }
+            let mut mem: VkPhysicalDeviceMemoryProperties = std::mem::zeroed();
+            memory(dev, &mut mem);
+            let ext = extensions(dev, extension_fn);
+            let budget_capable = ext
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case("VK_EXT_memory_budget"));
+            let mut budget: VkPhysicalDeviceMemoryBudgetProperties = std::mem::zeroed();
+            let mut budget_ok = false;
+            if budget_capable {
+                if let Some(query) = query_memory {
+                    budget.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+                    let mut mp: VkPhysicalDeviceMemoryProperties2 = std::mem::zeroed();
+                    mp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+                    mp.p_next = &mut budget as *mut _ as *mut c_void;
+                    query(dev, &mut mp);
+                    budget_ok = true;
                 }
             }
+            let heap_count = mem.memory_heap_count.min(VK_MAX_MEMORY_HEAPS as u32) as usize;
+            let mut heaps = Vec::with_capacity(heap_count);
+            for (i, heap) in mem.memory_heaps[..heap_count].iter().enumerate() {
+                heaps.push(Heap {
+                    size_mb: mib(heap.size),
+                    device_local: heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0,
+                    budget_mb: budget_ok.then(|| mib(budget.heap_budget[i])),
+                    usage_mb: budget_ok.then(|| mib(budget.heap_usage[i])),
+                });
+            }
+            let vram = heaps
+                .iter()
+                .filter(|h| h.device_local)
+                .map(|h| h.size_mb)
+                .max()
+                .unwrap_or(0);
+            let av1_decode = ext
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
+            let vendor_id = props.vendor_id;
+            out.push(Profile {
+                device: Device {
+                    name,
+                    kind: kind(props.device_type),
+                    vram_mb: vram,
+                    av1_decode,
+                },
+                vendor: vendor_name(vendor_id),
+                vendor_id,
+                device_id: props.device_id,
+                api_version: api_version(props.api_version),
+                driver: driver_version(vendor_id, props.driver_version),
+                extensions: ext,
+                heaps,
+            });
         }
         destroy(instance, ptr::null());
         out
+    }
+
+    #[cfg(test)]
+    mod enumeration_tests {
+        use super::*;
+
+        #[test]
+        fn retries_when_the_list_changes_between_count_and_fill() {
+            let mut calls = 0usize;
+            let values = unsafe {
+                enumerate_retry::<u32>(|count, output| {
+                    calls += 1;
+                    match calls {
+                        1 => {
+                            *count = 1;
+                            VK_SUCCESS
+                        }
+                        2 => {
+                            *count = 2;
+                            VK_INCOMPLETE
+                        }
+                        3 => {
+                            *count = 2;
+                            VK_SUCCESS
+                        }
+                        4 => {
+                            *count = 2;
+                            unsafe {
+                                output.write(11);
+                                output.add(1).write(22);
+                            }
+                            VK_SUCCESS
+                        }
+                        _ => unreachable!(),
+                    }
+                })
+            };
+            assert_eq!(values, [11, 22]);
+            assert_eq!(calls, 4);
+        }
+
+        #[test]
+        fn stops_after_a_bounded_number_of_incomplete_results() {
+            let mut calls = 0usize;
+            let values = unsafe {
+                enumerate_retry::<u32>(|count, _| {
+                    calls += 1;
+                    if calls % 2 == 1 {
+                        *count = 1;
+                        VK_SUCCESS
+                    } else {
+                        VK_INCOMPLETE
+                    }
+                })
+            };
+            assert!(values.is_empty());
+            assert_eq!(calls, ENUMERATION_RETRIES * 2);
+        }
+
+        #[test]
+        fn refuses_unreasonable_driver_reported_counts() {
+            let mut calls = 0usize;
+            let values = unsafe {
+                enumerate_retry::<u32>(|count, _| {
+                    calls += 1;
+                    *count = MAX_ENUMERATED_ITEMS + 1;
+                    VK_SUCCESS
+                })
+            };
+            assert!(values.is_empty());
+            assert_eq!(calls, 1);
+        }
     }
 }
 
@@ -594,6 +697,47 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_retry_tests {
+    use super::scan_due;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn empty_gpu_scans_retry_before_the_normal_cache_expires() {
+        let scanned = Instant::now();
+        assert!(!scan_due(
+            Some(scanned),
+            true,
+            scanned + Duration::from_secs(2)
+        ));
+        assert!(scan_due(
+            Some(scanned),
+            true,
+            scanned + Duration::from_secs(3)
+        ));
+    }
+
+    #[test]
+    fn successful_gpu_scans_keep_the_normal_cache_lifetime() {
+        let scanned = Instant::now();
+        assert!(!scan_due(
+            Some(scanned),
+            false,
+            scanned + Duration::from_secs(29)
+        ));
+        assert!(scan_due(
+            Some(scanned),
+            false,
+            scanned + Duration::from_secs(30)
+        ));
+    }
+
+    #[test]
+    fn a_scan_without_a_timestamp_is_not_due() {
+        assert!(!scan_due(None, true, Instant::now()));
     }
 }
 
