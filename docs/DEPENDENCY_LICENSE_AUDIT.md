@@ -8,7 +8,7 @@ is an inventory and distribution-compliance review, not legal advice. It does no
 ## Method
 
 - Read every `Cargo.toml` in the workspace and the direct dependency list in `Cargo.lock`.
-- Ran `cargo metadata --locked --format-version 1` against the locked tree: 450 packages, all with a declared license
+- Ran `cargo metadata --locked --format-version 1` against the locked tree: 440 packages, all with a declared license
   expression or license file.
 - Read the license files under `engine/fefw-recomp/runtime/third_party/`, `upscalers/ffmpeg/`, the root `LICENSE`, and
   `docs/LEGAL.md`, `docs/THIRD_PARTY.md`, and the translator notices under
@@ -46,15 +46,21 @@ Direct dependencies (workspace and launcher):
 | `winresource` | MIT | Windows icon/version resource | build-time only |
 | `windows-sys` | MIT OR Apache-2.0 | Win32 bindings | platform only |
 | `r-efi` (transitive, optional) | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Windows platform metadata | the permissive option is selected; no LGPL code is linked |
+| `accesskit_unix`, `accesskit_atspi_common` (vendored, Linux) | MIT OR Apache-2.0 | Linux accessibility adapter | statically linked; license files kept in `vendor/` |
+| `atspi`, `atspi-common`, `atspi-proxies` (vendored, Linux) | Apache-2.0 OR MIT | Linux AT-SPI bindings | statically linked; license files kept in `vendor/` |
+| `zbus-lockstep`, `zbus-lockstep-macros` (vendored, Linux) | MIT | Linux AT-SPI test support | statically linked; license files kept in `vendor/` |
+| `zbus` 6.6.0, `zbus_xml` 6.1.0, `zbus_macros` 6.6.0 (Linux) | MIT | Linux D-Bus transport | statically linked |
 
-`cargo metadata` counts for the locked tree: 450 packages. The most common expressions are 205 `MIT OR Apache-2.0`,
-98 `MIT`, 46 `Apache-2.0 OR MIT`, 13 `Apache-2.0`, 13 `MIT/Apache-2.0`, 10 `Unlicense OR MIT`, 9
+`cargo metadata` counts for the locked tree: 440 packages. The most common expressions are 202 `MIT OR Apache-2.0`,
+96 `MIT`, 41 `Apache-2.0 OR MIT`, 13 `Apache-2.0`, 13 `MIT/Apache-2.0`, 10 `Unlicense OR MIT`, 9
 `Zlib OR Apache-2.0 OR MIT`, 6 `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`, 6
 `MIT OR Apache-2.0 OR Zlib`, 4 `Unicode-3.0`, and 6 workspace crates under `GPL-3.0-only`. No package had an empty
 license field and no `license_file` fallback was needed. `Unlicense OR MIT` packages (`aho-corasick`,
 `byteorder-lite`, `jiff`, `jiff-core`, `jiff-static`, `jiff-tzdb`, `jiff-tzdb-platform`, `memchr`, `walkdir`,
 `winapi-util`) can be used under MIT. The `r-efi` expression offers a permissive option; retain the chosen option in
-any future notice file.
+any future notice file. The seven vendored Linux accessibility crates are local `zbus` 6 ports with their upstream
+license files retained under `vendor/`; provenance and local changes are recorded in `vendor/README.md` and each
+crate's `PATCHES.md`.
 
 The workspace itself is `GPL-3.0-only` (`Cargo.toml` and `LICENSE`). The launcher and every shipped Rust crate are
 statically linked into `EmblemWeave.exe`, so the GPL applies to the combined launcher distribution. Source is provided

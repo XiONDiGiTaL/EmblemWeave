@@ -8,6 +8,15 @@ members = [
     "crates/ew-gfx",
     "apps/emblemweave",
 ]
+exclude = [
+    "vendor/accesskit_atspi_common",
+    "vendor/accesskit_unix",
+    "vendor/atspi",
+    "vendor/atspi-common",
+    "vendor/atspi-proxies",
+    "vendor/zbus-lockstep",
+    "vendor/zbus-lockstep-macros",
+]
 
 [workspace.package]
 version = "0.1.47"
@@ -33,3 +42,13 @@ ew-gfx = { path = "crates/ew-gfx" }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Local zbus 6 ports of the Linux accessibility stack; see vendor/README.md.
+[patch.crates-io]
+accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
+accesskit_unix = { path = "vendor/accesskit_unix" }
+atspi = { path = "vendor/atspi" }
+atspi-common = { path = "vendor/atspi-common" }
+atspi-proxies = { path = "vendor/atspi-proxies" }
+zbus-lockstep = { path = "vendor/zbus-lockstep" }
+zbus-lockstep-macros = { path = "vendor/zbus-lockstep-macros" }

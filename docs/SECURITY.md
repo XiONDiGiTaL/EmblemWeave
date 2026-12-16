@@ -67,10 +67,10 @@ The release zip is not code-signed; instead its `sha256` is published in every r
 so the strongest check is to build the same binary yourself (`cargo build --release -p emblemweave`) and compare.
 Security reports are welcome through the repository's **Security** tab as a private advisory.
 
-## Unmaintained dependency notices
+## Dependency advisories
 
-Three RustSec informational advisories name crates in `Cargo.lock`: `zvariant`, `zvariant_derive` and `zbus_names`
-on Linux through AccessKit's accessibility stack. None is a known vulnerability and none has a patched release.
-The earlier `chrono` notice on Windows was removed with the switch from `rars` to `rar-reader`, which has no
-`chrono` dependency. [DEPENDENCY_ADVISORIES.md](DEPENDENCY_ADVISORIES.md) records the dependency paths, the
-removal options checked, and the upstream changes that block clearing the remaining three.
+No RustSec/OSV advisory remains open on `Cargo.lock`. The `chrono` notice on Windows was removed with the switch
+from `rars` to `rar-reader`, which has no `chrono` dependency. The `zvariant`, `zvariant_derive` and `zbus_names`
+notices on Linux were removed by porting the Linux accessibility crates to `zbus` 6 under `vendor/`; the port's
+provenance, local changes and validation are recorded in [DEPENDENCY_ADVISORIES.md](DEPENDENCY_ADVISORIES.md) and
+`vendor/README.md`.

@@ -3,29 +3,26 @@
 Date checked: 2026-12-16
 
 Scope: the RustSec/OSV unmaintained-crate notices reported on `Cargo.lock`, and
-the dependency changes that could remove them. This is a maintenance review,
-not a vulnerability report.
+the dependency changes that removed them. This is a maintenance review, not a
+vulnerability report.
 
 ## Summary
 
-Three entries remain. All three are informational `unmaintained` notices from
-the Linux accessibility stack. None names a known vulnerability, and none has a
-patched standalone release.
+No RustSec/OSV advisory remains open on `Cargo.lock`. Four informational
+`unmaintained` notices were found on 2026-12-16. None named a known
+vulnerability, and none had a patched standalone release.
 
-| Advisory | Crate | Locked | Enters through | Built on | Fixed version |
-| --- | --- | --- | --- | --- | --- |
-| RUSTSEC-2026-0370 | `zvariant` | 5.15.1 | `zbus` 5.19.0 (Linux accessibility) | Linux only | None; merged into `zbus` 6.0.0 |
-| RUSTSEC-2026-0371 | `zbus_names` | 4.3.5 | `zbus` 5.19.0 (Linux accessibility) | Linux only | None; merged into `zbus` 6.0.0 |
-| RUSTSEC-2026-0372 | `zvariant_derive` | 5.15.1 | `zvariant` 5.15.1 (Linux accessibility) | Linux only | None; merged into `zbus` 6.0.0 |
+| Advisory | Crate | Was locked | Enters through | Resolution |
+| --- | --- | --- | --- | --- |
+| RUSTSEC-2026-0543 | `chrono` | 0.4.46 | `rars` 0.13.4 (Windows) | Replaced `rars` with `rar-reader` |
+| RUSTSEC-2026-0370 | `zvariant` | 5.15.1 | `zbus` 5.19.0 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
+| RUSTSEC-2026-0371 | `zbus_names` | 4.3.5 | `zbus` 5.19.0 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
+| RUSTSEC-2026-0372 | `zvariant_derive` | 5.15.1 | `zvariant` 5.15.1 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 
-The fourth notice found on 2026-12-16, RUSTSEC-2026-0543 (`chrono` 0.4.46
-through `rars` 0.13.4 on Windows), was removed from the build and the lockfile
-by replacing `rars` with `rar-reader`. It is fixed once this change is on
-`main`.
-
-`Cargo.lock` includes dependencies for every target, so `cargo audit` and
-OSV-Scanner see all three on both platforms even though the Windows build does
-not compile the `zbus` crates. The alerts stay open and visible; they are not
+`Cargo.lock` no longer contains `chrono`, `rars`, `zvariant`,
+`zvariant_derive`, `zbus_names` or `zbus` 5. It resolves `zbus` 6.6.0,
+`zbus_xml` 6.1.0 and `zbus_macros` 6.6.0. `cargo audit --deny yanked` reports
+zero findings. No advisory is ignored in `.cargo/audit.toml`, and no alert was
 dismissed or suppressed.
 
 ## Resolved: `chrono` through `rars` (Windows)
@@ -56,9 +53,9 @@ compression, or a few rare RAR filter programs. Such entries are refused with
 an "unsupported RAR feature" message rather than extracted incorrectly. RAR 5
 solid archives are supported.
 
-## `zvariant`, `zvariant_derive` and `zbus_names` through AccessKit (Linux)
+## Resolved: `zvariant`, `zvariant_derive` and `zbus_names` through AccessKit (Linux)
 
-Dependency path:
+Dependency path before the fix:
 
 ```text
 emblemweave
@@ -73,10 +70,10 @@ emblemweave
                 -> zbus_names 4.3.5
 ```
 
-The three crates were merged into `zbus` 6.0.0 (latest 6.6.0). Standalone
-releases have no patched version.
+The three crates were merged into `zbus` 6.0.0. Standalone releases have no
+patched version.
 
-What was checked:
+Upstream status checked on 2026-12-16:
 
 - Latest `accesskit_unix` is 0.24.2 (2026-12-06); it still depends on
   `atspi ^0.29` and `zbus ^5.19`.
@@ -84,30 +81,71 @@ What was checked:
   still depend on `zbus ^5.5` and `zvariant ^5.2` / `zbus_names ^4.1.1`.
 - Latest `eframe` and `egui-winit` are 0.38.1 (2026-12-15); `egui-winit` still
   depends on `accesskit_winit ^0.34.2`, which selects `accesskit_unix` 0.24.2 on
-  Linux. A patch-version update does not change this chain.
+  Linux.
 - AccessKit tracks the `zbus` 6 migration in open issue
   [AccessKit/accesskit#881](https://github.com/AccessKit/accesskit/issues/881)
   (opened 2026-12-01). No release with that migration exists yet.
-- **Removing the `accesskit` feature from `eframe`:** a temporary manifest with
-  the same `eframe` features minus `accesskit` resolved without
-  `accesskit_unix`, `atspi`, `zbus`, `zvariant`, `zvariant_derive` or
-  `zbus_names`. This is technically possible, but it removes the AccessKit
+- Removing the `accesskit` feature from `eframe` would remove the AccessKit
   winit adapter, so Windows UI Automation and Linux AT-SPI screen-reader
-  support stop receiving UI updates. The launcher deliberately enables
-  `accesskit` for that support, so this is not a compatible removal.
-- Making `accesskit` Windows-only would still remove Linux screen-reader
-  support and is not a clean cross-platform fix.
-- Vendoring or locally patching `accesskit_unix`, `accesskit_atspi_common` and
-  the `atspi` crates onto `zbus` 6 would clear the alerts, but it requires
-  carrying a multi-crate breaking fork. It is not adopted while an upstream
-  migration is pending.
+  support would stop receiving UI updates. The launcher deliberately enables
+  `accesskit`, so this is not a compatible removal.
 
-**Upstream blockers:**
+### Local `zbus` 6 port
 
-1. `accesskit_unix` / `accesskit_atspi_common` must move to `zbus` 6.
-2. The `atspi` crates they depend on must move to `zbus` 6 and replace the
-   standalone `zvariant` / `zbus_names` namespaces.
-3. `egui-winit` / `eframe` must pick up those releases.
+`vendor/` carries seven crates ported to `zbus` 6, based on the port published
+in `axxa-dev/Peersus` at commit
+`bb7847d5ab92d108df631893f77f8b318235b7cb`:
+
+- `accesskit_unix` 0.24.2 and `accesskit_atspi_common` 0.21.2
+- `atspi`, `atspi-common` and `atspi-proxies` 0.29.0 / 0.13.0 / 0.13.0
+- `zbus-lockstep` and `zbus-lockstep-macros` 0.5.2
+
+`Cargo.toml` excludes `vendor/*` from the workspace and maps each crate through
+`[patch.crates-io]`. `vendor/README.md` and each crate's `PATCHES.md` record
+the upstream revisions, licenses and local changes. The license files remain
+in each vendored crate directory.
+
+Local corrections on top of the Peersus port:
+
+- `atspi-proxies`: the `Value` interface error name stays `"Value"` instead of
+  the accidental `"Variant"` rename.
+- `accesskit_unix`: `emit_cache_signal` passes the cache item directly as the
+  signal body. In `zbus` 6, a one-element tuple around a structure adds an
+  extra structure to the signature.
+- `atspi-common`: the Qt event tests pass `&qt` directly for the same reason.
+- `accesskit_unix`: the private-bus registration test is gated by
+  `EMBLEMWEAVE_ISOLATED_A11Y_TEST=1`.
+
+Dependency path after the change:
+
+```text
+emblemweave
+  -> eframe 0.38
+    -> egui-winit 0.38
+      -> accesskit_winit 0.34.3 (Linux)
+        -> accesskit_unix 0.24.2 (vendor/)
+          -> accesskit_atspi_common 0.21.2 (vendor/)
+          -> atspi 0.29.0 (vendor/)
+            -> atspi-common 0.13.0 / atspi-proxies 0.13.0 (vendor/)
+              -> zbus 6.6.0
+                -> zbus_xml 6.1.0
+                -> zbus_macros 6.6.0
+```
+
+`Cargo.lock` now lists 440 packages.
+
+### Validation
+
+- Windows: `cargo check -p emblemweave` passes.
+- Linux (`rust:1-bookworm`): `cargo check -p emblemweave --locked` passes.
+- `cargo audit --deny yanked`: passes with zero findings.
+- Vendored crate unit tests pass: `atspi-common` 1141, `accesskit_unix` 5
+  (2 ignored private-bus tests), `accesskit_atspi_common` 7, `atspi-proxies` 1,
+  `zbus-lockstep` 23, `zbus-lockstep-macros` 0.
+- Both ignored `accesskit_unix` private-bus tests pass under `dbus-run-session`
+  with `EMBLEMWEAVE_ISOLATED_A11Y_TEST=1`: registration embeds once, and the
+  `Cache.AddAccessible` signal body has the single `CacheItem` structure
+  signature.
 
 ## Re-check triggers
 
@@ -118,16 +156,17 @@ Re-review this page when any of these changes:
 - an `atspi` release moves to `zbus` 6;
 - `eframe` / `egui-winit` updates its `accesskit_winit` requirement.
 
-After the matching upgrade, remove the affected comments and re-run
-`cargo audit --deny yanked`, `cargo fmt --all -- --check`, the workspace build
-checks, and the OSV-Scanner workflow.
+After the matching upstream upgrade, remove the `[patch.crates-io]` entries
+and `vendor/` crates, then re-run `cargo audit --deny yanked`,
+`cargo fmt --all -- --check`, the workspace build checks, and the OSV-Scanner
+workflow.
 
 ## References
 
 - [RUSTSEC-2026-0543 (chrono, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0543)
-- [RUSTSEC-2026-0370 (zvariant)](https://rustsec.org/advisories/RUSTSEC-2026-0370)
-- [RUSTSEC-2026-0371 (zbus_names)](https://rustsec.org/advisories/RUSTSEC-2026-0371)
-- [RUSTSEC-2026-0372 (zvariant_derive)](https://rustsec.org/advisories/RUSTSEC-2026-0372)
+- [RUSTSEC-2026-0370 (zvariant, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0370)
+- [RUSTSEC-2026-0371 (zbus_names, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0371)
+- [RUSTSEC-2026-0372 (zvariant_derive, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0372)
 - [AccessKit zbus 6 migration issue #881](https://github.com/AccessKit/accesskit/issues/881)
 - [rar-reader](https://crates.io/crates/rar-reader)
 - [zbus](https://crates.io/crates/zbus)

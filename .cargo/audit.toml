@@ -5,9 +5,9 @@
 # `cargo audit --deny yanked` from the repository root, so this file applies
 # to it without any extra flag.
 #
-# No advisory is ignored. The remaining unmaintained notices come from the
-# Linux accessibility stack and have upstream blockers recorded in
-# docs/DEPENDENCY_ADVISORIES.md.
+# No advisory is ignored. The lockfile currently has no open advisories; the
+# Linux accessibility crates are locally ported to zbus 6 under vendor/ as
+# recorded in docs/DEPENDENCY_ADVISORIES.md.
 
 [advisories]
 ignore = []

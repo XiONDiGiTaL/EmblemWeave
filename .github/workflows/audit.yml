@@ -7,10 +7,9 @@ name: Audit
 # is a path of its own so that adding or removing an entry starts a run, and the
 # result of the change is visible before it merges.
 #
-# A vulnerable crate, or a yanked one, fails the job. Unmaintained warnings
-# stay warnings: zbus_names, zvariant and zvariant_derive come from the Linux
-# accessibility stack (eframe -> accesskit_unix -> atspi). Their upstream
-# blockers are recorded in docs/DEPENDENCY_ADVISORIES.md.
+# A vulnerable crate, or a yanked one, fails the job. The lockfile currently
+# has no open advisories: the Linux accessibility crates are locally ported to
+# zbus 6 under vendor/, as recorded in docs/DEPENDENCY_ADVISORIES.md.
 on:
   push:
     branches: [main]
