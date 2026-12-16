@@ -142,6 +142,15 @@ impl Ui {
     }
 }
 
+/// The shared unit state files live in the cheats folder beside the Atmosphere codes. They are not code lists, so the
+/// page must not list them as files that failed to parse.
+fn is_unit_state_file(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "units.txt" | "units-meta.txt" | "units-scan.txt"
+    )
+}
+
 fn load(ui_state: &mut Ui, dir: &std::path::Path) {
     ui_state.files.clear();
     ui_state.tables.clear();
@@ -161,6 +170,9 @@ fn load(ui_state: &mut Ui, dir: &std::path::Path) {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        if ext == "txt" && is_unit_state_file(&name) {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -1837,5 +1849,39 @@ mod tests {
         let labels = unit_labels(&[(0x4000, 0x1234_5678)], &HashMap::new(), &seen);
         assert_eq!(labels[0].max_hp, 12);
         assert_eq!(labels[0].name, "Unknown Unit");
+    }
+
+    /// The shared unit state files sit in the same folder as the Atmosphere codes. They must not be listed as cheat files
+    /// with a parse error; ordinary .txt code files beside them still load.
+    #[test]
+    fn load_skips_the_shared_unit_state_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "ew-cheats-load-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("units.txt"),
+            "# EmblemWeave unit cheats.\npid 1234\n0x7800000000 10 10 5 400 0 0\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("units-meta.txt"), "# person-id max-hp name\n0x29c382bc 48 Hong Hua\n").unwrap();
+        std::fs::write(dir.join("UNITS-SCAN.TXT"), "scan\n").unwrap();
+        std::fs::write(
+            dir.join("player.txt"),
+            "[Keep Unit Alive]\n04000000 00000000 00000001\n",
+        )
+        .unwrap();
+
+        let mut ui = Ui::default();
+        load(&mut ui, &dir);
+        assert_eq!(ui.files.len(), 1);
+        assert_eq!(ui.files[0].name, "player.txt");
+        assert!(ui.files[0].error.is_none());
+        assert_eq!(ui.files[0].codes.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
