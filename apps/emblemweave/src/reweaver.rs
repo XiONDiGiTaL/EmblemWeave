@@ -630,8 +630,14 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<(), String> {
         }
         let mut out = std::fs::File::create(&dest)
             .map_err(|e| format!("creating {}: {e}", dest.display()))?;
-        let n = io::copy(&mut entry, &mut out)
+        let mut limited = std::io::Read::take(&mut entry, declared.saturating_add(1));
+        let n = io::copy(&mut limited, &mut out)
             .map_err(|e| format!("extracting {}: {e}", dest.display()))?;
+        if n > declared {
+            return Err(format!(
+                "the archive entry {name} is larger than its declared size"
+            ));
+        }
         written = written.saturating_add(n);
         if written > MAX_UNPACKED_BYTES {
             return Err("the archive expands to more than expected".into());

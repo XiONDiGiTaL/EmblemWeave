@@ -397,8 +397,12 @@ fn unpack_verified(archive: &Path, release: &Release, expected: &str) -> Result<
         .parent()
         .ok_or("the download has no folder")?
         .join("payload");
-    extract_archive(archive, &staged, payload())?;
-    validate_payload(&staged, release, payload())?;
+    if let Err(e) = extract_archive(archive, &staged, payload())
+        .and_then(|_| validate_payload(&staged, release, payload()))
+    {
+        let _ = fs::remove_dir_all(&staged);
+        return Err(e);
+    }
     Ok(staged)
 }
 
@@ -488,9 +492,13 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
                 .map_err(|e| format!("creating {}: {e}", parent.display()))?;
         }
         let mut bytes = Vec::with_capacity(size as usize);
-        entry
+        let mut limited = std::io::Read::take(&mut entry, size.saturating_add(1));
+        limited
             .read_to_end(&mut bytes)
             .map_err(|e| format!("reading {raw}: {e}"))?;
+        if bytes.len() as u64 > size {
+            return Err(format!("{raw} is larger than its declared size"));
+        }
         if bytes.len() as u64 != size {
             return Err(format!("{raw} ended before its declared size"));
         }
@@ -615,9 +623,13 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
                 .map_err(|e| format!("creating {}: {e}", parent.display()))?;
         }
         let mut bytes = Vec::with_capacity(size as usize);
-        entry
+        let mut limited = std::io::Read::take(&mut entry, size.saturating_add(1));
+        limited
             .read_to_end(&mut bytes)
             .map_err(|e| format!("reading {raw}: {e}"))?;
+        if bytes.len() as u64 > size {
+            return Err(format!("{raw} is larger than its declared size"));
+        }
         if bytes.len() as u64 != size {
             return Err(format!("{raw} ended before its declared size"));
         }
@@ -1457,6 +1469,20 @@ mod tests {
             .collect();
         assert_eq!(names, ["TrinityCore"]);
         assert!(!removed.exists());
+    }
+
+    #[test]
+    fn a_rejected_payload_removes_the_staged_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root
+            .path()
+            .join(format!("release{}", payload().asset_suffix));
+        let sha = released_archive(&archive, "0.4.0");
+        let mut rel = release();
+        rel.asset.size = None;
+        let error = unpack_verified(&archive, &rel, &sha).unwrap_err();
+        assert!(error.contains("version"), "{error}");
+        assert!(!root.path().join("payload").exists());
     }
 
     #[test]
