@@ -198,7 +198,7 @@ void apply_names_locked(Row* rows, size_t n) {
         }
         std::snprintf(r.name, sizeof r.name, "%s", it->second.first.c_str());
         r.save_max_hp = it->second.second;
-        if (it->second.second > r.max_hp) r.max_hp = it->second.second;
+        if (it->second.second < kInfiniteHp && it->second.second > r.max_hp) r.max_hp = it->second.second;
     }
 }
 
@@ -494,9 +494,11 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
         for (size_t i = 0; i < st().n; ++i) {
             if (st().rows[i].record != r.record) continue;
             // The address can be reused by another unit (a class intro becomes a battle): a highest HP seen for the previous
-            // person is not this person's maximum. Only the same person id may raise the stored maximum.
-            if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = r.hp;
-            if (r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
+            // person is not this person's maximum. Only the same person id may raise the stored maximum, and a held 999 is not
+            // a maximum: the hook can offer a copy while the switch holds the unit there.
+            const uint32_t seen = r.hp < kInfiniteHp ? r.hp : 0;
+            if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = seen;
+            if (seen > st().rows[i].max_hp) st().rows[i].max_hp = seen;
             st().rows[i].hp = r.hp;
             st().rows[i].level = r.level;
             st().rows[i].pid = r.pid;
@@ -506,7 +508,7 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
         }
         if (st().n == kMax) return;
         st().rows[st().n] = r;
-        st().rows[st().n].max_hp = r.hp;
+        st().rows[st().n].max_hp = r.hp < kInfiniteHp ? r.hp : 0;
         st().rows[st().n].source = 1;
         ++st().n;
         apply_names_locked(st().rows + st().n - 1, 1);
@@ -714,7 +716,7 @@ bool apply(size_t index, UnitAction what, std::string* err) {
             if (st().rows[i].record != row.record) continue;
             st().rows[i].hp = hp;
             st().rows[i].level = level;
-            if (hp > st().rows[i].max_hp) st().rows[i].max_hp = hp;
+            if (hp < kInfiniteHp && hp > st().rows[i].max_hp) st().rows[i].max_hp = hp;
             break;
         }
     }
@@ -747,11 +749,11 @@ size_t restore_hp(uint64_t record, std::string* err) {
             want = cur.max_hp;
             for (size_t i = 0; i < st().n; ++i) {
                 if (st().rows[i].record != record && !(cur.pid && st().rows[i].pid == cur.pid)) continue;
-                if (st().rows[i].max_hp > want) want = st().rows[i].max_hp;
+                if (st().rows[i].max_hp > want && st().rows[i].max_hp < kInfiniteHp) want = st().rows[i].max_hp;
             }
         }
     }
-    if (!want || want > 999) {
+    if (!want || want >= kInfiniteHp) {
         if (err) *err = "the maximum HP of this unit is not known; it is not in the save and the game has not shown it at full HP";
         return 0;
     }
@@ -793,7 +795,7 @@ size_t restore_hp(uint64_t record, std::string* err) {
                 if (st().rows[i].record == targets[k]) hit = true;
             if (!hit) continue;
             st().rows[i].hp = want;
-            if (want > st().rows[i].max_hp) st().rows[i].max_hp = want;
+            if (want < kInfiniteHp && want > st().rows[i].max_hp) st().rows[i].max_hp = want;
         }
     }
     NXLOG_I(kTag, "restore HP: record 0x%llx (pid 0x%x, %s) from %u to %u on %zu record(s)",
@@ -834,13 +836,13 @@ std::string encode_shared(uint32_t pid, const Row* rows, size_t n, const SharedR
     char line[160];
     for (size_t i = 0; i < n; ++i) {
         std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d\n", static_cast<unsigned long long>(rows[i].record), rows[i].hp,
-                      rows[i].max_hp, rows[i].level, exp_of(rows[i].record), rows[i].infinite_hp ? 1 : 0,
+                      rows[i].max_hp < kInfiniteHp ? rows[i].max_hp : 0, rows[i].level, exp_of(rows[i].record), rows[i].infinite_hp ? 1 : 0,
                       rows[i].quick_level ? 1 : 0);
         o << line;
     }
     for (size_t i = 0; i < nx; ++i) {
         std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d\n", static_cast<unsigned long long>(extra[i].record), extra[i].hp,
-                      extra[i].max_hp, extra[i].level, extra[i].exp, extra[i].infinite_hp ? 1 : 0, extra[i].quick_level ? 1 : 0);
+                      extra[i].max_hp < kInfiniteHp ? extra[i].max_hp : 0, extra[i].level, extra[i].exp, extra[i].infinite_hp ? 1 : 0, extra[i].quick_level ? 1 : 0);
         o << line;
     }
     return o.str();
@@ -872,7 +874,7 @@ bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* ou
         if (!(ls >> hp >> mx >> lv >> ex >> inf >> qk)) continue;
         if (!e.record || (e.record & 3) || lv < 1 || lv > 99 || hp > 999 || mx > 999) continue;
         e.hp = hp;
-        e.max_hp = mx;
+        e.max_hp = mx < kInfiniteHp ? mx : 0;   // 999 is the hold value, never a maximum
         e.level = lv;
         e.exp = ex;
         e.infinite_hp = inf != 0;

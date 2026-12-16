@@ -1424,7 +1424,8 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         app.cheats_ui
                             .unit_cheats
                             .insert(u.addr, [u.infinite_hp, u.quick_level]);
-                        if u.max_hp > 0 {
+                        // 999 is the held value of the Infinite HP switch, never a maximum; an older shared file could carry it.
+                        if u.max_hp > 0 && u.max_hp < cheats::unit::MAX_HP {
                             let max = app.cheats_ui.unit_max.entry(u.addr).or_insert(u.max_hp);
                             *max = (*max).max(u.max_hp);
                         }

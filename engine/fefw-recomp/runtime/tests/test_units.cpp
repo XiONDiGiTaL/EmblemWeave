@@ -195,6 +195,86 @@ NXTEST(find_units_keeps_a_defeated_unit_and_a_level_one_unit) {
     mem::shutdown();
 }
 
+NXTEST(a_held_999_is_never_recorded_as_maximum_hp) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+
+    const uint64_t group = object_at(0x8000);
+    const uint64_t first = object_at(0x1000);
+    make_unit(first, group, 0, object_at(0x9000), object_at(0x9100), 42, 34, 6, 527, 1);
+    const uint64_t record = first + units::kRecord;
+
+    const fs::path dir = fs::temp_directory_path() / ("nxrt-units-hold-" + std::to_string(static_cast<unsigned long>(std::rand())));
+    std::error_code ec;
+    fs::create_directories(dir / "cheats", ec);
+    {
+        std::ofstream f(dir / "fefw.ini");
+        f << "[fefw]\n";
+    }
+    {
+        // The launcher's table gives Theodora the save's maximum HP (34) under her person id (0x2a).
+        std::ofstream f(dir / "cheats" / "units-meta.txt");
+        f << "# person-id max-hp name\n0x2a 34 Theodora\n";
+    }
+    CHECK(nxrt::config_load_file((dir / "fefw.ini").string().c_str()));
+    units::clear();
+    CHECK(units::rescan());
+    for (int waited = 0; waited < 1000 && units::scanning(); ++waited)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(!units::scanning());
+
+    units::Row rows[units::kMax];
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].max_hp, 34u);
+
+    // Hold the unit at 999, as infinite HP does. The hook can offer it and an action can re-read it while held; neither may raise
+    // the remembered maximum to 999, or turning the switch off later would write 999 back as HP.
+    CHECK(units::set_switch(record, units::InfiniteHp, true));
+    put_u32(record + units::kHp, units::kInfiniteHp);
+    units::tick_switches();
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].hp, units::kInfiniteHp);
+    CHECK_EQ(rows[0].max_hp, 34u);
+
+    units::note_unit(first, 0x1213ab8);
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].max_hp, 34u);
+
+    CHECK(units::rescan());
+    for (int waited = 0; waited < 1000 && units::scanning(); ++waited)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(!units::scanning());
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].hp, units::kInfiniteHp);
+    CHECK_EQ(rows[0].max_hp, 34u);
+
+    std::string err;
+    CHECK(units::apply(0, units::UnitAction::LevelUp, &err));
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].max_hp, 34u);
+
+    // Switching off restores the real 34 HP, and the shared file carries 34 as the maximum, never 999.
+    CHECK(units::set_switch(record, units::InfiniteHp, false));
+    uint32_t hp = 0;
+    std::memcpy(&hp, reinterpret_cast<void*>(record + units::kHp), 4);
+    CHECK_EQ(hp, 34u);
+    std::string shared;
+    {
+        std::ifstream f(dir / "cheats" / "units.txt");
+        std::string line;
+        while (std::getline(f, line)) shared += line + "\n";
+    }
+    CHECK(shared.find(" 999 ") == std::string::npos);
+    CHECK(shared.find(" 34 34 7 ") != std::string::npos);
+
+    units::clear();
+    nxrt::config_clear();
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
 NXTEST(a_repeated_hook_offer_is_answered_from_the_recent_cache) {
     mem::shutdown();
     CHECK(mem::init());
