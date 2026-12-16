@@ -1,6 +1,6 @@
 # Dependency and licensing audit
 
-Date: 2026-11-22
+Date: 2026-12-16
 
 Scope: the launcher, Rust workspace, engine/runtime, shader translator, build tools and the Windows release package. This
 is an inventory and distribution-compliance review, not legal advice. It does not change engine dependencies.
@@ -8,7 +8,7 @@ is an inventory and distribution-compliance review, not legal advice. It does no
 ## Method
 
 - Read every `Cargo.toml` in the workspace and the direct dependency list in `Cargo.lock`.
-- Ran `cargo metadata --locked --format-version 1` against the locked tree: 464 packages, all with a declared license
+- Ran `cargo metadata --locked --format-version 1` against the locked tree: 450 packages, all with a declared license
   expression or license file.
 - Read the license files under `engine/fefw-recomp/runtime/third_party/`, `upscalers/ffmpeg/`, the root `LICENSE`, and
   `docs/LEGAL.md`, `docs/THIRD_PARTY.md`, and the translator notices under
@@ -47,12 +47,14 @@ Direct dependencies (workspace and launcher):
 | `windows-sys` | MIT OR Apache-2.0 | Win32 bindings | platform only |
 | `r-efi` (transitive, optional) | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Windows platform metadata | the permissive option is selected; no LGPL code is linked |
 
-`cargo metadata` counts for the locked tree: 464 packages. The most common expressions are 205 `MIT OR Apache-2.0`,
-110 `MIT`, 39 `Apache-2.0 OR MIT`, 18 `Unicode-3.0`, 15 `MIT/Apache-2.0`, 14 `Apache-2.0`, 7
-`Zlib OR Apache-2.0 OR MIT`, 7 `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`, and 6 workspace crates under
-`GPL-3.0-only`. No package had an empty license field and no `license_file` fallback was needed. `Unlicense OR MIT`
-packages (`aho-corasick`, `memchr`, `walkdir`, `winapi-util`, `termcolor`, `same-file`, `byteorder-lite`) can be used
-under MIT. The `r-efi` expression offers a permissive option; retain the chosen option in any future notice file.
+`cargo metadata` counts for the locked tree: 450 packages. The most common expressions are 205 `MIT OR Apache-2.0`,
+98 `MIT`, 46 `Apache-2.0 OR MIT`, 13 `Apache-2.0`, 13 `MIT/Apache-2.0`, 10 `Unlicense OR MIT`, 9
+`Zlib OR Apache-2.0 OR MIT`, 6 `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`, 6
+`MIT OR Apache-2.0 OR Zlib`, 4 `Unicode-3.0`, and 6 workspace crates under `GPL-3.0-only`. No package had an empty
+license field and no `license_file` fallback was needed. `Unlicense OR MIT` packages (`aho-corasick`,
+`byteorder-lite`, `jiff`, `jiff-core`, `jiff-static`, `jiff-tzdb`, `jiff-tzdb-platform`, `memchr`, `walkdir`,
+`winapi-util`) can be used under MIT. The `r-efi` expression offers a permissive option; retain the chosen option in
+any future notice file.
 
 The workspace itself is `GPL-3.0-only` (`Cargo.toml` and `LICENSE`). The launcher and every shipped Rust crate are
 statically linked into `EmblemWeave.exe`, so the GPL applies to the combined launcher distribution. Source is provided
