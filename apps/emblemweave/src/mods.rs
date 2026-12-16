@@ -805,8 +805,9 @@ fn seven_zip_by_crate(archive: &Path) -> bool {
     read_by_crate(archive, "7z")
 }
 
-/// A RAR is read by the `rars` crate on every system, so one reader serves both
-/// and the Windows `tar.exe` build no longer decides whether a RAR opens.
+/// A RAR is read by the `rar-reader` crate on every system, so one reader
+/// serves both and the Windows `tar.exe` build no longer decides whether a RAR
+/// opens.
 fn rar_by_crate(archive: &Path) -> bool {
     has_extension(archive, "rar")
 }
@@ -1195,23 +1196,32 @@ impl Unpack {
     }
 }
 
-/// A RAR read with the `rars` crate on every system: the checks
+/// The bounds `rar-reader` applies while it reads headers and data. They match
+/// [`EntryChecks`] so a compressed bomb is refused before it reaches the
+/// staging folder.
+fn rar_limits() -> rar_reader::Limits {
+    let mut limits = rar_reader::Limits::default();
+    limits.max_entries = MAX_ARCHIVE_ENTRIES as u32;
+    limits.max_entry_size = MAX_ARCHIVE_BYTES;
+    limits.max_total_size = MAX_ARCHIVE_BYTES;
+    limits
+}
+
+/// A RAR read with the `rar-reader` crate on every system: the checks
 /// [`EntryChecks`] makes for every reader, from the archive header.
 fn check_rar(archive: &Path) -> Result<(), String> {
-    let rar = rars::ArchiveReader::read_path(archive)
+    let rar = rar_reader::Archive::open_path(archive, rar_limits())
         .map_err(|e| format!("it is not an archive this build can read: {e}"))?;
     let mut checks = EntryChecks::default();
-    for member in rar.members() {
-        let meta = &member.meta;
-        let name = String::from_utf8_lossy(&meta.name).into_owned();
-        let rel = checks.check(&name, meta.unpacked_size)?;
-        if meta.is_redirection || rars::output_links::is_legacy_symlink_member(meta) {
+    for entry in rar.entries() {
+        let rel = checks.check(&entry.name, entry.size)?;
+        if entry.is_link() {
             return Err(format!(
                 "\"{}\" is a link, not a file: mod archives hold plain files and folders",
                 rel.display()
             ));
         }
-        if meta.is_encrypted {
+        if entry.encrypted {
             return Err(format!(
                 "\"{}\" is encrypted, and a mod archive is read without a password",
                 rel.display()
@@ -1221,68 +1231,69 @@ fn check_rar(archive: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Unpack a RAR read by [`check_rar`], writing only inside `to`. A name or a
-/// folder that fails stops the extraction at once, and `problem` keeps the
-/// message the page shows.
+/// Unpack a RAR read by [`check_rar`], writing only inside `to`. A name, link,
+/// encrypted entry or write that fails stops extraction at once and is removed
+/// from the staging folder.
 fn unpack_rar(archive: &Path, to: &Path) -> Result<(), String> {
-    let rar = rars::ArchiveReader::read_path(archive).map_err(|e| {
+    let mut rar = rar_reader::Archive::open_path(archive, rar_limits()).map_err(|e| {
         format!(
             "{} is not an archive this build can read: {e}",
             archive.display()
         )
     })?;
-    let unpack = Unpack::start(to)?;
-    let limits: std::collections::HashMap<Vec<u8>, u64> = rar
-        .members()
-        .map(|m| (m.meta.name.clone(), m.meta.unpacked_size))
-        .collect();
+    let mut unpack = Unpack::start(to)?;
     let total = std::rc::Rc::new(std::cell::Cell::new(0u64));
-    let mut problem: Option<String> = None;
-    let done = rar.extract_to(None, |meta| {
-        let failed = |e: String| -> rars::Error { std::io::Error::other(e).into() };
-        if problem.is_some() {
-            return Err(failed("stopped after the first failure".into()));
+    for index in 0..rar.entries().len() {
+        let entry = rar.entries()[index].clone();
+        let rel = EntryChecks::path(&entry.name)?;
+        if entry.is_link() {
+            return Err(format!(
+                "\"{}\" is a link, not a file: mod archives hold plain files and folders",
+                rel.display()
+            ));
         }
-        let name = String::from_utf8_lossy(&meta.name).into_owned();
-        let rel = match EntryChecks::path(&name) {
-            Ok(rel) => rel,
-            Err(e) => {
-                problem = Some(e.clone());
-                return Err(failed(e));
-            }
-        };
-        // A RAR lists its folders as members of their own: the writer this
-        // callback returns is never written to, so a folder must become one
-        // here, not an empty file the entries inside it then cannot enter.
-        if meta.is_directory {
-            if let Err(e) = unpack.folder(&rel) {
-                problem = Some(e.to_string());
-                return Err(failed(e.to_string()));
-            }
-            return Ok(Box::new(std::io::sink()) as Box<dyn std::io::Write>);
+        if entry.encrypted {
+            return Err(format!(
+                "\"{}\" is encrypted, and a mod archive is read without a password",
+                rel.display()
+            ));
         }
+        // A RAR lists its folders as entries of their own. Make the folder
+        // instead of letting a later file create a parent path by accident.
+        if entry.is_dir() {
+            unpack
+                .folder(&rel)
+                .map_err(|e| format!("creating {}: {e}", to.join(&rel).display()))?;
+            continue;
+        }
+        if !entry.is_file() {
+            return Err(format!(
+                "\"{}\" is not a regular file or folder",
+                rel.display()
+            ));
+        }
+        unpack.fits(entry.size)?;
         let dest = to.join(&rel);
-        let opened = unpack
+        let file = unpack
             .place(&rel)
             .and_then(|_| std::fs::File::create(&dest))
-            .map_err(|e| format!("creating {}: {e}", dest.display()));
-        match opened {
-            Ok(file) => {
-                let entry_limit = limits.get(&meta.name).copied().unwrap_or(0);
-                let writer =
-                    BoundedWriter::new(file, entry_limit, total.clone(), MAX_ARCHIVE_BYTES);
-                Ok(Box::new(writer) as Box<dyn std::io::Write>)
-            }
-            Err(text) => {
-                problem = Some(text.clone());
-                Err(failed(text))
-            }
+            .map_err(|e| format!("creating {}: {e}", dest.display()))?;
+        let mut writer = BoundedWriter::new(file, entry.size, total.clone(), MAX_ARCHIVE_BYTES);
+        let extracted = rar
+            .extract(index, &mut writer)
+            .map_err(|e| format!("reading RAR: {e}"))
+            .and_then(|n| {
+                std::io::Write::flush(&mut writer)
+                    .map_err(|e| format!("extracting {}: {e}", entry.name))?;
+                unpack.wrote(n)
+            });
+        if let Err(e) = extracted {
+            drop(writer);
+            let _ = std::fs::remove_file(&dest);
+            return Err(e);
         }
-    });
-    if let Some(e) = problem {
-        return Err(e);
     }
-    done.map_err(|e| format!("reading RAR: {e}"))
+    Ok(())
 }
 
 /// A writer for one archive entry that refuses to write more than the entry
@@ -7069,7 +7080,7 @@ mod tests {
     /// and 7z tests work: no RAR writer and no archive from this machine.
     /// `tests/fixtures/mods/rar-small.rar` holds one `romfs/GameData/Variable.bin`
     /// in a top folder. It is packed as RAR 4 and 311 bytes long, and the same
-    /// `rars` reader opens it on Windows and on Linux.
+    /// `rar-reader` reader opens it on Windows and on Linux.
     #[test]
     fn a_rar_fixture_is_read_through_prepare() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mods/rar-small.rar");

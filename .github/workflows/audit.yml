@@ -8,9 +8,9 @@ name: Audit
 # result of the change is visible before it merges.
 #
 # A vulnerable crate, or a yanked one, fails the job. Unmaintained warnings
-# stay warnings: zbus_names, zvariant and zvariant_derive arrive with the Linux
-# accessibility stack (eframe -> accesskit_unix -> atspi), have no standalone
-# successor, and even the newest atspi still depends on them.
+# stay warnings: zbus_names, zvariant and zvariant_derive come from the Linux
+# accessibility stack (eframe -> accesskit_unix -> atspi). Their upstream
+# blockers are recorded in docs/DEPENDENCY_ADVISORIES.md.
 on:
   push:
     branches: [main]

@@ -15,7 +15,7 @@ A drop is read once, by the Mods page that is on screen. Dropping a file on any 
 |---|---|
 | `.zip` | The format every GameBanana download uses. Windows reads it with `tar.exe` (bsdtar); Linux reads it with the launcher's own ZIP reader. |
 | `.7z` | Windows reads it with `tar.exe` (bsdtar); Linux reads it with the same 7z reader the add-on packs use. |
-| `.rar` | Read with the `rars` crate, a pure-Rust RAR reader, on Windows and Linux alike. RAR 1.5 through RAR 5 are read; an encrypted member is refused with a message saying so. |
+| `.rar` | Read with the `rar-reader` crate, a pure-Rust RAR reader ported from libarchive, on Windows and Linux alike. RAR 4 (stored, LZSS and PPMd) and RAR 5 are read; encrypted entries, links and unsupported RAR 4 solid continuations are refused with a message saying so. |
 | `.tar`, `.tar.gz`, `.tgz` | Read by `tar` on either system. |
 | A folder | A mod unzipped by hand. |
 

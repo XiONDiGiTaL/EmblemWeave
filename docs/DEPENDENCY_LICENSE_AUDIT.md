@@ -38,7 +38,7 @@ Direct dependencies (workspace and launcher):
 | `tar`, `zip`, `flate2` | MIT/Apache-2.0 family | package extraction | statically linked |
 | `zstd` | MIT | package extraction | statically linked |
 | `roxmltree` | MIT OR Apache-2.0 | controls.ini parsing | statically linked |
-| `chrono` | MIT OR Apache-2.0 | timestamps | statically linked |
+| `rar-reader` | BSD-2-Clause | RAR mod package extraction | statically linked |
 | `regex` | MIT OR Apache-2.0 | text matching | statically linked |
 | `uuid` | Apache-2.0 OR MIT | identifiers | statically linked |
 | `clap` | MIT OR Apache-2.0 | CLI front ends | statically linked |

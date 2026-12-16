@@ -30,7 +30,7 @@ jobs:
     with:
       scan-args: |-
         --lockfile Cargo.lock
-      # The current lockfile has four unmaintained-crate advisories with no
+      # The current lockfile has three unmaintained-crate advisories with no
       # fixed version. Keep reporting them in code scanning without making
       # every push and scheduled run fail.
       fail-on-vuln: false

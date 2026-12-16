@@ -143,7 +143,7 @@ review lets you change it before installing.
 
 - An archive must be one the launcher can read: ZIP, 7z, RAR, TAR, TAR.GZ. On
   Windows the system `tar.exe` (bsdtar) reads ZIP, 7z and TAR. A RAR is read by
-  the `rars` crate on every system. On Linux the launcher reads ZIP and 7z with
+  the `rar-reader` crate on every system. On Linux the launcher reads ZIP and 7z with
   the `zip` and `sevenz-rust2` crates. An archive it cannot list fails before
   extraction.
 - A patch whose name has no build ID and whose content has no `@nsobid` still
