@@ -7083,6 +7083,23 @@ mod tests {
         p.discard();
     }
 
+    /// A RAR that holds a symbolic link is refused before anything is unpacked,
+    /// whether it uses a RAR 4 Unix symlink or a RAR 5 redirection. Both
+    /// fixtures hold one regular game file first and the link second, so the
+    /// reader has to check every header before it starts extraction.
+    #[test]
+    fn a_rar_link_entry_is_refused_before_extraction() {
+        for name in ["rar-link.rar", "rar-redirection.rar"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/mods")
+                .join(name);
+            let err = prepare(&path, Info::default()).unwrap_err();
+            assert!(err.contains(name), "{err}");
+            assert!(err.contains("Link Mod"), "{err}");
+            assert!(err.contains("is a link"), "{err}");
+        }
+    }
+
     /// The guard the two fixture tests use: an archive this build's `tar` cannot
     /// list is reported as unreadable, which is what makes the test say SKIP. A
     /// RAR never asks `tar`, on any system.
