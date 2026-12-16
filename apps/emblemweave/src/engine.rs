@@ -4033,6 +4033,10 @@ pub(crate) fn mark_build_carried_in(engine: &Path, dir: &Path, release: &str) {
         return;
     }
     let _ = carry_build_forward(dir, release);
+    // The carried build may have been built or moved on another drive. Repair
+    // its install-derived paths during the update too, so the first Play after
+    // the restart does not start it with the old paths.
+    let _ = reconcile_run_paths(engine, dir, &Config::default(), path_style_for(&built));
 }
 
 /// Quiver Launcher installs a release by merging it over the existing folder, keeps the compiled game, and has no way
@@ -4208,6 +4212,228 @@ fn ini_host_path(value: &str) -> PathBuf {
     {
         PathBuf::from(value)
     }
+}
+
+/// How a run configuration names an absolute path on this platform: forward
+/// slashes on Windows, real host paths for the native Linux engine, and `Z:`
+/// paths for the Windows engine under Proton.
+fn path_style_for(exe: &Path) -> fn(&Path) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if crate::linux::is_native_exe(exe) {
+            |p: &Path| p.display().to_string()
+        } else {
+            crate::linux::wine_path
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = exe;
+        |p: &Path| p.display().to_string().replace('\\', "/")
+    }
+}
+
+/// Whether a path named in `fefw.ini` is readable on this host. Relative
+/// paths are resolved from the run folder, which is the engine's working folder.
+fn run_path_exists(run: &Path, value: &str) -> bool {
+    let raw = value.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let path = ini_host_path(raw);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        run.join(path)
+    };
+    path.exists()
+}
+
+/// Rewrite stale install-derived paths in an existing `fefw.ini` before the game
+/// starts. A game folder built or moved on another drive keeps the old absolute
+/// paths: the launcher then rewrites only some keys (mods, save_dir) while
+/// `[fs] exefs`, the caches and the upscaler DLL keep pointing at the missing
+/// drive, so the engine exits before drawing a frame. A path key that already
+/// points at an existing path is a working custom choice and is left unchanged;
+/// only a missing or unreadable path is repaired from the current install and
+/// launcher settings. User settings such as graphics values and unrelated keys
+/// are left untouched.
+fn reconcile_run_paths(
+    root: &Path,
+    run: &Path,
+    config: &Config,
+    style: fn(&Path) -> String,
+) -> Result<bool, String> {
+    let ini_path = run.join("fefw.ini");
+    let mut updated = std::fs::read_to_string(&ini_path)
+        .map_err(|e| format!("reading {}: {e}", ini_path.display()))?;
+    let current = ini_parse(&updated);
+    let mut changed = false;
+    let update = |updated: &mut String, section: &str, key: &str, value: &str, add: bool| -> bool {
+        let id = format!("{section}.{key}");
+        let old = current.get(&id);
+        if !add && old.is_none() {
+            return false;
+        }
+        if old.map(String::as_str) == Some(value) {
+            return false;
+        }
+        *updated = set_ini_key(updated, section, key, value);
+        true
+    };
+    let remove = |updated: &mut String, section: &str, key: &str| -> bool {
+        if !current.contains_key(&format!("{section}.{key}")) {
+            return false;
+        }
+        *updated = remove_ini_key(updated, section, key);
+        true
+    };
+    let path_is_valid = |section: &str, key: &str| -> bool {
+        current
+            .get(&format!("{section}.{key}"))
+            .is_some_and(|v| run_path_exists(run, v))
+    };
+    let update_path =
+        |updated: &mut String, section: &str, key: &str, value: &str, add: bool| -> bool {
+            if path_is_valid(section, key) {
+                return false;
+            }
+            update(updated, section, key, value, add)
+        };
+
+    let engine_exefs = root.join("game").join("dump").join("exefs");
+    let configured_exefs = PathBuf::from(config.paths.exefs.trim());
+    #[cfg(target_os = "linux")]
+    let exefs = [configured_exefs, engine_exefs]
+        .into_iter()
+        .find(|p| p.is_dir());
+    #[cfg(not(target_os = "linux"))]
+    let exefs = [engine_exefs, configured_exefs]
+        .into_iter()
+        .find(|p| p.is_dir());
+    if let Some(p) = exefs {
+        changed |= update_path(&mut updated, "fs", "exefs", &style(&p), true);
+    }
+
+    let configured_romfs = PathBuf::from(config.paths.romfs.trim());
+    let game_root = PathBuf::from(config.paths.game_root.trim());
+    let romfs = if configured_romfs.exists() {
+        Some(configured_romfs)
+    } else if game_root.is_file() {
+        Some(game_root)
+    } else if game_root.is_dir() {
+        let nested = game_root.join("romfs");
+        Some(if nested.is_dir() { nested } else { game_root })
+    } else {
+        None
+    };
+    if let Some(p) = &romfs {
+        changed |= update_path(&mut updated, "fs", "romfs", &style(p), true);
+    }
+
+    let configured_dlc = PathBuf::from(config.paths.dlc.trim());
+    let dlc = if configured_dlc.is_dir() {
+        Some(configured_dlc)
+    } else {
+        romfs.as_ref().and_then(|p| {
+            let base = if p.is_file() {
+                p.parent()?
+            } else {
+                p.as_path()
+            };
+            let beside = base.join("dlc");
+            beside.is_dir().then_some(beside)
+        })
+    };
+    if let Some(p) = dlc {
+        let dir_valid = path_is_valid("aoc", "dir");
+        changed |= update_path(&mut updated, "aoc", "dir", &style(&p), false);
+        if !dir_valid {
+            let exclude = crate::dlc::disabled_ids_any(&p).join(",");
+            changed |= update(&mut updated, "aoc", "exclude", &exclude, false);
+        }
+    }
+
+    let overlay = root.join("work").join("romfs-overlay");
+    if overlay.is_dir() {
+        changed |= update_path(&mut updated, "fs", "romfs_overlay", &style(&overlay), false);
+    } else if current
+        .get("fs.romfs_overlay")
+        .is_some_and(|v| !run_path_exists(run, v))
+    {
+        changed |= remove(&mut updated, "fs", "romfs_overlay");
+    }
+
+    let root_work = root.join("work");
+    let data_work = run.parent().map(|p| p.join("work")).unwrap_or_default();
+    let cache = |rel: &[&str]| -> PathBuf {
+        let mut engine = root_work.clone();
+        let mut data = data_work.clone();
+        for part in rel {
+            engine.push(part);
+            data.push(part);
+        }
+        if engine.exists() {
+            engine
+        } else if data.exists() {
+            data
+        } else {
+            engine
+        }
+    };
+    let shader_cache = cache(&["shaders", "spirv"]);
+    let bc7_cache = cache(&["bc7_cache"]);
+    changed |= update_path(
+        &mut updated,
+        "nvn",
+        "shader_cache",
+        &style(&shader_cache),
+        false,
+    );
+    changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), false);
+
+    let mut sdk_dirs: Vec<PathBuf> = Vec::new();
+    for dir in [
+        Some(run.to_path_buf()),
+        Some(root.to_path_buf()),
+        game_exe(root).parent().map(Path::to_path_buf),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !sdk_dirs.contains(&dir) {
+            sdk_dirs.push(dir);
+        }
+    }
+    let sdk = sdk_for_dirs(&sdk_dirs);
+    let optional = [
+        ("upscale", "fsr_dll", fsr_dll(&sdk)),
+        ("upscale", "dlss_dll", sdk.dlss.clone()),
+        ("upscale", "xess_dll", sdk.xess.clone()),
+        ("media", "ffmpeg_dir", sdk.ffmpeg.clone()),
+    ];
+    for (section, key, candidate) in optional {
+        let id = format!("{section}.{key}");
+        match candidate {
+            Some(p) => {
+                changed |= update_path(&mut updated, section, key, &style(&p), false);
+            }
+            None => {
+                if current.get(&id).is_some_and(|v| !run_path_exists(run, v)) {
+                    changed |= remove(&mut updated, section, key);
+                }
+            }
+        }
+    }
+
+    if !changed {
+        return Ok(false);
+    }
+    replace_text_file(&ini_path, &updated)?;
+    Ok(true)
 }
 
 /// Game Setup's "Check my game folder": what the build does for a package it cannot read in place, done on its own so a game folder that
@@ -6122,14 +6348,18 @@ fn start_background_sdk_scan(cache: &mut SdkCache) {
     });
 }
 
+fn sdk_for_dirs(dirs: &[PathBuf]) -> Sdk {
+    Sdk {
+        fsr3: sdk_fsr(dirs),
+        dlss: sdk_in(dirs, &["streamline"], DLSS_FILES, true),
+        xess: sdk_in(dirs, &["xess"], XESS_FILES, true),
+        ffmpeg: sdk_ffmpeg(dirs),
+    }
+}
+
 fn scan_sdk() -> Sdk {
     let dirs = sdk_dirs();
-    Sdk {
-        fsr3: sdk_fsr(&dirs),
-        dlss: sdk_in(&dirs, &["streamline"], DLSS_FILES, true),
-        xess: sdk_in(&dirs, &["xess"], XESS_FILES, true),
-        ffmpeg: sdk_ffmpeg(&dirs),
-    }
+    sdk_for_dirs(&dirs)
 }
 
 /// The one folder the launcher can point a player at: `upscalers` in the run folder, beside the game's ini and log. Created on demand.
@@ -8952,6 +9182,10 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     } else {
         crate::linux::rewrite_ini_paths(&root, &dir, config)?;
     }
+    // Repair paths left by a build or update that came from another folder or
+    // drive. Without this, a moved install keeps `[fs] exefs` on the old drive
+    // and the engine exits before drawing anything.
+    reconcile_run_paths(&root, &dir, config, path_style_for(&exe))?;
     // A damaged slot is opened by the game (Auto at boot, a chapter or Route_*
     // slot when it is opened) and can make it copy the zstd error code as a
     // length (#77). The save preflight checks every slot, moves each damaged one
@@ -14089,5 +14323,237 @@ exit /b 0
         );
         assert!(!dir.path().join("fefw.ini.tmp").exists());
         assert!(!dir.path().join("controls.ini.tmp").exists());
+    }
+
+    #[test]
+    fn stale_paths_from_a_moved_install_are_repaired_before_play() {
+        let d = tempfile::tempdir().unwrap();
+        let install = d.path().join("X").join("EmblemWeave");
+        let root = install.join("engine").join("fefw-recomp");
+        let run = install.join("data").join("play");
+        let exefs = root.join("game").join("dump").join("exefs");
+        let overlay = root.join("work").join("romfs-overlay");
+        let shader_cache = install.join("data/work/shaders/spirv");
+        let bc7_cache = install.join("data/work/bc7_cache");
+        let mods = run.join("mods");
+        let saved = install.join("data/save");
+        for dir in [
+            &run,
+            &exefs,
+            &overlay,
+            &shader_cache,
+            &bc7_cache,
+            &mods,
+            &saved,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(exefs.join("rtld"), b"rtld").unwrap();
+        let romfs = d.path().join("H/game.nup");
+        std::fs::create_dir_all(romfs.parent().unwrap()).unwrap();
+        std::fs::write(&romfs, b"package").unwrap();
+        let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[log]\npath = fefw.log\n[fs]\nexefs = E:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = {}\nromfs_overlay = E:/EmblemWeave/engine/fefw-recomp/work/romfs-overlay\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = E:/EmblemWeave/data/work/shaders/spirv\nbc7_cache = E:/EmblemWeave/data/work/bc7_cache\n[upscale]\nsharpness = 0.8\nfsr_dll = E:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\nmode = fsr1\n[media]\nffmpeg_dir = E:/EmblemWeave/upscalers/ffmpeg\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
+                fwd(&romfs),
+                fwd(&saved),
+                fwd(&mods)
+            ),
+        )
+        .unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.romfs = romfs.display().to_string();
+        let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
+        assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(text.contains(&format!("exefs = {}", fwd(&exefs))), "{text}");
+        assert!(
+            text.contains(&format!("romfs_overlay = {}", fwd(&overlay))),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("shader_cache = {}", fwd(&shader_cache))),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("bc7_cache = {}", fwd(&bc7_cache))),
+            "{text}"
+        );
+        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+        assert!(
+            !text.contains("fsr_dll"),
+            "a missing DLL path is removed: {text}"
+        );
+        assert!(
+            !text.contains("ffmpeg_dir"),
+            "a missing media folder is removed: {text}"
+        );
+        assert!(text.contains("shader_preload_threads = 2"), "{text}");
+        assert!(text.contains("sharpness = 0.8"), "{text}");
+        assert!(text.contains("output = 1080p"), "{text}");
+        assert!(text.contains("built_by = 0.1.42"), "{text}");
+        assert!(text.contains("carried_by = 0.1.47"), "{text}");
+        assert!(text.contains(&format!("romfs = {}", fwd(&romfs))), "{text}");
+        assert!(
+            text.contains(&format!("save_dir = {}", fwd(&saved))),
+            "{text}"
+        );
+        // A second launch sees the repaired file and leaves it alone.
+        assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
+        assert_eq!(std::fs::read_to_string(run.join("fefw.ini")).unwrap(), text);
+    }
+
+    #[test]
+    fn valid_custom_paths_are_preserved_while_stale_paths_are_repaired() {
+        let d = tempfile::tempdir().unwrap();
+        let install = d.path().join("X").join("EmblemWeave");
+        let root = install.join("engine").join("fefw-recomp");
+        let run = install.join("data").join("play");
+        let derived_exefs = root.join("game").join("dump").join("exefs");
+        let derived_overlay = root.join("work").join("romfs-overlay");
+        let derived_bc7 = install.join("data/work/bc7_cache");
+        let sdk = root.join("upscalers/fsr");
+        for dir in [&run, &derived_exefs, &derived_overlay, &derived_bc7, &sdk] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(derived_exefs.join("rtld"), b"rtld").unwrap();
+        std::fs::write(sdk.join("amd_fidelityfx_loader_vk.dll"), b"loader").unwrap();
+        std::fs::write(sdk.join("amd_fidelityfx_upscaler_vk.dll"), b"upscaler").unwrap();
+
+        let custom_exefs = d.path().join("custom/exefs");
+        let custom_romfs = d.path().join("games/game.nup");
+        let custom_dlc = d.path().join("custom/dlc");
+        let custom_overlay = d.path().join("custom/overlay");
+        let custom_shaders = d.path().join("custom/shaders");
+        let custom_fsr = d
+            .path()
+            .join("custom/upscalers/fsr/amd_fidelityfx_loader_vk.dll");
+        let custom_dlss = d.path().join("custom/upscalers/streamline");
+        let custom_xess = d.path().join("custom/upscalers/xess");
+        let custom_ffmpeg = d.path().join("custom/upscalers/ffmpeg");
+        for dir in [
+            &custom_exefs,
+            &custom_dlc,
+            &custom_overlay,
+            &custom_shaders,
+            &custom_dlss,
+            &custom_xess,
+            &custom_ffmpeg,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::create_dir_all(custom_romfs.parent().unwrap()).unwrap();
+        std::fs::write(&custom_romfs, b"package").unwrap();
+        std::fs::create_dir_all(custom_fsr.parent().unwrap()).unwrap();
+        std::fs::write(&custom_fsr, b"custom loader").unwrap();
+
+        // The launcher config names other valid paths. The working paths already
+        // in the ini are custom choices and must stay.
+        let other_romfs = d.path().join("games/other.nup");
+        let other_dlc = d.path().join("other-dlc");
+        std::fs::write(&other_romfs, b"other package").unwrap();
+        std::fs::create_dir_all(&other_dlc).unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.romfs = other_romfs.display().to_string();
+        config.paths.dlc = other_dlc.display().to_string();
+
+        let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n[aoc]\ndir = {}\nexclude = 0100000000001001\n[nvn]\nshader_cache = {}\nbc7_cache = E:/EmblemWeave/data/work/bc7_cache\n[upscale]\nfsr_dll = {}\ndlss_dll = {}\nxess_dll = {}\n[media]\nffmpeg_dir = {}\n",
+                fwd(&custom_exefs),
+                fwd(&custom_romfs),
+                fwd(&custom_overlay),
+                fwd(&custom_dlc),
+                fwd(&custom_shaders),
+                fwd(&custom_fsr),
+                fwd(&custom_dlss),
+                fwd(&custom_xess),
+                fwd(&custom_ffmpeg)
+            ),
+        )
+        .unwrap();
+
+        let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
+        assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        for expected in [
+            format!("exefs = {}", fwd(&custom_exefs)),
+            format!("romfs = {}", fwd(&custom_romfs)),
+            format!("romfs_overlay = {}", fwd(&custom_overlay)),
+            format!("dir = {}", fwd(&custom_dlc)),
+            "exclude = 0100000000001001".to_string(),
+            format!("shader_cache = {}", fwd(&custom_shaders)),
+            format!("bc7_cache = {}", fwd(&derived_bc7)),
+            format!("fsr_dll = {}", fwd(&custom_fsr)),
+            format!("dlss_dll = {}", fwd(&custom_dlss)),
+            format!("xess_dll = {}", fwd(&custom_xess)),
+            format!("ffmpeg_dir = {}", fwd(&custom_ffmpeg)),
+        ] {
+            assert!(text.contains(&expected), "missing {expected}: {text}");
+        }
+        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+        // A second launch sees working paths and leaves the file alone.
+        assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
+        assert_eq!(std::fs::read_to_string(run.join("fefw.ini")).unwrap(), text);
+    }
+
+    #[test]
+    fn a_stale_upscaler_path_is_repointed_at_the_current_install() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("engine/fefw-recomp");
+        let run = d.path().join("data/play");
+        let sdk = root.join("upscalers/fsr");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::create_dir_all(&sdk).unwrap();
+        std::fs::write(sdk.join("amd_fidelityfx_loader_vk.dll"), b"loader").unwrap();
+        std::fs::write(sdk.join("amd_fidelityfx_upscaler_vk.dll"), b"upscaler").unwrap();
+        let loader = sdk.join("amd_fidelityfx_loader_vk.dll");
+        std::fs::write(
+            run.join("fefw.ini"),
+            "[upscale]\nmode = fsr3\nfsr_dll = E:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\n",
+        )
+        .unwrap();
+        let config = crate::config::Config::default();
+        let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
+        assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(
+            text.contains(&format!(
+                "fsr_dll = {}",
+                loader.display().to_string().replace('\\', "/")
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+    }
+
+    #[test]
+    fn an_update_repairs_stale_install_paths_in_the_carried_build() {
+        let d = tempfile::tempdir().unwrap();
+        let engine = d.path().join("EmblemWeave/engine/fefw-recomp");
+        let play = d.path().join("EmblemWeave/data/play");
+        let exefs = engine.join("game/dump/exefs");
+        let built = engine.join("game-build/fefw/build/release/fefw.exe");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&play).unwrap();
+        std::fs::write(exefs.join("rtld"), b"rtld").unwrap();
+        std::fs::write(&built, b"compiled game").unwrap();
+        std::fs::write(
+            play.join("fefw.ini"),
+            "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = E:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = game.nup\n",
+        )
+        .unwrap();
+        mark_build_carried_in(&engine, &play, "0.1.48");
+        let text = std::fs::read_to_string(play.join("fefw.ini")).unwrap();
+        let want = path_style_for(&built)(&exefs);
+        assert!(text.contains(&format!("exefs = {want}")), "{text}");
+        assert!(text.contains("carried_by = 0.1.48"), "{text}");
+        assert!(text.contains("built_by = 0.1.42"), "{text}");
+        assert!(!text.contains("E:/EmblemWeave"), "{text}");
     }
 }
