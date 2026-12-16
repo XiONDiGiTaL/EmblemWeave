@@ -268,20 +268,25 @@ bool read_block(uint64_t record, Row* out) {
     // its EXP total was 543, which only the byte read fits. A two-byte read turned that unit into level 518 and dropped it.
     level = b[kLevel];
     std::memcpy(&exp, b + kExp, 4);
-    // A record with level 1 and no HP was seen in the hundreds of zero-ish runs of the title screen's heap; every record of
-    // the battle the launcher proved was level 2 or above with HP to spare.
-    if (level < 2 || level > 99) return false;
-    if (!hp || hp > 999) return false;
+    // Level 1 and 0 HP are real unit states: Reset level writes level 1, and a defeated unit can sit on the map at 0 HP. Empty
+    // placeholder blocks also have that shape (level 1, HP 0, EXP 0), so these states require the game's identity record; real
+    // units have it, while the placeholders fail read_identity. The old blanket level-2/HP-1 rule dropped real defeated or reset
+    // units; the shape alone admitted 128 placeholders in a live battle.
+    if (level < 1 || level > 99) return false;
+    if (hp > 999) return false;
     const uint32_t base = (level - 1u) * 100u;
     if (exp < base || exp > base + 99u) return false;
+    uint32_t pid = 0;
+    uint16_t person = 0;
+    const bool has_identity = read_identity(object, &pid, &person);
+    if ((level < 2 || hp == 0) && !has_identity) return false;
     out->record = record;
     out->group = 0;
     out->hp = hp;
     out->level = level;
     // The identity is read with the block every time, so a reused record cannot show the name of the unit it replaced.
-    out->pid = 0;
-    out->person = 0;
-    read_identity(object, &out->pid, &out->person);
+    out->pid = pid;
+    out->person = person;
     out->source = 0;
     std::snprintf(out->name, sizeof out->name, "Unknown Unit");
     return true;
@@ -1269,7 +1274,7 @@ void scan_run() {
             const uint16_t level = b[kLevel];
             std::memcpy(&hp, b + kHp, 4);
             std::memcpy(&exp, b + kExp, 4);
-            if (hp > 999 || level < 2 || level > 99) continue;
+            if (hp > 999 || level < 1 || level > 99) continue;
             const uint32_t base = (level - 1u) * 100u;
             if (exp < base || exp > base + 99u) continue;
             ++shaped;

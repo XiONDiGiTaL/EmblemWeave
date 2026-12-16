@@ -120,6 +120,81 @@ NXTEST(rescan_keeps_the_highest_hp_seen_for_each_unit) {
     mem::shutdown();
 }
 
+NXTEST(find_units_keeps_a_defeated_unit_and_a_level_one_unit) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+
+    const uint64_t group = object_at(0x8000);
+    const uint64_t first = object_at(0x1000);
+    const uint64_t second = object_at(0x2000);
+    // A placeholder block with the same level-1/0-HP shape but no valid identity must stay out of the table.
+    const uint64_t placeholder = object_at(0x3000);
+    put_u64(group, first);
+    put_u64(group + 8, placeholder);
+    // The defeated unit is level 6 with 527 EXP (5 * 100 + 27); the level-1 unit has 0 EXP, as after Reset level.
+    make_unit(first, group, second, object_at(0x9000), object_at(0x9100), 42, 0, 6, 527, 1);
+    make_unit(second, group, placeholder, object_at(0x9200), object_at(0x9300), 43, 12, 1, 0, 2);
+    make_unit(placeholder, group, 0, object_at(0x9900), object_at(0x9a00), 0, 0, 1, 0, 0);
+
+    const fs::path dir = fs::temp_directory_path() / ("nxrt-units-zero-" + std::to_string(static_cast<unsigned long>(std::rand())));
+    std::error_code ec;
+    fs::create_directories(dir / "cheats", ec);
+    const fs::path ini = dir / "fefw.ini";
+    {
+        std::ofstream f(ini);
+        f << "[fefw]\n";
+    }
+    CHECK(nxrt::config_load_file(ini.string().c_str()));
+    units::clear();
+    CHECK(units::rescan());
+    for (int waited = 0; waited < 1000 && units::scanning(); ++waited)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(!units::scanning());
+
+    units::Row rows[units::kMax];
+    CHECK_EQ(units::list(rows, units::kMax), size_t(2));
+    bool saw_defeated = false, saw_level_one = false;
+    size_t defeated_index = 0;
+    for (size_t i = 0; i < 2; ++i) {
+        if (rows[i].record == first + units::kRecord) {
+            saw_defeated = true;
+            defeated_index = i;
+            CHECK_EQ(rows[i].hp, 0u);
+            CHECK_EQ(rows[i].level, 6u);
+        } else if (rows[i].record == second + units::kRecord) {
+            saw_level_one = true;
+            CHECK_EQ(rows[i].hp, 12u);
+            CHECK_EQ(rows[i].level, 1u);
+            CHECK_EQ(rows[i].pid, 43u);
+        }
+    }
+    CHECK(saw_defeated);
+    CHECK(saw_level_one);
+
+    // The live refresh must keep both rows, and Reset level must stay in the list after it writes level 1 and 0 EXP.
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(2));
+    std::string err;
+    CHECK(units::apply(defeated_index, units::UnitAction::ResetLevel, &err));
+    const size_t live = units::list_live(rows, units::kMax);
+    CHECK_EQ(live, size_t(2));
+    bool reset_seen = false;
+    for (size_t i = 0; i < live; ++i) {
+        if (rows[i].record == first + units::kRecord) {
+            reset_seen = true;
+            CHECK_EQ(rows[i].level, 1u);
+            CHECK_EQ(rows[i].hp, 0u);
+        }
+    }
+    CHECK(reset_seen);
+
+    units::clear();
+    nxrt::config_clear();
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
 NXTEST(a_repeated_hook_offer_is_answered_from_the_recent_cache) {
     mem::shutdown();
     CHECK(mem::init());
