@@ -4182,8 +4182,15 @@ pub fn update_needs_choice(m: &Mod, files: &[GbFile]) -> bool {
     kinds.len() > 1
 }
 
+/// The largest mod download the launcher will fetch. GameBanana's mod
+/// uploads are far smaller; this only stops a broken or hostile response
+/// from filling memory and disk.
+const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
+const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    fetch_within(url, 600)
+    fetch_within(url, 600, MAX_DOWNLOAD_BYTES)
 }
 
 /// A preview image, size-capped. Only GameBanana's image hosts are accepted so
@@ -4194,19 +4201,15 @@ pub fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
     {
         return Err("that preview image is not on a GameBanana host".into());
     }
-    const MAX: usize = 5 * 1024 * 1024;
-    let bytes = fetch_within(url, 20)?;
-    if bytes.len() > MAX {
-        return Err(format!(
-            "that preview image is {} bytes, larger than the 5 MiB limit",
-            bytes.len()
-        ));
-    }
-    Ok(bytes)
+    fetch_within(url, 20, MAX_IMAGE_BYTES)
 }
 
-fn fetch_within(url: &str, secs: u32) -> Result<Vec<u8>, String> {
-    let max = secs.to_string();
+fn fetch_within(url: &str, secs: u32, max_bytes: usize) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err("downloads must use HTTPS".into());
+    }
+    let secs = secs.to_string();
+    let max_bytes_text = max_bytes.to_string();
     let out = hidden(Command::new(system_tool("curl.exe")).args([
         "-sSfL",
         "--proto-redir",
@@ -4214,7 +4217,9 @@ fn fetch_within(url: &str, secs: u32) -> Result<Vec<u8>, String> {
         "--connect-timeout",
         "15",
         "--max-time",
-        &max,
+        &secs,
+        "--max-filesize",
+        &max_bytes_text,
         "-A",
         "EmblemWeave",
         url,
@@ -4222,16 +4227,26 @@ fn fetch_within(url: &str, secs: u32) -> Result<Vec<u8>, String> {
     .output()
     .map_err(|e| format!("running curl: {e}"))?;
     if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if err.contains("Maximum file size exceeded") || err.contains("(63)") {
+            return Err(format!(
+                "the download is larger than the {} MiB limit",
+                max_bytes >> 20
+            ));
+        }
+        return Err(format!("download failed: {err}"));
+    }
+    if out.stdout.len() > max_bytes {
         return Err(format!(
-            "download failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            "the download is larger than the {} MiB limit",
+            max_bytes >> 20
         ));
     }
     Ok(out.stdout)
 }
 
 pub(crate) fn json(url: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_slice(&fetch_within(url, 45)?)
+    serde_json::from_slice(&fetch_within(url, 45, MAX_JSON_BYTES)?)
         .map_err(|e| format!("GameBanana answered with something unexpected: {e}"))
 }
 
@@ -8721,6 +8736,16 @@ mod tests {
         assert!(p.unusable_exefs);
         assert!(p.choices.is_empty(), "nothing to offer, not an empty mod");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Mod downloads must use HTTPS; the shared fetch helper refuses plain
+    /// HTTP before curl is started.
+    #[test]
+    fn mod_downloads_refuse_plain_http() {
+        let err = fetch_within("http://127.0.0.1:1/mod.zip", 1, 1024).unwrap_err();
+        assert!(err.contains("HTTPS"), "{err}");
+        let err = fetch_image("http://images.gamebanana.com/img.png").unwrap_err();
+        assert!(err.contains("not on a GameBanana host"), "{err}");
     }
 
     /// An archive's listing is checked before anything is written: a name that would land outside the staging folder, a

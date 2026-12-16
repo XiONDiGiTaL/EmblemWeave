@@ -151,10 +151,16 @@ pub(crate) fn hidden(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+const MAX_FETCH_BYTES: usize = 16 * 1024 * 1024;
+
 /// `curl` with the launcher's user agent; the output is the response body.
 /// The HTTP status is read so a rate limit or an unavailable release can be
 /// named instead of being reported as a transport failure.
 pub(crate) fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") && !loopback_http(url) {
+        return Err("the request address is not an HTTPS URL".into());
+    }
+    let max = MAX_FETCH_BYTES.to_string();
     let mut command = Command::new(system_tool("curl.exe"));
     command.args([
         "-sS",
@@ -163,6 +169,8 @@ pub(crate) fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
         "=https",
         "--max-time",
         "120",
+        "--max-filesize",
+        &max,
         "--retry",
         "2",
         "--retry-delay",
@@ -178,6 +186,12 @@ pub(crate) fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("running curl: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if err.contains("Maximum file size exceeded") || err.contains("(63)") {
+            return Err(format!(
+                "the reply is larger than the {} MiB limit",
+                MAX_FETCH_BYTES >> 20
+            ));
+        }
         return Err(format!("the request failed: {err}"));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -185,6 +199,12 @@ pub(crate) fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
         .rsplit_once('\n')
         .and_then(|(body, code)| code.trim().parse::<u16>().ok().map(|code| (body, code)))
         .unwrap_or((stdout.as_ref(), 0));
+    if body.len() > MAX_FETCH_BYTES {
+        return Err(format!(
+            "the reply is larger than the {} MiB limit",
+            MAX_FETCH_BYTES >> 20
+        ));
+    }
     if (200..300).contains(&status) {
         return Ok(body.as_bytes().to_vec());
     }
@@ -1444,6 +1464,23 @@ mod tests {
         let err = launcher_stamp(&exe).unwrap_err();
         assert!(err.contains("carries no ew-build-commit"), "{err}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Release requests must use HTTPS, except a loopback HTTP address that a
+    /// test or local mirror serves. A local file URL is never fetched.
+    #[test]
+    fn fetch_bytes_refuses_unsafe_urls() {
+        for url in [
+            "http://example.com/release.json",
+            "file:///etc/passwd",
+            "ftp://example.com/release.json",
+        ] {
+            let err = fetch_bytes(url, "application/json").unwrap_err();
+            assert!(err.contains("HTTPS"), "{url}: {err}");
+        }
+        assert!(loopback_http("http://127.0.0.1:8080/release.json"));
+        assert!(loopback_http("http://localhost:8080/release.json"));
+        assert!(!loopback_http("http://127.0.0.1.evil.example/release.json"));
     }
 
     /// Serve files from this machine, one per request, in order, so no network and no publication is involved.
