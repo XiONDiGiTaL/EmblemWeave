@@ -45,7 +45,10 @@ impl StartupOverlay {
         self.open = true;
         self.started = Instant::now();
         self.ready_at = None;
-        self.saw_game = crate::cheats::game().is_some();
+        // Use the same cached answer as `frame()`. A fresh process scan here
+        // can see the new game while the cache still holds the "not running"
+        // answer from before the spawn, so the first frame would close the card.
+        self.saw_game = crate::platform::game_running();
         self.log_from = crate::engine::run_dir()
             .and_then(|d| std::fs::metadata(d.join("fefw.log")).ok())
             .map(|m| m.len())
@@ -224,5 +227,20 @@ mod tests {
         };
         overlay.close();
         assert!(!overlay.is_open());
+    }
+
+    /// `begin()` must read the shared cached game state that `frame()` reads.
+    /// A separate fresh scan can see the spawned process while the cache still
+    /// says it is absent, which closes the card on the first frame.
+    #[test]
+    fn begin_uses_the_same_cached_game_state_as_the_first_frame() {
+        let before = crate::platform::game_running_checks();
+        let mut overlay = StartupOverlay::default();
+        overlay.begin();
+        assert!(
+            crate::platform::game_running_checks() > before,
+            "begin must use platform::game_running, the cached check frame reads"
+        );
+        assert_eq!(overlay.saw_game, crate::platform::game_running());
     }
 }

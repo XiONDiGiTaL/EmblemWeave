@@ -78,6 +78,8 @@ pub fn reveal_file(path: &std::path::Path) -> std::io::Result<()> {
 /// process list that often is more work than the answer changes. A game that starts or exits is
 /// noticed within that half second.
 pub fn game_running() -> bool {
+    #[cfg(test)]
+    GAME_RUNNING_CHECKS.with(|n| n.set(n.get() + 1));
     static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =
         std::sync::Mutex::new(None);
     const TTL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -90,6 +92,18 @@ pub fn game_running() -> bool {
     let running = crate::cheats::process::find(crate::cheats::GAME_EXE).is_some();
     *cache = Some((std::time::Instant::now(), running));
     running
+}
+
+// How many times this thread read the cached game-running answer, for the
+// startup overlay test that checks it shares the check with `frame()`.
+#[cfg(test)]
+std::thread_local! {
+    static GAME_RUNNING_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn game_running_checks() -> usize {
+    GAME_RUNNING_CHECKS.with(std::cell::Cell::get)
 }
 
 /// Whether the launcher can start a dependency installer itself.
