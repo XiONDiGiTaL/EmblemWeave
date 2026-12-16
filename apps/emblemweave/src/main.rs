@@ -1808,7 +1808,12 @@ mod tests {
             phase: crate::crash_report::Phase::Startup,
         });
 
+        app.startup.begin();
         app.poll_background(&eframe::egui::Context::default());
+        assert!(
+            !app.startup.is_open(),
+            "the loading card closed after the crash notice arrived"
+        );
 
         assert!(
             app.toasts.iter().any(|t| t.text == "the game drew nothing"),
@@ -2062,6 +2067,9 @@ impl App {
                     );
                 }
             }
+            // The game ended without reaching the title screen: remove the
+            // loading card before the crash report window is shown.
+            self.startup.close();
             self.crash_notices.push(notice);
             ctx.request_repaint();
         }

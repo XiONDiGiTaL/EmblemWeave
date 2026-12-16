@@ -16,13 +16,15 @@ const WIDTH: f32 = 420.0;
 const HEIGHT: f32 = 116.0;
 const READY_HOLD: Duration = Duration::from_millis(700);
 const MAX_WAIT: Duration = Duration::from_secs(180);
-const GAME_START_GRACE: Duration = Duration::from_secs(60);
+/// How long a launch may take to show a game process before the card gives up.
+const GAME_START_GRACE: Duration = Duration::from_secs(15);
 
 pub struct StartupOverlay {
     open: bool,
     log_from: u64,
     started: Instant,
     ready_at: Option<Instant>,
+    saw_game: bool,
 }
 
 impl Default for StartupOverlay {
@@ -32,6 +34,7 @@ impl Default for StartupOverlay {
             log_from: 0,
             started: Instant::now(),
             ready_at: None,
+            saw_game: false,
         }
     }
 }
@@ -42,6 +45,7 @@ impl StartupOverlay {
         self.open = true;
         self.started = Instant::now();
         self.ready_at = None;
+        self.saw_game = crate::cheats::game().is_some();
         self.log_from = crate::engine::run_dir()
             .and_then(|d| std::fs::metadata(d.join("fefw.log")).ok())
             .map(|m| m.len())
@@ -51,6 +55,22 @@ impl StartupOverlay {
     pub fn is_open(&self) -> bool {
         self.open
     }
+
+    /// Remove the card now, for example after a crash report is ready or the
+    /// player closes it from its X button.
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+}
+
+/// Whether the launch has ended while the card is still waiting for the first
+/// frame. Once the game process was seen, its exit closes the card at once;
+/// before that it gets a short grace period for a wrapper to start the game.
+fn game_ended(saw_game: bool, running: bool, elapsed: Duration) -> bool {
+    if running {
+        return false;
+    }
+    saw_game || elapsed > GAME_START_GRACE
 }
 
 /// Draw the card while it is open. Safe to call every frame; it does nothing
@@ -61,29 +81,35 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
     }
 
     let now = Instant::now();
+    let elapsed = app.startup.started.elapsed();
+    let running = crate::platform::game_running();
+    if running {
+        app.startup.saw_game = true;
+    }
     if app.startup.ready_at.is_none() {
         if let Some(text) = new_log_text(&mut app.startup.log_from) {
             if text.contains(READY_MARKER) {
                 app.startup.ready_at = Some(now);
             }
         }
-        if app.startup.started.elapsed() > MAX_WAIT {
-            app.startup.open = false;
+        if elapsed > MAX_WAIT {
+            app.startup.close();
             return;
         }
-        // A failed spawn leaves no process. The engine's own first-frame alert
-        // still reports the useful error; this only keeps the card from sitting
-        // on screen forever after a crash.
-        if app.startup.started.elapsed() > GAME_START_GRACE && crate::cheats::game().is_none() {
-            app.startup.open = false;
+        // A failed spawn or a crash leaves no process. The engine's own alert
+        // and crash report still explain what happened; this only keeps the
+        // card from sitting on screen after the game has gone.
+        if game_ended(app.startup.saw_game, running, elapsed) {
+            app.startup.close();
             return;
         }
-    } else if app
-        .startup
-        .ready_at
-        .is_some_and(|at| now.duration_since(at) >= READY_HOLD)
+    } else if game_ended(app.startup.saw_game, running, elapsed)
+        || app
+            .startup
+            .ready_at
+            .is_some_and(|at| now.duration_since(at) >= READY_HOLD)
     {
-        app.startup.open = false;
+        app.startup.close();
         return;
     }
 
@@ -116,7 +142,9 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             .corner_radius(egui::CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(22, 18));
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            let inner = ui.max_rect();
             ui.horizontal(|ui| {
+                ui.set_max_width((inner.width() - 36.0).max(1.0));
                 ui.spinner();
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
@@ -134,6 +162,13 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
                     );
                 });
             });
+            let close_rect = egui::Rect::from_min_size(
+                egui::pos2(inner.right() - 28.0, inner.top()),
+                egui::vec2(28.0, 28.0),
+            );
+            if crate::widgets::close_button_at(ui, &p, close_rect) {
+                app.startup.close();
+            }
         });
     });
     ctx.request_repaint_after(Duration::from_millis(100));
@@ -167,5 +202,27 @@ mod tests {
         // two writes would be two reads and is not a promise this parser makes.
         let text = "[ 1.0 I t1 nvn-render] startup ready: first frame with 64+ draws";
         assert!(text.contains(READY_MARKER));
+    }
+
+    #[test]
+    fn a_game_that_exits_after_it_was_seen_closes_the_card_at_once() {
+        assert!(game_ended(true, false, Duration::from_millis(1)));
+        assert!(!game_ended(true, true, Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn a_launch_that_never_shows_the_game_closes_after_the_grace() {
+        assert!(!game_ended(false, false, Duration::from_secs(5)));
+        assert!(game_ended(false, false, Duration::from_secs(16)));
+    }
+
+    #[test]
+    fn close_hides_the_card() {
+        let mut overlay = StartupOverlay {
+            open: true,
+            ..Default::default()
+        };
+        overlay.close();
+        assert!(!overlay.is_open());
     }
 }

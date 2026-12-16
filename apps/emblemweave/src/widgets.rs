@@ -902,7 +902,7 @@ pub fn modal(
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if modal_close(ui, p) {
+                    if close_button(ui, p) {
                         close = true;
                     }
                 });
@@ -939,8 +939,25 @@ pub fn modal(
     Modal { close, veil }
 }
 
-fn modal_close(ui: &mut egui::Ui, p: &Palette) -> bool {
+/// A painted close control for floating panels and pop-ups.
+pub fn close_button(ui: &mut egui::Ui, p: &Palette) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    close_button_paint(ui, p, rect, response)
+}
+
+/// The same close control drawn at a fixed position, for cards whose content
+/// should keep the full width beside it.
+pub fn close_button_at(ui: &mut egui::Ui, p: &Palette, rect: egui::Rect) -> bool {
+    let response = ui.interact(rect, ui.id().with("close-button"), Sense::click());
+    close_button_paint(ui, p, rect, response)
+}
+
+fn close_button_paint(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    response: egui::Response,
+) -> bool {
     if ui.is_rect_visible(rect) {
         let hover = ui
             .ctx()
