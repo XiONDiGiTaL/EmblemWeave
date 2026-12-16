@@ -873,17 +873,7 @@ pub fn check_listing(names: &str, verbose: &str) -> Result<(), String> {
                 "it holds more than {MAX_ARCHIVE_ENTRIES} files, which is not a mod"
             ));
         }
-        let path = name.replace('\\', "/");
-        if path.starts_with('/') || (path.len() >= 2 && path.as_bytes()[1] == b':') {
-            return Err(format!(
-                "\"{name}\" is an absolute path, not a file inside the mod"
-            ));
-        }
-        if path.split('/').any(|part| part == "..") {
-            return Err(format!(
-                "\"{name}\" points outside the folder it is unpacked into"
-            ));
-        }
+        EntryChecks::path(name)?;
     }
     let mut bytes = 0u64;
     for line in verbose.lines().filter(|l| !l.trim().is_empty()) {
@@ -972,11 +962,31 @@ fn unpack_zip(archive: &Path, to: &Path) -> Result<(), String> {
             .map_err(|e| format!("creating {}: {e}", dest.display()))?;
         let mut out = std::fs::File::create(&dest)
             .map_err(|e| format!("creating {}: {e}", dest.display()))?;
-        let n =
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("extracting {}: {e}", name))?;
+        let declared = entry.size();
+        let n = copy_capped(&mut entry, &mut out, declared, &name)?;
         unpack.wrote(n)?;
     }
     Ok(())
+}
+
+/// Read one archive entry into its file without ever writing past the size
+/// the archive declared for it.
+fn copy_capped(
+    reader: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    limit: u64,
+    label: &str,
+) -> Result<u64, String> {
+    let mut limited = std::io::Read::take(&mut *reader, limit.saturating_add(1));
+    let n = std::io::copy(&mut limited, out).map_err(|e| format!("extracting {label}: {e}"))?;
+    if n > limit {
+        return Err(format!("{label} is larger than its declared size"));
+    }
+    Ok(n)
+}
+
+fn is_7z_symlink(entry: &sevenz_rust2::ArchiveEntry) -> bool {
+    entry.has_windows_attributes && (entry.windows_attributes >> 16) & 0o170000 == 0o120000
 }
 
 /// A 7z read with the crate the add-on pack reader already uses: the checks
@@ -988,6 +998,12 @@ fn check_7z(archive: &Path) -> Result<(), String> {
     let mut checks = EntryChecks::default();
     for entry in &reader.archive().files {
         checks.check(&entry.name, entry.size)?;
+        if is_7z_symlink(entry) {
+            return Err(format!(
+                "\"{}\" is a link, not a file: mod archives hold plain files and folders",
+                entry.name
+            ));
+        }
     }
     Ok(())
 }
@@ -1012,6 +1028,13 @@ fn unpack_7z(archive: &Path, to: &Path) -> Result<(), String> {
         if failure.is_some() {
             return Ok(EntryDecision::Stop);
         }
+        if is_7z_symlink(entry) {
+            failure = Some(format!(
+                "\"{}\" is a link, not a file: mod archives hold plain files and folders",
+                entry.name
+            ));
+            return Ok(EntryDecision::Stop);
+        }
         let rel = match EntryChecks::path(&entry.name) {
             Ok(rel) => rel,
             Err(e) => {
@@ -1026,12 +1049,16 @@ fn unpack_7z(archive: &Path, to: &Path) -> Result<(), String> {
             }
             return Ok(EntryDecision::Continue);
         }
+        if let Err(e) = unpack.fits(entry.size) {
+            failure = Some(e);
+            return Ok(EntryDecision::Stop);
+        }
         let dest = to.join(&rel);
         let copied = unpack
             .place(&rel)
             .and_then(|_| std::fs::File::create(&dest))
-            .and_then(|mut out| std::io::copy(input, &mut out))
-            .map_err(|e| format!("extracting {}: {e}", entry.name));
+            .map_err(|e| format!("extracting {}: {e}", entry.name))
+            .and_then(|mut out| copy_capped(input, &mut out, entry.size, &entry.name));
         match copied {
             Ok(n) => match unpack.wrote(n) {
                 Ok(()) => Ok(EntryDecision::Continue),
@@ -1078,6 +1105,11 @@ impl EntryChecks {
             if part == ".." {
                 return Err(format!(
                     "\"{name}\" points outside the folder it is unpacked into"
+                ));
+            }
+            if !portable_name(part) {
+                return Err(format!(
+                    "\"{name}\" contains a name Windows cannot use: \"{part}\""
                 ));
             }
             rel.push(part);
@@ -1173,6 +1205,12 @@ fn check_rar(archive: &Path) -> Result<(), String> {
         let meta = &member.meta;
         let name = String::from_utf8_lossy(&meta.name).into_owned();
         let rel = checks.check(&name, meta.unpacked_size)?;
+        if meta.is_redirection || rars::output_links::is_legacy_symlink_member(meta) {
+            return Err(format!(
+                "\"{}\" is a link, not a file: mod archives hold plain files and folders",
+                rel.display()
+            ));
+        }
         if meta.is_encrypted {
             return Err(format!(
                 "\"{}\" is encrypted, and a mod archive is read without a password",
@@ -1194,6 +1232,11 @@ fn unpack_rar(archive: &Path, to: &Path) -> Result<(), String> {
         )
     })?;
     let unpack = Unpack::start(to)?;
+    let limits: std::collections::HashMap<Vec<u8>, u64> = rar
+        .members()
+        .map(|m| (m.meta.name.clone(), m.meta.unpacked_size))
+        .collect();
+    let total = std::rc::Rc::new(std::cell::Cell::new(0u64));
     let mut problem: Option<String> = None;
     let done = rar.extract_to(None, |meta| {
         let failed = |e: String| -> rars::Error { std::io::Error::other(e).into() };
@@ -1224,7 +1267,12 @@ fn unpack_rar(archive: &Path, to: &Path) -> Result<(), String> {
             .and_then(|_| std::fs::File::create(&dest))
             .map_err(|e| format!("creating {}: {e}", dest.display()));
         match opened {
-            Ok(file) => Ok(Box::new(file) as Box<dyn std::io::Write>),
+            Ok(file) => {
+                let entry_limit = limits.get(&meta.name).copied().unwrap_or(0);
+                let writer =
+                    BoundedWriter::new(file, entry_limit, total.clone(), MAX_ARCHIVE_BYTES);
+                Ok(Box::new(writer) as Box<dyn std::io::Write>)
+            }
             Err(text) => {
                 problem = Some(text.clone());
                 Err(failed(text))
@@ -1235,6 +1283,57 @@ fn unpack_rar(archive: &Path, to: &Path) -> Result<(), String> {
         return Err(e);
     }
     done.map_err(|e| format!("reading RAR: {e}"))
+}
+
+/// A writer for one archive entry that refuses to write more than the entry
+/// declared or more than the whole archive may expand to.
+struct BoundedWriter<W: std::io::Write> {
+    inner: W,
+    entry_written: u64,
+    entry_limit: u64,
+    total_written: std::rc::Rc<std::cell::Cell<u64>>,
+    total_limit: u64,
+}
+
+impl<W: std::io::Write> BoundedWriter<W> {
+    fn new(
+        inner: W,
+        entry_limit: u64,
+        total_written: std::rc::Rc<std::cell::Cell<u64>>,
+        total_limit: u64,
+    ) -> Self {
+        Self {
+            inner,
+            entry_written: 0,
+            entry_limit,
+            total_written,
+            total_limit,
+        }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for BoundedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let len = buf.len() as u64;
+        if self.entry_written.saturating_add(len) > self.entry_limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "entry is larger than its declared size",
+            ));
+        }
+        if self.total_written.get().saturating_add(len) > self.total_limit {
+            return Err(std::io::Error::other(EntryChecks::too_big()));
+        }
+        let n = self.inner.write(buf)?;
+        self.entry_written = self.entry_written.saturating_add(n as u64);
+        self.total_written
+            .set(self.total_written.get().saturating_add(n as u64));
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// The two listings `tar.exe` gives for an archive, checked by [`check_listing`].
@@ -6908,6 +7007,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A 7z that marks an entry as a symbolic link is refused like a ZIP or
+    /// RAR link, before anything is unpacked.
+    #[test]
+    fn a_7z_link_entry_is_refused() {
+        let root = temp("7z-link");
+        let path = root.join("link.7z");
+        let mut w =
+            sevenz_rust2::ArchiveWriter::new(std::fs::File::create(&path).unwrap()).unwrap();
+        let mut entry = sevenz_rust2::ArchiveEntry::new_file("Mod/romfs/link");
+        entry.has_windows_attributes = true;
+        entry.windows_attributes = 0x8000 | (0o120777u32 << 16);
+        w.push_archive_entry(entry, Some(std::io::Cursor::new(b"/etc/passwd".to_vec())))
+            .unwrap();
+        w.finish().unwrap();
+        let err = prepare(&path, Info::default()).unwrap_err();
+        assert!(err.contains("is a link"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Archive reads stop at the declared entry size and total cap, even when
+    /// an archive declares a size that does not match its data.
+    #[test]
+    fn archive_writes_stop_at_the_declared_size() {
+        use std::io::Write;
+        let mut out = Vec::new();
+        let mut src = std::io::Cursor::new(vec![b'x'; 64]);
+        let err = copy_capped(&mut src, &mut out, 8, "a.bin").unwrap_err();
+        assert!(err.contains("larger than its declared size"), "{err}");
+        assert_eq!(out.len(), 9, "only one byte past the limit is written");
+
+        let mut out = Vec::new();
+        let mut src = std::io::Cursor::new(vec![b'x'; 8]);
+        assert_eq!(copy_capped(&mut src, &mut out, 8, "a.bin").unwrap(), 8);
+
+        let total = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        let mut writer = BoundedWriter::new(Vec::new(), 4, total.clone(), 8);
+        writer.write_all(b"abcd").unwrap();
+        let err = writer.write_all(b"e").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(writer.inner.len(), 4);
+        assert_eq!(total.get(), 4);
+    }
+
     /// A RAR read through `prepare` from a checked-in fixture, the way the ZIP
     /// and 7z tests work: no RAR writer and no archive from this machine.
     /// `tests/fixtures/mods/rar-small.rar` holds one `romfs/GameData/Variable.bin`
@@ -6964,6 +7106,19 @@ mod tests {
             .check("romfs/../../outside.bin", 1)
             .unwrap_err()
             .contains("points outside"));
+        for bad in [
+            "romfs/CON",
+            "romfs/NUL.txt",
+            "romfs/COM1",
+            "romfs/trailing.",
+            "romfs/trailing ",
+            "romfs/a:b",
+            "romfs/a|b",
+            "romfs/a?b",
+        ] {
+            let err = EntryChecks::default().check(bad, 1).unwrap_err();
+            assert!(err.contains("Windows cannot use"), "{bad}: {err}");
+        }
 
         let mut size = EntryChecks::default();
         assert!(size.check("a", MAX_ARCHIVE_BYTES).is_ok());
@@ -8580,6 +8735,7 @@ mod tests {
             ("Mod/../../escape.txt\n", "points outside the folder"),
             ("/etc/passwd\n", "absolute path"),
             ("C:\\Windows\\win.ini\n", "absolute path"),
+            ("Mod/CON\n", "Windows cannot use"),
         ] {
             let e = check_listing(listing, "").unwrap_err();
             assert!(e.contains(why), "{listing}: {e}");
