@@ -122,8 +122,20 @@ if (Test-Path $runtimeLinkGuard) {
     # the guard would read '-Mode' as the mode itself.
     $guardArgs = @{ Mode = 'Ensure' }
     if ($runtimeLinkTarget) { $guardArgs['Target'] = $runtimeLinkTarget }
-    & $runtimeLinkGuard @guardArgs
-    if ($LASTEXITCODE -ne 0) {
+    # The guard warns about the runtime test folder; its answer must not turn a
+    # finished build into a failure before the launcher translates the shaders.
+    $savedPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $runtimeLinkGuard @guardArgs
+        $guardExit = $LASTEXITCODE
+    } catch {
+        Write-Warning "runtime\build guard failed: $($_.Exception.Message)"
+        $guardExit = 1
+    } finally {
+        $ErrorActionPreference = $savedPreference
+    }
+    if ($guardExit -ne 0) {
         Write-Warning 'runtime\build is not the junction to the runtime test build; the line above says what it is'
     }
 }

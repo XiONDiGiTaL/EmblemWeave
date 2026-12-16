@@ -55,8 +55,8 @@ if ($existing) {
 if (Test-Path -LiteralPath $link) {
     # A real folder here: a copy followed the junction, or a build made its own.
     # The test artifacts on the other drive are no longer what a build uses.
-    Write-Warning "runtime\build is a real folder, not the junction to the runtime test build; " +
-        "a build here will not update the artifacts that were on the other drive"
+    Write-Warning ("runtime\build is a real folder, not the junction to the runtime test build; " +
+        "a build here will not update the artifacts that were on the other drive")
     exit 1
 }
 
