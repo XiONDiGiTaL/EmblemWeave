@@ -126,6 +126,7 @@ def create_manifest(
     launcher_dirty: bool | None = None,
     require: Iterable[str] = (),
     created_utc: str | None = None,
+    trinity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a manifest for a validated release zip."""
     archive = Path(archive)
@@ -181,6 +182,8 @@ def create_manifest(
     }
     if created_utc:
         manifest["created_utc"] = created_utc
+    if trinity:
+        manifest["trinity"] = trinity
     return manifest
 
 
@@ -298,6 +301,12 @@ def main(argv: list[str] | None = None) -> int:
     launcher.add_argument("--launcher-clean", dest="launcher_dirty", action="store_false")
     create.add_argument("--require", action="append", default=[])
     create.add_argument("--created-utc", default=None)
+    create.add_argument("--trinity-version", default=None, help="bundled Trinity release version")
+    create.add_argument("--trinity-abi-min", type=int, default=0)
+    create.add_argument("--trinity-abi-max", type=int, default=0)
+    create.add_argument("--trinity-binary", default=None, help="payload path inside the archive")
+    create.add_argument("--trinity-platform", default=None)
+    create.add_argument("--trinity-sha256", default=None)
 
     verify = sub.add_parser("verify", help="check an archive against a manifest")
     verify.add_argument("--archive", required=True)
@@ -319,6 +328,17 @@ def main(argv: list[str] | None = None) -> int:
                 launcher_dirty=args.launcher_dirty,
                 require=args.require,
                 created_utc=args.created_utc,
+                trinity=(
+                    {
+                        "version": args.trinity_version,
+                        "abi": {"min": args.trinity_abi_min, "max": args.trinity_abi_max},
+                        "binary": args.trinity_binary,
+                        "platform": args.trinity_platform,
+                        "sha256": args.trinity_sha256,
+                    }
+                    if args.trinity_version
+                    else None
+                ),
             )
             _write_json(args.output, manifest)
             print(

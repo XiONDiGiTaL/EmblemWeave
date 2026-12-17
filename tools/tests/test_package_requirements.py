@@ -25,6 +25,10 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 GENERATED = {
     "EmblemWeave.exe",
     "portable.txt",
+    # Staged by tools/package_release.ps1 from assets/trinity/.
+    "TrinityCore/exefs/Trinity.dll",
+    "TrinityCore/plugin.json",
+    "TrinityCore/emblemweave.json",
     "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/spirv_harness.exe",
     "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt",
     "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt",

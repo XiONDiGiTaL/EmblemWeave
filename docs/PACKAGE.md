@@ -58,8 +58,28 @@ SHA256SUMS               combined checksums for the zip, translator and manifest
 `EmblemWeave.exe` also embeds the Trinity Core payload and `trinity-modweave`, the shared-asset composition
 engine the Conflicts panel runs. The launcher writes both out on start: Trinity into the play folder's mods, and
 `trinity-modweave` into the data folder's `tools` subfolder (`data\tools\trinity-modweave` for a portable copy,
-`%APPDATA%\EmblemWeave\tools\trinity-modweave` otherwise). Neither is a separate file in the zip, and no player
-needs a Trinity build.
+`%APPDATA%\EmblemWeave\tools\trinity-modweave` otherwise). No player needs a Trinity build.
+
+Each package also carries the tested Trinity Core for its platform under `TrinityCore/`:
+
+```text
+# Windows zip (EmblemWeave-v<version>/)
+TrinityCore/exefs/Trinity.dll
+TrinityCore/plugin.json
+TrinityCore/emblemweave.json
+
+# Linux archive (EmblemWeave-v<version>/)
+TrinityCore/lib/libTrinity.so
+TrinityCore/plugin.json
+TrinityCore/emblemweave.json
+```
+
+The launcher uses that payload as an external fallback and installs the same bundled release into
+`<profile>/play/mods/TrinityCore/`, which remains the one authoritative live location. `tools/package_release.ps1`
+and `tools/package_linux.py` validate the binary format, architecture, exports, version marker and ABI metadata
+before writing the archive, and each release manifest records the bundled Trinity `version`, `abi`, `binary`,
+`platform` and `sha256` under a `trinity` object. The bundled release is pinned to the tested Trinity `0.3.0`
+(ABI `1`) payload; see [TRINITY.md](TRINITY.md).
 
 The engine tree is not a filesystem copy. `tools/package_release.ps1` asks `tools/verify_engine_tree.py` for the
 `git ls-files` list, copies exactly those files, adds only the generated Windows shader translator and its notices, and then verifies

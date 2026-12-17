@@ -13,7 +13,13 @@ their own by the native runtime. Trinity's `trinity-compat` inspector (bundled w
 change) reports platform, architecture, portability and the selected artifact, and Trinity's `ports/` provides eight
 real mods rebuilt from source against its POSIX Win32 shim. Loader-level integration tests use real ELF fixtures and
 the synthetic-host port harness entered all eight ports, but a real gameplay session with a third-party Linux mod has
-not yet been verified. Mods that use hook sites still require a game rebuild. Steam Deck hardware is untested, and
+not yet been verified. The Linux launcher package bundles the native x86-64 Trinity Core as
+`TrinityCore/lib/libTrinity.so` and the launcher embeds the same ELF payload;
+on first start it installs or repairs `<profile>/play/mods/TrinityCore/lib/libTrinity.so`,
+which is the authoritative copy the runtime resolves. No separate Trinity
+download, root access or internet connection is needed for normal use; the
+Mods page reports the installed release and NXP ABI separately and can stage
+verified updates for the next launcher restart. Mods that use hook sites still require a game rebuild. Steam Deck hardware is untested, and
 Linux release archives remain labeled experimental. The current evidence and exact verification levels are maintained
 in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
 

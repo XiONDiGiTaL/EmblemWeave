@@ -177,9 +177,62 @@ def head_bytes(path: Path, n: int) -> bytes:
         return handle.read(n)
 
 
+def load_trinity_bundle(asset_dir: Path) -> dict:
+    """Read and verify the bundled native Linux Trinity Core payload.
+
+    The archive must carry a real 64-bit x86-64 ELF shared object with the
+    version/ABI marker and interface exports, never a renamed Windows DLL.
+    """
+    plugin_path = asset_dir / "plugin.json"
+    emblemweave_path = asset_dir / "emblemweave.json"
+    binary_path = asset_dir / "libTrinity.so"
+    for path in (plugin_path, emblemweave_path, binary_path):
+        if not path.is_file():
+            fail(f"missing bundled Trinity file {path}")
+    try:
+        plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        fail(f"bundled Trinity plugin.json is not readable JSON: {exc}")
+    if str(plugin.get("id", "")).lower() != "org.xion.trinity.core":
+        fail("bundled Trinity plugin.json does not name org.xion.trinity.core")
+    version = str(plugin.get("version", ""))
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        fail(f"bundled Trinity version {version!r} is not a release version")
+    abi = plugin.get("abi") if isinstance(plugin.get("abi"), dict) else {}
+    abi_min = int(abi.get("min", 0))
+    abi_max = int(abi.get("max", 0))
+    if abi_min <= 0 or abi_max < abi_min:
+        fail("bundled Trinity plugin.json has an invalid NXP ABI range")
+    data = binary_path.read_bytes()
+    if data[:2] == b"MZ":
+        fail("bundled Linux Trinity payload is a Windows DLL, not libTrinity.so")
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        fail("bundled libTrinity.so is not a 64-bit little-endian ELF file")
+    if int.from_bytes(data[16:18], "little") != 3:
+        fail("bundled libTrinity.so is not an ELF shared object")
+    if int.from_bytes(data[18:20], "little") != 62:
+        fail("bundled libTrinity.so is not x86-64")
+    for symbol in (b"trinity_get_interface", b"trinity_version_string",
+                   b"trinity_abi_version", b"trinity_version_info"):
+        if symbol not in data:
+            fail(f"bundled libTrinity.so does not carry {symbol.decode()}")
+    marker = f"TRINITY_CORE:version={version};abi={abi_min};".encode("ascii")
+    if marker not in data:
+        fail(f"bundled libTrinity.so does not carry its version marker {marker.decode()}")
+    return {
+        "version": version,
+        "abi_min": abi_min,
+        "abi_max": abi_max,
+        "binary": binary_path,
+        "plugin": plugin_path,
+        "emblemweave": emblemweave_path,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 # The paths whose change moves the launcher. A commit that touches any of them
 # makes a launcher built before it out of date.
-LAUNCHER_SOURCES = ("apps/emblemweave", "Cargo.toml", "Cargo.lock", "assets/compat")
+LAUNCHER_SOURCES = ("apps/emblemweave", "Cargo.toml", "Cargo.lock", "assets/compat", "assets/trinity")
 # The stamp `build.rs` writes into the binary: one contiguous string, so the
 # packager can read it without running the launcher.
 STAMP_PATTERN = re.compile(rb"ew-build-commit:([0-9a-f]{40})")
@@ -458,6 +511,14 @@ def main(argv: list[str] | None = None) -> int:
     stage.mkdir(parents=True)
 
     stage_file(launcher, stage / "EmblemWeave", 0o755)
+    # The bundled native Linux Trinity Core: the same verified payload build.rs
+    # embeds in the launcher. It is shipped under TrinityCore/ so the archive is
+    # usable as a repair/external payload, and the launcher installs that exact
+    # release into the profile's authoritative mods/TrinityCore folder on first run.
+    trinity = load_trinity_bundle(ROOT / "assets" / "trinity")
+    stage_file(trinity["binary"], stage / "TrinityCore" / "lib" / "libTrinity.so", 0o644)
+    stage_file(trinity["plugin"], stage / "TrinityCore" / "plugin.json")
+    stage_file(trinity["emblemweave"], stage / "TrinityCore" / "emblemweave.json")
     wheel_names: list[str] = []
 
     # The desktop identity: the hicolor icon set and the `.desktop` entry, plus the
@@ -660,6 +721,9 @@ def main(argv: list[str] | None = None) -> int:
         f"{top}/LICENSE",
         f"{top}/share/applications/emblemweave.desktop",
         f"{top}/share/icons/hicolor/256x256/apps/emblemweave.png",
+        f"{top}/TrinityCore/lib/libTrinity.so",
+        f"{top}/TrinityCore/plugin.json",
+        f"{top}/TrinityCore/emblemweave.json",
     ]
     if engine is not None:
         required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
@@ -722,6 +786,13 @@ def main(argv: list[str] | None = None) -> int:
             "files": sum(1 for p in staged if p.is_file()),
             "directories": sum(1 for p in staged if p.is_dir()),
             "prefix": f"{top}/",
+        },
+        "trinity": {
+            "version": trinity["version"],
+            "abi": {"min": trinity["abi_min"], "max": trinity["abi_max"]},
+            "binary": "TrinityCore/lib/libTrinity.so",
+            "platform": "linux-x64",
+            "sha256": trinity["sha256"],
         },
     }
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

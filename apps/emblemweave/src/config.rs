@@ -882,6 +882,11 @@ pub struct Updates {
     /// The tag the user turned down, so a dismissed update is not offered
     /// again on every start.
     pub skipped: String,
+    /// Check the official Trinity releases automatically, at most once per
+    /// configured interval. Cached answers avoid network traffic on every start.
+    pub trinity_check: bool,
+    /// Minimum hours between automatic Trinity update checks (1–720).
+    pub trinity_check_interval_hours: u32,
 }
 
 impl Default for Updates {
@@ -890,6 +895,8 @@ impl Default for Updates {
             check: true,
             mods: false,
             skipped: String::new(),
+            trinity_check: true,
+            trinity_check_interval_hours: 24,
         }
     }
 }

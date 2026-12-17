@@ -463,10 +463,9 @@ impl App {
         });
 
         let lab = labb::Ui::load(&config);
-        // The release carries Trinity in the launcher itself. Install or upgrade the
-        // mod folder before any page lists mods; the runtime's existing DLL loader
-        // then starts it on the next Play, with every other code mod unchanged.
-        #[cfg(windows)]
+        // The release carries Trinity in the launcher itself for Windows and native
+        // Linux. Install, repair or apply a staged update before any page lists
+        // mods; the runtime's code-mod loader then starts it on the next Play.
         let trinity = trinity_bundle::ensure_installed();
         // The shared-asset composition tool travels the same way, so a clean install does not need a
         // Trinity build to answer the Conflicts panel.
@@ -559,7 +558,6 @@ impl App {
             focus_before_overlay: None,
             last_frame: Instant::now(),
         };
-        #[cfg(windows)]
         match trinity {
             Ok(Some(note)) => app.note(note, Tone::Accent),
             Ok(None) => {}

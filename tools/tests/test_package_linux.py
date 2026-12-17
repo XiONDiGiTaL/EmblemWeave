@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The Linux package keeps POSIX names, the executable bit and the engine binary."""
 
+import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -109,6 +111,74 @@ class PackageLinuxTests(unittest.TestCase):
             harness = "EmblemWeave-v9.9.9-linux-x64/tools/proton_validation.sh"
             self.assertEqual(names.count(harness), 1, names)
             self.assertTrue(modes[harness] & 0o111, oct(modes[harness]))
+            # The native Linux Trinity Core payload is in every Linux archive,
+            # as an x86-64 ELF shared object with the version/ABI marker, not a
+            # renamed Windows DLL.
+            trinity = "EmblemWeave-v9.9.9-linux-x64/TrinityCore/lib/libTrinity.so"
+            self.assertIn(trinity, names)
+            with tarfile.open(archive) as tar:
+                data = tar.extractfile(trinity).read()
+                plugin = json.loads(
+                    tar.extractfile("EmblemWeave-v9.9.9-linux-x64/TrinityCore/plugin.json").read()
+                )
+            self.assertEqual(data[:4], b"\x7fELF")
+            self.assertNotEqual(data[:2], b"MZ")
+            self.assertEqual((data[4], data[5]), (2, 1), "64-bit little-endian ELF")
+            self.assertEqual(int.from_bytes(data[16:18], "little"), 3, "shared object")
+            self.assertEqual(int.from_bytes(data[18:20], "little"), 62, "x86-64")
+            marker = f"TRINITY_CORE:version={plugin['version']};abi={plugin['abi']['min']};".encode()
+            self.assertIn(marker, data)
+            self.assertIn(b"trinity_get_interface", data)
+            self.assertIn(b"trinity_version_string", data)
+            self.assertIn(
+                "EmblemWeave-v9.9.9-linux-x64/TrinityCore/emblemweave.json", names
+            )
+
+    def test_native_package_manifest_records_bundled_trinity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            engine = base / "engine"
+            release = engine / "game-build" / "fefw" / "build" / "release"
+            release.mkdir(parents=True)
+            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            out = base / "out"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--native",
+                    "--launcher",
+                    str(launcher),
+                    "--engine",
+                    str(engine),
+                    "--out-dir",
+                    str(out),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            manifest = json.loads((out / "release-manifest-linux.json").read_text())
+            plugin = json.loads((ROOT / "assets" / "trinity" / "plugin.json").read_text())
+            self.assertEqual(manifest["trinity"]["version"], plugin["version"])
+            self.assertEqual(manifest["trinity"]["abi"], plugin["abi"])
+            self.assertEqual(manifest["trinity"]["binary"], "TrinityCore/lib/libTrinity.so")
+            self.assertEqual(manifest["trinity"]["platform"], "linux-x64")
+            import hashlib
+
+            self.assertEqual(
+                manifest["trinity"]["sha256"],
+                hashlib.sha256((ROOT / "assets" / "trinity" / "libTrinity.so").read_bytes()).hexdigest(),
+            )
 
     def test_native_package_can_ship_the_wheels_the_first_build_installs(self):
         """--lifter-wheels puts the wheels in the archive, so Build the game needs no network."""

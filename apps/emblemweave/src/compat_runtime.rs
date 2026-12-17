@@ -7,11 +7,20 @@
 //!
 //! The module is loaded once and kept for the life of the process: the registry
 //! hands out pointers into it, so unloading it would leave dangling tables. On
-//! Windows the installed payload is loaded from a private copy, because a mapped
-//! DLL cannot be replaced and the updater must stay able to swap it.
+//! Both platforms load the installed payload from a private copy, because a
+//! mapped library cannot be replaced and the updater must stay able to swap it.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LOADED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this launcher process already loaded a Trinity module. Updates must
+/// stage for the next launcher start while this is true.
+pub fn loaded() -> bool {
+    LOADED.load(Ordering::Relaxed)
+}
 
 use crate::compat::{parse_report, Report};
 
@@ -89,26 +98,29 @@ const _: () = {
     assert!(REGISTRY_LOOKUP_END as usize == offset_of!(RegistryApi, lookup) + size_of::<usize>());
 };
 
-/// The module name for this platform. Windows loads `Trinity.dll`; Linux
+/// The module name for this platform: Windows loads `Trinity.dll`; Linux
 /// loads the native `libTrinity.so` payload.
 fn module_name() -> &'static str {
-    if cfg!(windows) {
-        "Trinity.dll"
-    } else {
-        "libTrinity.so"
-    }
+    crate::trinity_bundle::BUNDLED_NAME
 }
 
 /// Where a native Trinity module is looked for, in order: the environment (a
-/// developer or packager can point at a build), beside the launcher, the
-/// launcher's `tools/trinity` folder, and on Windows the installed payload.
+/// developer or packager can point at a build), the authoritative installed
+/// `mods/TrinityCore` payload (copied before loading), then legacy beside-the-
+/// launcher and `tools/trinity` locations.
 pub fn module() -> Option<PathBuf> {
     if let Some(set) = std::env::var_os("EMBLEMWEAVE_TRINITY").map(PathBuf::from) {
         if set.is_file() {
             return Some(set);
         }
     }
+    if let Some(copy) = installed_copy() {
+        return Some(copy);
+    }
     let name = module_name();
+    if name.is_empty() {
+        return None;
+    }
     let mut candidates = Vec::new();
     if let Some(dir) = crate::platform::exe_dir() {
         candidates.push(dir.join(name));
@@ -117,34 +129,33 @@ pub fn module() -> Option<PathBuf> {
     if let Some(dir) = crate::config::Config::dir() {
         candidates.push(dir.join("tools").join("trinity").join(name));
     }
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .or_else(installed_copy)
+    candidates.into_iter().find(|path| path.is_file())
 }
 
-/// The Trinity the game loads, copied out of the mods folder so the launcher
-/// never holds the installed file open. Only a Windows build can load it.
-#[cfg(windows)]
+/// The Trinity the game loads, copied out of the authoritative mods folder so
+/// the launcher never holds the installed file open while it updates.
 fn installed_copy() -> Option<PathBuf> {
+    let name = module_name();
+    if name.is_empty() {
+        return None;
+    }
     let installed = crate::engine::run_dir()?
         .join("mods")
         .join(crate::trinity_bundle::MOD_FOLDER)
-        .join("exefs")
-        .join(crate::trinity_bundle::DLL_NAME);
+        .join(crate::trinity_bundle::BUNDLED_REL_PATH);
     if !installed.is_file() {
         return None;
     }
     let dir = std::env::temp_dir().join(format!("emblemweave-trinity-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
-    let copy = dir.join(crate::trinity_bundle::DLL_NAME);
+    let copy = dir.join(name);
+    // The copy may already be mapped by this process. Reuse it instead of
+    // overwriting a loaded DLL; updates replace the installed file, not this copy.
+    if copy.is_file() {
+        return Some(copy);
+    }
     std::fs::copy(&installed, &copy).ok()?;
     Some(copy)
-}
-
-#[cfg(not(windows))]
-fn installed_copy() -> Option<PathBuf> {
-    None
 }
 
 /// Ask the module at `module` about `folder`. `None` means the module is not
@@ -152,6 +163,9 @@ fn installed_copy() -> Option<PathBuf> {
 /// runs the tool.
 pub fn report(module: &Path, folder: &Path, host_build: Option<&str>) -> Option<Report> {
     let handle = load(module)?;
+    // A mapped module stays in this process for its lifetime. Record it so an
+    // update never tries to replace the file under the loaded library.
+    LOADED.store(true, Ordering::Relaxed);
     let get_interface: GetInterfaceFn =
         unsafe { std::mem::transmute(symbol(handle, "trinity_get_interface")?) };
     let registry_name = CString::new(REGISTRY_INTERFACE).ok()?;

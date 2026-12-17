@@ -144,6 +144,56 @@ try {
     New-Item -ItemType File -Force (Join-Path $pkg 'portable.txt') | Out-Null
     # recomplauncher.json beside the program: how RecompLauncher sets the game up and starts EmblemWeave.exe.
     foreach ($f in 'LICENSE', 'README.md', 'recomplauncher.json') { Copy-Item (Join-Path $repo $f) $pkg }
+    # 3a. The bundled Windows Trinity Core. The launcher embeds the same release, and the archive also carries
+    # the payload under TrinityCore/ so package checks and manual repair can inspect it. It must be a 64-bit
+    # Windows DLL with the registry export; a newer release must also carry the version/ABI marker.
+    $trinitySrc = Join-Path $repo 'assets\trinity'
+    $trinityDll = Join-Path $trinitySrc 'Trinity.dll'
+    $trinityPluginPath = Join-Path $trinitySrc 'plugin.json'
+    $trinityEmblemPath = Join-Path $trinitySrc 'emblemweave.json'
+    foreach ($f in $trinityDll, $trinityPluginPath, $trinityEmblemPath) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "missing bundled Trinity file $f" }
+    }
+    $trinityPlugin = Get-Content -LiteralPath $trinityPluginPath -Raw | ConvertFrom-Json
+    if (([string]$trinityPlugin.id).ToLowerInvariant() -ne 'org.xion.trinity.core') {
+        throw "bundled Trinity plugin.json names $($trinityPlugin.id), not org.xion.trinity.core"
+    }
+    $trinityVersion = [string]$trinityPlugin.version
+    if ($trinityVersion -notmatch '^\d+\.\d+\.\d+$') { throw "bundled Trinity version '$trinityVersion' is not a release version" }
+    $trinityAbiMin = [int]$trinityPlugin.abi.min
+    $trinityAbiMax = [int]$trinityPlugin.abi.max
+    if ($trinityAbiMin -le 0 -or $trinityAbiMax -lt $trinityAbiMin) { throw 'bundled Trinity plugin.json has an invalid NXP ABI range' }
+    $trinityBytes = [System.IO.File]::ReadAllBytes($trinityDll)
+    if ($trinityBytes.Length -lt 0x200 -or $trinityBytes[0] -ne 0x4D -or $trinityBytes[1] -ne 0x5A) {
+        throw 'bundled Trinity.dll is not a Windows PE image'
+    }
+    $peOffset = [BitConverter]::ToInt32($trinityBytes, 0x3c)
+    if ($peOffset -lt 0 -or $peOffset + 26 -gt $trinityBytes.Length -or
+        $trinityBytes[$peOffset] -ne 0x50 -or $trinityBytes[$peOffset + 1] -ne 0x45 -or
+        $trinityBytes[$peOffset + 2] -ne 0 -or $trinityBytes[$peOffset + 3] -ne 0) {
+        throw 'bundled Trinity.dll does not have a PE header'
+    }
+    if ([BitConverter]::ToUInt16($trinityBytes, $peOffset + 4) -ne 0x8664) { throw 'bundled Trinity.dll is not x86-64' }
+    if (([BitConverter]::ToUInt16($trinityBytes, $peOffset + 22) -band 0x2000) -eq 0) { throw 'bundled Trinity.dll is not a DLL' }
+    if ([BitConverter]::ToUInt16($trinityBytes, $peOffset + 24) -ne 0x20b) { throw 'bundled Trinity.dll is not a 64-bit PE image' }
+    $trinityText = [System.Text.Encoding]::ASCII.GetString($trinityBytes)
+    if (-not $trinityText.Contains('trinity_get_interface')) { throw 'bundled Trinity.dll does not export trinity_get_interface' }
+    $trinityMarker = "TRINITY_CORE:version=$trinityVersion;abi=$trinityAbiMin;"
+    if ($trinityText.Contains('trinity_version_string')) {
+        if (-not $trinityText.Contains($trinityMarker)) {
+            throw "bundled Trinity.dll exports the version interface but does not carry $trinityMarker"
+        }
+    } elseif ($trinityVersion -ne '0.3.0') {
+        throw "bundled Trinity $trinityVersion Windows binary has no version marker; rebuild it from the updated Trinity source before packaging"
+    } else {
+        Write-Warning 'bundled Trinity 0.3.0 Windows DLL is the legacy build without the version export; version detection falls back to plugin.json metadata until it is rebuilt on Windows'
+    }
+    $trinitySha = (Get-FileHash -LiteralPath $trinityDll -Algorithm SHA256).Hash.ToLowerInvariant()
+    $trinityDst = Join-Path $pkg 'TrinityCore'
+    New-Item -ItemType Directory -Force (Join-Path $trinityDst 'exefs') | Out-Null
+    Copy-Item -LiteralPath $trinityDll -Destination (Join-Path $trinityDst 'exefs\Trinity.dll') -Force
+    Copy-Item -LiteralPath $trinityPluginPath -Destination (Join-Path $trinityDst 'plugin.json') -Force
+    Copy-Item -LiteralPath $trinityEmblemPath -Destination (Join-Path $trinityDst 'emblemweave.json') -Force
     # The README links docs/PACKAGE.md and the changelog, so both travel at the paths it names. Copying
     # `docs\PACKAGE.md` into the package root used to leave it as `PACKAGE.md`, where nothing looks for it;
     # tools/verify_archive.py is what noticed.
@@ -295,6 +345,7 @@ try {
     if (-not $py) { throw 'python is needed to verify the release archive (tools/verify_archive.py)' }
     $required = @(
         'EmblemWeave.exe', 'portable.txt', 'recomplauncher.json', 'README.md', 'LICENSE', 'docs/PACKAGE.md', 'docs/INSTALL.md',
+        'TrinityCore/exefs/Trinity.dll', 'TrinityCore/plugin.json', 'TrinityCore/emblemweave.json',
         'docs/USAGE.md', 'docs/BUILDING.md', 'docs/SECURITY.md', 'docs/TERMS.md', 'docs/PRIVACY.md',
         'docs/LEGAL.md', 'docs/DMCA.md', 'docs/PORTABLE_INSTALLATION.md',
         'docs/UPGRADE_AND_RECOVERY.md',
@@ -406,7 +457,13 @@ try {
         '--source-commit', $commit,
         '--build-configuration', 'Release',
         '--build-target', 'windows-x64',
-        '--launcher-commit', $builtCommit
+        '--launcher-commit', $builtCommit,
+        '--trinity-version', $trinityVersion,
+        '--trinity-abi-min', [string]$trinityAbiMin,
+        '--trinity-abi-max', [string]$trinityAbiMax,
+        '--trinity-binary', 'TrinityCore/exefs/Trinity.dll',
+        '--trinity-platform', 'windows-x64',
+        '--trinity-sha256', $trinitySha
     )
     if ($dirty) { $manifestArgs += '--source-dirty' } else { $manifestArgs += '--source-clean' }
     if ($builtDirty) { $manifestArgs += '--launcher-dirty' } else { $manifestArgs += '--launcher-clean' }
