@@ -7,8 +7,11 @@ audio sink are built, and a native `fefw` executable links and starts headlessly
 playback with a live server and gameplay were verified later: the native engine presented frames on 2026-12-12 and
 played through the opening cutscenes, the character creator and the tutorial battle on that day
 ([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
-Steam Deck hardware is still untested, code mods do not load natively, and every Linux archive is labeled
-experimental. This page separates what has been built and run from what is still planned.
+The native runtime now loads ELF `.so` code mods from `exefs/` and `lib/`; Windows `.dll` code mods remain
+unsupported by the native runtime. Loader-level integration tests use real ELF fixtures, but a real gameplay
+session with a third-party Linux mod has not yet been verified. Mods that use hook sites still require a game
+rebuild. Steam Deck hardware is untested, and Linux release archives remain labeled experimental. The current
+evidence and exact verification levels are maintained in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
 
 > **Update 2026-12-14: a native build was built and run.** On an Arch Linux machine with a Radeon RX 7900 XT, a clean
 > native engine build produced a working `fefw` ELF that boots the player's own dump, presents frames (first frame at
@@ -88,15 +91,15 @@ stays unproven. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the checklist.
 1. **The remaining Win32-only runtime sources.** The platform layer itself is native POSIX (memory, threads,
    synchronisation, clocks, files, page protection). `CMakeLists.txt` names 19 sources still built only on
    Windows: the Win32 diagnostics (crash handler, watchdog, symbols, sampler, stack walk, memguard, registry,
-   ftrace, cpu/gauge), the Media Foundation and FFmpeg movies, the album, audio-device and XAudio2 sinks, the mod
-   DLL loader and the test tools. Each needs a POSIX implementation, not an `#ifdef`. The portable runtime base now
-   links and starts (`nxrt_linux_link_check`); the SDL3 replacement covers device enumeration and playback, and the
-   graphics shell is built. The excluded diagnostics are optional; real desktop audio and gameplay are still untested.
-2. **The lifted libraries are COFF/MSVC objects.** `recomp/scripts/build_game.cmd` produces `fefw_*.lib` with the
-   same `clang-cl` that builds the runtime, and the game exe links them. A Linux build needs those libraries built by
-   clang for ELF: the recompiler's generated C++ compiled a second time with a Linux target. The generated ABI header
-   is mostly GCC-style attributes already; the exact ABI shim is small but unproven until a real lift is compiled and
-   linked.
+   ftrace, cpu/gauge), the Media Foundation and FFmpeg movies, the album, Windows audio-device/XAudio2 sinks and the Windows-only test tools. The code-mod loader now has a POSIX
+   `dlopen` path for ELF `.so` files; Windows `.dll` files remain unsupported by the native runtime. The portable
+   runtime base and graphics shell build natively, and SDL3 provides the Linux audio sink. Real Arch gameplay with
+   native audio has been exercised; see [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) for the exact evidence and
+   remaining limits.
+2. **The native lifted-module path is implemented.** The Linux build recompiles the generated C++ with clang for
+   ELF and produces native module archives; the six lifted modules have been built and linked into the native game
+   executable. CI also links and starts a stub-module executable. Remaining work is parity validation against fresh
+   game data, broader gameplay coverage, and keeping the Windows and Linux build outputs aligned.
 3. **The Windows pipeline is still Windows-shaped.** `engine::build` runs `pwsh`, `vcvars64.bat`, CMake with
    Ninja and `clang-cl`, then `dotnet build`/`publish` and `pwsh` scripts. Native Linux has its own path
    (`linux::build_native`): `build_game.sh`, a POSIX translator staging script and `dotnet publish`, with the
@@ -108,8 +111,9 @@ stays unproven. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the checklist.
 5. **Cheats and the live save editor** read another process's memory. That is `ReadProcessMemory` today; the
    Linux equivalent is `process_vm_readv`/`/proc/<pid>/maps` and is a later phase, not part of "the game runs".
 6. **Crash reporting** uses `dbghelp`. A Linux port uses a signal handler and `backtrace`/`libunwind`.
-7. **The launcher's file dialogs and shell integration** (`explorer`, `notepad`, `taskkill`, `tasklist`) have
-   direct equivalents (`xdg-open`, `$EDITOR`, `/proc`), and `platform.rs` is where they go.
+7. **Launcher shell integration is platform-routed.** Folder opening, file reveal and mod-settings actions use the
+   native platform helpers rather than direct Windows Explorer calls. Treat regressions in these paths as bugs;
+   they are not outstanding port work.
 
 ## The Windows calls, counted
 
