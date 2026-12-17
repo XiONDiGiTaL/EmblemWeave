@@ -1,6 +1,7 @@
 //! Appearance: choose the launcher's color scheme from compact live previews.
 
 use crate::config::{Config, InterfaceMode};
+use crate::fonts::{self, FontCategory, FontOption};
 use crate::pages::Page;
 use crate::theme::{self, Scheme};
 use crate::widgets::{self, Tone};
@@ -41,7 +42,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(language) = chosen_language {
         app.config.ui_language = language;
         crate::i18n::set_language(language);
-        crate::theme::configure_fonts(ui.ctx(), language);
+        crate::theme::install_font_provider(ui.ctx(), language);
+        crate::theme::configure_fonts(ui.ctx(), &app.config.fonts, language);
         app.note(
             format!(
                 "{} {}",
@@ -50,6 +52,206 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
             Tone::Neutral,
         );
+        ui.ctx().request_repaint();
+    }
+    let before_fonts = app.config.fonts.clone();
+    let catalog = fonts::catalog();
+    let language = app.config.ui_language;
+    let ui_options = catalog.ui_options(language);
+    let mono_options = catalog.mono_options(language);
+    let mut import_font = false;
+    let mut remove_font: Option<String> = None;
+    widgets::section(ui, &p, "Fonts", |ui| {
+        ui.label(
+            crate::i18n::text(
+                "Choose the interface and monospace fonts, then adjust size and scale. Missing glyphs are supplied automatically by Noto Sans, Noto Sans Symbols 2 and the desktop's system fonts.",
+            )
+            .size(12.0)
+            .color(p.body),
+        );
+        ui.add_space(8.0);
+        ui.label(
+            crate::i18n::text("Interface font")
+                .size(11.0)
+                .color(p.muted),
+        );
+        egui::ComboBox::from_id_salt("ui-font")
+            .selected_text(selected_font_label(
+                &catalog,
+                &app.config.fonts.ui_font,
+                &ui_options,
+            ))
+            .width(300.0)
+            .show_ui(ui, |ui| {
+                for category in [FontCategory::General, FontCategory::Unicode] {
+                    ui.label(
+                        crate::i18n::text(category.label())
+                            .size(10.0)
+                            .color(p.muted),
+                    );
+                    for option in ui_options.iter().filter(|o| o.category == category) {
+                        let label = option_label(option);
+                        if ui
+                            .selectable_label(app.config.fonts.ui_font == option.id, label)
+                            .clicked()
+                        {
+                            app.config.fonts.ui_font = option.id.clone();
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        if let Some(detail) = ui_options
+            .iter()
+            .find(|o| o.id == app.config.fonts.ui_font)
+            .map(|o| o.detail.as_str())
+        {
+            ui.label(crate::i18n::text(detail).size(10.5).color(p.muted));
+        }
+        if !catalog.is_available(&app.config.fonts.ui_font, language) {
+            ui.label(
+                crate::i18n::text(
+                    "This font is not installed here. Nunito and the automatic fallback are used, and the choice stays saved for a machine that has it.",
+                )
+                .size(10.5)
+                .color(p.warn),
+            );
+        }
+        ui.add_space(10.0);
+        ui.label(
+            crate::i18n::text("Monospace font")
+                .size(11.0)
+                .color(p.muted),
+        );
+        egui::ComboBox::from_id_salt("mono-font")
+            .selected_text(selected_font_label(
+                &catalog,
+                &app.config.fonts.mono_font,
+                &mono_options,
+            ))
+            .width(300.0)
+            .show_ui(ui, |ui| {
+                ui.label(
+                    crate::i18n::text(FontCategory::Monospace.label())
+                        .size(10.0)
+                        .color(p.muted),
+                );
+                for option in &mono_options {
+                    if ui
+                        .selectable_label(
+                            app.config.fonts.mono_font == option.id,
+                            option_label(option),
+                        )
+                        .clicked()
+                    {
+                        app.config.fonts.mono_font = option.id.clone();
+                    }
+                }
+            });
+        if !catalog.is_available(&app.config.fonts.mono_font, language) {
+            ui.label(
+                crate::i18n::text(
+                    "This monospace font is not installed here. Hack and the automatic fallback are used.",
+                )
+                .size(10.5)
+                .color(p.warn),
+            );
+        }
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            let mut size = app.config.fonts.size;
+            if ui
+                .add(
+                    egui::Slider::new(&mut size, fonts::MIN_FONT_SIZE..=fonts::MAX_FONT_SIZE)
+                        .step_by(0.5)
+                        .suffix(" pt")
+                        .text(crate::i18n::tr("Font size")),
+                )
+                .changed()
+            {
+                app.config.fonts.size = size;
+            }
+            let mut scale = app.config.fonts.scale;
+            if ui
+                .add(
+                    egui::Slider::new(&mut scale, fonts::MIN_UI_SCALE..=fonts::MAX_UI_SCALE)
+                        .step_by(0.05)
+                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                        .text(crate::i18n::tr("UI scale")),
+                )
+                .changed()
+            {
+                app.config.fonts.scale = scale;
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &p, "Add font file…", true).clicked() {
+                import_font = true;
+            }
+            let selected_custom = ui_options
+                .iter()
+                .any(|o| o.custom && o.id == app.config.fonts.ui_font);
+            if selected_custom && widgets::button(ui, &p, "Remove imported font", true).clicked() {
+                remove_font = Some(app.config.fonts.ui_font.clone());
+            }
+            if app.config.fonts != fonts::FontSettings::default()
+                && widgets::button(ui, &p, "Reset font settings", true).clicked()
+            {
+                app.config.fonts.reset();
+            }
+        });
+        ui.label(
+            crate::i18n::text(
+                "Imported fonts are validated and copied into the launcher's data folder. Only add fonts you have the right to use. Bundled fonts are SIL Open Font License 1.1; their license texts are under assets/fonts.",
+            )
+            .size(10.5)
+            .color(p.muted),
+        );
+        ui.add_space(10.0);
+        ui.label(crate::i18n::text("Live preview").size(11.0).color(p.muted));
+        egui::Frame::new()
+            .fill(p.bg_deep)
+            .stroke(egui::Stroke::new(1.0_f32, p.line))
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for (label, sample) in fonts::PREVIEW_LINES {
+                    ui.label(crate::i18n::text(*label).size(10.5).color(p.muted));
+                    ui.add(egui::Label::new(egui::RichText::new(*sample).color(p.ink)).wrap());
+                    ui.add_space(6.0);
+                }
+            });
+    });
+    if import_font {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose a font file to import")
+            .add_filter("Font files", &["ttf", "otf", "ttc", "otc"])
+            .pick_file()
+        {
+            match fonts::import_font_file(&path) {
+                Ok(imported) => {
+                    app.config.fonts.ui_font = imported.id;
+                    app.note(format!("Imported {}", imported.family), Tone::Neutral);
+                }
+                Err(error) => app.note(format!("Font could not be imported: {error}"), Tone::Bad),
+            }
+        }
+    }
+    if let Some(id) = remove_font {
+        match fonts::remove_custom_font(&id) {
+            Ok(()) => {
+                if app.config.fonts.ui_font == id {
+                    app.config.fonts.ui_font = fonts::DEFAULT_UI_FONT.to_owned();
+                }
+                app.note("Imported font removed", Tone::Neutral);
+            }
+            Err(error) => app.note(format!("Font could not be removed: {error}"), Tone::Bad),
+        }
+    }
+    if app.config.fonts != before_fonts {
+        crate::theme::configure_fonts(ui.ctx(), &app.config.fonts, app.config.ui_language);
         ui.ctx().request_repaint();
     }
     widgets::section(ui, &p, "Interface", |ui| {
@@ -221,6 +423,22 @@ fn switch_mode(config: &mut Config, page: &mut Page, mode: InterfaceMode) -> boo
 fn set_mode(app: &mut App, mode: InterfaceMode) {
     if switch_mode(&mut app.config, &mut app.page, mode) {
         app.note(format!("{} mode selected", mode.label()), Tone::Neutral);
+    }
+}
+
+fn option_label(option: &FontOption) -> String {
+    if option.available {
+        option.label.clone()
+    } else {
+        format!("{} — not installed", option.label)
+    }
+}
+
+fn selected_font_label(catalog: &fonts::FontCatalog, id: &str, options: &[FontOption]) -> String {
+    match options.iter().find(|option| option.id == id) {
+        Some(option) if option.available => option.label.clone(),
+        Some(option) => format!("{} — not installed", option.label),
+        None => catalog.label_for(id),
     }
 }
 

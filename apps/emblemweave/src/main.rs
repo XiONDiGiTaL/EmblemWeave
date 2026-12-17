@@ -26,6 +26,7 @@ mod dlc;
 mod engine;
 #[cfg(windows)]
 mod exe_icon;
+mod fonts;
 mod gamedata;
 mod gpu;
 mod hostimport;
@@ -352,7 +353,9 @@ impl App {
         }
         config.lab.normalize();
         i18n::set_language(config.ui_language);
-        theme::configure_fonts(&cc.egui_ctx, config.ui_language);
+        config.fonts.normalize();
+        theme::install_font_provider(&cc.egui_ctx, config.ui_language);
+        theme::configure_fonts(&cc.egui_ctx, &config.fonts, config.ui_language);
         // An older release carried the upstream Tauri launcher beside the engine.
         // The updated launcher removes that folder in the background; the engine
         // sources beside it are left untouched.

@@ -399,136 +399,20 @@ pub fn headline(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egu
 /// sans for everything read at length. Carried in the binary, so the look does
 /// not depend on which fonts a machine has installed; both are SIL Open Font
 /// License 1.1 (the `OFL.txt` beside them is the license text).
-const BALOO_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Baloo2-600.ttf");
-const BALOO_BOLD: &[u8] = include_bytes!("../assets/fonts/Baloo2-700.ttf");
-const NUNITO: &[u8] = include_bytes!("../assets/fonts/Nunito-400.ttf");
-const NUNITO_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Nunito-600.ttf");
-const NUNITO_BOLD: &[u8] = include_bytes!("../assets/fonts/Nunito-700.ttf");
+/// Install the platform font fallback provider. Must be called before
+/// [`configure_fonts`] (and again when the launcher language changes, so Han
+/// glyph variants follow the selected language).
+pub fn install_font_provider(ctx: &egui::Context, language: crate::i18n::Language) {
+    crate::fonts::install_system_font_provider(ctx, language);
+}
 
-/// Install the launcher's typefaces. The bundled faces come first in every
-/// family; the system faces after them are fallbacks for glyphs Baloo 2 and
-/// Nunito do not carry, and for a machine whose data needs a script neither
-/// covers. A missing system font changes the look, never the ability to render.
-pub fn configure_fonts(ctx: &egui::Context, language: crate::i18n::Language) {
-    let mut fonts = egui::FontDefinitions::default();
-    let base_prop = fonts
-        .families
-        .get(&FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
-    let base_mono = fonts
-        .families
-        .get(&FontFamily::Monospace)
-        .cloned()
-        .unwrap_or_default();
-
-    for (key, bytes) in [
-        ("baloo_semibold", BALOO_SEMIBOLD),
-        ("baloo_bold", BALOO_BOLD),
-        ("nunito", NUNITO),
-        ("nunito_semibold", NUNITO_SEMIBOLD),
-        ("nunito_bold", NUNITO_BOLD),
-    ] {
-        fonts.font_data.insert(
-            key.to_owned(),
-            std::sync::Arc::new(egui::FontData::from_static(bytes)),
-        );
-    }
-
-    let mut load = |key: &str, candidates: &[&str]| -> Option<String> {
-        let bytes = candidates.iter().find_map(|p| std::fs::read(p).ok())?;
-        fonts.font_data.insert(
-            key.to_owned(),
-            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-        );
-        Some(key.to_owned())
-    };
-    let win = |f: &str| format!(r"C:\Windows\Fonts\{f}");
-    // Segoe stays behind the bundled faces for the symbols neither Baloo 2 nor
-    // Nunito draws (arrows, box glyphs, Georgian and the like), and the mono
-    // face is still the system's: a wordmark is display type, an address is not.
-    let sans = load(
-        "sans",
-        &[
-            &win("segoeui.ttf"),
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        ],
-    );
-    let mono = load(
-        "mono",
-        &[
-            &win("CascadiaMono.ttf"),
-            &win("consola.ttf"),
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        ],
-    );
-
-    // CJK, last in every family. The game's own names (units, items, classes)
-    // come from its data in Japanese, and the launcher's Chinese catalog needs
-    // Simplified Chinese glyphs. Put the selected language's face first, then
-    // keep the other as a fallback so mixed game data still renders.
-    let japanese = load(
-        "cjk_jp",
-        &[
-            &win("NotoSansJP-Regular.otf"),
-            &win("YuGothM.ttc"),
-            &win("meiryo.ttc"),
-            &win("msgothic.ttc"),
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        ],
-    );
-    let chinese = load(
-        "cjk_zh",
-        &[
-            &win("msyh.ttc"),
-            &win("msyhbd.ttc"),
-            &win("simhei.ttf"),
-            &win("simsun.ttc"),
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        ],
-    );
-    let cjk: Vec<String> = match language {
-        crate::i18n::Language::Chinese => [chinese, japanese],
-        crate::i18n::Language::Japanese => [japanese, chinese],
-        _ => [japanese, chinese],
-    }
-    .into_iter()
-    .flatten()
-    .collect();
-    let base_prop: Vec<String> = base_prop.into_iter().chain(cjk.iter().cloned()).collect();
-    let base_mono: Vec<String> = base_mono.into_iter().chain(cjk).collect();
-    let chain = |first: Option<String>, rest: &[String]| -> Vec<String> {
-        first.into_iter().chain(rest.iter().cloned()).collect()
-    };
-    let prop = chain(Some("nunito".to_owned()), &chain(sans.clone(), &base_prop));
-    fonts
-        .families
-        .insert(FontFamily::Proportional, prop.clone());
-    fonts
-        .families
-        .insert(FontFamily::Monospace, chain(mono, &base_mono));
-    fonts.families.insert(
-        display_family(),
-        chain(
-            Some("baloo_semibold".to_owned()),
-            &chain(Some("nunito_semibold".to_owned()), &prop),
-        ),
-    );
-    fonts.families.insert(
-        display_bold_family(),
-        chain(
-            Some("baloo_bold".to_owned()),
-            &chain(Some("baloo_semibold".to_owned()), &prop),
-        ),
-    );
-    fonts.families.insert(
-        semibold_family(),
-        chain(
-            Some("nunito_semibold".to_owned()),
-            &chain(Some("nunito".to_owned()), &prop),
-        ),
-    );
-    ctx.set_fonts(fonts);
+/// Install the selected faces and the automatic Unicode fallback chain.
+pub fn configure_fonts(
+    ctx: &egui::Context,
+    settings: &crate::fonts::FontSettings,
+    language: crate::i18n::Language,
+) {
+    crate::fonts::configure(ctx, settings, language);
 }
 
 /// Apply a scheme to the whole interface.

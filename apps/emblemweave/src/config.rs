@@ -6,6 +6,7 @@
 //! first and are renamed into place, so a crash mid-write cannot leave a
 //! truncated config behind.
 
+use crate::fonts::FontSettings;
 use crate::i18n::Language;
 use crate::theme::Scheme;
 use serde::{Deserialize, Serialize};
@@ -1107,6 +1108,8 @@ pub struct Config {
     /// The launcher's own language. The game's text and voice language is
     /// `system.language`, reported to the runtime through nn::oe.
     pub ui_language: Language,
+    /// Interface and monospace font preferences, font size and UI scale.
+    pub fonts: FontSettings,
     pub updates: Updates,
     pub discord: Discord,
     pub graphics_preset: GraphicsPreset,
@@ -1202,6 +1205,7 @@ impl Config {
                     Ok(mut cfg) => {
                         apply_saved_mode(&text, &mut cfg);
                         cfg.audio.normalize();
+                        cfg.fonts.normalize();
                         cfg.performance.normalize();
                         cfg.build.normalize();
                         cfg.graphics.normalize();
