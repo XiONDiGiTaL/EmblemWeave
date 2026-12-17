@@ -860,7 +860,8 @@ fn exe_defect(path: &Path) -> Option<String> {
 /// What ReShade's Vulkan install looks like for this game. The layer itself is
 /// global; `ReShadeApps.ini` is the allowlist that decides which executables it
 /// loads for, and `ReShade.ini` beside the executable holds that game's shader
-/// paths and preset. None of this is bundled.
+/// paths and preset. On Linux the layer is an implicit Vulkan manifest under
+/// the XDG or system Vulkan layer folders instead. None of this is bundled.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReshadeStatus {
     /// The 64-bit layer DLL and its manifest are in `%ProgramData%\ReShade`.
@@ -873,15 +874,110 @@ pub struct ReshadeStatus {
     pub logged: bool,
 }
 
+#[cfg(not(target_os = "linux"))]
 fn program_data() -> PathBuf {
     std::env::var_os("ProgramData")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
 }
 
-/// The path ReShade's setup tool writes its layer to.
+/// The path ReShade's setup tool writes its layer to on Windows, or the first
+/// user Vulkan layer directory checked on Linux.
+#[cfg(not(target_os = "linux"))]
 pub fn reshade_layer_dir() -> PathBuf {
     program_data().join("ReShade")
+}
+
+#[cfg(target_os = "linux")]
+fn linux_vulkan_layer_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
+        });
+    if let Some(data) = data {
+        for kind in ["implicit_layer.d", "explicit_layer.d"] {
+            dirs.push(data.join("vulkan").join(kind));
+        }
+    }
+    for base in [
+        "/usr/local/share/vulkan",
+        "/usr/share/vulkan",
+        "/etc/vulkan",
+    ] {
+        for kind in ["implicit_layer.d", "explicit_layer.d"] {
+            dirs.push(PathBuf::from(base).join(kind));
+        }
+    }
+    dirs
+}
+
+/// Look for a ReShade Vulkan layer manifest in the standard XDG/system layer
+/// directories. A manifest that names a library path is only accepted when
+/// that library exists, so a leftover JSON file is not reported as an install.
+#[cfg(any(target_os = "linux", test))]
+fn linux_reshade_manifest_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            let filename = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let name = value
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let library = value.get("library_path").and_then(|v| v.as_str());
+            let lib_lower = library.unwrap_or("").to_ascii_lowercase();
+            if !filename.contains("reshade")
+                && !name.contains("reshade")
+                && !lib_lower.contains("reshade")
+            {
+                continue;
+            }
+            if let Some(library) = library {
+                if !library.contains('$') {
+                    let lib_path = Path::new(library);
+                    let resolved = if lib_path.is_absolute() {
+                        lib_path.to_path_buf()
+                    } else {
+                        dir.join(lib_path)
+                    };
+                    if !resolved.is_file() {
+                        continue;
+                    }
+                }
+            }
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+pub fn reshade_layer_dir() -> PathBuf {
+    linux_vulkan_layer_dirs()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| PathBuf::from("/usr/share/vulkan/implicit_layer.d"))
 }
 
 /// Read ReShade's current state without changing anything. Missing files mean
@@ -902,30 +998,56 @@ pub fn reshade_status() -> ReshadeStatus {
 }
 
 fn read_reshade_status() -> ReshadeStatus {
-    let common = reshade_layer_dir();
-    // 6.8's setup writes the layer straight into `%ProgramData%\ReShade`; the
-    // older layout kept the DLL one folder down. Both are a working install.
-    let installed = (common.join("ReShade64.dll").is_file()
-        || common.join("ReShade64").join("ReShade64.dll").is_file())
-        && common.join("ReShade64.json").is_file();
-    let game = root().map(|r| game_exe(&r));
-    let enabled = installed
-        && game
+    #[cfg(target_os = "linux")]
+    {
+        let installed = linux_reshade_manifest_in(&linux_vulkan_layer_dirs()).is_some();
+        let game = root().map(|r| game_exe(&r));
+        // A Linux implicit layer is installed/uninstalled globally rather than
+        // allow-listed per executable; EmblemWeave's Load ReShade switch sets
+        // the loader's disable variable for this child process only.
+        let enabled = installed;
+        let configured = game
             .as_deref()
-            .is_some_and(|exe| reshade_apps_contains(&common.join("ReShadeApps.ini"), exe));
-    let configured = game
-        .as_deref()
-        .and_then(Path::parent)
-        .is_some_and(|dir| dir.join("ReShade.ini").is_file());
-    let logged = game
-        .as_deref()
-        .and_then(Path::parent)
-        .is_some_and(|dir| dir.join("ReShade.log").is_file());
-    ReshadeStatus {
-        installed,
-        enabled,
-        configured,
-        logged,
+            .and_then(Path::parent)
+            .is_some_and(|dir| dir.join("ReShade.ini").is_file());
+        let logged = game
+            .as_deref()
+            .and_then(Path::parent)
+            .is_some_and(|dir| dir.join("ReShade.log").is_file());
+        return ReshadeStatus {
+            installed,
+            enabled,
+            configured,
+            logged,
+        };
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let common = reshade_layer_dir();
+        // 6.8's setup writes the layer straight into `%ProgramData%\ReShade`; the
+        // older layout kept the DLL one folder down. Both are a working install.
+        let installed = (common.join("ReShade64.dll").is_file()
+            || common.join("ReShade64").join("ReShade64.dll").is_file())
+            && common.join("ReShade64.json").is_file();
+        let game = root().map(|r| game_exe(&r));
+        let enabled = installed
+            && game
+                .as_deref()
+                .is_some_and(|exe| reshade_apps_contains(&common.join("ReShadeApps.ini"), exe));
+        let configured = game
+            .as_deref()
+            .and_then(Path::parent)
+            .is_some_and(|dir| dir.join("ReShade.ini").is_file());
+        let logged = game
+            .as_deref()
+            .and_then(Path::parent)
+            .is_some_and(|dir| dir.join("ReShade.log").is_file());
+        ReshadeStatus {
+            installed,
+            enabled,
+            configured,
+            logged,
+        }
     }
 }
 
@@ -10188,6 +10310,35 @@ mod tests {
         std::fs::write(own_settings.join("engine.txt"), own.display().to_string()).unwrap();
         assert!(find_existing(&lone, &[own_settings], Some(&own)).is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linux_reshade_manifest_requires_reshade_name_and_existing_library() {
+        let dir = std::env::temp_dir().join(format!("ew-reshade-layer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Another layer's manifest is ignored.
+        std::fs::write(
+            dir.join("vkbasalt.json"),
+            r#"{"name":"vkBasalt","library_path":"./libvkbasalt.so"}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("libvkbasalt.so"), b"x").unwrap();
+        assert!(linux_reshade_manifest_in(std::slice::from_ref(&dir)).is_none());
+        // A ReShade manifest pointing at a missing library is not an install.
+        std::fs::write(
+            dir.join("reshade.json"),
+            r#"{"name":"ReShade","library_path":"./libreshade.so"}"#,
+        )
+        .unwrap();
+        assert!(linux_reshade_manifest_in(std::slice::from_ref(&dir)).is_none());
+        // With the library beside the manifest it is detected.
+        std::fs::write(dir.join("libreshade.so"), b"x").unwrap();
+        assert_eq!(
+            linux_reshade_manifest_in(std::slice::from_ref(&dir)),
+            Some(dir.join("reshade.json"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -2083,7 +2083,7 @@ pub fn recommend(
                     Change::TexPrepMb(config.performance.tex_prep_mb.min(512)),
                 ],
             );
-            if config.graphics.frame_gen != "Off" {
+            if cfg!(windows) && config.graphics.frame_gen != "Off" {
                 add_recommendation(
                     &mut out,
                     &mut keys,
@@ -2170,7 +2170,7 @@ pub fn recommend(
                 &mut keys,
                 config,
                 "video-decoder-pressure",
-                "The measured GPU was close to its memory budget and the current preference is FFmpeg/D3D11VA.".to_string(),
+                "The measured GPU was close to its memory budget and the current movie-decoder preference is not the built-in dav1d CPU decoder.".to_string(),
                 "The built-in dav1d decoder moves movie decoding to the CPU and avoids holding GPU decode surfaces during cutscenes.",
                 "CPU use rises during video; on a weak CPU this can trade GPU pressure for frame-time jitter.",
                 true,
@@ -2180,6 +2180,14 @@ pub fn recommend(
     }
 
     if profile.is_some_and(|p| !p.cpu.avx || p.cpu.physical.is_some_and(|c| c <= 4)) {
+        let mut changes = vec![
+            Change::CompileThreads(1),
+            Change::CompilePriority("Idle".into()),
+        ];
+        // EcoQoS is a Windows-only thread facility; do not propose a no-op on Linux.
+        if cfg!(windows) {
+            changes.push(Change::CompileEco(true));
+        }
         add_recommendation(
             &mut out,
             &mut keys,
@@ -2187,18 +2195,24 @@ pub fn recommend(
             "cpu-capability",
             format!(
                 "{} has {} physical core(s) and AVX {}.",
-                profile.map(|p| p.cpu.brand.as_str()).unwrap_or("This processor"),
+                profile
+                    .map(|p| p.cpu.brand.as_str())
+                    .unwrap_or("This processor"),
                 physical.max(1),
-                if profile.is_some_and(|p| p.cpu.avx) { "available" } else { "unavailable" }
+                if profile.is_some_and(|p| p.cpu.avx) {
+                    "available"
+                } else {
+                    "unavailable"
+                }
             ),
-            "One idle-priority compile worker and efficiency mode leave more CPU time for the game's main and render threads.",
+            if cfg!(windows) {
+                "One idle-priority compile worker and efficiency mode leave more CPU time for the game's main and render threads."
+            } else {
+                "One idle-priority compile worker leaves more CPU time for the game's main and render threads."
+            },
             "Shader compilation may take longer, especially the first time a scene is loaded.",
             true,
-            vec![
-                Change::CompileThreads(1),
-                Change::CompilePriority("Idle".into()),
-                Change::CompileEco(true),
-            ],
+            changes,
         );
     }
 
@@ -3063,6 +3077,58 @@ mod tests {
                 gpu.device.name, gpu.vendor, gpu.api_version, gpu.driver, gpu.device.vram_mb
             );
         }
+    }
+
+    #[test]
+    fn linux_recommendations_skip_windows_only_settings() {
+        if cfg!(windows) {
+            return;
+        }
+        let mut config = Config::default();
+        config.graphics.frame_gen = "FSR 3 Frame Generation".into();
+        config.graphics.upscaling = "FSR 1.0".into();
+        let profile = SystemProfile {
+            captured_ms: 0,
+            cpu: CpuFacts {
+                brand: "CPU".into(),
+                architecture: "x86_64".into(),
+                physical: Some(4),
+                logical: 8,
+                sse42: true,
+                popcnt: true,
+                cx16: true,
+                avx: false,
+                avx2: false,
+                fma: false,
+                bmi2: false,
+                build: "compat".into(),
+            },
+            memory: host(16384, 8000, 32768, 16000),
+            gpus: Vec::new(),
+            active_gpu: None,
+            display: Display {
+                resolution: None,
+                refresh_hz: None,
+                output: None,
+                vrr: None,
+                hdr: None,
+            },
+            storage: None,
+            pressure: Pressure::default(),
+            gpu_budget: None,
+        };
+        let recs = recommend(&config, Some(&profile), None);
+        for rec in &recs {
+            for change in &rec.changes {
+                assert!(
+                    !matches!(change, Change::FrameGen(_) | Change::CompileEco(_)),
+                    "{} proposed a Windows-only change: {:?}",
+                    rec.id,
+                    change
+                );
+            }
+        }
+        assert!(recs.iter().any(|r| r.id == "cpu-capability"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (native Linux hardware profile and Vulkan device enumeration)
+**Last updated:** 2026-12-17 (Linux graphics option gating and native ReShade detection)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,39 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Linux Graphics page: show only native runtime features
+
+* **Advanced upscaling is limited to compiled backends on Linux.** `pages/media.rs` now offers Off, FSR 1.0,
+  NVIDIA Image Scaling and MAKO (spatial) outside Windows. FSR 4.1.2 / 3.1, DLSS/DLAA and XeSS need Windows
+  DLLs that `NXRT_UPSCALER_FSR/DLSS/XESS` leave out of the Linux CMake build, so they are no longer choices on
+  the Linux page. A stored Windows-only value is still shown in the combo with a note that the native runtime
+  falls back to its own scaling instead of silently dropping it.
+* **Windows-only rendering controls are hidden on Linux.** Temporal "Upscaler quality", AMD preset, frame
+  generation and DLSS replacement are Windows-only rows; Linux shows that temporal DLL upscalers and frame
+  generation are not part of the native build. Video decode is shown as fixed dav1d (CPU); the FFmpeg/D3D11VA
+  drawer and download are not rendered. Windows efficiency mode (EcoQoS) and the debug-console toggle are hidden,
+  and the Win32 present-guard help no longer reads as a Linux instruction.
+* **Upscaler files drawer explains the native build instead of Windows paths.** On Linux it reports "Native
+  upscalers · built in" and lists the three spatial scalers; no `upscalers\\...` DLL instructions or vendor
+  download guide are shown.
+* **ReShade has a Linux-native status path.** `engine::reshade_status` scans `~/.local/share/vulkan/` and the
+  system `/usr/share/vulkan`, `/usr/local/share/vulkan`, `/etc/vulkan` implicit/explicit layer folders for a
+  JSON manifest whose name, filename or library path mentions ReShade and whose library exists. The Linux
+  drawer explains that ReShade is user-installed, keeps the Load ReShade switch (which the native launch maps
+  to `DISABLE_VK_LAYER_reshade_1` / `DISABLE_VK_LAYER_reshade` for the game process only), and shows
+  ReShade.ini/ReShade.log controls without `%ProgramData%` or Windows setup instructions.
+* **Memory and audio text is platform-aware.** The Low Memory pressure card, missing-facts card, shader
+  compile preset tooltips and Audio output description no longer tell Linux users to manage a Windows page file
+  or follow a Windows default.
+* **Performance Lab proposals skip Windows-only settings on Linux.** `labb::recommend` no longer proposes
+  frame-generation changes or CompileEco (EcoQoS) on Linux; the CPU recommendation still proposes one idle
+  compile worker and idle priority. Recommendation reason text for video decoder pressure is platform-neutral.
+* **Checks on Arch Linux, rustc 1.100.1:** `cargo test -p emblemweave --locked media::tests` (5 passed),
+  `linux_reshade_manifest_requires_reshade_name_and_existing_library` (1 passed),
+  `linux_recommendations_skip_windows_only_settings` (1 passed), and `labb::tests::` (22 passed, 1 ignored).
+  The launcher binary/test targets compiled. No GUI click-through was run in this entry; Windows UI code paths
+  were kept behind `cfg!(windows)` runtime branches and were not compiled on Windows here.
 
 ## 2026-12-17 — Native Linux hardware profile and Vulkan device enumeration
 

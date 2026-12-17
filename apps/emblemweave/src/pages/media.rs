@@ -8,8 +8,8 @@ use crate::widgets::{self, Tone};
 use crate::App;
 use eframe::egui::{self};
 
-/// Every upscaler the engine can run itself. `engine::upscale_mode` maps these
-/// labels to the modes in its ini.
+/// Every upscaler the Windows engine can run itself. `engine::upscale_mode`
+/// maps these labels to the modes in its ini.
 const UPSCALERS: &[&str] = &[
     "Off",
     "FSR 1.0",
@@ -21,6 +21,31 @@ const UPSCALERS: &[&str] = &[
     "DLAA",
     "XeSS",
 ];
+
+/// The native Linux runtime compiles the spatial scalers into the engine and
+/// excludes the Windows DLL backends (`NXRT_UPSCALER_FSR/DLSS/XESS` default
+/// OFF outside Windows). Only present those modes in the Linux launcher.
+const LINUX_UPSCALERS: &[&str] = &["Off", "FSR 1.0", "NVIDIA Image Scaling", "MAKO (spatial)"];
+
+fn upscaler_options() -> &'static [&'static str] {
+    if cfg!(windows) {
+        UPSCALERS
+    } else {
+        LINUX_UPSCALERS
+    }
+}
+
+/// A stored value from another platform stays visible in the combo so it is
+/// not silently lost, but the native Linux runtime cannot run it.
+fn native_upscaler_note(current: &str) -> Option<String> {
+    if cfg!(windows) || current.is_empty() || LINUX_UPSCALERS.contains(&current) {
+        return None;
+    }
+    Some(format!(
+        "{current} needs Windows upscaler DLLs and is not available in the native Linux runtime. \
+         The game keeps its own scaling; choose FSR 1.0, NVIDIA Image Scaling or MAKO (spatial)."
+    ))
+}
 
 /// The Standard-mode upscalers: the ones that need no vendor DLLs. A value the
 /// player already selected in Advanced mode stays visible in the combo box.
@@ -35,6 +60,9 @@ const VIDEO_DECODERS: &[&str] = &["dav1d (CPU)", "FFmpeg (libavcodec)"];
 /// The visible warning when FSR 4.1.2 is selected but cannot run: the launcher
 /// downgrades the value it writes, so say which mode will actually start.
 fn fsr4_fallback_note(current: &str, sdk: &crate::engine::Sdk) -> Option<&'static str> {
+    if !cfg!(windows) {
+        return None;
+    }
     if current != "FSR 4.1.2" || sdk.fsr4() {
         return None;
     }
@@ -48,6 +76,15 @@ fn fsr4_fallback_note(current: &str, sdk: &crate::engine::Sdk) -> Option<&'stati
 /// What the selected upscaler needs, and whether it is there: FSR 4.1.2 and
 /// FSR 3.1 need DLLs AMD does not let us ship, and DLSS needs NVIDIA's.
 fn upscaler_help(current: &str, sdk: &crate::engine::Sdk) -> String {
+    if !cfg!(windows) {
+        return match current {
+            "FSR 1.0" => "AMD's spatial upscaler: scales and sharpens on any GPU, with no motion vectors or DLLs.".into(),
+            "NVIDIA Image Scaling" => "NVIDIA's spatial scaler, compiled into the native runtime: any GPU, up to 2x per side, FSR 1 beyond that.".into(),
+            "MAKO (spatial)" => "A single-pass sharpened-cubic spatial upscaler adapted from the MAKO layer, compiled into the native runtime: any GPU, any scale, one dispatch.".into(),
+            "Off" => "The picture is scaled by the presentation path alone.".into(),
+            _ => "This upscaler needs Windows DLLs and is not available in the native Linux runtime. Choose FSR 1.0, NVIDIA Image Scaling or MAKO (spatial).".into(),
+        };
+    }
     match current {
         "FSR 1.0" => "AMD's spatial upscaler: scales and sharpens on any GPU, with no motion vectors.".into(),
         "FSR 4.1.2" if sdk.fsr4() => match &sdk.fsr3 {
@@ -161,11 +198,19 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
     for e in &gfx_errors {
         widgets::status_line(ui, &p, Tone::Bad, "Graphics configuration error", e);
     }
-    widgets::pending_note(
-        ui,
-        &p,
-        "Presets change only the picture and frame cap; your resolution, display mode and saves stay as they are. Advanced mode adds upscaler DLLs, the movie decoder, frame generation, ReShade and shader-compile tuning.",
-    );
+    if cfg!(windows) {
+        widgets::pending_note(
+            ui,
+            &p,
+            "Presets change only the picture and frame cap; your resolution, display mode and saves stay as they are. Advanced mode adds upscaler DLLs, the movie decoder, frame generation, ReShade and shader-compile tuning.",
+        );
+    } else {
+        widgets::pending_note(
+            ui,
+            &p,
+            "Presets change only the picture and frame cap; your resolution, display mode and saves stay as they are. Advanced mode adds the native spatial upscaler choice, ReShade and shader-compile tuning.",
+        );
+    }
     let mut chosen = None;
     widgets::section(ui, &p, "Presets", |ui| {
         ui.label(
@@ -241,7 +286,7 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &p,
             "Present mode safeguard",
-            "Avoids the immediate present path, which can reset Intel's Windows driver (issue #72). Automatic guards Intel graphics that share system memory; Always on guards every GPU; Off allows immediate everywhere. Applies at the next start.",
+            "Avoids the immediate present path (issue #72 on Windows Intel drivers). Automatic guards Intel graphics that share system memory; Always on guards every GPU; Off allows immediate everywhere. Applies at the next start.",
             |ui| {
                 combo(ui, "std-guard", &mut g.present_guard, PRESENT_GUARDS);
             },
@@ -266,6 +311,9 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
                 combo(ui, "std-upscale", &mut g.upscaling, BASIC_UPSCALERS);
             },
         );
+        if let Some(note) = native_upscaler_note(&g.upscaling) {
+            widgets::pending_note(ui, &p, &note);
+        }
         if g.upscaling == "FSR 4.1.2" {
             let sdk = crate::engine::sdk();
             if let Some(note) = fsr4_fallback_note(&g.upscaling, &sdk) {
@@ -423,13 +471,22 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
     for e in &gfx_errors {
         widgets::status_line(ui, &p, Tone::Bad, "Graphics configuration error", e);
     }
-    widgets::pending_note(
-        ui,
-        &p,
-        "The game renders through the host Vulkan NVN layer. Everything on this page except Quality and Precompile shaders is written \
-         into the engine's ini files before every start. FSR 4.1.2 / 3.1 and FSR 3 frame generation need AMD's FidelityFX DLLs; ReShade is \
-         optional and stays user-installed.",
-    );
+    if cfg!(windows) {
+        widgets::pending_note(
+            ui,
+            &p,
+            "The game renders through the host Vulkan NVN layer. Everything on this page except Quality and Precompile shaders is written \
+             into the engine's ini files before every start. FSR 4.1.2 / 3.1 and FSR 3 frame generation need AMD's FidelityFX DLLs; ReShade is \
+             optional and stays user-installed.",
+        );
+    } else {
+        widgets::pending_note(
+            ui,
+            &p,
+            "The native Linux build renders through Vulkan. FSR 1.0, NVIDIA Image Scaling and MAKO (spatial) are compiled into the engine; \
+             temporal DLL upscalers, frame generation and D3D11VA video decode are Windows-only features. ReShade stays user-installed.",
+        );
+    }
     memory_profile(app, ui);
     widgets::section(ui, &p, "Engine memory", |ui| {
         widgets::setting_row(
@@ -494,7 +551,9 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     upscaler_files(app, ui);
-    video_hw_settings(app, ui, &sdk);
+    if cfg!(windows) {
+        video_hw_settings(app, ui, &sdk);
+    }
     reshade_settings(app, ui);
     let g = &mut app.config.graphics;
     // The engine resolves `auto` to a float such as 1.7777777777777777. Show the
@@ -592,7 +651,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &p,
             "Present mode safeguard",
-            "Avoids the immediate present path, which can reset Intel's Windows driver (issue #72). Automatic guards Intel graphics that share system memory; Always on guards every GPU; Off allows immediate everywhere. Applies at the next start.",
+            "Avoids the immediate present path (issue #72 on Windows Intel drivers). Automatic guards Intel graphics that share system memory; Always on guards every GPU; Off allows immediate everywhere. Applies at the next start.",
             |ui| {
                 combo(ui, "guard", &mut g.present_guard, PRESENT_GUARDS);
             },
@@ -610,8 +669,11 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         });
         let help = upscaler_help(&g.upscaling, &sdk);
         widgets::setting_row(ui, &p, "Upscaling", &help, |ui| {
-            combo(ui, "upscale", &mut g.upscaling, UPSCALERS);
+            combo(ui, "upscale", &mut g.upscaling, upscaler_options());
         });
+        if let Some(note) = native_upscaler_note(&g.upscaling) {
+            widgets::pending_note(ui, &p, &note);
+        }
         if let Some(note) = fsr4_fallback_note(&g.upscaling, &sdk) {
             widgets::pending_note(ui, &p, note);
         }
@@ -624,15 +686,17 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 combo(ui, "sharpening", &mut g.sharpening, SHARPENING);
             },
         );
-        widgets::setting_row(
-            ui,
-            &p,
-            "Upscaler quality",
-            "The temporal upscalers' preset: the share of the output they reconstruct from. Native renders every pixel and only replaces the console's own anti-aliasing.",
-            |ui| {
-                combo(ui, "uq", &mut g.upscale_quality, UPSCALE_QUALITIES);
-            },
-        );
+        if cfg!(windows) {
+            widgets::setting_row(
+                ui,
+                &p,
+                "Upscaler quality",
+                "The temporal upscalers' preset: the share of the output they reconstruct from. Native renders every pixel and only replaces the console's own anti-aliasing.",
+                |ui| {
+                    combo(ui, "uq", &mut g.upscale_quality, UPSCALE_QUALITIES);
+                },
+            );
+        }
         widgets::setting_row(
             ui,
             &p,
@@ -645,80 +709,108 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 }
             },
         );
-        let decoder_help = match &sdk.ffmpeg {
-            Some(dir) => format!("AV1 decoder for cutscene movies. dav1d is the engine's built-in CPU decoder. FFmpeg loads the libavcodec DLLs found in {}; its hardware option is configured in the optional D3D11VA card above. Applies at the next start.", dir.display()),
-            None => "AV1 decoder for cutscene movies. dav1d is the engine's built-in CPU decoder and needs nothing. FFmpeg uses the avcodec-62.dll, avutil-60.dll and swresample-6.dll in upscalers\\ffmpeg; if that folder is missing, use Hardware video decode above or the game uses dav1d. Applies at the next start.".into(),
-        };
-        widgets::setting_row(ui, &p, "Video decoder", &decoder_help, |ui| {
-            combo(ui, "vdec", &mut g.video_decoder, VIDEO_DECODERS);
-        });
-        if g.video_decoder == "FFmpeg (libavcodec)" && sdk.ffmpeg.is_none() {
-            widgets::pending_note(ui, &p, "FFmpeg is selected, but avcodec-62.dll, avutil-60.dll and swresample-6.dll were not found in upscalers\\ffmpeg, so the game will use its built-in dav1d instead. Download the runtime under Hardware video decode, or put a matching FFmpeg 8.x shared build there.");
-        }
-        let fsr4 = sdk.fsr4();
-        let framegen = sdk.fsr_framegen();
-        let preset_ready = sdk.fsr3.is_some();
-        let preset_name = if !preset_ready {
-            "FSR preset"
-        } else if fsr4 && framegen {
-            "FSR 4 + frame generation"
-        } else if fsr4 {
-            "FSR 4 upscaling"
-        } else {
-            "FSR 3 + frame generation"
-        };
-        let preset_description = if fsr4 && framegen {
-            "One press for the AMD path: FSR 4.1.2, FSR 3 frame generation, the FidelityFX DLSS replacement and Vsync off. FSR 4.1.2 is verified on an RX 7900 XT; the 60 → 120 fps result was measured with FSR 3.1 frame generation."
-        } else if fsr4 {
-            "One press for the validated AMD path: FSR 4.1.2 upscaling, the FidelityFX DLSS replacement and Vsync off. Add amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) for FSR 3 frame generation."
-        } else if framegen {
-            "One press for the validated AMD path: FSR 3.1, FSR 3 frame generation, the FidelityFX DLSS replacement and Vsync off. On an RX 7900 XT at 2560 × 1440 this presented 120 fps from 60 rendered fps."
-        } else {
-            "Needs AMD's FidelityFX DLLs in upscalers\\fsr: the SDK 2.4 loader pair for FSR 4.1.2, or amd_fidelityfx_vk.dll (v1.1.4) for FSR 3.1."
-        };
-        let preset_help = if !preset_ready {
-            "Needs amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll (FSR SDK 2.4), or amd_fidelityfx_vk.dll (v1.1.4), in upscalers\\fsr."
-        } else if fsr4 && framegen {
-            "Sets FSR 4.1.2, FSR 3 Frame Generation, FSR 4 / 3 as the DLSS replacement, and Vsync off. The next start uses it."
-        } else if fsr4 {
-            "Sets FSR 4.1.2, FSR 4 / 3 as the DLSS replacement, and Vsync off. FSR 3 Frame Generation also needs amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4)."
-        } else {
-            "Sets FSR 3.1, FSR 3 Frame Generation, FSR 4 / 3 as the DLSS replacement, and Vsync off. The next start uses it."
-        };
-        widgets::setting_row(ui, &p, "AMD preset", preset_description, |ui| {
-            if widgets::button(ui, &p, preset_name, preset_ready)
-                .on_hover_text(preset_help)
-                .clicked()
-            {
-                g.upscaling = if fsr4 { "FSR 4.1.2" } else { "FSR 3.1" }.into();
-                g.frame_gen = if framegen {
-                    "FSR 3 Frame Generation"
-                } else {
-                    "Off"
-                }
-                .into();
-                g.dlss_upscaler = "FSR 4 / 3 (FidelityFX)".into();
-                g.vsync = false;
+        if cfg!(windows) {
+            let decoder_help = match &sdk.ffmpeg {
+                Some(dir) => format!("AV1 decoder for cutscene movies. dav1d is the engine's built-in CPU decoder. FFmpeg loads the libavcodec DLLs found in {}; its hardware option is configured in the optional D3D11VA card above. Applies at the next start.", dir.display()),
+                None => "AV1 decoder for cutscene movies. dav1d is the engine's built-in CPU decoder and needs nothing. FFmpeg uses the avcodec-62.dll, avutil-60.dll and swresample-6.dll in upscalers\\ffmpeg; if that folder is missing, use Hardware video decode above or the game uses dav1d. Applies at the next start.".into(),
+            };
+            widgets::setting_row(ui, &p, "Video decoder", &decoder_help, |ui| {
+                combo(ui, "vdec", &mut g.video_decoder, VIDEO_DECODERS);
+            });
+            if g.video_decoder == "FFmpeg (libavcodec)" && sdk.ffmpeg.is_none() {
+                widgets::pending_note(ui, &p, "FFmpeg is selected, but avcodec-62.dll, avutil-60.dll and swresample-6.dll were not found in upscalers\\ffmpeg, so the game will use its built-in dav1d instead. Download the runtime under Hardware video decode, or put a matching FFmpeg 8.x shared build there.");
             }
-        });
-        widgets::setting_row(
-            ui,
-            &p,
-            "Frame generation",
-            "Generates the frames between two rendered ones. FSR 3 is implemented and validated on the RX 7900 XT; it needs amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) and Vsync off. DLSS Frame Generation needs Windows' hardware-accelerated GPU scheduling, an RTX 40 or newer card and the Streamline files.",
-            |ui| {
-                combo(ui, "fg", &mut g.frame_gen, FRAME_GENERATION);
-            },
-        );
-        widgets::setting_row(
-            ui,
-            &p,
-            "DLSS replacement",
-            "What renders the frames the game asks its console's DLSS hardware for: the engine's own temporal upscaler, NVIDIA's, AMD's FidelityFX (FSR 4.1.2 or 3.1, whichever the Upscaling setting selects), or a plain bilinear stretch. Automatic uses whichever DLLs are found.",
-            |ui| {
-                combo(ui, "du", &mut g.dlss_upscaler, DLSS_UPSCALERS);
-            },
-        );
+            let fsr4 = sdk.fsr4();
+            let framegen = sdk.fsr_framegen();
+            let preset_ready = sdk.fsr3.is_some();
+            let preset_name = if !preset_ready {
+                "FSR preset"
+            } else if fsr4 && framegen {
+                "FSR 4 + frame generation"
+            } else if fsr4 {
+                "FSR 4 upscaling"
+            } else {
+                "FSR 3 + frame generation"
+            };
+            let preset_description = if fsr4 && framegen {
+                "One press for the AMD path: FSR 4.1.2, FSR 3 frame generation, the FidelityFX DLSS replacement and Vsync off. FSR 4.1.2 is verified on an RX 7900 XT; the 60 → 120 fps result was measured with FSR 3.1 frame generation."
+            } else if fsr4 {
+                "One press for the validated AMD path: FSR 4.1.2 upscaling, the FidelityFX DLSS replacement and Vsync off. Add amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) for FSR 3 frame generation."
+            } else if framegen {
+                "One press for the validated AMD path: FSR 3.1, FSR 3 frame generation, the FidelityFX DLSS replacement and Vsync off. On an RX 7900 XT at 2560 × 1440 this presented 120 fps from 60 rendered fps."
+            } else {
+                "Needs AMD's FidelityFX DLLs in upscalers\\fsr: the SDK 2.4 loader pair for FSR 4.1.2, or amd_fidelityfx_vk.dll (v1.1.4) for FSR 3.1."
+            };
+            let preset_help = if !preset_ready {
+                "Needs amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll (FSR SDK 2.4), or amd_fidelityfx_vk.dll (v1.1.4), in upscalers\\fsr."
+            } else if fsr4 && framegen {
+                "Sets FSR 4.1.2, FSR 3 Frame Generation, FSR 4 / 3 as the DLSS replacement, and Vsync off. The next start uses it."
+            } else if fsr4 {
+                "Sets FSR 4.1.2, FSR 4 / 3 as the DLSS replacement, and Vsync off. FSR 3 Frame Generation also needs amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4)."
+            } else {
+                "Sets FSR 3.1, FSR 3 Frame Generation, FSR 4 / 3 as the DLSS replacement, and Vsync off. The next start uses it."
+            };
+            widgets::setting_row(ui, &p, "AMD preset", preset_description, |ui| {
+                if widgets::button(ui, &p, preset_name, preset_ready)
+                    .on_hover_text(preset_help)
+                    .clicked()
+                {
+                    g.upscaling = if fsr4 { "FSR 4.1.2" } else { "FSR 3.1" }.into();
+                    g.frame_gen = if framegen {
+                        "FSR 3 Frame Generation"
+                    } else {
+                        "Off"
+                    }
+                    .into();
+                    g.dlss_upscaler = "FSR 4 / 3 (FidelityFX)".into();
+                    g.vsync = false;
+                }
+            });
+            widgets::setting_row(
+                ui,
+                &p,
+                "Frame generation",
+                "Generates the frames between two rendered ones. FSR 3 is implemented and validated on the RX 7900 XT; it needs amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) and Vsync off. DLSS Frame Generation needs Windows' hardware-accelerated GPU scheduling, an RTX 40 or newer card and the Streamline files.",
+                |ui| {
+                    combo(ui, "fg", &mut g.frame_gen, FRAME_GENERATION);
+                },
+            );
+            widgets::setting_row(
+                ui,
+                &p,
+                "DLSS replacement",
+                "What renders the frames the game asks its console's DLSS hardware for: the engine's own temporal upscaler, NVIDIA's, AMD's FidelityFX (FSR 4.1.2 or 3.1, whichever the Upscaling setting selects), or a plain bilinear stretch. Automatic uses whichever DLLs are found.",
+                |ui| {
+                    combo(ui, "du", &mut g.dlss_upscaler, DLSS_UPSCALERS);
+                },
+            );
+        } else {
+            widgets::setting_row(
+                ui,
+                &p,
+                "Video decoder",
+                "The native Linux runtime uses the built-in dav1d CPU decoder for cutscene movies. FFmpeg and D3D11VA are Windows-only paths.",
+                |ui| {
+                    ui.label(
+                        crate::i18n::text("dav1d (CPU)")
+                            .font(theme::semibold(14.0))
+                            .color(p.ink),
+                    );
+                },
+            );
+            if g.video_decoder != "dav1d (CPU)" {
+                widgets::pending_note(
+                    ui,
+                    &p,
+                    "A stored Windows video-decoder choice is ignored by the native Linux engine; it uses dav1d (CPU).",
+                );
+            }
+            widgets::pending_note(
+                ui,
+                &p,
+                "Temporal FSR 4.1.2 / 3.1, DLSS/DLAA, XeSS and frame generation need Windows DLLs and are not part of the native Linux build. Linux uses FSR 1.0, NVIDIA Image Scaling or MAKO (spatial) with sharpening.",
+            );
+        }
         widgets::setting_row(
             ui,
             &p,
@@ -830,9 +922,11 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(10.0);
         ui.label(
-            crate::i18n::text(
-                "FSR 4.1.2 now runs through the engine's native Vulkan FidelityFX path on supported Radeon GPUs (verified on the RX 7900 XT with Adrenalin 26.10.1). The DX12 shader-override DLLs and OptiScaler still cannot drive this Vulkan renderer, so they are not used; FSR 3.1 remains available as the pinned fallback.",
-            )
+            crate::i18n::text(if cfg!(windows) {
+                "FSR 4.1.2 now runs through the engine's native Vulkan FidelityFX path on supported Radeon GPUs (verified on the RX 7900 XT with Adrenalin 26.10.1). The DX12 shader-override DLLs and OptiScaler still cannot drive this Vulkan renderer, so they are not used; FSR 3.1 remains available as the pinned fallback."
+            } else {
+                "The native Linux runtime uses Vulkan and compiles FSR 1.0, NVIDIA Image Scaling and MAKO (spatial) into the engine. Vendor temporal DLL upscalers and frame generation are not part of the native Linux build; sharpening runs live from the engine's own shader pass."
+            })
             .size(12.5)
             .color(p.muted),
         );
@@ -854,9 +948,9 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             ui.label(
             crate::i18n::text(
                 "While a new area loads, the engine compiles shader parts, whole pipelines and the boot prewarm on \
-                 background threads. Two threads at idle priority in efficiency mode are the defaults now: a 24-thread \
-                 laptop used to start up to ten compiler threads at normal-ish priority, which is the 6 GHz burst and the \
-                 fan noise in the report. Lower counts trade a little first-draw stutter for a quieter machine.",
+                 background threads. Two threads at idle priority are the defaults now: a 24-thread laptop used to \
+                 start up to ten compiler threads at normal-ish priority, which is the 6 GHz burst and the fan noise \
+                 in the report. Lower counts trade a little first-draw stutter for a quieter machine.",
             )
             .size(12.5)
             .color(p.muted),
@@ -867,17 +961,20 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             "CPU preset",
             "One press for the three values below. Quiet is for a laptop on battery; Fast spends more CPU to remove first-draw stutter.",
             |ui| {
-                if widgets::button(ui, &p, "Quiet", true).on_hover_text(crate::i18n::tr("1 thread, idle priority, efficiency mode")).clicked() {
+                let quiet = if cfg!(windows) { "1 thread, idle priority, efficiency mode" } else { "1 thread, idle priority" };
+                let balanced = if cfg!(windows) { "2 threads, idle priority, efficiency mode" } else { "2 threads, idle priority" };
+                let fast = if cfg!(windows) { "4 threads, below normal priority, efficiency mode off" } else { "4 threads, below normal priority" };
+                if widgets::button(ui, &p, "Quiet", true).on_hover_text(crate::i18n::tr(quiet)).clicked() {
                     g.compile_threads = 1;
                     g.compile_priority = "Idle".into();
                     g.compile_eco = true;
                 }
-                if widgets::button(ui, &p, "Balanced", true).on_hover_text(crate::i18n::tr("2 threads, idle priority, efficiency mode")).clicked() {
+                if widgets::button(ui, &p, "Balanced", true).on_hover_text(crate::i18n::tr(balanced)).clicked() {
                     g.compile_threads = 2;
                     g.compile_priority = "Idle".into();
                     g.compile_eco = true;
                 }
-                if widgets::button(ui, &p, "Fast", true).on_hover_text(crate::i18n::tr("4 threads, below normal priority, efficiency mode off")).clicked() {
+                if widgets::button(ui, &p, "Fast", true).on_hover_text(crate::i18n::tr(fast)).clicked() {
                     g.compile_threads = 4;
                     g.compile_priority = "Below normal".into();
                     g.compile_eco = false;
@@ -902,30 +999,35 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 combo(ui, "cprio", &mut g.compile_priority, COMPILE_PRIORITIES);
             },
         );
-            widgets::setting_row(
-            ui,
-            &p,
-            "Efficiency mode",
-            "Runs those threads in Windows' efficiency mode (EcoQoS), so a burst of compiles does not take the fast cores from the game.",
-            |ui| {
-                widgets::toggle(ui, &p, &mut g.compile_eco);
-            },
-        );
+            if cfg!(windows) {
+                widgets::setting_row(
+                    ui,
+                    &p,
+                    "Efficiency mode",
+                    "Runs those threads in Windows' efficiency mode (EcoQoS), so a burst of compiles does not take the fast cores from the game.",
+                    |ui| {
+                        widgets::toggle(ui, &p, &mut g.compile_eco);
+                    },
+                );
+            }
         },
     );
 
-    // Debug section: console visibility for troubleshooting.
-    widgets::section(ui, &p, "Debug", |ui| {
-        widgets::setting_row(
-            ui,
-            &p,
-            "Show debug console",
-            "Displays the runtime's console window (fefw.exe) for troubleshooting. Off by default to avoid an unwanted console window; logging to fefw.log continues regardless.",
-            |ui| {
-                widgets::toggle(ui, &p, &mut app.config.show_debug_console);
-            },
-        );
-    });
+    // Debug section: console visibility for troubleshooting (Windows build only;
+    // the native Linux runtime logs to fefw.log without a separate console).
+    if cfg!(windows) {
+        widgets::section(ui, &p, "Debug", |ui| {
+            widgets::setting_row(
+                ui,
+                &p,
+                "Show debug console",
+                "Displays the runtime's console window (fefw.exe) for troubleshooting. Off by default to avoid an unwanted console window; logging to fefw.log continues regardless.",
+                |ui| {
+                    widgets::toggle(ui, &p, &mut app.config.show_debug_console);
+                },
+            );
+        });
+    }
 
     let desired = crate::engine::desired_values(g, &app.config.audio);
     // The files the game actually reads, so a change the launcher has written
@@ -1058,8 +1160,9 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
                 Tone::Warn,
                 "This hardware is in the Low Memory class",
                 &format!(
-                    "{}. The profile lowers the output, render and scene sizes, turns frame generation off, uses Fast texture throughput and one idle shader-compile thread. It is a recommendation, not a claim that a previous crash was caused by memory.",
-                    advice.reasons.join("; ")
+                    "{}. The profile lowers the output, render and scene sizes, {}uses Fast texture throughput and one idle shader-compile thread. It is a recommendation, not a claim that a previous crash was caused by memory.",
+                    advice.reasons.join("; "),
+                    if cfg!(windows) { "turns frame generation off, " } else { "" }
                 ),
             );
                 ui.add_space(6.0);
@@ -1068,10 +1171,19 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 Tone::Bad,
-                "Windows or the GPU is short of memory now",
+                if cfg!(windows) {
+                    "Windows or the GPU is short of memory now"
+                } else {
+                    "System memory or the GPU is short of memory now"
+                },
                 &format!(
-                    "{}. Close overlays and background applications before a long session; keep the Windows page file system-managed. This warning does not identify a crash cause on its own.",
-                    advice.reasons.join("; ")
+                    "{}. Close overlays and background applications before a long session; {}. This warning does not identify a crash cause on its own.",
+                    advice.reasons.join("; "),
+                    if cfg!(windows) {
+                        "keep the Windows page file system-managed"
+                    } else {
+                        "check free memory and swap before a long session"
+                    }
                 ),
             );
                 ui.add_space(6.0);
@@ -1083,7 +1195,11 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
                 );
             } else {
                 ui.label(
-                crate::i18n::text("Windows memory facts and the engine's GPU log are not available yet. The profile can still be applied explicitly; no warning is inferred from missing data.")
+                crate::i18n::text(if cfg!(windows) {
+                    "Windows memory facts and the engine's GPU log are not available yet. The profile can still be applied explicitly; no warning is inferred from missing data."
+                } else {
+                    "Memory facts from /proc/meminfo and the engine's GPU log are not available yet. The profile can still be applied explicitly; no warning is inferred from missing data."
+                })
                     .size(12.5)
                     .color(p.muted),
             );
@@ -1158,6 +1274,9 @@ fn memory_profile(app: &mut App, ui: &mut egui::Ui) {
 /// pinned runtime, and make D3D11VA this system's choice without changing the
 /// default for anyone else.
 fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk) {
+    if !cfg!(windows) {
+        return;
+    }
     let p = app.config.theme.palette();
     let installed = sdk.ffmpeg.is_some();
     let check = crate::video_hw::check(&app.config.graphics.gpu, crate::gpu::cached().as_deref());
@@ -1302,6 +1421,10 @@ const RESHADE_URL: &str = "https://reshade.me";
 /// the official setup for this build, and lets the user switch the layer off for
 /// this game. The add-on build is the one with full add-on support.
 fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
+    if !cfg!(windows) {
+        reshade_settings_linux(app, ui);
+        return;
+    }
     let p = app.config.theme.palette();
     let status = crate::engine::reshade_status();
     let mut re_shade = app.config.graphics.re_shade;
@@ -1474,12 +1597,162 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
     app.config.graphics.re_shade = re_shade;
 }
 
+/// ReShade on Linux is an optional, globally installed Vulkan implicit layer.
+/// The launcher cannot run the Windows setup tool; it detects a manifest with
+/// an existing library in the standard XDG/system Vulkan layer folders and
+/// keeps its own Load ReShade switch, which disables the layer for this game
+/// process only.
+fn reshade_settings_linux(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.config.theme.palette();
+    let status = crate::engine::reshade_status();
+    let mut re_shade = app.config.graphics.re_shade;
+    let summary = if !status.installed {
+        "layer not installed".to_string()
+    } else if !re_shade {
+        "installed · off in EmblemWeave".to_string()
+    } else if !status.configured {
+        "installed · no ReShade.ini yet".to_string()
+    } else if status.logged {
+        "installed · loaded before".to_string()
+    } else {
+        "installed · ready".to_string()
+    };
+    widgets::section_drawer(
+        ui,
+        &p,
+        "reshade",
+        "ReShade (optional)",
+        &summary,
+        false,
+        |ui| {
+            ui.label(
+                crate::i18n::text(
+                    "ReShade can add post-processing through its Vulkan layer. EmblemWeave does not bundle or install it. \
+                     On Linux, install ReShade's Vulkan layer under ~/.local/share/vulkan/implicit_layer.d or \
+                     /usr/share/vulkan/implicit_layer.d (a reshade.json manifest whose library exists) with your \
+                     distribution's package or the project's own Linux build.",
+                )
+                .size(12.5)
+                .color(p.body),
+            );
+            widgets::setting_row(
+                ui,
+                &p,
+                "Load ReShade",
+                "On leaves an installed ReShade layer active for this game. Off sets DISABLE_VK_LAYER_reshade_1 and \
+                 DISABLE_VK_LAYER_reshade for the game process only; it does not uninstall the layer or affect other \
+                 games.",
+                |ui| {
+                    widgets::toggle(ui, &p, &mut re_shade);
+                },
+            );
+            let (tone, detail) = if !status.installed {
+                (
+                    Tone::Warn,
+                    "No ReShade Vulkan layer manifest with an existing library was found in the XDG or system Vulkan layer folders.".to_string(),
+                )
+            } else if !re_shade {
+                (
+                    Tone::Neutral,
+                    "ReShade is installed, but EmblemWeave disables it for the next start."
+                        .to_string(),
+                )
+            } else if !status.configured {
+                (
+                    Tone::Neutral,
+                    "The layer will load; ReShade.ini is created next to the game executable the first time the game runs."
+                        .to_string(),
+                )
+            } else if status.logged {
+                (
+                    Tone::Ok,
+                    "ReShade has loaded for this game before. Check ReShade.log beside the game executable for shader errors."
+                        .to_string(),
+                )
+            } else {
+                (
+                    Tone::Ok,
+                    "ReShade's layer is installed and EmblemWeave leaves it enabled for the next start.".to_string(),
+                )
+            };
+            ui.label(crate::i18n::text(detail).size(12.5).color(tone.color(&p)));
+            ui.add_space(theme::SPACE_S);
+            let game = crate::engine::game_folder();
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &p, "ReShade website", true).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(RESHADE_URL));
+                }
+                if let Some(dir) = game.as_ref().filter(|dir| dir.is_dir()) {
+                    if widgets::button(ui, &p, "Open game folder", true).clicked() {
+                        if let Err(e) = crate::platform::open_folder(dir) {
+                            app.notify(format!("The file manager did not open: {e}"), Tone::Warn);
+                        }
+                    }
+                    if status.configured {
+                        if widgets::button(ui, &p, "Open ReShade.ini", true).clicked() {
+                            if let Err(e) = crate::platform::reveal_file(&dir.join("ReShade.ini")) {
+                                app.notify(
+                                    format!("The file manager did not open: {e}"),
+                                    Tone::Warn,
+                                );
+                            }
+                        }
+                    }
+                    if status.logged {
+                        if widgets::button(ui, &p, "Open ReShade log", true).clicked() {
+                            if let Err(e) = crate::platform::reveal_file(&dir.join("ReShade.log")) {
+                                app.notify(
+                                    format!("The file manager did not open: {e}"),
+                                    Tone::Warn,
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                crate::i18n::text(
+                    "Presets and shader packs are user-supplied. Depth-based effects depend on the depth buffer the \
+                     engine exposes, which is not guaranteed.",
+                )
+                .size(12.0)
+                .color(p.muted),
+            );
+        },
+    );
+    app.config.graphics.re_shade = re_shade;
+}
+
 /// The vendor DLLs the engine cannot ship, whether they are on disk, and the
 /// buttons that make finding them the launcher's job rather than the player's.
 /// Missing files get the vendor's own download page next to them; the guide
 /// spells out the names and destinations so nobody has to guess.
 fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
+    if !cfg!(windows) {
+        widgets::section_drawer(
+            ui,
+            &p,
+            "upscaler-files",
+            "Native upscalers",
+            "built in",
+            false,
+            |ui| {
+                ui.label(
+                    crate::i18n::text(
+                        "The native Linux runtime compiles FSR 1.0, NVIDIA Image Scaling and MAKO (spatial) into the engine. \
+                         No vendor DLLs or upscalers folder are needed. The Windows FSR 4.1.2 / 3.1, DLSS, XeSS and \
+                         frame-generation files are not part of the native Linux build; sharpening runs from the \
+                         engine's own shader pass.",
+                    )
+                    .size(12.5)
+                    .color(p.body),
+                );
+            },
+        );
+        return;
+    }
     let sdk = crate::engine::sdk();
     let dir = crate::engine::upscalers_dir();
     let fsr_missing = sdk.fsr3.is_none();
@@ -1773,7 +2046,7 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &p,
             "Device",
-            "The output device follows the Windows default until device selection lands.",
+            "The output device follows the system default until device selection lands.",
             |ui| {
                 ui.label(crate::i18n::text(&app.config.audio.device).color(p.ink));
             },
@@ -2080,6 +2353,31 @@ mod tests {
         assert_eq!(g.sharpening, "High");
         assert_eq!(g.frame_limit, 60);
         assert!(g.vsync && g.shader_precompile);
+    }
+
+    #[test]
+    fn linux_option_list_only_has_compiled_spatial_upscalers() {
+        for mode in ["Off", "FSR 1.0", "NVIDIA Image Scaling", "MAKO (spatial)"] {
+            assert!(LINUX_UPSCALERS.contains(&mode), "{mode}");
+        }
+        for mode in ["FSR 4.1.2", "FSR 3.1", "DLSS", "DLAA", "XeSS"] {
+            assert!(!LINUX_UPSCALERS.contains(&mode), "{mode}");
+        }
+    }
+
+    #[test]
+    fn native_upscaler_note_marks_windows_only_modes() {
+        if cfg!(windows) {
+            assert!(native_upscaler_note("DLSS").is_none());
+        } else {
+            let note =
+                native_upscaler_note("DLSS").expect("Windows-only upscaler should have a note");
+            assert!(note.contains("Windows"), "{note}");
+            assert!(note.contains("FSR 1.0"), "{note}");
+            assert!(native_upscaler_note("FSR 1.0").is_none());
+            assert!(native_upscaler_note("NVIDIA Image Scaling").is_none());
+            assert!(native_upscaler_note("MAKO (spatial)").is_none());
+        }
     }
 
     #[test]
