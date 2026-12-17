@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (native Linux `.so` code-mod loader and launcher support)
+**Last updated:** 2026-12-17 (native Linux `.so` code mods and shader preload pack)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -31,9 +31,24 @@ compilation and unit tests; it is not a runtime verification.
 | Native game executable | Build, link and headless start verified | `fefw` is a 186 MB unstripped ELF PIE; `ldd` has no unresolved library. A headless boot reaches ABI 3, registers 57 SVC handlers and stops at the missing RomFS (no dump on this host). Not a gameplay test |
 | Native Linux audio | Build and fallback verified; playback not verified | SDL3 `AudioSink` and device enumeration; 61/61 portable CTest groups pass with `SDL_AUDIODRIVER=dummy`; no-server logs `audio: no audio output device: using the null sink (no sound)`. No PipeWire/PulseAudio/ALSA server or device exists on this host, so real playback, hotplug and 5.1 output were not run |
 | Launcher native build mode | Implemented, type-checked | `platform::build_supported()` detects Linux tools; `linux::build_native` runs `build_game.sh`, builds/finds the Linux shader translator, writes `programs.bin` and the SPIR-V cache, writes POSIX `fefw.ini`, and `game_exe`/`exe_defect` accept ELF. `cargo check` and the focused Linux tests pass; the GUI path was not run |
-| Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
+| Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. The preload pack now reads and writes on Linux (self-contained round-trip test passed). Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Native shader preload pack on Linux
+
+* **The preload pack now works on Linux.** `ShaderCache::pack_open`, `pack_read`, `pack_prefetch` and `pack_build` in
+  `src/gfx/nvn/nvn_shaders.cpp` use POSIX file descriptors, `pread`, `fsync` and atomic `rename` instead of the
+  Windows `HANDLE` path. The pack format is unchanged, so a `spirv.preload.pack` written on one platform is read by
+  the other. Linux now reads the order file's shaders from the pack at boot and writes `<cache>.preload.pack.new` in
+  the background after a preload, as Windows does; `[nvn] shader_pack = 0` still disables it.
+* **The background writer is low priority on Linux.** The pack builder sets its own thread's nice value to 19 and
+  waits for the boot preload before reading the separate `.spv` files, matching the Windows background-mode intent.
+* **Verified by a self-contained round trip.** `gfx_nvn_shaders.preload_pack_synthetic_round_trip` creates 40
+  synthetic shaders with a minimal valid SPIR-V module, builds the pack, removes the `.spv` files, serves all 40
+  from the pack, then adds 32 more to force a rebuild that reuses the old frames through `pread` and serves all 72.
+  It passed on Arch Linux with clang. The existing real-cache pack tests remain skipped on a host without a shader
+  cache. This is build and test verified, not a gameplay run.
 
 ## 2026-12-17 — Native Linux `.so` code mods
 

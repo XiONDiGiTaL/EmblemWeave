@@ -10,7 +10,9 @@ machine, not from vendor marketing.
 - The game's NVN calls are served by a host Vulkan 1.3 device (`src/gfx/nvn/`). NVN textures and buffers are backed by
   host memory, with block-linear untiling and GPU texture transcoding for BC and ASTC.
 - The game's shaders are translated ahead of time to SPIR-V and cached in `work/shaders/spirv`; a new area's programs are
-  compiled in the background, paced so the presented frame keeps the cores.
+  compiled in the background, paced so the presented frame keeps the cores. The runtime also packs the order file's
+  SPIR-V into `<cache>.preload.pack` (zstd, one sequential read at boot) on Windows and Linux; the pack is written in
+  the background after a preload and read from the next start.
 - The swap chain, present mode, HDR output and frame pacing are managed by `src/gfx/platform.cpp` and
   `src/gfx/play/play_display.cpp`. The launcher writes these settings and the engine's F1 page reads the same values.
 - The 3D scene can render below the output size (`[upscale] scene_scale`, the launcher's picture size). The HUD and post
