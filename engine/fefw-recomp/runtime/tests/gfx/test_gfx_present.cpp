@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -139,18 +140,39 @@ NXTEST(minimise_and_restore) {
     d.headless = false;
     d.frames = 90;
     bool minimised_seen = false;
+    bool visible_wayland = false;
+    bool restore_failed = false;
     uint64_t calls = 0;   // per_frame runs on every loop pass, also on the passes where nothing could be drawn
     d.per_frame = [&](uint64_t, Renderer&) {
         ++calls;
         auto* w = static_cast<SDL_Window*>(platform::native_window());
+        if (calls == 1) {
+            const char* driver = SDL_GetCurrentVideoDriver();
+            // xdg-shell has no unminimise request, so SDL_RestoreWindow cannot bring a visible Wayland window back.
+            // CTest sets NXRT_GFX_HIDDEN=1, where SDL only toggles pending window flags and the test works everywhere.
+            visible_wayland = platform::visible() && driver && std::strcmp(driver, "wayland") == 0;
+        }
+        if (visible_wayland) return;
         if (calls == 20) SDL_MinimizeWindow(w);
         if (calls == 40) SDL_RestoreWindow(w);
         if (calls > 20 && calls < 40 && platform::minimized()) minimised_seen = true;
+        if (calls == 80 && platform::minimized()) {   // the restore did not take: fail instead of waiting forever
+            restore_failed = true;
+            platform::request_quit();
+        }
     };
     const SceneRunResult r = run_scene(d);
     print_result("minimise", r);
     REQUIRE(r.ok);
     CHECK_EQ(r.validation.errors, 0ull);
+    if (visible_wayland) {
+        nxtest::skip("Wayland cannot restore a minimised visible window; run with NXRT_GFX_HIDDEN=1 for the hidden-window path");
+        return;
+    }
+    if (restore_failed) {
+        CHECK_MSG(false, "the window stayed minimised after SDL_RestoreWindow");
+        return;
+    }
     std::printf("    minimised state seen: %d, frames skipped while minimised: %llu\n", minimised_seen, static_cast<unsigned long long>(r.renderer.skipped));
     if (!minimised_seen) {
         nxtest::skip("SDL did not minimise the hidden window on this machine");
