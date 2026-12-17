@@ -494,6 +494,13 @@ def main(argv: list[str] | None = None) -> int:
     archive_commit = args.commit or git_output(source, "rev-parse", "HEAD")
     if problem := launcher_stamp_problem(launcher, archive_commit, source):
         fail(problem)
+    if args.native and engine is not None:
+        for rel in (
+            "tools/shaders/prebuilt/linux-x64/spirv_harness",
+            "tools/shaders/scripts/setup_ryujinx.sh",
+        ):
+            if not (engine / rel).is_file():
+                fail(f"native engine package requires {rel} under {engine}")
     if exe is not None:
         if args.native and head_bytes(exe, 4) != b"\x7fELF":
             fail(
@@ -561,11 +568,17 @@ def main(argv: list[str] | None = None) -> int:
         # also drop shared objects beside it, so both kinds travel.
         release = exe.parent
         wanted_suffixes = (".so", ".json") if args.native else (".dll", ".json")
+        site_name = Path(exe_name).stem.lower() + ".sites"
         for item in sorted(release.iterdir()):
             if not item.is_file():
                 continue
             name = item.name.lower()
-            keep = name == exe_name or name.startswith(exe_name + ".so") or item.suffix.lower() in wanted_suffixes
+            keep = (
+                name == exe_name
+                or name == site_name
+                or name.startswith(exe_name + ".so")
+                or item.suffix.lower() in wanted_suffixes
+            )
             if keep:
                 stage_file(
                     item,
@@ -610,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
                 parts = rel.parts
                 return (
                     parts[:2] == ("third_party", "ispc")
+                    or rel.name.lower() == "ispc.exe"
                     or parts[:3] == ("third_party", "astc-encoder", "Test")
                     or parts[:3] == ("third_party", "astc-encoder", "Docs")
                 )
@@ -643,16 +657,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.native:
             shader_tools += [
                 "tools/shaders/prebuilt/linux-x64/spirv_harness",
+                "tools/shaders/scripts/setup_ryujinx.sh",
                 "tools/shaders/licenses/LICENSE.Ryujinx.MIT.txt",
-                "tools/shaders/licenses/LICENSE.SuperMarioWonderRecomp.MIT.txt",
+                "tools/shaders/licenses/LICENSE.SuperMarioWonderRecomp.MIT",
                 "tools/shaders/licenses/LICENSE.smo-recomp.GPL-3.0",
                 "tools/shaders/licenses/DOTNET-LICENSE.txt",
                 "tools/shaders/licenses/DOTNET-THIRD-PARTY-NOTICES.txt",
+                "tools/shaders/licenses/LICENSE.Ryubing.MIT",
+                "tools/shaders/licenses/LICENSE.mesa-nak.MIT",
+                "tools/shaders/licenses/LICENSE.SaschaWillems-Vulkan.MIT",
             ]
         for rel in shader_tools:
             src = engine / rel
             if src.is_file():
-                mode = 0o755 if src.name == "spirv_harness" else None
+                mode = 0o755 if src.name in ("spirv_harness", "setup_ryujinx.sh") else None
                 stage_file(src, stage / "engine" / "fefw-recomp" / rel, mode)
 
         copy_tree(engine / "reshade", stage / "engine" / "fefw-recomp" / "reshade")
@@ -729,6 +747,9 @@ def main(argv: list[str] | None = None) -> int:
         required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
         if not args.native:
             required.append(f"{top}/tools/proton_validation.sh")
+        if args.native:
+            required.append(f"{top}/engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness")
+            required.append(f"{top}/engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh")
         for name in wheel_names:
             required.append(f"{top}/engine/fefw-recomp/wheels/{name}")
     command = [sys.executable, str(VERIFY), str(archive)]

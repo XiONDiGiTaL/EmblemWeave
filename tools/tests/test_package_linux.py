@@ -144,6 +144,11 @@ class PackageLinuxTests(unittest.TestCase):
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
             (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            shader = engine / "tools/shaders/prebuilt/linux-x64"
+            shader.mkdir(parents=True)
+            (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
+            (engine / "tools/shaders/scripts").mkdir(parents=True)
+            (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
             out = base / "out"
             result = subprocess.run(
                 [
@@ -180,6 +185,40 @@ class PackageLinuxTests(unittest.TestCase):
                 hashlib.sha256((ROOT / "assets" / "trinity" / "libTrinity.so").read_bytes()).hexdigest(),
             )
 
+    def test_native_package_refuses_engine_without_shader_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            engine = base / "engine"
+            release = engine / "game-build" / "fefw" / "build" / "release"
+            release.mkdir(parents=True)
+            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--native",
+                    "--launcher",
+                    str(launcher),
+                    "--engine",
+                    str(engine),
+                    "--out-dir",
+                    str(base / "out"),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("spirv_harness", result.stderr)
+
     def test_native_package_can_ship_the_wheels_the_first_build_installs(self):
         """--lifter-wheels puts the wheels in the archive, so Build the game needs no network."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,6 +230,11 @@ class PackageLinuxTests(unittest.TestCase):
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
             (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            shader = engine / "tools/shaders/prebuilt/linux-x64"
+            shader.mkdir(parents=True)
+            (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
+            (engine / "tools/shaders/scripts").mkdir(parents=True)
+            (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
             wheels = base / "wheels"
             wheels.mkdir()
             (wheels / "capstone-5.0.9-py3-none-any.whl").write_bytes(b"wheel")
