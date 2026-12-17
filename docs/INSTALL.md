@@ -9,7 +9,7 @@ The release zip is self-contained apart from the game data and the Windows build
 3. On **Game Setup**, choose your own dump: a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci`, or an extracted folder.
 4. Press **Build the game** once on **Overview**, then **Play**.
 
-The build needs Visual Studio 2022 Build Tools with the C++ workload, LLVM, CMake and Ninja. The launcher checks each one and offers the install command. The shader translator ships in the zip with its own runtime, so the .NET SDK is not needed.
+On Windows, the launcher downloads and verifies LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives itself when this PC has no usable copy. Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK remain external requirements; the launcher checks them and names any missing component. The shader translator ships in the zip with its own runtime, so the .NET SDK is not needed.
 
 ## Setup types at a glance
 
@@ -113,10 +113,11 @@ this copy uses.
 
 ## The build tools, and making them the release's job
 
-The one part of the install that is still the player's is the build toolchain. Today the launcher finds, versions and
-(where it can) `winget`-installs seven things: Visual Studio's C++ tools, the Windows 10/11 SDK, LLVM's `clang-cl` and
-`lld-link`, CMake, Ninja, NASM, Python with `zbic`, and optionally PowerShell 7, `uv` and the .NET SDK. That is more
-than the other recompilations ask for, and the difference is not the engine: it is what each project ships.
+The launcher manages most of the build toolchain itself. It downloads and verifies LLVM's `clang-cl` and `lld-link`,
+CMake, Ninja, NASM, a relocatable Python and the pinned CMake source archives when the PC has no usable copy, and it
+installs the lifter packages into `tools\.venv` on the first build. Visual Studio's C++ tools and the Windows 10/11 SDK
+remain the only external build components, because their headers and import libraries are Microsoft's. Optional tools
+such as PowerShell 7, `uv` and the .NET SDK are not required for a player build.
 
 `FireEmblemEngage-EngagePCRecomp` is the clearest comparison, because it is installed here and can be measured. Its
 `START-HERE.txt` lists four requirements: Windows 10/11 x64, an AVX2 CPU, a Vulkan 1.3 driver, 40 GiB free, and no
@@ -155,20 +156,30 @@ to `tools\fetch.log` and is shown in the setup guide and on Requirements while i
 | Python 3.12.8 (full CPython) | `python.3.12.8.nupkg` (14 MB) | `406856be…faec049d` |
 | NASM 3.02 (win64) | `nasm-3.02-win64.zip` (0.6 MB) | `161d0bfa…a19aee7` |
 
-The first run downloads about **360 MB** when it needs every piece, including the six CMake sources, instead of the
+The first run downloads about **364 MB** when it needs every piece, including the six CMake sources, instead of the
 1 GB the old full LLVM `.tar.xz` cost. Each archive is checked against the hash pinned in the table before it is unpacked, so a truncated or substituted
 download stops with a message instead of filling `tools\bin` with something that half works. Anything that fails the
 check is deleted and fetched again on the next run. The executables are linked into `tools\bin` (a hard link, which is
 instant and costs no extra space) with LLVM's `lib` and CMake's `share` beside it, because both look for their files next
-to their own `bin`. Only the LLVM files the build invokes are unpacked (about 320 MB instead of 3.4 GB), and a successful
-install deletes its archive, so a first run leaves neither a second copy of LLVM nor a full LLVM tool directory behind.
-Older full LLVM installs are trimmed on the next start; CMake, Python, Ninja and NASM are left alone.
+to their own `bin`. Only the LLVM files the build invokes are unpacked (about 320 MB instead of 3.4 GB). Checked archives
+stay in `tools\download` after a successful install, so Repair can reuse them offline; older archives from previous pins
+are removed. Older full LLVM installs are trimmed on the next start; CMake, Python, Ninja and NASM are left alone.
 
-The six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by
-`EmblemWeave.exe --fetch-tools` and also checked by the build before its CMake configure. They live in `tools\cache\deps`,
-which the build passes as `NXRT_DEPS_DIR`, so a configure verifies the pinned hashes and extracts local files instead of
-downloading from GitHub; a machine that ran `--fetch-tools` can build with the network disconnected. The texture build no longer fetches ISPC: the player build uses the translated C++ encoder (`A2B_BC7E=cpp`);
-ISPC (158 MB) is only fetched by `fetch_third_party.ps1 -Ispc` for the developer build.
+Downloads use `tools\download\*.part` and curl's resume support. A pause, dropped connection or closed launcher keeps the
+partial file, and the next attempt continues it instead of downloading the whole archive again. The finished file is
+always verified against its pinned SHA-256; a stale partial that resumes to the wrong bytes is discarded and fetched once
+from the start. A lock file (`tools\.toolchain.lock`) stops two launcher operations from unpacking into the same folder;
+a lock left by a killed process is ignored after two hours. If an automatic fetch fails, the Requirements page shows
+**Retry download** and **Check again** also retries it. A damaged carried tool is reported on Requirements and Overview
+with a **Repair build tools** button that downloads only the damaged pieces.
+
+The six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by the
+first-run fetch and by `EmblemWeave.exe --fetch-tools`, and are also checked by the build before its CMake configure. They
+live in `tools\cache\deps`, which the build passes as `NXRT_DEPS_DIR`, so a configure verifies the pinned hashes and
+extracts local files instead of downloading from GitHub; a machine that ran `--fetch-tools` or completed the first-run
+fetch can build with the network disconnected. The texture build no longer fetches ISPC: the player build uses the
+translated C++ encoder (`A2B_BC7E=cpp`); ISPC (158 MB) is only fetched by `fetch_third_party.ps1 -Ispc` for the developer
+build.
 
 The `.tar.zst` is decoded by the launcher itself (`zstd` + `tar`), so no 7-Zip, `zstd` or other program is needed. The
 LLVM release uses a 1 GiB zstd window; unpacking it briefly uses about 1 GB of memory, then that memory is released.
@@ -178,7 +189,8 @@ dependency with clang against MinGW-w64 or libc++, which is the same ABI change 
 phase 3). It should be done once, for both platforms, rather than twice. The smaller `llvm-mingw` compiler used by
 Hookshot cannot replace this toolchain by itself: it ships `clang`/`clang++` and `ld.lld`, but not the `clang-cl` driver or
 `lld-link` that the engine's MSVC ABI and CMake toolchain use. Recompia's Zig toolchain avoids Visual Studio because its
-runtime is built for the MinGW ABI; that is the same port, not a drop-in package swap.
+runtime is built for the MinGW ABI; that is the same port, not a drop-in package swap. The exact blockers found in this
+tree and the isolated experimental toolchain file are in [MINGW_FEASIBILITY.md](MINGW_FEASIBILITY.md).
 
 ## Portable mode
 

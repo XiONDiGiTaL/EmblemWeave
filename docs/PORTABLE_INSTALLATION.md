@@ -36,8 +36,10 @@ sibling first, or overlay it deliberately as described below.
 4. Run `EmblemWeave.exe`.
 5. On **Game Setup**, choose your dump. On **Overview**, press **Build the game** once, then **Play**.
 
-The build needs Visual Studio C++ tools, LLVM, CMake, Ninja and Python. The launcher checks them and offers install
-commands where it can. The shader translator ships in the zip and carries its own .NET runtime; the .NET SDK is not
+On Windows the launcher downloads LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives into
+`engine\fefw-recomp\tools` when needed, verifies them and keeps their checked archives for offline repair. Visual Studio
+C++ tools and the Windows SDK remain the only external build components; the launcher checks them and names the exact
+missing component. The shader translator ships in the zip and carries its own .NET runtime; the .NET SDK is not
 required to play.
 
 ## Portable and profile storage
@@ -79,8 +81,9 @@ Do not move `data/` while the launcher is running.
 - `engine\fefw-recomp\work\`: lifted and decoded output.
 - `engine\fefw-recomp\game-build\fefw\build\`: the compiled game and `fefw.exe` in an independent install.
 - `{data}\build\` and `{data}\cache\sccache`: the compiled game and build caches in a RecompLauncher-managed install (0.1.47 and later).
-- `engine\fefw-recomp\tools\.venv`, `tools\bin`, `tools\download`, `tools\textures\third_party`,
-  `tools\shaders\third_party`, `tools\shaders\build`: fetched or generated tools; expensive to recreate.
+- `engine\fefw-recomp\tools\.venv`, `tools\bin`, `tools\download`, `tools\cache\deps`, `tools\textures\third_party`,
+  `tools\shaders\third_party`, `tools\shaders\build`: fetched or generated tools and validated archives; expensive to
+  recreate and used for offline repair.
 - `backups\`: the previous launcher and save/profile backups.
 - `upscalers\` files the player supplied (DLSS/FSR/XeSS DLLs are not all shipped).
 - `portable.txt`: its presence or absence is the user's storage choice.

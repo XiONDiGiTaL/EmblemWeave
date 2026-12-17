@@ -2,10 +2,11 @@
 //! The default view is a plain-language readiness summary. The full dependency
 //! matrix and install commands live in one collapsed technical drawer.
 
+use crate::App;
 use crate::deps::{self, Row, Stage, Status};
+use crate::jobs::JobKind;
 use crate::theme;
 use crate::widgets::{self, Tone};
-use crate::App;
 use eframe::egui::{self};
 use std::time::Duration;
 
@@ -101,11 +102,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 Tone::Neutral,
-                "Downloading automatically",
+                if fetch.stage.is_empty() {
+                    "Downloading automatically"
+                } else {
+                    &fetch.stage
+                },
                 &fetch.line,
             );
             ui.add_space(4.0);
             widgets::progress_bar(ui, &p, Some(fetch.fraction));
+            let total = fetch.total_bytes;
+            if total > 0 {
+                let done = fetch.done_bytes.min(total);
+                let remaining = total.saturating_sub(done);
+                ui.label(
+                    crate::i18n::text(format!(
+                        "{:.1} of {:.1} MB processed; about {:.1} MB remaining. Downloads resume after a pause or restart.",
+                        done as f64 / 1e6,
+                        total as f64 / 1e6,
+                        remaining as f64 / 1e6
+                    ))
+                    .size(11.0)
+                    .color(p.body),
+                );
+            }
             ui.label(
                 crate::i18n::text("The launcher is fetching the toolchain it can carry. This is a one-time download; the page updates when it finishes.")
                     .size(11.0)
@@ -113,21 +133,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         });
-    } else if !all_ready {
-        if let Some(error) = &fetch.error {
-            widgets::section(ui, &p, "Preparing build tools", |ui| {
-                widgets::error_note(
-                    ui,
-                    &p,
-                    &format!("The automatic tool download did not finish: {error}"),
-                );
+    } else if let Some(error) = fetch.error.clone() {
+        widgets::section(ui, &p, "Preparing build tools", |ui| {
+            widgets::error_note(
+                ui,
+                &p,
+                &format!("The automatic tool download did not finish: {error}"),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &p, "Retry download", true)
+                    .on_hover_text(crate::i18n::tr("Continues the interrupted download and checks every archive against its pinned SHA-256."))
+                    .clicked()
+                {
+                    if crate::portable::retry_fetch() {
+                        app.notify("Retrying the build-tool download. It resumes where it stopped.", Tone::Neutral);
+                    } else {
+                        app.notify("A build-tool download is already running.", Tone::Neutral);
+                    }
+                }
                 ui.label(
-                    crate::i18n::text("Press Check again to retry, or install the remaining tools below. The log is in tools/fetch.log.")
+                    crate::i18n::text("Progress is saved in tools/fetch.log. You can also install the remaining tools below.")
                         .size(11.0)
                         .color(p.muted),
                 );
             });
-        }
+        });
     }
 
     // Readiness, in one sentence and with the next action beside it.
@@ -173,6 +203,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .on_hover_text(crate::i18n::tr("Runs every check again. Nothing needs a restart: the checks look where a fresh install lands."))
                 .clicked()
             {
+                if fetch.error.is_some() {
+                    let _ = crate::portable::retry_fetch();
+                }
                 let rows = deps::refresh();
                 let text = deps::summary(&rows);
                 app.notify(text, if deps::blocking(&rows).is_empty() { Tone::Ok } else { Tone::Warn });
@@ -218,6 +251,101 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         }
     });
+
+    widgets::section(ui, &p, "Player requirements", |ui| {
+        let os = if cfg!(windows) {
+            "Windows 10 or 11, 64-bit"
+        } else {
+            "A 64-bit Linux system"
+        };
+        for (name, detail) in [
+            (os, "the operating system this release supports"),
+            ("A Vulkan 1.3 graphics driver", "for the game window"),
+            (
+                "Your own game dump",
+                "chosen on Game Setup; it stays where it is",
+            ),
+            (
+                "About 30 GB free",
+                "for the game data, plus space for build output",
+            ),
+            (
+                "Internet for the first build",
+                "only when a managed tool or source archive is missing",
+            ),
+        ] {
+            widgets::status_line(ui, &p, Tone::Neutral, name, detail);
+        }
+        ui.label(
+            crate::i18n::text("You do not need to install LLVM, CMake, Ninja, NASM or Python yourself. On Windows the launcher still needs Visual Studio C++ Build Tools and the Windows SDK; the launcher checks both and links to the exact missing component.")
+                .size(11.5)
+                .color(p.muted),
+        );
+    });
+
+    if cfg!(windows) {
+        widgets::section(ui, &p, "Managed build tools", |ui| {
+            ui.label(
+                crate::i18n::text("EmblemWeave downloads these pinned tools itself when this PC has no usable copy. They stay in engine\\fefw-recomp\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline.")
+                    .size(12.0)
+                    .color(p.body),
+            );
+            ui.add_space(4.0);
+            let mut total_bytes = 0u64;
+            for piece in crate::portable::PIECES {
+                total_bytes += piece.bytes;
+                let is_carried = crate::portable::carried(piece);
+                let (tone, detail) = if is_carried {
+                    (Tone::Ok, format!("{} carried in tools\\bin", piece.version))
+                } else if fetch.running && fetch.line.contains(piece.file) {
+                    (Tone::Accent, format!("{} working now", piece.version))
+                } else if fetch.running {
+                    (Tone::Neutral, format!("{} queued", piece.version))
+                } else {
+                    (
+                        Tone::Neutral,
+                        format!(
+                            "{} downloads when this PC has no usable copy",
+                            piece.version
+                        ),
+                    )
+                };
+                widgets::status_line(ui, &p, tone, piece.name, &detail);
+            }
+            ui.add_space(4.0);
+            ui.label(
+                crate::i18n::text(format!(
+                    "About {:.0} MB if every managed tool must be downloaded. The six CMake source archives add about 25 MB.",
+                    total_bytes as f64 / 1e6
+                ))
+                .size(11.0)
+                .color(p.muted),
+            );
+            let damage = crate::portable::damage();
+            if !damage.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    crate::i18n::text(format!(
+                        "{} managed tool(s) have missing or damaged files: {}",
+                        damage.len(),
+                        damage
+                            .iter()
+                            .map(|d| d.summary())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ))
+                    .size(11.5)
+                    .color(p.warn),
+                );
+                if widgets::button(ui, &p, "Repair build tools", true)
+                    .on_hover_text(crate::i18n::tr("Downloads only the damaged pieces again and checks each archive against its pinned SHA-256. Rebuild afterwards."))
+                    .clicked()
+                {
+                    app.start(JobKind::Toolchain);
+                }
+            }
+        });
+    }
 
     widgets::section(ui, &p, "Updates and existing builds", |ui| {
         ui.label(

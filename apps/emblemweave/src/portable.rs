@@ -225,6 +225,60 @@ pub const FETCH_ARCHIVES: &[FetchArchive] = &[
 ];
 
 const STAMP_PREFIX: &str = ".carried-";
+const LOCK_FILE: &str = ".toolchain.lock";
+const STALE_LOCK_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
+/// A cross-process lock for anything that changes `tools`. The first-run fetch,
+/// a manual repair and the build's FetchContent preparation all write the same
+/// folders; one lock keeps two of them from unpacking over each other. A lock
+/// left by a killed process is ignored after two hours so a crash cannot block
+/// the toolchain for ever.
+struct ToolsLock {
+    path: PathBuf,
+}
+
+impl ToolsLock {
+    fn acquire(tools: &Path) -> Result<Self, String> {
+        fs::create_dir_all(tools).map_err(|e| format!("creating {}: {e}", tools.display()))?;
+        let path = tools.join(LOCK_FILE);
+        for attempt in 0..2 {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    use std::io::Write;
+                    let _ = writeln!(file, "pid {}", std::process::id());
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|m| m.elapsed().ok())
+                        .is_some_and(|age| age > STALE_LOCK_AFTER);
+                    if stale && attempt == 0 {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    return Err(format!(
+                        "another toolchain operation is running (lock file {}). Wait for it to finish, then try again. If no EmblemWeave is working, delete that file.",
+                        path.display()
+                    ));
+                }
+                Err(e) => return Err(format!("locking {}: {e}", path.display())),
+            }
+        }
+        Err(format!("locking {}", path.display()))
+    }
+}
+
+impl Drop for ToolsLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
 
 /// `engine/fefw-recomp/tools`: next to the engine the launcher runs.
 pub fn dir() -> Option<PathBuf> {
@@ -720,6 +774,8 @@ fn system_ready(piece: &Piece) -> bool {
 /// the downloading thread, so the UI can keep drawing. `force` re-fetches a piece that is already carried; the CLI's
 /// `--fetch-tools` uses it so an install from before manifests existed can gain recorded hashes.
 pub fn install(piece: &'static Piece, progress: &dyn Fn(f32, String)) -> Result<(), String> {
+    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let _lock = ToolsLock::acquire(&tools)?;
     install_inner(piece, progress, false)
 }
 
@@ -744,16 +800,43 @@ fn install_inner(
     let archive = downloads.join(piece.file);
     let good = archive.is_file() && sha256_file(&archive)? == piece.sha256;
     if !good {
-        let _ = fs::remove_file(&archive);
-        download(piece, &archive, progress)?;
-        let got = sha256_file(&archive)?;
+        // Keep an interrupted or old download as `.part` so curl can resume it.
+        let part = downloads.join(format!("{}.part", piece.file));
+        if archive.is_file() {
+            if !part.is_file() {
+                let _ = fs::rename(&archive, &part);
+            } else {
+                let _ = fs::remove_file(&archive);
+            }
+        }
+        let resumed = part.is_file();
+        download(piece, &part, progress)?;
+        progress(
+            0.85,
+            format!("checking {} against its pinned SHA-256", piece.file),
+        );
+        let mut got = sha256_file(&part)?;
+        if got != piece.sha256 && resumed {
+            // A stale partial from another install can resume to a full-size file
+            // with the wrong bytes. Start over once before reporting damage.
+            let _ = fs::remove_file(&part);
+            progress(0.1, format!("restarting {} from the beginning", piece.file));
+            download(piece, &part, progress)?;
+            progress(
+                0.85,
+                format!("checking {} against its pinned SHA-256", piece.file),
+            );
+            got = sha256_file(&part)?;
+        }
         if got != piece.sha256 {
-            let _ = fs::remove_file(&archive);
+            let _ = fs::remove_file(&part);
             return Err(format!(
                 "{} did not match its hash: expected {}, got {got}. The download was damaged or replaced; try again.",
                 piece.file, piece.sha256
             ));
         }
+        let _ = fs::remove_file(&archive);
+        fs::rename(&part, &archive).map_err(|e| format!("keeping {}: {e}", archive.display()))?;
     } else {
         progress(0.5, format!("{} is already downloaded", piece.file));
     }
@@ -839,9 +922,8 @@ fn install_inner(
     write_manifest(&tools, piece)?;
     fs::write(stamp_path(&tools, piece), format!("{}\n", piece.sha256))
         .map_err(|e| format!("writing the stamp: {e}"))?;
-    // The archive has been checked and unpacked: keeping it only costs a second copy of the download. A failed install
-    // keeps it so the next attempt does not download again.
-    let _ = fs::remove_file(&archive);
+    // Keep the checked archive in tools\download. A repair after an antivirus quarantine or a damaged file can then
+    // reuse it offline instead of downloading hundreds of megabytes again. Older archives are removed by cleanup.
     progress(1.0, format!("{} {} is carried", piece.name, piece.version));
     Ok(())
 }
@@ -852,21 +934,26 @@ fn install_selected(
     progress: &dyn Fn(f32, String),
     force: bool,
 ) -> Result<(), String> {
-    let total = pieces.len().max(1) as f32;
-    for (i, piece) in pieces.iter().enumerate() {
-        let base = i as f32 / total;
+    // Weight progress by each archive's size so the bar matches the megabytes
+    // left instead of jumping by piece count (LLVM is most of the download).
+    let total_bytes = pieces.iter().map(|p| p.bytes).sum::<u64>().max(1);
+    let mut done = 0u64;
+    for piece in pieces {
+        let base = done as f32 / total_bytes as f32;
+        let weight = piece.bytes as f32 / total_bytes as f32;
         install_inner(
             piece,
-            &|f, line| progress((base + f / total).min(1.0), line),
+            &|f, line| progress((base + f * weight).min(1.0), line),
             force,
         )?;
+        done += piece.bytes;
     }
     Ok(())
 }
 
 /// Every piece, in order, downloaded again even when its stamp is present: `--fetch-tools` is the documented way to get a
 /// fresh, hash-verified toolchain and a manifest for an install from before manifests existed. Trims an existing full LLVM
-/// install, then removes the archives a successful install leaves behind.
+/// install and removes stale archives while keeping the current pinned archives for offline repair.
 pub fn install_all(progress: &dyn Fn(f32, String)) -> Result<(), String> {
     if !cfg!(windows) {
         return Err(
@@ -875,17 +962,19 @@ pub fn install_all(progress: &dyn Fn(f32, String)) -> Result<(), String> {
                 .into(),
         );
     }
+    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let _lock = ToolsLock::acquire(&tools)?;
     let pieces: Vec<&'static Piece> = PIECES.iter().collect();
     trim_after_fetch(install_selected(&pieces, progress, true))?;
     // `--fetch-tools` is the build machine's one preparation command. The six CMake sources are part of that
     // preparation: without them a machine that goes offline after this command still has its first configure try to
     // reach GitHub. The build also checks them, so an install that never ran this command fetches them there.
-    ensure_fetchcontent_archives(progress)?;
+    ensure_fetchcontent_archives_locked(progress)?;
     Ok(())
 }
 
-/// Trim whatever an older full LLVM install left behind, then clear the download cache only when every piece is in
-/// place. A failed fetch keeps its archive so the next attempt does not download it again.
+/// Trim whatever an older full LLVM install left behind, then remove stale archives only when every piece is in
+/// place. A failed fetch keeps its partial file so the next attempt can resume it.
 fn trim_after_fetch(r: Result<(), String>) -> Result<(), String> {
     tidy();
     if r.is_ok() {
@@ -902,6 +991,7 @@ pub fn repair_damaged(progress: &dyn Fn(f32, String)) -> Result<(), String> {
         return Err("there is no carried Windows toolchain to repair on this platform".into());
     }
     let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let _lock = ToolsLock::acquire(&tools)?;
     let damaged = damaged_in(&tools);
     if damaged.is_empty() {
         progress(1.0, "The carried toolchain is complete".into());
@@ -910,22 +1000,31 @@ pub fn repair_damaged(progress: &dyn Fn(f32, String)) -> Result<(), String> {
     trim_after_fetch(install_selected(&damaged, progress, false))
 }
 
+/// The CMake source archives that are not valid in `deps`. A `.part` is not a
+/// cache hit; the caller resumes it by URL.
+fn missing_fetchcontent_archives_in(deps: &Path) -> Vec<&'static FetchArchive> {
+    FETCH_ARCHIVES
+        .iter()
+        .filter(|archive| {
+            let dest = deps.join(archive.file);
+            !(dest.is_file() && sha256_file(&dest).is_ok_and(|got| got == archive.sha256))
+        })
+        .collect()
+}
+
 /// Downloads the six pinned CMake source archives into [`fetchcontent_dir`] and verifies each against its SHA-256.
 /// A valid archive is never downloaded again, so a configure after the first one is offline. The caller runs this
 /// before the runtime build; `build_fefw.ps1` passes the folder as `NXRT_DEPS_DIR` when it exists.
 pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<PathBuf, String> {
+    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let _lock = ToolsLock::acquire(&tools)?;
+    ensure_fetchcontent_archives_locked(progress)
+}
+
+fn ensure_fetchcontent_archives_locked(progress: &dyn Fn(f32, String)) -> Result<PathBuf, String> {
     let deps = fetchcontent_dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
     fs::create_dir_all(&deps).map_err(|e| format!("creating {}: {e}", deps.display()))?;
-    let mut missing: Vec<&FetchArchive> = Vec::new();
-    for archive in FETCH_ARCHIVES {
-        let dest = deps.join(archive.file);
-        let intact = dest.is_file() && sha256_file(&dest).is_ok_and(|got| got == archive.sha256);
-        if intact {
-            continue;
-        }
-        let _ = fs::remove_file(&dest);
-        missing.push(archive);
-    }
+    let missing = missing_fetchcontent_archives_in(&deps);
     if missing.is_empty() {
         progress(
             1.0,
@@ -941,18 +1040,26 @@ pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<Pa
     for archive in &missing {
         let dest = deps.join(archive.file);
         // Download beside the final name: a dropped connection leaves a `.part`, never a truncated archive that a
-        // later check could mistake for a cache hit.
+        // later check could mistake for a cache hit. A `.part` from an earlier run is resumed, then verified.
         let part = deps.join(format!("{}.part", archive.file));
-        let _ = fs::remove_file(&part);
+        if dest.is_file() {
+            if !part.is_file() {
+                let _ = fs::rename(&dest, &part);
+            } else {
+                let _ = fs::remove_file(&dest);
+            }
+        }
         let base = done as f32 / total as f32;
-        download_url(
-            archive.url,
-            archive.file,
-            archive.bytes,
-            &part,
-            &|f, line| progress(base + f * (archive.bytes as f32 / total as f32), line),
-        )?;
-        let got = sha256_file(&part)?;
+        let resumed = part.is_file();
+        let report =
+            |f: f32, line: String| progress(base + f * (archive.bytes as f32 / total as f32), line);
+        download_url(archive.url, archive.file, archive.bytes, &part, &report)?;
+        let mut got = sha256_file(&part)?;
+        if got != archive.sha256 && resumed {
+            let _ = fs::remove_file(&part);
+            download_url(archive.url, archive.file, archive.bytes, &part, &report)?;
+            got = sha256_file(&part)?;
+        }
         if got != archive.sha256 {
             let _ = fs::remove_file(&part);
             return Err(format!(
@@ -982,10 +1089,31 @@ pub struct FetchStatus {
     pub fraction: f32,
     pub line: String,
     pub error: Option<String>,
+    /// Short current phase: Checking, Downloading, Unpacking, Done or Failed.
+    pub stage: String,
+    /// Bytes counted so far and the expected total for this run.
+    pub done_bytes: u64,
+    pub total_bytes: u64,
 }
 
 static FETCH_STATUS: std::sync::OnceLock<std::sync::Mutex<FetchStatus>> =
     std::sync::OnceLock::new();
+static FETCH_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn stage_for_line(line: &str) -> &'static str {
+    let lower = line.to_ascii_lowercase();
+    if lower.starts_with("downloading") {
+        "Downloading"
+    } else if lower.starts_with("unpacking") {
+        "Unpacking"
+    } else if lower.starts_with("checking") || lower.contains("already downloaded") {
+        "Checking"
+    } else if lower.contains("is carried") || lower.contains("sources are carried") {
+        "Done"
+    } else {
+        "Preparing"
+    }
+}
 
 fn fetch_cell() -> &'static std::sync::Mutex<FetchStatus> {
     FETCH_STATUS.get_or_init(|| std::sync::Mutex::new(FetchStatus::default()))
@@ -1012,8 +1140,20 @@ fn finish_fetch(error: Option<String>, line: String) {
         status.running = false;
         status.fraction = 1.0;
         status.line = line;
+        status.stage = if error.is_some() { "Failed" } else { "Done" }.into();
         status.error = error;
     });
+}
+
+/// Retry the first-run fetch after it failed. A running fetch is not started a
+/// second time; the caller gets `false` so the button can stay harmless.
+pub fn retry_fetch() -> bool {
+    if fetch_in_progress() {
+        return false;
+    }
+    FETCH_STARTED.store(false, std::sync::atomic::Ordering::SeqCst);
+    auto_start();
+    true
 }
 
 /// Starts the first-run fetch in the background, once. Only the pieces the PC does not already have are downloaded.
@@ -1024,9 +1164,7 @@ pub fn auto_start() {
     if !cfg!(windows) {
         return;
     }
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::SeqCst) {
+    if FETCH_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     update_fetch(|status| {
@@ -1035,39 +1173,91 @@ pub fn auto_start() {
             fraction: 0.0,
             line: "Checking which build tools can be carried…".into(),
             error: None,
+            stage: "Checking".into(),
+            done_bytes: 0,
+            total_bytes: 0,
         };
     });
     std::thread::spawn(|| {
+        let Some(tools) = dir() else {
+            finish_fetch(
+                Some("the engine folder engine/fefw-recomp was not found".into()),
+                "The automatic build-tool download did not finish".into(),
+            );
+            return;
+        };
+        let _lock = match ToolsLock::acquire(&tools) {
+            Ok(lock) => lock,
+            Err(e) => {
+                finish_fetch(
+                    Some(e),
+                    "The automatic build-tool download did not finish".into(),
+                );
+                return;
+            }
+        };
         let wanted: Vec<&'static Piece> = PIECES
             .iter()
             .filter(|piece| !carried(piece) && !system_ready(piece))
             .collect();
-        if wanted.is_empty() {
+        let deps_dir = fetchcontent_dir();
+        let missing_deps = deps_dir
+            .as_deref()
+            .map(missing_fetchcontent_archives_in)
+            .unwrap_or_default();
+        let piece_total: u64 = wanted.iter().map(|p| p.bytes).sum();
+        let dep_total: u64 = missing_deps.iter().map(|a| a.bytes).sum();
+        let total = (piece_total + dep_total).max(1);
+        update_fetch(|status| {
+            status.total_bytes = total;
+            status.done_bytes = 0;
+        });
+        if wanted.is_empty() && missing_deps.is_empty() {
             let _ = trim_after_fetch(Ok(()));
             // Compute the new report before clearing `running`: the UI repaints while the fetch is in
             // progress, so this guarantees the frame that sees it stop already has the fresh rows.
             crate::deps::warm();
+            update_fetch(|status| {
+                status.done_bytes = total;
+                status.total_bytes = total;
+            });
             finish_fetch(None, "Every build tool is already available".into());
             return;
         }
         use std::io::Write;
-        let log =
-            std::cell::RefCell::new(dir().and_then(|d| fs::File::create(d.join("fetch.log")).ok()));
-        let r = install_selected(
-            &wanted,
-            &|frac, line| {
-                update_fetch(|status| {
-                    status.running = true;
-                    status.fraction = frac.clamp(0.0, 1.0);
-                    status.line = line.clone();
-                });
-                if let Some(f) = log.borrow_mut().as_mut() {
-                    let _ = writeln!(f, "{:>3.0}% {line}", frac * 100.0);
-                    let _ = f.flush();
-                }
-            },
-            false,
-        );
+        let log = std::cell::RefCell::new(fs::File::create(tools.join("fetch.log")).ok());
+        let report = |frac: f32, line: String| {
+            let frac = frac.clamp(0.0, 1.0);
+            update_fetch(|status| {
+                status.running = true;
+                status.fraction = frac;
+                status.line = line.clone();
+                status.stage = stage_for_line(&line).into();
+                status.total_bytes = total;
+                status.done_bytes = (frac as f64 * total as f64) as u64;
+            });
+            if let Some(f) = log.borrow_mut().as_mut() {
+                let _ = writeln!(f, "{:>3.0}% {line}", frac * 100.0);
+                let _ = f.flush();
+            }
+        };
+        let piece_share = piece_total as f32 / total as f32;
+        let r = if wanted.is_empty() {
+            Ok(())
+        } else {
+            install_selected(
+                &wanted,
+                &|frac, line| report(frac * piece_share, line),
+                false,
+            )
+        };
+        let r = match r {
+            Ok(()) => ensure_fetchcontent_archives_locked(&|frac, line| {
+                report(piece_share + frac * (1.0 - piece_share), line)
+            })
+            .map(|_| ()),
+            Err(e) => Err(e),
+        };
         if let Err(e) = &r {
             if let Some(f) = log.borrow_mut().as_mut() {
                 let _ = writeln!(f, "failed: {e}");
@@ -1076,9 +1266,13 @@ pub fn auto_start() {
         let r = trim_after_fetch(r);
         // The report is computed from what is now in tools/bin. Refresh it before clearing `running` so the
         // guide and Requirements page stop showing the old "missing" rows without the player pressing Check again.
-        // A failed fetch is left for the next manual check; it must not leave the UI stuck on "running".
+        // A failed fetch is left for the retry control; it must not leave the UI stuck on "running".
         if r.is_ok() {
             crate::deps::warm();
+            update_fetch(|status| {
+                status.done_bytes = total;
+                status.total_bytes = total;
+            });
         }
         match &r {
             Ok(()) => finish_fetch(None, "Build tools are ready".into()),
@@ -1305,10 +1499,16 @@ fn remove_path(path: &Path) {
 
 fn clean_downloads() {
     let Some(tools) = dir() else { return };
-    let downloads = tools.join("download");
-    let Ok(entries) = fs::read_dir(&downloads) else {
+    retain_pinned_downloads(&tools.join("download"));
+}
+
+fn retain_pinned_downloads(downloads: &Path) {
+    let Ok(entries) = fs::read_dir(downloads) else {
         return;
     };
+    // Keep the current pinned archives: a damaged tool can then be repaired offline. Remove `.part` leftovers after a
+    // successful fetch and archives from older releases that are no longer in the table.
+    let keep: Vec<String> = PIECES.iter().map(|p| p.file.to_ascii_lowercase()).collect();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() {
@@ -1319,49 +1519,45 @@ fn clean_downloads() {
             .unwrap_or_default()
             .to_string_lossy()
             .to_ascii_lowercase();
-        if [".zip", ".xz", ".zst", ".nupkg"]
-            .iter()
-            .any(|ext| name.ends_with(ext))
-        {
+        if name.ends_with(".part") || !keep.contains(&name) {
             let _ = fs::remove_file(path);
         }
     }
-    let _ = fs::remove_dir(&downloads);
 }
 
 fn download(piece: &Piece, to: &Path, progress: &dyn Fn(f32, String)) -> Result<(), String> {
     download_url(piece.url, piece.file, piece.bytes, to, progress)
 }
 
-fn download_url(
+fn curl_once(
     url: &str,
     file: &str,
     bytes: u64,
     to: &Path,
     progress: &dyn Fn(f32, String),
-) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err("the download address is not https".into());
+    resume: bool,
+) -> Result<(), (Option<i32>, String)> {
+    let mut cmd = Command::new(system_tool("curl.exe"));
+    cmd.args([
+        "-sSfL",
+        "--proto-redir",
+        "=https",
+        "--retry",
+        "2",
+        "--max-time",
+        "1800",
+        "-A",
+        concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
+    ]);
+    if resume {
+        cmd.args(["-C", "-"]);
     }
-    let mut child = hidden(&mut Command::new(system_tool("curl.exe")))
-        .args([
-            "-sSfL",
-            "--proto-redir",
-            "=https",
-            "--retry",
-            "2",
-            "--max-time",
-            "1800",
-            "-A",
-            concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
-            "-o",
-        ])
-        .arg(to)
-        .arg(url)
+    cmd.arg("-o").arg(to).arg(url);
+    let mut child = hidden(&mut cmd)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("running curl: {e}"))?;
+        .map_err(|e| (None, format!("running curl: {e}")))?;
     // curl writes the file as it arrives, so the bytes on disk are the progress: no parsing of a terminal bar, and it
     // works the same whether the server sent Content-Length or not.
     let mut last = 0u64;
@@ -1377,9 +1573,10 @@ fn download_url(
             progress(
                 frac,
                 format!(
-                    "downloading {file} — {:.0} of {:.0} MB",
+                    "downloading {file} — {:.0} of {:.0} MB{}",
                     done as f64 / 1e6,
-                    bytes as f64 / 1e6
+                    bytes as f64 / 1e6,
+                    if resume && done > 0 { " (resumed)" } else { "" }
                 ),
             );
         }
@@ -1392,11 +1589,37 @@ fn download_url(
                 if let Some(mut e) = child.stderr.take() {
                     let _ = e.read_to_string(&mut err);
                 }
-                return Err(format!("downloading {file} failed: {}", err.trim()));
+                return Err((
+                    status.code(),
+                    format!("downloading {file} failed: {}", err.trim()),
+                ));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
-            Err(e) => return Err(format!("waiting for curl: {e}")),
+            Err(e) => return Err((None, format!("waiting for curl: {e}"))),
         }
+    }
+}
+
+fn download_url(
+    url: &str,
+    file: &str,
+    bytes: u64,
+    to: &Path,
+    progress: &dyn Fn(f32, String),
+) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("the download address is not https".into());
+    }
+    let resume = fs::metadata(to).map(|m| m.len()).unwrap_or(0) > 0;
+    match curl_once(url, file, bytes, to, progress, resume) {
+        Ok(()) => Ok(()),
+        // A server that refuses a byte range answers 33/36; an over-long or
+        // stale partial can answer 22/416. Start that one over once.
+        Err((Some(code), _)) if resume && matches!(code, 22 | 33 | 36 | 416) => {
+            let _ = fs::remove_file(to);
+            curl_once(url, file, bytes, to, progress, false).map_err(|(_, msg)| msg)
+        }
+        Err((_, msg)) => Err(msg),
     }
 }
 
@@ -1474,6 +1697,75 @@ fn hidden(cmd: &mut Command) -> &mut Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_toolchain_operation_keeps_a_second_one_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = ToolsLock::acquire(temp.path()).expect("the first operation takes the lock");
+        let err = ToolsLock::acquire(temp.path())
+            .err()
+            .expect("a second operation is refused while the first runs");
+        assert!(err.contains("another toolchain operation"), "{err}");
+        drop(first);
+        assert!(
+            ToolsLock::acquire(temp.path()).is_ok(),
+            "the lock is free after the first operation finishes"
+        );
+    }
+
+    #[test]
+    fn a_plain_http_download_is_refused_before_curl_runs() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("file.part");
+        let err = download_url(
+            "http://example.invalid/file.zip",
+            "file.zip",
+            10,
+            &target,
+            &|_, _| {},
+        )
+        .expect_err("plain http must not be fetched");
+        assert!(err.contains("not https"), "{err}");
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn cleanup_keeps_pinned_archives_and_removes_partials_and_old_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloads = temp.path().join("download");
+        fs::create_dir_all(&downloads).unwrap();
+        let keep = crate::portable::PIECES[0].file;
+        for name in [
+            keep,
+            &format!("{keep}.part"),
+            "llvm-22.0.0.tar.zst",
+            "old.zip",
+        ] {
+            fs::write(downloads.join(name), b"test").unwrap();
+        }
+        retain_pinned_downloads(&downloads);
+        assert!(downloads.join(keep).is_file(), "the pinned archive stays");
+        assert!(!downloads.join(format!("{keep}.part")).exists());
+        assert!(!downloads.join("llvm-22.0.0.tar.zst").exists());
+        assert!(!downloads.join("old.zip").exists());
+    }
+
+    #[test]
+    fn fetch_stages_are_named_for_the_requirements_page() {
+        assert_eq!(
+            stage_for_line("downloading cmake.zip — 1 of 46 MB"),
+            "Downloading"
+        );
+        assert_eq!(
+            stage_for_line("unpacking cmake.zip into tools\\bin"),
+            "Unpacking"
+        );
+        assert_eq!(
+            stage_for_line("checking cmake.zip against its pinned SHA-256"),
+            "Checking"
+        );
+        assert_eq!(stage_for_line("cmake 3.31.6 is carried"), "Done");
+    }
 
     #[test]
     fn every_piece_pins_a_full_hash_and_an_https_address() {

@@ -1678,6 +1678,7 @@ pub fn toolchain() -> Job {
         |ctx| {
             ctx.start(0);
             crate::portable::repair_damaged(&|fraction, line| ctx.progress(fraction, line))?;
+            crate::deps::warm();
             ctx.end(0, StageStatus::Done, "the carried toolchain is complete");
             Ok(JobResult::Toolchain)
         },

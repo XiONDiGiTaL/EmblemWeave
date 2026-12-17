@@ -17,8 +17,11 @@ launcher refuses to build for it, and an existing build moved to such a PC stops
 missing features in `fefw_fatal.txt` instead of an illegal-instruction crash. The Diagnostics page shows the brand, the
 detected instruction sets and the target the next build will use.
 
-Building the game needs the tools below. The launcher checks every one with the same detection the build uses before it
-starts, and the Requirements page names each missing one with the command that installs it.
+On Windows, EmblemWeave downloads and verifies LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives
+itself when the PC has no usable copy. You do not need to install those tools by hand. Visual Studio C++ Build Tools and
+the Windows SDK remain external requirements, because their headers and libraries are Microsoft's. The table below is
+the detection matrix; the launcher checks every row with the same detection the build uses and names each missing item
+with an actionable next step (or a winget command as a fallback when a managed download is unavailable).
 
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
