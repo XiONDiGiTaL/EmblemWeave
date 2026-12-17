@@ -25,6 +25,50 @@ of the packaged release, runtime soak work (#37, #76), mod
 compatibility/dependency declarations and build pipeline items (#128, #115)
 remain open. The older roadmap entries below are kept as historical context.
 
+## Cross-platform native runtime and parity (current phase, 2026-12-17)
+
+The Windows runtime remains the primary production target. Native Linux is now
+a real development and gameplay target on Arch, not merely an archive or
+launcher port. The current evidence is in
+[LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md); this section tracks the work
+that remains before the two environments have equivalent, dependable
+capabilities.
+
+Implemented in source and covered at the level stated by the evidence:
+
+- Native Linux launcher, game build path, lifted ELF modules, Vulkan graphics
+  shell, SDL3 audio sink and shader translation.
+- Native Linux `.so` code-mod loading from `exefs/` and `lib/`; loader fixtures
+  pass, but third-party mod gameplay has not yet been verified.
+- POSIX shader-preload-pack read/write, atomic recovery and invalidation tests.
+- AMD/Linux-aware private-heap recommendation and native platform-aware file
+  manager actions.
+- Font selection and Unicode fallback improvements.
+- Trinity's updater recognizes Windows PE and Linux ELF release payloads.
+
+### Current priorities
+
+| Priority | Work | Acceptance criteria |
+|---|---|---|
+| P0 | Linux private-heap lifecycle regression | The full CTest suite passes repeatedly; repeated heap create/shutdown cycles release the exact mapping; no fixed-address reservation leaks. The fix is committed and awaits the current CI result. |
+| P0 | Cross-platform CI and release integrity | Latest `main` passes Linux runtime/launcher checks, Windows launcher and engine builds, lint, security scans, archive validation, site deployment and all configured mirrors. CI success is not a substitute for local Arch gameplay validation. |
+| P1 | Audio and long-session stability (#37, #29) | Measure callback underruns, decoder stalls, memory growth, voice lifetime and frame pacing through dialogue, cutscenes and heavy scene transitions; run repeatable long-session soaks on Windows and native Linux. Do not attribute audio glitches to a 30 FPS cap without timing evidence. |
+| P1 | Native Linux mod gameplay | Build at least one source-available mod as an ELF `.so`, merge its required `.sites`, launch the native game and verify its behavior, shutdown behavior and save safety. Keep Windows DLL behavior independently tested. |
+| P1 | Trinity runtime selection | Make the installed Trinity payload match the active game backend. A Linux launcher can run either native ELF or Windows through Proton; the current updater selects by launcher OS, so it does not keep both runtime binaries current for that mixed mode. Preserve checksums, rollback and user settings. |
+| P1 | Windows startup crash triage (#160) | Obtain the incident and current `fefw.log` sections, resolve GPU enumeration and architecture mismatches, and reproduce with optional upscalers and overlays disabled before changing runtime code. |
+| P2 | Graphics compatibility and performance | Evaluate MAKO and compatible Vulkan-layer features as optional, reversible integrations; distinguish spatial scaling, shader effects and genuine frame generation. Never label a feature working without backend-specific runtime evidence. |
+| P2 | Trinity player notices and API lifecycle | Add a versioned, thread-safe, host-rendered notice service and tests for queueing, expiration, shutdown and ABI compatibility. Keep existing NxModApi 3–6 plugins working and validate all supported hosts before changing the shared contract. |
+| P2 | Unicode, fonts and accessibility | Verify actual glyph rendering across Turkish, Korean, Japanese, Chinese, symbols and emoji on both operating systems; keep font settings discoverable without making the Settings page noisy. |
+| P3 | Steam Deck / handheld validation | Test controller-first navigation, Gamescope, display scaling, suspend/resume, battery/performance behavior and the native/Proton paths on physical Deck hardware before claiming Deck support. |
+
+The following issues remain distinct and should not be collapsed into a single
+"performance" task: #37 is a long-session audio/memory stability report; #29
+covers cutscene synchronization, scene-dependent performance and lighting;
+#76 concerns the Find Units workflow and its impact on frame/audio timing; and
+#160 is a Windows startup failure with a reported GPU-selection and upscaler
+architecture mismatch. Each needs its own reproduction and evidence.
+
+
 | Priority | Area | Why now | Effort |
 | --- | --- | --- | --- |
 | P0 | Real-hardware release validation | The tree contains memory and patch changes that have only synthetic tests; 1.1.1 is still unverified | M |
