@@ -265,7 +265,7 @@ NXTEST(prepare_six_programs) {
     CHECK(r.prepared >= 1);
     CHECK_EQ(r.missing_shaders, 0ull);   // a complete stamp is only written when every shader of the list was there
     CHECK_EQ(r.failed, 0ull);
-    CHECK(!r.cancelled);
+    CHECK(!r.canceled);
     CHECK_EQ(last_done.load(), 6ull);
     CHECK_EQ(last_total.load(), 6ull);
     app.shutdown();  // the pipeline cache, if any, is written at shutdown: check after it
@@ -485,9 +485,9 @@ NXTEST(cancel_leaves_state_incomplete) {
     o.progress = [](uint64_t, uint64_t) { return false; };
     nxrt::nvn::ShaderPrepareResult r;
     CHECK(nxrt::nvn::prepare_shaders(o, &r));
-    std::printf("    cancelled %d, prepared %llu of %llu\n", r.cancelled ? 1 : 0, static_cast<unsigned long long>(r.prepared),
+    std::printf("    canceled %d, prepared %llu of %llu\n", r.canceled ? 1 : 0, static_cast<unsigned long long>(r.prepared),
                 static_cast<unsigned long long>(r.programs));
-    CHECK(r.cancelled);
+    CHECK(r.canceled);
     CHECK(r.prepared < r.programs);
     const std::string state = read_text(td.path / "prepare.state");
     CHECK(state.find("complete: 1") == std::string::npos);

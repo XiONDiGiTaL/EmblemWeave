@@ -1045,8 +1045,7 @@ std::string pack_path(std::string dir, const char* suffix) {
 }
 
 bool pack_enabled() {
-    static const bool on = nxrt::config_get_bool("nvn", "shader_pack", true);
-    return on;
+    return nxrt::config_get_bool("nvn", "shader_pack", true);
 }
 
 uint64_t fnv1a64(std::string_view s) {

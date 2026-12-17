@@ -505,7 +505,10 @@ NXTEST(preload_pack_synthetic_round_trip) {
     std::ofstream(dir / "results.tsv", std::ios::binary) << tsv;
     std::ofstream(root / "order.txt", std::ios::binary) << order;
     const std::string order_path = (root / "order.txt").string(), dir_s = dir.generic_string();
+    const std::string old_order = nxrt::config_get_str("nvn", "shader_order", "shader_order.txt");
+    const std::string old_pack = nxrt::config_get_str("nvn", "shader_pack", "1");
     nxrt::config_set("nvn", "shader_order", order_path.c_str());
+    nxrt::config_set("nvn", "shader_pack", "1");
     const fs::path fresh = root / "spirv.preload.pack.new", pack = root / "spirv.preload.pack";
     {
         ShaderCache c;
@@ -554,7 +557,8 @@ NXTEST(preload_pack_synthetic_round_trip) {
             if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) served++;
         CHECK_EQ(served, hashes.size());
     }
-    nxrt::config_set("nvn", "shader_order", "shader_order.txt");
+    nxrt::config_set("nvn", "shader_order", old_order.c_str());
+    nxrt::config_set("nvn", "shader_pack", old_pack.c_str());
     fs::remove_all(root, ec);
 }
 
