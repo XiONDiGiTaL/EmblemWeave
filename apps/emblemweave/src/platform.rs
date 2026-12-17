@@ -301,9 +301,11 @@ fn set_portable_with(
     profile: Option<&std::path::Path>,
 ) -> Result<Option<std::path::PathBuf>, String> {
     if launcher_managed {
-        return Err("RecompLauncher manages this copy's data folder; portable mode cannot be changed here. Start \
-                    EmblemWeave.exe directly to keep its data beside the program."
-            .into());
+        return Err(format!(
+            "RecompLauncher manages this copy's data folder; portable mode cannot be changed here. Start \
+             {} directly to keep its data beside the program.",
+            LAUNCHER_EXE
+        ));
     }
     set_portable_marker(exe_dir, on)?;
     if !on {
@@ -476,6 +478,14 @@ pub const NO_DATA_DIR: &str = if cfg!(windows) {
     "APPDATA is not set"
 } else {
     "neither XDG_CONFIG_HOME nor HOME is set"
+};
+
+/// The launcher's own file name on this platform, for instructions that ask the
+/// player to start it directly.
+pub const LAUNCHER_EXE: &str = if cfg!(windows) {
+    "EmblemWeave.exe"
+} else {
+    "EmblemWeave"
 };
 
 /// Start title-bar moves in the Windows hit-test pass, before egui sees the
@@ -1311,6 +1321,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("RecompLauncher"), "{err}");
+        assert!(err.contains(LAUNCHER_EXE), "{err}");
+        if !cfg!(windows) {
+            assert!(!err.contains("EmblemWeave.exe"), "{err}");
+        }
         assert!(
             !dir.join(PORTABLE_MARKER).exists(),
             "no marker may be written"

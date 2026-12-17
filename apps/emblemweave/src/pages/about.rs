@@ -431,10 +431,11 @@ fn storage(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             widgets::kv(ui, p, "Storage", "RecompLauncher-managed");
             ui.add_space(theme::SPACE_S);
             ui.label(
-                crate::i18n::text(
+                crate::i18n::text(format!(
                     "RecompLauncher owns this folder and moves, backs it up and removes it with the game. Portable mode \
-                     is not available here: start EmblemWeave.exe directly to keep its data beside the program.",
-                )
+                     is not available here: start {} directly to keep its data beside the program.",
+                    crate::platform::LAUNCHER_EXE
+                ))
                 .size(13.0)
                 .color(p.muted),
             );

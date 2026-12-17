@@ -31,9 +31,33 @@ compilation and unit tests; it is not a runtime verification.
 | Native game executable | Build, link and headless start verified | `fefw` is a 186 MB unstripped ELF PIE; `ldd` has no unresolved library. A headless boot reaches ABI 3, registers 57 SVC handlers and stops at the missing RomFS (no dump on this host). Not a gameplay test |
 | Native Linux audio | Build and fallback verified; playback not verified | SDL3 `AudioSink` and device enumeration; 61/61 portable CTest groups pass with `SDL_AUDIODRIVER=dummy`; no-server logs `audio: no audio output device: using the null sink (no sound)`. No PipeWire/PulseAudio/ALSA server or device exists on this host, so real playback, hotplug and 5.1 output were not run |
 | Launcher native build mode | Implemented, type-checked | `platform::build_supported()` detects Linux tools; `linux::build_native` runs `build_game.sh`, builds/finds the Linux shader translator, writes `programs.bin` and the SPIR-V cache, writes POSIX `fefw.ini`, and `game_exe`/`exe_defect` accept ELF. `cargo check` and the focused Linux tests pass; the GUI path was not run |
-| Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. The preload pack now reads and writes on Linux (self-contained round-trip test passed). Extraction from a live dump was not run |
+| Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. The preload pack reads and writes on Linux (round-trip, corrupt-pack recovery and stale-entry invalidation tests passed, `gfx_nvn_shaders` CTest passed). Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Priority 3 validation: mod loader, preload-pack recovery, AMD gating
+
+* **Native loader integration tests cover real fixtures end to end.** `nxrt_tests mod_api` (15/15) now runs
+  `linux_loader_handles_early_edits_declines_and_bad_libraries`: it copies real `.so` fixtures into temporary mod
+  folders and checks `nxmod_early` + `edit_file`, a nonzero early/decline return, a library with no `nxmod_init`, a
+  missing library and a Windows `.dll`, while the remaining mods still load. `nxrt_tests mods_report` passed 6/6.
+  No real game session was driven with a native mod; this is loader-level verification only.
+* **Preload-pack recovery and invalidation are tested.** `nvn_shaders.cpp` writes through a per-process
+  `<cache>.preload.pack.new.tmp.<pid>` file and replaces `.new` atomically, so two writers cannot corrupt each other's
+  temporary file. `gfx_nvn_shaders` CTest passed; the individual tests
+  `preload_pack_synthetic_round_trip`, `preload_pack_recovers_from_corrupt_pack` (corrupt `.pack`, leftover `.tmp`,
+  `.spv` fallback, fresh pack used next start) and `preload_pack_invalidates_changed_results` (a changed
+  `results.tsv` line reads the new `.spv` and the rebuilt pack serves it) all passed. The real-cache pack tests remain
+  skipped because this host has no `work/shader_cache`; no real-cache timing or gameplay measurement was made.
+* **AMD private-heap advice is vendor- and driver-aware.** `linux_private_heap_applies` requires Linux, vendor
+  `0x1002`, a discrete or integrated AMD GPU, and the setting off; the reason names RADV and the setting row says
+  driver. `labb::tests::linux_private_heap_recommendation_checks_vendor_driver_and_setting` passed for AMD
+  discrete/iGPU/proprietary, NVIDIA, Intel, software and no-GPU profiles, setting on/off, Windows and an applied
+  change. `labb::tests::linux_recommendations_skip_windows_only_settings` also passed. AMDVLK, iGPU and Steam Deck
+  hardware were not run.
+* **Launcher text fix.** The portable-storage refusal and About page now use `EmblemWeave` on Linux instead of
+  asking Linux users to start `EmblemWeave.exe`; `platform::tests::portable_storage_refuses_to_touch_a_launcher_managed_copy`
+  checks the Linux wording.
 
 ## 2026-12-17 — Performance Lab recommends the private heap on AMD Linux
 
