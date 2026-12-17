@@ -53,6 +53,17 @@ NXTEST(queue_pacing_raises_after_an_underrun_and_decays_when_clean) {
     CHECK_EQ(pacing.target_ns(), raised);
 }
 
+NXTEST(decay_window_can_be_shortened_for_tests) {
+    audren::AudioQueuePacing pacing;
+    pacing.set_decay_after_ns_for_tests(100 * kMs);
+    pacing.reset(0, 0);
+    CHECK_EQ(pacing.observe(1, 50 * kMs), 60 * kMs);
+    CHECK_EQ(pacing.observe(1, 149 * kMs), 0);
+    CHECK_EQ(pacing.observe(1, 150 * kMs), 55 * kMs);   // 100 ms after the underrun was observed at 50 ms
+    CHECK_EQ(pacing.observe(1, 249 * kMs), 0);
+    CHECK_EQ(pacing.observe(1, 250 * kMs), 50 * kMs);
+}
+
 NXTEST(queue_pacing_sleeps_until_the_queue_reaches_the_target) {
     constexpr int64_t kTarget = 40 * kMs;
     constexpr int64_t kGiveUp = 100 * kMs;
@@ -85,4 +96,31 @@ NXTEST(active_sink_snapshot_reports_name_queue_and_counters) {
     audio::set_sink(std::make_shared<audio::NullSink>());
     const audio::AudioSnapshot null_snap = audio::snapshot();
     CHECK_EQ(null_snap.sink, std::string("null"));
+}
+
+NXTEST(dsp_frame_telemetry_counts_slow_frames_and_longest) {
+    audio::reset_dsp_frames();
+    audio::note_dsp_frame(15 * kMs);   // exactly 15 ms is not slow
+    audio::note_dsp_frame(4 * kMs);
+    audio::DspFrameStats st = audio::dsp_frame_stats();
+    CHECK_EQ(st.slow_frames, 0ull);
+    CHECK_EQ(st.longest_ns, 15 * kMs);
+
+    audio::note_dsp_frame(29 * kMs + 200'000);
+    audio::note_dsp_frame(16 * kMs);
+    st = audio::dsp_frame_stats();
+    CHECK_EQ(st.slow_frames, 2ull);
+    CHECK_EQ(st.longest_ns, 29 * kMs + 200'000);
+
+    const audio::AudioSnapshot snap = audio::snapshot();
+    CHECK_EQ(snap.slow_dsp_frames, 2ull);
+    CHECK_EQ(snap.longest_dsp_ns, 29 * kMs + 200'000);
+
+    audio::note_dsp_frame(-1);   // a bad clock reading is clamped to zero
+    CHECK_EQ(audio::dsp_frame_stats().slow_frames, 2ull);
+    CHECK_EQ(audio::dsp_frame_stats().longest_ns, 29 * kMs + 200'000);
+
+    audio::reset_dsp_frames();
+    CHECK_EQ(audio::dsp_frame_stats().slow_frames, 0ull);
+    CHECK_EQ(audio::dsp_frame_stats().longest_ns, 0);
 }

@@ -15,6 +15,7 @@
 //
 // Constants (C# Constants.cs): VoiceChannelCountMax 6, VoiceWaveBufferCount 4, TargetSampleCount 240, BufferAlignment 0x40,
 // WorkBufferAlignment 0x1000, TargetSampleRate 48000, AudioRendererSessionCountMax 2.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -112,6 +113,48 @@ class CaptureSink : public nxrt::audio::NullSink {
         }
         return NullSink::write(pcm, frames);
     }
+};
+
+// Wraps the real paced sink and can stall one write on demand. A stall longer than the queued audio lets the simulated device drain
+// dry, so the paced sink itself counts a real underrun (not a synthetic counter).
+class StallableSink final : public nxrt::audio::AudioSink {
+  public:
+    explicit StallableSink(std::shared_ptr<nxrt::audio::AudioSink> inner) : inner_(std::move(inner)) {}
+
+    void ArmWriteStall(std::chrono::milliseconds delay) {
+        stall_ns_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(delay).count(), std::memory_order_release);
+    }
+
+    bool open(uint32_t sample_rate, uint32_t channels) override { return inner_->open(sample_rate, channels); }
+    void close() override { inner_->close(); }
+    uint32_t write(const int16_t* pcm, uint32_t frames) override {
+        const int64_t stall_ns = stall_ns_.exchange(0, std::memory_order_acq_rel);
+        if (stall_ns > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(stall_ns));
+        return inner_->write(pcm, frames);
+    }
+    uint32_t queued_frames() override { return inner_->queued_frames(); }
+    bool has_device_clock() const override { return inner_->has_device_clock(); }
+    const char* name() const override { return inner_->name(); }
+    nxrt::audio::SinkStats stats() override { return inner_->stats(); }
+
+  private:
+    std::shared_ptr<nxrt::audio::AudioSink> inner_;
+    std::atomic<int64_t> stall_ns_{0};
+};
+
+// Polls `done` every 2 ms until it is true or `limit` passes.
+bool WaitFor(const std::function<bool()>& done, std::chrono::milliseconds limit) {
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (done()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return done();
+}
+
+// Restores the default sink when a test returns, including early REQUIRE exits.
+struct RestoreNullSink {
+    ~RestoreNullSink() { nxrt::audio::set_sink(std::make_shared<nxrt::audio::NullSink>()); }
 };
 
 // A session event that counts Signal and Clear calls.
@@ -550,4 +593,135 @@ NXTEST(paced_renderer_holds_queue_without_underruns) {
     bool closed = RunWithWatchdog([&renderer] { renderer.reset(); }, std::chrono::seconds(5));
     CHECK_MSG(closed, "closing the paced renderer did not finish within 5 s");
     nxrt::audio::set_sink(std::make_shared<nxrt::audio::NullSink>());
+}
+
+// Adaptive queue pacing end to end: a real AudioRendererManager drives a looping voice into the real paced sink. A stalled write lets
+// the sink queue drain dry, so the sink counts an underrun; the renderer must raise its target from 40 to 60 ms and hold more audio
+// queued, then clean playback must decay the target in 5 ms steps back to 40 ms. The clean window is shortened through the test seam so
+// the case runs in a few seconds; the 30 s default window is covered by the audio_pacing unit case.
+NXTEST(paced_renderer_raises_and_decays_queue_target_after_a_real_underrun) {
+    int16_t* samples = reinterpret_cast<int16_t*>(gGuest + 0x1000);
+    for (int i = 0; i < 240; i++) samples[i] = kPcmValue;
+
+    constexpr int64_t kMsNs = 1'000'000;
+    constexpr int64_t kBaseTargetNs = AudioQueuePacing::kBaseTargetNs;
+    constexpr int64_t kRaisedTargetNs = kBaseTargetNs + AudioQueuePacing::kRaiseStepNs;
+    constexpr int64_t kDecayWindowNs = 400 * kMsNs;
+
+    auto paced = nxrt::audio::make_paced_sink();
+    auto sink = std::make_shared<StallableSink>(paced);
+    nxrt::audio::set_sink(sink);
+    RestoreNullSink restore_sink;
+
+    CountingEvent events[4];
+    std::vector<IWritableEvent*> eventPointers = {&events[0], &events[1], &events[2], &events[3]};
+    HostAudioDeviceDriver driver;
+    AudioRendererManager manager;
+    manager.Initialize(eventPointers, &driver);
+    manager.Processor.SetPacingDecayForTests(kDecayWindowNs);   // before Register() starts the processor
+    CHECK_EQ(manager.Processor.QueueTargetNanoseconds(), kBaseTargetNs);
+
+    AudioRendererConfiguration config{};
+    config.sample_rate = 48000;
+    config.sample_count = 240;
+    config.mix_buffer_count = 4;
+    config.sub_mix_buffer_count = 1;
+    config.voice_count = kVoiceCount;
+    config.sink_count = kSinkCount;
+    config.effect_count = 0;
+    config.performance_metric_frames_count = 0;
+    config.voice_drop_enabled = false;
+    config.rendering_device = server::AudioRendererRenderingDevice::Dsp;
+    config.execution_mode = server::AudioRendererExecutionMode::Auto;
+    config.splitter_count = 0;
+    config.splitter_destination_count = 0;
+    config.revision = kRevision10;
+
+    std::unique_ptr<AudioRenderSystem> renderer;
+    const uint64_t workBufferSize = AudioRendererManager::GetWorkBufferSize(config);
+    ResultCode open = manager.OpenAudioRenderer(renderer, config, 0, GuestBase(), workBufferSize, 0x1234);
+    REQUIRE(open == ResultCode::Success);
+    REQUIRE(renderer != nullptr);
+
+    std::vector<uint8_t> input = BuildInput(true, false);
+    std::vector<uint8_t> output(0x1000, 0xAA);
+    std::vector<uint8_t> performanceOutput(0x10, 0xAA);
+    REQUIRE(renderer->Update(Span<uint8_t>(output.data(), output.size()), Span<uint8_t>(performanceOutput.data(), performanceOutput.size()),
+                             Span<const uint8_t>(input.data(), input.size())) == ResultCode::Success);
+
+    renderer->Start();
+
+    // Wait for the baseline 40 ms queue to fill before forcing the fault.
+    CHECK_MSG(WaitFor([&] { return paced->queued_frames() >= 48000u * 30u / 1000u; }, std::chrono::milliseconds(2000)),
+              "the paced renderer did not fill its baseline queue");
+    CHECK_EQ(manager.Processor.QueueTargetNanoseconds(), kBaseTargetNs);
+    CHECK_EQ(paced->stats().underruns, 0ull);
+
+    // Stall one write longer than the queue holds: the real paced sink drains dry and counts one underrun on its own.
+    sink->ArmWriteStall(std::chrono::milliseconds(150));
+
+    const bool raised = WaitFor([&] { return manager.Processor.QueueTargetNanoseconds() > kBaseTargetNs; }, std::chrono::milliseconds(2000));
+    CHECK_MSG(raised, "the queue target did not rise above 40 ms after the forced sink underrun");
+    const int64_t raised_target = manager.Processor.QueueTargetNanoseconds();
+    CHECK_MSG(raised_target >= kRaisedTargetNs && raised_target <= AudioQueuePacing::kMaxTargetNs,
+              "the queue target after the forced underrun is not a valid raised step");
+    CHECK_MSG(paced->stats().underruns >= 1ull, "the real paced sink did not count the forced underrun");
+
+    // Follow the target back to the baseline. The raise must reach the real queue: with a raised target the sink holds more audio
+    // than the 40 ms baseline allowed (~45 ms peak). A very busy machine can cause another real underrun during the clean window;
+    // accept that, and require that observed targets are valid 5 ms steps and the target decays by at least the initial rise.
+    const uint32_t raisedPeakFrames = 48000u * 55u / 1000u;   // 2640 frames = 55 ms
+    std::vector<int64_t> targets{manager.Processor.QueueTargetNanoseconds()};
+    bool raised_peak = false;
+    const bool decayed = WaitFor(
+        [&] {
+            const int64_t target = manager.Processor.QueueTargetNanoseconds();
+            if (targets.back() != target) targets.push_back(target);
+            if (paced->stats().queued_peak_frames >= raisedPeakFrames) raised_peak = true;
+            return target == kBaseTargetNs;
+        },
+        std::chrono::milliseconds(8000));
+    CHECK_MSG(raised_peak, "the queued audio did not grow to the raised target");
+    CHECK_MSG(decayed, "the queue target did not decay back to the 40 ms baseline after clean playback");
+
+    bool valid_targets = !targets.empty() && targets.back() == kBaseTargetNs;
+    int64_t decayed_steps = 0;
+    for (size_t i = 0; i < targets.size(); i++) {
+        const int64_t target = targets[i];
+        if (target < kBaseTargetNs || target > AudioQueuePacing::kMaxTargetNs ||
+            (target - kBaseTargetNs) % AudioQueuePacing::kDecayStepNs != 0) {
+            valid_targets = false;
+        }
+        if (i > 0 && targets[i] < targets[i - 1]) {
+            decayed_steps += (targets[i - 1] - targets[i]) / AudioQueuePacing::kDecayStepNs;
+        }
+    }
+    const bool decay_covered = decayed_steps * AudioQueuePacing::kDecayStepNs >= raised_target - kBaseTargetNs;
+    if (!valid_targets || targets.back() >= raised_target || !decay_covered) {
+        std::printf("    queue targets:");
+        for (int64_t target : targets) std::printf(" %.1f", static_cast<double>(target) / 1e6);
+        std::printf(" ms (decayed steps %lld)\n", static_cast<long long>(decayed_steps));
+    }
+    CHECK_MSG(valid_targets, "the queue target left the valid 40..80 ms range or was not a 5 ms step");
+    CHECK_MSG(targets.back() == kBaseTargetNs && targets.back() < raised_target,
+              "the queue target did not decay below the raised value back to the 40 ms baseline");
+    CHECK_MSG(decay_covered, "the observed target changes did not cover the raised amount in 5 ms decay steps");
+    CHECK_MSG(paced->stats().underruns >= 1ull, "the paced sink lost the forced underrun");
+    CHECK_EQ(manager.Processor.QueueTargetNanoseconds(), kBaseTargetNs);
+
+    // After the decay the queue settles back around the 40 ms baseline, not the raised target.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    double queued_sum_ms = 0.0;
+    constexpr int kQueueSamples = 20;
+    for (int i = 0; i < kQueueSamples; i++) {
+        queued_sum_ms += static_cast<double>(paced->queued_frames()) * 1000.0 / 48000.0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const double avg_queued_ms = queued_sum_ms / kQueueSamples;
+    CHECK_MSG(avg_queued_ms > 30.0 && avg_queued_ms < 50.0,
+              "the queue did not settle back to the 40 ms baseline after the target decayed");
+
+    renderer->Stop();
+    bool closed = RunWithWatchdog([&renderer] { renderer.reset(); }, std::chrono::seconds(5));
+    CHECK_MSG(closed, "closing the adaptive pacing renderer did not finish within 5 s");
 }

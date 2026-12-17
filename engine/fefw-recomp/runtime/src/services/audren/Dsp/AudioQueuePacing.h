@@ -29,6 +29,10 @@ class AudioQueuePacing {
     int64_t target_ns() const { return target_ns_; }
     uint64_t last_underruns() const { return last_underruns_; }
 
+    // Test seam: shorten the clean window so an integration test can observe the decay path without waiting 30 s. Reset keeps
+    // the configured window; production leaves the 30 s default in place.
+    void set_decay_after_ns_for_tests(int64_t decay_after_ns) { decay_after_ns_ = std::max<int64_t>(0, decay_after_ns); }
+
     // Feed the sink's total underrun count. Returns the new target in ns when it changed, otherwise 0.
     int64_t observe(uint64_t underruns, int64_t now_ns) {
         if (underruns > last_underruns_) {
@@ -46,7 +50,7 @@ class AudioQueuePacing {
             healthy_since_ns_ = now_ns;
             return 0;
         }
-        if (target_ns_ > kBaseTargetNs && now_ns >= healthy_since_ns_ + kDecayAfterNs) {
+        if (target_ns_ > kBaseTargetNs && now_ns >= healthy_since_ns_ + decay_after_ns_) {
             target_ns_ = std::max(kBaseTargetNs, target_ns_ - kDecayStepNs);
             healthy_since_ns_ = now_ns;
             return target_ns_;
@@ -66,6 +70,7 @@ class AudioQueuePacing {
   private:
     int64_t target_ns_ = kBaseTargetNs;
     int64_t healthy_since_ns_ = 0;
+    int64_t decay_after_ns_ = kDecayAfterNs;
     uint64_t last_underruns_ = 0;
 };
 

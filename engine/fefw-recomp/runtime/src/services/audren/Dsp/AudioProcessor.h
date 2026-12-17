@@ -12,6 +12,7 @@
 //   * C# `IHardwareDeviceDriver.GetRealDeviceDriver()` (compat layer) does not exist here; the driver passed is used directly.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "../Integration/ThreadBoost.h"
 #include "../Utils/Mailbox.h"
 #include "../audren_common.h"
+#include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/log.h"
@@ -67,8 +69,7 @@ class AudioProcessor {
     int64_t _lastTime = 0;
     int64_t _playbackEnds = 0;
     AudioQueuePacing _pacing;
-    uint32_t _slowFrames = 0;
-    int64_t _maxDspNs = 0;
+    std::atomic<int64_t> _queueTargetNs{AudioQueuePacing::kBaseTargetNs};
 
     // C# PerformanceCounter.ElapsedNanoseconds.
     static int64_t ElapsedNanoseconds() {
@@ -128,14 +129,13 @@ class AudioProcessor {
                 int64_t endTicks = ElapsedNanoseconds();
 
                 int64_t elapsedTime = endTicks - startTicks;
-                if (elapsedTime > _maxDspNs) _maxDspNs = elapsedTime;
-                if (elapsedTime > 15000000) _slowFrames++;
+                audio::note_dsp_frame(elapsedTime);
 
                 if (Constants::AudioProcessorMaxUpdateTime < elapsedTime) {
                     NXLOG_D("AudioRenderer", "DSP too slow (exceeded by %lldns)", static_cast<long long>(elapsedTime - Constants::AudioProcessorMaxUpdateTime));
                 }
 
-                if (elapsedTime > 15000000 && slowLogs < 40) {
+                if (elapsedTime > audio::kSlowDspFrameNs && slowLogs < 40) {
                     slowLogs++;
                     NXLOG_W("AudioRenderer", "slow DSP frame: %.1f ms", static_cast<double>(elapsedTime) / 1e6);
                 }
@@ -144,9 +144,11 @@ class AudioProcessor {
             }
         }
 
-        if (_slowFrames > 0) {
-            NXLOG_I("AudioRenderer", "audio processor stopped: %u DSP frame(s) over 15 ms, longest %.1f ms, queue target %lld ms",
-                    _slowFrames, static_cast<double>(_maxDspNs) / 1e6, static_cast<long long>(_pacing.target_ns() / 1000000));
+        const audio::DspFrameStats dsp = audio::dsp_frame_stats();
+        if (dsp.slow_frames > 0) {
+            NXLOG_I("AudioRenderer", "audio processor stopped: %llu DSP frame(s) over 15 ms, longest %.1f ms, queue target %lld ms",
+                    static_cast<unsigned long long>(dsp.slow_frames), static_cast<double>(dsp.longest_ns) / 1e6,
+                    static_cast<long long>(_pacing.target_ns() / 1000000));
         }
         NXLOG_I("AudioRenderer", "Stopping audio processor");
         _mailbox.SendResponse(MailboxMessage::Stop);
@@ -179,9 +181,9 @@ class AudioProcessor {
         _sessionCommandList.clear();
         _sessionCommandList.resize(static_cast<size_t>(Constants::AudioRendererSessionCountMax));
         _lastTime = ElapsedNanoseconds();
-        _slowFrames = 0;
-        _maxDspNs = 0;
+        audio::reset_dsp_frames();
         _pacing.reset(_lastTime, DeviceUnderrunCount());
+        _queueTargetNs.store(_pacing.target_ns(), std::memory_order_relaxed);
 
         StartThread();
 
@@ -208,6 +210,12 @@ class AudioProcessor {
             device.reset();
         }
     }
+
+    // The queue target the renderer currently paces to, in nanoseconds. Atomic so tests can read it while the worker runs.
+    int64_t QueueTargetNanoseconds() const { return _queueTargetNs.load(std::memory_order_relaxed); }
+
+    // Test seam: shorten the clean window before Start(). Production keeps AudioQueuePacing::kDecayAfterNs (30 s).
+    void SetPacingDecayForTests(int64_t decay_after_ns) { _pacing.set_decay_after_ns_for_tests(decay_after_ns); }
 
     // Queue a CommandList for a session. The processor owns it from now on (C# Send).
     void Send(int32_t sessionId, std::unique_ptr<::nxrt::audren::CommandList> commands, int32_t renderingLimit, uint64_t appletResourceId) {
@@ -283,10 +291,15 @@ class AudioProcessor {
 
         if (queued >= 0) {
             const int64_t now = ElapsedNanoseconds();
+            const int64_t previous_target = _queueTargetNs.load(std::memory_order_relaxed);
             const int64_t changed_target = _pacing.observe(DeviceUnderrunCount(), now);
-            if (changed_target > 0) {
+            _queueTargetNs.store(_pacing.target_ns(), std::memory_order_relaxed);
+            if (changed_target > previous_target) {
                 NXLOG_W("AudioRenderer", "host audio underrun (%llu total): queue target is now %lld ms",
                         static_cast<unsigned long long>(_pacing.last_underruns()), static_cast<long long>(changed_target / 1000000));
+            } else if (changed_target > 0) {
+                NXLOG_I("AudioRenderer", "audio queue target lowered to %lld ms after clean playback",
+                        static_cast<long long>(changed_target / 1000000));
             }
             const int64_t target = _pacing.target_ns();
             int64_t level = queued;

@@ -157,12 +157,27 @@ bool periodic_stats_running();
 
 // One line with the counters of the active sink, e.g. "sink xaudio2: written 4800, accepted 4800, ...".
 std::string stats_report();
-// The active sink's name, counters and current queue as one copy, for the runtime's once-a-second status snapshot. It does not
-// create or open a sink: with no active sink the name is empty and the counters are zero.
+// Slow DSP frame counters from the audio renderer (src/services/audren/Dsp/AudioProcessor.h). The DSP worker calls
+// reset_dsp_frames() when a processor starts and note_dsp_frame() after every render pass; the counters are process wide and use
+// atomics so the runtime's once-a-second snapshot can read them while the worker runs. A frame is slow when it takes longer than
+// kSlowDspFrameNs (15 ms), the same threshold the renderer's stop log uses.
+constexpr int64_t kSlowDspFrameNs = 15'000'000;
+struct DspFrameStats {
+    uint64_t slow_frames = 0;
+    int64_t longest_ns = 0;
+};
+void reset_dsp_frames();
+void note_dsp_frame(int64_t elapsed_ns);
+DspFrameStats dsp_frame_stats();
+// The active sink's name, counters and current queue, plus the process-wide slow DSP counters, as one copy for the runtime's
+// once-a-second status snapshot. It does not create or open a sink: with no active sink the name is empty and the sink counters
+// are zero, while the DSP counters still hold the renderer's latest values.
 struct AudioSnapshot {
     std::string sink;
     SinkStats stats;
     uint32_t queued_frames = 0;
+    uint64_t slow_dsp_frames = 0;
+    int64_t longest_dsp_ns = 0;
 };
 AudioSnapshot snapshot();
 // The same line for one sink, given its name and counters. Each sink's close() logs this.

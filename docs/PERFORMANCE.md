@@ -353,22 +353,29 @@ missed between polls. No audio telemetry reached `perf_status.json` or the launc
 - `AudioQueuePacing` (new, `runtime/src/services/audren/Dsp/AudioQueuePacing.h`) keeps the 40 ms base target, raises it
   in 20 ms steps up to 80 ms when the sink reports an underrun, and lowers it 5 ms per clean 30 s. `AudioProcessor`
   logs the underrun and the new target, computes each wait from the queue level instead of polling every millisecond,
-  and records slow DSP frames (count and longest) plus the final target in the stop log.
+  and records slow DSP frames (count and longest, over 15 ms) in the stop log and the process-wide audio snapshot.
 - `SdlSink` installs SDL's stream get callback and counts one underrun per dry stretch on SDL's own audio thread using
   atomics only (no lock shared with `write()`). The old polling check was removed; queue high/low watermarks remain.
 - `HostAudioDevice` exposes the sink's underrun count to the renderer; `nxrt::audio::snapshot()` provides a copy of
   the sink name, counters and current queue for the once-a-second status file.
 - `perf_status.json` now includes `audio_sink`, `audio_sample_rate`, `audio_underruns`, `audio_dropped_frames`,
-  `audio_queue_ms`, `audio_queue_low_ms` and `audio_queue_peak_ms`. The Performance and Diagnostics pages show them,
-  and both diagnostic reports include audio settings and the audio queue/underrun state. Reports use the live
-  snapshot while the game runs, then the last snapshot left in the run folder after it exits, and zip bundles now
-  include `perf_status.json`. Older snapshots still load because the launcher fields have serde defaults.
+  `audio_queue_ms`, `audio_queue_low_ms`, `audio_queue_peak_ms`, `audio_slow_dsp_frames` and
+  `audio_longest_dsp_ms`. Play mode flushes a final snapshot when it stops or exits, so a slow DSP frame in the last
+  second before exit is kept. The Performance page shows the live values; the Diagnostics page keeps showing the
+  last run's snapshot after exit, marked `Game runtime (last run)`. Both diagnostic reports include audio settings
+  and the audio queue, underrun, drop and slow-DSP state. Reports and the bundle's `report.txt` use the live
+  snapshot while the game runs, then the last snapshot left in the run folder after it exits; zip bundles include
+  `perf_status.json`. Older snapshots still load because the launcher fields have serde defaults.
 - Profiles gain a **Quality** setting: 60 fps cap, native 1.0× render scale, upscaling off, High texture quality and
   sharpening, 100% scene scale. It changes real graphics/performance keys and keeps the restore snapshot path.
-- Regression tests: `gfx_limiter` gains a 30 fps rate case; `audio_pacing` covers target raise/decay and wait math;
+- Regression tests: `gfx_limiter` gains a 30 fps rate case; `audio_pacing` covers target raise/decay, wait math,
+  the shortened test decay window and DSP telemetry;
   `svc_audren_sys` drives a real renderer against the paced sink for 1.2 s and prints CPU time, underruns and queue
-  margin; `svc_audio_sdl` (ALSA null CTest entry) checks that the SDL callback counts a dry stream; `gfx_perf` checks
-  the status JSON audio fields; `audren_host_device` checks the underrun counter is exposed.
+  margin, then forces a real paced-sink underrun and checks that the queue target rises from 40 to 60 ms, holds a
+  larger queue and decays back to 40 ms (the test shortens the clean window; `audio_pacing` covers the 30 s
+  default); `svc_audio_sdl` (ALSA null CTest entry) checks that the SDL callback counts a dry stream; `gfx_perf`
+  checks the status JSON audio fields, including slow DSP frames and longest DSP time; `audren_host_device` checks
+  the underrun counter is exposed.
 
 ### Measurements
 

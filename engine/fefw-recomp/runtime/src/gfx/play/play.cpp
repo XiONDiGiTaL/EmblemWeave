@@ -55,6 +55,7 @@
 #include "nxrt/log.h"
 #include "nxrt/nvn_backend.h"
 #include "nxrt/overlay.h"
+#include "nxrt/perf.h"
 #include "nxrt/platform.h"
 #include "nxrt/runtime.h"
 #include "nxrt/timestep.h"
@@ -497,6 +498,7 @@ void vib_sink(uint32_t slot, int hand, const hid::VibrationValue& v, void*) {
         if (!save_settings(st.path, st.settings, &err)) NXLOG_W(kTag, "cannot save %s: %s", st.path.c_str(), err.c_str());
         st.dirty = false;
     }
+    nxrt::perf::flush_status();   // keep the last second before exit in perf_status.json
     // A normal exit restores the desktop; this path skips stop(), so put the display state back here too (Issue #78).
     extras::end_display_session(config_file_path());
     nvn::backend_flush_caches();                    // the pipeline cache; this path does not shut the back end down
@@ -1661,6 +1663,7 @@ void stop() {
         platform::set_fullscreen(platform::FullscreenMode::Windowed);
     }
     extras::end_display_session(config_file_path());
+    nxrt::perf::flush_status();   // keep the last second before exit in perf_status.json
     st.started = false;
 }
 

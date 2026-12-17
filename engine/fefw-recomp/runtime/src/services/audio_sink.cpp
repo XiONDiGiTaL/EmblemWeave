@@ -25,6 +25,8 @@ std::shared_ptr<AudioSink> g_sink;
 
 std::atomic<float> g_volume{1.0f};
 std::atomic<bool> g_muted{false};
+std::atomic<uint64_t> g_slow_dsp_frames{0};
+std::atomic<int64_t> g_longest_dsp_ns{0};
 std::once_flag g_volume_once;
 
 float clamp_volume(float v) { return v < 0.0f ? 0.0f : (v > kMaxVolume ? kMaxVolume : v); }
@@ -312,6 +314,28 @@ std::string stats_report() {
     return format_stats(s->name(), s->stats());
 }
 
+void reset_dsp_frames() {
+    g_slow_dsp_frames.store(0, std::memory_order_relaxed);
+    g_longest_dsp_ns.store(0, std::memory_order_relaxed);
+}
+
+void note_dsp_frame(int64_t elapsed_ns) {
+    if (elapsed_ns < 0) elapsed_ns = 0;
+    if (elapsed_ns > kSlowDspFrameNs) g_slow_dsp_frames.fetch_add(1, std::memory_order_relaxed);
+    int64_t seen = g_longest_dsp_ns.load(std::memory_order_relaxed);
+    while (elapsed_ns > seen &&
+           !g_longest_dsp_ns.compare_exchange_weak(seen, elapsed_ns, std::memory_order_relaxed,
+                                                     std::memory_order_relaxed)) {
+    }
+}
+
+DspFrameStats dsp_frame_stats() {
+    DspFrameStats out;
+    out.slow_frames = g_slow_dsp_frames.load(std::memory_order_relaxed);
+    out.longest_ns = g_longest_dsp_ns.load(std::memory_order_relaxed);
+    return out;
+}
+
 AudioSnapshot snapshot() {
     std::shared_ptr<AudioSink> s;
     {
@@ -319,6 +343,9 @@ AudioSnapshot snapshot() {
         s = g_sink;
     }
     AudioSnapshot out;
+    const DspFrameStats dsp = dsp_frame_stats();
+    out.slow_dsp_frames = dsp.slow_frames;
+    out.longest_dsp_ns = dsp.longest_ns;
     if (!s) return out;
     out.sink = s->name() ? s->name() : "";
     out.stats = s->stats();

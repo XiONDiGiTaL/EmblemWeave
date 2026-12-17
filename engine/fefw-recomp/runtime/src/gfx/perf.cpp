@@ -253,11 +253,11 @@ void act(State& s) {
 
 // A one-second snapshot next to fefw.ini for the launcher's Performance page.
 // The presenting thread writes it; it is small and never read on this thread.
-void write_status(State& s) {
+void write_status(State& s, bool force = false) {
     const auto now = std::chrono::steady_clock::now();
     const std::string ini = config_file_path();
     if (ini.empty()) return;
-    if (now - s.last_status < std::chrono::seconds(1)) return;
+    if (!force && now - s.last_status < std::chrono::seconds(1)) return;
     s.last_status = now;
     const std::filesystem::path path = std::filesystem::path(ini).parent_path() / "perf_status.json";
     std::ofstream f(path, std::ios::trunc);
@@ -284,7 +284,9 @@ void write_status(State& s) {
       << ",\"audio_underruns\":" << au.stats.underruns << ",\"audio_dropped_frames\":" << au.stats.frames_dropped
       << ",\"audio_queue_ms\":" << au.queued_frames * au_ms
       << ",\"audio_queue_low_ms\":" << au.stats.queued_low_frames * au_ms
-      << ",\"audio_queue_peak_ms\":" << au.stats.queued_peak_frames * au_ms << "}\n";
+      << ",\"audio_queue_peak_ms\":" << au.stats.queued_peak_frames * au_ms
+      << ",\"audio_slow_dsp_frames\":" << au.slow_dsp_frames
+      << ",\"audio_longest_dsp_ms\":" << static_cast<double>(au.longest_dsp_ns) / 1e6 << "}\n";
 }
 
 void load(State& s) {
@@ -491,6 +493,12 @@ Status status() {
         out.enabled = s.p.enabled;
     }
     return out;
+}
+
+void flush_status() {
+    State& s = state();
+    std::lock_guard<std::mutex> lk(s.mu);
+    write_status(s, true);
 }
 
 namespace test {

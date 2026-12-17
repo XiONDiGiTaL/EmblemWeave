@@ -264,13 +264,21 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
     });
 }
 
-/// The newest one-second snapshot the game runtime wrote: frame pacing plus the audio sink's queue and underruns.
+/// The newest one-second snapshot the game runtime wrote: frame pacing plus audio queue, underruns and DSP timing. After the
+/// game exits this keeps showing the last snapshot from the run folder, marked as the last run.
 fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
-    let Some(s) = crate::performance::runtime_status() else {
+    let live = crate::performance::runtime_status();
+    let last_run = live.is_none();
+    let Some(s) = live.or_else(crate::performance::runtime_status_snapshot) else {
         return;
     };
-    widgets::section(ui, p, "Game runtime", |ui| {
-        let audio_issues = s.audio_underruns > 0 || s.audio_dropped_frames > 0;
+    let title = if last_run {
+        "Game runtime (last run)"
+    } else {
+        "Game runtime"
+    };
+    widgets::section(ui, p, title, |ui| {
+        let audio_issues = s.audio_has_issues();
         widgets::status_line(
             ui,
             p,
@@ -325,9 +333,29 @@ fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
                     if s.audio_dropped_frames > 0 { Tone::Warn } else { Tone::Neutral },
                 );
             }
+            if !s.audio_sink.is_empty() || s.audio_slow_dsp_frames > 0 || s.audio_longest_dsp_ms > 0.0 {
+                let dsp_warn = s.audio_dsp_is_slow();
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!("Slow DSP frames  {}", s.audio_slow_dsp_frames),
+                    if dsp_warn { Tone::Warn } else { Tone::Neutral },
+                );
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!("Longest DSP  {:.1} ms", s.audio_longest_dsp_ms),
+                    if dsp_warn { Tone::Warn } else { Tone::Neutral },
+                );
+            }
         });
+        let note = if last_run {
+            "Last snapshot saved by the game runtime before it exited. Queue values come from the active host audio sink; underruns, drops and slow DSP frames are cumulative for that session. A slow DSP frame takes more than 15 ms."
+        } else {
+            "Refreshed once a second by the game runtime. Queue values come from the active host audio sink; underruns, drops and slow DSP frames are cumulative for the session. A slow DSP frame takes more than 15 ms."
+        };
         ui.label(
-            crate::i18n::text("Refreshed once a second by the game runtime. Queue values come from the active host audio sink; underruns and drops are cumulative for the session.")
+            crate::i18n::text(note)
                 .size(11.5)
                 .color(p.muted),
         );

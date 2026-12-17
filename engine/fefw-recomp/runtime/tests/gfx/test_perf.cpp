@@ -162,6 +162,9 @@ NXTEST(status_json_carries_audio_telemetry) {
     REQUIRE(paced->open(48000, 2));
     std::vector<int16_t> pcm(2400 * 2, 0);   // 50 ms queued
     CHECK_EQ(paced->write(pcm.data(), 2400), 2400u);
+    nxrt::audio::reset_dsp_frames();
+    nxrt::audio::note_dsp_frame(25'500'000);
+    nxrt::audio::note_dsp_frame(2'000'000);
 
     perf::Sample sample;
     sample.cpu_ms = 16.0;
@@ -176,7 +179,19 @@ NXTEST(status_json_carries_audio_telemetry) {
     CHECK_MSG(json.find("\"audio_sample_rate\":48000") != std::string::npos, json.c_str());
     CHECK_MSG(json.find("\"audio_underruns\":0") != std::string::npos, json.c_str());
     CHECK_MSG(json.find("\"audio_queue_ms\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"audio_slow_dsp_frames\":1") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"audio_longest_dsp_ms\":25.5") != std::string::npos, json.c_str());
 
+    // The shutdown flush writes immediately: a slow DSP frame in the final second before exit must reach the snapshot.
+    nxrt::audio::note_dsp_frame(31'000'000);
+    perf::flush_status();
+    std::ifstream flush_f(dir / "perf_status.json");
+    REQUIRE(flush_f.good());
+    const std::string flushed((std::istreambuf_iterator<char>(flush_f)), std::istreambuf_iterator<char>());
+    CHECK_MSG(flushed.find("\"audio_slow_dsp_frames\":2") != std::string::npos, flushed.c_str());
+    CHECK_MSG(flushed.find("\"audio_longest_dsp_ms\":31") != std::string::npos, flushed.c_str());
+
+    nxrt::audio::reset_dsp_frames();
     nxrt::audio::set_sink(std::make_shared<nxrt::audio::NullSink>());
     nxrt::config_load_file("");
     std::error_code ec;

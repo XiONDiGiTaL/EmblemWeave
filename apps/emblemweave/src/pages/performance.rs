@@ -145,7 +145,7 @@ fn runtime(
         );
         return;
     };
-    let audio_issues = s.audio_underruns > 0 || s.audio_dropped_frames > 0;
+    let audio_issues = s.audio_has_issues();
     let tone = if s.bottleneck.contains("VRAM") || s.bottleneck.contains("compilation") || audio_issues {
         Tone::Warn
     } else if s.bottleneck.contains("No dominant") {
@@ -211,6 +211,21 @@ fn runtime(
                     Tone::Warn,
                 );
             }
+        }
+        if !s.audio_sink.is_empty() || s.audio_slow_dsp_frames > 0 || s.audio_longest_dsp_ms > 0.0 {
+            let dsp_warn = s.audio_dsp_is_slow();
+            widgets::pill(
+                ui,
+                p,
+                &format!("Slow DSP frames  {}", s.audio_slow_dsp_frames),
+                if dsp_warn { Tone::Warn } else { Tone::Neutral },
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("Longest DSP  {:.1} ms", s.audio_longest_dsp_ms),
+                if dsp_warn { Tone::Warn } else { Tone::Neutral },
+            );
         }
     });
     game_frame_history(s, ui, p);

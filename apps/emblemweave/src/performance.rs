@@ -247,6 +247,48 @@ pub struct RuntimeStatus {
     pub audio_queue_low_ms: f64,
     #[serde(default)]
     pub audio_queue_peak_ms: f64,
+    #[serde(default)]
+    pub audio_slow_dsp_frames: u64,
+    #[serde(default)]
+    pub audio_longest_dsp_ms: f64,
+}
+
+impl RuntimeStatus {
+    /// True when the last DSP frame or the count points at a frame over the runtime's 15 ms threshold.
+    pub fn audio_dsp_is_slow(&self) -> bool {
+        self.audio_slow_dsp_frames > 0 || self.audio_longest_dsp_ms > 15.0
+    }
+
+    /// True when the audio telemetry shows underruns, dropped frames or slow DSP frames.
+    pub fn audio_has_issues(&self) -> bool {
+        self.audio_underruns > 0 || self.audio_dropped_frames > 0 || self.audio_dsp_is_slow()
+    }
+
+    /// One line for diagnostic reports and bundles; empty when the snapshot has no audio data. `label` is "live"/"last"
+    /// (or "Live"/"Last").
+    pub fn audio_report_line(&self, label: &str) -> String {
+        if !self.audio_sink.is_empty() {
+            return format!(
+                "{label} audio: {} @ {} Hz · queue {:.1} ms ({:.1}..{:.1} ms) · underruns {} · dropped frames {} · slow DSP frames {} · longest DSP {:.1} ms\n",
+                self.audio_sink,
+                self.audio_sample_rate,
+                self.audio_queue_ms,
+                self.audio_queue_low_ms,
+                self.audio_queue_peak_ms,
+                self.audio_underruns,
+                self.audio_dropped_frames,
+                self.audio_slow_dsp_frames,
+                self.audio_longest_dsp_ms
+            );
+        }
+        if self.audio_slow_dsp_frames > 0 || self.audio_longest_dsp_ms > 0.0 {
+            return format!(
+                "{label} audio: slow DSP frames {} · longest DSP {:.1} ms\n",
+                self.audio_slow_dsp_frames, self.audio_longest_dsp_ms
+            );
+        }
+        String::new()
+    }
 }
 
 fn parse_runtime_status(text: &str, now_ms: u64, max_age_ms: Option<u64>) -> Option<RuntimeStatus> {
@@ -366,6 +408,8 @@ mod tests {
             audio_queue_ms: 39.5,
             audio_queue_low_ms: 32.0,
             audio_queue_peak_ms: 44.0,
+            audio_slow_dsp_frames: 3,
+            audio_longest_dsp_ms: 29.2,
             ..RuntimeStatus::default()
         };
         let text = serde_json::to_string(&status).unwrap();
@@ -375,6 +419,8 @@ mod tests {
         assert_eq!(read.audio_sample_rate, 48000);
         assert_eq!(read.audio_underruns, 2);
         assert_eq!(read.audio_queue_ms, 39.5);
+        assert_eq!(read.audio_slow_dsp_frames, 3);
+        assert_eq!(read.audio_longest_dsp_ms, 29.2);
 
         // Snapshots from before the frame history and audio fields existed still load with zeros.
         let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -388,6 +434,8 @@ mod tests {
             "audio_queue_ms",
             "audio_queue_low_ms",
             "audio_queue_peak_ms",
+            "audio_slow_dsp_frames",
+            "audio_longest_dsp_ms",
         ] {
             obj.remove(key);
         }
@@ -396,6 +444,43 @@ mod tests {
         assert!(read.audio_sink.is_empty());
         assert_eq!(read.audio_underruns, 0);
         assert_eq!(read.audio_queue_ms, 0.0);
+        assert_eq!(read.audio_slow_dsp_frames, 0);
+        assert_eq!(read.audio_longest_dsp_ms, 0.0);
+    }
+
+    #[test]
+    fn audio_report_line_carries_slow_dsp_and_keeps_it_without_a_sink() {
+        let status = RuntimeStatus {
+            audio_sink: "sdl".into(),
+            audio_sample_rate: 48_000,
+            audio_underruns: 1,
+            audio_queue_ms: 39.5,
+            audio_queue_low_ms: 32.0,
+            audio_queue_peak_ms: 44.0,
+            audio_slow_dsp_frames: 3,
+            audio_longest_dsp_ms: 29.2,
+            ..RuntimeStatus::default()
+        };
+        let line = status.audio_report_line("last");
+        assert!(line.contains("slow DSP frames 3"), "{line}");
+        assert!(line.contains("longest DSP 29.2 ms"), "{line}");
+        assert!(status.audio_has_issues());
+        assert!(status.audio_dsp_is_slow());
+
+        let dsp_only = RuntimeStatus {
+            audio_slow_dsp_frames: 1,
+            audio_longest_dsp_ms: 17.5,
+            ..RuntimeStatus::default()
+        };
+        assert_eq!(
+            dsp_only.audio_report_line("Last"),
+            "Last audio: slow DSP frames 1 · longest DSP 17.5 ms\n"
+        );
+        assert!(dsp_only.audio_has_issues());
+
+        let clean = RuntimeStatus::default();
+        assert!(clean.audio_report_line("live").is_empty());
+        assert!(!clean.audio_has_issues());
     }
 
     #[test]

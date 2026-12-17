@@ -1152,18 +1152,7 @@ impl Facts {
                     "{label} runtime: {:.1} fps · 1% low {:.1} · 0.1% low {:.1} · P95 {:.2} ms · P99 {:.2} ms · {} · scene {}\n",
                     st.avg_fps, st.low1_fps, st.low01_fps, st.p95_ms, st.p99_ms, st.bottleneck, st.scene
                 ));
-                if !st.audio_sink.is_empty() {
-                    r.push_str(&format!(
-                        "{label} audio: {} @ {} Hz · queue {:.1} ms ({:.1}..{:.1} ms) · underruns {} · dropped frames {}\n",
-                        st.audio_sink,
-                        st.audio_sample_rate,
-                        st.audio_queue_ms,
-                        st.audio_queue_low_ms,
-                        st.audio_queue_peak_ms,
-                        st.audio_underruns,
-                        st.audio_dropped_frames
-                    ));
-                }
+                r.push_str(&st.audio_report_line(label));
             } else {
                 r.push_str("Runtime: no perf_status.json in the run folder (game has not run with a current runtime).\n");
             }

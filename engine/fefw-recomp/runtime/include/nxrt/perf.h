@@ -86,6 +86,10 @@ void frame(const Sample& s);
 // A copy for the launcher's overlay/F1 pages. Presenting thread.
 Status status();
 
+// Writes perf_status.json immediately (runtime shutdown), even when the once-a-second timer has not elapsed, so data from the
+// last second before exit (such as final audio DSP counters) reaches the launcher's reports and bundles.
+void flush_status();
+
 // Test hook: clears the measurement window and releases the mip offset.
 namespace test {
 void reset();

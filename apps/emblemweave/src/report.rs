@@ -323,6 +323,35 @@ fn runtime_summary(app: &App) -> String {
     s
 }
 
+/// The audio configuration and the live or last runtime/audio snapshot. Shared by
+/// the clipboard summary and the report bundle's report.txt.
+fn audio_performance_summary(app: &App) -> String {
+    let a = &app.config.audio;
+    let mut s = format!(
+        "audio config: master {:.0}% · music {:.0}% · effects {:.0}% · voice {:.0}% · buffer {} ms · device {} · EQ {}\n",
+        a.master * 100.0,
+        a.music * 100.0,
+        a.effects * 100.0,
+        a.voice * 100.0,
+        a.buffer_ms,
+        a.device,
+        if a.eq { format!("on ({})", a.eq_preset) } else { "off".to_string() }
+    );
+    let live = crate::performance::runtime_status();
+    let st = live.clone().or_else(crate::performance::runtime_status_snapshot);
+    if let Some(st) = st {
+        let label = if live.is_some() { "live" } else { "last" };
+        s.push_str(&format!(
+            "{label} runtime: {:.1} fps · 1% low {:.1} · 0.1% low {:.1} · P95 {:.2} ms · P99 {:.2} ms · {} · scene {}\n",
+            st.avg_fps, st.low1_fps, st.low01_fps, st.p95_ms, st.p99_ms, st.bottleneck, st.scene
+        ));
+        s.push_str(&st.audio_report_line(label));
+    } else {
+        s.push_str("runtime: no perf_status.json in the run folder (game has not run with a current runtime)\n");
+    }
+    s
+}
+
 /// A compact diagnostic summary for the clipboard. It carries the launcher and
 /// platform versions, CPU and memory, Vulkan devices and driver, graphics
 /// configuration, game build, mods, caches, the last completed game startup
@@ -446,40 +475,7 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
     ));
 
     s.push_str("\n== audio and live performance ==\n");
-    let a = &app.config.audio;
-    s.push_str(&format!(
-        "audio config: master {:.0}% · music {:.0}% · effects {:.0}% · voice {:.0}% · buffer {} ms · device {} · EQ {}\n",
-        a.master * 100.0,
-        a.music * 100.0,
-        a.effects * 100.0,
-        a.voice * 100.0,
-        a.buffer_ms,
-        a.device,
-        if a.eq { format!("on ({})", a.eq_preset) } else { "off".to_string() }
-    ));
-    let live = crate::performance::runtime_status();
-    let st = live.clone().or_else(crate::performance::runtime_status_snapshot);
-    if let Some(st) = st {
-        let label = if live.is_some() { "live" } else { "last" };
-        s.push_str(&format!(
-            "{label} runtime: {:.1} fps · 1% low {:.1} · 0.1% low {:.1} · P95 {:.2} ms · P99 {:.2} ms · {} · scene {}\n",
-            st.avg_fps, st.low1_fps, st.low01_fps, st.p95_ms, st.p99_ms, st.bottleneck, st.scene
-        ));
-        if !st.audio_sink.is_empty() {
-            s.push_str(&format!(
-                "{label} audio: {} @ {} Hz · queue {:.1} ms ({:.1}..{:.1} ms) · underruns {} · dropped frames {}\n",
-                st.audio_sink,
-                st.audio_sample_rate,
-                st.audio_queue_ms,
-                st.audio_queue_low_ms,
-                st.audio_queue_peak_ms,
-                st.audio_underruns,
-                st.audio_dropped_frames
-            ));
-        }
-    } else {
-        s.push_str("runtime: no perf_status.json in the run folder (game has not run with a current runtime)\n");
-    }
+    s.push_str(&audio_performance_summary(app));
 
     s.push_str("\n== last game launch ==\n");
     if let Some(dir) = crate::engine::run_dir() {
@@ -588,6 +584,8 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     text.push_str("\n\n== game ==\n");
     text.push_str(&game_summary(app));
     text.push_str(&runtime_summary(app));
+    text.push_str("\n== audio and live performance ==\n");
+    text.push_str(&audio_performance_summary(app));
 
     text.push_str("\n== launcher activity ==\n");
     for a in &app.activity {
