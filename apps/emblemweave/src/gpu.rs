@@ -482,8 +482,8 @@ mod platform {
                 return Vec::new();
             }
             let out = read_profiles(|name| {
-                let ptr = GetProcAddress(lib, name.as_ptr());
-                (!ptr.is_null()).then_some(ptr as *const c_void)
+                GetProcAddress(lib, name.as_ptr())
+                    .map(|function| function as *const () as *const c_void)
             });
             FreeLibrary(lib);
             out

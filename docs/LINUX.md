@@ -13,6 +13,17 @@ session with a third-party Linux mod has not yet been verified. Mods that use ho
 rebuild. Steam Deck hardware is untested, and Linux release archives remain labeled experimental. The current
 evidence and exact verification levels are maintained in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
 
+## Multilingual font fallback
+
+The launcher bundles its Latin, Greek/Cyrillic and common-symbol faces. Korean,
+Japanese, Chinese and emoji fallback uses the operating system's font provider;
+the launcher does not silently install system fonts. On Arch Linux, install
+`noto-fonts-cjk` and `noto-fonts-emoji` if those scripts show missing-glyph
+boxes. Verify discovery with `fc-match "Noto Sans CJK"` and `fc-match emoji`.
+The Linux CI installs the corresponding Noto packages so the multilingual
+coverage tests exercise a real Fontconfig fallback rather than an empty
+minimal-runner font set.
+
 > **Update 2026-12-14: a native build was built and run.** On an Arch Linux machine with a Radeon RX 7900 XT, a clean
 > native engine build produced a working `fefw` ELF that boots the player's own dump, presents frames (first frame at
 > 3.5 s), brings audio up on the host sink and holds a title scene at 19.8 fps with no engine error line. That pass
