@@ -92,7 +92,7 @@ void clear_notices_for_tests();
 void set_lifted_sites_for_tests(const char* sites_path);
 // Tests: forgets that load_dll_mods() already ran, so a test can run that start-up pass again.
 void reset_loader_for_tests();
-// Loads the exefs/*.dll of the installed mods and calls their nxmod_init (once; later calls do nothing). base = main's guest address,
+// Loads the exefs/*.dll (Windows) or exefs/*.so and lib/*.so (Linux) of the installed mods and calls their nxmod_init (once; later calls do nothing). base = main's guest address,
 // frame_update = the game's frame boundary relative to base (GamePlay::frame_update; 0 = no frame calls). Play mode start, main thread.
 void load_dll_mods(uint64_t base, uint64_t frame_update);
 // The file edits code mods registered (edit_file), for the RomFS image as it is built (fs.cpp). wants: some mod edits this image path
@@ -117,11 +117,11 @@ bool site_list_known();
 // Whether that list has a hook site of this kind ("inline", "midhook", "entryhook") at addr, a guest address in main. True when the list is
 // unknown or addr is outside main (nothing to check against). Any thread.
 bool site_in_build(uint64_t main_base, const char* kind, uint64_t addr);
-// The runtime's mods report: <the log's name>.mods.json beside the runtime log, one row per loaded code-mod DLL, written when they are
+// The runtime's mods report: <the log's name>.mods.json beside the runtime log, one row per loaded code-mod library, written when they are
 // loaded and again after nxmod_init. It is what the launcher's Mods page shows, so a mod that installs and starts but changes nothing
 // (no hooks, no panels) is visible without reading the log. A row says what each mod did: early/init are nxmod_early's and
 // nxmod_init's answers (-1: not called), missing_sites is sites_missing(folder) (-1: unknown), panels is the panels the mod added.
-// status is "started", "waiting" (loaded, nxmod_init not run yet), "declined", "declined-at-load" or "failed" (the DLL did
+// status is "started", "waiting" (loaded, nxmod_init not run yet), "declined", "declined-at-load" or "failed" (the library did
 // not load; `error` says why).
 struct ModReportMeta {
     std::string phase;   // "loaded" or "started"
@@ -132,7 +132,7 @@ struct ModReportMeta {
 };
 struct ModReportRow {
     std::string folder;  // the installed mod's folder
-    std::string dll;     // folder/exefs/Name.dll, as the log names it
+    std::string dll;     // folder/exefs/Name.dll, folder/exefs/Name.so or folder/lib/Name.so, as the log names it
     int early_rc = -1;
     int init_rc = -1;
     int inline_hooks = 0;

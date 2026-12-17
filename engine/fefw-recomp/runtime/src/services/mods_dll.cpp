@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Code mods as DLLs (nxrt/mod_api.h): every *.dll in the exefs/ folder of an installed mod (installed_mods(), common.cpp) is loaded when
-// play mode starts; its nxmod_init is called with a table of runtime functions at the game's first frame boundary (main thread), when
-// the game's modules are mapped and relocated. [fs] dll_mods = false turns loading off.
+// Code mods as native libraries (nxrt/mod_api.h): every *.dll in exefs/ on Windows, and every *.so in exefs/ or lib/ on Linux, of an
+// installed mod (installed_mods(), common.cpp) is loaded when play mode starts; its nxmod_init is called with a table of runtime
+// functions at the game's first frame boundary (main thread), when the game's modules are mapped and relocated. [fs] dll_mods = false
+// turns loading off.
 // A DLL may also export nxmod_early, called straight after it is loaded: the place to register file edits (edit_file), which the RomFS
 // image applies when it is built (fs.cpp, on the game's first file access, long before the first frame).
 #define _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
@@ -44,6 +45,7 @@
 #endif
 #include <windows.h>
 #else
+#include <dlfcn.h>
 using HMODULE = void*;
 #endif
 
@@ -664,29 +666,42 @@ bool has_extension(const std::filesystem::path& p, const char* want) {
 void load_one(const std::string& mod, const std::filesystem::path& mod_dir, const std::filesystem::path& file, uint64_t base) {
     const std::string name = mod + "/" + u8(file.filename());
 #ifndef _WIN32
-    (void)mod_dir;
-    (void)base;
-    NXLOG_W(kTag, "%s: Windows code-mod DLLs cannot be loaded by the native Linux runtime yet", name.c_str());
-    diag_note_event("mods", (name + ": DLL loading unsupported on this platform").c_str());
-    {
-        std::lock_guard<std::mutex> lk(st().mu);
-        st().failures.emplace_back(name, "Windows DLLs cannot be loaded by this platform's runtime");
-    }
-#else
-    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR needs a full path (a relative one fails with ERROR_INVALID_PARAMETER): [fs] mods may be relative
-    std::error_code ec;
-    const std::filesystem::path full = std::filesystem::absolute(file, ec);
-    HMODULE dll = LoadLibraryExW((ec ? file : full).wstring().c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!dll) {
-        NXLOG_E(kTag, "%s: cannot be loaded (Windows error %lu)", name.c_str(), static_cast<unsigned long>(GetLastError()));
-        diag_note_event("mods", (name + ": load failed").c_str());
+    if (has_extension(file, ".dll")) {
+        NXLOG_W(kTag, "%s: Windows code-mod DLLs cannot be loaded by the native Linux runtime; install a Linux .so build", name.c_str());
+        diag_note_event("mods", (name + ": Windows DLL unsupported on Linux").c_str());
         {
             std::lock_guard<std::mutex> lk(st().mu);
-            st().failures.emplace_back(name, "Windows error " + std::to_string(static_cast<unsigned long>(GetLastError())));
+            st().failures.emplace_back(name, "Windows DLLs cannot be loaded by the native Linux runtime; use a Linux .so build");
         }
         return;
     }
-    const auto init = reinterpret_cast<NxModInitFn>(GetProcAddress(dll, "nxmod_init"));
+#endif
+    // A full path is required: [fs] mods may be relative, and dlopen/LoadLibraryExW search rules differ for a bare name.
+    std::error_code ec;
+    const std::filesystem::path full = std::filesystem::absolute(file, ec);
+    const std::filesystem::path load_path = ec ? file : full;
+    HMODULE dll = nullptr;
+    std::string load_error;
+#ifdef _WIN32
+    dll = LoadLibraryExW(load_path.wstring().c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!dll) load_error = "Windows error " + std::to_string(static_cast<unsigned long>(GetLastError()));
+#else
+    dll = platform::library_open(u8(load_path).c_str());
+    if (!dll) {
+        const char* err = dlerror();
+        load_error = err && *err ? err : "dlopen failed";
+    }
+#endif
+    if (!dll) {
+        NXLOG_E(kTag, "%s: cannot be loaded (%s)", name.c_str(), load_error.c_str());
+        diag_note_event("mods", (name + ": load failed").c_str());
+        {
+            std::lock_guard<std::mutex> lk(st().mu);
+            st().failures.emplace_back(name, load_error);
+        }
+        return;
+    }
+    const auto init = reinterpret_cast<NxModInitFn>(platform::library_symbol(dll, "nxmod_init"));
     if (!init) {
         NXLOG_W(kTag, "%s: no nxmod_init export, not a code mod: unloaded", name.c_str());
         diag_note_event("mods", (name + ": no nxmod_init export").c_str());
@@ -694,7 +709,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
             std::lock_guard<std::mutex> lk(st().mu);
             st().failures.emplace_back(name, "no nxmod_init export");
         }
-        FreeLibrary(dll);
+        platform::library_close(dll);
         return;
     }
     Mod* m = new Mod;
@@ -710,7 +725,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     NXLOG_I(kTag, "%s: loaded, starts at the first frame", name.c_str());
     diag_note_event("mods", (name + ": loaded").c_str());
     // nxmod_early (optional): before the game's file system is set up, so the mod can register file edits
-    if (const auto early = reinterpret_cast<NxModEarlyFn>(GetProcAddress(dll, "nxmod_early"))) {
+    if (const auto early = reinterpret_cast<NxModEarlyFn>(platform::library_symbol(dll, "nxmod_early"))) {
         st().in_init = m;
         t_starting = m;
         const int rc = early(&m->api, m->dir.c_str());
@@ -724,7 +739,6 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
             diag_note_event("mods", (name + ": declined at nxmod_early").c_str());
         }
     }
-#endif
 }
 
 }  // namespace
@@ -911,21 +925,36 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         st().notices.push_back(mod.name + ": rebuild the game (its hook sites are not in this build)");
     }
     if (!config_get_bool("fs", "dll_mods", true)) {
-        NXLOG_I(kTag, "code mods (exefs/*.dll) are off ([fs] dll_mods = false)");
+        NXLOG_I(kTag, "code mods are off ([fs] dll_mods = false)");
         write_mods_report("loaded");
         return;
     }
     namespace stdfs = std::filesystem;
     for (const RomfsMod& mod : installed_mods()) {
-        if (mod.exefs.empty()) continue;
+        if (mod.exefs.empty() && mod.lib.empty()) continue;
         std::error_code ec;
-        std::vector<stdfs::path> dlls;
-        for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(mod.exefs), ec)) {
-            if (!e.is_regular_file(ec)) continue;
-            if (has_extension(e.path(), ".dll")) dlls.push_back(e.path());
-        }
-        std::sort(dlls.begin(), dlls.end());
-        for (const stdfs::path& p : dlls) load_one(mod.name, stdfs::u8path(mod.exefs).parent_path(), p, base);
+        std::vector<stdfs::path> libs;
+        auto scan = [&](const std::string& dir) {
+            if (dir.empty()) return;
+            for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(dir), ec)) {
+                if (!e.is_regular_file(ec)) continue;
+                if (has_extension(e.path(), ".dll")) {
+                    libs.push_back(e.path());   // Windows loads it; Linux reports it as unsupported
+                }
+#ifndef _WIN32
+                else if (has_extension(e.path(), ".so")) {
+                    libs.push_back(e.path());
+                }
+#endif
+            }
+        };
+        scan(mod.exefs);
+#ifndef _WIN32
+        scan(mod.lib);
+#endif
+        std::sort(libs.begin(), libs.end());
+        const stdfs::path mod_dir = stdfs::u8path(!mod.exefs.empty() ? mod.exefs : mod.lib).parent_path();
+        for (const stdfs::path& p : libs) load_one(mod.name, mod_dir, p, base);
     }
     bool any = false;
     {

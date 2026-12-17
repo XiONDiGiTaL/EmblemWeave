@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (native file-manager actions and platform-clean Linux text)
+**Last updated:** 2026-12-17 (native Linux `.so` code-mod loader and launcher support)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,30 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Native Linux `.so` code mods
+
+* **The runtime loads ELF `.so` code mods.** `mods_dll.cpp` now scans `exefs/*.so` and `lib/*.so` on Linux, opens them
+  with `platform::library_open` (`dlopen`), resolves `nxmod_init` / `nxmod_early` with `dlsym`, and uses the same
+  `NxModApi` version 6 table as Windows. Windows keeps its `LoadLibraryExW`/`GetProcAddress` path and still scans only
+  `exefs/*.dll`. A Windows DLL on Linux is still refused, with a message that points to a Linux `.so` build.
+* **`lib/` is a code-mod folder on Linux.** `installed_mods()` and `all_mods()` recognize a mod folder whose `lib/`
+  holds a `.so`, so Trinity's Linux payload (`TrinityCore/lib/libTrinity.so`) is discovered and loaded. The runtime
+  scans both `exefs/` and `lib/` for a mod that has both.
+* **The launcher classifies and installs `.so` code mods.** `modclass.rs` accepts `exefs/*.so` and `lib/*.so` with an
+  `nxmod_init`/`nxmod_early`/`nxp_get_plugin` entry point; `mods.rs` reads `.so` API strings, installs a package's
+  `lib/*.so` under `exefs/`, lists an installed `lib/*.so` as code, and includes `.so` in code-clash checks. The Mods
+  page text now says "code mod" / "library" instead of DLL-only wording.
+* **The test fixture builds as a `.so` on Linux.** `nxrt_test_mod` is built on every platform; `test_mod_api.cpp`
+  loads it with `dlopen`/`dlsym` and adds `a_linux_so_mod_loads_through_the_loader`, which copies the fixture into
+  `mods/SoMod/exefs/SoMod.so` and `mods/LibMod/lib/LibMod.so`, runs `load_dll_mods`, and checks the `.mods.json` rows
+  are `waiting` with no error.
+* **Checks on Arch Linux, clang 23, rustc 1.100.1:** runtime `nxrt_tests mod_api` (14 passed) and `mods_report`
+  (6 passed); launcher `modclass::tests` (14 passed), `mods::tests` (116 passed, 8 ignored), `pages::mods::tests`
+  (22 passed). No real game session with a native mod was run.
+* **Limits:** Windows DLLs are not loadable on Linux; there is no PE emulation or binary translation. A native `.so`
+  still needs its `.sites` merged into the game build for hook sites. `modclass.rs` is mirrored in Trinity; the
+  external mirror needs the same `.so` change when that repository is updated.
 
 ## 2026-12-17 — Linux Graphics page: show only native runtime features
 

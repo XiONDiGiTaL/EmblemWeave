@@ -462,12 +462,40 @@ std::string u8str(const std::filesystem::path& p) {
 bool is_hex_id(const std::string& s) {
     return s.size() == 16 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
 }
+bool has_so_file(const std::filesystem::path& dir) {
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    if (!stdfs::is_directory(dir, ec)) return false;
+    for (const stdfs::directory_entry& e : stdfs::directory_iterator(dir, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        std::string ext = e.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext != ".so") continue;
+        // A game data folder named lib/ can hold a shared library too. Only a
+        // library that carries the mod entry point makes the folder a code mod.
+        std::ifstream in(e.path(), std::ios::binary);
+        if (!in) continue;
+        std::string bytes(8 * 1024 * 1024, '\0');
+        in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<size_t>(in.gcount()));
+        if (bytes.find("nxmod_init") != std::string::npos) return true;
+    }
+    return false;
+}
 void find_mods(const std::filesystem::path& dir, const std::string& name, int depth, std::vector<RomfsMod>& out) {
     namespace stdfs = std::filesystem;
     std::error_code ec;
     const bool romfs = stdfs::is_directory(dir / "romfs", ec), exefs = stdfs::is_directory(dir / "exefs", ec);
-    if (depth > 0 && (romfs || exefs)) {
-        out.push_back({name, romfs ? u8str(dir / "romfs") : std::string(), exefs, exefs ? u8str(dir / "exefs") : std::string()});
+    const bool lib = has_so_file(dir / "lib");
+    if (depth > 0 && (romfs || exefs || lib)) {
+        RomfsMod m;
+        m.name = name;
+        m.romfs = romfs ? u8str(dir / "romfs") : std::string();
+        m.has_exefs = exefs;
+        m.exefs = exefs ? u8str(dir / "exefs") : std::string();
+        m.has_lib = lib;
+        m.lib = lib ? u8str(dir / "lib") : std::string();
+        out.push_back(std::move(m));
         return;
     }
     if (depth >= 4) return;
@@ -522,8 +550,9 @@ void find_all_mods(const std::filesystem::path& dir, const std::string& name, in
         if (!off && is_hex_id(sub) && std::strtoull(sub.c_str(), nullptr, 16) != profile().program_id) continue;   // another title's mods
         const stdfs::path own = e.path();
         const bool romfs = stdfs::is_directory(own / "romfs", ec), exefs = stdfs::is_directory(own / "exefs", ec);
+        const bool lib = has_so_file(own / "lib");
         const std::string rel = name.empty() ? sub : name + "/" + sub;
-        if (romfs || exefs) {
+        if (romfs || exefs || lib) {
             RomfsMod m;
             m.name = rel;
             m.folder = rel;
@@ -532,6 +561,8 @@ void find_all_mods(const std::filesystem::path& dir, const std::string& name, in
                 m.romfs = romfs ? u8str(own / "romfs") : std::string();
                 m.has_exefs = exefs;
                 m.exefs = exefs ? u8str(own / "exefs") : std::string();
+                m.has_lib = lib;
+                m.lib = lib ? u8str(own / "lib") : std::string();
             }
             out.push_back(m);
             if (off) continue;   // everything below a disabled folder is off with it

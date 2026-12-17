@@ -89,9 +89,8 @@ const _: () = {
     assert!(REGISTRY_LOOKUP_END as usize == offset_of!(RegistryApi, lookup) + size_of::<usize>());
 };
 
-/// The module name for this platform. The installed Trinity payload is a
-/// Windows DLL on every platform, so on Linux only a native build is a
-/// candidate.
+/// The module name for this platform. Windows loads `Trinity.dll`; Linux
+/// loads the native `libTrinity.so` payload.
 fn module_name() -> &'static str {
     if cfg!(windows) {
         "Trinity.dll"

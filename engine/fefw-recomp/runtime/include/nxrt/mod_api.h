@@ -1,15 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Code mods as DLLs: the interface between the runtime and a mod (services/mods_dll.cpp loads them).
+ * Code mods as native libraries: the interface between the runtime and a mod (services/mods_dll.cpp loads them).
  *
  * A mod is a folder under [fs] mods in the layout emulators use. Its exefs/ (where an emulator mod keeps IPS patches, which are not
- * applied here because the game code is compiled ahead of time) may also hold DLLs: every *.dll there is loaded when play mode starts,
- * in the order of the mods (sorted by name, as for RomFS), and its export
+ * applied here because the game code is compiled ahead of time) may also hold native libraries: every *.dll there on Windows, and
+ * every *.so in exefs/ or lib/ on Linux, is loaded when play mode starts, in the order of the mods (sorted by name, as for RomFS),
+ * and its export
  *
- *     extern "C" __declspec(dllexport) int nxmod_init(const NxModApi* api, const char* mod_dir);
+ *     extern "C" __declspec(dllexport) int nxmod_init(const NxModApi* api, const char* mod_dir);   // Windows
+ *     extern "C" __attribute__((visibility("default"))) int nxmod_init(const NxModApi* api, const char* mod_dir);   // Linux
  *
  * is called once at the game's first frame boundary, on the main thread, with mod_dir = the mod's folder (UTF-8). By then the game's
  * modules are mapped and relocated, so nxmod_init can check the game's code and data (e.g. a signature check of the build it targets).
- * Nonzero = the mod declines (wrong game build, ...): its hooks are removed and it gets no frame calls. So one mod folder can carry both an emulator's IPS and this runtime's DLL.
+ * Nonzero = the mod declines (wrong game build, ...): its hooks are removed and it gets no frame calls. So one mod folder can carry both an emulator's IPS and this runtime's library.
+ *
+ * A Windows DLL is not loadable by the native Linux runtime: Linux loads ELF shared objects built against this same header. The
+ * launcher installs a package's `.so` from exefs/ or lib/ under exefs/, and also recognizes an installed lib/ `.so` (Trinity's
+ * Linux layout). See docs/NATIVE_PLUGIN_ABI.md for the build command and the layout.
  *
  * Plain C, so a mod can be built with any compiler. The table only grows: a mod checks api->version >= the version it was written for, and
  * api->size before reading a field added later. Guest state is the lifted code's Ctx (recomp/include/nxrecomp/ctx.h).
@@ -17,7 +23,7 @@
  * What a mod can do:
  *   - attach to the hook sites the game was lifted with (recomp/games/<game>/main.sites): inline, midhook and entry hooks, the same as
  *     the runtime's own features (nxrt/hooks.h). A site that is not in that list is never reached. A mod that needs sites of its
- *     own lists them beside its DLL in exefs/<any name>.sites, in the syntax of main.sites with only the kinds inline, midhook and
+ *     own lists them beside its library in exefs/<any name>.sites, in the syntax of main.sites with only the kinds inline, midhook and
  *     entryhook, plus a line `@nsobid <main build ID>` (sites for another version are left out):
  *
  *         @nsobid DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
@@ -42,7 +48,7 @@
  *
  *         extern "C" __declspec(dllexport) int nxmod_early(const NxModApi* api, const char* mod_dir);
  *
- *     which is called as soon as the DLL is loaded. The game is not in memory yet: only log, edit_file and the version 3 helpers
+ *     which is called as soon as the library is loaded. The game is not in memory yet: only log, edit_file and the version 3 helpers
  *     (mod folders, host files, zstd, memory) may be used there. Nonzero = the mod declines, as for nxmod_init.
  *
  *   - (version 6) ask for a named interface table (get_interface): a lookup by name and version, so a feature is discovered
@@ -52,7 +58,7 @@
  *     shared layer reaches hooks, guest calls, memory and file edits on every host that has version 6. Interface names and
  *     registration rules: docs/MOD_INTERFACES.md.
  *
- * Loading can be turned off with [fs] dll_mods = false. A DLL runs with the same rights as the game: install only mods you trust.
+ * Loading can be turned off with [fs] dll_mods = false. A code mod runs with the same rights as the game: install only mods you trust.
  */
 #ifndef NXRT_MOD_API_H
 #define NXRT_MOD_API_H

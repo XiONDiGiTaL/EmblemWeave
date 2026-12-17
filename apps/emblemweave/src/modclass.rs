@@ -3,14 +3,15 @@
 //! A package is classified from its files, never from where it came from: a
 //! GameBanana download, a ZIP from a forum, a folder a user assembled and a
 //! project built on this PC all go through this one function. It reads only
-//! relative paths (`romfs/…`, `exefs/…`, lower case) and a probe for a DLL's
-//! entry point, so the same rules run in EmblemWeave and in Trinity.
+//! relative paths (`romfs/…`, `exefs/…`, `lib/…`, lower case) and a probe for a
+//! code library's entry point, so the same rules run in EmblemWeave and in Trinity.
 //!
 //! The file is mirrored in Trinity's `integrations/launcher-plugins/mod_compat.rs`.
 //! Keep the two copies identical; `tools/check_mod_compat.py` compares them.
 
-/// Export names a code mod must carry. The runtime loads a DLL only when it
-/// exports one of these; a DLL without one is not a code mod.
+/// Export names a code mod must carry. The runtime loads a native library
+/// (`.dll` on Windows, `.so` on Linux) only when it exports one of these; a
+/// library without one is not a code mod.
 pub const DLL_ENTRY_POINTS: [&[u8]; 3] = [b"nxp_get_plugin", b"nxmod_init", b"nxmod_early"];
 
 /// Patch formats the build applies to its own copy of `main`.
@@ -21,7 +22,7 @@ pub const PATCH_EXTENSIONS: [&str; 3] = ["ips", "ips32", "pchtxt"];
 pub enum Part {
     /// Game files the engine lays over its own (`romfs/…`).
     RomFs,
-    /// Code the runtime loads (`exefs/*.dll`, `exefs/*.sites`).
+    /// Code the runtime loads (`exefs/*.dll`, `exefs/*.so`, `lib/*.so`, `exefs/*.sites`).
     Code,
     /// A patch the build applies (`exefs/*.ips`, `*.ips32`, `*.pchtxt`).
     Patch,
@@ -153,8 +154,9 @@ pub fn is_executable(ext: &str) -> bool {
     )
 }
 
-/// Whether a DLL exports a mod entry point. The export names are ASCII in the
-/// export table, so a byte search answers it without loading the DLL.
+/// Whether a native library exports a mod entry point. The export names are
+/// ASCII in the export table or ELF dynamic string table, so a byte search
+/// answers it without loading the library.
 pub fn dll_has_entry(bytes: &[u8]) -> bool {
     DLL_ENTRY_POINTS
         .iter()
@@ -162,7 +164,8 @@ pub fn dll_has_entry(bytes: &[u8]) -> bool {
 }
 
 /// Classify a package from its relative paths. `dll_ok` is given the path of
-/// each `exefs/*.dll` and says whether it exports a mod entry point.
+/// each `exefs/*.dll`, `exefs/*.so` or `lib/*.so` and says whether it exports
+/// a mod entry point.
 pub fn classify(paths: &[String], dll_ok: &dyn Fn(&str) -> bool) -> Report {
     let mut report = Report::default();
     let (mut romfs, mut code, mut patches) = (0usize, 0usize, 0usize);
@@ -175,7 +178,11 @@ pub fn classify(paths: &[String], dll_ok: &dyn Fn(&str) -> bool) -> Report {
             let _ = rel;
             continue;
         }
-        let Some(rel) = p.strip_prefix("exefs/") else {
+        let (rel, in_lib) = if let Some(rel) = p.strip_prefix("exefs/") {
+            (rel, false)
+        } else if let Some(rel) = p.strip_prefix("lib/") {
+            (rel, true)
+        } else {
             if !is_metadata(&p) {
                 report
                     .notes
@@ -184,16 +191,17 @@ pub fn classify(paths: &[String], dll_ok: &dyn Fn(&str) -> bool) -> Report {
             continue;
         };
         let ext = extension(rel);
-        if ext == "dll" {
+        let is_library = (ext == "dll" && !in_lib) || ext == "so";
+        if is_library {
             if dll_ok(path) {
                 code += 1;
                 dlls.push(rel.rsplit('/').next().unwrap_or(rel).to_string());
             } else {
                 report.unsupported.push(format!(
-                    "{path}: the DLL exports no mod entry point (nxp_get_plugin, nxmod_init or nxmod_early)"
+                    "{path}: the library exports no mod entry point (nxp_get_plugin, nxmod_init or nxmod_early)"
                 ));
             }
-        } else if ext == "sites" {
+        } else if ext == "sites" && !in_lib {
             code += 1;
             sites += 1;
         } else if PATCH_EXTENSIONS.contains(&ext) {
@@ -316,6 +324,33 @@ mod tests {
         assert!(!r.installable(), "an arbitrary DLL is not a code mod");
         assert_eq!(r.kind_label(), "Unknown");
         assert!(r.unsupported[0].contains("no mod entry point"));
+    }
+
+    #[test]
+    fn a_so_with_an_entry_point_is_a_code_mod() {
+        let r = classify(&paths(&["exefs/trinity.so"]), &yes);
+        assert_eq!(r.kind_label(), "Code mod");
+        assert!(r.installable() && !r.needs_build());
+        assert_eq!(r.components[0].detail, "trinity.so");
+    }
+
+    #[test]
+    fn a_so_without_an_entry_point_is_refused() {
+        let r = classify(&paths(&["exefs/random.so"]), &no);
+        assert!(
+            !r.installable(),
+            "an arbitrary shared object is not a code mod"
+        );
+        assert_eq!(r.kind_label(), "Unknown");
+        assert!(r.unsupported[0].contains("no mod entry point"));
+    }
+
+    #[test]
+    fn a_lib_so_with_an_entry_point_is_a_code_mod() {
+        let r = classify(&paths(&["lib/libTrinity.so"]), &yes);
+        assert_eq!(r.kind_label(), "Code mod");
+        assert!(r.installable() && !r.needs_build());
+        assert_eq!(r.components[0].detail, "libtrinity.so");
     }
 
     #[test]

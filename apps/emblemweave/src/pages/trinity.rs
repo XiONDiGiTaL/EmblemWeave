@@ -143,7 +143,7 @@ impl Ui {
         if crate::platform::game_running() {
             self.phase = Phase::Failed;
             self.error = Some(
-                "Close the game before updating Trinity Core: it holds the loaded DLL.".into(),
+                "Close the game before updating Trinity Core: it holds the loaded library.".into(),
             );
             return;
         }
@@ -157,7 +157,7 @@ impl Ui {
             let result = (|| {
                 let payload = trinity_update::download(&release)?;
                 // The game can start while the download runs; check again at
-                // the only point where its DLL would be replaced.
+                // the only point where its library would be replaced.
                 trinity_update::install_payload(
                     &payload,
                     &target,
@@ -305,7 +305,7 @@ fn headline(core: Option<&Mod>, phase: Phase) -> (&'static str, Tone) {
         Phase::Available => ("update available", Tone::Accent),
         Phase::Current => ("current", Tone::Ok),
         Phase::Idle => match core {
-            Some(m) if !m.has_code => ("DLL missing", Tone::Bad),
+            Some(m) if !m.has_code => ("Library missing", Tone::Bad),
             Some(m) if !m.enabled => ("switched off", Tone::Warn),
             Some(_) => ("installed", Tone::Ok),
             None => ("not installed", Tone::Warn),
@@ -405,7 +405,7 @@ fn update_controls(
             } else {
                 if running {
                     response.on_disabled_hover_text(crate::i18n::tr(
-                        "Close the game first: it keeps Trinity's DLL open",
+                        "Close the game first: it keeps Trinity's library open",
                     ))
                 } else if target.is_none() || removed.is_none() {
                     response.on_disabled_hover_text(crate::i18n::tr(
@@ -587,7 +587,7 @@ fn compatibility(
                 p,
                 Tone::Neutral,
                 "Runtime loading not observed",
-                "No game log was found. Start the game once; the launcher will report what the runtime logged, not just that the DLL exists.",
+                "No game log was found. Start the game once; the launcher will report what the runtime logged, not just that the library exists.",
             ),
             Some(runtime) if dll_modified.zip(runtime.modified).is_some_and(|(dll, log)| log < dll) => {
                 widgets::status_line(
@@ -617,7 +617,7 @@ fn compatibility(
                         ui,
                         p,
                         Tone::Warn,
-                        "The runtime loaded Trinity's DLL, but initialization was not observed",
+                        "The runtime loaded Trinity's library, but initialization was not observed",
                         "The loader log line is present; the Trinity initialization line is not. Check the game log for the plugin's own error.",
                     );
                 } else {
@@ -626,7 +626,7 @@ fn compatibility(
                         p,
                         Tone::Warn,
                         "The last game log does not show Trinity loading",
-                        "The DLL is installed, but the runtime did not report loading it. Start the game from Play and check again.",
+                        "The library is installed, but the runtime did not report loading it. Start the game from Play and check again.",
                     );
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -702,7 +702,7 @@ fn diagnostics(
                 crate::widgets::kv(
                     ui,
                     p,
-                    "DLL SHA-256",
+                    "Library SHA-256",
                     &marker.dll_sha256[..marker.dll_sha256.len().min(24)],
                 );
             }
@@ -769,7 +769,7 @@ fn content(ui: &mut egui::Ui, p: &Palette, installed: &[Mod]) {
 }
 
 /// The installed code mods that use Trinity or NxModApi, told apart from the
-/// core itself and from DLLs that declare nothing.
+/// core itself and from libraries that declare nothing.
 fn code_mods(ui: &mut egui::Ui, p: &Palette, installed: &[Mod]) {
     let core_ok = installed.iter().any(|m| m.is_trinity_core() && m.has_code);
     let list: Vec<&Mod> = installed
@@ -849,7 +849,7 @@ fn code_mods(ui: &mut egui::Ui, p: &Palette, installed: &[Mod]) {
         }
         ui.label(
             RichText::new(
-                "Read from each mod's plugin.json and DLL exports. A DLL that declares neither is reported as unknown rather than guessed at.",
+                "Read from each mod's plugin.json and native library exports. A library that declares neither is reported as unknown rather than guessed at.",
             )
             .size(11.0)
             .color(p.muted),

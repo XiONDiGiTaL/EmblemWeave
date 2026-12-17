@@ -3,9 +3,10 @@
 //!
 //! The engine lays every `<mods>/<name>/romfs` over the game's RomFS when the
 //! game starts. A mod folder whose name starts with `_` is skipped, which is
-//! how a mod is switched off. A mod's `exefs/` may hold code mods: DLLs the
-//! engine loads at start (`runtime/include/nxrt/mod_api.h`) and the hook sites
-//! they need (`*.sites`, built in by Build the game; see `sites.rs`).
+//! how a mod is switched off. A mod's `exefs/` (or, for native Linux builds,
+//! `lib/`) may hold code mods: native libraries the engine loads at start
+//! (`runtime/include/nxrt/mod_api.h`) and the hook sites they need (`*.sites`,
+//! built in by Build the game; see `sites.rs`).
 //! `exefs/` patches (`.ips`, `.ips32`, `.pchtxt`) are applied to the launcher's
 //! uncompressed copy of `main` before lifting and compiling; see `patches.rs`.
 //! They are never applied to the user's dump or to the built Windows exe.
@@ -146,7 +147,7 @@ pub struct Abi {
 pub enum Kind {
     /// RomFS content the engine lays over the game's files.
     RomFs,
-    /// An ExeFS code mod: a DLL (and optionally `.sites`) the runtime loads.
+    /// An ExeFS code mod: a native library (and optionally `.sites`) the runtime loads.
     Code,
     /// `.ips` / `.ips32` / `.pchtxt` patches, applied when the game is built.
     Patch,
@@ -204,9 +205,9 @@ impl Kind {
 pub enum Api {
     /// The NXP layer: a `plugin.json` with an ABI, Trinity identities or `nxp.*` interfaces.
     Trinity,
-    /// The runtime's own NxModApi: the DLL exports `nxmod_init` / `nxmod_early`.
+    /// The runtime's own NxModApi: the library exports `nxmod_init` / `nxmod_early`.
     NxMod,
-    /// A DLL whose API nothing in the folder declares.
+    /// A library whose API nothing in the folder declares.
     Unknown,
 }
 
@@ -229,7 +230,7 @@ pub struct Mod {
     pub files: usize,
     pub has_romfs: bool,
     pub has_exefs: bool,
-    /// `exefs/` holds a code mod: a `.dll` or `.sites`.
+    /// `exefs/` or `lib/` holds a code mod: a `.dll`, `.so` or `.sites`.
     pub has_code: bool,
     /// `exefs/` holds `.ips` / `.ips32` / `.pchtxt` patches.
     pub has_patches: bool,
@@ -237,7 +238,7 @@ pub struct Mod {
     pub plugin: Option<Plugin>,
     /// What the folder contains, from its files.
     pub kind: Kind,
-    /// How its DLL talks to the runtime, when it has one.
+    /// How its library talks to the runtime, when it has one.
     pub api: Api,
     /// `plugin.json` at the top of the folder (metadata, not necessarily a plugin).
     pub has_plugin_manifest: bool,
@@ -284,14 +285,14 @@ impl Mod {
 
 /// The runtime environment switch Mod safe mode passes to the game process.
 /// The runtime reads `NXRT_FS_DLL_MODS` before `[fs] dll_mods` in `fefw.ini`, so
-/// this disables code-mod DLL loading for one child only. Mod folders, names,
+/// this disables code-mod library loading for one child only. Mod folders, names,
 /// order, archive handling and `fefw.ini` are not changed.
 pub const SAFE_MODE_ENV: (&str, &str) = ("NXRT_FS_DLL_MODS", "0");
 
 /// One-line label for the active launch mode, shared by the UI and reports.
 pub fn mod_safe_mode_label(on: bool) -> &'static str {
     if on {
-        "Mod safe mode: on (no code mod DLLs load; RomFS mods and built patches stay active)"
+        "Mod safe mode: on (no code mods load; RomFS mods and built patches stay active)"
     } else {
         "Mod safe mode: off (enabled code mods load as usual)"
     }
@@ -303,9 +304,10 @@ pub fn safe_mode_skips(list: &[Mod]) -> Vec<&Mod> {
     list.iter().filter(|m| m.has_code && m.enabled).collect()
 }
 
-/// Whether the bytes of a DLL name the runtime's NxModApi entry points or an
-/// `nxp.*` interface. PE export names are stored as plain ASCII in the image,
-/// so this is evidence from the file itself, not a guess from its name.
+/// Whether the bytes of a code library name the runtime's NxModApi entry points
+/// or an `nxp.*` interface. PE export names and ELF dynamic strings are stored
+/// as plain ASCII in the image, so this is evidence from the file itself, not a
+/// guess from its name.
 pub fn dll_api(bytes: &[u8]) -> (bool, bool) {
     let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
     (
@@ -325,7 +327,9 @@ fn read_dlls(exefs: &[PathBuf]) -> (bool, bool) {
         for e in entries.flatten() {
             let p = e.path();
             if !kind(&e).is_some_and(|t| t.is_file())
-                || !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dll"))
+                || !p
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("dll") || x.eq_ignore_ascii_case("so"))
             {
                 continue;
             }
@@ -349,6 +353,58 @@ fn read_dlls(exefs: &[PathBuf]) -> (bool, bool) {
 pub fn exefs_dirs(path: &Path) -> Vec<PathBuf> {
     let mut x = Vec::new();
     find_named(path, "exefs", 3, &extras_of(path), &mut x);
+    x
+}
+
+/// Whether a `lib` folder holds a native Linux `.so` code mod: a `.so` that
+/// carries one of the runtime's entry-point names. A game data folder named
+/// `lib` with an ordinary shared library is not a code mod.
+fn lib_has_code(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten().any(|e| {
+                kind(&e).is_some_and(|t| t.is_file())
+                    && e.path()
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("so"))
+                    && std::fs::metadata(e.path()).is_ok_and(|m| m.len() <= 8 * 1024 * 1024)
+                    && std::fs::read(e.path())
+                        .ok()
+                        .is_some_and(|b| crate::modclass::dll_has_entry(&b))
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// The `lib` folders of a mod that hold a native Linux `.so` code mod. The
+/// walk stops at `romfs/` and `exefs/`: a game data folder named `lib` is not
+/// a code mod.
+pub fn lib_dirs(path: &Path) -> Vec<PathBuf> {
+    fn walk(root: &Path, depth: usize, skip: &[String], out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if !kind(&e).is_some_and(|t| t.is_dir()) {
+                continue;
+            }
+            let low = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if low == "lib" {
+                if lib_has_code(&p) {
+                    out.push(p);
+                }
+            } else if depth > 0
+                && low != "romfs"
+                && low != "exefs"
+                && !skip.iter().any(|s| s.eq_ignore_ascii_case(&low))
+            {
+                walk(&p, depth - 1, &[], out);
+            }
+        }
+    }
+    let mut x = Vec::new();
+    walk(path, 3, &extras_of(path), &mut x);
     x
 }
 
@@ -386,6 +442,7 @@ fn extras_of(folder: &Path) -> Vec<String> {
             || low == "__macosx"
             || low == "romfs"
             || low == "exefs"
+            || (low == "lib" && lib_has_code(&folder.join("lib")))
             || low == "plugin.json"
             || low == "emblemweave.json"
         {
@@ -428,7 +485,7 @@ fn exefs_has_patches(dir: &Path) -> bool {
 }
 
 /// An `exefs` folder that holds a file the launcher never installs: an
-/// executable, a script, or a DLL (which may lack an entry point).
+/// executable, a script, or a library (which may lack an entry point).
 fn exefs_has_unsupported(dir: &Path) -> bool {
     std::fs::read_dir(dir)
         .map(|d| {
@@ -441,9 +498,9 @@ fn exefs_has_unsupported(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// An `exefs` folder that holds a code mod for this engine (a DLL or hook sites).
+/// An `exefs` folder that holds a code mod for this engine (a native library or hook sites).
 pub fn is_code_exefs(dir: &Path) -> bool {
-    exefs_has(dir, &["dll", "sites"])
+    exefs_has(dir, &["dll", "so", "sites"])
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -513,7 +570,8 @@ pub fn list(mods: &Path) -> Vec<Mod> {
         let extras = extras_of(&path);
         find_named(&path, "romfs", 3, &extras, &mut r);
         find_named(&path, "exefs", 3, &extras, &mut x);
-        let has_code = x.iter().any(|d| is_code_exefs(d));
+        let l = lib_dirs(&path);
+        let has_code = x.iter().any(|d| is_code_exefs(d)) || !l.is_empty();
         let has_patches = x.iter().any(|d| exefs_has_patches(d));
         let has_plugin_manifest = path.join("plugin.json").is_file();
         let has_mod_manifest = path.join("emblemweave.json").is_file();
@@ -522,7 +580,9 @@ pub fn list(mods: &Path) -> Vec<Mod> {
             .and_then(|t| serde_json::from_str::<Plugin>(&t).ok())
             .filter(|p| !p.id.is_empty() || !p.name.is_empty() || !p.version.is_empty());
         let (nxmod, nxp) = if has_code {
-            read_dlls(&x)
+            let (a, b) = read_dlls(&x);
+            let (c, d) = read_dlls(&l);
+            (a || c, b || d)
         } else {
             (false, false)
         };
@@ -1452,7 +1512,7 @@ const ROMFS_TOP: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     pub mods: Vec<String>,
-    /// A mod with only hook sites or a DLL and no RomFS.
+    /// A mod with only hook sites or a native library and no RomFS.
     pub exefs_only: bool,
     /// A mod with only ExeFS patches and no RomFS or code.
     pub patch_only: bool,
@@ -1477,7 +1537,7 @@ pub struct Installed {
     /// copy was kept in the mod folder, where the mod may not read it.
     pub dropped: Vec<String>,
     /// The new copy was installed switched off because this mod, already on,
-    /// is the same one (the same GameBanana mod, or a code mod with a DLL of
+    /// is the same one (the same GameBanana mod, or a code mod with a library of
     /// the same name): two copies switched on would both load.
     pub off_for: Option<String>,
     /// The new copy was installed switched off because it cannot work here:
@@ -1809,7 +1869,12 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     }
     let mut exefs = Vec::new();
     find_named(staged, "exefs", 4, &[], &mut exefs);
+    // Native Linux packages may put their code mod in `lib/*.so` (the layout
+    // Trinity's Linux payload uses). Install it under `exefs/`, where the
+    // runtime loads `.so` files on every platform layout.
+    exefs.extend(lib_dirs(staged));
     exefs.sort();
+    exefs.dedup();
     let code: Vec<PathBuf> = exefs.iter().filter(|e| is_code_exefs(e)).cloned().collect();
     let patches: Vec<PathBuf> = exefs
         .iter()
@@ -1930,7 +1995,9 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
             paths.dedup();
             // An NRO plugin only runs on an emulator's plugin loader.
             let nro = if names.iter().any(|n| n.ends_with(".nro"))
-                && !names.iter().any(|n| n.ends_with(".dll"))
+                && !names
+                    .iter()
+                    .any(|n| n.ends_with(".dll") || n.ends_with(".so"))
             {
                 -3
             } else {
@@ -2044,22 +2111,22 @@ fn free_name(mods: &Path, want: &str) -> String {
     name
 }
 
-/// The DLL file names in an `exefs` folder, lowercase. Two code mods that
-/// ship the same one are most likely two copies of one mod.
+/// The code library file names in an `exefs` or `lib` folder, lowercase. Two
+/// code mods that ship the same one are most likely two copies of one mod.
 fn dll_names(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .map(|d| {
             d.flatten()
                 .filter(|e| kind(e).is_some_and(|t| t.is_file()))
                 .map(|e| e.file_name().to_string_lossy().to_lowercase())
-                .filter(|n| n.ends_with(".dll"))
+                .filter(|n| n.ends_with(".dll") || n.ends_with(".so"))
                 .collect()
         })
         .unwrap_or_default()
 }
 
 /// A switched-on mod in `mods` that a new copy would load beside: the same
-/// file of the same GameBanana mod, else a code mod with a DLL of the same
+/// file of the same GameBanana mod, else a code mod with a library of the same
 /// name. Its title. The page id alone is not enough, as a page can hold two
 /// mods: the file names must be of one family too (`family`), unless either
 /// copy's file is not known.
@@ -2083,6 +2150,7 @@ fn already_on(mods: &Path, gb: Option<u64>, file_name: &str, dlls: &[String]) ->
         let same_dll = !dlls.is_empty()
             && exefs_dirs(&path)
                 .iter()
+                .chain(lib_dirs(&path).iter())
                 .any(|x| dll_names(x).iter().any(|n| dlls.contains(n)));
         let title = || {
             info.clone()
@@ -2100,16 +2168,21 @@ fn already_on(mods: &Path, gb: Option<u64>, file_name: &str, dlls: &[String]) ->
     same_code
 }
 
-/// Code mods switched on together that ship a DLL of the same name: both
-/// load, most likely two copies of one mod. One entry per DLL, as
-/// `exefs/<name>.dll`.
+/// Code mods switched on together that ship a library of the same name: both
+/// load, most likely two copies of one mod. One entry per library, as
+/// `exefs/<name>.dll`, `exefs/<name>.so` or `lib/<name>.so`.
 pub fn code_clashes(list: &[Mod]) -> Vec<Conflict> {
     use std::collections::BTreeMap;
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for m in list.iter().filter(|m| m.enabled && m.has_code) {
         let mut names: Vec<String> = exefs_dirs(&m.path)
             .iter()
-            .flat_map(|x| dll_names(x))
+            .flat_map(|x| dll_names(x).into_iter().map(|n| format!("exefs/{n}")))
+            .chain(
+                lib_dirs(&m.path)
+                    .iter()
+                    .flat_map(|x| dll_names(x).into_iter().map(|n| format!("lib/{n}"))),
+            )
             .collect();
         names.sort();
         names.dedup();
@@ -2119,10 +2192,7 @@ pub fn code_clashes(list: &[Mod]) -> Vec<Conflict> {
     }
     seen.into_iter()
         .filter(|(_, mods)| mods.len() > 1)
-        .map(|(dll, mods)| Conflict {
-            file: format!("exefs/{dll}"),
-            mods,
-        })
+        .map(|(file, mods)| Conflict { file, mods })
         .collect()
 }
 
@@ -2227,7 +2297,7 @@ fn declared_extras(home: &Path) -> Option<Vec<String>> {
 /// What of a mod's folder is installed besides its `romfs` and `exefs`: the other top-level files and
 /// folders of the folder that directly holds them (never of a folder above it), such as a code mod's
 /// own data folder, README, LICENSE, source. The game and the Mods page read only `romfs`, `exefs` and
-/// the manifest, but a code mod that reads its own folder at run time (a DLL loading `<mod>/data/...`)
+/// the manifest, but a code mod that reads its own folder at run time (a library loading `<mod>/data/...`)
 /// works only if the folder is still there.
 ///
 /// Left out: hidden entries (`.git`...), `__MACOSX`, links and special files, a folder named like the
@@ -2254,6 +2324,7 @@ fn extra_entries(home: &Path, ambiguous: bool) -> Result<Vec<PathBuf>, String> {
             || n == "__MACOSX"
             || low == "romfs"
             || low == "exefs"
+            || (low == "lib" && t.is_dir() && lib_has_code(&e.path()))
             || low == "plugin.json"
             || (low == "emblemweave.json" && !manifest)
             || !(t.is_dir() || t.is_file());
@@ -2319,16 +2390,16 @@ fn find_file_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
     None
 }
 
-/// Whether an `exefs` file is copied with the mod: a DLL with a mod entry
-/// point, hook sites, a supported patch, or the mod's own settings. An
-/// executable, a script or a DLL without an entry point is not.
+/// Whether an `exefs` file is copied with the mod: a native library with a mod
+/// entry point, hook sites, a supported patch, or the mod's own settings. An
+/// executable, a script or a library without an entry point is not.
 fn installable_exefs_file(path: &Path) -> bool {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    if ext == "dll" {
+    if ext == "dll" || ext == "so" {
         return std::fs::read(path)
             .ok()
             .is_some_and(|b| crate::modclass::dll_has_entry(&b));
@@ -3147,7 +3218,7 @@ fn merge_ini(mine: &[u8], theirs: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
     Some((text.into_bytes(), added))
 }
 
-/// The game is running: its mods' DLLs are locked and their files in use.
+/// The game is running: its mods' libraries are locked and their files in use.
 /// Tests never ask the real process list.
 fn game_running() -> bool {
     !cfg!(test) && crate::platform::game_running()
@@ -3335,7 +3406,7 @@ fn place_update(
     }
     let hint = |e: &std::io::Error| {
         if in_use(e) || game_running() {
-            ". If the game is running, close it first: Windows keeps a running mod's DLL locked"
+            ". If the game is running, close it first: the running game keeps its library loaded"
         } else {
             ""
         }
@@ -3452,7 +3523,7 @@ pub fn shared_with(c: &Choice, installed: &[Mod]) -> Vec<(String, usize)> {
 /// archive offering variants), they are installed as `finish` installs them:
 /// platform builds with only the recommended one switched on, optional parts
 /// all switched on.
-/// A code mod's `exefs` (a DLL or hook sites) next to a `romfs` goes with it;
+/// A code mod's `exefs` (a native library or hook sites) next to a `romfs` goes with it;
 /// a code mod without a `romfs` is a mod of its own. The Mods page asks
 /// which variant to install instead (`prepare` + `finish`).
 #[cfg(test)]
@@ -5203,6 +5274,8 @@ mod tests {
         // fixtures carry the name the runtime looks for.
         let body: &[u8] = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
             b"MZ\0\0nxp_get_plugin\0\0"
+        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("so")) {
+            b"\x7fELF\0\0nxmod_init\0\0"
         } else {
             b"x"
         };
@@ -9206,6 +9279,70 @@ mod tests {
         std::fs::write(pack.join("exefs/random.dll"), b"MZ not a mod").unwrap();
         let e = prepare(&pack, Info::default()).unwrap_err();
         assert!(e.contains("no mod entry point"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A native Linux `.so` with an entry point installs as a code mod and is
+    /// read back as NxModApi, just like a Windows DLL.
+    #[test]
+    fn a_so_code_mod_installs_and_is_listed() {
+        let root = temp("so-mod");
+        let pack = root.join("Native");
+        write(&pack.join("exefs/Native.so"));
+        let p = prepare(&pack, Info::default()).unwrap();
+        assert_eq!(p.choices[0].report.kind_label(), "Code mod");
+        let mods = root.join("mods");
+        finish(&p, &[0], &mods).unwrap();
+        assert!(mods.join("Native/exefs/Native.so").is_file());
+        let l = list(&mods);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].has_code);
+        assert_eq!(l[0].api, Api::NxMod);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A `.so` without an entry point is refused, not installed as a code mod.
+    #[test]
+    fn a_so_without_an_entry_point_is_refused() {
+        let root = temp("bad-so");
+        let pack = root.join("Tool");
+        std::fs::create_dir_all(pack.join("exefs")).unwrap();
+        std::fs::write(pack.join("exefs/random.so"), b"\x7fELF not a mod").unwrap();
+        let e = prepare(&pack, Info::default()).unwrap_err();
+        assert!(e.contains("no mod entry point"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The Linux Trinity layout (`lib/libTrinity.so`) is recognized as a code
+    /// mod even though it has no `exefs/` folder.
+    #[test]
+    fn a_lib_so_mod_is_listed_as_code() {
+        let root = temp("lib-so");
+        let mods = root.join("mods");
+        write(&mods.join("TrinityCore/lib/libTrinity.so"));
+        let l = list(&mods);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].has_code);
+        assert_eq!(l[0].api, Api::NxMod);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A package that ships `lib/*.so` installs it under `exefs/`, where the
+    /// runtime loads native code mods, and does not duplicate it as an extra.
+    #[test]
+    fn a_lib_so_package_installs_as_code() {
+        let root = temp("lib-package");
+        let pack = root.join("Native");
+        write(&pack.join("lib/Native.so"));
+        let p = prepare(&pack, Info::default()).unwrap();
+        assert_eq!(p.choices[0].report.kind_label(), "Code mod");
+        let mods = root.join("mods");
+        finish(&p, &[0], &mods).unwrap();
+        assert!(mods.join("Native/exefs/Native.so").is_file());
+        assert!(!mods.join("Native/lib").exists());
+        let l = list(&mods);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].has_code);
         let _ = std::fs::remove_dir_all(root);
     }
 

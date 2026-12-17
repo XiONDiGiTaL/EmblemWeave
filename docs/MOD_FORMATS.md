@@ -31,11 +31,11 @@ parts. Each part is found by its folder:
 | Part | Where | What it is |
 | --- | --- | --- |
 | RomFS | `romfs/` anywhere in the package | Game files the engine lays over its own |
-| Code | `exefs/*.dll`, `exefs/*.sites` | A DLL the runtime loads, or hook sites the build needs |
+| Code | `exefs/*.dll`, `exefs/*.so`, `lib/*.so`, `exefs/*.sites` | A native library the runtime loads (`.dll` on Windows, `.so` on Linux), or hook sites the build needs |
 | Patch | `exefs/*.ips`, `*.ips32`, `*.pchtxt` (also in subfolders) | A patch the build applies to its copy of `main` |
 
-A package with `romfs/` only is a **RomFS** mod. A package with a DLL or hook
-sites only is a **code mod**. A package with patches only is a **patch** mod. A
+A package with `romfs/` only is a **RomFS** mod. A package with a native library
+or hook sites only is a **code mod**. A package with patches only is a **patch** mod. A
 package with more than one part is **RomFS + code**: the launcher installs all
 its parts into one mod folder, because they are meant to work together.
 
@@ -51,19 +51,22 @@ folder (`MyMod/romfs/…`) works.
 
 ## Code mods
 
-- A `*.dll` in `exefs/` is a code mod **only** when it carries one of the
-  runtime's entry-point export names: `nxp_get_plugin`, `nxmod_init` or
-  `nxmod_early`. A DLL without one is listed in the review as not installed and
-  is never copied into the mod folder.
+- A `*.dll` in `exefs/`, or a `*.so` in `exefs/` or `lib/`, is a code mod
+  **only** when it carries one of the runtime's entry-point export names:
+  `nxp_get_plugin`, `nxmod_init` or `nxmod_early`. A library without one is
+  listed in the review as not installed and is never copied into the mod folder.
+  A package's `lib/*.so` is installed under `exefs/`, where the runtime loads it.
 - An `*.exe`, `*.bat`, `*.cmd`, `*.com`, `*.msi`, `*.ps1`, `*.sh`, `*.py`,
-  `*.js`, `*.elf`, `*.so` or `*.nro` is never installed and never run, wherever
-  it sits in the package.
+  `*.js`, `*.elf` or `*.nro` is never installed and never run, wherever it sits
+  in the package. A `.so` without a mod entry point is refused the same way.
 - `*.sites` files are hook sites: installing them asks for the game to be built
   again.
-- A code mod's own settings beside its DLL (`config.json`, `quick.ini`, …) are
-  copied with it; they are not classified as parts.
+- A code mod's own settings beside its library (`config.json`, `quick.ini`, …)
+  are copied with it; they are not classified as parts.
 - An `*.nro` is not a code mod for this runtime: it runs only on an emulator's
   plugin loader, and the review says so.
+- A Windows `.dll` is loaded only by the Windows runtime. The native Linux
+  runtime loads ELF `.so` builds; see `docs/NATIVE_PLUGIN_ABI.md`.
 
 ## Patches and game builds
 
@@ -113,8 +116,8 @@ Imported packages are untrusted input:
   GameBanana downloads.
 - A folder's tree is walked without following links, so a link cannot pull a
   file from outside the package into a mod.
-- Only the parts above are copied. Executables, scripts and DLLs without an
-  entry point stay in the package.
+- Only the parts above are copied. Executables, scripts and libraries without
+  an entry point stay in the package.
 - A patch is copied and applied by the build's own patcher; it is never run as a
   program.
 - A malformed archive or an unusable package fails with a message in the page,
@@ -125,7 +128,7 @@ Imported packages are untrusted input:
 1. Make a folder named after the mod.
 2. Put game files under `romfs/`, keeping the paths the game uses
    (`romfs/Msg/USen/Chapter.msbt.zst`).
-3. Put code under `exefs/`: a DLL with an entry point, `.sites`, or patches
+3. Put code under `exefs/` (or `lib/` for a Linux `.so`): a native library with an entry point, `.sites`, or patches
    named after the build.
 4. Optionally add `emblemweave.json` at the root for the name, version, author
    and source:

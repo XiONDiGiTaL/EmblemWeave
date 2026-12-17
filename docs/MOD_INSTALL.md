@@ -30,7 +30,7 @@ harmless. Recognised, in the same terms the Mods page shows:
 - **RomFS mods** — a `romfs/` folder, or the game's own RomFS top folders (`Character`, `Sound`, `GameData`, …) at the
   top of the mod.
 - **Code mods** — one or more `exefs/*.dll` exports (`nxmod_init`), optionally with `exefs/*.sites` declaring the hook
-  sites the DLL needs.
+  sites the library needs.
 - **ExeFS patches** — `exefs/*.sites`, `.ips`, `.ips32`, `.pchtxt` files, which apply when the game is built.
 - **Combined mods** — RomFS and code together, which is what most gameplay mods are.
 - **One archive holding several mods** (`Mod/enable/…`, `Mod/disable/…`, platform folders) — the launcher offers the
@@ -56,14 +56,14 @@ installed as an empty folder.
    On an error, every folder that install had made is removed again.
 
 An installed mod is a folder under the mods folder, switched on unless its name starts with `_`. Nothing in the archive
-is executed: DLLs are only loaded by the game, at its next start.
+is executed: code libraries are only loaded by the game, at its next start.
 
 ## Dependencies and compatibility
 
 - **EmblemWeave and game build** — the `.sites` file in a code mod names the build ID of the `main` its hook sites
   belong to. Sites for another build ID are left out instead of applied to the wrong code, and a `.sites` line that
   does not name a site inside `main`'s code stops the build with the file and line.
-- **Trinity / NxModApi** — a DLL is loaded only by a game built with the matching runtime; the runtime checks
+- **Trinity / NxModApi** — a native library (`.dll` on Windows, `.so` on Linux) is loaded only by a game built with the matching runtime; the runtime checks
   `api->version` and the mod declines cleanly when it is too old. Trinity is bundled, so a Trinity-using code mod needs
   no separate install.
 - **Declared requirements** — a GameBanana page's requirements are read when installing from GameBanana, not from a
@@ -74,7 +74,7 @@ is executed: DLLs are only loaded by the game, at its next start.
 ## Conflicts, updates and rollback
 
 - **Existing files** — the conflict scan on the Mods page lists files two switched-on mods both ship, and install
-  warnings name a DLL two code mods share. A shared asset is composed rather than left to name order: the page runs
+  warnings name a library two code mods share. A shared asset is composed rather than left to name order: the page runs
   Trinity's `trinity-modweave` on the game's own copy and each mod's copy, and shows the result there — every
   applied change and the mod that made it, or the engine's reason for refusing — instead of the old last-mod-wins
   warning. The launcher ships the tool: it writes it to the data folder's `tools\trinity-modweave`
@@ -111,14 +111,14 @@ only passes through. Removing or adding sites does.
 ## Checking whether a code mod ran
 
 After a launch, the runtime writes `fefw.mods.json` beside `fefw.log` in the run folder (a game started by hand from its
-build folder writes it beside `fefw.exe`). It describes what the launch found and what each code-mod DLL did, not what
+build folder writes it beside `fefw.exe`). It describes what the launch found and what each code-mod library did, not what
 the mod is meant to do:
 
 - `phase` is `loaded` until `nxmod_init` has run, then `started`; `sites` and `sites_known` say how many hook sites the
   built executable was lifted with;
 - every row carries the mod's `folder`, its `dll`, and a `status`: `started`, `waiting` (`nxmod_init` not run yet),
   `declined` (the mod returned an error), `declined-at-load` (`nxmod_early` returned an error, so `nxmod_init` was not
-  called) or `failed` (the DLL did not load, with `error` naming why);
+  called) or `failed` (the library did not load, with `error` naming why);
 - a row also lists the `early` and `init` return codes, the `hooks` it registered by kind, the `panels` it added, and
   `missing_sites`: sites the mod lists that this build has no site for, so they never run (`-1` when unknown).
 

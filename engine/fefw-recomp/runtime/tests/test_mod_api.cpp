@@ -15,6 +15,7 @@
 #include "nxrt/log.h"
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
+#include "nxrt/platform.h"
 #include "nxrt/services_api.h"
 #include "test_framework.h"
 
@@ -207,9 +208,6 @@ NXTEST(bridge_nxp_nxmod) {
 }
 
 NXTEST(mod_binaries) {
-#ifndef _WIN32
-    nxtest::skip("the fixture mod is a Windows DLL");
-#else
 #ifdef NXRT_TEST_MOD_PATH
     NxModApi api{};
     nxrt::services::modapi::make_mod_api(&api, 0x7100000000ull);
@@ -225,27 +223,95 @@ NXTEST(mod_binaries) {
     CHECK(api.get_interface != nullptr);
 
     const std::filesystem::path path(std::string(NXRT_TEST_MOD_PATH));
+#ifdef _WIN32
     HMODULE dll = LoadLibraryExW(path.wstring().c_str(), nullptr,
                                  LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     CHECK_MSG(dll != nullptr, "LoadLibraryExW failed: " + std::to_string(GetLastError()));
+#else
+    void* dll = nxrt::platform::library_open(path.string().c_str());
+    CHECK_MSG(dll != nullptr, "dlopen failed: " + path.string());
+#endif
     REQUIRE(dll != nullptr);
 
     using InitFn = int (*)(const NxModApi*, const char*);
+#ifdef _WIN32
     const auto v3 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init_v3"));
     const auto v4 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init"));
     const auto v6 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init_v6"));
+#else
+    const auto v3 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init_v3"));
+    const auto v4 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init"));
+    const auto v6 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init_v6"));
+#endif
     CHECK(v3 != nullptr);
     CHECK(v4 != nullptr);
     CHECK(v6 != nullptr);
     if (v3) CHECK_EQ(v3(&api, ""), 0);   // a version-3 mod sees its members where it left them
     if (v4) CHECK_EQ(v4(&api, ""), 0);   // a version-4 mod never reads the new member
     if (v6) CHECK_EQ(v6(&api, ""), 0);   // a version-6 mod gets the bridge and only this host's names
+#ifdef _WIN32
     FreeLibrary(dll);
+#else
+    nxrt::platform::library_close(dll);
+#endif
 #else
     nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
 #endif
+}
+
+#ifndef _WIN32
+// The Linux loader path end to end: a real .so built against nxrt/mod_api.h is discovered in a mod's exefs/,
+// opened with dlopen, and its nxmod_init export is found. The fixture's nxmod_init is called directly in
+// mod_binaries above; here the loader's own scan and report are checked.
+NXTEST(a_linux_so_mod_loads_through_the_loader) {
+#ifdef NXRT_TEST_MOD_PATH
+    using namespace nxrt;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+        ("nxrt-so-mod-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::filesystem::remove_all(root, ec);
+    const std::filesystem::path exefs = root / "mods" / "SoMod" / "exefs";
+    const std::filesystem::path lib = root / "mods" / "LibMod" / "lib";
+    std::filesystem::create_directories(exefs, ec);
+    std::filesystem::create_directories(lib, ec);
+    REQUIRE(!ec);
+    const std::filesystem::path fixture(std::string(NXRT_TEST_MOD_PATH));
+    std::filesystem::copy_file(fixture, exefs / "SoMod.so", std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+    std::filesystem::copy_file(fixture, lib / "LibMod.so", std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+
+    const std::filesystem::path log = root / "fefw.log";
+    LogOptions o;
+    const std::string log_text = log.string();
+    o.path = log_text.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", (root / "mods").string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+    const std::string report_path = services::modapi::mods_report_path();
+    std::ifstream in(report_path, std::ios::binary);
+    const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    config_set("fs", "mods", saved_mods.c_str());
+    log_shutdown();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    std::filesystem::remove_all(root, ec);
+
+    CHECK(report.find("\"folder\":\"SoMod\"") != std::string::npos);
+    CHECK(report.find("\"dll\":\"SoMod/SoMod.so\"") != std::string::npos);
+    CHECK(report.find("\"folder\":\"LibMod\"") != std::string::npos);
+    CHECK(report.find("\"dll\":\"LibMod/LibMod.so\"") != std::string::npos);
+    CHECK(report.find("\"status\":\"waiting\"") != std::string::npos);
+    CHECK(report.find("\"error\"") == std::string::npos);
+#else
+    nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
 #endif
 }
+#endif
 
 namespace {
 

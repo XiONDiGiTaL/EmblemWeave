@@ -1,5 +1,5 @@
 //! The engine's mods report: `fefw.mods.json` beside the runtime's `fefw.log`
-//! in the run folder, written when the code mod DLLs are loaded and again once
+//! in the run folder, written when the code mod libraries are loaded and again once
 //! their `nxmod_init` has run. The Mods page shows it, so a mod that installs
 //! and starts but changes nothing can be told apart from one that never ran,
 //! without reading the log.

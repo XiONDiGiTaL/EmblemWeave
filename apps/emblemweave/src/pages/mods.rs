@@ -313,7 +313,7 @@ struct Scan {
     /// (`retranslation::findings`): both variants on, another game build, or
     /// the release's code patch missing.
     retranslation: Vec<crate::retranslation::Finding>,
-    /// Code mods switched on together that ship a DLL of the same name.
+    /// Code mods switched on together that ship a library of the same name.
     code_clashes: Vec<mods::Conflict>,
     /// The build's view of code mods, computed with the scan. These checks read
     /// the game's build ID and every mod's `.sites` files, so leaving them in
@@ -327,7 +327,7 @@ struct Scan {
     /// Settings button opens them. Read with the scan, never per frame.
     settings: HashMap<PathBuf, Vec<String>>,
     /// The game is running (read with the scan, not on every frame): updates
-    /// wait, and code mods, whose DLLs it holds, stay as they are.
+    /// wait, and code mods, whose libraries it holds, stay as they are.
     running: bool,
 }
 
@@ -1562,14 +1562,14 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             Tone::Warn,
             "Code mods were off in that run",
             if app.config.mod_safe_mode {
-                "Mod safe mode is on: the runtime loaded no code mod (exefs/*.dll), including Trinity Core."
+                "Mod safe mode is on: the runtime loaded no code mod (exefs/*.dll or *.so), including Trinity Core."
             } else {
-                "Mod safe mode or [fs] dll_mods = false stopped every code mod (exefs/*.dll) in that run."
+                "Mod safe mode or [fs] dll_mods = false stopped every code mod (exefs/*.dll or *.so) in that run."
             },
         );
     } else if report.mods.is_empty() {
         ui.label(
-            RichText::new("No code mods (exefs/*.dll) were loaded in that run.")
+            RichText::new("No code mods (exefs/*.dll or *.so) were loaded in that run.")
                 .size(12.5)
                 .color(p.muted),
         );
@@ -2061,7 +2061,7 @@ fn pump_updates(ui: &mut Ui) {
         let (name, id) = (old.info.title.clone(), m.id);
         let target = old.clone();
         let slot = spawn(move || {
-            // The game holds its code mods' DLLs: nothing can be replaced while it runs.
+            // The game holds its code mods' libraries: nothing can be replaced while it runs.
             if crate::platform::game_running() {
                 return Err("Close the game to update".into());
             }
@@ -3152,7 +3152,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let changed = widgets::toggle(ui, &p, &mut safe)
                 .on_hover_text(crate::i18n::tr(
-                    "Starts the game with no code mods loaded (exefs/*.dll, including Trinity Core). RomFS mods, built patches and mod folders are not changed.",
+                    "Starts the game with no code mods loaded (exefs/*.dll or *.so, including Trinity Core). RomFS mods, built patches and mod folders are not changed.",
                 ))
                 .changed();
             ui.label(RichText::new("Mod safe mode").font(theme::semibold(13.5)).color(p.ink));
@@ -3180,7 +3180,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.label(
             RichText::new(if app.config.mod_safe_mode {
                 format!(
-                    "Mod safe mode is on. The next Play loads no code mod DLLs ({safe_code_mods} enabled code mod{} skipped, including Trinity Core). RomFS mods and built patches stay active. No mod folder is renamed, switched off or reordered; turn this off to load code mods again.",
+                    "Mod safe mode is on. The next Play loads no code mods ({safe_code_mods} enabled code mod{} skipped, including Trinity Core). RomFS mods and built patches stay active. No mod folder is renamed, switched off or reordered; turn this off to load code mods again.",
                     if safe_code_mods == 1 { "" } else { "s" }
                 )
             } else {
@@ -3349,7 +3349,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let removing = app.mods_ui.removing(m);
             ui.horizontal(|ui| {
                 let mut on = m.enabled;
-                // The running game holds a switched-on code mod's DLL: its folder cannot be renamed or
+                // The running game holds a switched-on code mod's library: its folder cannot be renamed or
                 // moved. One switched on now would only load when the game starts again.
                 let held = running && m.has_code;
                 // Trinity Core is the bundled runtime component: switching it off
@@ -3366,7 +3366,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else if runtime {
                         "Trinity Core ships with EmblemWeave and stays loaded for the code mods that use it"
                     } else if m.enabled {
-                        "Close the game first: it holds this code mod's DLL"
+                        "Close the game first: it holds this code mod's library"
                     } else {
                         "Close the game first: code mods load when the game starts"
                     })
@@ -3485,7 +3485,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         } else if runtime {
                             "Trinity Core is part of EmblemWeave; it is restored on every start rather than removed"
                         } else {
-                            "Close the game first: it holds this code mod's DLL"
+                            "Close the game first: it holds this code mod's library"
                         },
                     )
                     .clicked()
@@ -3549,7 +3549,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(6.0);
-        ui.label(crate::i18n::text("Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is a DLL that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: Windows keeps a running mod's DLL locked.").size(12.5).color(p.muted));
+        ui.label(crate::i18n::text("Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is a native library (.dll on Windows, .so on Linux) that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: the running game keeps its library loaded.").size(12.5).color(p.muted));
     });
 
     widgets::section(ui, &p, "Runtime", |ui| runtime_section(app, ui, &p));
@@ -3608,8 +3608,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 Tone::Warn,
-                &format!("{} code DLL{} loaded twice", clashes.len(), if clashes.len() == 1 { "" } else { "s" }),
-                "These switched-on code mods ship a DLL of the same name, most likely two copies of one mod, and both load. Switch one off.",
+                &format!("{} code mod librar{} loaded twice", clashes.len(), if clashes.len() == 1 { "y" } else { "ies" }),
+                "These switched-on code mods ship a library of the same name, most likely two copies of one mod, and both load. Switch one off.",
             );
             egui::Grid::new("code-clash-grid")
                 .num_columns(2)
@@ -3854,7 +3854,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let want = app.config.profiles[i].enabled.clone();
             let wanted = |m: &Mod| want.iter().any(|w| w.eq_ignore_ascii_case(&m.name));
             // A mod being updated or removed keeps its state until that is done, and while the
-            // game runs no code mod is switched: it holds a switched-on one's DLL, and one
+            // game runs no code mod is switched: it holds a switched-on one's library, and one
             // switched on would only load when the game starts again.
             let busy = |m: &Mod| app.mods_ui.updating(m) || app.mods_ui.removing(m);
             let updating = installed
@@ -4643,7 +4643,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Mods are made by their authors and installed as they are; code mods made for this engine (a DLL in exefs) load at start, but .ips / .pchtxt patches cannot apply.").size(12.5).color(p.muted));
+        ui.label(RichText::new("Mods are made by their authors and installed as they are; code mods made for this engine (a .dll or .so in exefs) load at start, but .ips / .pchtxt patches cannot apply.").size(12.5).color(p.muted));
     });
 
     // After every row on the page: a card opened from the GameBanana list is
