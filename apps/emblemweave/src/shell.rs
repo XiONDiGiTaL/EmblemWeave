@@ -152,6 +152,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let ctx = ui.ctx().clone();
     let width = ctx.content_rect().width();
+    let handheld = app.handheld_ui();
     egui::Panel::top("topbar")
         .exact_size(theme::TOPBAR_HEIGHT)
         .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin {
@@ -232,7 +233,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 ui.add_space(2.0);
-                if rail_toggle(ui, &p, app.config.nav.rail).clicked() {
+                if !handheld && rail_toggle(ui, &p, app.config.nav.rail).clicked() {
                     app.config.nav.rail = !app.config.nav.rail;
                 }
                 let brand_left = ui.min_rect().right() + 3.0;
@@ -280,7 +281,8 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 {
                     goto = Some(Page::Recompile);
                 }
-                if width >= 1250.0
+                if !handheld
+                    && width >= 1250.0
                     && widgets::header_chip(ui, &p, "Tools", &tools.0, tools.1)
                         .on_hover_text(crate::i18n::tr(
                             "Build dependency status · open Requirements",
@@ -319,7 +321,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
                         ui.add_space(8.0);
-                        if width >= 1040.0 {
+                        if !handheld && width >= 1040.0 {
                             ui.label(
                                 crate::i18n::text(concat!(
                                     "v",
@@ -332,7 +334,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                             );
                             ui.add_space(6.0);
                         }
-                        if width >= 1000.0 {
+                        if width >= if handheld { 1180.0 } else { 1000.0 } {
                             // The update control is also the update status: it
                             // checks GitHub when there is nothing ready and opens
                             // the Overview card once a release has been found.
@@ -391,13 +393,15 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                             }
                             ui.add_space(4.0);
                         }
-                        if width >= 900.0
+                        if !handheld
+                            && width >= 900.0
                             && header_action(ui, &p, "SETTINGS", "Appearance and interface options")
                                 .clicked()
                         {
                             goto = Some(Page::Appearance);
                         }
-                        if width >= 950.0
+                        if !handheld
+                            && width >= 950.0
                             && header_action(ui, &p, "HELP", "Quick help, logs and troubleshooting")
                                 .clicked()
                         {
@@ -407,7 +411,8 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                                 Some(Popup::QuickHelp)
                             };
                         }
-                        if width >= 1080.0
+                        if !handheld
+                            && width >= 1080.0
                             && header_action(ui, &p, "WHAT'S NEW", "What changed in this build")
                                 .clicked()
                         {
@@ -417,7 +422,8 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                                 Some(Popup::WhatsNew)
                             };
                         }
-                        if width >= 1400.0
+                        if !handheld
+                            && width >= 1400.0
                             && header_action(
                                 ui,
                                 &p,
@@ -614,6 +620,111 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
 
 /// The status strip is the persistent, compact home for background work. The
 /// Activity button opens the full task list without taking a permanent panel.
+/// The controller-first bottom navigation for the handheld layout. Eight
+/// large tabs cover the frequent tasks; every other page is reachable from
+/// the Handheld page's page grid. Targets are at least 56 points high so
+/// touch and a focus ring work without a mouse.
+pub fn handheld_nav(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.config.theme.palette();
+    let mode = app.config.interface_mode;
+    let tabs = crate::pages::handheld::HANDHELD_TABS;
+    let mut clicked = None;
+    egui::Panel::bottom("handheld-nav")
+        .exact_size(78.0)
+        .resizable(false)
+        .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin {
+            left: 8,
+            right: 8,
+            top: 6,
+            bottom: 6,
+        }))
+        .show(ui, |ui| {
+            let strip = ui.available_rect_before_wrap();
+            if ui.is_rect_visible(strip) {
+                ui.painter()
+                    .hline(strip.x_range(), strip.top(), Stroke::new(1.0_f32, p.line));
+            }
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let visible: Vec<Page> = tabs
+                    .into_iter()
+                    .filter(|page| page.available(mode))
+                    .collect();
+                let count = visible.len().max(1) as f32;
+                let gap = 5.0 * (count - 1.0);
+                let width = ((ui.available_width() - gap) / count).max(56.0);
+                for page in visible {
+                    let selected = app.page == page;
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(width, 63.0), Sense::click());
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let focused = response.has_focus();
+                    let hover = ui
+                        .ctx()
+                        .animate_bool(response.id.with("hh-hover"), response.hovered());
+                    if ui.is_rect_visible(rect) {
+                        let painter = ui.painter();
+                        let fill = if selected {
+                            theme::alpha(p.accent, 38)
+                        } else if hover > 0.0 {
+                            theme::alpha(p.accent, (14.0 * hover) as u8)
+                        } else {
+                            theme::alpha(p.panel_hi, 110)
+                        };
+                        painter.rect_filled(rect, CornerRadius::same(12), fill);
+                        painter.rect_stroke(
+                            rect,
+                            CornerRadius::same(12),
+                            Stroke::new(
+                                1.0_f32,
+                                if selected {
+                                    theme::alpha(p.accent, 185)
+                                } else {
+                                    p.line
+                                },
+                            ),
+                            StrokeKind::Inside,
+                        );
+                        if focused {
+                            painter.rect_stroke(
+                                rect.expand(2.0),
+                                CornerRadius::same(14),
+                                Stroke::new(1.5_f32, p.accent_hi),
+                                StrokeKind::Outside,
+                            );
+                        }
+                        let color = if selected {
+                            p.accent_hi
+                        } else if hover > 0.0 {
+                            p.ink
+                        } else {
+                            p.body
+                        };
+                        let icon_rect = Rect::from_center_size(
+                            Pos2::new(rect.center().x, rect.top() + 21.0),
+                            Vec2::splat(18.0),
+                        );
+                        page.paint_icon(painter, icon_rect, color);
+                        painter.text(
+                            Pos2::new(rect.center().x, rect.top() + 45.0),
+                            egui::Align2::CENTER_CENTER,
+                            crate::i18n::tr(crate::pages::handheld::tab_label(page)),
+                            theme::semibold(10.5),
+                            color,
+                        );
+                    }
+                    let response = response.on_hover_text(crate::i18n::tr(page.label()));
+                    if response.clicked() {
+                        clicked = Some(page);
+                    }
+                }
+            });
+        });
+    if let Some(page) = clicked {
+        app.open(page);
+    }
+}
+
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let ctx = ui.ctx().clone();

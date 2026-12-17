@@ -16,19 +16,24 @@ mod cheats;
 mod compat;
 mod compat_runtime;
 mod config;
+mod controller;
 mod cpu;
 mod crash;
 mod crash_report;
 mod deps;
 mod desktop_entry;
+mod device;
 mod discord;
 mod dlc;
 mod engine;
 #[cfg(windows)]
 mod exe_icon;
+mod extensions;
 mod fonts;
 mod gamedata;
+mod gamescope;
 mod gpu;
+mod handheld;
 mod hostimport;
 mod i18n;
 mod ingame;
@@ -185,6 +190,9 @@ pub enum Confirm {
     /// Decoded segment files already exist. Replacing them is allowed only
     /// after the new files pass validation.
     ReplaceDecoded,
+    /// Put back the Graphics and Performance snapshot from before the first
+    /// handheld or extension profile application.
+    RestoreHandheld,
 }
 
 /// The master volume to keep after an above-100% warning: the requested boost when accepted,
@@ -316,6 +324,30 @@ pub struct App {
     minimize_after_play: bool,
     /// The always-on-top card shown while the game is booting.
     pub startup: startup_overlay::StartupOverlay,
+    /// Detected platform, session and device signals, refreshed periodically.
+    pub device: device::DeviceProfile,
+    device_checked: Instant,
+    /// Built-in and user extension entries plus their last discovery log.
+    pub extensions: extensions::Registry,
+    /// `--handheld` / `--desktop`: a per-run override of the saved mode.
+    pub force_handheld: Option<bool>,
+    /// Controller-first navigation state machine and its monotonic clock.
+    pub controller_nav: controller::Nav,
+    controller_clock: Instant,
+    /// Time of the last controller action, used to poll faster while the
+    /// player is actively navigating and slower when a desktop pad is idle.
+    controller_last_action: Duration,
+    pub controller_connected: bool,
+    /// Pages visited before the current one, for controller Back.
+    pub nav_history: Vec<Page>,
+    /// The user extension waiting for a second Remove click on the Handheld page.
+    pub remove_extension_armed: Option<String>,
+    /// Ask the next frame for Tab after a controller page change or dialog.
+    focus_reset: bool,
+    /// Overlay state from the last frame, so closing a dialog can return
+    /// keyboard/controller focus to the control that opened it.
+    overlay_was_open: bool,
+    focus_before_overlay: Option<egui::Id>,
     /// When the last redraw started, for the frame cap in `update`.
     last_frame: Instant,
 }
@@ -443,6 +475,9 @@ impl App {
         // The compatibility tool travels the same way, on every platform: the Mods page runs it to
         // describe a package, so a clean install needs no Trinity build for that either.
         let compat_tool = compat::ensure_installed();
+        let device = crate::device::detect();
+        let extensions =
+            crate::extensions::Registry::discover(Config::dir(), &config.extensions, &device);
         let mut app = App {
             stale_build_cache: None,
             stale_build_cached_at: None,
@@ -509,6 +544,19 @@ impl App {
             nav_last: None,
             minimize_after_play: false,
             startup: Default::default(),
+            device,
+            device_checked: Instant::now(),
+            extensions,
+            force_handheld: None,
+            controller_nav: controller::Nav::new(),
+            controller_clock: Instant::now(),
+            controller_last_action: Duration::ZERO,
+            controller_connected: false,
+            nav_history: Vec::new(),
+            remove_extension_armed: None,
+            focus_reset: false,
+            overlay_was_open: false,
+            focus_before_overlay: None,
             last_frame: Instant::now(),
         };
         #[cfg(windows)]
@@ -567,6 +615,8 @@ impl App {
             match a.as_str() {
                 "--boot-test" => app.boot_on_start = true,
                 "--build-engine" => app.build_on_start = true,
+                "--handheld" => app.force_handheld = Some(true),
+                "--desktop" => app.force_handheld = Some(false),
                 "--tour" => {
                     app.tour = Some(Instant::now());
                     // The recorded tour visits every page, including the ones
@@ -1449,6 +1499,16 @@ impl App {
                     "Every graphics setting goes back to the value it had before the first Low Memory application. Audio, controls, saves and mods are untouched.",
                     "Restore",
                 ),
+                Confirm::RestoreHandheld if self.config.handheld_profile_drifted() => (
+                    "Restore the settings from before the handheld profile?",
+                    "Graphics or Performance settings changed after the profile was applied. Restoring the saved snapshot replaces those later edits too. Audio, controls, saves and mods are untouched.",
+                    "Restore anyway",
+                ),
+                Confirm::RestoreHandheld => (
+                    "Restore the settings from before the handheld profile?",
+                    "Graphics and Performance return to the values they had before the first handheld or extension profile was applied. Audio, controls, saves and mods are untouched.",
+                    "Restore",
+                ),
                 Confirm::CancelJob(k) => ("Stop this task?", k.title(), "Stop"),
                 Confirm::AudioBoost { .. } => (
                     "Enable boost above 100%?",
@@ -1533,6 +1593,16 @@ impl App {
                                 self.notify("Graphics settings restored from before Low Memory. The next Play writes them.", Tone::Ok);
                             } else {
                                 self.notify("There is no saved pre-Low Memory graphics snapshot to restore.", Tone::Warn);
+                            }
+                        }
+                        Some(Confirm::RestoreHandheld) => {
+                            if self.config.restore_handheld_profile() {
+                                self.notify("Graphics and Performance restored from before the handheld profile. The next Play writes them.", Tone::Ok);
+                            } else {
+                                self.notify(
+                                    "There is no saved handheld profile snapshot to restore.",
+                                    Tone::Warn,
+                                );
                             }
                         }
                         Some(Confirm::CancelJob(kind)) => {
@@ -1894,14 +1964,168 @@ pub fn fmt_count(n: u64) -> String {
 }
 
 impl App {
+    /// Whether the controller-first handheld layout is active this run.
+    pub fn handheld_ui(&self) -> bool {
+        crate::handheld::effective_handheld_ui(
+            self.config.handheld.mode,
+            &self.device,
+            self.force_handheld,
+        )
+    }
+
+    /// Re-read device and session signals now and reload extension dependency
+    /// checks. Used by the Handheld page's Refresh control.
+    pub fn refresh_device(&mut self) {
+        self.device = crate::device::detect_fresh();
+        self.device_checked = Instant::now();
+        self.extensions
+            .reload(&self.config.extensions, &self.device);
+        self.controller_nav.reset();
+    }
+
+    /// Re-run extension discovery after an enable/disable or folder change.
+    pub fn reload_extensions(&mut self) {
+        self.extensions
+            .reload(&self.config.extensions, &self.device);
+    }
+
+    /// Remove a user extension pack after the page's second-click confirmation.
+    pub fn remove_user_extension(&mut self, id: &str) {
+        let result = self
+            .extensions
+            .remove_user(id, &mut self.config.extensions, &self.device);
+        self.remove_extension_armed = None;
+        match result {
+            Ok(message) => self.notify(message, Tone::Ok),
+            Err(error) => self.notify(error, Tone::Bad),
+        }
+    }
+
+    /// True while a modal or floating panel wants Escape/Back first.
+    fn controller_overlay_open(&self) -> bool {
+        self.confirm.is_some()
+            || self.overview_popup.is_some()
+            || self.capture.is_some()
+            || self.show_activity
+            || self.log_ui.popped
+    }
+
+    /// Controller Back: close a dialog if one is open, otherwise pop the page
+    /// history and finally return to Overview. Returns true when the page
+    /// changed.
+    pub fn go_back(&mut self) -> bool {
+        while let Some(previous) = self.nav_history.pop() {
+            if previous != self.page
+                && (previous.available(self.config.interface_mode) || self.handheld_ui())
+            {
+                self.page_epoch = self.page_epoch.wrapping_add(1);
+                self.page = previous;
+                return true;
+            }
+        }
+        if self.page != Page::Overview {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+            self.page = Page::Overview;
+            return true;
+        }
+        false
+    }
+
+    fn controller_pages(&self) -> Vec<Page> {
+        if self.handheld_ui() {
+            crate::pages::handheld::HANDHELD_TABS.to_vec()
+        } else {
+            Page::ALL
+                .into_iter()
+                .filter(|page| page.available(self.config.interface_mode))
+                .collect()
+        }
+    }
+
+    fn handle_controller_action(
+        &mut self,
+        action: crate::controller::Action,
+        ctx: &egui::Context,
+        raw_input: &mut egui::RawInput,
+    ) {
+        use crate::controller::Action;
+        let overlay = self.controller_overlay_open();
+        match action {
+            Action::Back => {
+                if overlay {
+                    raw_input.events.push(crate::controller::key_event(
+                        egui::Key::Escape,
+                        egui::Modifiers::NONE,
+                    ));
+                } else if self.go_back() {
+                    self.focus_reset = true;
+                }
+                ctx.request_repaint();
+            }
+            Action::Menu if !overlay => {
+                let target = if self.page == Page::Handheld {
+                    Page::Overview
+                } else {
+                    Page::Handheld
+                };
+                self.open(target);
+                self.focus_reset = true;
+                ctx.request_repaint();
+            }
+            Action::PreviousPage | Action::NextPage if !overlay => {
+                let list = self.controller_pages();
+                if !list.is_empty() {
+                    let current = list.iter().position(|p| *p == self.page).unwrap_or(0);
+                    let next = if matches!(action, Action::NextPage) {
+                        (current + 1) % list.len()
+                    } else {
+                        (current + list.len() - 1) % list.len()
+                    };
+                    self.open(list[next]);
+                    self.focus_reset = true;
+                    ctx.request_repaint();
+                }
+            }
+            Action::Up
+            | Action::Down
+            | Action::Left
+            | Action::Right
+            | Action::Confirm
+            | Action::Menu
+            | Action::PreviousPage
+            | Action::NextPage => {
+                let has_focus = ctx.memory(|m| m.focused().is_some());
+                // With a dialog open and nothing focused, Confirm starts the
+                // dialog's focus walk instead of activating a control behind it.
+                let keys_action = if overlay && action == Action::Confirm && !has_focus {
+                    Action::Down
+                } else {
+                    action
+                };
+                for (key, modifiers) in crate::controller::navigation_keys(keys_action, has_focus) {
+                    raw_input
+                        .events
+                        .push(crate::controller::key_event(key, modifiers));
+                }
+            }
+        }
+    }
+
     /// Show `page`. An advanced page is an explicit request for Advanced mode, so the rail reveals its siblings instead
     /// of leaving the player on a page Standard does not list. Nothing else changes.
     pub fn open(&mut self, page: Page) {
         if self.page != page {
+            self.nav_history.push(self.page);
+            if self.nav_history.len() > 24 {
+                self.nav_history.remove(0);
+            }
             self.page_epoch = self.page_epoch.wrapping_add(1);
         }
         self.page = page;
-        if !page.available(self.config.interface_mode) {
+        // Direct links reveal Advanced on the desktop rail as before. In the
+        // handheld layout every page is reachable from the Handheld page grid
+        // without changing the saved interface mode.
+        if !page.available(self.config.interface_mode) && !self.handheld_ui() {
             self.config.interface_mode = crate::config::InterfaceMode::Advanced;
         }
     }
@@ -1980,6 +2204,8 @@ impl App {
     pub(crate) fn minimal() -> App {
         let config = Config::default();
         let applied = config.theme;
+        let device = crate::device::DeviceProfile::default();
+        let extensions = crate::extensions::Registry::discover(None, &config.extensions, &device);
         App {
             stale_build_cache: None,
             stale_build_cached_at: None,
@@ -2046,6 +2272,19 @@ impl App {
             nav_last: None,
             minimize_after_play: false,
             startup: Default::default(),
+            device,
+            device_checked: Instant::now(),
+            extensions,
+            force_handheld: None,
+            controller_nav: controller::Nav::new(),
+            controller_clock: Instant::now(),
+            controller_last_action: Duration::ZERO,
+            controller_connected: false,
+            nav_history: Vec::new(),
+            remove_extension_armed: None,
+            focus_reset: false,
+            overlay_was_open: false,
+            focus_before_overlay: None,
             last_frame: Instant::now(),
         }
     }
@@ -2074,6 +2313,13 @@ impl App {
     /// `logic` calls this, which is what keeps it running while eframe 0.36
     /// paints no `ui` for a minimized or occluded window (#8387).
     fn poll_background(&mut self, ctx: &egui::Context) {
+        // Refresh device/session evidence periodically so hotplugged pads and a
+        // changed environment appear without a restart. The file reads are
+        // cheap and unprivileged; extensions reload only on the page button.
+        if self.device_checked.elapsed() >= Duration::from_secs(2) {
+            self.device = crate::device::detect_fresh();
+            self.device_checked = Instant::now();
+        }
         // Poll background-loaded caches.
         self.poll_reuse();
         self.poll_stale_build();
@@ -2198,7 +2444,11 @@ impl eframe::App for App {
         labb::tick(&mut self.lab, &self.config);
         shell::top_bar(self, ui);
         shell::status_bar(self, ui);
-        shell::nav(self, ui);
+        if self.handheld_ui() {
+            shell::handheld_nav(self, ui);
+        } else {
+            shell::nav(self, ui);
+        }
         let p = self.config.theme.palette();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
@@ -2279,7 +2529,90 @@ impl eframe::App for App {
     /// A capture run drives a hover card from `--hover` instead of the mouse:
     /// the real page draws the real card, at the title's (then the card's)
     /// position as the last frame laid it out.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let capture_run = self.screenshot.is_some() || self.tour.is_some();
+        if !capture_run && self.capture.is_none() {
+            // Dialogs request focus on their Close control when they open
+            // (widgets::modal). Remember where focus was before, then put it
+            // back when the last dialog closes so controller navigation
+            // continues from the control the player used.
+            let overlay_now = self.controller_overlay_open();
+            if overlay_now {
+                if !self.overlay_was_open {
+                    // A modal or popup saved its opener before taking focus;
+                    // non-focus-stealing panels fall back to current focus.
+                    self.focus_before_overlay = crate::widgets::take_overlay_focus(ctx)
+                        .or_else(|| ctx.memory(|m| m.focused()));
+                }
+            } else {
+                crate::widgets::clear_overlay_focus(ctx);
+                if self.overlay_was_open {
+                    if let Some(id) = self.focus_before_overlay.take() {
+                        ctx.memory_mut(|m| m.request_focus(id));
+                        self.focus_reset = false;
+                    } else {
+                        self.focus_reset = true;
+                    }
+                }
+            }
+            self.overlay_was_open = overlay_now;
+        }
+        if self.focus_reset && !capture_run && self.capture.is_none() {
+            let overlay = self.controller_overlay_open();
+            let no_focus = ctx.memory(|m| m.focused().is_none());
+            if !overlay || no_focus {
+                raw_input.events.push(crate::controller::key_event(
+                    egui::Key::Tab,
+                    egui::Modifiers::NONE,
+                ));
+                self.focus_reset = false;
+            }
+        }
+        let nav_enabled = !capture_run
+            && self.capture.is_none()
+            && self.config.handheld.controller_navigation
+            && self
+                .extensions
+                .is_enabled(crate::extensions::CONTROLLER_NAV);
+        if nav_enabled {
+            let live = crate::pad::poll();
+            let waiting = crate::pad::waiting();
+            let connected = live.is_some() || waiting.is_some();
+            if connected != self.controller_connected {
+                self.controller_connected = connected;
+                if !capture_run {
+                    if connected {
+                        let name = waiting.unwrap_or_else(|| "gamepad".into());
+                        self.notify(format!("Controller connected: {name}"), Tone::Ok);
+                    } else {
+                        self.notify(
+                            "Controller disconnected. Keyboard, mouse and touch input still work.",
+                            Tone::Warn,
+                        );
+                    }
+                }
+                ctx.request_repaint();
+            }
+            let mapping = crate::controller::Mapping {
+                swap_face_buttons: self.config.handheld.swap_face_buttons,
+                ..crate::controller::Mapping::default()
+            };
+            let now = self.controller_clock.elapsed();
+            let actions = self.controller_nav.step(live, now, &mapping);
+            if !actions.is_empty() {
+                self.controller_last_action = now;
+            }
+            for action in actions {
+                self.handle_controller_action(action, ctx, raw_input);
+            }
+            let recent =
+                now.saturating_sub(self.controller_last_action) < Duration::from_millis(1200);
+            ctx.request_repaint_after(crate::handheld::controller_poll_interval(
+                self.handheld_ui(),
+                connected,
+                recent,
+            ));
+        }
         if self.screenshot.is_none() || self.capture_hover.is_none() {
             return;
         }
@@ -3141,19 +3474,41 @@ fn main() -> eframe::Result<()> {
     // doubles the physical window while egui's points stay the same, which is
     // what a 200 % display does.
     let scale = capture_scale(&args).unwrap_or(1.0);
+    // Handheld panels are 1280 × 800 (Steam Deck) or commonly 1280 × 720
+    // (other handhelds). The default window follows the detected device and
+    // the per-run --handheld/--desktop flag, so a first Gaming Mode launch is
+    // never born wider than the screen. A saved layout mode still applies
+    // inside the launcher; the window is freely resizable.
+    let handheld_flag = if args.iter().any(|a| a == "--handheld") {
+        Some(true)
+    } else if args.iter().any(|a| a == "--desktop") {
+        Some(false)
+    } else {
+        None
+    };
+    let detected = crate::device::detect();
+    let handheld_default = handheld_flag.unwrap_or_else(|| detected.handheld_ui_default());
+    let default_size = crate::handheld::default_window_size(&detected, handheld_default);
+    // Linux handhelds include 960 × 600 class panels; Windows keeps the
+    // existing minimum so its desktop layout is unchanged.
+    let min_size = if cfg!(windows) {
+        [1120.0, 720.0]
+    } else {
+        [960.0, 600.0]
+    };
     let window_size = args
         .iter()
         .position(|a| a == "--size")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.split_once('x'))
         .and_then(|(w, h)| Some([w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?]))
-        .map(|[w, h]| [w.max(1120.0), h.max(720.0)])
-        .unwrap_or([1440.0, 900.0]);
+        .map(|[w, h]| [w.max(min_size[0]), h.max(min_size[1])])
+        .unwrap_or(default_size);
     // The launcher draws its own top bar and window buttons. Keeping the
     // native title bar would put a stock Windows strip above that design.
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([window_size[0] * scale, window_size[1] * scale])
-        .with_min_inner_size([1120.0 * scale, 720.0 * scale])
+        .with_min_inner_size([min_size[0] * scale, min_size[1] * scale])
         .with_decorations(false)
         .with_resizable(true)
         // The Wayland app id, which is what KDE and GNOME match against a

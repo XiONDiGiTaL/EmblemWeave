@@ -821,6 +821,214 @@ pub fn button(ui: &mut egui::Ui, p: &Palette, text: &str, enabled: bool) -> egui
     button_core(ui, p, text, enabled, false)
 }
 
+/// A tall, large-target button for the handheld layout. It keeps the same
+/// focus ring, hover, disabled and Enter/Space activation behaviour as the
+/// desktop buttons.
+pub fn large_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    text: &str,
+    enabled: bool,
+    primary: bool,
+) -> egui::Response {
+    let text = crate::i18n::tr(text);
+    let font = theme::semibold(17.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.ink);
+    let width = (galley.size().x + 56.0).max(if primary { 220.0 } else { 156.0 });
+    let size = Vec2::new(width, 56.0);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let hover = ui.ctx().animate_bool(
+            response.id.with("large-hover"),
+            enabled && response.hovered(),
+        );
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let radius = theme::RADIUS_M + 2;
+        let painter = ui.painter();
+        if !enabled {
+            painter.rect_filled(rect, CornerRadius::same(radius), alpha(Color32::WHITE, 4));
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(radius),
+                Stroke::new(1.0_f32, p.line),
+                StrokeKind::Inside,
+            );
+            painter.galley_with_override_text_color(
+                rect.center() - galley.size() / 2.0,
+                galley,
+                alpha(p.muted, 200),
+            );
+        } else {
+            if primary {
+                let base = if pressed {
+                    p.accent_deep
+                } else if hover > 0.0 {
+                    lerp(p.accent, p.accent_hover, hover)
+                } else {
+                    p.accent
+                };
+                painter.rect_filled(rect, CornerRadius::same(radius), base);
+                gradient_fill(
+                    painter,
+                    Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y)),
+                    radius as f32,
+                    alpha(Color32::WHITE, (18.0 + 12.0 * hover) as u8),
+                    Color32::TRANSPARENT,
+                );
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(radius),
+                    Stroke::new(1.0_f32, alpha(Color32::WHITE, 36)),
+                    StrokeKind::Inside,
+                );
+            } else {
+                let base = lerp(p.panel_hi, lerp(p.panel_hi, p.accent, 0.22), hover);
+                painter.rect_filled(rect, CornerRadius::same(radius), base);
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(radius),
+                    Stroke::new(1.0_f32, lerp(p.line_strong, p.accent, hover * 0.8)),
+                    StrokeKind::Inside,
+                );
+            }
+            if response.has_focus() {
+                painter.rect_stroke(
+                    rect.expand(2.0),
+                    CornerRadius::same(radius + 2),
+                    Stroke::new(2.0_f32, p.accent_hi),
+                    StrokeKind::Outside,
+                );
+            }
+            let ink = if primary { p.on_accent } else { p.ink };
+            painter.galley_with_override_text_color(
+                rect.center() - galley.size() / 2.0,
+                galley,
+                ink,
+            );
+        }
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// A large page tile with the page's line icon, title and one-line subtitle.
+/// Used by the handheld home and the Handheld page's full page grid.
+pub fn page_tile(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    width: f32,
+    page: crate::pages::Page,
+    subtitle: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 70.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let hover = ui
+            .ctx()
+            .animate_bool(response.id.with("page-tile-hover"), response.hovered());
+        let pressed = response.is_pointer_button_down_on();
+        let painter = ui.painter();
+        let fill = if pressed {
+            lerp(p.panel, p.accent, 0.16)
+        } else {
+            lerp(p.panel, p.panel_hi, 0.35 + 0.35 * hover)
+        };
+        painter.rect_filled(rect, CornerRadius::same(theme::RADIUS_M), fill);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(theme::RADIUS_M),
+            Stroke::new(1.0_f32, lerp(p.line, p.accent, hover * 0.85)),
+            StrokeKind::Inside,
+        );
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect.expand(2.0),
+                CornerRadius::same(theme::RADIUS_M + 2),
+                Stroke::new(2.0_f32, p.accent_hi),
+                StrokeKind::Outside,
+            );
+        }
+        let icon = egui::Rect::from_center_size(
+            Pos2::new(rect.left() + 30.0, rect.center().y),
+            Vec2::splat(20.0),
+        );
+        painter.circle_filled(icon.center(), 17.0, alpha(p.accent, 28));
+        page.paint_icon(painter, icon, p.accent_hi);
+        painter.text(
+            Pos2::new(rect.left() + 58.0, rect.center().y - 9.0),
+            egui::Align2::LEFT_CENTER,
+            crate::i18n::tr(page.label()),
+            theme::semibold(14.0),
+            p.ink,
+        );
+        let sub = crate::i18n::tr(subtitle);
+        let clip = egui::Rect::from_min_max(
+            Pos2::new(rect.left() + 58.0, rect.top() + 24.0),
+            Pos2::new(rect.right() - 10.0, rect.bottom() - 6.0),
+        );
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            sub,
+            egui::FontId::proportional(11.0),
+            p.muted,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((clip.width()).max(20.0));
+        let galley = painter.layout_job(job);
+        painter.galley(
+            Pos2::new(clip.left(), rect.center().y + 3.0),
+            galley,
+            p.muted,
+        );
+    }
+    response.on_hover_text(crate::i18n::tr(page.label()))
+}
+
+/// Focus that opened the current overlay, kept in egui temporary data until
+/// the overlay is seen open on the following frame. A modal or popup saves it
+/// before it gives focus to its own safe control, so closing the overlay can
+/// return focus to the control the player actually used.
+#[derive(Clone, Copy, Default)]
+struct OverlayReturnFocus(Option<egui::Id>);
+
+fn overlay_focus_key() -> egui::Id {
+    egui::Id::unique("overlay-return-focus")
+}
+
+/// Save the focused widget before a dialog or popup takes focus itself.
+pub fn remember_overlay_focus(ctx: &egui::Context) {
+    let focused = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| {
+        d.insert_temp(overlay_focus_key(), OverlayReturnFocus(focused));
+    });
+}
+
+/// Read and clear the saved opener for a newly opened overlay.
+pub fn take_overlay_focus(ctx: &egui::Context) -> Option<egui::Id> {
+    ctx.data_mut(|d| {
+        let focused = d
+            .get_temp::<OverlayReturnFocus>(overlay_focus_key())
+            .and_then(|v| v.0);
+        if focused.is_some() {
+            d.insert_temp(overlay_focus_key(), OverlayReturnFocus(None));
+        }
+        focused
+    })
+}
+
+/// Forget a stale saved opener when no overlay is open.
+pub fn clear_overlay_focus(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(overlay_focus_key(), OverlayReturnFocus(None));
+    });
+}
+
 /// A modal result. `close` is true for the veil, Escape, or the header's close
 /// control; the body decides whether its own primary action also closes.
 pub struct Modal {
@@ -882,6 +1090,17 @@ pub fn modal(
     // A Window, rather than a bare Area, gives the content the whole screen as
     // its available height. An anchored Area only offered the half below the
     // anchor, which pushed footers into a scroll viewport.
+    // A dialog puts initial focus on its Close control. That is a safe default
+    // for a destructive confirmation and it keeps controller/keyboard input
+    // inside the dialog instead of on the page behind it. When the dialog
+    // reopens after at least one frame closed, focus is taken again.
+    let focus_pass_key = egui::Id::unique(("modal-focus-pass", id));
+    let pass = ctx.cumulative_pass_nr();
+    let reopen = ctx
+        .data(|d| d.get_temp::<u64>(focus_pass_key))
+        .is_none_or(|last| pass > last.saturating_add(1));
+    ctx.data_mut(|d| d.insert_temp(focus_pass_key, pass));
+    let mut close_id = None;
     let panel = egui::Window::new(title.as_str())
         .id(egui::Id::new(("modal-panel", id)))
         .title_bar(false)
@@ -902,7 +1121,11 @@ pub fn modal(
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if close_button(ui, p) {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                    let response =
+                        ui.interact(rect, egui::Id::unique(("modal-close", id)), Sense::click());
+                    close_id = Some(response.id);
+                    if close_button_paint(ui, p, rect, response) {
                         close = true;
                     }
                 });
@@ -933,19 +1156,19 @@ pub fn modal(
     if let Some(panel) = panel {
         ctx.set_sublayer(veil_layer, panel.response.layer_id);
     }
+    if reopen {
+        if let Some(close_id) = close_id {
+            remember_overlay_focus(ctx);
+            ctx.memory_mut(|m| m.request_focus(close_id));
+        }
+    }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
     }
     Modal { close, veil }
 }
 
-/// A painted close control for floating panels and pop-ups.
-pub fn close_button(ui: &mut egui::Ui, p: &Palette) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-    close_button_paint(ui, p, rect, response)
-}
-
-/// The same close control drawn at a fixed position, for cards whose content
+/// A painted close control drawn at a fixed position, for cards whose content
 /// should keep the full width beside it.
 pub fn close_button_at(ui: &mut egui::Ui, p: &Palette, rect: egui::Rect) -> bool {
     let response = ui.interact(rect, ui.id().with("close-button"), Sense::click());
@@ -1703,6 +1926,68 @@ pub fn mono_line(ui: &mut egui::Ui, text: &str, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modal_remembers_the_opener_and_focus_returns_to_it() {
+        let ctx = egui::Context::default();
+        let p = crate::theme::Scheme::default().palette();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900.0, 700.0));
+        let mut pass = |overlay_open: bool, request_trigger: bool| -> Option<egui::Id> {
+            let mut trigger_id = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    let trigger = ui.button("Open dialog");
+                    trigger_id = Some(trigger.id);
+                    if request_trigger {
+                        trigger.request_focus();
+                    }
+                    if overlay_open {
+                        let _ = modal(
+                            ui.ctx(),
+                            &p,
+                            "focus-test",
+                            "Dialog",
+                            "",
+                            320.0,
+                            |ui| {
+                                ui.label("Body");
+                            },
+                            |ui| {
+                                let _ = ui.button("OK");
+                            },
+                        );
+                    }
+                },
+            );
+            // A headless test has no backend to upload the frame's textures to.
+            output.textures_delta.clear();
+            trigger_id
+        };
+        // First pass: the page control has focus and no dialog is open.
+        let trigger = pass(false, true).expect("trigger button id");
+        assert_eq!(ctx.memory(|m| m.focused()), Some(trigger));
+        assert!(take_overlay_focus(&ctx).is_none());
+
+        // Opening the dialog saves the trigger before moving focus inside.
+        pass(true, false);
+        let opener = take_overlay_focus(&ctx).expect("dialog saved its opener");
+        assert_eq!(opener, trigger);
+        assert_ne!(
+            ctx.memory(|m| m.focused()),
+            Some(trigger),
+            "focus moved from the page to the dialog"
+        );
+        assert!(ctx.memory(|m| m.focused()).is_some());
+
+        // Closing it and restoring focus leaves the trigger active again.
+        ctx.memory_mut(|m| m.request_focus(opener));
+        pass(false, false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(trigger));
+    }
 
     #[test]
     fn demangles_the_names_the_runtime_reports() {

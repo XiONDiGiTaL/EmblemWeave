@@ -6,6 +6,7 @@ pub mod appearance;
 pub mod cheats;
 pub mod controls;
 pub mod diagnostics;
+pub mod handheld;
 pub mod labb;
 pub mod log;
 pub mod media;
@@ -44,12 +45,13 @@ pub enum Page {
     Log,
     About,
     Requirements,
+    Handheld,
 }
 
 impl Page {
     /// Shortcut order. Kept stable so Ctrl+1..9 keep opening the same pages
     /// even though the sidebar now groups them differently.
-    pub const ALL: [Page; 17] = [
+    pub const ALL: [Page; 18] = [
         Page::Overview,
         Page::Setup,
         Page::Saves,
@@ -67,6 +69,7 @@ impl Page {
         Page::Log,
         Page::About,
         Page::Requirements,
+        Page::Handheld,
     ];
 
     pub fn label(self) -> &'static str {
@@ -88,6 +91,7 @@ impl Page {
             Page::Log => "Game Log",
             Page::About => "About",
             Page::Requirements => "Requirements",
+            Page::Handheld => "Handheld",
         }
     }
 
@@ -315,6 +319,24 @@ impl Page {
                     painter.line_segment([p(2.0, y), p(3.6, y)], Stroke::new(1.0_f32, color));
                 }
             }
+            Page::Handheld => {
+                // A small handheld console: wide rounded body, centre screen,
+                // left stick and right face button.
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-6.5, -3.8), p(6.5, 3.8)),
+                    egui::CornerRadius::same(3),
+                    s,
+                    StrokeKind::Middle,
+                );
+                painter.rect_stroke(
+                    Rect::from_min_max(p(-2.6, -2.1), p(2.6, 1.1)),
+                    egui::CornerRadius::same(1),
+                    s,
+                    StrokeKind::Middle,
+                );
+                painter.circle_filled(p(-4.6, 0.4), 1.0, color);
+                painter.circle_filled(p(4.6, 0.4), 1.0, color);
+            }
         }
     }
 }
@@ -376,7 +398,12 @@ impl NavGroup {
                 Page::Audio,
                 Page::Controls,
             ],
-            NavGroup::System => &[Page::Diagnostics, Page::Troubleshoot, Page::Log],
+            NavGroup::System => &[
+                Page::Handheld,
+                Page::Diagnostics,
+                Page::Troubleshoot,
+                Page::Log,
+            ],
             NavGroup::Settings => &[Page::Appearance, Page::About],
         }
     }
@@ -412,6 +439,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Page::Log => log::show(app, ui),
         Page::About => about::show(app, ui),
         Page::Requirements => requirements::show(app, ui),
+        Page::Handheld => handheld::show(app, ui),
     }
 }
 
@@ -461,7 +489,7 @@ mod tests {
             "no Trinity navigation group may be left"
         );
         assert!(Page::Mods.available(InterfaceMode::Standard));
-        assert_eq!(Page::ALL.len(), 17);
+        assert_eq!(Page::ALL.len(), 18);
     }
 
     #[test]

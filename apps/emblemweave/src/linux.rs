@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 /// The name Steam shows in the library and in Game Mode.
 pub const APP_NAME: &str = "Fire Emblem: Fortune's Weave (EmblemWeave)";
+/// The launcher's own non-Steam shortcut name. It is separate from the game
+/// shortcut so either can be added or removed without touching the other.
+pub const LAUNCHER_APP_NAME: &str = "EmblemWeave Launcher";
 
 // ---------------------------------------------------------------------------
 // Native Linux build and executable
@@ -2183,6 +2186,19 @@ pub fn shortcut_launch_options() -> String {
 }
 
 fn upsert(top: &mut Vec<(Vec<u8>, Node)>, exe: &Path, start_dir: &Path) -> Result<bool, String> {
+    upsert_named(top, APP_NAME, exe, start_dir, &shortcut_launch_options())
+}
+
+/// Add or refresh one shortcut, identified by its executable path, without
+/// matching unrelated entries with a different name. Returns true when an
+/// existing entry was updated.
+fn upsert_named(
+    top: &mut Vec<(Vec<u8>, Node)>,
+    name: &str,
+    exe: &Path,
+    start_dir: &Path,
+    options: &str,
+) -> Result<bool, String> {
     if top.is_empty() {
         top.push((b"shortcuts".to_vec(), Node::Map(vec![])));
     }
@@ -2194,14 +2210,18 @@ fn upsert(top: &mut Vec<(Vec<u8>, Node)>, exe: &Path, start_dir: &Path) -> Resul
         return Err("shortcuts.vdf has no shortcuts list".into());
     };
     let exe_q = quoted(exe);
-    let options = shortcut_launch_options();
     if let Some((_, Node::Map(entry))) = list
         .iter_mut()
         .find(|(_, v)| matches!(v, Node::Map(e) if is_ours(e, exe)))
     {
+        set(entry, "AppName", Node::Str(name.as_bytes().to_vec()));
         set(entry, "Exe", Node::Str(exe_q.into_bytes()));
         set(entry, "StartDir", Node::Str(quoted(start_dir).into_bytes()));
-        set(entry, "LaunchOptions", Node::Str(options.into_bytes()));
+        set(
+            entry,
+            "LaunchOptions",
+            Node::Str(options.as_bytes().to_vec()),
+        );
         return Ok(true);
     }
     let index = (0..)
@@ -2210,13 +2230,13 @@ fn upsert(top: &mut Vec<(Vec<u8>, Node)>, exe: &Path, start_dir: &Path) -> Resul
         .unwrap();
     let s = |v: &str| Node::Str(v.as_bytes().to_vec());
     let entry = vec![
-        (b"appid".to_vec(), Node::Int(shortcut_id(&exe_q, APP_NAME))),
-        (b"AppName".to_vec(), s(APP_NAME)),
+        (b"appid".to_vec(), Node::Int(shortcut_id(&exe_q, name))),
+        (b"AppName".to_vec(), s(name)),
         (b"Exe".to_vec(), s(&exe_q)),
         (b"StartDir".to_vec(), s(&quoted(start_dir))),
         (b"icon".to_vec(), s("")),
         (b"ShortcutPath".to_vec(), s("")),
-        (b"LaunchOptions".to_vec(), s(&options)),
+        (b"LaunchOptions".to_vec(), s(options)),
         (b"IsHidden".to_vec(), Node::Int(0)),
         (b"AllowDesktopConfig".to_vec(), Node::Int(1)),
         (b"AllowOverlay".to_vec(), Node::Int(1)),
@@ -2230,6 +2250,28 @@ fn upsert(top: &mut Vec<(Vec<u8>, Node)>, exe: &Path, start_dir: &Path) -> Resul
     ];
     list.push((index.into_bytes(), Node::Map(entry)));
     Ok(false)
+}
+
+/// Remove entries whose executable matches `exe`, then renumber the shortcut
+/// keys so the file stays in the 0..n form Steam itself writes. Other entries
+/// are kept byte-for-byte. Returns true when something was removed.
+fn remove_named(top: &mut Vec<(Vec<u8>, Node)>, exe: &Path) -> Result<bool, String> {
+    let Some(Node::Map(list)) = top
+        .iter_mut()
+        .find(|(k, _)| k.eq_ignore_ascii_case(b"shortcuts"))
+        .map(|(_, v)| v)
+    else {
+        return Ok(false);
+    };
+    let before = list.len();
+    list.retain(|(_, v)| !matches!(v, Node::Map(e) if is_ours(e, exe)));
+    if list.len() == before {
+        return Ok(false);
+    }
+    for (index, (key, _)) in list.iter_mut().enumerate() {
+        *key = index.to_string().into_bytes();
+    }
+    Ok(true)
 }
 
 /// The Steam accounts on this computer.
@@ -2275,7 +2317,34 @@ fn steam_command(flatpak: bool) -> Command {
     }
 }
 
-fn update_file(path: &Path, exe: &Path, start_dir: &Path) -> Result<bool, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortcutChange {
+    Added,
+    Updated,
+    Removed,
+    Unchanged,
+}
+
+#[derive(Debug, Default)]
+struct ShortcutSummary {
+    accounts: usize,
+    added: usize,
+    updated: usize,
+    removed: usize,
+    unchanged: usize,
+    failed: Vec<String>,
+}
+
+/// Change one `shortcuts.vdf` file in place with a single backup and a temp
+/// file + rename. An unknown layout is refused without writing anything.
+fn apply_to_shortcuts_file(
+    path: &Path,
+    exe: &Path,
+    start_dir: &Path,
+    name: &str,
+    options: &str,
+    remove: bool,
+) -> Result<ShortcutChange, String> {
     let old = std::fs::read(path).ok();
     let mut top = match &old {
         Some(d) => {
@@ -2290,7 +2359,17 @@ fn update_file(path: &Path, exe: &Path, start_dir: &Path) -> Result<bool, String
         }
         None => vec![],
     };
-    let existed = upsert(&mut top, exe, start_dir)?;
+    let change = if remove {
+        if remove_named(&mut top, exe)? {
+            ShortcutChange::Removed
+        } else {
+            return Ok(ShortcutChange::Unchanged);
+        }
+    } else if upsert_named(&mut top, name, exe, start_dir, options)? {
+        ShortcutChange::Updated
+    } else {
+        ShortcutChange::Added
+    };
     let backup = path.with_extension("vdf.emblemweave-backup");
     if let (Some(d), false) = (&old, backup.exists()) {
         std::fs::write(&backup, d)
@@ -2304,7 +2383,69 @@ fn update_file(path: &Path, exe: &Path, start_dir: &Path) -> Result<bool, String
     std::fs::write(&tmp, write(&top))
         .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
-    Ok(existed)
+    Ok(change)
+}
+
+/// Apply one shortcut change to every signed-in account. Steam keeps
+/// `shortcuts.vdf` in memory, so a running Steam is asked to quit first and is
+/// started again afterwards (unless EMBLEMWAVE_NO_STEAM_RESTART is set).
+fn change_shortcuts(
+    root: &Path,
+    exe: &Path,
+    start_dir: &Path,
+    name: &str,
+    options: &str,
+    remove: bool,
+    empty_accounts_message: &str,
+) -> Result<ShortcutSummary, String> {
+    let accts = accounts(root);
+    if accts.is_empty() {
+        return Err(empty_accounts_message.to_string());
+    }
+    let flatpak = root.starts_with("/home") && root.to_string_lossy().contains(".var/app/");
+    let was_running = steam_running();
+    if was_running {
+        let _ = steam_command(flatpak)
+            .arg("-shutdown")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let started = Instant::now();
+        while steam_running() {
+            if started.elapsed() > Duration::from_secs(45) {
+                return Err("Steam did not close. Quit it from its menu and try again.".into());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+    let mut summary = ShortcutSummary {
+        accounts: accts.len(),
+        ..Default::default()
+    };
+    for account in &accts {
+        match apply_to_shortcuts_file(
+            &account.join("config/shortcuts.vdf"),
+            exe,
+            start_dir,
+            name,
+            options,
+            remove,
+        ) {
+            Ok(ShortcutChange::Added) => summary.added += 1,
+            Ok(ShortcutChange::Updated) => summary.updated += 1,
+            Ok(ShortcutChange::Removed) => summary.removed += 1,
+            Ok(ShortcutChange::Unchanged) => summary.unchanged += 1,
+            Err(e) => summary.failed.push(e),
+        }
+    }
+    if was_running && std::env::var_os("EMBLEMWEAVE_NO_STEAM_RESTART").is_none() {
+        let mut c = steam_command(flatpak);
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _ = c.spawn();
+    }
+    Ok(summary)
 }
 
 /// Add the game to every Steam account as a non-Steam game. The file can be the
@@ -2326,60 +2467,30 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
     }
     let (root, _) = steam_libraries()
         .ok_or("Steam was not found (no ~/.steam/steam or ~/.local/share/Steam).")?;
-    let accts = accounts(&root);
-    if accts.is_empty() {
-        return Err("Steam has no signed-in account on this PC yet. Start Steam and sign in once, then press Add to Steam."
-            .into());
-    }
-    let flatpak = root.starts_with("/home") && root.to_string_lossy().contains(".var/app/");
-    let was_running = steam_running();
-    if was_running {
-        let _ = steam_command(flatpak)
-            .arg("-shutdown")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        let started = Instant::now();
-        while steam_running() {
-            if started.elapsed() > Duration::from_secs(45) {
-                return Err(
-                    "Steam did not close. Quit it from its menu and press Add to Steam again."
-                        .into(),
-                );
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        }
-    }
-    let (mut updated, mut added, mut failed) = (0, 0, Vec::new());
-    for account in &accts {
-        match update_file(&account.join("config/shortcuts.vdf"), exe, start_dir) {
-            Ok(true) => updated += 1,
-            Ok(false) => added += 1,
-            Err(e) => failed.push(e),
-        }
-    }
-    if was_running && std::env::var_os("EMBLEMWEAVE_NO_STEAM_RESTART").is_none() {
-        let mut c = steam_command(flatpak);
-        c.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = c.spawn();
-    }
-    if !failed.is_empty() {
-        let done = updated + added;
+    let summary = change_shortcuts(
+        &root,
+        exe,
+        start_dir,
+        APP_NAME,
+        &shortcut_launch_options(),
+        false,
+        "Steam has no signed-in account on this PC yet. Start Steam and sign in once, then press Add to Steam.",
+    )?;
+    if !summary.failed.is_empty() {
+        let done = summary.updated + summary.added;
         let head = if done == 0 {
             "Not added to Steam".to_string()
         } else {
-            format!("Added for {done} of {} Steam accounts", accts.len())
+            format!("Added for {done} of {} Steam accounts", summary.accounts)
         };
-        return Err(format!("{head}: {}", failed.join(" ")));
+        return Err(format!("{head}: {}", summary.failed.join(" ")));
     }
     let starts = if native {
         "Steam starts the native Linux engine directly"
     } else {
         "Steam runs fefw.exe with Proton"
     };
-    if added == 0 {
+    if summary.added == 0 {
         Ok(format!(
             "{APP_NAME} was already in Steam; its shortcut now starts {starts} from the run folder."
         ))
@@ -2388,6 +2499,121 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
             "Added {APP_NAME} to Steam. {starts}; it is now available in Desktop Mode and Game Mode."
         ))
     }
+}
+
+/// The launcher's shortcut launch option. `--handheld` makes the shortcut open
+/// the controller-first layout even if Steam's environment does not identify
+/// the session; removing that flag from the shortcut's Steam properties lets
+/// the saved Auto/On/Off mode decide instead.
+pub fn launcher_shortcut_launch_options() -> String {
+    "%command% --handheld".into()
+}
+
+/// Add the running launcher to every signed-in Steam account as a non-Steam
+/// application. This is the same explicit, reversible workflow as the game
+/// shortcut: the user presses a button, Steam is restarted while the file is
+/// written, and a backup is kept beside `shortcuts.vdf`.
+pub fn add_launcher_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
+    if !exe.is_file() {
+        return Err("the launcher executable was not found; nothing was changed".into());
+    }
+    if [exe.to_string_lossy(), start_dir.to_string_lossy()]
+        .iter()
+        .any(|p| p.contains('"'))
+    {
+        return Err("The launcher's folder has a quote character in its path, which a Steam shortcut cannot hold. Move it to a folder without one."
+            .into());
+    }
+    let (root, _) = steam_libraries()
+        .ok_or("Steam was not found (no ~/.steam/steam or ~/.local/share/Steam).")?;
+    let summary = change_shortcuts(
+        &root,
+        exe,
+        start_dir,
+        LAUNCHER_APP_NAME,
+        &launcher_shortcut_launch_options(),
+        false,
+        "Steam has no signed-in account on this PC yet. Start Steam and sign in once, then try again.",
+    )?;
+    if !summary.failed.is_empty() {
+        let done = summary.updated + summary.added;
+        let head = if done == 0 {
+            "Not added to Steam".to_string()
+        } else {
+            format!("Added for {done} of {} Steam accounts", summary.accounts)
+        };
+        return Err(format!("{head}: {}", summary.failed.join(" ")));
+    }
+    if summary.added == 0 {
+        Ok(format!(
+            "{LAUNCHER_APP_NAME} was already in Steam; its shortcut now starts the launcher in handheld mode from {}. Remove --handheld from its Steam launch options to use the saved Auto/On/Off mode instead.",
+            start_dir.display()
+        ))
+    } else {
+        Ok(format!(
+            "Added {LAUNCHER_APP_NAME} to Steam. It starts the launcher with --handheld so it opens ready for a controller in Desktop Mode and Game Mode; the game shortcut stays separate."
+        ))
+    }
+}
+
+/// Remove the launcher's own shortcut from every signed-in Steam account. The
+/// game shortcut and the rest of the user's library are untouched. Returns a
+/// normal message when the shortcut was already absent.
+pub fn remove_launcher_from_steam(exe: &Path) -> Result<String, String> {
+    let (root, _) = steam_libraries()
+        .ok_or("Steam was not found (no ~/.steam/steam or ~/.local/share/Steam).")?;
+    let start_dir = exe.parent().unwrap_or(exe);
+    let summary = change_shortcuts(
+        &root,
+        exe,
+        start_dir,
+        LAUNCHER_APP_NAME,
+        "",
+        true,
+        "Steam has no signed-in account on this PC yet. Start Steam and sign in once, then try again.",
+    )?;
+    if !summary.failed.is_empty() {
+        let done = summary.removed;
+        let head = if done == 0 {
+            "Not removed from Steam".to_string()
+        } else {
+            format!("Removed from {done} of {} Steam accounts", summary.accounts)
+        };
+        return Err(format!("{head}: {}", summary.failed.join(" ")));
+    }
+    if summary.removed == 0 {
+        Ok(format!(
+            "{LAUNCHER_APP_NAME} was not in Steam; nothing changed."
+        ))
+    } else {
+        Ok(format!(
+            "Removed {LAUNCHER_APP_NAME} from {} Steam account{}. The game shortcut, if added, is unchanged.",
+            summary.removed,
+            if summary.removed == 1 { "" } else { "s" }
+        ))
+    }
+}
+
+/// Read-only check for whether the launcher shortcut exists in any account.
+/// Used by the Handheld page to label the add/remove button without closing
+/// Steam or changing a file.
+pub fn launcher_shortcut_present(exe: &Path) -> bool {
+    let Some((root, _)) = steam_libraries() else {
+        return false;
+    };
+    accounts(&root).into_iter().any(|account| {
+        let Ok(data) = std::fs::read(account.join("config/shortcuts.vdf")) else {
+            return false;
+        };
+        let Ok(top) = parse(&data) else {
+            return false;
+        };
+        let Some(Node::Map(list)) = get(&top, "shortcuts") else {
+            return false;
+        };
+        list.iter()
+            .any(|(_, value)| matches!(value, Node::Map(entry) if is_ours(entry, exe)))
+    })
 }
 
 #[cfg(test)]
@@ -2631,6 +2857,163 @@ mod tests {
             "%command% --ini fefw.ini"
         );
         assert!(matches!(get(entry, "appid"), Some(Node::Int(id)) if id & 0x8000_0000 != 0));
+    }
+
+    #[test]
+    fn launcher_shortcut_is_separate_and_removal_leaves_the_game_shortcut() {
+        let launcher = Path::new("/home/deck/Apps/EmblemWeave/EmblemWeave");
+        let game = Path::new("/home/deck/Games/fefw");
+        let mut top = vec![];
+        assert!(!upsert(&mut top, game, Path::new("/home/deck/play")).unwrap());
+        assert_eq!(launcher_shortcut_launch_options(), "%command% --handheld");
+        assert!(!upsert_named(
+            &mut top,
+            LAUNCHER_APP_NAME,
+            launcher,
+            Path::new("/home/deck/Apps/EmblemWeave"),
+            &launcher_shortcut_launch_options()
+        )
+        .unwrap());
+        let bytes = write(&top);
+        let mut back = parse(&bytes).unwrap();
+        assert_eq!(write(&back), bytes);
+        let Some(Node::Map(list)) = get(&back, "shortcuts") else {
+            panic!()
+        };
+        assert_eq!(list.len(), 2, "game and launcher are separate entries");
+        let values: Vec<(String, String, String)> = list
+            .iter()
+            .filter_map(|(_, v)| match v {
+                Node::Map(e) => Some((
+                    string_of(e, "AppName"),
+                    string_of(e, "LaunchOptions"),
+                    string_of(e, "Exe"),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert!(values.iter().any(|(n, o, e)| n == LAUNCHER_APP_NAME
+            && o == "%command% --handheld"
+            && e.contains("EmblemWeave")));
+        assert!(values
+            .iter()
+            .any(|(n, o, _)| n == APP_NAME && o == "%command% --ini fefw.ini"));
+        // Refreshing the launcher entry updates in place, never duplicates it.
+        assert!(upsert_named(
+            &mut back,
+            LAUNCHER_APP_NAME,
+            launcher,
+            Path::new("/home/deck/Apps/EmblemWeave"),
+            &launcher_shortcut_launch_options()
+        )
+        .unwrap());
+        let Some(Node::Map(list)) = get(&back, "shortcuts") else {
+            panic!()
+        };
+        assert_eq!(list.len(), 2);
+        // Removing the launcher entry renumbers and keeps the game entry.
+        assert!(remove_named(&mut back, launcher).unwrap());
+        let written = write(&back);
+        let reparsed = parse(&written).unwrap();
+        assert_eq!(write(&reparsed), written);
+        let Some(Node::Map(list)) = get(&reparsed, "shortcuts") else {
+            panic!()
+        };
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0, b"0".to_vec());
+        let Node::Map(entry) = &list[0].1 else {
+            panic!()
+        };
+        assert_eq!(string_of(entry, "AppName"), APP_NAME);
+        assert!(!remove_named(&mut back, launcher).unwrap(), "already gone");
+    }
+
+    #[test]
+    fn shortcut_file_change_keeps_a_backup_and_refuses_unknown_layouts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config/shortcuts.vdf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let game = Path::new("/home/deck/Games/fefw");
+        let launcher = Path::new("/home/deck/Apps/EmblemWeave/EmblemWeave");
+        assert_eq!(
+            apply_to_shortcuts_file(
+                &path,
+                game,
+                Path::new("/home/deck/play"),
+                APP_NAME,
+                &shortcut_launch_options(),
+                false
+            )
+            .unwrap(),
+            ShortcutChange::Added
+        );
+        assert_eq!(
+            apply_to_shortcuts_file(
+                &path,
+                launcher,
+                Path::new("/home/deck/Apps/EmblemWeave"),
+                LAUNCHER_APP_NAME,
+                &launcher_shortcut_launch_options(),
+                false
+            )
+            .unwrap(),
+            ShortcutChange::Added
+        );
+        let backup = path.with_extension("vdf.emblemweave-backup");
+        assert!(
+            backup.is_file(),
+            "second write keeps a backup of the original"
+        );
+        let backup_bytes = std::fs::read(&backup).unwrap();
+        assert_eq!(parse(&backup_bytes).unwrap().len(), 1);
+        assert_eq!(
+            apply_to_shortcuts_file(
+                &path,
+                launcher,
+                Path::new("/home/deck/Apps/EmblemWeave"),
+                LAUNCHER_APP_NAME,
+                &launcher_shortcut_launch_options(),
+                true
+            )
+            .unwrap(),
+            ShortcutChange::Removed
+        );
+        let remaining = parse(&std::fs::read(&path).unwrap()).unwrap();
+        let Some(Node::Map(list)) = get(&remaining, "shortcuts") else {
+            panic!()
+        };
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            backup_bytes,
+            "backup is not overwritten"
+        );
+        assert_eq!(
+            apply_to_shortcuts_file(
+                &path,
+                launcher,
+                Path::new("/home/deck/Apps/EmblemWeave"),
+                LAUNCHER_APP_NAME,
+                "",
+                true
+            )
+            .unwrap(),
+            ShortcutChange::Unchanged
+        );
+
+        // A file with an unknown layout is refused and left byte-for-byte as it was.
+        let odd = tmp.path().join("odd.vdf");
+        std::fs::write(&odd, b"not a shortcuts.vdf").unwrap();
+        assert!(apply_to_shortcuts_file(
+            &odd,
+            launcher,
+            tmp.path(),
+            LAUNCHER_APP_NAME,
+            &launcher_shortcut_launch_options(),
+            false
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&odd).unwrap(), b"not a shortcuts.vdf");
     }
 
     #[test]

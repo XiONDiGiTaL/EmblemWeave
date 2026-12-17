@@ -45,6 +45,10 @@ pub fn readiness(app: &App) -> (&'static str, Tone) {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if app.handheld_ui() {
+        show_handheld(app, ui);
+        return;
+    }
     let p = app.config.theme.palette();
     let host_builds = crate::platform::build_supported();
     ui.add_space(theme::SPACE_L);
@@ -711,6 +715,339 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
     }
 }
 
+/// The controller-first home for the handheld layout. It is a compact,
+/// large-target arrangement of the same live state and actions as the desktop
+/// Overview, not a second launcher: Play, setup, status, the frequent pages
+/// and recent notifications all read from the same fields and jobs.
+fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.config.theme.palette();
+    let host_builds = crate::platform::build_supported();
+    let device = app.device.clone();
+    ui.add_space(theme::SPACE_M);
+
+    // Hero with identity, current state and the large Play action.
+    egui::Frame::new()
+        .fill(p.panel)
+        .stroke(egui::Stroke::new(1.0_f32, p.line))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_M + 4))
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                let (mark, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                logo::icon(ui.painter(), mark, Color32::WHITE);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("EmblemWeave")
+                            .font(theme::display_bold(22.0))
+                            .color(p.ink),
+                    );
+                    let (name, version) = app
+                        .game
+                        .title
+                        .clone()
+                        .unwrap_or_else(|| (TITLE_NAME.to_string(), String::new()));
+                    ui.label(
+                        RichText::new(if version.is_empty() {
+                            name
+                        } else {
+                            format!("{name} · v{version}")
+                        })
+                        .font(theme::semibold(12.5))
+                        .color(p.body),
+                    );
+                });
+                ui.add_space(6.0);
+                widgets::pill(ui, &p, &device.device_name, Tone::Neutral);
+                widgets::pill(
+                    ui,
+                    &p,
+                    device.session.label(),
+                    if device.gaming_mode {
+                        Tone::Accent
+                    } else {
+                        Tone::Neutral
+                    },
+                );
+                if device.steam_launch {
+                    widgets::pill(ui, &p, "From Steam", Tone::Accent);
+                }
+                if app.config.mod_safe_mode {
+                    widgets::pill(ui, &p, "Mod safe mode", Tone::Warn);
+                }
+            });
+            ui.add_space(10.0);
+            let ready = crate::engine::can_play();
+            let engine_built = crate::engine::ready();
+            let building = app.running(JobKind::Engine).is_some();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                if widgets::large_button(
+                    ui,
+                    &p,
+                    "▶  Play",
+                    ready && !building,
+                    true,
+                )
+                .on_disabled_hover_text(if host_builds {
+                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                } else if engine_built {
+                    crate::i18n::tr("Install Proton, umu-run or Wine to play.")
+                } else {
+                    crate::i18n::tr("Point the launcher at a built Windows engine first.")
+                })
+                .clicked()
+                {
+                    app.play();
+                }
+                if host_builds {
+                    let label = if engine_built {
+                        "Rebuild"
+                    } else {
+                        "Build the game"
+                    };
+                    let can_build = app.game.files_readable() && !building;
+                    if widgets::large_button(ui, &p, label, can_build, false)
+                        .on_hover_text(crate::i18n::tr(
+                            "Compiles the game from your dump and translates its shaders. The first build takes a while; later ones only redo what changed.",
+                        ))
+                        .clicked()
+                    {
+                        app.start(JobKind::Engine);
+                    }
+                } else if widgets::large_button(
+                    ui,
+                    &p,
+                    if engine_built { "Engine folder" } else { "Set up engine" },
+                    !building,
+                    false,
+                )
+                .clicked()
+                {
+                    app.open(Page::Setup);
+                }
+                if widgets::large_button(ui, &p, "Device & profiles", false, false).clicked() {
+                    app.open(Page::Handheld);
+                }
+            });
+            ui.add_space(6.0);
+            let (status, tone) = readiness(app);
+            let detail = if building {
+                "Building the game from your dump. Progress and Cancel stay in the status bar.".to_string()
+            } else if ready {
+                "The built engine is ready. Play starts it now; closing the game returns to this launcher.".to_string()
+            } else if !host_builds && engine_built {
+                "The Windows engine is ready, but no Proton, umu-run or Wine was found. Install one to play.".to_string()
+            } else if !host_builds {
+                "Point the launcher at a built engine folder from Setup, then add it to Steam if you want a Game Mode shortcut.".to_string()
+            } else if app.game.files_readable() {
+                "Game data is readable. Press Build the game once; later launches only rebuild what changed.".to_string()
+            } else {
+                "Choose your own game dump on Game Setup: the cards below show what is still missing.".to_string()
+            };
+            widgets::status_line(ui, &p, tone, status, &detail);
+        });
+
+    ui.add_space(10.0);
+
+    // Two explicit columns of compact status cards. Columns keep each frame
+    // fixed to half of the content width; a wrapped horizontal row lets long
+    // frames push the next card off-screen instead of wrapping it.
+    ui.spacing_mut().item_spacing.x = 10.0;
+    ui.columns(2, |cols| {
+        handheld_card(&mut cols[0], &p, "Game status", |ui| {
+            let data = if app.game.files_readable() {
+                "Game data readable"
+            } else if app.game.exefs.is_some() {
+                "Game data incomplete"
+            } else {
+                "No game data yet"
+            };
+            let engine = if crate::engine::can_play() {
+                "Engine ready"
+            } else if crate::engine::ready() {
+                "Runtime missing"
+            } else if host_builds {
+                "Engine not built"
+            } else {
+                "Engine folder not set"
+            };
+            ui.label(
+                crate::i18n::text(format!("{data} · {engine}"))
+                    .font(theme::semibold(14.0))
+                    .color(p.ink),
+            );
+            ui.label(
+                crate::i18n::text(format!(
+                    "{} · saves and mods are kept in the launcher's user data.",
+                    if app.game.files_readable() {
+                        "Setup is ready"
+                    } else {
+                        "Finish setup to enable Play"
+                    }
+                ))
+                .size(12.0)
+                .color(p.body),
+            );
+            ui.add_space(6.0);
+            if widgets::button(ui, &p, "Open Game Setup", true).clicked() {
+                app.open(Page::Setup);
+            }
+        });
+        cols[0].add_space(10.0);
+        handheld_card(&mut cols[0], &p, "Controller and session", |ui| {
+            ui.label(
+                crate::i18n::text(if app.controller_connected {
+                    "Controller connected".to_string()
+                } else if device.controller_available() {
+                    device.controller_summary()
+                } else {
+                    "No controller connected".to_string()
+                })
+                .font(theme::semibold(14.0))
+                .color(p.ink),
+            );
+            ui.label(
+                crate::i18n::text(format!(
+                    "{} · {} — D-pad/left stick moves focus, A confirms, B goes back, LB/RB change page, Menu opens this hub.",
+                    device.session.label(),
+                    device.desktop.label()
+                ))
+                .size(12.0)
+                .color(p.body),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &p, "Controls", true).clicked() {
+                    app.open(Page::Controls);
+                }
+                if widgets::button(ui, &p, "Settings", true).clicked() {
+                    app.open(Page::Appearance);
+                }
+            });
+        });
+
+        handheld_card(&mut cols[1], &p, "Handheld profile", |ui| {
+            let applied = app.config.handheld.applied_profile.clone();
+            ui.label(
+                crate::i18n::text(if applied.is_empty() {
+                    "No profile applied".to_string()
+                } else {
+                    applied.clone()
+                })
+                .font(theme::semibold(14.0))
+                .color(p.ink),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if app.config.handheld_profile_drifted() {
+                    widgets::pill(ui, &p, "Edited after applying", Tone::Warn);
+                }
+                if app.extensions.is_enabled(crate::extensions::HANDHELD_PROFILES) {
+                    widgets::pill(ui, &p, "Profiles available", Tone::Neutral);
+                } else {
+                    widgets::pill(ui, &p, "Profiles extension off", Tone::Warn);
+                }
+            });
+            ui.label(
+                crate::i18n::text(
+                    "Profiles change Graphics and Performance only, keep a restore snapshot, and never force clocks, TDP or fans.",
+                )
+                .size(12.0)
+                .color(p.body),
+            );
+            ui.add_space(6.0);
+            if widgets::button(ui, &p, "Profiles & device", true).clicked() {
+                app.open(Page::Handheld);
+            }
+        });
+        cols[1].add_space(10.0);
+        handheld_card(&mut cols[1], &p, "Recent activity", |ui| {
+            let recent: Vec<(String, Tone)> = app
+                .activity
+                .iter()
+                .rev()
+                .take(3)
+                .map(|a| (a.text.clone(), a.tone))
+                .collect();
+            if recent.is_empty() {
+                ui.label(
+                    crate::i18n::text("No recent activity yet.")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+            } else {
+                for (text, tone) in recent {
+                    ui.label(
+                        crate::i18n::text(format!("• {text}"))
+                            .size(12.0)
+                            .color(tone.color(&p)),
+                    );
+                }
+            }
+        });
+    });
+
+    ui.add_space(12.0);
+    ui.label(
+        crate::i18n::text("Quick pages")
+            .font(theme::semibold(11.0))
+            .color(p.accent_hi),
+    );
+    ui.add_space(5.0);
+    let gap = 10.0;
+    let tile_w = ((ui.available_width() - gap) * 0.5).max(220.0);
+    let pages = [
+        Page::Setup,
+        Page::Mods,
+        Page::Graphics,
+        Page::Performance,
+        Page::Controls,
+        Page::Handheld,
+    ];
+    for row in pages.chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for page in row {
+                if widgets::page_tile(
+                    ui,
+                    &p,
+                    tile_w,
+                    *page,
+                    crate::pages::handheld::page_subtitle(*page),
+                )
+                .clicked()
+                {
+                    app.open(*page);
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+}
+
+fn handheld_card(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    title: &str,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::new()
+        .fill(p.bg_deep)
+        .stroke(egui::Stroke::new(1.0_f32, p.line))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_M))
+        .inner_margin(egui::Margin::symmetric(14, 11))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                crate::i18n::text(title)
+                    .font(theme::semibold(11.0))
+                    .color(p.accent_hi),
+            );
+            ui.add_space(4.0);
+            add(ui);
+        });
+}
+
 struct SetupStage {
     name: &'static str,
     ok: bool,
@@ -725,6 +1062,13 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
     let Some(kind) = app.overview_popup else {
         return;
     };
+    let focus_key = egui::Id::unique(("overview-popup-focus-pass", kind as u8));
+    let pass = ctx.cumulative_pass_nr();
+    let reopen = ctx
+        .data(|d| d.get_temp::<u64>(focus_key))
+        .is_none_or(|last| pass > last.saturating_add(1));
+    ctx.data_mut(|d| d.insert_temp(focus_key, pass));
+    let mut close_button_id = None;
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.overview_popup = None;
         return;
@@ -912,9 +1256,11 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(theme::SPACE_XS);
                     }
                     ui.horizontal(|ui| {
-                        if widgets::button(ui, &p, "Close", true).clicked() {
+                        let close_button = widgets::button(ui, &p, "Close", true);
+                        if close_button.clicked() {
                             close = true;
                         }
+                        close_button_id = Some(close_button.id);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if kind == Popup::BuildChanges {
                                 let rebuild = widgets::primary_button(ui, &p, "Rebuild now", can_rebuild)
@@ -943,6 +1289,12 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                 });
             });
         });
+    if reopen {
+        if let Some(id) = close_button_id {
+            widgets::remember_overlay_focus(ctx);
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    }
     if close {
         app.overview_popup = None;
     }

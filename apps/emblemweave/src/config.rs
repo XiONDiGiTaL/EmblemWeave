@@ -1161,6 +1161,13 @@ pub struct Config {
     /// a configuration that actually presented a frame.
     #[serde(default)]
     pub safe_mode_previous: Option<Graphics>,
+    /// Handheld interface mode, controller mapping and the last applied
+    /// handheld/extension profile with its restore snapshot.
+    #[serde(default)]
+    pub handheld: crate::handheld::HandheldConfig,
+    /// Enable/disable state for launcher extension modules and user packs.
+    #[serde(default)]
+    pub extensions: crate::extensions::ExtensionPrefs,
 }
 
 /// Keep an existing user's full launcher after this field is introduced. A
@@ -1209,6 +1216,8 @@ impl Config {
                         cfg.performance.normalize();
                         cfg.build.normalize();
                         cfg.graphics.normalize();
+                        cfg.handheld.normalize();
+                        cfg.extensions.normalize();
                         // The DLSS replacement's FidelityFX entry was called "FSR 3" before it named the provider it runs.
                         if cfg.graphics.dlss_upscaler == "FSR 3" {
                             cfg.graphics.dlss_upscaler = "FSR 4 / 3 (FidelityFX)".into();
