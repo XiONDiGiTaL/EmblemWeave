@@ -71,7 +71,7 @@
 extern "C" {
 #endif
 
-#define NXMOD_API_VERSION 6u
+#define NXMOD_API_VERSION 7u
 
 typedef void (*NxModInlineFn)(Ctx* c, uint64_t addr, void* user);
 typedef int (*NxModSiteFn)(Ctx* c, uint64_t addr, void* user);   /* midhook / entry hook: nonzero = handled (nxrt/hooks.h) */
@@ -219,6 +219,18 @@ typedef struct NxModApi {
      * `version` and `size` fields apply (this table keeps its version-then-size order; it is the one bridged table, not a new
      * interface structure). May be called from nxmod_early and from any thread; a returned table stays valid for the run. */
     NxModGetInterfaceFn get_interface;
+
+    /* ---- version 7 (check api->version >= 7 before use) ---- */
+
+    /* Displays a non-interactive on-screen notification that disappears after a host-defined duration. The host owns rendering,
+     * styling, placement, queueing, expiry and duplicate handling; a mod never draws anything itself. Text is UTF-8, copied and
+     * sanitised before this returns, so the caller may free or reuse the buffer at once and a null pointer is ignored.
+     *
+     * Thread-safe: may be called from any thread, including background workers and nxmod_init. Rendering happens later on the
+     * host's presentation thread, never on the calling thread. `level` uses the logging severity values (0 error, 1 warning,
+     * 2 info, 3 debug) plus 4 for success; unknown values are shown as information. Hosts may cap the text length and line count,
+     * coalesce identical notices, drop excess notices and prioritise errors; calls after host shutdown are safe no-ops. */
+    void (*notice)(const struct NxModApi* api, int level, const char* text);
 } NxModApi;
 
 typedef int (*NxModInitFn)(const NxModApi* api, const char* mod_dir);

@@ -10,6 +10,7 @@
 #include "nxrt/mod_nxp.h"
 
 #include "nxrt/mod_api.h"
+#include "nxrt/mod_notice.h"
 #include "nxrt/log.h"
 #include "nxrt/services.h"
 
@@ -86,12 +87,19 @@ const HostInfo* host_table() {
         t.host_name = kProductName;
         t.host_version = kBuildIdentity;
         t.capabilities = kCapHostInfo | kCapLog | kCapUiPanel | kCapFrame | kCapNxmod | kCapInput | kCapCapture |
-                         (tag ? kCapGameLanguage : 0u);
+                         kCapRender | kCapNotice | (tag ? kCapGameLanguage : 0u);
         t.game_language = tag;
         if (tag) NXLOG_D("mods", "nxp.host: game language %s (%s)", tag, ::nxrt::services::language_code(
                                                                           ::nxrt::services::profile().language));
         return t;
     }();
+    return &table;
+}
+
+void notice_post_nxp(int level, const char* text) { ::nxrt::modnotice::post("nxp", level, text); }
+
+const NoticeTable* notice_table() {
+    static const NoticeTable table = {sizeof(NoticeTable), kVersion, &notice_post_nxp};
     return &table;
 }
 

@@ -31,6 +31,7 @@
 #include "nxrt/memory.h"
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
+#include "nxrt/mod_notice.h"
 #include "nxrt/mod_panels.h"
 #include "nxrt/platform.h"
 #include "nxrt/services_api.h"
@@ -142,6 +143,13 @@ void api_log(const NxModApi* api, int level, const char* text) {
     case 2: NXLOG_I(kTag, "%s: %s", name.c_str(), t); break;
     default: NXLOG_D(kTag, "%s: %s", name.c_str(), t); break;
     }
+}
+
+// NxModApi v7: player-facing notices are separate from log(). The queue copies
+// text and never calls back into the mod or the renderer on this thread.
+void api_notice(const NxModApi* api, int level, const char* text) {
+    const std::string name = mod_name(api);
+    ::nxrt::modnotice::post(name.c_str(), level, text);
 }
 
 uint32_t track(uint32_t id) {
@@ -320,6 +328,13 @@ void write_mods_report(const char* phase) {
     const SiteList& sites = lifted_sites();
     meta.sites_known = sites.known;
     meta.sites = static_cast<int>(sites.sites.size());
+    meta.api_version = NXMOD_API_VERSION;
+#ifdef _WIN32
+    meta.platform = "windows";
+#else
+    meta.platform = "linux";
+#endif
+    meta.notices = true;
     if (mods_report_file(path, meta, rows)) NXLOG_I(kTag, "mods report: %s", path.c_str());
 }
 
@@ -595,6 +610,7 @@ void file_replace(const NxModFile* file, const void* data, uint64_t size) {
 
 // Takes back what a declining mod registered: its hooks, frame callbacks, functions and file edits.
 void withdraw(Mod* m) {
+    ::nxrt::modnotice::release_owner(m->name);
     for (uint32_t id : m->hooks) hook_remove(id);
     m->hooks.clear();
     std::lock_guard<std::mutex> lk(st().mu);
@@ -773,6 +789,7 @@ void make_mod_api(::NxModApi* out, uint64_t base) {
     api.add_panel = &api_add_panel;
     api.panel_visible = &api_panel_visible;
     api.get_interface = &::nxrt::nxmod::get_interface;
+    api.notice = &api_notice;
     // Build the registry now rather than on the first get_interface: the line it logs then is how a run says which
     // optional interfaces this build serves (nxp.input, nxp.capture, nxp.render), and a mod that never asks would
     // otherwise leave that question answered by the binary's strings alone.
@@ -1002,7 +1019,10 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
     std::string out = "{\"phase\":" + json_text(meta.phase) + ",\"game\":" + json_text(meta.game) +
                       ",\"dll_mods\":" + (meta.dll_mods ? "true" : "false") +
                       ",\"sites_known\":" + (meta.sites_known ? "true" : "false") +
-                      ",\"sites\":" + std::to_string(meta.sites) + ",\"mods\":[";
+                      ",\"sites\":" + std::to_string(meta.sites) +
+                      ",\"api_version\":" + std::to_string(meta.api_version) +
+                      ",\"platform\":" + json_text(meta.platform) +
+                      ",\"notices\":" + (meta.notices ? "true" : "false") + ",\"mods\":[";
     for (size_t i = 0; i < rows.size(); ++i) {
         const ModReportRow& r = rows[i];
         if (i) out += ',';

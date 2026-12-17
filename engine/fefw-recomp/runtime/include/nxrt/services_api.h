@@ -129,13 +129,17 @@ bool site_in_build(uint64_t main_base, const char* kind, uint64_t addr);
 // (no hooks, no panels) is visible without reading the log. A row says what each mod did: early/init are nxmod_early's and
 // nxmod_init's answers (-1: not called), missing_sites is sites_missing(folder) (-1: unknown), panels is the panels the mod added.
 // status is "started", "waiting" (loaded, nxmod_init not run yet), "declined", "declined-at-load" or "failed" (the library did
-// not load; `error` says why).
+// not load; `error` says why). The meta also records the NxModApi version, host platform and whether host-rendered notices are
+// available, so the launcher can tell which capabilities a run had.
 struct ModReportMeta {
     std::string phase;   // "loaded" or "started"
     std::string game;    // the game id (nxrt/game.h)
     bool dll_mods = true;
     bool sites_known = false;
     int sites = 0;       // sites in this build's list
+    int api_version = 0; // NxModApi version the runtime offered (7 when notice is present; 0 in older reports)
+    std::string platform; // "windows" or "linux" (empty in older reports)
+    bool notices = false; // the NxModApi notice entry point and nxp.notice are available in this runtime
 };
 struct ModReportRow {
     std::string folder;  // the installed mod's folder

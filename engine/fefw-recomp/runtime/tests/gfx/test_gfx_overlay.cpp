@@ -5,8 +5,13 @@
 
 #include "gfx_test_util.h"
 #include "test_win32.h"
+#include "nxrt/mod_api.h"
+#include "nxrt/mod_notice.h"
 #include "nxrt/mod_nxp.h"
 #include "nxrt/overlay.h"
+#include "nxrt/services_api.h"
+#include <chrono>
+#include <thread>
 NXTEST_GROUP(gfx_overlay)
 
 using namespace gfxtest;
@@ -245,6 +250,60 @@ NXTEST(configured_toggle_key) {
     o.set_toggle_scancode(SDL_SCANCODE_GRAVE);
     CHECK(o.handle_event(key(SDL_SCANCODE_GRAVE, true)));
     CHECK(!o.visible());
+}
+
+// NxModApi v7 notices are drawn by the existing presentation overlay: no
+// separate window, no mod Vulkan hooks, and no menu/input gate. The test posts
+// through the real host table, lets the entry animation run, and compares the
+// captured frame with a baseline: the top-right notice card changes pixels.
+NXTEST(mod_notice_renders_in_the_presented_frame) {
+    nxrt::modnotice::reset_for_tests();
+    Rig rig;
+    REQUIRE(rig.make(false));
+    Overlay& o = *rig.overlay;
+    NxModApi api{};
+    nxrt::services::modapi::make_mod_api(&api, 0x7100000000ull);
+    REQUIRE(api.notice != nullptr);
+
+    std::vector<uint8_t> base;
+    uint32_t bw = 0, bh = 0;
+    rig.rend->capture_next_frame(&base, &bw, &bh);
+    rig.frame();
+    REQUIRE(!base.empty());
+    REQUIRE(bw == 800 && bh == 450);
+    const uint64_t before = o.frames_drawn();
+
+    std::string text = "Background save complete\nSecond line";
+    api.notice(&api, nxrt::modnotice::kLevelSuccess, text.c_str());
+    text.assign("mutated");
+    CHECK(!o.wants_input());   // notices never take input from the game
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+
+    std::vector<uint8_t> shot;
+    uint32_t sw = 0, sh = 0;
+    rig.rend->capture_next_frame(&shot, &sw, &sh);
+    rig.frame();
+    REQUIRE(shot.size() == base.size());
+    CHECK_EQ(o.frames_drawn(), before + 1);
+    CHECK(o.frames_drawn() >= 1);
+
+    size_t changed = 0, top_right = 0;
+    for (uint32_t y = 0; y < bh; ++y) {
+        for (uint32_t x = 0; x < bw; ++x) {
+            const size_t p = (static_cast<size_t>(y) * bw + x) * 4;
+            const bool diff = shot[p] != base[p] || shot[p + 1] != base[p + 1] || shot[p + 2] != base[p + 2] ||
+                              shot[p + 3] != base[p + 3];
+            if (diff) {
+                ++changed;
+                if (x > bw / 2 && y < bh / 2) ++top_right;
+            }
+        }
+    }
+    std::printf("    notice pixels changed: %zu total, %zu in the top-right quadrant\n", changed, top_right);
+    CHECK(changed > 1000);
+    CHECK(top_right > 1000);
+    CHECK_EQ(rig.dev->validation_stats().errors, 0ull);
+    nxrt::modnotice::reset_for_tests();
 }
 
 NXTEST(menu_changes_are_applied_between_frames) {

@@ -86,11 +86,19 @@ SAME_OFFSET(add_panel);
 SAME_OFFSET(panel_visible);
 #undef SAME_OFFSET
 
+// The version-6 table: every member through get_interface. Version 7 appends
+// notice and moves nothing an existing mod reads.
+struct NxModApiV6 {
+    NxModApiV5 v5;
+    NxModGetInterfaceFn get_interface;
+};
 static_assert(sizeof(NxModApiV5) == offsetof(NxModApi, get_interface),
               "get_interface must be appended directly after panel_visible");
-static_assert(sizeof(NxModApi) == offsetof(NxModApi, get_interface) + sizeof(NxModGetInterfaceFn),
-              "get_interface is the last member of version 6");
-static_assert(NXMOD_API_VERSION == 6, "this build implements version 6");
+static_assert(sizeof(NxModApiV6) == offsetof(NxModApi, notice),
+              "notice must be appended directly after get_interface");
+static_assert(sizeof(NxModApi) == offsetof(NxModApi, notice) + sizeof(void (*)(const NxModApi*, int, const char*)),
+              "notice is the last member of version 7");
+static_assert(NXMOD_API_VERSION == 7, "this build implements version 7");
 
 struct TestTable {
     uint32_t size;
@@ -105,9 +113,10 @@ TestTable g_table_v3{sizeof(TestTable), 3, 0x3333};
 }  // namespace
 
 NXTEST(version_and_layout) {
-    CHECK_EQ(NXMOD_API_VERSION, 6u);
-    CHECK_EQ(sizeof(NxModApi), offsetof(NxModApi, get_interface) + sizeof(NxModGetInterfaceFn));
+    CHECK_EQ(NXMOD_API_VERSION, 7u);
+    CHECK_EQ(sizeof(NxModApi), offsetof(NxModApi, notice) + sizeof(void (*)(const NxModApi*, int, const char*)));
     CHECK_EQ(offsetof(NxModApi, get_interface), sizeof(NxModApiV5));
+    CHECK_EQ(offsetof(NxModApi, notice), sizeof(NxModApiV6));
     // The version-4 tail is still where existing mods read it.
     CHECK_EQ(offsetof(NxModApi, add_panel), offsetof(NxModApiV5, add_panel));
     CHECK_EQ(offsetof(NxModApi, panel_visible), offsetof(NxModApiV5, panel_visible));
@@ -222,6 +231,7 @@ NXTEST(mod_binaries) {
     CHECK(api.read_file && api.write_file && api.zstd_decompress && api.zstd_compress);
     CHECK(api.alloc && api.free_mem && api.add_panel && api.panel_visible);
     CHECK(api.get_interface != nullptr);
+    CHECK(api.notice != nullptr);
 
     const std::filesystem::path path(std::string(NXRT_TEST_MOD_PATH));
 #ifdef _WIN32
@@ -239,17 +249,21 @@ NXTEST(mod_binaries) {
     const auto v3 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init_v3"));
     const auto v4 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init"));
     const auto v6 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init_v6"));
+    const auto v7 = reinterpret_cast<InitFn>(GetProcAddress(dll, "nxmod_init_v7"));
 #else
     const auto v3 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init_v3"));
     const auto v4 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init"));
     const auto v6 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init_v6"));
+    const auto v7 = reinterpret_cast<InitFn>(nxrt::platform::library_symbol(dll, "nxmod_init_v7"));
 #endif
     CHECK(v3 != nullptr);
     CHECK(v4 != nullptr);
     CHECK(v6 != nullptr);
+    CHECK(v7 != nullptr);
     if (v3) CHECK_EQ(v3(&api, ""), 0);   // a version-3 mod sees its members where it left them
     if (v4) CHECK_EQ(v4(&api, ""), 0);   // a version-4 mod never reads the new member
     if (v6) CHECK_EQ(v6(&api, ""), 0);   // a version-6 mod gets the bridge and only this host's names
+    if (v7) CHECK_EQ(v7(&api, ""), 0);   // a version-7 mod gets notice and nxp.notice
 #ifdef _WIN32
     FreeLibrary(dll);
 #else

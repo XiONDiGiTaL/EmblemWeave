@@ -16,6 +16,13 @@
 
 namespace {
 
+// Byte layout of NxpNoticeApi v1, mirrored so the fixture needs only mod_api.h.
+struct NxpNoticeMirror {
+    uint32_t size;
+    uint32_t version;
+    void (*post)(int level, const char* text);
+};
+
 int check_v3(const NxModApi* api) {
     if (!api) return 1;
     if (api->version < 3) return 2;
@@ -58,5 +65,21 @@ TEST_MOD_EXPORT int nxmod_init_v6(const NxModApi* api, const char*) {
     if (api->get_interface(api, "NXP.nxmod", 0) != nullptr) return 28;
     if (api->get_interface(api, "", 0) != nullptr) return 29;
     if (api->get_interface(api, nullptr, 0) != nullptr) return 30;
+    return 0;
+}
+
+// A version-7 mod: the appended notice member and the NXP bridge to it. It does
+// not post here so the layout fixture stays quiet; test_notice_mod does.
+TEST_MOD_EXPORT int nxmod_init_v7(const NxModApi* api, const char*) {
+    const int rc = check_v3(api);
+    if (rc) return rc;
+    if (api->version < 7) return 40;
+    if (api->size < offsetof(NxModApi, notice) + sizeof(api->notice)) return 41;
+    if (!api->notice) return 42;
+    const void* raw = api->get_interface(api, "nxp.notice", 1);
+    if (!raw) return 43;
+    const auto* table = static_cast<const struct NxpNoticeMirror*>(raw);
+    if (table->size < 16 || table->version != 1 || !table->post) return 44;
+    if (api->get_interface(api, "nxp.notice", 2) != nullptr) return 45;
     return 0;
 }

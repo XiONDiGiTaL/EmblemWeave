@@ -26,6 +26,7 @@ namespace nxrt::nxmod::nxp {
 inline constexpr const char* kInputName = "nxp.input";
 inline constexpr const char* kCaptureName = "nxp.capture";
 inline constexpr const char* kRenderName = "nxp.render";
+inline constexpr const char* kNoticeName = "nxp.notice";
 inline constexpr const char* kHostName = "nxp.host";
 inline constexpr uint32_t kVersion = 1;
 
@@ -124,6 +125,18 @@ constexpr int kCapturePending = 1;
 constexpr int kCaptureWritten = 2;
 constexpr int kCaptureFailed = 3;
 
+// ---- nxp.notice, version 1 --------------------------------------------------
+// Host-rendered player notifications. The layout mirrors NxpNoticeApi in
+// include/nxp/nxp.h. Levels are NXP_LOG_ERROR..NXP_LOG_DEBUG plus 4 (success).
+struct NoticeTable {
+    uint32_t size;
+    uint32_t version;
+    void (*post)(int level, const char* text);
+};
+constexpr uint32_t kNoticeSize = 16;
+static_assert(sizeof(NoticeTable) == kNoticeSize, "nxp.notice v1 is 16 bytes");
+static_assert(offsetof(NoticeTable, post) == 8, "nxp.notice post follows size and version");
+
 // ---- input ------------------------------------------------------------------
 
 // The plugin id rule from the NXP contract: 1..96 bytes of [A-Za-z0-9._-].
@@ -184,6 +197,8 @@ constexpr uint32_t kCapNxmod = 1u << 8;
 constexpr uint32_t kCapInput = 1u << 9;
 constexpr uint32_t kCapCapture = 1u << 10;
 constexpr uint32_t kCapGameLanguage = 1u << 11;
+constexpr uint32_t kCapRender = 1u << 12;
+constexpr uint32_t kCapNotice = 1u << 13;
 
 // Trinity's canonical tags (NXP_LANGUAGE_*, include/nxp/nxp.h), in nn::settings Language order (include/nxrt/services.h).
 // A host maps its own language setting to one of these instead of inventing a spelling; they compare case-insensitively.
@@ -260,5 +275,11 @@ void render_bind(GradeSink sink);
 
 const RenderTable* render_table();
 void render_reset_for_tests();
+
+// ---- notice -----------------------------------------------------------------
+
+// Always present: the runtime owns the notification queue even without a
+// graphics overlay (notices simply wait until a renderer polls them).
+const NoticeTable* notice_table();
 
 }  // namespace nxrt::nxmod::nxp

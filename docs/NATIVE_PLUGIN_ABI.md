@@ -1,7 +1,7 @@
 # Native Linux code-mod ABI
 
 EmblemWeave's code mods use one C ABI on Windows and Linux: the `NxModApi` table in
-`engine/fefw-recomp/runtime/include/nxrt/mod_api.h` (version 6). The runtime loads a Windows `.dll` on Windows and an
+`engine/fefw-recomp/runtime/include/nxrt/mod_api.h` (version 7). The runtime loads a Windows `.dll` on Windows and an
 ELF `.so` on Linux. A Windows DLL is not loadable on Linux; there is no PE emulation or binary translation.
 
 ## Layout
@@ -40,7 +40,11 @@ is optional and runs before the game's file system is set up, so it can register
 continue; a nonzero value declines the mod before `nxmod_init`.
 
 The runtime checks `api->version` and `api->size`; a mod should do the same before reading newer members. The table
-only grows at the end. `get_interface` (version 6) looks up named interface tables such as `nxp.nxmod`.
+only grows at the end. `get_interface` (version 6) looks up named interface tables such as `nxp.nxmod` and
+`nxp.notice`. Version 7 appends `notice(api, level, text)` for host-rendered player notifications: it is thread-safe,
+copies the text before returning, and queues it for the overlay on the presenting thread. Mods check the version and
+size before using it, or check `get_interface("nxp.notice", 1)`, and fall back to logging when absent. EmblemWeave's
+overlay draws notices top-right in the presented frame; no mod renders or hooks Vulkan.
 
 ## Build
 
@@ -52,9 +56,10 @@ clang++ -std=c++20 -shared -fPIC -fvisibility=hidden \
 ```
 
 The fixtures in `engine/fefw-recomp/runtime/tests/mods/` are complete examples. `nxrt_test_mod` checks the table
-layout and `nxrt_test_early_mod`, `nxrt_test_decline_mod` and `nxrt_test_no_entry_mod` cover `nxmod_early`, declining at
-load and rejecting a library without `nxmod_init`; `nxrt_tests mod_api` copies them into temporary mod folders and
-loads them through the real loader.
+layout, `nxrt_test_notice_mod` posts notices from all levels and a worker thread, and `nxrt_test_early_mod`,
+`nxrt_test_decline_mod` and `nxrt_test_no_entry_mod` cover `nxmod_early`, declining at load and rejecting a library
+without `nxmod_init`; `nxrt_tests mod_api` copies them into temporary mod folders and loads them through the real
+loader. Trinity's `examples/notice_demo/` shows capability checks, all notice levels and a joinable background worker.
 
 A mod that depends on another shared library beside it should build with an origin-relative run path, because
 `dlopen` receives the library's full path and does not search the mod folder by itself:
@@ -66,6 +71,15 @@ clang++ -std=c++20 -shared -fPIC -fvisibility=hidden \
   -I engine/fefw-recomp/recomp/include \
   my_mod.cpp -o MyMod.so
 ```
+
+## Notifications and background work
+
+Use `notice` only for player-facing outcomes. Keep detailed progress and diagnostics on `log`; a background worker may
+call both, because logging and notices are thread-safe and copy what they keep. Join every worker in `nxmod_shutdown`
+when the mod exports one, or stop it with an atomic flag before host shutdown; the runtime does not unload a started
+library and discards notices submitted during shutdown. Check `api->version`/`api->size` or `nxp.notice` and log a
+fallback when the host has no notification service. A working example is in Trinity `examples/notice_demo/`; the
+runtime test fixture is `engine/fefw-recomp/runtime/tests/mods/test_notice_mod.cpp`.
 
 ## Hook sites
 

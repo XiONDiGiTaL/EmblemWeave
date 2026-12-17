@@ -375,6 +375,8 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
     CHECK((h->capabilities & nxp::kCapNxmod) != 0);
     CHECK((h->capabilities & nxp::kCapInput) != 0);
     CHECK((h->capabilities & nxp::kCapCapture) != 0);
+    CHECK((h->capabilities & nxp::kCapRender) != 0);
+    CHECK((h->capabilities & nxp::kCapNotice) != 0);
     // Advertised only when the runtime answers for it: nxp.ui (portable widgets), nxp.settings and nxp.files are not served.
     CHECK((h->capabilities & nxp::kCapUiWidgets) == 0);
     CHECK((h->capabilities & nxp::kCapSettings) == 0);

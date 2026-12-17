@@ -111,13 +111,19 @@ InterfaceRegistry& interfaces() {
         // renderer's existing grade, with no device state to bind.
         r->add_resolver(::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion,
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::render_table(); });
+        // nxp.notice is always present. Calls made through the NxModApi v7
+        // `notice` function keep per-mod attribution; this table is the NXP
+        // bridge and attributes its calls to "nxp".
+        r->add_resolver(::nxrt::nxmod::nxp::kNoticeName, ::nxrt::nxmod::nxp::kVersion,
+                        [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::notice_table(); });
         // One line as the table is built, so a start-up log names the optional interfaces this build actually
         // serves. A name in the binary proves nothing by itself: a resolver that was never added answers no mod.
-        NXLOG_I("mods", "host interfaces: %s v%u, %s v%u, %s v%u, %s v%u",
+        NXLOG_I("mods", "host interfaces: %s v%u, %s v%u, %s v%u, %s v%u, %s v%u",
                 ::nxrt::nxmod::nxp::kHostName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kInputName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kCaptureName, ::nxrt::nxmod::nxp::kVersion,
-                ::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion);
+                ::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion,
+                ::nxrt::nxmod::nxp::kNoticeName, ::nxrt::nxmod::nxp::kVersion);
         return r;
     }();
     return *registry;

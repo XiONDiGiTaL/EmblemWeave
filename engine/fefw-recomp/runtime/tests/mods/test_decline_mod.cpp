@@ -25,6 +25,8 @@ TEST_MOD_EXPORT int nxmod_early(const NxModApi* api, const char*) {
     if (!api || api->version < 3) return 41;
     if (!api->edit_file) return 42;
     api->edit_file("/gamedata/declined.txt", &edit_declined, nullptr);
+    if (api->version >= 7 && api->size >= offsetof(NxModApi, notice) + sizeof(api->notice) && api->notice)
+        api->notice(api, 2, "notice from a mod that then declines");
     return 9;
 }
 

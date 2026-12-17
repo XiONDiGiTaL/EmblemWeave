@@ -37,6 +37,7 @@
 #include "nxrt/log.h"
 #include "nxrt/menu_i18n.h"
 #include "nxrt/mod_nxp.h"
+#include "nxrt/mod_notice.h"
 #include "nxrt/mod_panels.h"
 #include "nxrt/mod_api.h"   // NXMOD_API_VERSION
 #include "nxrt/nvn.h"
@@ -374,6 +375,21 @@ struct Overlay::Impl {
     bool mods_note_visible(double now_s);
     void draw_mods_note(const FrameInfo& f);
     void draw_note(const FrameInfo& f);
+
+    // Host-owned mod notifications (NxModApi v7 notice / nxp.notice). The
+    // queue advances only while the game is showing: opening the F1 menu,
+    // the on-screen keyboard or a capture pauses expiry instead of losing a
+    // notice behind a menu. Text is cached and wrapped only when it changes.
+    modnotice::View notice_view;
+    bool notice_active = false;
+    bool notice_clock_valid = false;
+    std::chrono::steady_clock::time_point notice_clock{};
+    uint64_t notice_lines_id = 0;
+    float notice_lines_width = 0.0f;
+    float notice_lines_size = 0.0f;
+    std::vector<std::string> notice_lines;
+    void layout_notice_text(float max_width, float size);
+    void draw_notice(const FrameInfo& f);
 
     // The on-screen keyboard (services_api.h swkbdui). kb_mu guards the question and its text: key events edit it on the game's main thread,
     // the pad and the mouse in draw() on the presenting thread. Lock order: mu (ImGui), then kb_mu, then the swkbdui question's own lock.
@@ -1346,6 +1362,146 @@ bool Overlay::Impl::mods_note_visible(double now_s) {
     return now_s - mods_since_s < kModsNoteSeconds;
 }
 
+// Wrap a notification's already sanitised UTF-8 text to `max_width` in the
+// host font, preferring spaces and never splitting inside a code point.
+void Overlay::Impl::layout_notice_text(float max_width, float size) {
+    notice_lines.clear();
+    ImFont* font = ImGui::GetFont();
+    if (!font) return;
+    const std::string& text = notice_view.text;
+    const auto width_of = [&](const std::string& s) {
+        return font->CalcTextSizeA(size, FLT_MAX, 0.0f, s.c_str()).x;
+    };
+    const auto append_paragraph = [&](size_t from, size_t to) {
+        if (from >= to) return;
+        std::string line;
+        auto flush = [&] {
+            while (!line.empty() && line.back() == ' ') line.pop_back();
+            if (!line.empty()) notice_lines.push_back(line);
+            line.clear();
+        };
+        size_t i = from;
+        while (i < to) {
+            while (i < to && text[i] == ' ') ++i;
+            if (i >= to) break;
+            size_t word_end = i;
+            while (word_end < to && text[word_end] != ' ') ++word_end;
+            std::string word = text.substr(i, word_end - i);
+            i = word_end;
+            if (!line.empty()) {
+                std::string candidate = line + " " + word;
+                if (width_of(candidate) <= max_width) {
+                    line = std::move(candidate);
+                    continue;
+                }
+                flush();
+            }
+            if (width_of(word) <= max_width) {
+                line = std::move(word);
+                continue;
+            }
+            // A single word wider than the card: split on code point boundaries.
+            size_t p = 0;
+            while (p < word.size()) {
+                const unsigned char c = static_cast<unsigned char>(word[p]);
+                size_t n = 1;
+                if ((c & 0xE0) == 0xC0) n = 2;
+                else if ((c & 0xF0) == 0xE0) n = 3;
+                else if ((c & 0xF8) == 0xF0) n = 4;
+                const size_t q = std::min(word.size(), p + n);
+                std::string chunk = word.substr(p, q - p);
+                if (!line.empty() && width_of(line + chunk) > max_width) flush();
+                line += chunk;
+                p = q;
+            }
+        }
+        flush();
+    };
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t nl = text.find('\n', start);
+        const size_t end = nl == std::string::npos ? text.size() : nl;
+        append_paragraph(start, end);
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+}
+
+void Overlay::Impl::draw_notice(const FrameInfo& f) {
+    if (!notice_active || notice_view.id == 0) return;
+    ImFont* font = ImGui::GetFont();
+    if (!font) return;
+    const float W = static_cast<float>(f.extent.width);
+    const float H = static_cast<float>(f.extent.height);
+    if (W <= 0.0f || H <= 0.0f) return;
+    const float sc = std::clamp(H / 1080.0f, 0.75f, 2.0f);
+    const float size = std::clamp(std::round(H / 62.0f), 14.0f, 26.0f);
+    const float max_text_w = std::clamp(W * 0.40f, 220.0f, 560.0f * sc);
+    if (notice_lines_id != notice_view.id || notice_lines_width != max_text_w || notice_lines_size != size) {
+        layout_notice_text(max_text_w, size);
+        notice_lines_id = notice_view.id;
+        notice_lines_width = max_text_w;
+        notice_lines_size = size;
+    }
+    if (notice_lines.empty()) return;
+    const auto smooth = [](float t) {
+        t = std::clamp(t, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float enter = smooth(static_cast<float>(notice_view.elapsed / 0.18));
+    const float leave = smooth(static_cast<float>((notice_view.duration - notice_view.elapsed) / 0.25));
+    const float alpha = std::min(enter, leave);
+    if (alpha <= 0.01f) return;
+
+    const float pad = 12.0f * sc;
+    const float bar = 4.0f * sc;
+    const float radius = 9.0f * sc;
+    const float line_h = size * 1.32f;
+    const float label_size = std::max(10.0f, size * 0.72f);
+    const float label_h = label_size * 1.25f;
+    const float gap = 5.0f * sc;
+    float widest = 0.0f;
+    for (const std::string& line : notice_lines)
+        widest = std::max(widest, font->CalcTextSizeA(size, FLT_MAX, 0.0f, line.c_str()).x);
+    const float panel_w = std::min(max_text_w, widest) + bar + pad * 2.0f;
+    const float panel_h = pad * 2.0f + label_h + gap + static_cast<float>(notice_lines.size()) * line_h;
+    const float slide = (1.0f - enter) * 30.0f * sc;
+    const float x1 = W - 18.0f * sc + slide;
+    const float y0 = 18.0f * sc;
+    const float x0 = x1 - panel_w;
+
+    ImVec4 tone = ui_theme::accent_hi;
+    const char* label = "INFO";
+    switch (notice_view.level) {
+    case modnotice::kLevelError: tone = ui_theme::bad; label = "ERROR"; break;
+    case modnotice::kLevelWarning: tone = ui_theme::warn; label = "WARNING"; break;
+    case modnotice::kLevelSuccess: tone = ui_theme::ok; label = "SUCCESS"; break;
+    case modnotice::kLevelDebug: tone = ui_theme::muted; label = "DEBUG"; break;
+    default: break;
+    }
+    const auto col = [&](ImVec4 c, float a) {
+        c.w *= a;
+        return ImGui::GetColorU32(c);
+    };
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + panel_h), col(ui_theme::with_alpha(ui_theme::surface_hi, 0.96f), alpha), radius);
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bar, y0 + panel_h), col(tone, alpha), radius, ImDrawFlags_RoundCornersLeft);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y0 + panel_h), col(ui_theme::with_alpha(tone, 0.72f), alpha), radius, 0, 1.0f);
+    const float text_x = x0 + bar + pad;
+    dl->AddText(font, label_size, ImVec2(text_x, y0 + pad), col(tone, alpha), label);
+    if (notice_view.duplicates > 1) {
+        char dup[24];
+        std::snprintf(dup, sizeof dup, "x%d", notice_view.duplicates);
+        const float dw = font->CalcTextSizeA(label_size, FLT_MAX, 0.0f, dup).x;
+        dl->AddText(font, label_size, ImVec2(x1 - pad - dw, y0 + pad), col(ui_theme::muted, alpha), dup);
+    }
+    float ty = y0 + pad + label_h + gap;
+    for (const std::string& line : notice_lines) {
+        dl->AddText(font, size, ImVec2(text_x, ty), col(ui_theme::ink, alpha), line.c_str());
+        ty += line_h;
+    }
+}
+
 void Overlay::Impl::draw_mods_note(const FrameInfo& f) {
     ImFont* font = ImGui::GetFont();
     const float size = std::clamp(std::round(static_cast<float>(f.extent.height) / 50.f), 13.f, 32.f);
@@ -1404,7 +1560,20 @@ void Overlay::draw(const FrameInfo& f) {
     const bool mods_on = s.mods_note_visible(now_s) && !s.ctx.renderer->capture_pending();
     const bool ptr_on = s.ptr_show.load(std::memory_order_relaxed) && (s.ptr_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
     const bool kb_on = s.kb_poll();
-    if (!s.visible && !counter_on && !note_on && !mods_on && !ptr_on && !kb_on) {
+    // Mod notifications share the frame's presentation pass. Opening the F1
+    // menu or the keyboard pauses expiry so a notice is not lost unseen; the
+    // queue itself is independent of the renderer. Notices stay in captures:
+    // a screenshot shows what the player actually saw.
+    const bool notice_paused = s.visible || kb_on;
+    double notice_dt = 0.0;
+    if (s.notice_clock_valid && !notice_paused) {
+        notice_dt = std::clamp(std::chrono::duration<double>(now - s.notice_clock).count(), 0.0, 0.25);
+    }
+    s.notice_clock = now;
+    s.notice_clock_valid = true;
+    s.notice_active = modnotice::poll(notice_paused ? 0.0 : notice_dt, s.notice_view);
+    const bool notice_on = s.notice_active && !notice_paused;
+    if (!s.visible && !counter_on && !note_on && !mods_on && !ptr_on && !kb_on && !notice_on) {
         s.last_frame = now;
         s.counter_was_on = false;
         return;
@@ -1427,7 +1596,7 @@ void Overlay::draw(const FrameInfo& f) {
     }
     // a screenshot leaves the counter out unless asked for; with the menu hidden there is then nothing to draw
     const bool show_counter = counter_on && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
-    if (!s.visible && !show_counter && !note_on && !mods_on && !ptr_on && !kb_on) {
+    if (!s.visible && !show_counter && !note_on && !mods_on && !ptr_on && !kb_on && !notice_on) {
         s.last_frame = now;
         return;
     }
@@ -1454,6 +1623,7 @@ void Overlay::draw(const FrameInfo& f) {
     if (show_counter) s.draw_counter(f, now_s);
     if (note_on) s.draw_note(f);
     if (mods_on) s.draw_mods_note(f);
+    if (notice_on) s.draw_notice(f);
     if (ptr_on) {   // a plain arrow, white with a dark outline, sized with the frame height
         const float k = std::max(1.f, static_cast<float>(f.extent.height) / 720.f);
         const float x = s.ptr_x.load(std::memory_order_relaxed), y = s.ptr_y.load(std::memory_order_relaxed);

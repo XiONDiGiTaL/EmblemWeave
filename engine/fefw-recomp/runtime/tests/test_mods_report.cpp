@@ -26,6 +26,9 @@ services::modapi::ModReportMeta meta() {
     m.dll_mods = true;
     m.sites_known = true;
     m.sites = 5441;
+    m.api_version = 7;
+    m.platform = "linux";
+    m.notices = true;
     return m;
 }
 
@@ -57,6 +60,9 @@ NXTEST(a_started_mod_reports_its_hooks_panels_and_sites) {
     CHECK(json.find("\"dll_mods\":true") != std::string::npos);
     CHECK(json.find("\"sites_known\":true") != std::string::npos);
     CHECK(json.find("\"sites\":5441") != std::string::npos);
+    CHECK(json.find("\"api_version\":7") != std::string::npos);
+    CHECK(json.find("\"platform\":\"linux\"") != std::string::npos);
+    CHECK(json.find("\"notices\":true") != std::string::npos);
     CHECK(json.find("\"folder\":\"Firebird's Weave - main\"") != std::string::npos);
     CHECK(json.find("\"dll\":\"Firebird's Weave - main/exefs/G0.dll\"") != std::string::npos);
     CHECK(json.find("\"status\":\"started\"") != std::string::npos);
@@ -92,6 +98,17 @@ NXTEST(a_mod_that_did_not_start_says_where_it_stopped) {
     CHECK(json.find("\"status\":\"declined\",\"early\":0,\"init\":3") != std::string::npos);
     CHECK(json.find("\"status\":\"waiting\",\"early\":null,\"init\":null") != std::string::npos);
     CHECK(json.find("\"missing_sites\":2") != std::string::npos);
+}
+
+NXTEST(the_meta_records_the_api_capabilities_the_run_offered) {
+    services::modapi::ModReportMeta m = meta();
+    m.notices = false;
+    m.platform = "windows";
+    m.api_version = 6;
+    const std::string json = services::modapi::mods_report_json(m, {});
+    CHECK(json.find("\"api_version\":6") != std::string::npos);
+    CHECK(json.find("\"platform\":\"windows\"") != std::string::npos);
+    CHECK(json.find("\"notices\":false") != std::string::npos);
 }
 
 NXTEST(a_quote_or_backslash_in_a_name_stays_inside_its_string) {
