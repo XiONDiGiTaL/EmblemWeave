@@ -58,13 +58,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let catalog = fonts::catalog();
     let language = app.config.ui_language;
     let ui_options = catalog.ui_options(language);
+    let fallback_options = catalog.fallback_options(language);
     let mono_options = catalog.mono_options(language);
     let mut import_font = false;
     let mut remove_font: Option<String> = None;
     widgets::section(ui, &p, "Fonts", |ui| {
         ui.label(
             crate::i18n::text(
-                "Choose the interface and monospace fonts, then adjust size and scale. Missing glyphs are supplied automatically by Noto Sans, Noto Sans Symbols 2 and the desktop's system fonts.",
+                "Choose the interface font, the Unicode fallback, and the monospace font, then adjust size and scale. Missing glyphs use the selected fallback first, then bundled Noto Sans CJK, Noto Sans, Noto Sans Symbols 2 and Noto Emoji, and finally the desktop's system fonts.",
             )
             .size(12.0)
             .color(p.body),
@@ -111,7 +112,56 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if !catalog.is_available(&app.config.fonts.ui_font, language) {
             ui.label(
                 crate::i18n::text(
-                    "This font is not installed here. Nunito and the automatic fallback are used, and the choice stays saved for a machine that has it.",
+                    "This font is not installed here. Noto Sans and the automatic fallback are used, and the choice stays saved for a machine that has it.",
+                )
+                .size(10.5)
+                .color(p.warn),
+            );
+        }
+        ui.add_space(10.0);
+        ui.label(
+            crate::i18n::text("Unicode fallback")
+                .size(11.0)
+                .color(p.muted),
+        );
+        egui::ComboBox::from_id_salt("unicode-fallback")
+            .selected_text(selected_font_label(
+                &catalog,
+                &app.config.fonts.fallback_font,
+                &fallback_options,
+            ))
+            .width(300.0)
+            .show_ui(ui, |ui| {
+                for option in &fallback_options {
+                    if ui
+                        .selectable_label(
+                            app.config.fonts.fallback_font == option.id,
+                            option_label(option),
+                        )
+                        .clicked()
+                    {
+                        app.config.fonts.fallback_font = option.id.clone();
+                    }
+                }
+            });
+        if let Some(detail) = fallback_options
+            .iter()
+            .find(|o| o.id == app.config.fonts.fallback_font)
+            .map(|o| o.detail.as_str())
+        {
+            ui.label(crate::i18n::text(detail).size(10.5).color(p.muted));
+        }
+        ui.label(
+            crate::i18n::text(
+                "Automatically used when the primary font lacks a character. The automatic fallback chain stays active.",
+            )
+            .size(10.5)
+            .color(p.muted),
+        );
+        if !catalog.is_fallback_available(&app.config.fonts.fallback_font, language) {
+            ui.label(
+                crate::i18n::text(
+                    "This fallback is not installed here. Noto Sans CJK and the automatic fallback are used, and the choice stays saved for a machine that has it.",
                 )
                 .size(10.5)
                 .color(p.warn),

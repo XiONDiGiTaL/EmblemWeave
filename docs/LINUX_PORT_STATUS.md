@@ -35,6 +35,47 @@ compilation and unit tests; it is not a runtime verification.
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
 
+## 2026-12-17 — Separate Unicode fallback; Noto Sans default and bundled CJK
+
+* **Selected font and fallback font are separate settings.** `FontSettings` now stores `fallback_font` separately
+  from `ui_font` and `mono_font`. Appearance has an **Interface font** picker, a **Unicode fallback** picker and the
+  monospace picker, each with a live preview. The default interface font is now bundled Noto Sans (`noto_sans`), and
+  the default Unicode fallback is bundled Noto Sans CJK (`fallback_noto_sans_cjk`). Fallback choices are Noto Sans
+  CJK, Noto Sans, DejaVu Sans (system) and System fonts, with `fallback_` IDs kept separate from interface IDs;
+  missing optional fallbacks stay saved and show a warning.
+* **The automatic chain always stays active.** The font family order is the selected interface face, the selected
+  fallback, bundled Noto Sans CJK (regional face chosen by UI language from the Noto CJK collection), Noto Sans,
+  bundled Noto Sans Symbols 2, bundled Noto Emoji, then egui's built-in faces and the fontique system provider.
+  Choosing a fallback never removes coverage; eframe/fontique handles fallback per missing glyph, so Korean, Japanese,
+  Chinese and other scripts render without changing the primary face or editing Fontconfig.
+* **CJK and emoji now work offline on a fresh install.** Bundled `NotoSansCJK-Regular.ttc` (19.5 MB, proportional and
+  monospace faces for KR/JP/SC/TC/HK) and `NotoEmoji.ttf` (1.9 MB, monochrome) are SIL OFL 1.1; their license files
+  are under `assets/fonts/licenses/`. Noto CJK came from
+  `https://github.com/notofonts/noto-cjk` (`Sans/OTC/NotoSansCJK-Regular.ttc`, commit
+  `f8d157532fbfaeda587e826d4cd5b21a49186f7c`, SHA-256 `b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a`);
+  Noto Emoji came from `google/fonts` (`ofl/notoemoji/NotoEmoji[wght].ttf`, commit
+  `731277002495d04cd9790f1ae3eddd88ec55a887`, SHA-256 `de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551`).
+  A config without `fallback_font` normalizes to the default. Noto Sans CJK stays selectable as an interface font for
+  existing configs that chose it (the fallback field remains independent and its automatic chain stays active).
+* **Checks on Arch Linux, rustc 1.100.1:** `fonts::tests` (16 passed), `config::tests` (13 passed),
+  `pages::appearance::tests` (3 passed), debug build, and release build (`cargo build --release --locked -p emblemweave
+  --bin EmblemWeave`). The new `bundled_chain_covers_the_preview_without_any_system_fonts` test builds the launcher
+  fonts with system font discovery disabled and no egui font provider, and finds zero missing glyphs across the full
+  preview, including Korean Hangul, Japanese kana/kanji, Chinese and emoji.
+  `unicode_fallback_is_separate_from_the_interface_font` also renders the full preview with Inter as the interface
+  font and each bundled fallback choice under the same no-system-fonts conditions. `system_default_is_unavailable_without_system_fonts` checks
+  that “System default” and “System fonts” report unavailable when no system fonts exist, while bundled fallbacks
+  stay available. `cjk_fallback_face_follows_the_ui_language`, `every_selectable_fallback_keeps_the_automatic_chain`
+  and `font_changes_apply_at_runtime_and_survive_a_restart` also pass. The release binary is 64 MB with the 21 MB
+  bundled Noto CJK and emoji payload included (`ls -lh target/release/EmblemWeave`); Linux archive packaging was not
+  rerun.
+* **Actual launcher check:** 1440×1500 screenshot runs of the native launcher on Appearance with a fresh config and
+  an empty `FONTCONFIG_FILE` (no system fonts) showed the Noto Sans interface, the separate Noto Sans CJK fallback
+  picker, and the full preview with Korean, Japanese, Chinese, symbols and emoji rendered without tofu. A second run
+  with `ui_font = "inter"` and `fallback_font = "fallback_noto_sans"` showed Inter as the interface font, Noto Sans as the
+  fallback, and CJK preview lines still rendered through the automatic bundled chain. The window was not clicked
+  through by hand.
+
 ## 2026-12-17 — Priority 3 validation: mod loader, preload-pack recovery, AMD gating
 
 * **Native loader integration tests cover real fixtures end to end.** `nxrt_tests mod_api` (15/15) now runs

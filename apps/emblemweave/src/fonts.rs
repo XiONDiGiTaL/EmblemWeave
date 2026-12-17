@@ -1,16 +1,19 @@
 //! Launcher typography: bundled free fonts, system font selection and the
 //! automatic Unicode fallback chain.
 //!
-//! Latin text uses the selected interface face (Nunito by default, with Baloo 2
-//! headings). Every family ends with bundled Noto Sans and Noto Sans Symbols 2
-//! plus the egui icon face, and eframe's system font provider supplies fonts on
-//! demand for scripts no bundled face covers (CJK, emoji, Arabic, Indic, …).
-//! That provider is backed by fontique and the platform's own font backend
+//! Latin text uses the selected interface face (Noto Sans by default, or
+//! Nunito with Baloo 2 headings when chosen). A separate Unicode fallback
+//! choice (Noto Sans CJK by default, bundled) is tried after the selected face;
+//! after it come bundled Noto Sans CJK (regional face by UI language), bundled
+//! Noto Sans, Noto Sans Symbols 2 and Noto Emoji, then the egui built-in faces.
+//! Eframe's system font provider adds
+//! fonts on demand for scripts no bundled face covers (Arabic, Indic, …). That
+//! provider is backed by fontique and the platform's own font backend
 //! (DirectWrite on Windows, CoreText on macOS, Fontconfig on Linux), so it does
 //! not depend on hard-coded font paths or on the user editing Fontconfig.
 //!
 //! Warnings are deliberately absent from normal operation: a missing optional
-//! font falls back to Nunito and the fallback chain without breaking the UI.
+//! font falls back to Noto Sans and the fallback chain without breaking the UI.
 
 use eframe::egui::epaint::text::{FontDefinitions, FontFamily};
 use eframe::egui::FontId;
@@ -24,7 +27,8 @@ use skrifa::MetadataProvider;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub const DEFAULT_UI_FONT: &str = "nunito";
+pub const DEFAULT_UI_FONT: &str = "noto_sans";
+pub const DEFAULT_FALLBACK_FONT: &str = "fallback_noto_sans_cjk";
 pub const DEFAULT_MONO_FONT: &str = "hack";
 pub const DEFAULT_FONT_SIZE: f32 = 14.5;
 pub const DEFAULT_UI_SCALE: f32 = 1.0;
@@ -41,6 +45,9 @@ pub const MAX_UI_SCALE: f32 = 1.4;
 pub struct FontSettings {
     /// Interface (proportional) font choice ID.
     pub ui_font: String,
+    /// Preferred Unicode fallback choice ID. The automatic chain stays active
+    /// after it, so choosing a fallback never removes coverage.
+    pub fallback_font: String,
     /// Technical/monospace font choice ID.
     pub mono_font: String,
     /// Base interface font size in points (12–18, default 14.5).
@@ -53,6 +60,7 @@ impl Default for FontSettings {
     fn default() -> Self {
         Self {
             ui_font: DEFAULT_UI_FONT.to_owned(),
+            fallback_font: DEFAULT_FALLBACK_FONT.to_owned(),
             mono_font: DEFAULT_MONO_FONT.to_owned(),
             size: DEFAULT_FONT_SIZE,
             scale: DEFAULT_UI_SCALE,
@@ -64,9 +72,13 @@ impl FontSettings {
     /// Clamp numeric values and replace empty/NaN values with defaults.
     pub fn normalize(&mut self) {
         self.ui_font = self.ui_font.trim().to_owned();
+        self.fallback_font = self.fallback_font.trim().to_owned();
         self.mono_font = self.mono_font.trim().to_owned();
         if self.ui_font.is_empty() {
             self.ui_font = DEFAULT_UI_FONT.to_owned();
+        }
+        if self.fallback_font.is_empty() {
+            self.fallback_font = DEFAULT_FALLBACK_FONT.to_owned();
         }
         if self.mono_font.is_empty() {
             self.mono_font = DEFAULT_MONO_FONT.to_owned();
@@ -107,6 +119,8 @@ const OPEN_SANS: &[u8] = include_bytes!("../assets/fonts/OpenSans.ttf");
 const ATKINSON: &[u8] = include_bytes!("../assets/fonts/AtkinsonHyperlegible-Regular.ttf");
 const NOTO_SANS: &[u8] = include_bytes!("../assets/fonts/NotoSans.ttf");
 const NOTO_SYMBOLS2: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
+const NOTO_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoEmoji.ttf");
+const NOTO_CJK: &[u8] = include_bytes!("../assets/fonts/NotoSansCJK-Regular.ttc");
 const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 
 // ---- choices ---------------------------------------------------------------
@@ -260,18 +274,11 @@ pub const UI_FONTS: &[FontChoice] = &[
     ),
     ui_choice(
         "noto_sans_cjk",
-        "Noto Sans CJK (system)",
+        "Noto Sans CJK (bundled)",
         FontCategory::Unicode,
-        "Korean Hangul, Japanese kana/kanji and Simplified/Traditional Chinese. Needs a Noto CJK system package.",
-        false,
-        &[
-            "Noto Sans CJK KR",
-            "Noto Sans CJK JP",
-            "Noto Sans CJK SC",
-            "Noto Sans CJK TC",
-            "Noto Sans CJK HK",
-            "Noto Sans CJK",
-        ],
+        "Korean Hangul, Japanese kana and kanji, and Simplified/Traditional Chinese. Bundled for offline use. SIL OFL 1.1.",
+        true,
+        &[],
     ),
     ui_choice(
         "dejavu_sans",
@@ -281,6 +288,49 @@ pub const UI_FONTS: &[FontChoice] = &[
         false,
         &["DejaVu Sans"],
     ),
+];
+
+/// A preferred Unicode fallback choice, separate from the interface font.
+/// The fixed Noto Sans CJK, Noto Sans Symbols 2 and Noto Emoji chain stays
+/// active after whichever choice is selected.
+#[derive(Debug, Clone, Copy)]
+pub struct FallbackChoice {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub detail: &'static str,
+    pub bundled: bool,
+    pub families: &'static [&'static str],
+}
+
+pub const FALLBACK_FONTS: &[FallbackChoice] = &[
+    FallbackChoice {
+        id: "fallback_noto_sans_cjk",
+        label: "Noto Sans CJK (bundled)",
+        detail: "Korean Hangul, Japanese kana and kanji, and Simplified/Traditional Chinese. SIL OFL 1.1.",
+        bundled: true,
+        families: &[],
+    },
+    FallbackChoice {
+        id: "fallback_noto_sans",
+        label: "Noto Sans (bundled)",
+        detail: "Extended Latin, Greek and Cyrillic coverage. SIL OFL 1.1.",
+        bundled: true,
+        families: &[],
+    },
+    FallbackChoice {
+        id: "fallback_dejavu_sans",
+        label: "DejaVu Sans (system)",
+        detail: "Wide symbol and script coverage where installed.",
+        bundled: false,
+        families: &["DejaVu Sans"],
+    },
+    FallbackChoice {
+        id: "fallback_system",
+        label: "System fonts",
+        detail: "The desktop's own fallback fonts through the platform font backend (Fontconfig on Linux).",
+        bundled: false,
+        families: &[],
+    },
 ];
 
 pub const MONO_FONTS: &[FontChoice] = &[
@@ -469,52 +519,19 @@ impl FontCatalog {
         self.custom.iter().find(|c| c.id == id)
     }
 
-    /// The font families to query for a choice, in priority order. Noto Sans
-    /// CJK is ordered by UI language so Chinese/Japanese Han forms read
-    /// naturally, while Korean is always present so Hangul renders.
-    fn families_for_choice(
-        &self,
-        choice: &FontChoice,
-        language: crate::i18n::Language,
-    ) -> Vec<&str> {
-        if choice.id == "noto_sans_cjk" {
-            use crate::i18n::Language;
-            let order: &[&str] = match language {
-                Language::Chinese => &[
-                    "Noto Sans CJK SC",
-                    "Noto Sans CJK TC",
-                    "Noto Sans CJK HK",
-                    "Noto Sans CJK KR",
-                    "Noto Sans CJK JP",
-                    "Noto Sans CJK",
-                ],
-                Language::Japanese => &[
-                    "Noto Sans CJK JP",
-                    "Noto Sans CJK KR",
-                    "Noto Sans CJK SC",
-                    "Noto Sans CJK TC",
-                    "Noto Sans CJK HK",
-                    "Noto Sans CJK",
-                ],
-                _ => &[
-                    "Noto Sans CJK KR",
-                    "Noto Sans CJK JP",
-                    "Noto Sans CJK SC",
-                    "Noto Sans CJK TC",
-                    "Noto Sans CJK HK",
-                    "Noto Sans CJK",
-                ],
-            };
-            return order.to_vec();
-        }
+    /// The font families to query for an optional system choice, in priority
+    /// order. Bundled and custom faces are loaded before this is used.
+    fn families_for_choice(&self, choice: &FontChoice) -> Vec<&str> {
         if let Some(custom) = self.custom_by_id(choice.id) {
             return vec![custom.family.as_str()];
         }
         choice.families.to_vec()
     }
 
-    /// Is a choice installed and usable? Bundled fonts are always available.
-    pub fn is_available(&self, id: &str, language: crate::i18n::Language) -> bool {
+    /// Is an interface or monospace choice installed and usable? Bundled fonts
+    /// are always available. Unicode fallback choices use
+    /// [`Self::is_fallback_available`] instead.
+    pub fn is_available(&self, id: &str, _language: crate::i18n::Language) -> bool {
         if let Some(choice) = UI_FONTS.iter().chain(MONO_FONTS).find(|c| c.id == id) {
             if choice.bundled {
                 return true;
@@ -523,7 +540,7 @@ impl FontCatalog {
             if let Some(custom) = self.custom_by_id(id) {
                 return inner.has_family(&[custom.family.as_str()]);
             }
-            let families = self.families_for_choice(choice, language);
+            let families = self.families_for_choice(choice);
             if !families.is_empty() {
                 return inner.has_family(&families);
             }
@@ -535,7 +552,30 @@ impl FontCatalog {
         false
     }
 
+    /// Is a Unicode fallback choice usable here? System choices may be absent;
+    /// the bundled chain still covers missing glyphs when one is missing.
+    pub fn is_fallback_available(&self, id: &str, _language: crate::i18n::Language) -> bool {
+        let Some(choice) = FALLBACK_FONTS.iter().find(|c| c.id == id) else {
+            return false;
+        };
+        if choice.bundled {
+            return true;
+        }
+        let mut inner = self.inner();
+        if choice.id == "fallback_system" {
+            return inner.has_generic(GenericFamily::SystemUi)
+                || inner.has_generic(GenericFamily::SansSerif);
+        }
+        if !choice.families.is_empty() {
+            return inner.has_family(choice.families);
+        }
+        false
+    }
+
     pub fn label_for(&self, id: &str) -> String {
+        if let Some(choice) = FALLBACK_FONTS.iter().find(|c| c.id == id) {
+            return choice.label.to_owned();
+        }
         if let Some(choice) = UI_FONTS.iter().chain(MONO_FONTS).find(|c| c.id == id) {
             return choice.label.to_owned();
         }
@@ -588,6 +628,22 @@ impl FontCatalog {
             .collect()
     }
 
+    /// Choices for the separate Unicode fallback picker.
+    pub fn fallback_options(&self, language: crate::i18n::Language) -> Vec<FontOption> {
+        FALLBACK_FONTS
+            .iter()
+            .map(|choice| FontOption {
+                id: choice.id.to_owned(),
+                label: choice.label.to_owned(),
+                detail: choice.detail.to_owned(),
+                category: FontCategory::Unicode,
+                bundled: choice.bundled,
+                custom: false,
+                available: self.is_fallback_available(choice.id, language),
+            })
+            .collect()
+    }
+
     fn bundled_loaded(id: &str) -> Option<LoadedFamily> {
         let family = |body: &str, semibold: &str, bold: &str| LoadedFamily {
             body: body.to_owned(),
@@ -614,12 +670,85 @@ impl FontCatalog {
         }
     }
 
-    fn default_nunito() -> LoadedFamily {
-        Self::bundled_loaded("nunito").expect("bundled default font")
+    fn default_ui_font() -> LoadedFamily {
+        Self::bundled_loaded(DEFAULT_UI_FONT).expect("bundled default font")
     }
 
     fn default_hack() -> LoadedFamily {
         Self::bundled_loaded("hack").expect("bundled default mono font")
+    }
+
+    /// The bundled Noto Sans CJK face for the current script order. All faces
+    /// in the collection share the CJK repertoire; the region face gives Han
+    /// characters the preferred shapes for the active UI language.
+    fn cjk_face(language: crate::i18n::Language, mono: bool) -> (&'static str, u32) {
+        use crate::i18n::Language;
+        match (language, mono) {
+            (Language::Chinese, false) => ("noto_cjk_sc", 2),
+            (Language::Japanese, false) => ("noto_cjk_jp", 0),
+            (_, false) => ("noto_cjk_kr", 1),
+            (Language::Chinese, true) => ("noto_cjk_mono_sc", 7),
+            (Language::Japanese, true) => ("noto_cjk_mono_jp", 5),
+            (_, true) => ("noto_cjk_mono_kr", 6),
+        }
+    }
+
+    fn ensure_bundled_cjk(
+        fonts: &mut FontDefinitions,
+        language: crate::i18n::Language,
+        mono: bool,
+    ) -> String {
+        let (key, index) = Self::cjk_face(language, mono);
+        if !fonts.font_data.contains_key(key) {
+            add_bundled_index(fonts, key, NOTO_CJK, index, None);
+        }
+        key.to_owned()
+    }
+
+    fn load_fallback(
+        &self,
+        inner: &mut CatalogInner,
+        fonts: &mut FontDefinitions,
+        id: &str,
+        mono: bool,
+    ) -> Option<String> {
+        match id {
+            "fallback_noto_sans" => Some("noto_sans".to_owned()),
+            "fallback_dejavu_sans" => Self::insert_system_family(
+                inner,
+                fonts,
+                "fallback_dejavu_sans",
+                &["DejaVu Sans"],
+                None,
+            )
+            .map(|loaded| loaded.body),
+            "fallback_system" if mono => Self::insert_system_family(
+                inner,
+                fonts,
+                "fallback_system_mono",
+                &[],
+                Some(GenericFamily::Monospace),
+            )
+            .map(|loaded| loaded.body),
+            "fallback_system" => Self::insert_system_family(
+                inner,
+                fonts,
+                "fallback_system",
+                &[],
+                Some(GenericFamily::SystemUi),
+            )
+            .or_else(|| {
+                Self::insert_system_family(
+                    inner,
+                    fonts,
+                    "fallback_system",
+                    &[],
+                    Some(GenericFamily::SansSerif),
+                )
+            })
+            .map(|loaded| loaded.body),
+            _ => None,
+        }
     }
 
     fn insert_system_family(
@@ -655,6 +784,16 @@ impl FontCatalog {
         language: crate::i18n::Language,
         mono: bool,
     ) -> Option<LoadedFamily> {
+        if id == "noto_sans_cjk" {
+            let key = Self::ensure_bundled_cjk(fonts, language, mono);
+            return Some(LoadedFamily {
+                body: key.clone(),
+                semibold: key.clone(),
+                bold: key.clone(),
+                display_semibold: key.clone(),
+                display_bold: key,
+            });
+        }
         if let Some(loaded) = Self::bundled_loaded(id) {
             return Some(loaded);
         }
@@ -699,7 +838,7 @@ impl FontCatalog {
                     Some(GenericFamily::Monospace),
                 );
             }
-            let families = self.families_for_choice(choice, language);
+            let families = self.families_for_choice(choice);
             return Self::insert_system_family(inner, fonts, id, &families, choice.generic);
         }
         if let Some(custom) = self.custom_by_id(id) {
@@ -710,7 +849,7 @@ impl FontCatalog {
     }
 
     /// Build the egui font definitions for the current preferences. The first
-    /// face of each family is the user's choice (or Nunito if it is missing);
+    /// face of each family is the user's choice (or Noto Sans if it is missing);
     /// the rest of the chain is the automatic Unicode fallback.
     pub fn build(
         &self,
@@ -736,6 +875,7 @@ impl FontCatalog {
         add_bundled(&mut fonts, "noto_sans_semibold", NOTO_SANS, Some(600.0));
         add_bundled(&mut fonts, "noto_sans_bold", NOTO_SANS, Some(700.0));
         add_bundled(&mut fonts, "noto_symbols2", NOTO_SYMBOLS2, None);
+        add_bundled(&mut fonts, "noto_emoji", NOTO_EMOJI, None);
         add_bundled(&mut fonts, "jetbrains_mono", JETBRAINS_MONO, None);
 
         // egui's own built-in Latin/mono/icon faces stay as final fallbacks.
@@ -750,32 +890,62 @@ impl FontCatalog {
             .cloned()
             .unwrap_or_default();
 
+        // The automatic chain loads the regional CJK faces once, so a selected
+        // CJK fallback can reuse them instead of querying or inserting twice.
+        let cjk_ui = Self::ensure_bundled_cjk(&mut fonts, language, false);
+        let cjk_mono = Self::ensure_bundled_cjk(&mut fonts, language, true);
         let mut inner = self.inner();
         let (ui_loaded, ui_fallback) =
             match self.load_choice(&mut inner, &mut fonts, &settings.ui_font, language, false) {
                 Some(loaded) => (loaded, false),
-                None => (Self::default_nunito(), true),
+                None => (Self::default_ui_font(), true),
             };
         let (mono_loaded, mono_fallback) =
             match self.load_choice(&mut inner, &mut fonts, &settings.mono_font, language, true) {
                 Some(loaded) => (loaded, false),
                 None => (Self::default_hack(), true),
             };
+        let (unicode_fallback_key, mono_fallback_key) = match settings.fallback_font.as_str() {
+            "fallback_noto_sans_cjk" => (Some(cjk_ui.clone()), Some(cjk_mono.clone())),
+            "fallback_system" => (
+                self.load_fallback(&mut inner, &mut fonts, &settings.fallback_font, false),
+                self.load_fallback(&mut inner, &mut fonts, &settings.fallback_font, true),
+            ),
+            id => {
+                let key = self.load_fallback(&mut inner, &mut fonts, id, false);
+                (key.clone(), key)
+            }
+        };
         drop(inner);
 
-        // Noto Sans covers extended Latin, Greek and Cyrillic; Symbols 2 covers
-        // arrows, mathematical and technical symbols. CJK, emoji and other
-        // scripts are discovered on demand by the system font provider.
-        let prop_fallback_keys: Vec<String> = vec!["noto_sans", "noto_symbols2"]
-            .into_iter()
-            .map(str::to_owned)
-            .chain(base_prop)
-            .collect();
-        let mono_fallback_keys: Vec<String> = vec!["noto_symbols2", "noto_sans"]
-            .into_iter()
-            .map(str::to_owned)
-            .chain(base_mono)
-            .collect();
+        // The selected fallback comes first, then the bundled automatic chain
+        // stays active: Noto Sans CJK (for the active language), Noto Sans,
+        // Noto Sans Symbols 2 for additional symbols, and Noto Emoji.
+        let mut prop_fallback_keys: Vec<String> = Vec::new();
+        if let Some(key) = unicode_fallback_key.clone() {
+            prop_fallback_keys.push(key);
+        }
+        for key in [cjk_ui.as_str(), "noto_sans", "noto_symbols2", "noto_emoji"] {
+            if !prop_fallback_keys.iter().any(|k| k == key) {
+                prop_fallback_keys.push(key.to_owned());
+            }
+        }
+        prop_fallback_keys.extend(base_prop);
+        let mut mono_fallback_keys: Vec<String> = Vec::new();
+        if let Some(key) = mono_fallback_key {
+            mono_fallback_keys.push(key);
+        }
+        for key in [
+            cjk_mono.as_str(),
+            "noto_symbols2",
+            "noto_emoji",
+            "noto_sans",
+        ] {
+            if !mono_fallback_keys.iter().any(|k| k == key) {
+                mono_fallback_keys.push(key.to_owned());
+            }
+        }
+        mono_fallback_keys.extend(base_mono);
 
         fonts.families.insert(
             FontFamily::Proportional,
@@ -834,6 +1004,7 @@ impl FontCatalog {
                 mono_body_key: mono_loaded.body,
                 ui_fallback,
                 mono_fallback,
+                unicode_fallback_key,
             },
         )
     }
@@ -855,18 +1026,36 @@ pub struct FontResolution {
     pub mono_body_key: String,
     pub ui_fallback: bool,
     pub mono_fallback: bool,
+    /// Key loaded for the selected Unicode fallback preference, when it is
+    /// available. The automatic bundled chain is present even when this is
+    /// `None` because an optional system fallback is missing.
+    pub unicode_fallback_key: Option<String>,
 }
 
 fn add_bundled(fonts: &mut FontDefinitions, key: &str, bytes: &'static [u8], weight: Option<f32>) {
+    add_bundled_index(fonts, key, bytes, 0, weight);
+}
+
+fn add_bundled_index(
+    fonts: &mut FontDefinitions,
+    key: &str,
+    bytes: &'static [u8],
+    index: u32,
+    weight: Option<f32>,
+) {
     use eframe::egui::epaint::text::{FontData, FontTweak, VariationCoords};
     let mut tweak = FontTweak::default();
     if let Some(weight) = weight {
         tweak.coords = VariationCoords::new([(b"wght", weight)]);
     }
-    fonts.font_data.insert(
-        key.to_owned(),
-        Arc::new(FontData::from_static(bytes).tweak(tweak)),
-    );
+    let data = if index == 0 {
+        FontData::from_static(bytes)
+    } else {
+        FontData::from_blob(Arc::new(bytes), index)
+    };
+    fonts
+        .font_data
+        .insert(key.to_owned(), Arc::new(data.tweak(tweak)));
 }
 
 fn insert_query_font(fonts: &mut FontDefinitions, key: &str, font: QueryFont) {
@@ -1182,13 +1371,55 @@ mod tests {
     #[test]
     fn default_stack_covers_every_preview_script_and_symbol() {
         let (ctx, resolution) = context_with(&FontSettings::default());
-        assert_eq!(resolution.ui_body_key, "nunito");
-        assert_eq!(resolution.ui_display_key, "baloo_semibold");
+        assert_eq!(resolution.ui_body_key, "noto_sans");
+        assert_eq!(resolution.ui_display_key, "noto_sans_semibold");
         assert!(!resolution.ui_fallback);
+        assert_eq!(
+            resolution.unicode_fallback_key.as_deref(),
+            Some("noto_cjk_kr")
+        );
         let missing = missing_glyphs(&ctx, &all_samples());
         assert!(
             missing.is_empty(),
             "default font stack is missing glyphs: {missing:?}"
+        );
+    }
+
+    /// The acceptance case for a fresh Arch install: no system fonts and no
+    /// font provider, only the bundled faces. Korean, Japanese, Chinese and
+    /// the other preview scripts must all resolve from the bundled fallback.
+    #[test]
+    fn bundled_chain_covers_the_preview_without_any_system_fonts() {
+        let catalog = FontCatalog::load_from(None, false);
+        let ctx = egui::Context::default();
+        let (defs, resolution) =
+            catalog.build(&FontSettings::default(), crate::i18n::Language::English);
+        ctx.set_fonts(defs);
+        assert_eq!(resolution.ui_body_key, "noto_sans");
+        assert_eq!(
+            resolution.unicode_fallback_key.as_deref(),
+            Some("noto_cjk_kr")
+        );
+        let missing = missing_glyphs(&ctx, &all_samples());
+        assert!(
+            missing.is_empty(),
+            "bundled font stack is missing glyphs without system fonts: {missing:?}"
+        );
+
+        // An unavailable optional fallback stays saved without disabling the
+        // automatic bundled chain.
+        let mut settings = FontSettings::default();
+        settings.fallback_font = "fallback_dejavu_sans".into();
+        assert!(
+            !catalog.is_fallback_available(&settings.fallback_font, crate::i18n::Language::English)
+        );
+        let (defs, resolution) = catalog.build(&settings, crate::i18n::Language::English);
+        assert!(resolution.unicode_fallback_key.is_none());
+        ctx.set_fonts(defs);
+        let missing = missing_glyphs(&ctx, &all_samples());
+        assert!(
+            missing.is_empty(),
+            "a missing optional fallback disabled the automatic chain: {missing:?}"
         );
     }
 
@@ -1227,6 +1458,170 @@ mod tests {
     }
 
     #[test]
+    fn every_selectable_fallback_keeps_the_automatic_chain() {
+        let catalog = catalog_for_tests();
+        let ctx = egui::Context::default();
+        install_system_font_provider(&ctx, crate::i18n::Language::English);
+        for fallback in FALLBACK_FONTS {
+            let mut settings = FontSettings::default();
+            settings.fallback_font = fallback.id.to_owned();
+            let (defs, resolution) = catalog.build(&settings, crate::i18n::Language::English);
+            ctx.set_fonts(defs);
+            let missing = missing_glyphs(&ctx, &all_samples());
+            assert!(
+                missing.is_empty(),
+                "fallback {} left glyphs missing: {missing:?}",
+                fallback.id
+            );
+            if fallback.bundled {
+                assert!(
+                    resolution.unicode_fallback_key.is_some(),
+                    "bundled fallback {} did not load",
+                    fallback.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unicode_fallback_is_separate_from_the_interface_font() {
+        let catalog = catalog_for_tests();
+        let mut settings = FontSettings::default();
+        settings.ui_font = "inter".into();
+        settings.fallback_font = "fallback_noto_sans_cjk".into();
+        let (defs, resolution) = catalog.build(&settings, crate::i18n::Language::English);
+        assert_eq!(resolution.ui_body_key, "inter");
+        assert_eq!(
+            resolution.unicode_fallback_key.as_deref(),
+            Some("noto_cjk_kr")
+        );
+        let prop = &defs.families[&FontFamily::Proportional];
+        assert_eq!(prop[0], "inter");
+        assert_eq!(prop[1], "noto_cjk_kr");
+        assert!(prop.contains(&"noto_symbols2".to_owned()));
+        assert!(prop.contains(&"noto_emoji".to_owned()));
+
+        // Changing only the fallback changes the preferred fallback face while
+        // the interface font and the automatic CJK coverage stay intact.
+        settings.fallback_font = "fallback_noto_sans".into();
+        let (defs, resolution) = catalog.build(&settings, crate::i18n::Language::English);
+        assert_eq!(resolution.ui_body_key, "inter");
+        assert_eq!(
+            resolution.unicode_fallback_key.as_deref(),
+            Some("noto_sans")
+        );
+        let prop = &defs.families[&FontFamily::Proportional];
+        assert_eq!(prop[0], "inter");
+        assert_eq!(prop[1], "noto_sans");
+        assert!(prop.contains(&"noto_cjk_kr".to_owned()));
+
+        // With no system fonts or provider, Inter still renders Hangul and the
+        // rest of the preview through the bundled CJK fallback, whether the
+        // selected fallback is Noto Sans CJK or Noto Sans. This checks real
+        // glyph rendering, not only the family order.
+        let bundled_only = FontCatalog::load_from(None, false);
+        let ctx = egui::Context::default();
+        for fallback in ["fallback_noto_sans_cjk", "fallback_noto_sans"] {
+            let mut settings = FontSettings::default();
+            settings.ui_font = "inter".into();
+            settings.fallback_font = fallback.into();
+            let (defs, resolution) = bundled_only.build(&settings, crate::i18n::Language::English);
+            assert_eq!(resolution.ui_body_key, "inter");
+            ctx.set_fonts(defs);
+            let missing = missing_glyphs(&ctx, &all_samples());
+            assert!(
+                missing.is_empty(),
+                "{fallback} with Inter left glyphs missing: {missing:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cjk_fallback_face_follows_the_ui_language() {
+        let catalog = catalog_for_tests();
+        for (language, prop_key, mono_key) in [
+            (
+                crate::i18n::Language::English,
+                "noto_cjk_kr",
+                "noto_cjk_mono_kr",
+            ),
+            (
+                crate::i18n::Language::Japanese,
+                "noto_cjk_jp",
+                "noto_cjk_mono_jp",
+            ),
+            (
+                crate::i18n::Language::Chinese,
+                "noto_cjk_sc",
+                "noto_cjk_mono_sc",
+            ),
+        ] {
+            let (defs, resolution) = catalog.build(&FontSettings::default(), language);
+            assert_eq!(
+                resolution.unicode_fallback_key.as_deref(),
+                Some(prop_key),
+                "{language:?}"
+            );
+            assert!(defs.font_data.contains_key(prop_key));
+            assert!(defs.font_data.contains_key(mono_key));
+            assert!(defs.families[&FontFamily::Proportional].contains(&prop_key.to_owned()));
+            assert!(defs.families[&FontFamily::Monospace].contains(&mono_key.to_owned()));
+        }
+    }
+
+    #[test]
+    fn fallback_options_are_listed_with_availability() {
+        let catalog = catalog_for_tests();
+        let options = catalog.fallback_options(crate::i18n::Language::English);
+        assert_eq!(options.len(), FALLBACK_FONTS.len());
+        for choice in FALLBACK_FONTS {
+            let option = options
+                .iter()
+                .find(|o| o.id == choice.id)
+                .expect("fallback option is listed");
+            assert_eq!(option.label, choice.label);
+            assert_eq!(
+                option.available,
+                catalog.is_fallback_available(choice.id, crate::i18n::Language::English)
+            );
+        }
+        assert!(
+            options
+                .iter()
+                .find(|o| o.id == "fallback_noto_sans_cjk")
+                .unwrap()
+                .bundled
+        );
+    }
+
+    #[test]
+    fn system_default_is_unavailable_without_system_fonts() {
+        let catalog = FontCatalog::load_from(None, false);
+        assert!(!catalog.is_available("system", crate::i18n::Language::English));
+        assert!(!catalog.is_available("system_mono", crate::i18n::Language::English));
+        assert!(!catalog.is_fallback_available("fallback_system", crate::i18n::Language::English));
+        assert!(
+            catalog.is_fallback_available("fallback_noto_sans_cjk", crate::i18n::Language::English)
+        );
+        let fallbacks = catalog.fallback_options(crate::i18n::Language::English);
+        assert!(
+            !fallbacks
+                .iter()
+                .find(|o| o.id == "fallback_system")
+                .unwrap()
+                .available
+        );
+        let interface = catalog.ui_options(crate::i18n::Language::English);
+        assert!(
+            !interface
+                .iter()
+                .find(|o| o.id == "system")
+                .unwrap()
+                .available
+        );
+    }
+
+    #[test]
     fn a_missing_optional_font_falls_back_without_losing_glyphs() {
         let mut settings = FontSettings::default();
         settings.ui_font = "not-installed-font".into();
@@ -1234,9 +1629,13 @@ mod tests {
         let (ctx, resolution) = context_with(&settings);
         assert!(resolution.ui_fallback);
         assert!(resolution.mono_fallback);
-        assert_eq!(resolution.ui_body_key, "nunito");
-        assert_eq!(resolution.ui_display_key, "baloo_semibold");
+        assert_eq!(resolution.ui_body_key, "noto_sans");
+        assert_eq!(resolution.ui_display_key, "noto_sans_semibold");
         assert_eq!(resolution.mono_body_key, "Hack");
+        assert_eq!(
+            resolution.unicode_fallback_key.as_deref(),
+            Some("noto_cjk_kr")
+        );
         let missing = missing_glyphs(&ctx, &all_samples());
         assert!(missing.is_empty(), "fallback missed glyphs: {missing:?}");
     }
@@ -1258,7 +1657,9 @@ mod tests {
             let prop = &defs.families[&FontFamily::Proportional];
             assert_eq!(prop[0], body);
             assert!(prop.contains(&"noto_sans".to_owned()));
+            assert!(prop.contains(&"noto_cjk_kr".to_owned()));
             assert!(prop.contains(&"noto_symbols2".to_owned()));
+            assert!(prop.contains(&"noto_emoji".to_owned()));
         }
         let mut settings = FontSettings::default();
         settings.mono_font = "jetbrains_mono".into();
@@ -1271,17 +1672,27 @@ mod tests {
     fn font_settings_normalize_and_round_trip_through_config_json() {
         let mut settings = FontSettings::default();
         settings.ui_font = " inter ".into();
+        settings.fallback_font = " fallback_noto_sans ".into();
         settings.mono_font = String::new();
         settings.size = f32::NAN;
         settings.scale = 99.0;
         settings.normalize();
         assert_eq!(settings.ui_font, "inter");
+        assert_eq!(settings.fallback_font, "fallback_noto_sans");
         assert_eq!(settings.mono_font, DEFAULT_MONO_FONT);
         assert_eq!(settings.size, DEFAULT_FONT_SIZE);
         assert_eq!(settings.scale, MAX_UI_SCALE);
 
+        let mut blank = FontSettings::default();
+        blank.fallback_font = "  ".into();
+        blank.normalize();
+        assert_eq!(blank.fallback_font, DEFAULT_FALLBACK_FONT);
+        assert_eq!(DEFAULT_UI_FONT, "noto_sans");
+        assert_eq!(DEFAULT_FALLBACK_FONT, "fallback_noto_sans_cjk");
+
         let mut config = crate::config::Config::default();
-        config.fonts.ui_font = "noto_sans_cjk".into();
+        config.fonts.ui_font = "inter".into();
+        config.fonts.fallback_font = "fallback_dejavu_sans".into();
         config.fonts.mono_font = "jetbrains_mono".into();
         config.fonts.size = 16.5;
         config.fonts.scale = 1.2;
@@ -1290,6 +1701,16 @@ mod tests {
         assert_eq!(back.fonts, config.fonts);
         let old: crate::config::Config = serde_json::from_str("{}").unwrap();
         assert_eq!(old.fonts, FontSettings::default());
+
+        // A config from before the separate fallback field existed normalizes
+        // to the bundled Noto Sans CJK fallback.
+        let mut legacy: crate::config::Config = serde_json::from_str(
+            r#"{"fonts":{"ui_font":"nunito","mono_font":"hack","size":14.5,"scale":1.0}}"#,
+        )
+        .unwrap();
+        legacy.fonts.normalize();
+        assert_eq!(legacy.fonts.ui_font, "nunito");
+        assert_eq!(legacy.fonts.fallback_font, DEFAULT_FALLBACK_FONT);
     }
 
     #[test]
@@ -1300,15 +1721,25 @@ mod tests {
 
         let mut settings = FontSettings::default();
         settings.ui_font = "inter".into();
+        settings.fallback_font = "fallback_noto_sans_cjk".into();
         let (defs, first) = catalog.build(&settings, crate::i18n::Language::English);
         ctx.set_fonts(defs);
         assert!(missing_glyphs(&ctx, &all_samples()).is_empty());
+        assert_eq!(first.unicode_fallback_key.as_deref(), Some("noto_cjk_kr"));
 
         settings.ui_font = "noto_sans_cjk".into();
+        settings.fallback_font = "fallback_noto_sans".into();
         let (defs, second) = catalog.build(&settings, crate::i18n::Language::English);
         ctx.set_fonts(defs);
         assert!(missing_glyphs(&ctx, &all_samples()).is_empty());
+        let korean = PREVIEW_LINES
+            .iter()
+            .find(|(label, _)| *label == "Korean")
+            .unwrap()
+            .1;
+        assert!(missing_glyphs(&ctx, korean).is_empty());
         assert_ne!(first.ui_body_key, second.ui_body_key);
+        assert_eq!(second.unicode_fallback_key.as_deref(), Some("noto_sans"));
 
         // Simulate a restart: serialize, deserialize into a fresh context.
         let json = serde_json::to_string(&settings).unwrap();
@@ -1318,6 +1749,7 @@ mod tests {
         let (defs, third) = catalog.build(&restored, crate::i18n::Language::English);
         fresh_ctx.set_fonts(defs);
         assert_eq!(third.ui_body_key, second.ui_body_key);
+        assert_eq!(third.unicode_fallback_key, second.unicode_fallback_key);
         assert!(missing_glyphs(&fresh_ctx, &all_samples()).is_empty());
     }
 

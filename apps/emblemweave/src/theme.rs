@@ -394,11 +394,11 @@ pub fn headline(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egu
 
 // ---- the launcher's own typefaces ------------------------------------------
 
-/// Baloo 2 and Nunito, the pair the xiØN front end (Yenilume) sets its pages
-/// in: a rounded display face for titles and the wordmark, and a soft humanist
-/// sans for everything read at length. Carried in the binary, so the look does
-/// not depend on which fonts a machine has installed; both are SIL Open Font
-/// License 1.1 (the `OFL.txt` beside them is the license text).
+/// Baloo 2 and Nunito, the rounded display face for titles and the soft
+/// humanist sans of the xiØN front end (Yenilume), are bundled selectable
+/// faces alongside the default Noto Sans interface font and the Unicode
+/// fallback stack. Carried in the binary, so the look does not depend on which
+/// fonts a machine has installed; both are SIL Open Font License 1.1.
 /// Install the platform font fallback provider. Must be called before
 /// [`configure_fonts`] (and again when the launcher language changes, so Han
 /// glyph variants follow the selected language).
