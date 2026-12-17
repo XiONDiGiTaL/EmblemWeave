@@ -356,6 +356,50 @@ NXTEST(cache_all_supported_modules_load) {
     CHECK_EQ(missing, size_t(0));
 }
 
+namespace {
+
+// Self-contained fixture of `count` entries with one minimal valid SPIR-V module. Returns the hashes in
+// file order; the order file lists the first ten. Used by the pack round-trip and recovery tests.
+bool write_minimal_pack_cache(const fs::path& root, int count, std::vector<std::string>& hashes) {
+    const fs::path dir = root / "spirv";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(dir, ec);
+    if (ec) return false;
+    const uint32_t spirv[] = {
+        0x07230203, 0x00010300, 0, 16, 0,
+        (5 << 16) | 15, 5, 1, 0x6e69616d, 0,        // OpEntryPoint GLCompute %1 "main"
+        (4 << 16) | 71, 6, 34, 3,                  // OpDecorate %6 DescriptorSet 3
+        (4 << 16) | 71, 6, 33, 0,                  // OpDecorate %6 Binding 0
+        (4 << 16) | 21, 2, 32, 0,                  // %2 = OpTypeInt 32 0
+        (9 << 16) | 25, 3, 2, 5, 0, 0, 0, 2, 33,   // %3 = OpTypeImage %2 Buffer 0 0 0 2 R32ui
+        (4 << 16) | 32, 4, 0, 3,                   // %4 = OpTypePointer UniformConstant %3
+        (4 << 16) | 32, 5, 11, 2,                  // %5 = OpTypePointer Image %2
+        (4 << 16) | 59, 4, 6, 0,                   // %6 = OpVariable %4 UniformConstant
+        (4 << 16) | 43, 2, 7, 0,                   // %7 = OpConstant %2 0
+        (6 << 16) | 60, 5, 8, 6, 7, 7,             // %8 = OpImageTexelPointer %5 %6 %7 %7
+        (7 << 16) | 234, 2, 9, 8, 7, 7, 7,         // %9 = OpAtomicIAdd %2 %8 %7 %7 %7
+    };
+    const std::string bytes(reinterpret_cast<const char*>(spirv), sizeof spirv);
+    std::string tsv = "hash\tresources\tspv_bytes\n", order;
+    hashes.clear();
+    for (int i = 0; i < count; i++) {
+        char h[17];
+        std::snprintf(h, sizeof h, "%016llx", 0x3000000000000000ull + static_cast<unsigned long long>(i));
+        hashes.emplace_back(h);
+        std::ofstream f(dir / (hashes.back() + ".spv"), std::ios::binary);
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!f) return false;
+        tsv += hashes.back() + "\t\t" + std::to_string(bytes.size()) + "\n";
+        if (i < 10) order += hashes.back() + "\n";
+    }
+    std::ofstream(dir / "results.tsv", std::ios::binary) << tsv;
+    std::ofstream(root / "order.txt", std::ios::binary) << order;
+    return true;
+}
+
+}  // namespace
+
 // The preload pack (nvn_shaders.cpp "the preload pack") round trip: a cache whose order file lists 40 real shaders writes
 // <dir>.preload.pack.new after its boot preload; the next cache renames it to preload.pack and serves those shaders from it with the
 // .spv files gone. Real .spv files because load_stub reflects them; skipped without a shader cache.
@@ -557,6 +601,128 @@ NXTEST(preload_pack_synthetic_round_trip) {
             if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) served++;
         CHECK_EQ(served, hashes.size());
     }
+    nxrt::config_set("nvn", "shader_order", old_order.c_str());
+    nxrt::config_set("nvn", "shader_pack", old_pack.c_str());
+    fs::remove_all(root, ec);
+}
+
+// A corrupt pack must be ignored, the .spv files used for that boot, and a fresh pack written after
+// the preload. A leftover .tmp file from another writer must not interfere. The next start replaces the
+// corrupt pack and serves every shader from it with the .spv files gone.
+NXTEST(preload_pack_recovers_from_corrupt_pack) {
+    const fs::path root = fs::temp_directory_path() / "nxrt_test_preload_pack_recovery";
+    std::vector<std::string> hashes;
+    REQUIRE(write_minimal_pack_cache(root, 40, hashes));
+    const fs::path dir = root / "spirv";
+    const fs::path fresh = root / "spirv.preload.pack.new", pack = root / "spirv.preload.pack";
+    const std::string order_path = (root / "order.txt").string(), dir_s = dir.generic_string();
+    const std::string old_order = nxrt::config_get_str("nvn", "shader_order", "shader_order.txt");
+    const std::string old_pack = nxrt::config_get_str("nvn", "shader_pack", "1");
+    nxrt::config_set("nvn", "shader_order", order_path.c_str());
+    nxrt::config_set("nvn", "shader_pack", "1");
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        for (int i = 0; i < 600 && !fs::exists(fresh); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    REQUIRE(fs::exists(fresh));
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        CHECK(fs::exists(pack) && !fs::exists(fresh));
+    }
+    {
+        std::ofstream f(pack, std::ios::binary | std::ios::trunc);
+        f << "not a shader pack";
+    }
+    {
+        std::ofstream f(root / "spirv.preload.pack.tmp.999999", std::ios::binary);
+        f << "incomplete temp file from another process";
+    }
+    size_t served = 0;
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        for (const std::string& h : hashes)
+            if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) served++;
+        for (int i = 0; i < 600 && !fs::exists(fresh); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK_EQ(served, hashes.size());
+    REQUIRE(fs::exists(fresh));
+    std::error_code ec;
+    for (const std::string& h : hashes) fs::remove(dir / (h + ".spv"), ec);
+    size_t from_pack = 0;
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        CHECK(fs::exists(pack) && !fs::exists(fresh));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        for (const std::string& h : hashes)
+            if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) from_pack++;
+    }
+    CHECK_EQ(from_pack, hashes.size());
+    nxrt::config_set("nvn", "shader_order", old_order.c_str());
+    nxrt::config_set("nvn", "shader_pack", old_pack.c_str());
+    fs::remove_all(root, ec);
+}
+
+// A changed results.tsv record makes its pack entry stale: that shader falls back to its .spv file for
+// the boot and the background writer rebuilds a pack with the new line hash, which serves it after a restart.
+NXTEST(preload_pack_invalidates_changed_results) {
+    const fs::path root = fs::temp_directory_path() / "nxrt_test_preload_pack_stale";
+    std::vector<std::string> hashes;
+    REQUIRE(write_minimal_pack_cache(root, 40, hashes));
+    const fs::path dir = root / "spirv";
+    const fs::path fresh = root / "spirv.preload.pack.new", pack = root / "spirv.preload.pack";
+    const std::string order_path = (root / "order.txt").string(), dir_s = dir.generic_string();
+    const std::string old_order = nxrt::config_get_str("nvn", "shader_order", "shader_order.txt");
+    const std::string old_pack = nxrt::config_get_str("nvn", "shader_pack", "1");
+    nxrt::config_set("nvn", "shader_order", order_path.c_str());
+    nxrt::config_set("nvn", "shader_pack", "1");
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        for (int i = 0; i < 600 && !fs::exists(fresh); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    REQUIRE(fs::exists(fresh));
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        CHECK(fs::exists(pack) && !fs::exists(fresh));
+    }
+    {
+        const fs::path results = dir / "results.tsv";
+        std::string text;
+        REQUIRE(read_file(results, text));
+        const size_t header_end = text.find('\n');
+        REQUIRE(header_end != std::string::npos);
+        const size_t line_end = text.find('\n', header_end + 1);
+        REQUIRE(line_end != std::string::npos);
+        text.insert(line_end, "\tchanged");
+        std::ofstream(results, std::ios::binary | std::ios::trunc) << text;
+    }
+    size_t served = 0;
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        for (const std::string& h : hashes)
+            if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) served++;
+        for (int i = 0; i < 600 && !fs::exists(fresh); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK_EQ(served, hashes.size());
+    REQUIRE(fs::exists(fresh));
+    std::error_code ec;
+    for (const std::string& h : hashes) fs::remove(dir / (h + ".spv"), ec);
+    size_t from_pack = 0;
+    {
+        ShaderCache c;
+        CHECK(c.open(dir_s));
+        CHECK(fs::exists(pack) && !fs::exists(fresh));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        for (const std::string& h : hashes)
+            if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) from_pack++;
+    }
+    CHECK_EQ(from_pack, hashes.size());
     nxrt::config_set("nvn", "shader_order", old_order.c_str());
     nxrt::config_set("nvn", "shader_pack", old_pack.c_str());
     fs::remove_all(root, ec);

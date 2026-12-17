@@ -1327,7 +1327,14 @@ void ShaderCache::pack_build(size_t missing) {
 #endif
     }
     const uint64_t t0 = now_ms();
-    const std::string tmp_path = pack_path(dir_, ".tmp");
+#ifdef _WIN32
+    const std::string tmp_suffix = ".tmp." + std::to_string(GetCurrentProcessId());
+#else
+    const std::string tmp_suffix = ".tmp." + std::to_string(static_cast<unsigned long>(::getpid()));
+#endif
+    // One temporary file per process: two game instances sharing a cache directory cannot overwrite
+    // each other's half-written pack; each renames a complete file into place when it finishes.
+    const std::string tmp_path = pack_path(dir_, tmp_suffix.c_str());
     NXLOG_I("nvn", "shader pack: writing preload.pack.new (%zu shaders: %zu of the order file%s; %zu not in preload.pack yet)", pack_list_.size(),
             pre_list_.size(), pack_list_.size() > pre_list_.size() ? ", then the rest of the cache" : "", missing);
 #ifdef _WIN32
