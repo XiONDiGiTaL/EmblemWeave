@@ -206,7 +206,8 @@ bool process_set_priority_class(int priority_class);
 void* named_mutex_create(const char* name, bool* already_exists);
 // Waits until this process owns the mutex, then returns true. A caller that needs mutual exclusion around a group of
 // file operations (the save folder's commit and recovery) locks explicitly; the thread that locked it unlocks it.
-// On POSIX create already holds the file lock, so locking a handle it owns is a no-op that still returns true.
+// On POSIX create takes the file lock when it is free, so locking a handle that already owns it is a no-op; a handle
+// created while another live holder owns it (already_exists) starts unlocked and this call waits for the holder.
 bool named_mutex_lock(void* handle);
 void named_mutex_unlock(void* handle);
 void named_mutex_destroy(void* handle);

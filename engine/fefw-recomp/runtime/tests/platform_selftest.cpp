@@ -215,6 +215,11 @@ int main() {
         check(named_mutex_lock(m), "named_mutex_lock takes the mutex");
         named_mutex_unlock(m);
         check(named_mutex_lock(m), "named_mutex_lock takes it again after an unlock");
+        bool second_already = false;
+        void* second = named_mutex_create(name.c_str(), &second_already);
+        check(second != nullptr, "a second handle opens the same name");
+        check(second_already, "a second handle reports the live holder without waiting");
+        named_mutex_destroy(second);
         named_mutex_unlock(m);
         named_mutex_destroy(m);
     }

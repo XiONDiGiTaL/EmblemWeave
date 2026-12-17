@@ -506,6 +506,7 @@ std::string named_mutex_path(const char* name) {
 
 struct NamedMutex {
     int fd = -1;
+    bool locked = false;   // this open file description holds the flock
 };
 
 }  // namespace
@@ -517,23 +518,20 @@ void* named_mutex_create(const char* name, bool* already_exists) {
     const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0) return nullptr;
     bool existed = false;
+    // Try once without waiting. CreateMutexA never waits when the name already exists: it returns a handle to the
+    // existing object and reports it through already_exists. The scheduler relies on that to pick another core slot
+    // while a running game holds its slot; waiting there deadlocked the test process behind the live game.
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-        if (errno != EWOULDBLOCK) {
+        if (errno != EWOULDBLOCK && errno != EAGAIN) {
             ::close(fd);
             return nullptr;
         }
         existed = true;
-        // Another live holder: wait for it, as CreateMutexA does when the name already exists.
-        while (flock(fd, LOCK_EX) != 0) {
-            if (errno != EINTR) {
-                ::close(fd);
-                return nullptr;
-            }
-        }
     }
     if (already_exists) *already_exists = existed;
     auto* m = new NamedMutex;
     m->fd = fd;
+    m->locked = !existed;
     return m;
 #else
     (void)name; (void)already_exists;
@@ -545,10 +543,13 @@ bool named_mutex_lock(void* handle) {
 #if defined(__linux__)
     auto* m = static_cast<NamedMutex*>(handle);
     if (!m || m->fd < 0) return false;
-    // create already took the lock, so this is normally a no-op; after an unlock it re-acquires.
+    if (m->locked) return true;
+    // A handle opened while another holder had the lock blocks here until that holder releases it (or dies, which
+    // closes its descriptor and releases the flock). This is the save folder's cross-process commit lock.
     while (flock(m->fd, LOCK_EX) != 0) {
         if (errno != EINTR) return false;
     }
+    m->locked = true;
     return true;
 #else
     (void)handle;
@@ -559,7 +560,9 @@ bool named_mutex_lock(void* handle) {
 void named_mutex_unlock(void* handle) {
 #if defined(__linux__)
     auto* m = static_cast<NamedMutex*>(handle);
-    if (m && m->fd >= 0) flock(m->fd, LOCK_UN);
+    if (m && m->fd >= 0 && m->locked) {
+        if (flock(m->fd, LOCK_UN) == 0) m->locked = false;
+    }
 #else
     (void)handle;
 #endif
@@ -570,7 +573,7 @@ void named_mutex_destroy(void* handle) {
     auto* m = static_cast<NamedMutex*>(handle);
     if (!m) return;
     if (m->fd >= 0) {
-        flock(m->fd, LOCK_UN);
+        if (m->locked) flock(m->fd, LOCK_UN);
         ::close(m->fd);
     }
     delete m;

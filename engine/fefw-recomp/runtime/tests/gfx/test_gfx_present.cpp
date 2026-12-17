@@ -136,26 +136,33 @@ NXTEST(headless_resize_and_present_mode_calls) {
 }
 
 NXTEST(minimise_and_restore) {
+    // A visible Wayland window cannot be restored programmatically: xdg-shell has no unminimise request, so
+    // SDL_RestoreWindow cannot clear SDL_WINDOW_MINIMIZED once the compositor has minimised the surface. This test
+    // therefore checks the visible minimise path (the minimized state is seen and presentation stops) and, when
+    // that limitation applies, runs the minimise/restore sequence on a hidden window of the same driver, where
+    // SDL's window state machine performs the restore. On X11, Windows and the CTest hidden-window runs the first
+    // pass already exercises the complete sequence.
     SceneRunDesc d = base_desc();
     d.headless = false;
     d.frames = 90;
     bool minimised_seen = false;
-    bool visible_wayland = false;
     bool restore_failed = false;
+    bool wayland_visible = false;
     uint64_t calls = 0;   // per_frame runs on every loop pass, also on the passes where nothing could be drawn
     d.per_frame = [&](uint64_t, Renderer&) {
         ++calls;
         auto* w = static_cast<SDL_Window*>(platform::native_window());
         if (calls == 1) {
             const char* driver = SDL_GetCurrentVideoDriver();
-            // xdg-shell has no unminimise request, so SDL_RestoreWindow cannot bring a visible Wayland window back.
-            // CTest sets NXRT_GFX_HIDDEN=1, where SDL only toggles pending window flags and the test works everywhere.
-            visible_wayland = platform::visible() && driver && std::strcmp(driver, "wayland") == 0;
+            wayland_visible = platform::visible() && driver && std::strcmp(driver, "wayland") == 0;
         }
-        if (visible_wayland) return;
         if (calls == 20) SDL_MinimizeWindow(w);
-        if (calls == 40) SDL_RestoreWindow(w);
         if (calls > 20 && calls < 40 && platform::minimized()) minimised_seen = true;
+        if (wayland_visible) {
+            if (calls == 40) platform::request_quit();
+            return;
+        }
+        if (calls == 40) SDL_RestoreWindow(w);
         if (calls == 80 && platform::minimized()) {   // the restore did not take: fail instead of waiting forever
             restore_failed = true;
             platform::request_quit();
@@ -165,21 +172,42 @@ NXTEST(minimise_and_restore) {
     print_result("minimise", r);
     REQUIRE(r.ok);
     CHECK_EQ(r.validation.errors, 0ull);
-    if (visible_wayland) {
-        nxtest::skip("Wayland cannot restore a minimised visible window; run with NXRT_GFX_HIDDEN=1 for the hidden-window path");
-        return;
-    }
-    if (restore_failed) {
-        CHECK_MSG(false, "the window stayed minimised after SDL_RestoreWindow");
-        return;
-    }
-    std::printf("    minimised state seen: %d, frames skipped while minimised: %llu\n", minimised_seen, static_cast<unsigned long long>(r.renderer.skipped));
-    if (!minimised_seen) {
-        nxtest::skip("SDL did not minimise the hidden window on this machine");
-        return;
-    }
+    CHECK_MSG(!restore_failed, "the window stayed minimised after SDL_RestoreWindow");
+    CHECK_MSG(minimised_seen, "SDL did not report the window as minimized");
     CHECK(r.renderer.skipped > 0);
-    CHECK_EQ(r.frames, 90ull);
+    if (!wayland_visible) {
+        CHECK_EQ(r.frames, 90ull);
+        return;
+    }
+
+    std::printf("    visible Wayland window minimised: %llu frames drawn before it stopped, %llu passes skipped\n",
+                static_cast<unsigned long long>(r.frames), static_cast<unsigned long long>(r.renderer.skipped));
+    SceneRunDesc h = base_desc();
+    h.headless = false;
+    h.window_hidden = true;   // SDL handles programmatic minimize/restore deterministically here
+    h.frames = 90;
+    minimised_seen = false;
+    restore_failed = false;
+    calls = 0;
+    h.per_frame = [&](uint64_t, Renderer&) {
+        ++calls;
+        auto* w = static_cast<SDL_Window*>(platform::native_window());
+        if (calls == 20) SDL_MinimizeWindow(w);
+        if (calls == 40) SDL_RestoreWindow(w);
+        if (calls > 20 && calls < 40 && platform::minimized()) minimised_seen = true;
+        if (calls == 80 && platform::minimized()) {
+            restore_failed = true;
+            platform::request_quit();
+        }
+    };
+    const SceneRunResult hr = run_scene(h);
+    print_result("minimise+restore (hidden)", hr);
+    REQUIRE(hr.ok);
+    CHECK_EQ(hr.validation.errors, 0ull);
+    CHECK_MSG(!restore_failed, "the hidden window stayed minimised after SDL_RestoreWindow");
+    CHECK_MSG(minimised_seen, "SDL did not report the hidden window as minimized");
+    CHECK(hr.renderer.skipped > 0);
+    CHECK_EQ(hr.frames, 90ull);
 }
 
 NXTEST(fullscreen_toggle_recreates_the_swapchain) {
