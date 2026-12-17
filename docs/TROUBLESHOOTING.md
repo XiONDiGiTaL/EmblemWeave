@@ -7,7 +7,7 @@ What EmblemWeave needs, and what the launcher means when it stops.
 | Need | When | Where it comes from |
 | --- | --- | --- |
 | Your game files | Game Setup, always | Your own copy of *Fire Emblem: Fortune's Weave*: the base game and its update, a plaintext `.nup`, `.nx`, `.nsp` or `.xci` package, or a folder holding the extracted ExeFS and RomFS |
-| A decoded `main` module | Recompilation, always | **Game Setup > Decode main module**: the launcher writes `%APPDATA%\EmblemWeave\work\decoded\main` with Python and the `zbic` package (`pip install zbic`) |
+| A decoded `main` module | Recompilation, always, even when `main` is already uncompressed | **Game Setup > Decode main module**: the launcher writes `text.bin`, `rodata.bin` and `data.bin` to its work folder (`%APPDATA%\EmblemWeave\work\decoded\main` on Windows; `$XDG_CONFIG_HOME/EmblemWeave/work/decoded/main`, or `~/.config/EmblemWeave/work/decoded/main`, on Linux). It uses its managed Python environment and the `zbic` package; the dump is only read |
 | A C compiler | Recompilation only, for the verification stage | `ziglang` (`pip install ziglang`, used as `zig cc`) or LLVM's `clang`, found on `PATH` or in its usual install folder (`C:\Program Files\LLVM\bin`, or the clang Visual Studio installs). Without one the pipeline still lifts the game; it skips the native check |
 | A Vulkan 1.3 driver | Play | Your graphics driver. The engine presents through Vulkan and has no other renderer |
 | Disk space | Everywhere | About 30 GB for the decoded data, plus build output in the engine checkout |
@@ -144,15 +144,16 @@ A bug report with the failing task's log attached is worth more than any descrip
 | `RomFS: not found; the game cannot load its assets without it` | No `romfs` folder | Extract the RomFS beside the ExeFS |
 | `RomFS: Fs.bin.zst (the content index the game loads first) is missing` | A partial extraction | Extract the RomFS again, complete |
 | `N of M files are zstd-compressed: each is decompressed the first time the game reads it …` | The package keeps some files compressed; the engine decompresses each as it is read | Nothing to fix: the first start is slower, the package is never rewritten, and there is no cache folder to clear |
-| `Decoded module: segment sizes do not match the module header; decode again` | The decoded copy is stale or truncated | **Game Setup > Decode again** |
+| `Decoded module: segment sizes do not match the module header; decode again` | The decoded copy is stale or truncated | **Game Setup > Decode again**. The new files replace the old ones only after they validate; a failed decode leaves the old files in place |
 
 **Decoding** (Task: `decode`):
 
 | Message | Meaning | Fix |
 | --- | --- | --- |
-| ``the decoder needs Python's `zbic` package: run `pip install zbic` …`` | The bridge is built into the launcher and ran, but the Python that ran it has no `zbic` package | `pip install zbic` (or `py -m pip install zbic`), then decode again. The bridge needs no `tools` folder beside the launcher |
+| ``the decoder could not use the `zbic` package …`` | The bridge is built into the launcher, but its Python environment is missing `zbic` or could not be created | On Linux the launcher makes its own environment from the packaged wheels; if that fails, install Python 3 and `python3-venv` (Arch: `sudo pacman -S python`; Debian/Ubuntu: `sudo apt install python3 python3-venv`) and decode again. On Windows, repair the carried Python or run `py -3 -m pip install zbic` |
+| `decoded segment validation failed: …` | A generated segment is missing or its size differs from the `main` header | The old decoded files stay in place. Decode again; if it repeats, send the `decode` log |
+| `decoded segments already exist … confirm replacement before decoding again` | Old segment files are present and replacement was not confirmed | Confirm **Replace decoded segments?** in the launcher, or cancel to keep the old files |
 | `decoding failed; the log has the bridge's own message` | The bridge failed for another reason (a read error, a missing module) | The `decode` log has Python's traceback |
-| `decoded sizes do not match the module header` | The decode wrote less than the module declares | Decode again; if it repeats, send the `decode` log |
 
 **Recompilation** (Task: `pipeline`):
 

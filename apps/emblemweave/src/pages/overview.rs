@@ -270,10 +270,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         } else {
             "Decode main module"
         };
-        let decode_action = unfinished.then_some((
+        let show_decode = app.game.decode_needed() || (unfinished && app.game.has_main_module());
+        let decode_hint = crate::i18n::tr_args(
+            "Runs the built-in ZBIC bridge with the launcher's Python environment. Output goes to {path}; your dump is only read. Existing decoded files are replaced only after you confirm.",
+            &[("path", crate::jobs::decoded_output_display())],
+        );
+        let decode_action = show_decode.then_some((
             decode_label,
-            app.game.exefs.is_some() && !decoding,
-            "Runs the ZBIC bridge, which is built into the launcher and needs Python's zbic package. Output goes to %APPDATA%\\EmblemWeave\\work; your dump is only read.",
+            app.game.has_main_module() && !decoding,
+            decode_hint,
         ));
         if card(
             &mut cols[0],
@@ -285,7 +290,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             data_note.as_deref(),
             decode_action,
         ) {
-            app.start(JobKind::Decode);
+            app.request_decode();
         }
 
         let (rtext, rtone, rdetail) = match &app.last_pipeline {
@@ -490,7 +495,7 @@ fn card(
     tone: Tone,
     detail: &str,
     note: Option<&str>,
-    action: Option<(&str, bool, &str)>,
+    action: Option<(&str, bool, String)>,
 ) -> bool {
     let mut clicked = false;
     widgets::section(ui, p, title, |ui| {
@@ -509,7 +514,7 @@ fn card(
         if let Some((label, enabled, hover)) = action {
             ui.add_space(theme::SPACE_XS);
             if widgets::button(ui, p, label, enabled)
-                .on_hover_text(crate::i18n::tr(hover))
+                .on_hover_text(hover)
                 .clicked()
             {
                 clicked = true;

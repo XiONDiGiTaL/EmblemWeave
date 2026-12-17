@@ -181,6 +181,9 @@ pub enum Confirm {
     EmptySave,
     /// One external fallback build folder selected in the Troubleshooter.
     RemoveBuildScratch(PathBuf),
+    /// Decoded segment files already exist. Replacing them is allowed only
+    /// after the new files pass validation.
+    ReplaceDecoded,
 }
 
 /// The master volume to keep after an above-100% warning: the requested boost when accepted,
@@ -217,6 +220,8 @@ pub struct App {
     /// the player dismisses it or opens the Troubleshooter.
     pub crash_notices: Vec<crate::crash_report::Notice>,
     pub confirm: Option<Confirm>,
+    /// Set by the ReplaceDecoded confirmation and consumed by the decode job.
+    decode_replace: bool,
     pub capture: Option<usize>,
     pub diag_tab: pages::diagnostics::Tab,
     pub diag_filter: String,
@@ -455,6 +460,7 @@ impl App {
             toasts: Vec::new(),
             crash_notices: Vec::new(),
             confirm: None,
+            decode_replace: false,
             capture: None,
             diag_tab: pages::diagnostics::Tab::Runtime,
             diag_filter: String::new(),
@@ -800,8 +806,30 @@ impl App {
         config
     }
 
+    /// Ask to decode the main module. Existing decoded files are never
+    /// replaced without an explicit confirmation.
+    pub fn request_decode(&mut self) {
+        if self.running(JobKind::Decode).is_some() {
+            return;
+        }
+        if !self.game.has_main_module() {
+            self.notify(
+                "Choose game data with an ExeFS main module before decoding",
+                Tone::Warn,
+            );
+            return;
+        }
+        if crate::jobs::decoded_output_exists() {
+            self.confirm = Some(Confirm::ReplaceDecoded);
+        } else {
+            self.decode_replace = false;
+            self.start(JobKind::Decode);
+        }
+    }
+
     /// Start a job of `kind` unless one is already running.
     pub fn start(&mut self, kind: JobKind) {
+        let replace_decoded = std::mem::take(&mut self.decode_replace);
         if self.running(kind).is_some() {
             return;
         }
@@ -817,7 +845,7 @@ impl App {
         let job = match kind {
             JobKind::Detect => jobs::detect(&self.config),
             JobKind::Decode => match self.game.exefs.clone() {
-                Some(exefs) => jobs::decode(exefs),
+                Some(exefs) => jobs::decode(exefs, replace_decoded),
                 None => return self.notify("Choose the game folder before decoding", Tone::Warn),
             },
             JobKind::Pipeline => jobs::pipeline(self.game.clone(), self.lift_limit),
@@ -1434,6 +1462,11 @@ impl App {
                     "This deletes one external fallback build folder. It is recreated if a later build needs a short path. The checkout, the normal game build, saves and mods are not touched. The folder is removed only if it still carries the launcher's .source marker.",
                     "Remove",
                 ),
+                Confirm::ReplaceDecoded => (
+                    "Replace decoded segments?",
+                    "Decoded segment files already exist in the launcher's work folder. New files replace them only after every segment matches the module header. If decoding fails, the existing files stay in place.",
+                    "Replace",
+                ),
             };
             let cancel_label = if matches!(confirm, Confirm::AudioBoost { .. } | Confirm::EmptySave)
             {
@@ -1513,6 +1546,10 @@ impl App {
                         Some(Confirm::EmptySave) => {
                             self.allow_empty_play = true;
                             self.play();
+                        }
+                        Some(Confirm::ReplaceDecoded) => {
+                            self.decode_replace = true;
+                            self.start(JobKind::Decode);
                         }
                         Some(Confirm::RemoveBuildScratch(path)) => {
                             let name = path
@@ -1962,6 +1999,7 @@ impl App {
             toasts: Vec::new(),
             crash_notices: Vec::new(),
             confirm: None,
+            decode_replace: false,
             capture: None,
             diag_tab: pages::diagnostics::Tab::Runtime,
             diag_filter: String::new(),

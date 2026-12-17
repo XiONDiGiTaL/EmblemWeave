@@ -934,7 +934,7 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         );
     }
 
-    if !app.game.segments.is_empty() {
+    if app.game.decode_control_visible() {
         let ok = app.game.segments.iter().filter(|s| s.ok()).count();
         widgets::section_drawer(
             ui,
@@ -969,11 +969,15 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 } else {
                     "Decode main module"
                 };
-                if widgets::button(ui, p, label, app.game.exefs.is_some() && !busy)
-                    .on_hover_text(crate::i18n::tr("Runs the ZBIC bridge, which is built into the launcher and needs Python's zbic package. Output goes to %APPDATA%\\EmblemWeave\\work; your dump is only read."))
+                let hint = crate::i18n::tr_args(
+                    "Runs the built-in ZBIC bridge with the launcher's Python environment. Output goes to {path}; your dump is only read. Existing decoded files are replaced only after you confirm.",
+                    &[("path", crate::jobs::decoded_output_display())],
+                );
+                if widgets::button(ui, p, label, app.game.has_main_module() && !busy)
+                    .on_hover_text(hint)
                     .clicked()
                 {
-                    app.start(JobKind::Decode);
+                    app.request_decode();
                 }
             },
         );

@@ -209,6 +209,64 @@ fn lifter_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
     Ok(python)
 }
 
+/// A Python the decode bridge can run. The bridge only needs `zbic`; the
+/// launcher uses its managed environment in the data folder, installing the
+/// packaged wheels when present, so decoding works on a clean Linux package.
+pub(crate) fn decode_python(ctx: &crate::jobs::Ctx) -> Result<PathBuf, String> {
+    const IMPORTS: &str = "import zbic";
+    fn usable(python: &Path) -> bool {
+        Command::new(python)
+            .args(["-I", "-c", IMPORTS])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    let root = crate::engine::root().ok_or_else(|| {
+        "the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole".to_string()
+    })?;
+    if let Ok(documented) = python_for(&root) {
+        if usable(&documented) {
+            return Ok(documented);
+        }
+    }
+    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
+    let env = data.join("tools/pyenv");
+    let python = env.join("bin/python");
+    if usable(&python) {
+        return Ok(python);
+    }
+    let base = python_for(&root)?;
+    if !python.is_file() {
+        ctx.log(format!(
+            "making the Python environment the decoder needs: {}",
+            env.display()
+        ));
+        let mut cmd = Command::new(&base);
+        cmd.arg("-m").arg("venv").arg(&env);
+        run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
+            format!(
+                "{e}. The decoder needs a Python environment it can fill; install python3-venv and try again"
+            )
+        })?;
+    }
+    install_player_packages(
+        ctx,
+        &root,
+        &python,
+        &["zbic"],
+        "install the decoder's Python package",
+    )?;
+    if !usable(&python) {
+        return Err(format!(
+            "{} cannot import zbic after the install; the decoder needs the zbic package",
+            python.display()
+        ));
+    }
+    Ok(python)
+}
+
 /// A Python the shader extractor can run. It imports `lz4` and `zstandard` while it reads the
 /// dump, and a bare `python3` has neither. The documented venv is used when it is there;
 /// otherwise one is made in the launcher's data folder and the player requirements are

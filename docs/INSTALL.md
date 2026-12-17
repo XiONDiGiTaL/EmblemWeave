@@ -259,9 +259,12 @@ individually. A retail NSP stays encrypted with the console's own keys, which
 EmblemWeave neither has nor asks for, so only plaintext repacks are unpacked.
 
 The game's `main` module is compressed with ZBIC, a Zstandard variant. Decode it
-once with **Decode main module** on Game Setup. This currently uses a small
-helper script and the Python `zbic` package:
+once with **Decode main module** on Game Setup. The launcher carries the bridge
+and uses its managed Python environment and the `zbic` package; on Linux it
+creates that environment from the packaged wheels, so no manual `pip install`
+is needed. Even if `main` is already uncompressed, the launcher still needs the
+three segment files (`text.bin`, `rodata.bin`, `data.bin`), and **Decode main
+module** extracts them.
 
-```powershell
-python -m pip install zbic
-```
+Decoding writes to a staging folder and replaces existing decoded files only
+after every segment matches the `main` header and you confirm the replacement.

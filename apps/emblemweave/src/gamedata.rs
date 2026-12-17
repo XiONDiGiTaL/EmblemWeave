@@ -147,6 +147,29 @@ impl GameData {
         self.decoded.is_some() && self.segments.iter().all(|s| s.ok()) && self.romfs.is_some()
     }
 
+    /// The ExeFS `main` module, which holds the sizes the decoded segments must match.
+    pub fn main_module(&self) -> Option<&ew_format::exefs::ModuleEntry> {
+        self.modules.as_ref()?.find(MAIN_MODULE)
+    }
+
+    pub fn has_main_module(&self) -> bool {
+        self.main_module().is_some()
+    }
+
+    /// The decode control stays available while the ExeFS has a `main` module,
+    /// even before the decoded segment files exist.
+    pub fn decode_control_visible(&self) -> bool {
+        self.has_main_module() || !self.segments.is_empty()
+    }
+
+    /// Whether the decoded segments are absent or do not match the module header.
+    pub fn decode_needed(&self) -> bool {
+        self.has_main_module()
+            && (self.decoded.is_none()
+                || self.segments.is_empty()
+                || self.segments.iter().any(|s| !s.ok()))
+    }
+
     /// The inputs the guide can point at: an ExeFS with a `main` module, and a
     /// RomFS, NSP or NX with content. Deeper validation (module headers, the
     /// content index) stays on the Game data card.
@@ -2050,6 +2073,27 @@ pub fn detect_with(
     finish(g, paths)
 }
 
+/// The three decoded segment files, checked against the sizes in the `main`
+/// module header. Missing files stay in the list as `actual: None`, so the
+/// Game Setup page can show the decode control before a decode has run.
+fn segment_checks(
+    decoded: Option<&Path>,
+    main: Option<&ew_format::exefs::ModuleEntry>,
+) -> Vec<SegmentCheck> {
+    [
+        ("text", main.map(|m| m.text_size as u64)),
+        ("rodata", main.map(|m| m.rodata_size as u64)),
+        ("data", main.map(|m| m.data_size as u64)),
+    ]
+    .into_iter()
+    .map(|(name, declared)| SegmentCheck {
+        name,
+        actual: decoded.and_then(|dir| file_len(&dir.join(format!("{name}.bin")))),
+        declared,
+    })
+    .collect()
+}
+
 /// The checks shared by every kind of game data: ExeFS contents, RomFS, title
 /// metadata and the decoded module.
 fn finish(mut g: GameData, paths: &Paths) -> GameData {
@@ -2215,18 +2259,10 @@ fn finish(mut g: GameData, paths: &Paths) -> GameData {
 
     // Decoded segments against the module header.
     let main = g.modules.as_ref().and_then(|e| e.find(MAIN_MODULE));
+    if g.decoded.is_some() || main.is_some() {
+        g.segments = segment_checks(g.decoded.as_deref(), main);
+    }
     if let Some(dir) = &g.decoded {
-        for (name, declared) in [
-            ("text", main.map(|m| m.text_size as u64)),
-            ("rodata", main.map(|m| m.rodata_size as u64)),
-            ("data", main.map(|m| m.data_size as u64)),
-        ] {
-            g.segments.push(SegmentCheck {
-                name,
-                actual: file_len(&dir.join(format!("{name}.bin"))),
-                declared,
-            });
-        }
         let ok = g.segments.iter().all(|s| s.ok());
         g.checks.push(if ok {
             Check::new(
@@ -2249,11 +2285,11 @@ fn finish(mut g: GameData, paths: &Paths) -> GameData {
                 "segment sizes do not match its header; decode again",
             )
         });
-    } else {
+    } else if main.is_some() {
         g.checks.push(Check::new(
             Severity::Warn,
             "Decoded module",
-            "not decoded yet; decode the ZBIC-compressed main module once",
+            "not generated yet; use Decode main module to write text.bin, rodata.bin and data.bin",
         ));
     }
     g
@@ -2262,6 +2298,61 @@ fn finish(mut g: GameData, paths: &Paths) -> GameData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn main_entry() -> ew_format::exefs::ModuleEntry {
+        ew_format::exefs::ModuleEntry {
+            file_name: MAIN_MODULE.into(),
+            path: PathBuf::from("exefs/main"),
+            module_name: "app".into(),
+            module_id: "test".into(),
+            text_size: 4096,
+            rodata_size: 1024,
+            data_size: 512,
+            bss_size: 0,
+            flags: 0,
+            compressions: vec!["none".into()],
+            file_size: 5632,
+        }
+    }
+
+    #[test]
+    fn decode_control_is_available_before_segments_exist() {
+        let mut g = GameData::default();
+        assert!(!g.decode_control_visible());
+        assert!(!g.decode_needed());
+        g.modules = Some(ew_format::ExeFs {
+            root: PathBuf::from("exefs"),
+            modules: vec![main_entry()],
+            has_npdm: true,
+        });
+        assert!(g.has_main_module());
+        assert!(g.decode_control_visible());
+        assert!(g.decode_needed());
+        let checks = segment_checks(None, g.main_module());
+        assert_eq!(checks.len(), 3);
+        assert!(checks.iter().all(|s| s.actual.is_none() && !s.ok()));
+        assert_eq!(
+            checks.iter().map(|s| s.declared).collect::<Vec<_>>(),
+            vec![Some(4096), Some(1024), Some(512)]
+        );
+    }
+
+    #[test]
+    fn segment_checks_compare_the_files_with_the_header() {
+        let dir = std::env::temp_dir().join(format!("ew-segments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = main_entry();
+        for (name, size) in [("text.bin", 4096), ("rodata.bin", 1024), ("data.bin", 512)] {
+            std::fs::write(dir.join(name), vec![0u8; size]).unwrap();
+        }
+        let checks = segment_checks(Some(&dir), Some(&main));
+        assert!(checks.iter().all(|s| s.ok()), "{checks:?}");
+        std::fs::write(dir.join("data.bin"), vec![0u8; 511]).unwrap();
+        let checks = segment_checks(Some(&dir), Some(&main));
+        assert!(checks.iter().all(|s| s.name != "data" || !s.ok()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn detects_the_nsp_layout() {

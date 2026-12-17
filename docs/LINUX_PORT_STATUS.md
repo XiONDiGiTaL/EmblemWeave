@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-13 (host-import probe: a refused driver costs one line, not an error per pool)
+**Last updated:** 2026-12-17 (Linux decode control, managed Python environment and staged replacement)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,28 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Decode main module on Linux: always reachable, validated, and reversible
+
+* **The Game Setup control is no longer hidden before a decode.** The launcher only showed the **Decoded module**
+  drawer when decoded segment files already existed. Segment checks are now created as missing whenever the ExeFS
+  has a `main` module, so a clean dump shows `0/3 segments` and an enabled **Decode main module** button. The
+  Overview card offers the same action whenever decoding is needed, not only when another error raises the card to
+  "Incomplete". An uncompressed `main` still requires the three segment files.
+* **Decoding uses the launcher's Linux Python environment.** `linux::decode_python` prefers the documented build
+  venv and then the managed `$XDG_CONFIG_HOME/EmblemWeave/tools/pyenv` environment. It creates the environment and
+  installs `zbic` from the packaged wheels when present, falling back to the package index only when the wheels do
+  not fit the interpreter. Linux error text names Python and `python3-venv` packages; it never prints `winget` or
+  `py -3`.
+* **Existing files are preserved.** The bridge decodes into `work/decoded-staging-<pid>`. The job reads the real
+  `main` header sizes, checks `text.bin`, `rodata.bin` and `data.bin` on disk, and only then moves the staged folder
+  into place. Old segments are renamed aside first and restored if the move fails. A request to replace existing
+  files requires the **Replace decoded segments?** confirmation; the job also refuses an unconfirmed replacement.
+  The help text names the real output folder instead of `%APPDATA%`.
+* **Checks run on Arch Linux, rustc 1.100.1:** `cargo test -p emblemweave --locked decode_` (2 passed),
+  `segment_checks_compare_the_files_with_the_header` (1 passed), and
+  `installing_decoded_segments_keeps_old_files_on_failure` (1 passed). The full launcher suite and a GUI click-through
+  were not run in this entry.
 
 ## 2026-12-13 — the host-import probe: one line instead of a failed import per pool
 

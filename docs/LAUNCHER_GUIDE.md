@@ -14,7 +14,7 @@ A release zip is portable by default: `portable.txt` keeps settings, saves, mods
 
 1. **Unzip the release** into a folder you can write to and run `EmblemWeave.exe`.
 2. Open **Game Setup** and choose your dump: a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci` or an extracted folder. The launcher validates the container and the build identity; it only reads your dump.
-3. If you chose a format that needs it, use **Decode main module** once. Follow the page's prompt; the launcher explains the Python `zbic` helper it needs.
+3. If you chose a format that needs it, use **Decode main module** once. The launcher uses its managed Python environment and the `zbic` package; it keeps the old segment files if decoding fails, and asks before replacing existing files.
 4. Open **Overview** and press **Build the game**. The first build takes the longest; later builds reuse what is still valid.
 5. Press **Play**. The game runs from the launcher's `play` folder, not from your dump.
 

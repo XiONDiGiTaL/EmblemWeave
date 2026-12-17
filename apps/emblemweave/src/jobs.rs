@@ -680,15 +680,162 @@ fn write_bridge(dir: &Path) -> Result<PathBuf, String> {
     Ok(script)
 }
 
-/// The bridge in the work folder, with the interpreter that runs it.
-fn bridge() -> Result<(Vec<String>, PathBuf), String> {
+/// Write the decode bridge into the work folder's `tools` folder.
+fn bridge() -> Result<PathBuf, String> {
     let dir = Config::work_dir()
         .ok_or(crate::platform::NO_DATA_DIR)?
         .join("tools");
-    Ok((interpreter(), write_bridge(&dir)?))
+    write_bridge(&dir)
 }
 
-pub fn decode(exefs: PathBuf) -> Job {
+/// The folder where the launcher installs the decoded main segments.
+pub fn decoded_output_dir() -> Option<PathBuf> {
+    Some(
+        Config::work_dir()?
+            .join("decoded")
+            .join(gamedata::MAIN_MODULE),
+    )
+}
+
+/// Where Decode main module writes, for the interface's help text.
+pub fn decoded_output_display() -> String {
+    decoded_output_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "the launcher's work folder".into())
+}
+
+fn has_entries(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false)
+}
+
+/// Whether decoded files already sit in the launcher's output folder. Decode
+/// asks for confirmation before it replaces them.
+pub fn decoded_output_exists() -> bool {
+    decoded_output_dir().is_some_and(|dir| has_entries(&dir))
+}
+
+fn remove_path(path: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The sizes the `main` module header declares for the three decoded files.
+fn expected_segments(exefs: &Path) -> Result<[(&'static str, u64); 3], String> {
+    let scan = ew_format::ExeFs::scan_dir(exefs)
+        .map_err(|e| format!("reading ExeFS {}: {e:#}", exefs.display()))?;
+    let main = scan.find(gamedata::MAIN_MODULE).ok_or_else(|| {
+        format!(
+            "no `{}` module in {}",
+            gamedata::MAIN_MODULE,
+            exefs.display()
+        )
+    })?;
+    Ok([
+        ("text", main.text_size as u64),
+        ("rodata", main.rodata_size as u64),
+        ("data", main.data_size as u64),
+    ])
+}
+
+/// Check the three decoded files on disk against the sizes the header declares.
+fn validate_decoded_segments(
+    dir: &Path,
+    expected: &[(&'static str, u64); 3],
+) -> Result<(), String> {
+    let mut bad = Vec::new();
+    for (name, declared) in expected {
+        let path = dir.join(format!("{name}.bin"));
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() && meta.len() == *declared => {}
+            Ok(meta) if meta.is_file() => bad.push(format!(
+                "{name}.bin is {} bytes, header declares {declared}",
+                meta.len()
+            )),
+            Ok(_) => bad.push(format!("{}.bin is not a file", name)),
+            Err(e) => bad.push(format!("{name}.bin: {e}")),
+        }
+    }
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "decoded segment validation failed: {}",
+            bad.join("; ")
+        ))
+    }
+}
+
+/// Move validated staged segments into place. An old folder is renamed aside
+/// first and put back if the replacement fails, so a failed decode cannot
+/// leave the player with missing or partial segments.
+fn install_decoded_dir(staged: &Path, out: &Path, final_dir: &Path) -> Result<(), String> {
+    let backup = out.join(format!(".main-old-{}", std::process::id()));
+    remove_path(&backup);
+    let had_old = final_dir.exists();
+    if had_old {
+        std::fs::rename(final_dir, &backup).map_err(|e| {
+            format!(
+                "moving existing decoded segments aside from {}: {e}",
+                final_dir.display()
+            )
+        })?;
+    }
+    match std::fs::rename(staged, final_dir) {
+        Ok(()) => {
+            if had_old {
+                remove_path(&backup);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            if had_old {
+                let _ = std::fs::rename(&backup, final_dir);
+            }
+            Err(format!(
+                "installing decoded segments in {}: {e}",
+                final_dir.display()
+            ))
+        }
+    }
+}
+
+/// Platform-specific dependency instructions. Linux never shows a `winget` or
+/// `py -3` command; the launcher builds its own environment instead.
+fn decode_dependency_hint() -> &'static str {
+    #[cfg(windows)]
+    {
+        "Decoding needs Python 3 with the `zbic` package: `winget install Python.Python.3.12`, then `py -3 -m pip install zbic`."
+    }
+    #[cfg(not(windows))]
+    {
+        "The launcher creates its own Python environment and uses the packaged wheels. If that fails, install Python 3 and its venv module (Arch: `sudo pacman -S python`; Debian/Ubuntu: `sudo apt install python3 python3-venv`), then decode again."
+    }
+}
+
+/// The interpreter that runs the decode bridge. On Linux it uses the same
+/// managed environment as the build, so a clean package can decode without a
+/// system-wide `zbic` install.
+fn decode_interpreter(ctx: &Ctx) -> Result<Vec<String>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::decode_python(ctx).map(|python| vec![python.to_string_lossy().into_owned()])
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = ctx;
+        Ok(interpreter())
+    }
+}
+
+pub fn decode(exefs: PathBuf, replace: bool) -> Job {
     spawn(
         JobKind::Decode,
         &[
@@ -698,70 +845,129 @@ pub fn decode(exefs: PathBuf) -> Job {
         ],
         move |ctx| {
             ctx.start(0);
-            let (python, script) = bridge()?;
+            let script = bridge()?;
+            let python = match decode_interpreter(&ctx) {
+                Ok(python) => python,
+                Err(e) => {
+                    ctx.end(
+                        0,
+                        StageStatus::Failed,
+                        "no Python environment for the decoder",
+                    );
+                    return Err(e);
+                }
+            };
             ctx.end(
                 0,
                 StageStatus::Done,
                 format!("{} with {}", script.display(), python.join(" ")),
             );
+
+            ctx.start(1);
+            let expected = match expected_segments(&exefs) {
+                Ok(expected) => expected,
+                Err(e) => {
+                    ctx.end(1, StageStatus::Failed, "the main module could not be read");
+                    return Err(e);
+                }
+            };
             let out = Config::work_dir()
                 .ok_or(crate::platform::NO_DATA_DIR)?
                 .join("decoded");
-            std::fs::create_dir_all(&out)
-                .map_err(|e| format!("creating {}: {e}", out.display()))?;
-            ctx.start(1);
+            let staging = Config::work_dir()
+                .ok_or(crate::platform::NO_DATA_DIR)?
+                .join(format!("decoded-staging-{}", std::process::id()));
+            remove_path(&staging);
+            if let Err(e) =
+                std::fs::create_dir_all(&staging).and_then(|_| std::fs::create_dir_all(&out))
+            {
+                ctx.end(1, StageStatus::Failed, "the work folder cannot be written");
+                return Err(format!("creating decoded staging folders: {e}"));
+            }
             let mut decode = std::process::Command::new(&python[0]);
-            let output = hidden(&mut decode)
-            .args(&python[1..])
-            .arg("-I")
-            .arg(&script)
-            .arg(&exefs)
-            .arg(&out)
-            .arg(gamedata::MAIN_MODULE)
-            .output()
-            .map_err(|e| {
-                format!(
-                    "starting {}: {e}. Decoding needs Python 3 with the `zbic` package: `winget install Python.Python.3.12`, then `py -3 -m pip install zbic`",
-                    python.join(" ")
-                )
-            })?;
+            let output = match hidden(&mut decode)
+                .args(&python[1..])
+                .arg("-I")
+                .arg(&script)
+                .arg(&exefs)
+                .arg(&staging)
+                .arg(gamedata::MAIN_MODULE)
+                .output()
+            {
+                Ok(output) => output,
+                Err(e) => {
+                    remove_path(&staging);
+                    ctx.end(1, StageStatus::Failed, "the decoder could not start");
+                    return Err(format!(
+                        "starting {}: {e}. {}",
+                        python.join(" "),
+                        decode_dependency_hint()
+                    ));
+                }
+            };
             let text = String::from_utf8_lossy(&output.stdout).into_owned()
                 + &String::from_utf8_lossy(&output.stderr);
             for line in text.lines() {
                 ctx.log(line.to_string());
             }
             if !output.status.success() {
+                remove_path(&staging);
                 ctx.end(
                     1,
                     StageStatus::Failed,
                     "the bridge reported an error (see the log)",
                 );
-                // The one failure almost every report is: the Python that ran the
-                // bridge has no `zbic` package. Say the install line, not a hint.
                 if text.contains("zbic") {
-                    return Err("the decoder needs Python's `zbic` package: run the install command shown above, then decode again".into());
+                    return Err(format!(
+                        "the decoder could not use the `zbic` package. {}",
+                        decode_dependency_hint()
+                    ));
                 }
                 return Err("decoding failed; the log has the bridge's own message".into());
             }
-            ctx.end(1, StageStatus::Done, "segments written");
+            ctx.end(1, StageStatus::Done, "segments decoded into staging");
+
             ctx.start(2);
-            let mismatch = text
-                .lines()
-                .any(|l| l.trim_start().starts_with("text") && !l.ends_with("OK"));
-            if mismatch {
+            let staged_main = staging.join(gamedata::MAIN_MODULE);
+            if let Err(e) = validate_decoded_segments(&staged_main, &expected) {
+                remove_path(&staging);
+                ctx.log(e.clone());
                 ctx.end(
                     2,
                     StageStatus::Failed,
-                    "a decoded size differs from the module header",
+                    "a decoded segment is missing or does not match the module header",
                 );
-                return Err("decoded sizes do not match the module header".into());
+                return Err(e);
             }
+            let final_dir = out.join(gamedata::MAIN_MODULE);
+            if has_entries(&final_dir) && !replace {
+                remove_path(&staging);
+                ctx.end(
+                    2,
+                    StageStatus::Failed,
+                    "existing decoded files were not replaced",
+                );
+                return Err(format!(
+                    "decoded segments already exist in {}; confirm replacement before decoding again",
+                    final_dir.display()
+                ));
+            }
+            if let Err(e) = install_decoded_dir(&staged_main, &out, &final_dir) {
+                remove_path(&staging);
+                ctx.end(
+                    2,
+                    StageStatus::Failed,
+                    "the decoded segments could not be installed",
+                );
+                return Err(e);
+            }
+            remove_path(&staging);
             ctx.end(
                 2,
                 StageStatus::Done,
                 "every segment matches its declared size",
             );
-            Ok(JobResult::Decoded(out.join(gamedata::MAIN_MODULE)))
+            Ok(JobResult::Decoded(final_dir))
         },
     )
 }
@@ -1613,6 +1819,54 @@ mod tests {
         );
         // Written again only when the text differs, so a running copy stays put.
         assert_eq!(write_bridge(&dir).unwrap(), script);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decode_validation_checks_each_generated_segment_file() {
+        let dir = std::env::temp_dir().join(format!("ew-decode-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let expected: [(&str, u64); 3] = [("text", 4), ("rodata", 2), ("data", 1)];
+        for (name, size) in expected {
+            std::fs::write(dir.join(format!("{name}.bin")), vec![0u8; size as usize]).unwrap();
+        }
+        assert!(validate_decoded_segments(&dir, &expected).is_ok());
+
+        std::fs::write(dir.join("text.bin"), vec![0u8; 3]).unwrap();
+        let error = validate_decoded_segments(&dir, &expected).unwrap_err();
+        assert!(error.contains("text.bin is 3 bytes"), "{error}");
+
+        std::fs::write(dir.join("text.bin"), vec![0u8; 4]).unwrap();
+        std::fs::remove_file(dir.join("rodata.bin")).unwrap();
+        let error = validate_decoded_segments(&dir, &expected).unwrap_err();
+        assert!(error.contains("rodata.bin"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installing_decoded_segments_keeps_old_files_on_failure() {
+        let dir = std::env::temp_dir().join(format!("ew-decode-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("decoded");
+        let final_dir = out.join("main");
+        std::fs::create_dir_all(&final_dir).unwrap();
+        std::fs::write(final_dir.join("text.bin"), b"old").unwrap();
+        let staged = dir.join("staged-main");
+
+        let error = install_decoded_dir(&staged, &out, &final_dir).unwrap_err();
+        assert!(error.contains("installing decoded segments"), "{error}");
+        assert_eq!(std::fs::read(final_dir.join("text.bin")).unwrap(), b"old");
+        assert!(
+            !out.join(format!(".main-old-{}", std::process::id()))
+                .exists(),
+            "the backup folder was not cleaned up"
+        );
+
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("text.bin"), b"new").unwrap();
+        install_decoded_dir(&staged, &out, &final_dir).unwrap();
+        assert_eq!(std::fs::read(final_dir.join("text.bin")).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
