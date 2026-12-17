@@ -395,7 +395,7 @@ A copy named by `EMBLEMWEAVE_COMPAT`, beside the launcher or in its `tools` fold
 Linux, from a Trinity checkout (a static binary, so it runs on any distribution):
 
 ```bash
-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp tools/compat/main.cpp -o trinity-compat
+g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp src/compat/graphics.cpp tools/compat/main.cpp -o trinity-compat
 strip trinity-compat
 cp trinity-compat ../EmblemWeave/assets/compat/trinity-compat
 ```
@@ -411,7 +411,7 @@ copy build\Release\trinity-compat.exe ..\EmblemWeave\assets\compat\trinity-compa
 A Linux machine can also cross-compile it with mingw-w64:
 
 ```bash
-x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp tools/compat/main.cpp \
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp src/compat/graphics.cpp tools/compat/main.cpp \
     -o trinity-compat.exe
 ```
 
