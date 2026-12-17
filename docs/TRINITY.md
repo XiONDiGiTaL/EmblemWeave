@@ -14,7 +14,12 @@ including its [registry documentation](https://github.com/XiONDiGiTaL/Trinity/bl
 The launcher installs into the same play folder as every other code mod:
 
 ```text
+# Windows runtime
 <profile>/play/mods/TrinityCore/exefs/Trinity.dll
+
+# Native Linux runtime
+<profile>/play/mods/TrinityCore/lib/libTrinity.so
+
 <profile>/play/mods/TrinityCore/plugin.json
 ```
 
@@ -22,16 +27,20 @@ A portable copy uses `data/play/mods/TrinityCore`; an account install uses
 `%APPDATA%\EmblemWeave\play\mods\TrinityCore`. The Mods section reads the same
 scan as the rest of the page, so it does not assume one storage mode.
 
-The launcher ships a verified 0.3.0 payload for the first install and for
-repair. The online updater is separate and never changes the bundled copy; it
-changes only the installed `TrinityCore` folder. The previous folder is moved
-to the sibling `mods-removed` folder, not deleted in place.
+The embedded first-install bootstrap is currently a Windows PE `Trinity.dll`
+only. That file is inert in the native Linux runtime. On native Linux, use the
+Mods-page **Update** or **Reinstall** action to install the Linux x64 release
+payload (`lib/libTrinity.so`). The online updater does not change the embedded
+copy; it changes only the installed `TrinityCore` folder. The previous folder
+is moved to the sibling `mods-removed` folder, not deleted in place. Bundling
+the Linux ELF alongside the Windows DLL remains a packaging improvement.
 
 ### Rebuilding the bundled payload
 
-The bundled 0.3.0 DLL predates `trinity.compat`, so on Windows the launcher's
-runtime path falls back to the tool until a newer Trinity is installed. To
-bundle a build that publishes the service, from a Trinity checkout on Windows:
+The bundled Windows 0.3.0 DLL predates `trinity.compat`, so the launcher's
+Windows runtime path falls back to the tool until a newer Trinity is installed.
+This procedure updates the Windows bootstrap payload only. The Linux runtime
+asset is a separate ELF shared object and is selected by the online updater.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DTRINITY_BUILD_TESTS=OFF
@@ -41,15 +50,16 @@ copy build\Release\Trinity.dll ..\EmblemWeave\assets\trinity\Trinity.dll
 
 Then raise `version` in `assets/trinity/plugin.json` and `BUNDLED_VERSION` in
 `apps/emblemweave/src/trinity_bundle.rs`, add `trinity.compat` to the
-manifest's `capabilities`, and check the export with `dumpbin /exports`. The
-payload must be a Windows PE: the game loads it, and Linux runs the game
-through Proton.
+manifest's `capabilities`, and check the export with `dumpbin /exports`.
+This produces the Windows PE payload. A native Linux bootstrap must separately
+embed and validate the x86-64 ELF shared object; the current embedded payload
+does not yet do that.
 
 ## The Mods-page section
 
 The section is collapsed by default. Its header carries the installed version
 and a short state: installed, current, update available, updating, switched
-off, DLL missing, or needs attention. Expanding it shows:
+off, runtime binary missing, or needs attention. Expanding it shows:
 
 - the Trinity identity and logo, installed version and status;
 - **Check for updates**, **Update**, **Install** or **Reinstall** as applicable;
@@ -68,13 +78,18 @@ The whole section stays one compact row when collapsed.
 
 **Check for updates** calls GitHub's `releases/latest` endpoint on a worker
 thread. It does not use a hardcoded version. A release is usable only when it
-is published (not a draft or pre-release), has a `Trinity-*-windows-x64.zip`
-asset, and has a `SHA256SUMS` asset. The release date and body are displayed
-from the same response.
+is published (not a draft or pre-release), has the runtime asset for the
+launcher build target, and has a `SHA256SUMS` asset. Windows selects
+`Trinity-*-windows-x64.zip` containing `exefs/Trinity.dll`; Linux selects
+`Trinity-*-linux-x64.tar.gz` containing `lib/libTrinity.so`. The release
+date and body are displayed from the same response.
 
-The Windows x64 runtime asset is selected on every launcher platform because
-the game executable is a Windows binary; Linux launches it through Proton.
-Installing a Linux `.so` would not give that runtime a loadable Trinity.
+**Important runtime-selection limitation:** asset selection currently follows
+the launcher's operating system, not the selected game backend. A native Linux
+game runtime needs `libTrinity.so`; a Windows game launched through Proton
+needs `Trinity.dll`. The Linux updater currently selects the ELF payload, so
+it does not automatically keep both runtime variants current for a Linux
+launcher that switches between native and Proton modes.
 
 **Update** and **Reinstall** run these steps off the UI thread:
 
@@ -87,7 +102,8 @@ Installing a Linux `.so` would not give that runtime a loadable Trinity.
    links, duplicate entries, oversized entries and any file outside the known
    `TrinityCore/` payload.
 6. Require the manifest identity `org.xion.trinity.core`, the release version,
-   a Windows PE DLL, and the `trinity_get_interface` export.
+   the platform-appropriate binary (Windows PE or x86-64 ELF shared object),
+   and the `trinity_get_interface` export.
 7. Stage a new folder, copy the old folder's unowned files and settings into
    it, write the launcher checksum marker, and verify the staged copy.
 8. Move the old folder to `mods-removed` and move the staged folder into place.
@@ -99,10 +115,10 @@ version. If the installed copy is newer than the latest stable release, the
 section says so and leaves Update/Reinstall disabled rather than silently
 downgrading.
 
-It also refuses to start or finish an update while the game is running, because
-Windows holds the loaded DLL open. The button explains why it is unavailable,
-and the worker checks again immediately before the replacement in case the game
-started during the download. A failed download or install leaves the old folder
+It also refuses to start or finish an update while the game is running. The
+runtime may have the module mapped, and replacement is applied for the next
+game start. The button explains why it is unavailable, and the worker checks
+again immediately before replacement in case the game started during download. A failed download or install leaves the old folder
 in place; the page offers **Try again**.
 
 Checks and downloads are asynchronous. The page polls the worker and repaints
@@ -114,9 +130,10 @@ mismatches and an unavailable mods folder are shown as readable errors.
 
 `.nxp-settings.ini` is never treated as a release file. Files in the old folder
 that the new payload does not own are copied into the staged folder before the
-swap. That includes user-created configuration files and non-DLL files in
-`exefs/`. Release files win when the same path exists in both copies; the old
-Trinity DLL is never carried forward.
+swap. That includes user-created configuration files and non-binary files in
+`exefs/` or `lib/`. Release files win when the same path exists in both
+copies; an old platform runtime binary is never carried forward at a path
+owned by the new release.
 
 The `mods-removed` backup is deliberately retained after a successful update.
 It is the recovery copy until the new install has been verified and the user no
@@ -192,11 +209,12 @@ There are two ways to ask, and one answer:
 | No module, or it cannot answer | The bundled `trinity-compat` tool |
 
 The launcher looks for a native module in this order: `EMBLEMWEAVE_TRINITY`, beside the launcher
-(`libTrinity.so` on Linux, `Trinity.dll` on Windows), `<data>/tools/trinity/`, and on Windows the installed
-`mods/TrinityCore/exefs/Trinity.dll`. The Windows CI job builds `Trinity.dll` from its Trinity checkout and points
-`EMBLEMWEAVE_TRINITY` at it, so the runtime path is tested on Windows before a new payload is bundled. The installed DLL is copied to the temp folder before it is loaded, so the
-launcher never holds the file the updater must replace. On Linux the installed payload is a Windows DLL, so only a
-native build can answer there; the tool is the normal path.
+(`libTrinity.so` on Linux, `Trinity.dll` on Windows), and `<data>/tools/trinity/`. The Windows CI job builds
+`Trinity.dll` from its Trinity checkout and points `EMBLEMWEAVE_TRINITY` at it, so the Windows runtime path is
+tested before a new payload is bundled. The installed game-mod payload under `mods/TrinityCore/` is not reused
+for this launcher-side compatibility query: the launcher copies a separately located module to a temporary folder
+before loading it. On Linux, the bundled `trinity-compat` tool remains the normal path unless a native
+`libTrinity.so` is separately supplied beside the launcher or under `<data>/tools/trinity/`.
 
 Both paths return the same JSON from the same engine, so the page cannot show a second opinion. A module that loads
 but does not publish the interface is treated as absent, and the tool answers.
@@ -265,11 +283,15 @@ reported as `native-port-required` or `unsupported`.
 - It verifies the release digest and the archive checksum, not an independent
   code signature. Users still trust the official repository and GitHub serving
   the release.
-- The launcher does not hot-reload a running game. The new DLL is used on the
-  next game start.
+- The launcher does not hot-reload a running game. The new platform runtime
+  module is used on the next game start.
 - A successful update is an installation result, not a claim that every code
   mod using Trinity is compatible with the new release. Mod compatibility is
   the mod author's and Trinity's compatibility documentation's subject.
-- Linux uses the Windows runtime archive by design. The launcher loads a
-  native Trinity module only when one is present for its own platform; it
-  never loads the installed Windows DLL on Linux.
+- The online updater selects its archive by the launcher's build platform, not
+  by the selected game backend. Native Linux uses the ELF archive; Windows uses
+  the PE archive. A Linux launcher switching to Proton still needs the Windows
+  DLL, so keeping both variants current is an outstanding parity issue.
+- The embedded first-install bootstrap still contains only the Windows DLL;
+  native Linux requires the online Linux payload or a separately supplied
+  `libTrinity.so`.
