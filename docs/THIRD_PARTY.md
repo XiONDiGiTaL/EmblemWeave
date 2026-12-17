@@ -57,6 +57,17 @@ https://github.com/eugeniosegala/MAKO, Copyright (C) 2025-2026 Eugenio Segala an
 algorithm's structure (clamped Catmull-Rom weights, anti-ringing, local sharpening) and changes the buffer and push-constant
 layout to nxrt's.
 
+## Decky Loader (concepts only)
+
+[Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) is GPL-2.0. No Decky source file,
+code or asset is copied into EmblemWeave, and Decky is not a dependency or requirement. The
+independently implemented launcher features inspired by its general ideas are a small built-in
+module switch, declarative JSON extension packs with discovery, metadata, enable/disable,
+dependency checks, persistent settings, per-entry error isolation and clean removal, plus status
+reporting. User extension packs cannot execute code; they only patch existing Graphics and
+Performance settings. The implementation lives in `apps/emblemweave/src/extensions.rs`,
+`handheld.rs`, `device.rs` and `pages/handheld.rs` and uses no new third-party libraries.
+
 ## Eglantine
 
 Eglantine by the Eglantine Community, GPL-3.0-or-later. Its renderer, texture-cache and upscaler work was reviewed for

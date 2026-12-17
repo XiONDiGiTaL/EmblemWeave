@@ -1,6 +1,6 @@
 # Linux, SteamOS and the Steam Deck
 
-**Status: native launcher, native runtime, graphics shell, SDL3 audio, native shader translation and a native `fefw` link/start, experimental.**
+**Status: native launcher, native runtime, graphics shell, SDL3 audio, native shader translation, a native `fefw` link/start and an optional handheld/controller-first launcher mode, experimental.**
 EmblemWeave builds and runs as a native Linux launcher and starts the Windows engine through Proton, `umu-run` or
 Wine. The portable runtime base builds, links, starts and passes its tests natively; the graphics shell and SDL3
 audio sink are built, and a native `fefw` executable links and starts headlessly. Real GPU presentation, audio
@@ -12,6 +12,18 @@ unsupported by the native runtime. Loader-level integration tests use real ELF f
 session with a third-party Linux mod has not yet been verified. Mods that use hook sites still require a game
 rebuild. Steam Deck hardware is untested, and Linux release archives remain labeled experimental. The current
 evidence and exact verification levels are maintained in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
+
+## Handheld launcher and Steam Deck preparation
+
+On Linux the launcher detects desktop versus SteamOS/Gaming Mode/handheld conditions from ordinary
+user-readable signals (`/etc/os-release`, DMI, Steam environment and paths, Gamescope, DRM display
+mode, input devices and mount options) and can switch to a controller-first handheld layout. No
+root rights, system package installs, Decky Loader, read-only bypass or background daemon are used.
+`--handheld` and `--desktop` override the saved mode per run; the Handheld page holds the device
+evidence, Steam launcher shortcut workflow, Gamescope advice, hardware-aware performance profiles
+and lightweight declarative extensions. `[STEAMDECK.md](STEAMDECK.md)` documents the user-facing
+behaviour, safety boundaries and what remains unverified without Steam Deck hardware. The launcher
+adds no new crate dependencies for this work.
 
 ## Multilingual font fallback
 

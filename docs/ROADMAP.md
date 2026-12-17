@@ -45,6 +45,12 @@ Implemented in source and covered at the level stated by the evidence:
   manager actions.
 - Font selection and Unicode fallback improvements.
 - Trinity's updater recognizes Windows PE and Linux ELF release payloads.
+- Linux handheld foundation: multi-signal SteamOS/Steam Deck/Gaming Mode/desktop detection, an
+  optional controller-first handheld layout (`--handheld`/`--desktop`, saved Auto/On/Off), bottom
+  tab navigation and simplified home, controller focus navigation with dialog focus restore, a
+  separate reversible Steam launcher shortcut, Gamescope session advice, hardware-aware Graphics +
+  Performance profiles with snapshot restore, and lightweight built-in/JSON extensions. All are
+  covered on desktop Arch and synthetic inputs; physical Deck validation is still open.
 
 ### Current priorities
 
@@ -59,7 +65,7 @@ Implemented in source and covered at the level stated by the evidence:
 | P2 | Graphics compatibility and performance | Evaluate MAKO and compatible Vulkan-layer features as optional, reversible integrations; distinguish spatial scaling, shader effects and genuine frame generation. Never label a feature working without backend-specific runtime evidence. |
 | P2 | Trinity player notices and API lifecycle | Add a versioned, thread-safe, host-rendered notice service and tests for queueing, expiration, shutdown and ABI compatibility. Keep existing NxModApi 3–6 plugins working and validate all supported hosts before changing the shared contract. |
 | P2 | Unicode, fonts and accessibility | Verify actual glyph rendering across Turkish, Korean, Japanese, Chinese, symbols and emoji on both operating systems; keep font settings discoverable without making the Settings page noisy. |
-| P3 | Steam Deck / handheld validation | Test controller-first navigation, Gamescope, display scaling, suspend/resume, battery/performance behavior and the native/Proton paths on physical Deck hardware before claiming Deck support. |
+| P3 | Steam Deck / handheld validation | Handheld detection, layout selection, controller focus navigation, Steam launcher shortcut, Gamescope advice, profiles and lightweight extensions are implemented and tested on desktop Arch with synthetic SteamOS inputs. Physical Deck validation of Gaming Mode launch, Steam Input, Gamescope presentation, display scaling, touch input, suspend/resume and battery/performance behavior remains open before claiming Deck support. |
 
 The following issues remain distinct and should not be collapsed into a single
 "performance" task: #37 is a long-session audio/memory stability report; #29

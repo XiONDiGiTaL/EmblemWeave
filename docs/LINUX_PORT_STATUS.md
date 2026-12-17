@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (native Linux `.so` code mods, shader preload pack and private-heap recommendation)
+**Last updated:** 2026-12-17 (handheld mode, SteamOS/device detection, Steam launcher shortcut, Gamescope advice, performance profiles and lightweight extensions)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,77 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. The preload pack reads and writes on Linux (round-trip, corrupt-pack recovery and stale-entry invalidation tests passed, `gfx_nvn_shaders` CTest passed). Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+| Handheld/SteamOS detection | Implemented, unit verified; Deck hardware unverified | `device.rs`: pure decision over `/etc/os-release`, DMI, Steam environment and paths, Gamescope, DRM mode, mount options and input devices. Synthetic tests cover SteamOS, Steam Deck LCD/OLED, Gaming Mode, other handhelds, desktop, read-only root and missing signals. Actual Arch desktop reports Arch Linux, KDE Plasma, Desktop Mode, 2560×1440, writable root |
+| Handheld layout and controller navigation | Implemented, unit and desktop-render verified; Deck hardware unverified | `handheld.rs`, `controller.rs`, `pages/handheld.rs`, handheld Overview and bottom tab bar, focus restore in `widgets::modal`. Arch desktop screenshots at 1280×800, 1280×720 and 960×600 (handheld) and 1280×800 (desktop). Real Steam Input, touch input and physical controller hotplug on a Deck are unverified |
+| Steam launcher shortcut | Implemented, unit verified; real Steam write not run | Separate launcher non-Steam shortcut with `%command% --handheld`, backup, removable without touching the game shortcut, unknown shortcut layout refused. Tests use temporary files and parsed VDF; no Steam install was present in the isolated test profile |
+| Gamescope helper, handheld profiles and extensions | Implemented, unit verified; Gamescope runtime unverified | `gamescope.rs` advice tests, `handheld.rs` profile/snapshot/restore tests, `extensions.rs` discovery/dependency/error-isolation/log/removal tests. Launcher run on Arch: 1242 passed, 2 pre-existing Trinity catalog failures (missing Trinity checkout), 27 ignored; `nxrt_gfx_tests --all`: 700 passed, 145 skipped |
+
+## 2026-12-17 — Handheld mode, SteamOS detection, Steam shortcut, profiles and extensions
+
+* **Device and session detection (`device.rs`).** Reads Linux user-space signals only: `/etc/os-release`,
+  DMI vendor/product/board (`Valve Jupiter` = Steam Deck LCD, `Galileo` = OLED), `SteamDeck`/`SteamOS`,
+  Steam Gaming Mode and `SteamClientLaunch`, KDE/GNOME/Gamescope desktop identifiers, Steam paths,
+  `gamescope` availability, DRM connector mode, `/proc/mounts` root read-only state and readable
+  `/dev/input` gamepads. Missing files degrade to unknown fields; detection never writes system files
+  and needs no elevation. The Handheld page shows the evidence and a synthetic test suite covers
+  SteamOS, Deck models, Gaming Mode, other handhelds, desktop, read-only root and missing data.
+* **Optional handheld layout and controller-first navigation (`handheld.rs`, `controller.rs`,
+  `pages/overview.rs`, `pages/handheld.rs`, `shell.rs`, `widgets.rs`).** Saved mode Auto/On/Off,
+  overridden per run by `--handheld`/`--desktop`. Auto selects the handheld layout on a detected
+  handheld or Steam Gaming Mode. The layout keeps the existing pages and visual identity with a
+  simplified Home (large Play, Build/engine setup, Device & profiles, status cards, recent activity,
+  quick tiles), bottom tabs (Home, Setup, Mods, Graphics, Perf, Controls, Settings, Handheld), large
+  touch targets and compact top bar. Default Linux window sizes are 1280×800 on Deck, 1280×720 on
+  another handheld layout and 1440×900 on desktop; Linux minimum is 960×600, Windows stays
+  1120×720 and 1440×900. Controller input uses the existing Linux gamepad reader through a tested
+  state machine: D-pad/left stick focus with hysteresis and repeat, swap-face-buttons option,
+  Confirm/Back, LB/RB pages, Start/Menu hub, disconnect notice and reconnect suppression. Dialogs
+  take initial focus on their safe Close control and restore the previous focused control when they
+  close. This was rendered and screenshotted on the Arch desktop; no physical Deck, touchscreen or
+  Steam Input session was available.
+* **Steam launcher integration (`linux.rs`).** A separate non-Steam launcher shortcut with
+  `%command% --handheld`, written only on user action to each signed-in account with a backup beside
+  `shortcuts.vdf` and atomic replace, removable without touching the existing game shortcut or other
+  entries; unknown layouts are refused. Tests cover round-trip, update-in-place, removal, backup
+  preservation and refusal. No real Steam library was written in this check.
+* **Gamescope advice, handheld profiles, lightweight extensions (`gamescope.rs`, `handheld.rs`,
+  `extensions.rs`, `pages/handheld.rs`).** Gamescope advice avoids nested wrappers in Gaming Mode or
+  an existing Gamescope session, uses detected display size and known Deck panel refresh (60 Hz LCD,
+  90 Hz OLED), never assumes refresh on a desktop and never forces VRR/HDR/fullscreen. Profiles
+  (Battery Efficiency, Balanced, Performance, Maximum Performance, Custom) only change Graphics and
+  Performance fields through normal validation, keep a paired restore snapshot and never touch TDP,
+  clocks, fans, refresh, audio, controls, saves or mods. Built-in modules (controller navigation,
+  handheld profiles, Steam integration, Gamescope helper) can be switched off; user packs are
+  declarative JSON files in `<data>/extensions` that can only patch Graphics/Performance, with API
+  version/dependency/range validation, per-entry error isolation, `logs/extensions.log` and clean
+  removal. No new crate dependency was added.
+* **Documentation.** `STEAMDECK.md` rewritten for the native Linux launcher/handheld workflow while
+  keeping the legacy Windows-engine-under-Proton notes; `LINUX.md`, `USAGE.md`, `ROADMAP.md` and
+  `THIRD_PARTY.md` updated. Decky Loader is credited as a GPL-2.0 reference for general concepts
+  only; no code was copied and it is not a dependency. The implementation was not validated on
+  Deck hardware and must not be described as Deck-certified.
+* **Review fixes.** A follow-up review found and this pass fixed: a held face button re-firing after
+  the swap setting reset the pad state (now resynchronised with a regression test); modal focus
+  capture saving the dialog's Close id instead of the opener (the opener is now saved before the
+  dialog takes focus, verified by a headless egui pass test, and Overview popups focus their Close
+  control too); Steam shortcut buttons staying enabled without a Steam install; restore being
+  hidden when an extension profile was applied while the built-in profile module was off; user
+  packs with an uppercase `.JSON` extension being listed but not removable; docked display choice
+  preferring a disabled internal panel over an active external output; loaded profile snapshots
+  bypassing config normalization; and a 20 Hz idle repaint on desktop with a connected gamepad
+  (now 4 Hz idle / 1 Hz disconnected on desktop, 20 Hz on handheld or during recent input).
+  Controller navigation now defaults on only on Linux; Windows keeps its previous default.
+* **Checks on Arch Linux (2026-12-17):** `cargo test --locked -p emblemweave --bin EmblemWeave`:
+  1242 passed, 2 failed (pre-existing embedded Trinity catalog/prefix checks that require a Trinity
+  checkout at `TRINITY_ROOT`), 27 ignored; `cargo build --locked -p emblemweave --bin EmblemWeave`
+  passed; direct `nxrt_gfx_tests --all` in the existing Linux graphics build: 700 passed, 0 failed,
+  145 skipped; `rustfmt --check` on all touched Rust files and `git diff --check` clean. Screenshot
+  runs of the native launcher with isolated temporary `HOME`/`XDG_CACHE_HOME` rendered Overview and
+  Handheld at 1280×800, 1280×720 and 960×600 in handheld mode and 1280×800 in desktop mode on the
+  Arch KDE Wayland desktop. The screenshots led to a layout fix for the handheld home cards/tiles.
+  A window-manager/display wake issue was environmental (screen idle), not an application error.
+  Steam detection reported no Steam install in the isolated profile; Steam shortcut behavior is
+  proven by temporary-file tests only.
 
 ## 2026-12-17 — Separate Unicode fallback; Noto Sans default and bundled CJK
 
