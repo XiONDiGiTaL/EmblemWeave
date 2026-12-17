@@ -232,17 +232,49 @@ pub struct RuntimeStatus {
     pub spikes: u64,
     pub action: String,
     pub profile_reason: String,
+    /// Audio telemetry from the runtime's active sink. Missing in older snapshots.
+    #[serde(default)]
+    pub audio_sink: String,
+    #[serde(default)]
+    pub audio_sample_rate: u32,
+    #[serde(default)]
+    pub audio_underruns: u64,
+    #[serde(default)]
+    pub audio_dropped_frames: u64,
+    #[serde(default)]
+    pub audio_queue_ms: f64,
+    #[serde(default)]
+    pub audio_queue_low_ms: f64,
+    #[serde(default)]
+    pub audio_queue_peak_ms: f64,
 }
 
-pub fn runtime_status() -> Option<RuntimeStatus> {
+fn parse_runtime_status(text: &str, now_ms: u64, max_age_ms: Option<u64>) -> Option<RuntimeStatus> {
+    let status: RuntimeStatus = serde_json::from_str(text).ok()?;
+    match max_age_ms {
+        Some(max_age) => (now_ms.saturating_sub(status.updated_unix_ms) < max_age).then_some(status),
+        None => Some(status),
+    }
+}
+
+fn read_runtime_status(max_age_ms: Option<u64>) -> Option<RuntimeStatus> {
     let path = crate::engine::run_dir()?.join("perf_status.json");
     let text = std::fs::read_to_string(path).ok()?;
-    let status: RuntimeStatus = serde_json::from_str(&text).ok()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    (now.saturating_sub(status.updated_unix_ms) < 5_000).then_some(status)
+    parse_runtime_status(&text, now, max_age_ms)
+}
+
+/// The newest snapshot from a live game (written within the last 5 seconds).
+pub fn runtime_status() -> Option<RuntimeStatus> {
+    read_runtime_status(Some(5_000))
+}
+
+/// The last snapshot in the run folder, even after the game has exited. Reports use this when no live game is running.
+pub fn runtime_status_snapshot() -> Option<RuntimeStatus> {
+    read_runtime_status(None)
 }
 
 #[cfg(test)]
@@ -304,19 +336,66 @@ mod tests {
     }
 
     #[test]
+    fn runtime_status_accepts_live_snapshots_and_rejects_stale_ones() {
+        let status = RuntimeStatus {
+            updated_unix_ms: 1_000,
+            avg_fps: 59.5,
+            audio_sink: "sdl".into(),
+            audio_underruns: 2,
+            ..RuntimeStatus::default()
+        };
+        let text = serde_json::to_string(&status).unwrap();
+        let live = parse_runtime_status(&text, 5_000, Some(5_000)).unwrap();
+        assert_eq!(live.avg_fps, 59.5);
+        assert_eq!(live.audio_sink, "sdl");
+        assert_eq!(live.audio_underruns, 2);
+        assert!(parse_runtime_status(&text, 6_000, Some(5_000)).is_none());
+        let last = parse_runtime_status(&text, 60_000, None).unwrap();
+        assert_eq!(last.audio_sink, "sdl");
+        assert_eq!(last.audio_underruns, 2);
+    }
+
+    #[test]
     fn frame_history_is_read_and_older_snapshots_still_load() {
         let status = RuntimeStatus {
             frame_history_ms: vec![16.7, 33.4, 16.7],
+            audio_sink: "sdl".into(),
+            audio_sample_rate: 48000,
+            audio_underruns: 2,
+            audio_dropped_frames: 1,
+            audio_queue_ms: 39.5,
+            audio_queue_low_ms: 32.0,
+            audio_queue_peak_ms: 44.0,
             ..RuntimeStatus::default()
         };
         let text = serde_json::to_string(&status).unwrap();
         let read: RuntimeStatus = serde_json::from_str(&text).unwrap();
         assert_eq!(read.frame_history_ms, vec![16.7, 33.4, 16.7]);
+        assert_eq!(read.audio_sink, "sdl");
+        assert_eq!(read.audio_sample_rate, 48000);
+        assert_eq!(read.audio_underruns, 2);
+        assert_eq!(read.audio_queue_ms, 39.5);
 
+        // Snapshots from before the frame history and audio fields existed still load with zeros.
         let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
-        old.as_object_mut().unwrap().remove("frame_history_ms");
+        let obj = old.as_object_mut().unwrap();
+        for key in [
+            "frame_history_ms",
+            "audio_sink",
+            "audio_sample_rate",
+            "audio_underruns",
+            "audio_dropped_frames",
+            "audio_queue_ms",
+            "audio_queue_low_ms",
+            "audio_queue_peak_ms",
+        ] {
+            obj.remove(key);
+        }
         let read: RuntimeStatus = serde_json::from_value(old).unwrap();
         assert!(read.frame_history_ms.is_empty());
+        assert!(read.audio_sink.is_empty());
+        assert_eq!(read.audio_underruns, 0);
+        assert_eq!(read.audio_queue_ms, 0.0);
     }
 
     #[test]

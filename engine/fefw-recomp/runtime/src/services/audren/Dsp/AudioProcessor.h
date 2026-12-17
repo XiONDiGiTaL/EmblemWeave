@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "AudioQueuePacing.h"
 #include "../Constants.h"
 #include "../Dsp/Command/CommandList.h"
 #include "../Integration/IHardwareDevice.h"
@@ -36,8 +37,6 @@ class AudioProcessor {
   private:
     static constexpr int32_t MaxBufferedFrames = 5;
     static constexpr int32_t TargetBufferedFrames = 3;
-    // Queue level the renderer keeps on a device that has a clock (see Wait): eight frames of 5 ms.
-    static constexpr int64_t TargetQueuedNanoseconds = 40000000;
 
     enum class MailboxMessage : uint32_t {
         Start,
@@ -67,6 +66,9 @@ class AudioProcessor {
   private:
     int64_t _lastTime = 0;
     int64_t _playbackEnds = 0;
+    AudioQueuePacing _pacing;
+    uint32_t _slowFrames = 0;
+    int64_t _maxDspNs = 0;
 
     // C# PerformanceCounter.ElapsedNanoseconds.
     static int64_t ElapsedNanoseconds() {
@@ -126,6 +128,8 @@ class AudioProcessor {
                 int64_t endTicks = ElapsedNanoseconds();
 
                 int64_t elapsedTime = endTicks - startTicks;
+                if (elapsedTime > _maxDspNs) _maxDspNs = elapsedTime;
+                if (elapsedTime > 15000000) _slowFrames++;
 
                 if (Constants::AudioProcessorMaxUpdateTime < elapsedTime) {
                     NXLOG_D("AudioRenderer", "DSP too slow (exceeded by %lldns)", static_cast<long long>(elapsedTime - Constants::AudioProcessorMaxUpdateTime));
@@ -140,6 +144,10 @@ class AudioProcessor {
             }
         }
 
+        if (_slowFrames > 0) {
+            NXLOG_I("AudioRenderer", "audio processor stopped: %u DSP frame(s) over 15 ms, longest %.1f ms, queue target %lld ms",
+                    _slowFrames, static_cast<double>(_maxDspNs) / 1e6, static_cast<long long>(_pacing.target_ns() / 1000000));
+        }
         NXLOG_I("AudioRenderer", "Stopping audio processor");
         _mailbox.SendResponse(MailboxMessage::Stop);
     }
@@ -171,6 +179,9 @@ class AudioProcessor {
         _sessionCommandList.clear();
         _sessionCommandList.resize(static_cast<size_t>(Constants::AudioRendererSessionCountMax));
         _lastTime = ElapsedNanoseconds();
+        _slowFrames = 0;
+        _maxDspNs = 0;
+        _pacing.reset(_lastTime, DeviceUnderrunCount());
 
         StartThread();
 
@@ -244,11 +255,22 @@ class AudioProcessor {
         return queued;
     }
 
+    // Total underruns reported by the output sinks; the fullest count across devices (the host devices share one sink).
+    uint64_t DeviceUnderrunCount() {
+        uint64_t underruns = 0;
+        for (auto& device : OutputDevices) {
+            if (device != nullptr) underruns = std::max(underruns, device->GetUnderrunCount());
+        }
+        return underruns;
+    }
+
     // Wait for the end of the processing and pace the caller to the 5 ms frame clock (C# Wait).
     //
     // Deviation from the C#: when the output device has a clock of its own (XAudio2, or the paced sink) the device sets the pace. The
-    // renderer keeps about TargetQueuedNanoseconds of audio queued: it waits while the queue holds more and renders at once when it
-    // holds less. A host clock and a sound card never run at exactly the same rate; pacing by the host clock alone slowly fills the queue
+    // renderer keeps about the target queue (40 ms, raised in 20 ms steps up to 80 ms after an underrun and lowered again after a
+    // clean half-minute) queued: it waits until the queue drains to the target and renders at once when it holds less. The wait is
+    // computed from the queue level instead of polling every millisecond, so the worker thread wakes a few dozen times a second at
+    // most. A host clock and a sound card never run at exactly the same rate; pacing by the host clock alone slowly fills the queue
     // (frames are dropped) or empties it (a click). The Ryujinx devices get this for free because their AppendBuffer blocks.
     void Wait() {
         if (_mailbox.ReceiveResponse() != MailboxMessage::RenderEnd) {
@@ -260,15 +282,26 @@ class AudioProcessor {
         const int64_t queued = DeviceQueuedNanoseconds();
 
         if (queued >= 0) {
+            const int64_t now = ElapsedNanoseconds();
+            const int64_t changed_target = _pacing.observe(DeviceUnderrunCount(), now);
+            if (changed_target > 0) {
+                NXLOG_W("AudioRenderer", "host audio underrun (%llu total): queue target is now %lld ms",
+                        static_cast<unsigned long long>(_pacing.last_underruns()), static_cast<long long>(changed_target / 1000000));
+            }
+            const int64_t target = _pacing.target_ns();
             int64_t level = queued;
 
-            // Longest wait is a few frames' worth, so a stuck device (the voice stopped, the queue never drains) cannot stall the guest.
-            const int64_t giveUp = ElapsedNanoseconds() + 8 * increment;
+            // Longest wait is a few frames' worth plus any extra margin the safety target added, so a stuck device (the voice
+            // stopped, the queue never drains) cannot stall the guest.
+            const int64_t giveUp = now + 8 * increment + (target - AudioQueuePacing::kBaseTargetNs);
 
-            while (level > TargetQueuedNanoseconds && ElapsedNanoseconds() < giveUp) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-
+            while (level > target) {
+                const int64_t wake = ElapsedNanoseconds();
+                const int64_t wait = AudioQueuePacing::wait_ns(level, target, giveUp, wake);
+                if (wait <= 0) break;
+                std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
                 level = DeviceQueuedNanoseconds();
+                if (level < 0) break;
             }
 
             // Keep the host-clock bookkeeping current for the moment the device goes away.

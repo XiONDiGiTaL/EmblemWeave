@@ -13,6 +13,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -98,6 +99,12 @@ public:
     SinkStats stats() override;
 
 private:
+    // SDL requests data from the stream on its audio thread, before it copies frames for the device. When the callback needs more
+    // data than the stream holds, playback is about to run dry: count one underrun per dry stretch (cleared once a later write is
+    // queued). This is the device's own callback, so an underrun is seen even when the game thread is busy and does not poll the
+    // queue at the exact moment it empties. It touches atomics only: the callback never takes mu_ (write() holds mu_ while it calls
+    // SDL_PutAudioStreamData, which takes SDL's stream lock, the lock held during the callback).
+    static void SDLCALL stream_get_callback(void* userdata, SDL_AudioStream* stream, int additional_amount, int total_amount);
     bool ensure_audio_locked();
     void release_audio_locked();
     void close_device_locked();
@@ -112,8 +119,8 @@ private:
     SDL_AudioStream* stream_ = nullptr;
     bool owns_audio_ = false;       // this sink called SDL_InitSubSystem and must balance it
     bool resumed_ = false;          // the stream was resumed; SDL opens it paused
-    bool started_ = false;          // a frame has been submitted since the stream opened
-    bool starved_ = false;          // the queue is empty now; an underrun is counted once per such stretch
+    std::atomic<bool> started_{false};          // a frame has been submitted since the stream opened
+    std::atomic<bool> callback_starved_{false}; // the callback already counted this dry stretch
     uint32_t want_rate_ = 0, want_channels_ = 0;
     uint32_t rate_ = 0, channels_ = 0;
     bool follow_default_ = false;
@@ -130,7 +137,7 @@ private:
     uint64_t frames_written_ = 0;
     uint64_t frames_accepted_ = 0;
     uint64_t frames_dropped_ = 0;
-    uint64_t underruns_ = 0;
+    std::atomic<uint64_t> underruns_{0};
     uint64_t submitted_frames_ = 0;
     uint32_t queue_peak_frames_ = 0;
     uint32_t queue_low_frames_ = 0xffffffffu;
@@ -171,12 +178,13 @@ void SdlSink::release_audio_locked() {
 void SdlSink::close_device_locked() {
     if (stream_) {
         NXLOG_I("audio", "%s", format_stats(name(), stats_locked()).c_str());
+        SDL_SetAudioStreamGetCallback(stream_, nullptr, nullptr);
         SDL_DestroyAudioStream(stream_);   // waits for SDL's audio thread to leave this stream
         stream_ = nullptr;
     }
     resumed_ = false;
-    started_ = false;
-    starved_ = false;
+    started_.store(false, std::memory_order_relaxed);
+    callback_starved_.store(false, std::memory_order_relaxed);
     submitted_frames_ = 0;
     rate_ = channels_ = 0;
     scratch_.clear();
@@ -206,7 +214,7 @@ bool SdlSink::open_device_locked() {
     want.format = SDL_AUDIO_S16;
     want.channels = static_cast<int>(want_channels_);
     want.freq = static_cast<int>(want_rate_);
-    stream_ = SDL_OpenAudioDeviceStream(device, &want, nullptr, nullptr);
+    stream_ = SDL_OpenAudioDeviceStream(device, &want, &SdlSink::stream_get_callback, this);
     if (!stream_) {
         NXLOG_W("audio", "sdl: no audio output device (SDL_OpenAudioDeviceStream: %s)", SDL_GetError());
         release_audio_locked();
@@ -297,8 +305,8 @@ void SdlSink::follow_device_locked() {
             lost ? "the output device was lost" : "the default output device changed");
     if (open_device_locked()) {
         resumed_ = false;
-        started_ = false;
-        starved_ = false;
+        started_.store(false, std::memory_order_relaxed);
+        callback_starved_.store(false, std::memory_order_relaxed);
         submitted_frames_ = 0;
     }
 }
@@ -311,20 +319,21 @@ uint32_t SdlSink::queued_locked() {
     return block ? static_cast<uint32_t>(static_cast<size_t>(bytes) / block) : 0;
 }
 
+void SDLCALL SdlSink::stream_get_callback(void* userdata, SDL_AudioStream*, int additional_amount, int) {
+    auto* self = static_cast<SdlSink*>(userdata);
+    if (self == nullptr || additional_amount <= 0) return;
+    if (!self->started_.load(std::memory_order_acquire)) return;
+    if (!self->callback_starved_.exchange(true, std::memory_order_acq_rel)) {
+        self->underruns_.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 void SdlSink::note_queue_locked(uint32_t frames) {
     if (frames > queue_peak_frames_) queue_peak_frames_ = frames;
     const uint32_t buffers = (frames + kChunkFrames - 1) / kChunkFrames;
     if (buffers > queue_peak_buffers_) queue_peak_buffers_ = buffers;
-    if (started_ && frames > 0 && submitted_frames_ > rate_ / 2 + frames) {
+    if (started_.load(std::memory_order_relaxed) && frames > 0 && submitted_frames_ > rate_ / 2 + frames) {
         if (frames < queue_low_frames_) queue_low_frames_ = frames;
-    }
-    if (started_ && frames == 0) {
-        if (!starved_) {
-            starved_ = true;
-            underruns_++;
-        }
-    } else if (frames > 0) {
-        starved_ = false;
     }
 }
 
@@ -383,10 +392,11 @@ uint32_t SdlSink::submit_locked(const int16_t* pcm, uint32_t frames) {
                 break;
             }
             resumed_ = true;
-            started_ = true;
+            started_.store(true, std::memory_order_release);
         }
         note_queue_locked(queued_locked());
     }
+    if (accepted > 0) callback_starved_.store(false, std::memory_order_release);
     return accepted;
 }
 
@@ -402,7 +412,7 @@ SinkStats SdlSink::stats_locked() const {
     s.frames_written = frames_written_;
     s.frames_accepted = frames_accepted_;
     s.frames_dropped = frames_dropped_;
-    s.underruns = underruns_;
+    s.underruns = underruns_.load(std::memory_order_relaxed);
     s.queued_peak = queue_peak_buffers_;
     s.queued_peak_frames = queue_peak_frames_;
     s.queued_low_frames = queue_low_frames_ == 0xffffffffu ? 0 : queue_low_frames_;

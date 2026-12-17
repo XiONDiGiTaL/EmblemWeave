@@ -264,6 +264,76 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
     });
 }
 
+/// The newest one-second snapshot the game runtime wrote: frame pacing plus the audio sink's queue and underruns.
+fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
+    let Some(s) = crate::performance::runtime_status() else {
+        return;
+    };
+    widgets::section(ui, p, "Game runtime", |ui| {
+        let audio_issues = s.audio_underruns > 0 || s.audio_dropped_frames > 0;
+        widgets::status_line(
+            ui,
+            p,
+            if audio_issues { Tone::Warn } else { Tone::Ok },
+            &format!("{:.1} fps · {} · {}", s.avg_fps, s.bottleneck, s.scene),
+            &format!(
+                "1% low {:.1} fps · 0.1% low {:.1} fps · P95 {:.2} ms · P99 {:.2} ms",
+                s.low1_fps, s.low01_fps, s.p95_ms, s.p99_ms
+            ),
+        );
+        ui.add_space(theme::SPACE_S);
+        ui.horizontal_wrapped(|ui| {
+            widgets::pill(ui, p, &format!("Frames  {}", s.frames), Tone::Neutral);
+            widgets::pill(
+                ui,
+                p,
+                &format!("CPU  {:.2} ms", s.cpu_ms),
+                Tone::Neutral,
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("GPU  {:.2} ms", s.gpu_ms),
+                Tone::Neutral,
+            );
+            if !s.audio_sink.is_empty() {
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!("Audio  {} @ {} Hz", s.audio_sink, s.audio_sample_rate),
+                    Tone::Neutral,
+                );
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!(
+                        "Audio queue  {:.1} ms ({:.1}..{:.1})",
+                        s.audio_queue_ms, s.audio_queue_low_ms, s.audio_queue_peak_ms
+                    ),
+                    Tone::Neutral,
+                );
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!("Audio underruns  {}", s.audio_underruns),
+                    if s.audio_underruns > 0 { Tone::Warn } else { Tone::Neutral },
+                );
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!("Audio dropped  {}", s.audio_dropped_frames),
+                    if s.audio_dropped_frames > 0 { Tone::Warn } else { Tone::Neutral },
+                );
+            }
+        });
+        ui.label(
+            crate::i18n::text("Refreshed once a second by the game runtime. Queue values come from the active host audio sink; underruns and drops are cumulative for the session.")
+                .size(11.5)
+                .color(p.muted),
+        );
+    });
+}
+
 fn matches(filter: &str, text: &str) -> bool {
     filter.is_empty() || text.to_lowercase().contains(&filter.to_lowercase())
 }
@@ -370,6 +440,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     Err(why) => widgets::mono_line(ui, &widgets::demangle_line(why), p.warn),
                 }
             });
+            live_game_runtime(ui, &p);
             frame_times(app, ui, &p);
             snapshots(app, ui, &p);
             crashes(app, ui, &p);

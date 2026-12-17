@@ -35,6 +35,8 @@ class HostAudioDevice : public IHardwareDevice {
 
     // The host sink's queue level when the sink has a device clock (XAudio2, paced), else -1.
     int64_t GetQueuedNanoseconds() override;
+    // The host sink's total underruns; 0 when no sink is open.
+    uint64_t GetUnderrunCount() override;
 
   private:
     // Frames the host sink refused (its queue is full, or no device could be opened): audio the player does not hear. Reported once

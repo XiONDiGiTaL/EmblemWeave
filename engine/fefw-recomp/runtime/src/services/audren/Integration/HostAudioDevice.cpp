@@ -145,6 +145,12 @@ int64_t HostAudioDevice::GetQueuedNanoseconds() {
     return static_cast<int64_t>(gOpenSink->queued_frames()) * 1000000000ll / static_cast<int64_t>(_sampleRate);
 }
 
+uint64_t HostAudioDevice::GetUnderrunCount() {
+    std::lock_guard<std::mutex> guard(gSinkMutex);
+    if (!gOpenOk || gOpenSink == nullptr) return 0;
+    return gOpenSink->stats().underruns;
+}
+
 HostAudioDeviceDriver::HostAudioDeviceDriver()
     : _configuredChannels(::nxrt::config_get_int("audio", "channels", 2) == 6 ? 6u : 2u) {}
 

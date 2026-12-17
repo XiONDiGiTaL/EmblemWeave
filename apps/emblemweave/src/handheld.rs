@@ -147,15 +147,17 @@ pub enum Profile {
     Balanced,
     Performance,
     MaximumPerformance,
+    Quality,
     Custom,
 }
 
 impl Profile {
-    pub const ALL: [Profile; 5] = [
+    pub const ALL: [Profile; 6] = [
         Profile::BatteryEfficiency,
         Profile::Balanced,
         Profile::Performance,
         Profile::MaximumPerformance,
+        Profile::Quality,
         Profile::Custom,
     ];
 
@@ -165,6 +167,7 @@ impl Profile {
             Profile::Balanced => "Balanced",
             Profile::Performance => "Performance",
             Profile::MaximumPerformance => "Maximum Performance",
+            Profile::Quality => "Quality",
             Profile::Custom => "Custom",
         }
     }
@@ -182,6 +185,9 @@ impl Profile {
             }
             Profile::MaximumPerformance => {
                 "Frame cap follows the known panel ceiling (90 fps on Steam Deck OLED, 60 on LCD; 60 on other handhelds, 120 on desktop). 0.75× render scale with FSR 1.0 and the Aggressive performance policy. Uses more power."
+            }
+            Profile::Quality => {
+                "60 fps cap at native 1.0× render scale with upscaling off, High texture quality and sharpening, and a 100% scene scale. Sharper picture at higher GPU cost, with the same battery-safe shader settings."
             }
             Profile::Custom => {
                 "Keep the current settings and tune them by hand on Graphics and Performance. Audio, controls, saves and mods are never changed by a profile."
@@ -314,6 +320,27 @@ impl Profile {
                 p.tex_prep_mb = 1024;
                 p.residency = "Automatic".into();
                 p.residency_percent = 85;
+            }
+            Profile::Quality => {
+                g.frame_limit = 60;
+                g.render_scale = 1.0;
+                g.upscaling = "Off".into();
+                g.scene_scale = 100;
+                g.sharpening = "High".into();
+                g.astc_quality = "High".into();
+                g.compile_threads = 2;
+                g.compile_priority = "Idle".into();
+                g.compile_eco = true;
+                p.mode = "Balanced".into();
+                p.target_fps = 60;
+                p.adaptive_mip = false;
+                p.max_mip_bias = 0.75;
+                p.staging_ring_mb = 256;
+                p.pool_upload_ms = 6;
+                p.tex_prep_threads = 0;
+                p.tex_prep_mb = 1024;
+                p.residency = "Automatic".into();
+                p.residency_percent = 80;
             }
             Profile::Custom => {}
         }
@@ -652,11 +679,31 @@ mod tests {
         let (battery_g, battery_p) = Profile::BatteryEfficiency.settings(&base_g, &base_p, &deck);
         let (balanced_g, balanced_p) = Profile::Balanced.settings(&base_g, &base_p, &deck);
         let (perf_g, perf_p) = Profile::Performance.settings(&base_g, &base_p, &deck);
+        let (quality_g, quality_p) = Profile::Quality.settings(&base_g, &base_p, &deck);
         assert_eq!(battery_g.frame_limit, 30);
         assert_eq!(balanced_g.frame_limit, 40);
         assert_eq!(perf_g.frame_limit, 60);
+        assert_eq!(quality_g.frame_limit, 60);
         assert!(battery_g.render_scale < balanced_g.render_scale);
         assert!(balanced_g.render_scale < perf_g.render_scale);
+        assert!(perf_g.render_scale < quality_g.render_scale);
+        assert_eq!(quality_g.upscaling, "Off");
+        assert_eq!(quality_g.sharpening, "High");
+        assert_eq!(quality_g.scene_scale, 100);
+        assert_eq!(quality_p.target_fps, 60);
+        assert_eq!(quality_p.mode, "Balanced");
+        // Every built-in profile except Custom must change at least one real setting from the defaults.
+        for spec in Profile::ALL {
+            if spec != Profile::Custom {
+                let base_g = Graphics::default();
+                let base_p = Performance::default();
+                let (profile_g, profile_p) = spec.settings(&base_g, &base_p, &deck);
+                assert!(
+                    !changes(&base_g, &base_p, &profile_g, &profile_p).is_empty(),
+                    "{spec:?}"
+                );
+            }
+        }
         assert_eq!(battery_p.target_fps, 30);
         assert_eq!(balanced_p.target_fps, 40);
         assert_eq!(perf_p.target_fps, 60);

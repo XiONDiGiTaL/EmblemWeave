@@ -17,7 +17,9 @@
 // WorkBufferAlignment 0x1000, TargetSampleRate 48000, AudioRendererSessionCountMax 2.
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <future>
 #include <memory>
@@ -481,4 +483,71 @@ NXTEST(voices_are_dropped_only_when_the_host_dsp_is_behind) {
     CHECK(!AudioRenderSystem::MayDropVoices(false, true));    // the host is behind, but the guest did not ask
     CHECK(!AudioRenderSystem::MayDropVoices(true, false));    // the console estimate alone must not mute a voice
     CHECK(AudioRenderSystem::MayDropVoices(true, true));      // both: shed voices as the guest intends
+}
+
+// Repeatable paced-renderer health case (also a small regression benchmark): a real AudioRendererManager drives a looping voice
+// into the simulated device-clock sink for 1.2 s. It must keep a healthy queue margin without underruns, and the printed CPU time
+// shows the cost of the pacing waits (a fixed 1 ms poll wakes the renderer's worker thread about 200 times a second; a computed wait
+// wakes it only when the queue reaches its target).
+NXTEST(paced_renderer_holds_queue_without_underruns) {
+    int16_t* samples = reinterpret_cast<int16_t*>(gGuest + 0x1000);
+    for (int i = 0; i < 240; i++) samples[i] = kPcmValue;
+
+    auto paced = nxrt::audio::make_paced_sink();
+    nxrt::audio::set_sink(paced);
+
+    CountingEvent events[4];
+    std::vector<IWritableEvent*> eventPointers = {&events[0], &events[1], &events[2], &events[3]};
+    HostAudioDeviceDriver driver;
+    AudioRendererManager manager;
+    manager.Initialize(eventPointers, &driver);
+
+    AudioRendererConfiguration config{};
+    config.sample_rate = 48000;
+    config.sample_count = 240;
+    config.mix_buffer_count = 4;
+    config.sub_mix_buffer_count = 1;
+    config.voice_count = kVoiceCount;
+    config.sink_count = kSinkCount;
+    config.effect_count = 0;
+    config.performance_metric_frames_count = 0;
+    config.voice_drop_enabled = false;
+    config.rendering_device = server::AudioRendererRenderingDevice::Dsp;
+    config.execution_mode = server::AudioRendererExecutionMode::Auto;
+    config.splitter_count = 0;
+    config.splitter_destination_count = 0;
+    config.revision = kRevision10;
+
+    std::unique_ptr<AudioRenderSystem> renderer;
+    const uint64_t workBufferSize = AudioRendererManager::GetWorkBufferSize(config);
+    ResultCode open = manager.OpenAudioRenderer(renderer, config, 0, GuestBase(), workBufferSize, 0x1234);
+    REQUIRE(open == ResultCode::Success);
+    REQUIRE(renderer != nullptr);
+
+    std::vector<uint8_t> input = BuildInput(true, false);
+    std::vector<uint8_t> output(0x1000, 0xAA);
+    std::vector<uint8_t> performanceOutput(0x10, 0xAA);
+    REQUIRE(renderer->Update(Span<uint8_t>(output.data(), output.size()), Span<uint8_t>(performanceOutput.data(), performanceOutput.size()),
+                             Span<const uint8_t>(input.data(), input.size())) == ResultCode::Success);
+
+    renderer->Start();
+    const auto wall0 = std::chrono::steady_clock::now();
+    const std::clock_t cpu0 = std::clock();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    renderer->Stop();
+    const double wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0).count();
+    const double cpu_ms = static_cast<double>(std::clock() - cpu0) * 1000.0 / CLOCKS_PER_SEC;
+
+    const nxrt::audio::SinkStats st = paced->stats();
+    std::printf("    paced renderer: wall %.0f ms, process CPU %.1f ms, underruns %llu, queue low %u frames (%.1f ms), peak %u frames\n",
+                wall_ms, cpu_ms, static_cast<unsigned long long>(st.underruns), st.queued_low_frames,
+                st.sample_rate ? st.queued_low_frames * 1000.0 / st.sample_rate : 0.0, st.queued_peak_frames);
+    CHECK_EQ(st.underruns, 0ull);
+    CHECK_MSG(st.queued_low_frames > 0, "the paced queue drained to empty");
+    CHECK(events[0].signals.load() >= 150);
+    CHECK_EQ(renderer->IsActive(), false);
+
+    bool closed = RunWithWatchdog([&renderer] { renderer.reset(); }, std::chrono::seconds(5));
+    CHECK_MSG(closed, "closing the paced renderer did not finish within 5 s");
+    nxrt::audio::set_sink(std::make_shared<nxrt::audio::NullSink>());
 }

@@ -134,6 +134,18 @@ NXTEST(unlimited_no_wait) {
     CHECK_EQ(l.last_wait_ns(), 0ull);
 }
 
+NXTEST(rate_30fps) {
+    // A short 30 fps run (3 s, 90 frames) so the important low-cap case stays in the regression suite without a 20 s test.
+    const RateResult r = measure_rate(30.0, 90);
+    const FrameLimiter::Stats& st = r.st;
+    std::printf("    30 fps: fps=%.4f mean=%.5f min=%.5f max=%.5f p99=%.5f stddev=%.5f ms | p99 dev=%.5f max iv=%.5f ms\n",
+                st.fps, st.mean_ms, st.min_ms, st.max_ms, st.p99_ms, st.stddev_ms, r.p99_dev_ms, r.max_iv_ms);
+    CHECK_EQ(st.frames, 89u);
+    CHECK_MSG(std::fabs(st.fps - 30.0) / 30.0 < kRateTolerance, "mean rate outside 0.5 % of target");
+    CHECK_MSG(r.p99_dev_ms < 3.0, "p99 interval deviation above cap");
+    CHECK_MSG(r.max_iv_ms < 50.0, "max interval above cap");
+}
+
 NXTEST(rate_60fps) { check_rate(60.0, 0); }
 
 NXTEST(rate_120fps) { check_rate(120.0, 1); }

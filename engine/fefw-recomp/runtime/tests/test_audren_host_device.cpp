@@ -29,8 +29,14 @@ public:
     }
     uint32_t queued_frames() override { return 0; }
     const char* name() const override { return "capture"; }
+    audio::SinkStats stats() override {
+        audio::SinkStats s;
+        s.underruns = reported_underruns;
+        return s;
+    }
 
     uint32_t channels = 2;
+    uint64_t reported_underruns = 0;
     std::vector<int16_t> pcm_out;
 };
 
@@ -67,6 +73,17 @@ NXTEST(host_device_scales_frames_by_the_renderer_volume) {
     CHECK_EQ(sink->pcm_out[3], -1000);
     CHECK_EQ(sink->pcm_out[4], 16383);     // 32767 * 0.5 truncated toward zero
     CHECK_EQ(sink->pcm_out[5], -16384);
+}
+
+NXTEST(host_device_exposes_the_sink_underrun_counter) {
+    auto sink = std::make_shared<CaptureSink>();
+    sink->reported_underruns = 7;
+    audio::set_sink(sink);
+    audren::HostAudioDevice dev(48000, 2);
+    CHECK_EQ(dev.GetUnderrunCount(), 0ull);   // no sink opened yet
+    const std::vector<int16_t> frame = {1, 2};
+    dev.AppendBuffer(audren::Span<const int16_t>(frame), 2);
+    CHECK_EQ(dev.GetUnderrunCount(), 7ull);
 }
 
 NXTEST(host_device_maps_six_channel_frames_to_the_device) {

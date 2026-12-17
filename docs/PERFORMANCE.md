@@ -330,3 +330,58 @@ the effect or controls enabled on the other run, at more than one resolution. `n
 presented-frame average, worst, FPS and 1 % low when a host serves it; GPU time is not exposed and remains 0. No GPU
 utilisation or VRAM figure is reported by `nxp.graphics` yet, and no launcher benchmark table is filled from synthetic
 tests.
+
+## This pass: audio queue pacing and reliability diagnostics
+
+### What the pipeline does
+
+The game uses `audren` voices. The renderer's DSP worker thread mixes one command list per session every 5 ms into a
+PCM16 frame and `HostAudioDevice` passes it to the active host sink: XAudio2 on Windows, SDL3 on Linux (PipeWire,
+PulseAudio or ALSA). Both sinks expose a device clock, so `AudioProcessor::Wait` keeps a safety queue on the device
+instead of pacing by the host clock. `audout` streams, used by simple applications or mods, write to the same host
+sink; FEFW's retail logs open only `audren` (`sinks 1`), so the shared sink does not affect the reported dialogue path.
+The shared sink remains a known limitation for software that opens both services at once.
+
+Before this pass the renderer's manager worker thread kept a fixed 40 ms queue and polled it with `sleep_for(1 ms)` until
+it fell to the target. That meant up to 200 wakeups a second, a fixed margin that could be consumed whole by a CPU stall
+(first-run shader compilation, asset loading, a busy cutscene), and no automatic recovery margin. The SDL3 sink counted an underrun only
+when renderer/UI code happened to poll `queued_frames()` while the queue was empty, so a device starvation could be
+missed between polls. No audio telemetry reached `perf_status.json` or the launcher's diagnostic report.
+
+### Changes
+
+- `AudioQueuePacing` (new, `runtime/src/services/audren/Dsp/AudioQueuePacing.h`) keeps the 40 ms base target, raises it
+  in 20 ms steps up to 80 ms when the sink reports an underrun, and lowers it 5 ms per clean 30 s. `AudioProcessor`
+  logs the underrun and the new target, computes each wait from the queue level instead of polling every millisecond,
+  and records slow DSP frames (count and longest) plus the final target in the stop log.
+- `SdlSink` installs SDL's stream get callback and counts one underrun per dry stretch on SDL's own audio thread using
+  atomics only (no lock shared with `write()`). The old polling check was removed; queue high/low watermarks remain.
+- `HostAudioDevice` exposes the sink's underrun count to the renderer; `nxrt::audio::snapshot()` provides a copy of
+  the sink name, counters and current queue for the once-a-second status file.
+- `perf_status.json` now includes `audio_sink`, `audio_sample_rate`, `audio_underruns`, `audio_dropped_frames`,
+  `audio_queue_ms`, `audio_queue_low_ms` and `audio_queue_peak_ms`. The Performance and Diagnostics pages show them,
+  and both diagnostic reports include audio settings and the audio queue/underrun state. Reports use the live
+  snapshot while the game runs, then the last snapshot left in the run folder after it exits, and zip bundles now
+  include `perf_status.json`. Older snapshots still load because the launcher fields have serde defaults.
+- Profiles gain a **Quality** setting: 60 fps cap, native 1.0× render scale, upscaling off, High texture quality and
+  sharpening, 100% scene scale. It changes real graphics/performance keys and keeps the restore snapshot path.
+- Regression tests: `gfx_limiter` gains a 30 fps rate case; `audio_pacing` covers target raise/decay and wait math;
+  `svc_audren_sys` drives a real renderer against the paced sink for 1.2 s and prints CPU time, underruns and queue
+  margin; `svc_audio_sdl` (ALSA null CTest entry) checks that the SDL callback counts a dry stream; `gfx_perf` checks
+  the status JSON audio fields; `audren_host_device` checks the underrun counter is exposed.
+
+### Measurements
+
+| Measurement | Before | After | How it was measured |
+| --- | ---: | ---: | --- |
+| Paced renderer, 1.2 s, process CPU | 9.0 ms (one run) | 6.8 ms median of 3 runs (6.0, 6.8, 7.3) | `nxrt_tests svc_audren_sys` (`paced_renderer_holds_queue_without_underruns`), release build; includes the test thread and simulated sink, not gameplay |
+| Paced renderer queue low watermark | 37.3 ms | 39.7 ms median of 3 runs (39.9, 39.6, 39.7) | release build; underruns 0 in all runs |
+| Frame limiter 30 fps, 90 frames | not covered | 29.9994 fps, P99 deviation 0.058 ms, max interval 33.392 ms | `nxrt_gfx_tests gfx_limiter` (new `rate_30fps` case) |
+| Frame limiter 60/120/240 fps | passed | passed | same group, 13/13 passed; 60 fps P99 deviation 0.015 ms in the after run |
+
+These numbers are synthetic pacing checks. No game dump, Windows machine, NVIDIA or Intel GPU, or real audio device was
+available here, so no in-game dialogue crackle reproduction, no Windows driver measurement and no FEFW-Recomp frame-rate
+comparison could be run. The existing `tools/perf/scene_bench.py` route remains the tool for a real comparison on a
+machine with the game dump and save; it must be run on both engines with the same scene, resolution, settings and cap.
+The Windows audio thread boost (MMCSS Pro Audio) and XAudio2 underrun callback were not changed or measured on Windows
+in this pass.

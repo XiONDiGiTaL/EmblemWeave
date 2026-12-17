@@ -312,4 +312,18 @@ std::string stats_report() {
     return format_stats(s->name(), s->stats());
 }
 
+AudioSnapshot snapshot() {
+    std::shared_ptr<AudioSink> s;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        s = g_sink;
+    }
+    AudioSnapshot out;
+    if (!s) return out;
+    out.sink = s->name() ? s->name() : "";
+    out.stats = s->stats();
+    out.queued_frames = s->queued_frames();
+    return out;
+}
+
 }  // namespace nxrt::audio

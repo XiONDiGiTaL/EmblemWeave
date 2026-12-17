@@ -4,9 +4,16 @@
 #include "test_framework.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 
+#include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/perf.h"
@@ -140,4 +147,38 @@ NXTEST(manual_mode_and_menu_never_act) {
     feed(180, 16.0, 28.0, 50, 0, 0.0, true);
     CHECK_MSG(std::fabs(perf::status().mip_bias) < 0.001f, "an open menu must pause adaptive changes");
     CHECK(perf::status().scene == perf::Scene::Menu);
+}
+
+NXTEST(status_json_carries_audio_telemetry) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("ew-perf-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path ini = dir / "fefw.ini";
+    nxrt::config_load_file(ini.string().c_str());
+    policy("manual");
+
+    auto paced = nxrt::audio::make_paced_sink();
+    nxrt::audio::set_sink(paced);
+    REQUIRE(paced->open(48000, 2));
+    std::vector<int16_t> pcm(2400 * 2, 0);   // 50 ms queued
+    CHECK_EQ(paced->write(pcm.data(), 2400), 2400u);
+
+    perf::Sample sample;
+    sample.cpu_ms = 16.0;
+    sample.gpu_ms = 8.0;
+    sample.vram_percent = 50;
+    perf::frame(sample);
+
+    std::ifstream f(dir / "perf_status.json");
+    REQUIRE(f.good());
+    const std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    CHECK_MSG(json.find("\"audio_sink\":\"paced\"") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"audio_sample_rate\":48000") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"audio_underruns\":0") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"audio_queue_ms\":") != std::string::npos, json.c_str());
+
+    nxrt::audio::set_sink(std::make_shared<nxrt::audio::NullSink>());
+    nxrt::config_load_file("");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }

@@ -145,7 +145,8 @@ fn runtime(
         );
         return;
     };
-    let tone = if s.bottleneck.contains("VRAM") || s.bottleneck.contains("compilation") {
+    let audio_issues = s.audio_underruns > 0 || s.audio_dropped_frames > 0;
+    let tone = if s.bottleneck.contains("VRAM") || s.bottleneck.contains("compilation") || audio_issues {
         Tone::Warn
     } else if s.bottleneck.contains("No dominant") {
         Tone::Ok
@@ -182,6 +183,34 @@ fn runtime(
             ("Changes", format!("{}", s.adjustments)),
         ] {
             widgets::pill(ui, p, &format!("{label}  {value}"), Tone::Neutral);
+        }
+        if !s.audio_sink.is_empty() {
+            widgets::pill(
+                ui,
+                p,
+                &format!("Audio  {} @ {} Hz", s.audio_sink, s.audio_sample_rate),
+                Tone::Neutral,
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("Audio queue  {:.1} ms", s.audio_queue_ms),
+                Tone::Neutral,
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("Underruns  {}", s.audio_underruns),
+                if s.audio_underruns > 0 { Tone::Warn } else { Tone::Neutral },
+            );
+            if s.audio_dropped_frames > 0 {
+                widgets::pill(
+                    ui,
+                    p,
+                    &format!("Audio drops  {}", s.audio_dropped_frames),
+                    Tone::Warn,
+                );
+            }
         }
     });
     game_frame_history(s, ui, p);

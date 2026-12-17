@@ -18,6 +18,8 @@ class IHardwareDevice {
     // Nanoseconds of audio the device holds queued, measured on the device's own clock; -1 when the device has no clock (the renderer
     // then paces itself by the host clock). Not in the Ryujinx interface: the C# devices block in AppendBuffer instead.
     virtual int64_t GetQueuedNanoseconds() { return -1; }
+    // Total underruns the device's host sink has counted, or 0 when the device cannot tell. Used to adapt the renderer's queue target.
+    virtual uint64_t GetUnderrunCount() { return 0; }
     // True if the audio renderer must downmix to this device's channel count (anything but 6 channels).
     bool NeedDownmixing() {
         const uint32_t channelCount = GetChannelCount();

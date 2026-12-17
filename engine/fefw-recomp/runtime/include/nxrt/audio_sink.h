@@ -157,6 +157,14 @@ bool periodic_stats_running();
 
 // One line with the counters of the active sink, e.g. "sink xaudio2: written 4800, accepted 4800, ...".
 std::string stats_report();
+// The active sink's name, counters and current queue as one copy, for the runtime's once-a-second status snapshot. It does not
+// create or open a sink: with no active sink the name is empty and the counters are zero.
+struct AudioSnapshot {
+    std::string sink;
+    SinkStats stats;
+    uint32_t queued_frames = 0;
+};
+AudioSnapshot snapshot();
 // The same line for one sink, given its name and counters. Each sink's close() logs this.
 std::string format_stats(const char* sink_name, const SinkStats& s);
 

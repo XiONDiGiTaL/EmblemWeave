@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
@@ -254,14 +255,16 @@ void act(State& s) {
 // The presenting thread writes it; it is small and never read on this thread.
 void write_status(State& s) {
     const auto now = std::chrono::steady_clock::now();
-    if (now - s.last_status < std::chrono::seconds(1)) return;
-    s.last_status = now;
     const std::string ini = config_file_path();
     if (ini.empty()) return;
+    if (now - s.last_status < std::chrono::seconds(1)) return;
+    s.last_status = now;
     const std::filesystem::path path = std::filesystem::path(ini).parent_path() / "perf_status.json";
     std::ofstream f(path, std::ios::trunc);
     if (!f) return;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const audio::AudioSnapshot au = audio::snapshot();
+    const double au_ms = au.stats.sample_rate ? 1000.0 / static_cast<double>(au.stats.sample_rate) : 0.0;
     f << "{\"updated_unix_ms\":" << ms << ",\"frames\":" << s.st.frames << ",\"enabled\":" << (s.p.enabled ? "true" : "false")
       << ",\"mode\":\"" << mode_name(s.p.mode) << "\",\"scene\":\"" << scene_name(s.st.scene) << "\""
       << ",\"bottleneck\":\"" << bottleneck_name(s.st.bottleneck) << "\""
@@ -277,7 +280,11 @@ void write_status(State& s) {
     f << "]"
       << ",\"target_fps\":" << s.st.target_fps << ",\"mip_bias\":" << s.bias << ",\"adjustments\":" << s.st.adjustments
       << ",\"spikes\":" << s.st.spikes << ",\"action\":\"" << s.st.action << "\",\"profile_reason\":\"" << s.st.profile_reason
-      << "\"}\n";
+      << "\",\"audio_sink\":\"" << au.sink << "\",\"audio_sample_rate\":" << au.stats.sample_rate
+      << ",\"audio_underruns\":" << au.stats.underruns << ",\"audio_dropped_frames\":" << au.stats.frames_dropped
+      << ",\"audio_queue_ms\":" << au.queued_frames * au_ms
+      << ",\"audio_queue_low_ms\":" << au.stats.queued_low_frames * au_ms
+      << ",\"audio_queue_peak_ms\":" << au.stats.queued_peak_frames * au_ms << "}\n";
 }
 
 void load(State& s) {

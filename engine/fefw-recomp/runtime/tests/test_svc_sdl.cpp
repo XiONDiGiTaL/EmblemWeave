@@ -5,11 +5,13 @@
 // default PCM is ALSA's null plugin, so the device queue, overfill and 6-channel cases run without a sound server.
 #ifndef _WIN32
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "nxrt/audio_sink.h"
@@ -138,6 +140,30 @@ NXTEST(sdl_overfill_drops_and_does_not_crash) {
     }
     CHECK(accepted < offered);
     CHECK_EQ(s->stats().frames_dropped, offered - accepted);
+    s->close();
+}
+
+NXTEST(sdl_callback_counts_underrun_after_the_stream_runs_dry) {
+    auto s = audio::make_sdl_sink();
+    REQUIRE(s != nullptr);
+    if (!s->open(kRate, 2)) {
+        nxtest::skip("no audio device");
+        return;
+    }
+    double phase = 0.0;
+    std::vector<int16_t> piece;
+    fill_sine(piece, kPieceFrames, 2, phase);
+    CHECK_EQ(s->write(piece.data(), kPieceFrames), kPieceFrames);   // 10 ms; the ALSA null backend drains it at once
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const uint64_t first = s->stats().underruns;
+    CHECK_MSG(first >= 1, "the SDL get callback did not report the empty stream");
+
+    // A new write ends the dry stretch; after this one drains too, one more underrun is counted.
+    fill_sine(piece, kPieceFrames, 2, phase);
+    if (s->write(piece.data(), kPieceFrames) == kPieceFrames) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK_MSG(s->stats().underruns > first, "a second dry stretch was not counted");
+    }
     s->close();
 }
 
