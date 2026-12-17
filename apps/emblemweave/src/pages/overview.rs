@@ -51,6 +51,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let p = app.config.theme.palette();
     let host_builds = crate::platform::build_supported();
+    let native = crate::engine::native_engine();
     ui.add_space(theme::SPACE_L);
 
     // Hero: the lockup over a faint electric wash, then the title card.
@@ -89,10 +90,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let building = app.running(JobKind::Engine).is_some();
                     ui.horizontal(|ui| {
                         if widgets::primary_button(ui, &p, "▶  Play", ready && !building)
-                            .on_disabled_hover_text(if host_builds {
-                                crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
-                            } else if engine_built {
+                            .on_disabled_hover_text(if engine_built && !native {
                                 crate::i18n::tr("Install Proton, umu-run or Wine to play.")
+                            } else if !engine_built && host_builds {
+                                crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                            } else if native && !engine_built {
+                                crate::i18n::tr("The native Linux engine is not ready. Restore it or set its folder on Game Setup.")
+                            } else if engine_built && building {
+                                crate::i18n::tr("Wait for the current job to finish before Play.")
+                            } else if host_builds {
+                                crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
                             } else {
                                 crate::i18n::tr("Point the launcher at a built Windows engine first.")
                             })
@@ -109,11 +116,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             {
                                 app.start(JobKind::Engine);
                             }
-                        } else if widgets::button(ui, &p, if engine_built { "Engine folder" } else { "Set up the engine" }, !building)
-                            .on_hover_text(crate::i18n::tr("Choose the engine folder built on a Windows PC; this Linux launcher runs it through Proton."))
-                            .clicked()
-                        {
-                            app.open(Page::Setup);
+                        } else {
+                            let tip = if native {
+                                "The launcher uses the native Linux engine; no compatibility runner is needed. Engine setup shows its folder."
+                            } else {
+                                "Choose the engine folder built on a Windows PC; this Linux launcher runs it through Proton."
+                            };
+                            if widgets::button(ui, &p, if engine_built { "Engine folder" } else { "Set up the engine" }, !building)
+                                .on_hover_text(crate::i18n::tr(tip))
+                                .clicked()
+                            {
+                                app.open(Page::Setup);
+                            }
                         }
                     });
                     ui.add_space(4.0);
@@ -140,10 +154,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         } else {
                             ("Ready to play. Saves are kept in EmblemWeave's save folder; RomFS mods go in the run folder's mods folder.".to_string(), p.ok)
                         }
+                    } else if engine_built && !native {
+                        ("The Windows engine is ready, but no Proton, umu-run or Wine was found. Install one to play.".to_string(), p.warn)
                     } else if !host_builds {
                         let runtime = crate::platform::compat_runner_available();
-                        if engine_built {
-                            ("The Windows engine is ready, but no Proton, umu-run or Wine was found. Install one to play.".to_string(), p.warn)
+                        if native {
+                            ("The native Linux engine is not ready. Replace its fefw file from the release archive, or set the engine folder on Game Setup.".to_string(), p.warn)
                         } else if runtime {
                             ("No Windows engine yet. Point the launcher at a built engine folder from Engine setup.".to_string(), p.warn)
                         } else {
@@ -154,7 +170,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else if app.last_pipeline.is_some() {
                         // The recompilation card goes green when the code pipeline finishes; that is stage 3 of 8 of the game
                         // build, not the executable. Say so instead of "Not built yet", which reads as if the work was lost.
-                        ("The game code is recompiled; the engine itself is not built yet. Press Build the game to produce fefw.exe, then Play.".to_string(), p.warn)
+                        (format!("The game code is recompiled; the engine itself is not built yet. Press Build the game to produce {}, then Play.", crate::engine::build_exe_name()), p.warn)
                     } else {
                         ("Not built yet: press Build the game. It runs once, on this PC, from your own dump.".to_string(), p.warn)
                     };
@@ -362,14 +378,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         (
             crate::engine::ready(),
             "Build the game",
-            "Compile the engine and write fefw.exe from your dump",
+            format!("Compile the engine and write {} from your dump", crate::engine::build_exe_name()),
             Page::Overview,
+        )
+    } else if native {
+        (
+            crate::engine::ready(),
+            "Restore the native engine",
+            "Replace fefw from the release archive or set the engine folder".to_string(),
+            Page::Setup,
         )
     } else {
         (
             crate::engine::ready(),
             "Get the Windows engine",
-            "Point the launcher at an engine built on a Windows PC",
+            "Point the launcher at an engine built on a Windows PC".to_string(),
             Page::Setup,
         )
     };
@@ -377,19 +400,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         (
             app.game.files_readable(),
             "Choose your game folder",
-            "Game Setup finds ExeFS, RomFS and control.nacp",
+            "Game Setup finds ExeFS, RomFS and control.nacp".to_string(),
             Page::Setup,
         ),
         (
             app.game.bootable_inputs(),
             "Decode the main module",
-            "One-time decode of the ZBIC-compressed executable",
+            "One-time decode of the ZBIC-compressed executable".to_string(),
             Page::Setup,
         ),
         (
             app.last_pipeline.is_some(),
             "Run the recompilation pipeline",
-            "Lift, emit, compile and verify the game's code",
+            "Lift, emit, compile and verify the game's code".to_string(),
             Page::Recompile,
         ),
         // The pipeline only produces the game's code. The executable Play runs comes from the game build, so a green
@@ -398,7 +421,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         (
             app.last_boot.is_some(),
             "Run the boot test",
-            "Execute the game through startup and see where it stops",
+            "Execute the game through startup and see where it stops".to_string(),
             Page::Overview,
         ),
     ];
@@ -417,7 +440,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             .font(theme::semibold(14.0))
                             .color(if *done { p.body } else { p.ink }),
                     );
-                    ui.label(crate::i18n::text(*help).size(12.5).color(p.muted));
+                    ui.label(crate::i18n::text(help.as_str()).size(12.5).color(p.muted));
                     if !*done && *page != Page::Overview {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -722,6 +745,7 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
 fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let host_builds = crate::platform::build_supported();
+    let native = crate::engine::native_engine();
     let device = app.device.clone();
     ui.add_space(theme::SPACE_M);
 
@@ -789,10 +813,16 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                     ready && !building,
                     true,
                 )
-                .on_disabled_hover_text(if host_builds {
-                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
-                } else if engine_built {
+                .on_disabled_hover_text(if engine_built && !native {
                     crate::i18n::tr("Install Proton, umu-run or Wine to play.")
+                } else if !engine_built && host_builds {
+                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                } else if native && !engine_built {
+                    crate::i18n::tr("The native Linux engine is not ready. Restore it or set its folder on Game Setup.")
+                } else if engine_built && building {
+                    crate::i18n::tr("Wait for the current job to finish before Play.")
+                } else if host_builds {
+                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
                 } else {
                     crate::i18n::tr("Point the launcher at a built Windows engine first.")
                 })
@@ -815,16 +845,24 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                     {
                         app.start(JobKind::Engine);
                     }
-                } else if widgets::large_button(
-                    ui,
-                    &p,
-                    if engine_built { "Engine folder" } else { "Set up engine" },
-                    !building,
-                    false,
-                )
-                .clicked()
-                {
-                    app.open(Page::Setup);
+                } else {
+                    let tip = if native {
+                        "The launcher uses the native Linux engine; no compatibility runner is needed. Engine setup shows its folder."
+                    } else {
+                        "Choose the engine folder built on a Windows PC; this Linux launcher runs it through Proton."
+                    };
+                    if widgets::large_button(
+                        ui,
+                        &p,
+                        if engine_built { "Engine folder" } else { "Set up engine" },
+                        !building,
+                        false,
+                    )
+                    .on_hover_text(crate::i18n::tr(tip))
+                    .clicked()
+                    {
+                        app.open(Page::Setup);
+                    }
                 }
                 if widgets::large_button(ui, &p, "Device & profiles", false, false).clicked() {
                     app.open(Page::Handheld);
@@ -836,8 +874,10 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                 "Building the game from your dump. Progress and Cancel stay in the status bar.".to_string()
             } else if ready {
                 "The built engine is ready. Play starts it now; closing the game returns to this launcher.".to_string()
-            } else if !host_builds && engine_built {
+            } else if engine_built && !native {
                 "The Windows engine is ready, but no Proton, umu-run or Wine was found. Install one to play.".to_string()
+            } else if !host_builds && native {
+                "The native Linux engine is not ready. Restore fefw from the release archive, then try again.".to_string()
             } else if !host_builds {
                 "Point the launcher at a built engine folder from Setup, then add it to Steam if you want a Game Mode shortcut.".to_string()
             } else if app.game.files_readable() {
@@ -869,6 +909,8 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                 "Runtime missing"
             } else if host_builds {
                 "Engine not built"
+            } else if native {
+                "Native engine not ready"
             } else {
                 "Engine folder not set"
             };
@@ -1328,16 +1370,18 @@ fn setup_stages(app: &App) -> Vec<SetupStage> {
         ok: control,
         counts: true,
     });
-    // The Linux launcher does not build the engine, so a "Build tools" row would never be true and
-    // would make a finished setup look incomplete. The row that can be true there is the runtime
-    // the engine needs.
+    // A native Linux engine needs no compatibility runner. Build tools belong
+    // in the guide when this host can build the engine; Proton / Wine belongs
+    // there when this host would run the Windows engine instead.
+    let native = crate::engine::native_engine();
     if crate::platform::build_supported() {
         stages.push(SetupStage {
             name: "Build tools",
             ok: tools,
             counts: true,
         });
-    } else {
+    }
+    if !cfg!(windows) && !native {
         stages.push(SetupStage {
             name: "Proton / Wine",
             ok: crate::platform::compat_runner_available(),

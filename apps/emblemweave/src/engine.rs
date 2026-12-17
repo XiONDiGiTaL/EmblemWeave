@@ -356,6 +356,12 @@ fn is_resolved_root(root: &Path) -> bool {
     }
 }
 
+/// Where the merged hook-site list lives for this install, so the native build
+/// can hand the same list to the engine as the Windows build does.
+pub(crate) fn sites_path(root: &Path) -> PathBuf {
+    build_paths(root).sites
+}
+
 fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPaths {
     if let (true, Some(data)) = (launcher, data) {
         let build = data.join("build");
@@ -500,6 +506,102 @@ fn target_label_for(exe: &Path) -> &'static str {
         "Nintendo Switch 2 · Windows engine through Proton"
     } else {
         "Nintendo Switch 2 · native Linux engine"
+    }
+}
+
+/// Whether this install's engine is the native Linux executable.
+///
+/// A built engine decides by its file: an ELF `fefw` runs directly, while a
+/// shipped `fefw.exe` needs Proton, umu-run or Wine. With nothing built yet,
+/// Linux builds the native engine when its C++ toolchain is present.
+#[cfg(target_os = "linux")]
+pub fn native_engine() -> bool {
+    root().is_some_and(|root| {
+        native_engine_for(
+            &game_exe(&root),
+            crate::linux::native_toolchain_available,
+        )
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn native_engine() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn native_engine_for(exe: &Path, toolchain: impl FnOnce() -> bool) -> bool {
+    if exe.is_file() {
+        // An empty or truncated `fefw` is still the native target: keep its
+        // messages native so the player is told to restore it, not to install
+        // Proton or look for a Windows engine.
+        let named_native = exe.file_name().is_some_and(|n| n == "fefw");
+        named_native || crate::linux::is_native_exe(exe)
+    } else {
+        toolchain()
+    }
+}
+
+/// The engine file name for the engine this install uses, for page messages:
+/// `fefw` on native Linux, `fefw.exe` for the Windows engine.
+pub fn engine_exe_name() -> &'static str {
+    engine_exe_name_for(native_engine())
+}
+
+fn engine_exe_name_for(native: bool) -> &'static str {
+    if native {
+        "fefw"
+    } else {
+        "fefw.exe"
+    }
+}
+
+/// The engine file a build on this host writes: `fefw` on Linux, where builds
+/// are native, and `fefw.exe` on Windows.
+pub fn build_exe_name() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "fefw"
+    } else {
+        "fefw.exe"
+    }
+}
+
+/// Where the runtime looks for code mods with the engine in use.
+pub fn code_mod_paths() -> &'static str {
+    code_mod_paths_for(native_engine())
+}
+
+fn code_mod_paths_for(native: bool) -> &'static str {
+    if native {
+        "exefs/*.so or lib/*.so"
+    } else {
+        "exefs/*.dll"
+    }
+}
+
+/// A short code-mod file example with the engine in use.
+pub fn code_mod_example() -> &'static str {
+    code_mod_example_for(native_engine())
+}
+
+fn code_mod_example_for(native: bool) -> &'static str {
+    if native {
+        "a .so in exefs or lib"
+    } else {
+        "a .dll in exefs"
+    }
+}
+
+/// One phrase naming the code-mod library type with the engine in use.
+pub fn code_mod_library() -> &'static str {
+    code_mod_library_for(native_engine())
+}
+
+fn code_mod_library_for(native: bool) -> &'static str {
+    if native {
+        "a native Linux library (.so in exefs or lib)"
+    } else {
+        "a native Windows library (.dll in exefs)"
     }
 }
 
@@ -1391,12 +1493,22 @@ fn exe_is_startable(exe: &Path) -> bool {
     ok
 }
 
-/// A built engine plus a way to run it on this host. On Linux the Windows
-/// executable needs Proton, umu-run or Wine; a built engine alone cannot play.
-/// `ready()` deliberately ignores the runner because the build pages still work
-/// without it; Play must not.
+/// A built engine plus a way to run it on this host. On Linux the native
+/// executable starts directly; the Windows executable needs Proton, umu-run or
+/// Wine. `ready()` deliberately ignores the runner because the build pages
+/// still work without it; Play must not.
 pub fn can_play() -> bool {
-    ready() && (crate::platform::build_supported() || crate::platform::compat_runner_available())
+    if !ready() {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        native_engine() || crate::platform::compat_runner_available()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
 }
 
 pub fn ready() -> bool {
@@ -9698,6 +9810,53 @@ mod tests {
             "Nintendo Switch 2 · Windows engine through Proton",
             "a shipped Windows image is a Windows image whatever its case"
         );
+    }
+
+    /// Page messages follow the engine in use: native Linux names `fefw` and
+    /// Linux `.so` code mods, while the Windows engine names `fefw.exe` and `.dll`.
+    #[test]
+    fn native_wording_helpers_follow_the_engine() {
+        assert_eq!(engine_exe_name_for(true), "fefw");
+        assert_eq!(engine_exe_name_for(false), "fefw.exe");
+        assert_eq!(code_mod_paths_for(true), "exefs/*.so or lib/*.so");
+        assert_eq!(code_mod_paths_for(false), "exefs/*.dll");
+        assert_eq!(code_mod_example_for(true), "a .so in exefs or lib");
+        assert_eq!(code_mod_example_for(false), "a .dll in exefs");
+        assert!(code_mod_library_for(true).contains("native Linux library"));
+        assert!(!code_mod_library_for(true).contains(".dll"));
+        assert!(code_mod_library_for(false).contains("native Windows library (.dll in exefs)"));
+        assert_eq!(
+            build_exe_name(),
+            if cfg!(target_os = "linux") { "fefw" } else { "fefw.exe" }
+        );
+    }
+
+    /// A built ELF decides native Linux; a built Windows image or a missing
+    /// engine with no toolchain falls back to the Windows path. A damaged
+    /// native `fefw` stays native so the page asks to restore it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_engine_follows_the_built_file() {
+        let d = tempfile::tempdir().unwrap();
+        let elf = d.path().join("fefw");
+        std::fs::write(&elf, b"\x7fELF").unwrap();
+        assert!(native_engine_for(&elf, || panic!(
+            "the toolchain is not checked when the engine exists"
+        )));
+        let exe = d.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        assert!(!native_engine_for(&exe, || true));
+        let damaged = d.path().join("damaged");
+        std::fs::create_dir_all(&damaged).unwrap();
+        let empty_native = damaged.join("fefw");
+        std::fs::write(&empty_native, b"").unwrap();
+        assert!(native_engine_for(&empty_native, || false));
+        let empty_exe = damaged.join("fefw.exe");
+        std::fs::write(&empty_exe, b"").unwrap();
+        assert!(!native_engine_for(&empty_exe, || true));
+        let missing = d.path().join("missing");
+        assert!(native_engine_for(&missing, || true));
+        assert!(!native_engine_for(&missing, || false));
     }
 
     /// A native run reads Linux paths. A `Z:` value there made the engine look for

@@ -1762,10 +1762,17 @@ pub fn platform_label(label: &str) -> bool {
         })
 }
 
-/// How well a file or folder name fits this PC build of the game. Mod pages
-/// often carry a Switch / emulator build beside the PC one, and the source
-/// code beside the mod.
+/// How well a file or folder name fits the engine this launcher uses. Mod
+/// pages often carry a Switch / emulator build beside the PC one, and the
+/// source code beside the mod; native Linux also prefers `.so` / Linux builds
+/// over Windows `.dll` builds.
 pub fn fit(text: &str) -> i32 {
+    fit_for(text, crate::engine::native_engine())
+}
+
+/// [`fit`] for one engine target, split out so tests can name both without a
+/// built engine.
+fn fit_for(text: &str, native_linux: bool) -> i32 {
     let t = text.to_lowercase();
     // Whole words, so "Weapon Switch", "NPC" or "Sweden" do not count.
     let words: Vec<&str> = t
@@ -1799,6 +1806,21 @@ pub fn fit(text: &str) -> i32 {
             n += score;
         }
     }
+    // A `.so` library is decisive for the native Linux engine; a bare word
+    // "so" in a description must not count.
+    let has_so = t.match_indices(".so").any(|(i, m)| {
+        t.as_bytes()
+            .get(i + m.len())
+            .is_none_or(|c| !c.is_ascii_alphanumeric())
+    });
+    if native_linux {
+        if has_so {
+            n += 2;
+        }
+        if has("linux") {
+            n += 2;
+        }
+    }
     // Phrases that only name a platform: "(Switch)", "for Switch", "Windows build".
     let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
     let bracketed = |w: &str| {
@@ -1817,7 +1839,7 @@ pub fn fit(text: &str) -> i32 {
     if t.contains("contents/0") {
         n -= 2;
     }
-    if bracketed("windows") || pair("for", "windows") || pair("windows", "build") {
+    if !native_linux && (bracketed("windows") || pair("for", "windows") || pair("windows", "build")) {
         n += 2;
     }
     n
@@ -7448,6 +7470,18 @@ mod tests {
                 && fit("for recomps") > 0
                 && fit("atmosphere for emus") < 0
         );
+        // Native Linux prefers Linux/.so builds over Windows/.dll builds;
+        // the Windows engine keeps preferring Windows builds.
+        assert!(
+            fit_for("Gift - Linux.so", true) > fit_for("Gift - Windows.dll", true),
+            "native Linux picks the .so build"
+        );
+        assert!(
+            fit_for("Gift - Windows build", false) > fit_for("Gift - Linux build", false),
+            "the Windows engine picks the Windows build"
+        );
+        assert_eq!(fit_for("I am so happy", true), 0);
+        assert_eq!(fit_for("solutions", true), 0);
         assert!(!file(
             9,
             "light-source-shadows.zip",

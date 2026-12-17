@@ -1647,21 +1647,17 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ),
         );
     }
+    let code_mods = crate::engine::code_mod_paths();
     if !report.dll_mods {
-        widgets::status_line(
-            ui,
-            p,
-            Tone::Warn,
-            "Code mods were off in that run",
-            if app.config.mod_safe_mode {
-                "Mod safe mode is on: the runtime loaded no code mod (exefs/*.dll or *.so), including Trinity Core."
-            } else {
-                "Mod safe mode or [fs] dll_mods = false stopped every code mod (exefs/*.dll or *.so) in that run."
-            },
-        );
+        let detail = if app.config.mod_safe_mode {
+            format!("Mod safe mode is on: the runtime loaded no code mod ({code_mods}), including Trinity Core.")
+        } else {
+            format!("Mod safe mode or [fs] dll_mods = false stopped every code mod ({code_mods}) in that run.")
+        };
+        widgets::status_line(ui, p, Tone::Warn, "Code mods were off in that run", &detail);
     } else if report.mods.is_empty() {
         ui.label(
-            RichText::new("No code mods (exefs/*.dll or *.so) were loaded in that run.")
+            RichText::new(format!("No code mods ({code_mods}) were loaded in that run."))
                 .size(12.5)
                 .color(p.muted),
         );
@@ -1725,9 +1721,10 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         );
     } else {
         ui.label(
-            RichText::new(
-                "This build has no site list beside fefw.exe: hook sites were not checked.",
-            )
+            RichText::new(format!(
+                "This build has no site list beside {}: hook sites were not checked.",
+                crate::engine::engine_exe_name()
+            ))
             .size(12.0)
             .color(p.muted),
         );
@@ -3289,12 +3286,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     pump_updates(&mut app.mods_ui);
 
     let safe_code_mods = mods::safe_mode_skips(&installed).len();
+    let code_mod_paths = crate::engine::code_mod_paths();
     widgets::section(ui, &p, "Launch mode", |ui| {
         let mut safe = app.config.mod_safe_mode;
         ui.horizontal_wrapped(|ui| {
             let changed = widgets::toggle(ui, &p, &mut safe)
-                .on_hover_text(crate::i18n::tr(
-                    "Starts the game with no code mods loaded (exefs/*.dll or *.so, including Trinity Core). RomFS mods, built patches and mod folders are not changed.",
+                .on_hover_text(format!(
+                    "Starts the game with no code mods loaded ({code_mod_paths}, including Trinity Core). RomFS mods, built patches and mod folders are not changed."
                 ))
                 .changed();
             ui.label(RichText::new("Mod safe mode").font(theme::semibold(13.5)).color(p.ink));
@@ -3735,7 +3733,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(6.0);
-        ui.label(crate::i18n::text("Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is a native library (.dll on Windows, .so on Linux) that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: the running game keeps its library loaded.").size(12.5).color(p.muted));
+        ui.label(crate::i18n::text(format!(
+            "Changes apply the next time the game starts. When two mods change the same file, the one later in the list wins. A code mod is {} that runs inside the game with the game's own rights: install only mods you trust. Close the game before updating a code mod: the running game keeps its library loaded.",
+            crate::engine::code_mod_library()
+        )).size(12.5).color(p.muted));
     });
 
     widgets::section(ui, &p, "Runtime", |ui| runtime_section(app, ui, &p));
@@ -4829,7 +4830,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Mods are made by their authors and installed as they are; code mods made for this engine (a .dll or .so in exefs) load at start, but .ips / .pchtxt patches cannot apply.").size(12.5).color(p.muted));
+        ui.label(RichText::new(format!(
+            "Mods are made by their authors and installed as they are; code mods made for this engine ({}) load at start, but .ips / .pchtxt patches cannot apply.",
+            crate::engine::code_mod_example()
+        )).size(12.5).color(p.muted));
     });
 
     // After every row on the page: a card opened from the GameBanana list is

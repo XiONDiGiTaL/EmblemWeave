@@ -1305,6 +1305,29 @@ pub fn build_native(
         ));
     }
 
+    // Hook sites code mods bring (sites.rs): main is lifted with main.sites
+    // plus theirs, exactly as in the Windows build. A mod's .sites files are
+    // merged before the build so the native engine gets the same site list.
+    let mods_dir = data.join("play").join("mods");
+    let sites = crate::engine::sites_path(root);
+    let (site_list, mod_sites) = crate::sites::prepare_at(root, &mods_dir, &sites)?;
+    if mod_sites.is_empty() {
+        ctx.log("hook sites: main.sites (no installed mod adds any)");
+    } else {
+        let from: std::collections::BTreeSet<&str> = mod_sites
+            .iter()
+            .map(|s| s.from.split(':').next().unwrap_or(""))
+            .collect();
+        ctx.log(format!(
+            "hook sites: main.sites plus {} from mods ({})",
+            mod_sites.len(),
+            from.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if let Some(note) = crate::sites::wrong_build_note(root, &crate::mods::list(&mods_dir)) {
+        ctx.log(format!("hook sites: {note}"));
+    }
+
     ctx.start(2);
     let mut cmd = Command::new("bash");
     cmd.current_dir(root)
@@ -1313,6 +1336,7 @@ pub fn build_native(
         .env("NX_BUILD", &build)
         .env("NX_GAME_BUILD", &game_build)
         .env("NX_PYTHON", &python)
+        .env("FEFW_SITES", &site_list)
         .env(
             "FEFW_CPU_VARIANT",
             forced_cpu.map(|c| c.key()).unwrap_or("fma"),
@@ -1338,6 +1362,11 @@ pub fn build_native(
         ));
     }
     ctx.end(4, StageStatus::Done, format!("{}", exe.display()));
+    if let Err(e) = crate::sites::stamp(root, &site_list) {
+        ctx.log(format!(
+            "the built game's site list could not be written: {e}"
+        ));
+    }
 
     ctx.start(5);
     let harness = shader_harness(ctx, root)?;
