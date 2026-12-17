@@ -524,3 +524,127 @@ NXTEST(a_null_hook_at_a_taken_site_is_not_logged_or_noticed) {
     hooks_clear();
     services::modapi::clear_notices_for_tests();
 }
+
+#if defined(NXRT_TEST_EARLY_MOD_PATH) && defined(NXRT_TEST_NO_ENTRY_MOD_PATH) && defined(NXRT_TEST_DECLINE_MOD_PATH)
+// The complete native-loader path through real shared libraries: folder order, nxmod_early
+// registering a file edit, a declining mod's edits being withdrawn, an unrelated library without
+// nxmod_init being unloaded and reported, and a garbage file (plus a Windows .dll on Linux) being
+// reported without stopping the other mods.
+NXTEST(linux_loader_handles_early_edits_declines_and_bad_libraries) {
+    using namespace nxrt;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() /
+        ("nxrt-mod-loader-" + std::to_string(static_cast<unsigned long>(platform::process_id())));
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    const fs::path early_src(std::string(NXRT_TEST_EARLY_MOD_PATH));
+    const fs::path no_entry_src(std::string(NXRT_TEST_NO_ENTRY_MOD_PATH));
+    const fs::path decline_src(std::string(NXRT_TEST_DECLINE_MOD_PATH));
+#ifdef _WIN32
+    constexpr const char* kExt = "dll";
+#else
+    constexpr const char* kExt = "so";
+#endif
+    auto place = [&](const char* folder, const fs::path& src, const char* name, bool in_lib = false) {
+        const fs::path dir = mods / folder / (in_lib ? "lib" : "exefs");
+        fs::create_directories(dir, ec);
+        if (!ec) fs::copy_file(src, dir / name, fs::copy_options::overwrite_existing, ec);
+        REQUIRE(!ec);
+    };
+    place("A_Early", early_src, (std::string("early.") + kExt).c_str());
+    {
+        const fs::path dir = mods / "B_Garbage" / "exefs";
+        fs::create_directories(dir, ec);
+        REQUIRE(!ec);
+        std::ofstream(dir / (std::string("broken.") + kExt), std::ios::binary) << "not a shared library\n";
+    }
+    place("C_NoEntry", no_entry_src, (std::string("noentry.") + kExt).c_str());
+    place("D_Decline", decline_src, (std::string("decline.") + kExt).c_str());
+    place("E_SecondEarly", early_src, (std::string("second.") + kExt).c_str());
+#ifndef _WIN32
+    place("F_LibMod", early_src, "libmod.so", true);
+    place("G_WindowsDll", early_src, "windows.dll");
+#endif
+
+    const fs::path log = root / "fefw.log";
+    LogOptions o;
+    const std::string log_text = log.string();
+    o.path = log_text.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+    std::ifstream in(services::modapi::mods_report_path(), std::ios::binary);
+    const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    // The early mod's file edit is active; the declining mod's edit was withdrawn with it.
+    std::vector<uint8_t> early_data = {'x'};
+    const bool early_changed = services::modapi::file_edit_run("/gamedata/early.txt", early_data);
+    std::vector<uint8_t> declined_data = {'z'};
+    const bool declined_changed = services::modapi::file_edit_run("/gamedata/declined.txt", declined_data);
+
+    config_set("fs", "mods", saved_mods.c_str());
+    log_shutdown();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    fs::remove_all(root, ec);
+
+    auto row = [&](const std::string& folder) {
+        const size_t at = report.find("\"folder\":\"" + folder + "\"");
+        if (at == std::string::npos) return std::string();
+        const size_t next = report.find("{\"folder\":", at + 1);
+        return report.substr(at, next == std::string::npos ? std::string::npos : next - at);
+    };
+    const auto earlier = [&](const std::string& a, const std::string& b) {
+        const size_t pa = report.find("\"folder\":\"" + a + "\"");
+        const size_t pb = report.find("\"folder\":\"" + b + "\"");
+        return pa != std::string::npos && pb != std::string::npos && pa < pb;
+    };
+
+    const std::string a = row("A_Early");
+    CHECK(a.find("\"status\":\"waiting\"") != std::string::npos);
+    CHECK(a.find("\"early\":0") != std::string::npos);
+    CHECK(a.find("\"error\"") == std::string::npos);
+    CHECK(early_changed);
+    CHECK_EQ(std::string(early_data.begin(), early_data.end()), std::string("edited by nxmod_early"));
+
+    const std::string b = row("B_Garbage");
+    CHECK(b.find("\"status\":\"failed\"") != std::string::npos);
+    CHECK(b.find("\"error\":\"") != std::string::npos);
+
+    const std::string c = row("C_NoEntry");
+    CHECK(c.find("\"status\":\"failed\"") != std::string::npos);
+    CHECK(c.find("\"error\":\"no nxmod_init export\"") != std::string::npos);
+
+    const std::string d = row("D_Decline");
+    CHECK(d.find("\"status\":\"declined-at-load\"") != std::string::npos);
+    CHECK(d.find("\"early\":9") != std::string::npos);
+    CHECK(d.find("\"init\":null") != std::string::npos);
+    CHECK(!declined_changed);
+    CHECK_EQ(declined_data.size(), size_t(1));
+
+    const std::string e = row("E_SecondEarly");
+    CHECK(e.find("\"status\":\"waiting\"") != std::string::npos);
+    CHECK(e.find("\"early\":0") != std::string::npos);
+
+    // Mods start in sorted folder order; failed files do not stop the ones after them.
+    CHECK(earlier("A_Early", "E_SecondEarly"));
+#ifndef _WIN32
+    const std::string f = row("F_LibMod");
+    CHECK(f.find("\"status\":\"waiting\"") != std::string::npos);
+    CHECK(f.find("\"early\":0") != std::string::npos);
+    CHECK(earlier("E_SecondEarly", "F_LibMod"));
+    const std::string g = row("G_WindowsDll");
+    CHECK(g.find("\"status\":\"failed\"") != std::string::npos);
+    CHECK(g.find("Windows DLLs cannot be loaded") != std::string::npos);
+#endif
+}
+#else
+NXTEST(linux_loader_handles_early_edits_declines_and_bad_libraries) {
+    nxtest::skip("native code-mod fixture paths are not defined");
+}
+#endif

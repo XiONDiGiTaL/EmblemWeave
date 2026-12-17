@@ -369,7 +369,19 @@ if(NXRT_BUILD_TESTS)
         target_include_directories(nxrt_test_mod PRIVATE "${NXRT_RECOMP_INCLUDE}")
     endif()
     add_dependencies(nxrt_tests nxrt_test_mod)
-    target_compile_definitions(nxrt_tests PRIVATE NXRT_TEST_MOD_PATH="$<TARGET_FILE:nxrt_test_mod>")
+    foreach(_fixture test_early_mod test_no_entry_mod test_decline_mod)
+        add_library(nxrt_${_fixture} SHARED tests/mods/${_fixture}.cpp)
+        target_include_directories(nxrt_${_fixture} PRIVATE include)
+        if(EXISTS "${NXRT_RECOMP_INCLUDE}")
+            target_include_directories(nxrt_${_fixture} PRIVATE "${NXRT_RECOMP_INCLUDE}")
+        endif()
+        add_dependencies(nxrt_tests nxrt_${_fixture})
+    endforeach()
+    target_compile_definitions(nxrt_tests PRIVATE
+        NXRT_TEST_MOD_PATH="$<TARGET_FILE:nxrt_test_mod>"
+        NXRT_TEST_EARLY_MOD_PATH="$<TARGET_FILE:nxrt_test_early_mod>"
+        NXRT_TEST_NO_ENTRY_MOD_PATH="$<TARGET_FILE:nxrt_test_no_entry_mod>"
+        NXRT_TEST_DECLINE_MOD_PATH="$<TARGET_FILE:nxrt_test_decline_mod>")
     target_compile_definitions(nxrt_tests PRIVATE NXRT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     # The NXFormat conformance fixtures are shared with EmblemWeave's Rust reader; keep one copy, not two.
     set(NXRT_EW_NX_FIXTURES "${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/ew-format/tests/nx-fixtures")

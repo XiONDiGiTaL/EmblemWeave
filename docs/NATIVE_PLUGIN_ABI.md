@@ -51,8 +51,21 @@ clang++ -std=c++20 -shared -fPIC -fvisibility=hidden \
   my_mod.cpp -o MyMod.so
 ```
 
-The fixture in `engine/fefw-recomp/runtime/tests/mods/test_mod.cpp` is a complete example. `nxrt_test_mod` builds it
-as `libnxrt_test_mod.so` on Linux, and `nxrt_tests mod_api` loads it through the real loader.
+The fixtures in `engine/fefw-recomp/runtime/tests/mods/` are complete examples. `nxrt_test_mod` checks the table
+layout and `nxrt_test_early_mod`, `nxrt_test_decline_mod` and `nxrt_test_no_entry_mod` cover `nxmod_early`, declining at
+load and rejecting a library without `nxmod_init`; `nxrt_tests mod_api` copies them into temporary mod folders and
+loads them through the real loader.
+
+A mod that depends on another shared library beside it should build with an origin-relative run path, because
+`dlopen` receives the library's full path and does not search the mod folder by itself:
+
+```sh
+clang++ -std=c++20 -shared -fPIC -fvisibility=hidden \
+  -Wl,-rpath,'$ORIGIN' -L. -lmy_dependency \
+  -I engine/fefw-recomp/runtime/include \
+  -I engine/fefw-recomp/recomp/include \
+  my_mod.cpp -o MyMod.so
+```
 
 ## Hook sites
 
@@ -65,6 +78,8 @@ reported in the log and on screen, and its hook never runs.
 - A code mod runs with the same rights as the game. Install only mods you trust.
 - `[fs] dll_mods = false` disables code-mod loading. Mod safe mode sets `NXRT_FS_DLL_MODS=0` for one launch.
 - A loaded library stays loaded for the process lifetime; the runtime does not unload a mod after it starts.
-- The runtime does not load a `.so` that has no `nxmod_init` export; it records a failure in `fefw.mods.json`.
+- The runtime does not load a `.so` that has no `nxmod_init` export; it unloads it and records a failure in `fefw.mods.json`.
+- A Windows `.dll` is reported as unsupported on Linux and skipped; the other mods still load.
+- A library whose ELF dependencies or architecture do not match the host fails `dlopen`; the reason is logged and recorded in `fefw.mods.json`, and the remaining mods still load.
 - Hook sites and the game build still decide whether a mod's hooks can run. A native `.so` does not remove the need to
   rebuild the game after installing a mod with `.sites`.
