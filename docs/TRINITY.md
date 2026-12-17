@@ -199,7 +199,8 @@ it did not click through every state or test gameplay.
 The launcher does not keep its own compatibility database. It asks Trinity what a package holds and shows that
 answer, so a package the launcher accepts is a package Trinity's other hosts recognize. `EmblemWeave --compat PATH`
 prints the same report for a script or a bug report, and exits 0 when the package can be installed and 2 when it
-cannot.
+cannot. `EmblemWeave --inspect FILE` runs the bundled tool's bounded PE/ELF inspector on one binary (for example a
+Windows DLL) and prints its portability report without executing it.
 
 There are two ways to ask, and one answer:
 
@@ -235,7 +236,7 @@ A copy named by `EMBLEMWEAVE_COMPAT`, beside the launcher or in its `tools` fold
 Linux, from a Trinity checkout (a static binary, so it runs on any distribution):
 
 ```bash
-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp tools/compat/main.cpp -o trinity-compat
+g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp tools/compat/main.cpp -o trinity-compat
 strip trinity-compat
 cp trinity-compat ../EmblemWeave/assets/compat/trinity-compat
 ```
@@ -251,7 +252,7 @@ copy build\Release\trinity-compat.exe ..\EmblemWeave\assets\compat\trinity-compa
 A Linux machine can also cross-compile it with mingw-w64:
 
 ```bash
-x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp tools/compat/main.cpp \
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp tools/compat/main.cpp \
     -o trinity-compat.exe
 ```
 
@@ -262,8 +263,10 @@ The classes are `direct`, `preparation`, `build-integration`, `runtime-integrati
 `unsupported`. A package takes the class of its most demanding installable part, and a part that cannot be used is
 listed without hiding the parts that can. Trinity's `docs/COMPAT.md` is the contract.
 
-Each installed row shows the class as `Trinity: <class>` with who answered, `from the runtime` or `from the tool`, and,
-under it, the reason every part gives. `--compat` ends its report with `from: the loaded Trinity runtime` or `from: the
+The report now also defaults host platform/architecture to the platform it was built for, selects the matching artifact
+when a package carries both a DLL and a Linux `.so`, and reports per-binary format/architecture/portability alongside the
+existing fields. Each installed row shows the class as `Trinity: <class>`, the host platform/arch, the selected artifact,
+who answered (`from the runtime` or `from the tool`), and, under it, each component's reason and portability line. `--compat` ends its report with `from: the loaded Trinity runtime` or `from: the
 bundled trinity-compat tool`, so a report that looks wrong is easy to trace. The install review shows the same report
 for the choice being installed, so a package is described once, by Trinity, before and after it is installed. The question runs off the UI thread and is asked once per folder; a folder that changes is
 asked again. When the tool is missing the row says `Trinity: unavailable` and names the reason: the page does not fall

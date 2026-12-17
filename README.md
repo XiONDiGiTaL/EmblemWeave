@@ -57,7 +57,9 @@ game code, no assets and no keys, and it only ever reads your files.
 > ran during validation (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors). Gameplay was
 > verified earlier on both platforms — native Linux on 2026-12-12 (cutscenes, character creator, tutorial battle,
 > saves) and Windows on 2026-12-09/10 (battles, cheats) — but not repeated on this revision, so those records stand
-> for the builds that were played; code mods on native Linux stay blocked by the documented DLL limit. The
+> for the builds that were played. Windows DLL code mods still cannot load into the native Linux runtime; packages
+> can carry a Linux `.so` selected automatically, and Trinity now ships an inspector plus eight Linux source ports,
+> but live gameplay with a ported code mod has not been verified yet. The
 > [validation page](docs/evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) says so line by line. Read
 > [docs/LINUX.md](docs/LINUX.md) before using the Linux build. Field limitations from 0.1.42 for
 > #37, #41, #75, #77, #78 and #79 remain documented in the changelog, and the #117 replay

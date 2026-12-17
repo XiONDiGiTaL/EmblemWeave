@@ -934,23 +934,33 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         if (mod.exefs.empty() && mod.lib.empty()) continue;
         std::error_code ec;
         std::vector<stdfs::path> libs;
+#ifndef _WIN32
+        std::vector<stdfs::path> dlls;   // Windows artifacts in a multi-platform package: ignored when a Linux .so exists
+#endif
         auto scan = [&](const std::string& dir) {
             if (dir.empty()) return;
             for (const stdfs::directory_entry& e : stdfs::directory_iterator(stdfs::u8path(dir), ec)) {
                 if (!e.is_regular_file(ec)) continue;
-                if (has_extension(e.path(), ".dll")) {
-                    libs.push_back(e.path());   // Windows loads it; Linux reports it as unsupported
-                }
-#ifndef _WIN32
-                else if (has_extension(e.path(), ".so")) {
-                    libs.push_back(e.path());
-                }
+#ifdef _WIN32
+                if (has_extension(e.path(), ".dll")) libs.push_back(e.path());
+#else
+                if (has_extension(e.path(), ".so")) libs.push_back(e.path());
+                else if (has_extension(e.path(), ".dll")) dlls.push_back(e.path());
 #endif
             }
         };
         scan(mod.exefs);
 #ifndef _WIN32
         scan(mod.lib);
+        if (libs.empty()) {
+            libs = std::move(dlls);   // DLL-only package: report why it cannot load on Linux
+        } else {
+            for (const auto& dll : dlls) {
+                NXLOG_I(kTag, "%s/%s: Windows DLL kept but not loaded; this package provides a Linux .so",
+                        mod.name.c_str(), u8(dll.filename()).c_str());
+                diag_note_event("mods", (mod.name + "/" + u8(dll.filename()) + ": Windows artifact not selected on Linux").c_str());
+            }
+        }
 #endif
         std::sort(libs.begin(), libs.end());
         const stdfs::path mod_dir = stdfs::u8path(!mod.exefs.empty() ? mod.exefs : mod.lib).parent_path();

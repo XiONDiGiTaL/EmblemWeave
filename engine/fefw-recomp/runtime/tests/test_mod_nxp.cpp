@@ -16,6 +16,7 @@
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_nxp.h"
+#include "nxrt/services_api.h"
 #include "nxrt/services.h"
 #include "test_framework.h"
 
@@ -74,7 +75,25 @@ NXTEST(input_table_serves_the_gate) {
     CHECK_EQ(t->version, nxp::kVersion);
     REQUIRE(t->hold != nullptr);
     REQUIRE(t->release != nullptr);
-    CHECK(t->mouse_delta == nullptr && t->pad == nullptr && t->key_down == nullptr);   // not advertised
+    CHECK(t->mouse_delta == nullptr);
+    CHECK(t->pad != nullptr && t->key_down != nullptr);   // backed by the play-layer snapshot
+    CHECK_EQ(t->key_down(62), 0);                         // no snapshot yet: released
+    nxrt::services::modapi::input_snapshot_key(62, true);
+    CHECK_EQ(t->key_down(62), 1);
+    nxrt::services::modapi::input_snapshot_key(62, false);
+    CHECK_EQ(t->key_down(62), 0);
+
+    uint32_t pad_buttons = 0;
+    int16_t pad_axes[6] = {};
+    CHECK_EQ(t->pad(&pad_buttons, pad_axes), 0);          // no pad connected
+    const int16_t axes[6] = {100, -200, 300, -400, 32767, 0};
+    nxrt::services::modapi::input_snapshot_pad(0x5u, axes, true);
+    CHECK_EQ(t->pad(&pad_buttons, pad_axes), 1);
+    CHECK_EQ(pad_buttons, 0x5u);
+    CHECK_EQ(pad_axes[4], 32767);
+    nxrt::services::modapi::input_snapshot_clear();
+    CHECK_EQ(t->pad(&pad_buttons, pad_axes), 0);
+    CHECK_EQ(t->key_down(62), 0);
 
     CHECK_EQ(t->hold("mod.table"), 1);
     CHECK(nxp::input_captured());

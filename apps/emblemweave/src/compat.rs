@@ -132,6 +132,31 @@ pub struct Component {
     pub kind: String,
     pub status: String,
     pub reason: String,
+    pub detail: String,
+    pub platform: String,
+    pub arch: String,
+    pub binary_format: String,
+    pub portability: String,
+    pub portability_reason: String,
+    pub selected: bool,
+    pub files: Vec<String>,
+}
+
+/// One native module inspected inside a package. The fields mirror the bounded
+/// binary report `trinity-compat` emits; older tools leave them empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Binary {
+    pub file: String,
+    pub format: String,
+    pub arch: String,
+    pub portability: String,
+    pub portability_reason: String,
+    pub compiler: String,
+    pub dependencies: Vec<String>,
+    pub exports: Vec<String>,
+    pub imports: Vec<String>,
+    pub unsupported: Vec<String>,
+    pub actions: Vec<String>,
 }
 
 /// Where an answer came from, so a report that looks wrong is easy to trace.
@@ -171,8 +196,12 @@ pub struct Report {
     pub installable: bool,
     pub platform: String,
     pub target_build: String,
+    pub host_platform: String,
+    pub host_arch: String,
+    pub selected_artifact: String,
     pub unsupported: Vec<String>,
     pub components: Vec<Component>,
+    pub binaries: Vec<Binary>,
     /// Who answered. [`analyze`] sets it; the JSON document itself does not
     /// carry it.
     pub source: Source,
@@ -191,11 +220,54 @@ impl Report {
         }
     }
 
-    /// The report as lines: what the package is, then each part and its reason.
+    /// The report as lines: what the package is, then each part and its reason,
+    /// the host artifact choice, and the inspected native modules.
     pub fn text(&self) -> String {
         let mut out = format!("{}: {}\n  {}\n", self.name, self.label(), self.summary);
+        if !self.host_platform.is_empty() {
+            out.push_str(&format!("  host: {}/{}\n", self.host_platform, self.host_arch));
+        }
+        if !self.selected_artifact.is_empty() {
+            out.push_str(&format!("  selected artifact: {}\n", self.selected_artifact));
+        }
         for c in &self.components {
-            out.push_str(&format!("  - {} ({}): {}\n", c.kind, c.status, c.reason));
+            let mut extra = String::new();
+            if !c.binary_format.is_empty() {
+                extra.push_str(&format!(" [{}", c.binary_format));
+                if !c.arch.is_empty() {
+                    extra.push_str(&format!(" {}", c.arch));
+                }
+                if !c.portability.is_empty() {
+                    extra.push_str(&format!(", {}", c.portability));
+                }
+                if c.selected {
+                    extra.push_str(", selected");
+                }
+                extra.push(']');
+            }
+            let sep = if extra.is_empty() { ": " } else { ":" };
+            out.push_str(&format!("  - {} ({}){}{}{}\n", c.kind, c.status, sep, extra, c.reason));
+            if !c.portability_reason.is_empty() && c.portability_reason != c.reason {
+                out.push_str(&format!("      portability: {}\n", c.portability_reason));
+            }
+        }
+        for b in &self.binaries {
+            out.push_str(&format!(
+                "  binary {}: {} {}, {}\n    {}\n",
+                b.file, b.format, b.arch, b.portability, b.portability_reason
+            ));
+            if !b.compiler.is_empty() {
+                out.push_str(&format!("    compiler: {}\n", b.compiler));
+            }
+            if !b.dependencies.is_empty() {
+                out.push_str(&format!("    dependencies: {}\n", b.dependencies.join(", ")));
+            }
+            if !b.exports.is_empty() {
+                out.push_str(&format!("    exports: {}\n", b.exports.join(", ")));
+            }
+            for u in &b.unsupported {
+                out.push_str(&format!("    ! {u}\n"));
+            }
         }
         for line in &self.unsupported {
             out.push_str(&format!("  ! {line}\n"));
@@ -231,6 +303,8 @@ pub(crate) fn tool_analyze(path: &Path, host_build: Option<&str>) -> Result<Repo
     })?;
     let mut command = std::process::Command::new(&tool);
     command.arg("analyze").arg(path).arg("--json");
+    // No --host-platform/--host-arch here: the tool defaults to the platform it was built for, and an older installed
+    // copy still accepts this command line until the next launcher start updates it.
     if let Some(build) = host_build.filter(|b| !b.is_empty()) {
         command.arg("--host-build").arg(build);
     }
@@ -250,6 +324,32 @@ pub(crate) fn tool_analyze(path: &Path, host_build: Option<&str>) -> Result<Repo
     parse_report(&text)
 }
 
+/// Ask the bundled tool to inspect one binary (for example a Windows DLL) and
+/// return its portability report. The tool only reads headers and tables; it
+/// never executes the file.
+pub fn inspect_tool(path: &Path) -> Result<String, String> {
+    let tool = tool().ok_or_else(|| {
+        format!("{TOOL} is not installed: the binary inspection is unavailable")
+    })?;
+    let mut command = std::process::Command::new(&tool);
+    let output = command
+        .arg("inspect")
+        .arg(path)
+        .output()
+        .map_err(|e| format!("running {}: {e}", tool.display()))?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if text.trim().is_empty() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "{} answered nothing for {}: {}",
+            TOOL,
+            path.display(),
+            err.trim()
+        ));
+    }
+    Ok(text)
+}
+
 /// Read the tool's JSON. The shape is fixed by Trinity's `to_json`, and a
 /// field that is missing leaves the default rather than failing the report.
 pub fn parse_report(text: &str) -> Result<Report, String> {
@@ -263,8 +363,12 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
         installable: text.contains("\"installable\": true"),
         platform: string_field(text, "platform").unwrap_or_default(),
         target_build: string_field(text, "target_build").unwrap_or_default(),
+        host_platform: string_field(text, "host_platform").unwrap_or_default(),
+        host_arch: string_field(text, "host_arch").unwrap_or_default(),
+        selected_artifact: string_field(text, "selected_artifact").unwrap_or_default(),
         unsupported: array_field(text, "unsupported"),
         components: Vec::new(),
+        binaries: Vec::new(),
         source: Source::Tool,
     };
     for object in objects_in(text, "components") {
@@ -272,6 +376,29 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
             kind: string_field(&object, "kind").unwrap_or_default(),
             status: string_field(&object, "status").unwrap_or_default(),
             reason: string_field(&object, "reason").unwrap_or_default(),
+            detail: string_field(&object, "detail").unwrap_or_default(),
+            platform: string_field(&object, "platform").unwrap_or_default(),
+            arch: string_field(&object, "arch").unwrap_or_default(),
+            binary_format: string_field(&object, "binary_format").unwrap_or_default(),
+            portability: string_field(&object, "portability").unwrap_or_default(),
+            portability_reason: string_field(&object, "portability_reason").unwrap_or_default(),
+            selected: object.contains("\"selected\": true"),
+            files: array_field(&object, "files"),
+        });
+    }
+    for object in objects_in(text, "binaries") {
+        report.binaries.push(Binary {
+            file: string_field(&object, "file").unwrap_or_default(),
+            format: string_field(&object, "format").unwrap_or_default(),
+            arch: string_field(&object, "arch").unwrap_or_default(),
+            portability: string_field(&object, "portability").unwrap_or_default(),
+            portability_reason: string_field(&object, "portability_reason").unwrap_or_default(),
+            compiler: string_field(&object, "compiler").unwrap_or_default(),
+            dependencies: array_field(&object, "dependencies"),
+            exports: array_field(&object, "exports"),
+            imports: array_field(&object, "imports"),
+            unsupported: array_field(&object, "unsupported"),
+            actions: array_field(&object, "actions"),
         });
     }
     Ok(report)
@@ -504,5 +631,48 @@ mod tests {
         assert!(report.installable, "{:?}", report);
         assert_eq!(report.status, "direct");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_multi_platform_report_shows_host_selection_and_portability() {
+        let text = r#"{
+  "api_version": 1,
+  "name": "dual",
+  "platform": "native",
+  "host_platform": "linux",
+  "host_arch": "x64",
+  "selected_artifact": "exefs/Dual.so",
+  "status": "runtime-integration",
+  "installable": true,
+  "summary": "a code mod",
+  "unsupported": [],
+  "components": [
+    {"kind": "exefs-code", "status": "runtime-integration", "detail": "a Linux shared object", "reason": "the runtime loads it at start",
+     "files": ["exefs/Dual.so"], "platform": "linux", "arch": "x64", "binary_format": "elf64", "portability": "native-linux",
+     "portability_reason": "ELF64 x64 shared object with nxmod_init", "selected": true}
+  ],
+  "binaries": [
+    {"file": "exefs/Dual.so", "format": "elf64", "arch": "x64", "portability": "native-linux", "portability_reason": "ELF64 x64 shared object with nxmod_init",
+     "compiler": "clang", "dependencies": ["libc.so.6"], "exports": ["nxmod_init"], "imports": [], "unsupported": [], "actions": []},
+    {"file": "exefs/Dual.dll", "format": "pe32+", "arch": "x64", "portability": "shim-compatible", "portability_reason": "imports covered by the POSIX shim",
+     "compiler": "msvc", "dependencies": ["KERNEL32.dll"], "exports": ["nxmod_init"], "imports": ["KERNEL32.dll!GetTickCount64"], "unsupported": [], "actions": ["recompile from source"]}
+  ]
+}"#;
+        let report = parse_report(text).expect("the dual report parses");
+        assert_eq!(report.host_platform, "linux");
+        assert_eq!(report.host_arch, "x64");
+        assert_eq!(report.selected_artifact, "exefs/Dual.so");
+        assert_eq!(report.components.len(), 1);
+        assert!(report.components[0].selected);
+        assert_eq!(report.components[0].portability, "native-linux");
+        assert_eq!(report.components[0].files, vec!["exefs/Dual.so"]);
+        assert_eq!(report.binaries.len(), 2);
+        assert_eq!(report.binaries[1].portability, "shim-compatible");
+        assert_eq!(report.binaries[1].unsupported.len(), 0);
+        let text = report.text();
+        assert!(text.contains("host: linux/x64"), "{text}");
+        assert!(text.contains("selected artifact: exefs/Dual.so"), "{text}");
+        assert!(text.contains("binary exefs/Dual.dll: pe32+ x64, shim-compatible"), "{text}");
+        assert!(text.contains("dependencies: KERNEL32.dll"), "{text}");
     }
 }

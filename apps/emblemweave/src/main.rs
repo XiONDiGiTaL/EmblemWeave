@@ -626,6 +626,23 @@ impl App {
                 "--screenshot" => {
                     app.screenshot = args.get(i + 1).map(|p| (std::path::PathBuf::from(p), 0))
                 }
+                // `--inspect PATH` asks Trinity's bundled inspector about one
+                // binary (for example a Windows DLL) and prints its bounded
+                // portability report. The file is read, never executed.
+                "--inspect" => {
+                    if let Some(path) = args.get(i + 1) {
+                        match compat::inspect_tool(std::path::Path::new(path)) {
+                            Ok(text) => {
+                                print!("{text}");
+                                std::process::exit(0);
+                            }
+                            Err(e) => {
+                                eprintln!("--inspect: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                }
                 // `--compat PATH` asks Trinity's compatibility service what a
                 // package holds and prints its answer: the same report the
                 // Mods page shows, for a script or a bug report. Exit 0 when

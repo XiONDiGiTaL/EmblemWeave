@@ -7,11 +7,15 @@ audio sink are built, and a native `fefw` executable links and starts headlessly
 playback with a live server and gameplay were verified later: the native engine presented frames on 2026-12-12 and
 played through the opening cutscenes, the character creator and the tutorial battle on that day
 ([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
-The native runtime now loads ELF `.so` code mods from `exefs/` and `lib/`; Windows `.dll` code mods remain
-unsupported by the native runtime. Loader-level integration tests use real ELF fixtures, but a real gameplay
-session with a third-party Linux mod has not yet been verified. Mods that use hook sites still require a game
-rebuild. Steam Deck hardware is untested, and Linux release archives remain labeled experimental. The current
-evidence and exact verification levels are maintained in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
+The native runtime loads ELF `.so` code mods from `exefs/` and `lib/`; when a package has both a `.so` and a `.dll`,
+the `.so` is selected and the Windows artifact is kept but not loaded. Windows `.dll` code mods remain unsupported on
+their own by the native runtime. Trinity's `trinity-compat` inspector (bundled with the launcher and rebuilt for this
+change) reports platform, architecture, portability and the selected artifact, and Trinity's `ports/` provides eight
+real mods rebuilt from source against its POSIX Win32 shim. Loader-level integration tests use real ELF fixtures and
+the synthetic-host port harness entered all eight ports, but a real gameplay session with a third-party Linux mod has
+not yet been verified. Mods that use hook sites still require a game rebuild. Steam Deck hardware is untested, and
+Linux release archives remain labeled experimental. The current evidence and exact verification levels are maintained
+in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
 
 ## Handheld launcher and Steam Deck preparation
 
@@ -42,7 +46,8 @@ minimal-runner font set.
 > did not drive interactive gameplay (no input-injection tool); a native play session on 2026-12-12 had already
 > reached the cutscenes, the character creator and the tutorial battle at 60 fps with sound and working saves, as
 > [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
-> records. Windows code-mod DLLs cannot load into the native runtime, and Steam Deck hardware is still untested. The
+> records. Windows code-mod DLLs still cannot load into the native runtime; Linux `.so` mods load through the native
+> loader, but gameplay with a ported code mod is not yet verified. Steam Deck hardware is still untested. The
 > commands, logs and measurements of the 2026-12-14 pass are in
 > [evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
 
@@ -115,7 +120,9 @@ stays unproven. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the checklist.
    synchronisation, clocks, files, page protection). `CMakeLists.txt` names 19 sources still built only on
    Windows: the Win32 diagnostics (crash handler, watchdog, symbols, sampler, stack walk, memguard, registry,
    ftrace, cpu/gauge), the Media Foundation and FFmpeg movies, the album, Windows audio-device/XAudio2 sinks and the Windows-only test tools. The code-mod loader now has a POSIX
-   `dlopen` path for ELF `.so` files; Windows `.dll` files remain unsupported by the native runtime. The portable
+   `dlopen` path for ELF `.so` files, preferring them over Windows `.dll` files in a multi-platform package; `.dll`-only
+   mods remain unsupported by the native runtime, while dual-platform archives, compatibility classification and
+   eight Linux source ports are now provided through Trinity. The portable
    runtime base and graphics shell build natively, and SDL3 provides the Linux audio sink. Real Arch gameplay with
    native audio has been exercised; see [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) for the exact evidence and
    remaining limits.

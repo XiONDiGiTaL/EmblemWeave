@@ -216,6 +216,12 @@ enum CompatLine {
         summary: String,
         reasons: Vec<String>,
         unsupported: Vec<String>,
+        /// The selected native artifact, empty when the package has none.
+        selected: String,
+        /// The host platform/arch Trinity selected artifacts for, when it says.
+        host: String,
+        /// One line per inspected native module: format, arch, portability and why.
+        portability: Vec<String>,
         /// "runtime" or "tool": who answered, so a wrong report is easy to trace.
         source: &'static str,
     },
@@ -626,6 +632,36 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
                 .filter(|r| !r.is_empty())
                 .collect(),
             unsupported: report.unsupported.clone(),
+            selected: report.selected_artifact.clone(),
+            host: if report.host_platform.is_empty() {
+                String::new()
+            } else {
+                format!("{}/{}", report.host_platform, report.host_arch)
+            },
+            portability: report
+                .components
+                .iter()
+                .filter(|c| !c.binary_format.is_empty())
+                .map(|c| {
+                    let mut line = match c.files.first() {
+                        Some(f) => format!("{f}: "),
+                        None => String::new(),
+                    };
+                    line.push_str(&format!("{} {} {}", c.binary_format, c.arch, c.portability));
+                    if c.selected {
+                        line.push_str(" (selected)");
+                    }
+                    let why = if c.portability_reason.is_empty() {
+                        &c.reason
+                    } else {
+                        &c.portability_reason
+                    };
+                    if !why.is_empty() {
+                        line.push_str(&format!(" — {why}"));
+                    }
+                    line
+                })
+                .collect(),
             source: report.source.label(),
         },
     }
@@ -2612,17 +2648,33 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         summary,
                                         reasons,
                                         unsupported,
+                                        selected,
+                                        host,
+                                        portability,
                                         source,
                                     } => {
+                                        let host_note = if host.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!("  ·  for {host}")
+                                        };
+                                        let selected_note = if selected.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!("  ·  uses {selected}")
+                                        };
                                         ui.label(
                                             RichText::new(format!(
-                                                "Trinity: {label}  ·  {summary}  ·  from the {source}"
+                                                "Trinity: {label}  ·  {summary}{host_note}{selected_note}  ·  from the {source}"
                                             ))
                                             .size(12.0)
                                             .color(p.muted),
                                         );
                                         for r in reasons {
                                             ui.label(RichText::new(r.clone()).size(11.5).color(p.muted));
+                                        }
+                                        for line in portability {
+                                            ui.label(RichText::new(line.clone()).size(11.0).color(p.muted));
                                         }
                                         for u in unsupported {
                                             ui.label(
@@ -3437,8 +3489,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     match &compat {
                         CompatLine::Pending => bits.push("Trinity: checking…".into()),
                         CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
-                        CompatLine::Ready { label, source, .. } => {
-                            bits.push(format!("Trinity: {label} (from the {source})"))
+                        CompatLine::Ready {
+                            label,
+                            source,
+                            host,
+                            selected,
+                            ..
+                        } => {
+                            let on = if host.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" on {host}")
+                            };
+                            let mut line = format!("Trinity: {label}{on} (from the {source})");
+                            if !selected.is_empty() {
+                                line.push_str(&format!("  ·  {selected}"));
+                            }
+                            bits.push(line);
                         }
                     }
                     // A code mod whose hook sites the built game lacks still needs
@@ -3458,10 +3525,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                     ui.label(RichText::new(bits.join("  ·  ")).size(12.5).color(p.muted));
                     if let CompatLine::Ready {
-                        reasons, unsupported, ..
+                        reasons,
+                        unsupported,
+                        portability,
+                        ..
                     } = &compat
                     {
                         let mut why: Vec<String> = reasons.clone();
+                        for line in portability {
+                            why.push(line.clone());
+                        }
                         for u in unsupported {
                             why.push(format!("not usable: {u}"));
                         }

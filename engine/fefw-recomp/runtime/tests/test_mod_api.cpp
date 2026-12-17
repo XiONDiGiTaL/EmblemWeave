@@ -311,6 +311,56 @@ NXTEST(a_linux_so_mod_loads_through_the_loader) {
     nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
 #endif
 }
+
+// A package with both a Windows DLL and a Linux .so selects the .so on Linux: the DLL is kept in the package but not
+// failed or loaded. A DLL-only package still reports the Linux refusal (covered below).
+NXTEST(a_linux_so_wins_over_dll_in_the_same_mod) {
+#ifdef NXRT_TEST_MOD_PATH
+    using namespace nxrt;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+        ("nxrt-dual-mod-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::filesystem::remove_all(root, ec);
+    const std::filesystem::path exefs = root / "mods" / "DualMod" / "exefs";
+    std::filesystem::create_directories(exefs, ec);
+    REQUIRE(!ec);
+    const std::filesystem::path fixture(std::string(NXRT_TEST_MOD_PATH));
+    std::filesystem::copy_file(fixture, exefs / "DualMod.so", std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+    {
+        std::ofstream dll(exefs / "DualMod.dll", std::ios::binary);
+        dll << "MZ not a Linux library";
+    }
+
+    const std::filesystem::path log = root / "fefw.log";
+    LogOptions o;
+    const std::string log_text = log.string();
+    o.path = log_text.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", (root / "mods").string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+    const std::string report_path = services::modapi::mods_report_path();
+    std::ifstream in(report_path, std::ios::binary);
+    const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    config_set("fs", "mods", saved_mods.c_str());
+    log_shutdown();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    std::filesystem::remove_all(root, ec);
+
+    CHECK(report.find("\"folder\":\"DualMod\"") != std::string::npos);
+    CHECK(report.find("\"dll\":\"DualMod/DualMod.so\"") != std::string::npos);
+    CHECK(report.find("\"status\":\"waiting\"") != std::string::npos);
+    CHECK(report.find("DualMod.dll") == std::string::npos);
+    CHECK(report.find("\"status\":\"failed\"") == std::string::npos);
+#else
+    nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
+#endif
+}
 #endif
 
 namespace {
