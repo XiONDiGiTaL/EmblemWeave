@@ -369,13 +369,15 @@ missed between polls. No audio telemetry reached `perf_status.json` or the launc
 - Profiles gain a **Quality** setting: 60 fps cap, native 1.0× render scale, upscaling off, High texture quality and
   sharpening, 100% scene scale. It changes real graphics/performance keys and keeps the restore snapshot path.
 - Regression tests: `gfx_limiter` gains a 30 fps rate case; `audio_pacing` covers target raise/decay, wait math,
-  the shortened test decay window and DSP telemetry;
-  `svc_audren_sys` drives a real renderer against the paced sink for 1.2 s and prints CPU time, underruns and queue
-  margin, then forces a real paced-sink underrun and checks that the queue target rises from 40 to 60 ms, holds a
-  larger queue and decays back to 40 ms (the test shortens the clean window; `audio_pacing` covers the 30 s
-  default); `svc_audio_sdl` (ALSA null CTest entry) checks that the SDL callback counts a dry stream; `gfx_perf`
-  checks the status JSON audio fields, including slow DSP frames and longest DSP time; `audren_host_device` checks
-  the underrun counter is exposed.
+  the shortened test decay window and DSP telemetry; `svc_audren_sys` drives a real renderer against the paced sink
+  for 1.2 s and prints CPU time, underruns and queue margin. One case forces a real paced-sink underrun and checks
+  that the queue target rises from 40 to 60 ms, holds a larger queue and decays back to 40 ms. A second case repeats
+  forced underruns to the 80 ms ceiling; at the ceiling it checks a queue margin above 75 ms, forces one more real
+  underrun and checks that the target stays at 80 ms for a fresh clean window and the queue refills to the same
+  margin, then checks decay back to 40 ms (the tests shorten the clean window; `audio_pacing` covers the 30 s
+  default and the ceiling rule). `svc_audio_sdl` (ALSA null CTest entry) checks that the SDL callback counts a dry
+  stream; `gfx_perf` checks the status JSON audio fields, including slow DSP frames and longest DSP time;
+  `audren_host_device` checks the underrun counter is exposed.
 
 ### Measurements
 
