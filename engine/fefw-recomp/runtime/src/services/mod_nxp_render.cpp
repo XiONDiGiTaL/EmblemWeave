@@ -50,22 +50,14 @@ RenderGrade neutral() {
 void apply_locked() {
     const RenderGrade g = g_active ? g_grade : neutral();
 
-    extras::Settings settings = extras::settings();
-    settings.hdr.grade_exposure = g.exposure;
-    settings.hdr.grade_contrast = g.contrast;
-    settings.hdr.grade_saturation = g.saturation;
-    settings.hdr.grade_shadows = g.shadows;
-    settings.hdr.grade_highlights = g.highlights;
-    extras::set_settings(settings);
+    // Only the scene-grade fields change here: setting the whole Settings struct
+    // would also reset the live picture controls and native effects the user
+    // configured, and neutralising those on bind or clear is not this interface's job.
+    extras::set_scene_grade(g.exposure, g.contrast, g.saturation, g.shadows, g.highlights);
 
-    extras::PictureSettings picture{};
-    picture.gamma = g.gamma;
-    picture.black = g.black;
-    extras::set_picture_live(picture);
-
-    // The settings above are the scene grade and the present picture. A renderer
-    // that grades the SDR frame itself listens here, so the accepted parameters
-    // also reach the pixels a capture reads back.
+    // A renderer that grades the SDR frame itself listens here, so the accepted
+    // parameters also reach the pixels a capture reads back. The sink hides the
+    // overlapping live picture controls itself while its frame-end grade is active.
     if (g_sink) g_sink(g_active, g);
 }
 

@@ -234,6 +234,11 @@ audio plays. The cache is %s: translate it with Build the game (the shader step 
             prm.pic[1] = pic.saturation;
             prm.pic[2] = pic.black;
             prm.pic[3] = pic.gamma;
+            prm.fx[0] = pic.temperature;
+            prm.fx[1] = pic.tint;
+            prm.fx[2] = pic.vibrance;
+            prm.fx[3] = pic.sharpen;
+            for (int i = 0; i < 4; ++i) prm.efx[i] = pic.effect_words[i];
             op->record(fi.cmd, to, rend->format(), fi.extent, prm);
         } else {
             pp->record(fi.cmd, to, fi.extent, from, from_extent, from_crop, keep_aspect());

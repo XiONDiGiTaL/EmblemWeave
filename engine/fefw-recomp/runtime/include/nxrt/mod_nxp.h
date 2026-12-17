@@ -27,6 +27,7 @@ inline constexpr const char* kInputName = "nxp.input";
 inline constexpr const char* kCaptureName = "nxp.capture";
 inline constexpr const char* kRenderName = "nxp.render";
 inline constexpr const char* kNoticeName = "nxp.notice";
+inline constexpr const char* kGraphicsName = "nxp.graphics";
 inline constexpr const char* kHostName = "nxp.host";
 inline constexpr uint32_t kVersion = 1;
 
@@ -119,6 +120,93 @@ constexpr uint32_t kRenderCapPicture = 1u << 1;
 constexpr uint32_t kRenderCapDepth = 1u << 2;
 constexpr uint32_t kRenderCapDepthOfField = 1u << 3;
 
+// ---- nxp.graphics, version 1 ------------------------------------------------
+// Read-only graphics capability, presentation state and frame timing. Mirrors
+// NxpGraphicsApi in Trinity's include/nxp/nxp.h; no backend handle crosses it.
+
+struct GraphicsInfo {
+    uint32_t size;
+    uint32_t version;
+    uint32_t capabilities;
+    uint32_t flags;
+    uint32_t output;
+    uint32_t depth_format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t samples;
+    float paper_white_nits;
+    float peak_nits;
+    char renderer[24];
+    char upscaler[24];
+    char frame_generation[24];
+    char postfx_effect[24];
+};
+constexpr uint32_t kGraphicsInfoSize = 140;
+static_assert(sizeof(GraphicsInfo) == kGraphicsInfoSize, "nxp.graphics info is 140 bytes");
+static_assert(offsetof(GraphicsInfo, renderer) == 44, "the fixed strings follow the numeric fields");
+
+struct GraphicsStats {
+    uint32_t size;
+    uint32_t version;
+    uint32_t valid;
+    uint32_t reserved;
+    uint64_t frames;
+    double avg_ms;
+    double max_ms;
+    double fps;
+    double low1_fps;
+    double gpu_ms;
+};
+constexpr uint32_t kGraphicsStatsSize = 64;
+static_assert(sizeof(GraphicsStats) == kGraphicsStatsSize, "nxp.graphics stats is 64 bytes");
+
+struct GraphicsTable {
+    uint32_t size;
+    uint32_t version;
+    uint32_t (*capabilities)();
+    int (*info)(GraphicsInfo* out);
+    int (*stats)(GraphicsStats* out);
+};
+constexpr uint32_t kGraphicsSize = 32;
+static_assert(sizeof(GraphicsTable) == kGraphicsSize, "nxp.graphics v1 is 32 bytes");
+static_assert(offsetof(GraphicsTable, stats) == 24, "stats is the last entry");
+
+constexpr uint32_t kGraphicsCapPostfx = 1u << 0;
+constexpr uint32_t kGraphicsCapSharpen = 1u << 1;
+constexpr uint32_t kGraphicsCapUpscaleSpatial = 1u << 2;
+constexpr uint32_t kGraphicsCapUpscaleTemporal = 1u << 3;
+constexpr uint32_t kGraphicsCapFramegen = 1u << 4;
+constexpr uint32_t kGraphicsCapHdr = 1u << 5;
+constexpr uint32_t kGraphicsCapDepthInfo = 1u << 6;
+constexpr uint32_t kGraphicsCapMotionVectors = 1u << 7;
+constexpr uint32_t kGraphicsCapProfiles = 1u << 8;
+constexpr uint32_t kGraphicsCapDiagnostics = 1u << 9;
+constexpr uint32_t kGraphicsCapFrameStats = 1u << 10;
+constexpr uint32_t kGraphicsCapGpuMetrics = 1u << 11;
+
+constexpr uint32_t kGraphicsFlagPostfxActive = 1u << 0;
+constexpr uint32_t kGraphicsFlagSharpenActive = 1u << 1;
+constexpr uint32_t kGraphicsFlagFramegenActive = 1u << 2;
+constexpr uint32_t kGraphicsFlagHdrScene = 1u << 3;
+constexpr uint32_t kGraphicsFlagHdrOutput = 1u << 4;
+constexpr uint32_t kGraphicsFlagEffectActive = 1u << 5;
+
+constexpr uint32_t kGraphicsOutputUnknown = 0xffu;
+constexpr uint32_t kGraphicsOutputSdr8 = 0u;
+constexpr uint32_t kGraphicsOutputHdr10 = 1u;
+constexpr uint32_t kGraphicsOutputScrgb = 2u;
+constexpr uint32_t kGraphicsDepthUnknown = 0xffu;
+
+// The renderer reports its current frame extent and output kind through a
+// binding, so info() can fill width/height/output without exposing a handle.
+struct GraphicsFrame {
+    uint32_t width;
+    uint32_t height;
+    uint32_t output;
+    bool known;
+};
+using GraphicsFrameSink = std::function<GraphicsFrame()>;
+
 // Values of status(). Never change these: they are the public contract.
 constexpr int kCaptureUnknown = 0;
 constexpr int kCapturePending = 1;
@@ -199,6 +287,7 @@ constexpr uint32_t kCapCapture = 1u << 10;
 constexpr uint32_t kCapGameLanguage = 1u << 11;
 constexpr uint32_t kCapRender = 1u << 12;
 constexpr uint32_t kCapNotice = 1u << 13;
+constexpr uint32_t kCapGraphics = 1u << 14;
 
 // Trinity's canonical tags (NXP_LANGUAGE_*, include/nxp/nxp.h), in nn::settings Language order (include/nxrt/services.h).
 // A host maps its own language setting to one of these instead of inventing a spelling; they compare case-insensitively.
@@ -281,5 +370,17 @@ void render_reset_for_tests();
 // Always present: the runtime owns the notification queue even without a
 // graphics overlay (notices simply wait until a renderer polls them).
 const NoticeTable* notice_table();
+
+// ---- graphics ---------------------------------------------------------------
+
+// The capabilities this runtime serves through nxp.graphics. It reports the
+// live post-processing/upscaling/HDR state and frame timing; it does not expose
+// depth or motion-vector resources and does not manage profiles.
+uint32_t graphics_capabilities();
+int graphics_info(GraphicsInfo* out);
+int graphics_stats(GraphicsStats* out);
+void graphics_bind(GraphicsFrameSink sink);
+const GraphicsTable* graphics_table();
+void graphics_reset_for_tests();
 
 }  // namespace nxrt::nxmod::nxp

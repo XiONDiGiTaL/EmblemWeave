@@ -87,7 +87,7 @@ const HostInfo* host_table() {
         t.host_name = kProductName;
         t.host_version = kBuildIdentity;
         t.capabilities = kCapHostInfo | kCapLog | kCapUiPanel | kCapFrame | kCapNxmod | kCapInput | kCapCapture |
-                         kCapRender | kCapNotice | (tag ? kCapGameLanguage : 0u);
+                         kCapRender | kCapNotice | kCapGraphics | (tag ? kCapGameLanguage : 0u);
         t.game_language = tag;
         if (tag) NXLOG_D("mods", "nxp.host: game language %s (%s)", tag, ::nxrt::services::language_code(
                                                                           ::nxrt::services::profile().language));

@@ -30,14 +30,24 @@ void nxp_render_bind_renderer(Renderer* renderer) {
         // The frame-end grade carries contrast, saturation, gamma and black; exposure, shadows and highlights have no
         // control in that pass and stay on the scene grade, which is the HDR path's.
         r->set_frame_grade(active && sdr, g.contrast, g.saturation, g.black, g.gamma);
-        if (sdr) {
-            // Gamma and black are in the frame-end grade now: leaving them on the present picture controls as well
-            // would apply them twice on screen while the capture shows one application.
-            extras::PictureSettings picture{};
-            picture.gamma = 1.0f;
-            picture.black = 0.0f;
-            extras::set_picture_live(picture);
+        // The frame-end grade already applied contrast, saturation, black and
+        // gamma on SDR. Hide only those four from the present picture step so
+        // they are not applied twice, without touching the user's live controls,
+        // temperature/tint/vibrance/sharpen or packed native effects.
+        extras::set_picture_grade_override(active && sdr);
+    });
+    nxrt::nxmod::nxp::graphics_bind([renderer]() {
+        nxrt::nxmod::nxp::GraphicsFrame f{};
+        const VkExtent2D extent = renderer->extent();
+        f.width = extent.width;
+        f.height = extent.height;
+        switch (renderer->output_kind()) {
+            case extras::OutputKind::Sdr8: f.output = nxrt::nxmod::nxp::kGraphicsOutputSdr8; break;
+            case extras::OutputKind::Hdr10: f.output = nxrt::nxmod::nxp::kGraphicsOutputHdr10; break;
+            case extras::OutputKind::ScRgb: f.output = nxrt::nxmod::nxp::kGraphicsOutputScrgb; break;
         }
+        f.known = f.width > 0 && f.height > 0;
+        return f;
     });
 }
 

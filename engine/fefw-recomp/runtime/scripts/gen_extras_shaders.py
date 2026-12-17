@@ -8,8 +8,8 @@
 import os, shutil, struct, subprocess, sys, tempfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-glslc = r"C:\VulkanSDK\1.4.363.0\Bin\glslc.exe"
-spirv_val = r"C:\VulkanSDK\1.4.363.0\Bin\spirv-val.exe"
+glslc = shutil.which("glslc") or r"C:\VulkanSDK\1.4.363.0\Bin\glslc.exe"
+spirv_val = shutil.which("spirv-val") or r"C:\VulkanSDK\1.4.363.0\Bin\spirv-val.exe"
 fsr_inc = os.path.join(root, "third_party", "ffx_fsr1")
 out_path = os.path.join(root, "src", "gfx", "extras", "extras_shaders.inc")
 
@@ -24,7 +24,7 @@ void main() {
 }
 """
 
-# Output encode: present.frag of gen_present_shaders.py plus the fourth push constant p (the mode and the nit levels).
+# Output encode: present.frag of gen_present_shaders.py plus the mode, nit levels, colour controls and native effect words.
 OUT_ENCODE_FRAG = r"""#version 450
 layout(location = 0) in vec2 v_dst;
 layout(location = 0) out vec4 o_color;
@@ -39,14 +39,30 @@ layout(push_constant) uniform PushConstants {
     vec4 g;      // x: the SDR display gamma for HDR output ([hdr] sdr_gamma; 0 = the sRGB curve, unchanged), y: the scene gain G of this
                  // frame (paper white / output white, 1 without [hdr] ui_nits), z: gamut expansion 0..1 ([hdr] gamut_expand; 0 = off),
                  // w: dither step = one code value of the target (1/1023 for 10-bit, 1/255 for 8-bit; 0 = no dither)
+    vec4 fx;     // native post-processing: x temperature -1..1, y tint -1..1, z vibrance 0..2, w sharpen 0..1 (neutral 0, 0, 1, 0)
+    uvec4 efx;   // packed native effect: x effect|scanline|mask|glow, y scanline_count|block|vignette, z dither|palette, w unused
 } pc;
 
-// Picture controls on a display-encoded signal (0..1 in SDR; above 1 for HDR highlights): black level, contrast around mid grey, saturation
-// around the Rec. 709 luma of the signal, then gamma. White (1.0) stays where it is for the black level and the gamma.
+// Picture controls on a display-encoded signal (0..1 in SDR; above 1 for HDR highlights): black level, contrast around mid grey,
+// temperature/tint, vibrance, saturation around the Rec. 709 luma of the signal, then gamma. White (1.0) stays where it is for the
+// black level and the gamma. With neutral fx values the result is exactly the original four-control grade.
 vec3 picture(vec3 c) {
     float b = pc.adj.z;
     c = b < 0.0 ? (c + b) / (1.0 + b) : b + c * (1.0 - b);
     c = (c - 0.5) * pc.adj.x + 0.5;
+    float temp = pc.fx.x, tint = pc.fx.y;
+    if (temp != 0.0 || tint != 0.0) {
+        c.r *= 1.0 + 0.12 * temp + 0.04 * tint;
+        c.g *= 1.0 + 0.10 * tint;
+        c.b *= 1.0 - 0.12 * temp + 0.04 * tint;
+    }
+    if (pc.fx.z != 1.0) {
+        float lv = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+        float sat = mx > 1e-6 ? (mx - mn) / mx : 0.0;
+        float v = 1.0 + (pc.fx.z - 1.0) * (1.0 - sat);
+        c = vec3(lv) + (c - vec3(lv)) * v;
+    }
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = vec3(l) + (c - vec3(l)) * pc.adj.y;
     return pow(max(c, vec3(0.0)), vec3(1.0 / pc.adj.w));
@@ -115,6 +131,71 @@ vec3 dither(vec3 c, float step) {
     return c + (a + b - 1.0) * step;
 }
 
+// Native single-pass effects: independent ports of the effect math in the shipped EW_RetroCRT.fx and EW_GameBoy.fx.
+// They read the display-encoded picture, use the picture extent as the backbuffer size, and are skipped in HDR scene modes.
+const vec3 EW_DMG[4] = vec3[4](
+    vec3(0.059, 0.220, 0.059), vec3(0.188, 0.384, 0.188),
+    vec3(0.545, 0.675, 0.059), vec3(0.608, 0.737, 0.059));
+const vec3 EW_POCKET[8] = vec3[8](
+    vec3(0.06, 0.06, 0.06), vec3(0.19, 0.20, 0.19), vec3(0.33, 0.34, 0.32), vec3(0.47, 0.48, 0.45),
+    vec3(0.60, 0.62, 0.58), vec3(0.72, 0.74, 0.70), vec3(0.84, 0.86, 0.82), vec3(0.92, 0.94, 0.90));
+const float EW_BAYER[16] = float[16](
+    0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+    3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+
+// The effect chain's "BackBuffer" sample: uv is the displayed picture coordinate in [0,1]^2.
+vec3 fx_sample(vec2 uv) {
+    vec2 texel = clamp(pc.crop.xy + uv * pc.crop.zw, pc.crop.xy + 0.5, pc.crop.xy + pc.crop.zw - 0.5);
+    return textureLod(u_src, texel / pc.src.xy, 0.0).rgb;
+}
+
+vec3 picture_effect(vec3 c, vec2 uv) {
+    uint effect = pc.efx.x & 255u;
+    if (effect == 1u) {   // Retro CRT: scanlines, aperture grille, glow, vignette
+        float scan_str = float((pc.efx.x >> 8) & 255u) / 255.0;
+        float mask_str = float((pc.efx.x >> 16) & 255u) / 255.0;
+        float glow_str = float((pc.efx.x >> 24) & 255u) / 255.0;
+        float scan_count = max(float(pc.efx.y & 65535u), 1.0);
+        float vignette_str = float((pc.efx.y >> 24) & 255u) / 255.0;
+        if (glow_str > 0.0) {
+            float tx = 1.0 / max(pc.crop.z, 1.0);
+            vec3 l = fx_sample(uv - vec2(tx, 0.0));
+            vec3 r = fx_sample(uv + vec2(tx, 0.0));
+            c += glow_str * 0.25 * (l + r) * (l + r) * 0.5;
+        }
+        float row = uv.y * scan_count;
+        float line = 0.5 + 0.5 * cos(row * 6.2831853);
+        c *= 1.0 - scan_str * (1.0 - line);
+        float gx = uv.x * max(pc.crop.z, 1.0);
+        float col = gx - floor(gx / 3.0) * 3.0;
+        vec3 mask = col < 1.0 ? vec3(1.0, 1.0 - mask_str * 0.5, 1.0 - mask_str)
+                  : col < 2.0 ? vec3(1.0 - mask_str, 1.0, 1.0 - mask_str)
+                              : vec3(1.0 - mask_str, 1.0 - mask_str * 0.5, 1.0);
+        c *= mask;
+        vec2 d = uv - 0.5;
+        c *= clamp(1.0 - vignette_str * dot(d, d) * 2.0, 0.0, 1.0);
+        return clamp(c, 0.0, 1.0);
+    }
+    if (effect == 2u) {   // Game Boy: four/eight shade palette with ordered dithering on emulated pixels
+        float gb_dither = float(pc.efx.z & 255u) / 255.0;
+        uint gb_palette = (pc.efx.z >> 8) & 1u;
+        float block_size = max(float((pc.efx.y >> 16) & 255u), 1.0);
+        vec2 res = max(pc.crop.zw / block_size, vec2(1.0));
+        vec2 px = floor(uv * res);
+        vec2 snapped = (px + 0.5) / res;
+        float luma = dot(fx_sample(snapped), vec3(0.2126, 0.7152, 0.0722));
+        int levels = gb_palette == 0u ? 4 : 8;
+        float steps = float(levels - 1);
+        vec2 cell = px - floor(px / 4.0) * 4.0;
+        int cell_i = clamp(int(cell.y) * 4 + int(cell.x), 0, 15);
+        float threshold = (EW_BAYER[cell_i] / 16.0 - 0.5) * gb_dither;
+        luma = clamp(luma + threshold / steps, 0.0, 1.0);
+        int idx = clamp(int(luma * steps + 0.5), 0, levels - 1);
+        return gb_palette == 0u ? EW_DMG[idx] : EW_POCKET[idx];
+    }
+    return c;
+}
+
 void main() {
     vec2 local = (v_dst - pc.pic.xy) / pc.pic.zw;
     if (any(lessThan(local, vec2(0.0))) || any(greaterThan(local, vec2(1.0)))) {
@@ -126,14 +207,25 @@ void main() {
     vec2 texel = pc.crop.xy + local * pc.crop.zw;
     texel = clamp(texel, pc.crop.xy + 0.5, pc.crop.xy + pc.crop.zw - 0.5);
     vec3 rgb = textureLod(u_src, texel / pc.src.xy, 0.0).rgb;
+    if (pc.fx.w > 0.0) {   // native luma unsharp mask on the final picture, independent of the upscaler
+        vec2 lo = pc.crop.xy + 0.5, hi = pc.crop.xy + pc.crop.zw - 0.5;
+        vec3 l = textureLod(u_src, clamp(texel + vec2(-1.0, 0.0), lo, hi) / pc.src.xy, 0.0).rgb;
+        vec3 r = textureLod(u_src, clamp(texel + vec2(1.0, 0.0), lo, hi) / pc.src.xy, 0.0).rgb;
+        vec3 d = textureLod(u_src, clamp(texel + vec2(0.0, -1.0), lo, hi) / pc.src.xy, 0.0).rgb;
+        vec3 u = textureLod(u_src, clamp(texel + vec2(0.0, 1.0), lo, hi) / pc.src.xy, 0.0).rgb;
+        vec3 blur = (l + r + d + u) * 0.25;
+        rgb = max(rgb + (rgb - blur) * (pc.fx.w * 0.75), vec3(0.0));
+    }
 
     int mode = int(pc.p.x + 0.5);
     bool adjust = pc.p.w > 0.5;
+    uint effect = pc.efx.x & 255u;
     if (mode >= 2) rgb = display_gamma(rgb);
     if (adjust && mode >= 2) rgb = pow(picture(pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.2))), vec3(2.2));   // HDR: on a 2.2 power curve
     vec3 outc;
     if (mode == 1) {
         outc = srgb_oetf(rgb);
+        if (effect != 0u) outc = picture_effect(outc, local);
         if (adjust) outc = clamp(picture(outc), 0.0, 1.0);
     } else if (mode == 2) {
         // scene-linear BT.709 with 1.0 = paper white -> BT.2020 -> nits, limited to the peak, then PQ
@@ -149,7 +241,7 @@ void main() {
         }
         outc = min(rgb * pc.p.y, vec3(pc.p.z)) / 80.0;   // scRGB: 1.0 = 80 nits, limited to the peak like HDR10
     } else {
-        outc = rgb;                  // mode 0 (and any other value): the texel unchanged
+        outc = effect != 0u ? picture_effect(rgb, local) : rgb;   // mode 0: the texel, with an optional native effect
         if (adjust) outc = clamp(picture(outc), 0.0, 1.0);
     }
     if (pc.g.w > 0.0 && (mode == 1 || mode == 2)) outc = clamp(dither(outc, pc.g.w), 0.0, 1.0);
@@ -501,7 +593,7 @@ HEADER = """// GENERATED by scripts/gen_extras_shaders.py: do not edit
 // kOutEncodeFrag: fragment shader for a graphics pipeline that writes the swapchain (or the frame image).
 //   Descriptors: set 0, binding 0, COMBINED_IMAGE_SAMPLER (sampler2D u_src), fragment stage. The source is a linear-filtered
 //     game picture; the same sampler setup as the present pass.
-//   Push constants: 80 bytes, VK_SHADER_STAGE_FRAGMENT_BIT.
+//   Push constants: 128 bytes, VK_SHADER_STAGE_FRAGMENT_BIT.
 //     offset 0   vec4 pic   picture rectangle in destination UV: x, y, w, h (0, 0, 1, 1 when the picture fills the target)
 //     offset 16  vec4 crop  source crop in texels: x, y, w, h
 //     offset 32  vec4 src   x, y: whole source size in texels; z: 1 = flip the picture vertically, 0 = no flip
@@ -519,6 +611,11 @@ HEADER = """// GENERATED by scripts/gen_extras_shaders.py: do not edit
 //                           (modes 0 and 1: the output signal, clamped to [0,1] after; modes 2 and 3: rgb^(1/2.2) before the encode,
 //                           ^2.2 after): c = b < 0 ? (c + b) / (1 + b) : b + c (1 - b); c = (c - 0.5) x + 0.5;
 //                           c = l + (c - l) y with l the Rec. 709 luma of c; c = max(c, 0)^(1/g)
+//     offset 96  vec4 fx    native post-processing: x temperature -1..1 (warm positive), y tint -1..1 (green positive), z vibrance 0..2
+//                           (1 neutral), w sharpen 0..1 (luma unsharp mask on the source picture, 0 off)
+//     offset 112 uvec4 efx  packed native effect words (PictureEffect words): x effect|scanline_strength|mask_strength|glow,
+//                           y scanline_count|gameboy_block_size|vignette, z gameboy_dither|gameboy_palette, w unused. The effect
+//                           runs on SDR modes 0 and 1 before the picture controls; HDR scene modes ignore it.
 //   Output: location 0, vec4, alpha always 1. Letterbox bars are (0, 0, 0, 1) in every mode.
 //
 // kOverlayCompositeFrag: fragment shader that draws the ImGui overlay on an HDR swapchain image. Used with kOutVert.

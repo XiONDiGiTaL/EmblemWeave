@@ -673,17 +673,38 @@ bool apply_fixed(Sec sec, const std::string& k, const std::string& v, Settings* 
         }
         case Sec::Picture: {
             extras::PictureSettings& c = s->extras.picture;
-            if (k == "preset") {   // read only (the file keeps the four values): fills them in, the keys after it win
+            if (k == "preset") {   // read only (the file keeps the values): fills them in, the keys after it win
                 if (!extras::picture_preset(lower(v), &c)) {
-                    *msg = "preset must be neutral or vivid";
+                    *msg = "preset must be neutral, vivid, retro_crt or gameboy";
                     return false;
                 }
                 return true;
             }
+            if (k == "effect") {
+                extras::PictureEffect e = extras::PictureEffect::None;
+                if (!extras::picture_effect_parse(lower(v), &e)) {
+                    *msg = "effect must be none, retro_crt or gameboy";
+                    return false;
+                }
+                c.effect = e;
+                return true;
+            }
+            if (k == "scanline_strength") return set_real(0.0, 1.0, &c.scanline_strength);
+            if (k == "scanline_count") return set_real(180.0, 1200.0, &c.scanline_count);
+            if (k == "mask_strength") return set_real(0.0, 1.0, &c.mask_strength);
+            if (k == "vignette") return set_real(0.0, 1.0, &c.vignette);
+            if (k == "glow") return set_real(0.0, 1.0, &c.glow);
+            if (k == "gameboy_palette") return set_int(0, 1, &c.gameboy_palette);
+            if (k == "gameboy_dither") return set_real(0.0, 1.0, &c.gameboy_dither);
+            if (k == "gameboy_block_size") return set_real(1.0, 8.0, &c.gameboy_block_size);
             if (k == "contrast") return set_real(0.5, 1.5, &c.contrast);
             if (k == "saturation") return set_real(0.0, 2.0, &c.saturation);
             if (k == "black") return set_real(-0.5, 0.25, &c.black);
             if (k == "gamma") return set_real(0.5, 2.0, &c.gamma);
+            if (k == "temperature") return set_real(-1.0, 1.0, &c.temperature);
+            if (k == "tint") return set_real(-1.0, 1.0, &c.tint);
+            if (k == "vibrance") return set_real(0.0, 2.0, &c.vibrance);
+            if (k == "sharpen") return set_real(0.0, 1.0, &c.sharpen);
             break;
         }
         case Sec::Switch: {
@@ -1140,6 +1161,19 @@ std::string format_settings(const Settings& s) {
     kv("saturation", num_exact(s.extras.picture.saturation));
     kv("black", num_exact(s.extras.picture.black));
     kv("gamma", num_exact(s.extras.picture.gamma));
+    kv("temperature", num_exact(s.extras.picture.temperature));
+    kv("tint", num_exact(s.extras.picture.tint));
+    kv("vibrance", num_exact(s.extras.picture.vibrance));
+    kv("sharpen", num_exact(s.extras.picture.sharpen));
+    kv("effect", extras::picture_effect_name(s.extras.picture.effect));
+    kv("scanline_strength", num_exact(s.extras.picture.scanline_strength));
+    kv("scanline_count", num_exact(s.extras.picture.scanline_count));
+    kv("mask_strength", num_exact(s.extras.picture.mask_strength));
+    kv("vignette", num_exact(s.extras.picture.vignette));
+    kv("glow", num_exact(s.extras.picture.glow));
+    kv("gameboy_palette", std::to_string(s.extras.picture.gameboy_palette));
+    kv("gameboy_dither", num_exact(s.extras.picture.gameboy_dither));
+    kv("gameboy_block_size", num_exact(s.extras.picture.gameboy_block_size));
     o += "\n[prompts]\n";
     kv("style", prompt_style_name(s.prompts.style));
 

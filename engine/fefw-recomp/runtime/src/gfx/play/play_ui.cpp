@@ -1090,6 +1090,36 @@ void color_group(Page& p) {
     ImGui::SameLine();
     if (ImGui::Button("Vivid##pic_vivid")) changed = extras::picture_preset("vivid", &c);
     tip("A modest boost: contrast 1.10, saturation 1.15, black level -0.03.");
+    {
+        static const char* kEffectLabels[] = {"None", "Retro CRT", "Game Boy"};
+        const int current = static_cast<int>(c.effect);
+        ImGui::SeparatorText("Native single-pass effect");
+        if (ImGui::BeginCombo("Effect##pic_effect", kEffectLabels[current])) {
+            for (int i = 0; i < 3; ++i) {
+                if (ImGui::Selectable(kEffectLabels[i], i == current) && i != current) {
+                    c.effect = static_cast<extras::PictureEffect>(i);
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        tip("Native ports of the shipped EW_RetroCRT and EW_GameBoy effects. Applied to the display-encoded picture in SDR; HDR scene modes ignore them. Vivid is the contrast/saturation controls above.");
+        if (c.effect == extras::PictureEffect::RetroCrt) {
+            changed |= slider("Scanline strength##pic_scan", &c.scanline_strength, 0.0, 1.0, "%.2f");
+            changed |= slider("Scanline count##pic_scan_count", &c.scanline_count, 180.0, 1200.0, "%.0f");
+            changed |= slider("Aperture grille##pic_mask", &c.mask_strength, 0.0, 1.0, "%.2f");
+            changed |= slider("Vignette##pic_vignette", &c.vignette, 0.0, 1.0, "%.2f");
+            changed |= slider("Glow##pic_glow", &c.glow, 0.0, 1.0, "%.2f");
+        } else if (c.effect == extras::PictureEffect::GameBoy) {
+            int pal = c.gameboy_palette;
+            if (ImGui::SliderInt("Palette (0 = four shades, 1 = eight)##pic_gb_palette", &pal, 0, 1)) {
+                c.gameboy_palette = pal;
+                changed = true;
+            }
+            changed |= slider("Dither##pic_gb_dither", &c.gameboy_dither, 0.0, 1.0, "%.2f");
+            changed |= slider("Pixel size##pic_gb_block", &c.gameboy_block_size, 1.0, 8.0, "%.0f");
+        }
+    }
     changed |= slider("Contrast##pic_contrast", &c.contrast, 0.5, 1.5, "%.2f");
     tip("Spreads the tones away from mid grey; 1 is the game's own.");
     changed |= slider("Saturation##pic_saturation", &c.saturation, 0.0, 2.0, "%.2f");
@@ -1098,6 +1128,14 @@ void color_group(Page& p) {
     tip("Below 0 pulls the darkest tones down to black (against a hazy, washed-out look); above 0 lifts them. White stays. 0 is the game's own.");
     changed |= slider("Gamma##pic_gamma", &c.gamma, 0.5, 2.0, "%.2f");
     tip("Mid-tone brightness: above 1 brightens, below 1 darkens. Black and white stay. 1 is the game's own.");
+    changed |= slider("Temperature##pic_temperature", &c.temperature, -1.0, 1.0, "%.2f");
+    tip("Warm (positive, more red) or cool (negative, more blue) colour balance. 0 is the game's own.");
+    changed |= slider("Tint##pic_tint", &c.tint, -1.0, 1.0, "%.2f");
+    tip("Green (positive) or magenta (negative) balance. 0 is the game's own.");
+    changed |= slider("Vibrance##pic_vibrance", &c.vibrance, 0.0, 2.0, "%.2f");
+    tip("Lifts muted colours more than already saturated ones; 1 is the game's own.");
+    changed |= slider("Sharpen##pic_sharpen", &c.sharpen, 0.0, 1.0, "%.2f");
+    tip("Luma unsharp mask on the final picture, independent of the upscaler; 0 is off.");
     if (changed) {
         extras::set_picture_live(c);
         mark(p);

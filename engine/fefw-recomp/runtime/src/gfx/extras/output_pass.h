@@ -68,6 +68,8 @@ struct OutputParams {
     float sharpness = 0.8f;                  // 0..1 (RCAS / NIS / MAKO)
     bool picture = false;                    // apply the picture controls (nxrt/extras.h PictureSettings) in the encode
     float pic[4] = {1, 1, 0, 1};             // contrast, saturation, black, gamma
+    float fx[4] = {0, 0, 1, 0};              // temperature, tint, vibrance, sharpen
+    uint32_t efx[4] = {0, 0, 0, 0};          // packed native effect words (picture_effect_words)
 };
 
 class OutputPass {
@@ -102,7 +104,7 @@ public:
 private:
     VkPipeline encode_pipeline(VkFormat fmt);
     void encode(VkCommandBuffer cb, VkImageView dst_view, VkFormat dst_format, VkExtent2D dst_extent, VkImageView src, VkExtent2D src_extent, const int32_t crop[4],
-                bool keep_aspect, bool flip_y, int mode, float paper, float peak, VkImageLayout src_layout, const float* pic, float sdr_gamma, float gain, float gamut, bool dither);
+                bool keep_aspect, bool flip_y, int mode, float paper, float peak, VkImageLayout src_layout, const float* pic, const float* fx, const uint32_t* efx, float sdr_gamma, float gain, float gamut, bool dither);
 
     gfx::Device* dev_ = nullptr;
     VkSampler linear_ = VK_NULL_HANDLE, nearest_ = VK_NULL_HANDLE;

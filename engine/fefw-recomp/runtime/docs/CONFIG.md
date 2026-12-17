@@ -664,6 +664,37 @@ The controller cooperates with the existing systems rather than duplicating them
 
 Geometry LOD, GPU occlusion culling, live shadow/effect resizing, dynamic resolution, GPU-driven indirect draws and persistent object batching are **not** exposed because this renderer cannot change them safely at run time. The game builds its render config and scene traversal when it starts; the NVN replay path has no per-object LOD hook, hierarchical depth/visibility pass or indirect submission path. The F1 Performance tab states each limit next to the working controls. Dynamic resolution is distinct from the upscaler: `[fefw] render_ratio` / the upscaler are start-up choices.
 
+## Native picture controls and single-pass effects (`[picture]`)
+
+The present step's colour controls and native single-pass effects live in the `[picture]` section of `controls.ini` and
+`fefw.ini`. They are applied in the output pass on the display-encoded picture, in SDR modes 0 and 1 only; an HDR
+scene mode ignores the native effects. All neutral and `effect = none` skips the pass. The launcher writes the same keys
+and reads them back; the F1 menu edits the live copy before saving.
+
+| Key | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `effect` | `none` | `none`, `retro_crt`, `gameboy` | Native effect ported from the shipped `EW_RetroCRT.fx` / `EW_GameBoy.fx` effect math. |
+| `contrast` | `1.0` | `0.5`..`1.5` | Contrast around mid grey. |
+| `saturation` | `1.0` | `0.0`..`2.0` | Saturation around Rec. 709 luma. |
+| `black` | `0.0` | `-0.5`..`0.25` | Black level (negative deepens, positive lifts). |
+| `gamma` | `1.0` | `0.5`..`2.0` | Mid-tone gamma after the controls above. |
+| `temperature` | `0.0` | `-1.0`..`1.0` | Warm (positive) or cool (negative) colour balance. |
+| `tint` | `0.0` | `-1.0`..`1.0` | Green (positive) or magenta (negative). |
+| `vibrance` | `1.0` | `0.0`..`2.0` | Saturation weighted toward muted colours. |
+| `sharpen` | `0.0` | `0.0`..`1.0` | Luma unsharp mask on the finished picture. |
+| `scanline_strength` | `0.35` | `0.0`..`1.0` | Retro CRT scanline depth. |
+| `scanline_count` | `480` | `180`..`1200` | Retro CRT scanlines per screen height. |
+| `mask_strength` | `0.12` | `0.0`..`1.0` | Retro CRT aperture-grille strength. |
+| `vignette` | `0.22` | `0.0`..`1.0` | Retro CRT corner darkening. |
+| `glow` | `0.12` | `0.0`..`1.0` | Retro CRT horizontal phosphor bleed. |
+| `gameboy_palette` | `0` | `0`, `1` | Game Boy: 0 = four-shade DMG, 1 = eight-shade Pocket. |
+| `gameboy_dither` | `0.0` | `0.0`..`1.0` | Game Boy ordered-dither strength. |
+| `gameboy_block_size` | `1` | `1`..`8` | Game Boy pixel block size. |
+
+`[picture] preset = retro_crt` or `gameboy` seeds the matching effect and parameter defaults before individual keys
+win; `vivid` seeds contrast 1.1, saturation 1.15 and black -0.03. The native effects are not a general ReShade FX
+compiler: arbitrary `.fx` files remain external-layer territory (launcher shader library).
+
 ## Environment variables read directly
 
 These variables are read with `getenv`, outside the key lookup.

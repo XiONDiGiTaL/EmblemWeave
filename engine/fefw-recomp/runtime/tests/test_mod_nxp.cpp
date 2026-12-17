@@ -289,6 +289,75 @@ NXTEST(render_grade_is_host_owned_and_rejects_what_it_cannot_serve) {
     nxp::render_reset_for_tests();
 }
 
+// nxp.render must not reset the user's live picture controls, temperature/tint/
+// vibrance/sharpen or native effect when a plugin sets, clears or binds a grade.
+// The frame-end grade hides only its four overlapping controls while SDR-active.
+NXTEST(render_grade_preserves_live_picture_and_effects) {
+    nxp::render_reset_for_tests();
+    nxp::render_clear_grade();
+    const nxrt::extras::Settings saved_settings = nxrt::extras::settings();
+    const nxrt::extras::PictureLive saved_live = nxrt::extras::picture_live();
+
+    nxrt::extras::set_picture_grade_override(false);
+    nxrt::extras::PictureSettings pic{};
+    pic.contrast = 1.25;
+    pic.saturation = 1.3;
+    pic.temperature = 0.4f;
+    pic.vibrance = 1.2;
+    pic.sharpen = 0.3;
+    pic.effect = nxrt::extras::PictureEffect::RetroCrt;
+    nxrt::extras::set_picture_live(pic);
+    const nxrt::extras::PictureLive before = nxrt::extras::picture_live();
+    REQUIRE(before.active);
+    CHECK(std::fabs(before.contrast - 1.25f) < 1e-5f);
+    CHECK(std::fabs(before.temperature - 0.4f) < 1e-5f);
+    CHECK((before.effect_words[0] & 0xFFu) == static_cast<uint32_t>(nxrt::extras::PictureEffect::RetroCrt));
+
+    nxp::RenderGrade g{};
+    g.size = nxp::kRenderGradeSize;
+    g.version = 1;
+    g.contrast = 1.1f;
+    g.saturation = 1.2f;
+    g.shadows = 1.0f;
+    g.highlights = 1.0f;
+    g.gamma = 1.05f;
+    g.black = -0.02f;
+    g.enabled = 1;
+    CHECK_EQ(nxp::render_set_grade(&g), 1);
+    const nxrt::extras::PictureLive after = nxrt::extras::picture_live();
+    REQUIRE(after.active);   // no renderer override is set in this unit test
+    CHECK(std::fabs(after.contrast - 1.25f) < 1e-5f);
+    CHECK(std::fabs(after.saturation - 1.3f) < 1e-5f);
+    CHECK(std::fabs(after.temperature - 0.4f) < 1e-5f);
+    CHECK(std::fabs(after.sharpen - 0.3f) < 1e-5f);
+    CHECK((after.effect_words[0] & 0xFFu) == static_cast<uint32_t>(nxrt::extras::PictureEffect::RetroCrt));
+
+    // While the frame-end grade owns contrast/saturation/black/gamma on SDR,
+    // the present step still applies the effect and the other controls.
+    nxrt::extras::set_picture_grade_override(true);
+    const nxrt::extras::PictureLive ov = nxrt::extras::picture_live();
+    REQUIRE(ov.active);
+    CHECK(std::fabs(ov.contrast - 1.0f) < 1e-6f);
+    CHECK(std::fabs(ov.saturation - 1.0f) < 1e-6f);
+    CHECK(std::fabs(ov.black) < 1e-6f);
+    CHECK(std::fabs(ov.gamma - 1.0f) < 1e-6f);
+    CHECK(std::fabs(ov.temperature - 0.4f) < 1e-5f);
+    CHECK(std::fabs(ov.sharpen - 0.3f) < 1e-5f);
+    CHECK((ov.effect_words[0] & 0xFFu) == static_cast<uint32_t>(nxrt::extras::PictureEffect::RetroCrt));
+    nxrt::extras::set_picture_grade_override(false);
+
+    nxp::render_clear_grade();
+    const nxrt::extras::PictureLive cleared = nxrt::extras::picture_live();
+    REQUIRE(cleared.active);
+    CHECK(std::fabs(cleared.contrast - 1.25f) < 1e-5f);
+    CHECK(std::fabs(cleared.temperature - 0.4f) < 1e-5f);
+
+    nxrt::extras::set_picture_grade_override(false);
+    nxrt::extras::set_settings(saved_settings);
+    (void)saved_live;
+    nxp::render_reset_for_tests();
+}
+
 // The renderer binds once and is handed every accepted grade: that is how a grade
 // reaches the frame this host grades on the SDR path, where nothing reads the
 // scene-grade settings.
@@ -377,6 +446,7 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
     CHECK((h->capabilities & nxp::kCapCapture) != 0);
     CHECK((h->capabilities & nxp::kCapRender) != 0);
     CHECK((h->capabilities & nxp::kCapNotice) != 0);
+    CHECK((h->capabilities & nxp::kCapGraphics) != 0);
     // Advertised only when the runtime answers for it: nxp.ui (portable widgets), nxp.settings and nxp.files are not served.
     CHECK((h->capabilities & nxp::kCapUiWidgets) == 0);
     CHECK((h->capabilities & nxp::kCapSettings) == 0);
@@ -392,6 +462,97 @@ NXTEST(host_info_is_served_and_describes_this_runtime) {
 // Every nn::settings Language value maps to Trinity's canonical BCP-47 tag (NXP_LANGUAGE_*), and nothing outside the enum
 // gets a made-up one. The mapping is what nxp.host publishes, so a plugin comparing tags case-insensitively sees the
 // spelling the contract lists, not the runtime's own settings codes.
+// nxp.graphics: read-only state and frame timing. It reports what the live
+// settings say, refuses malformed buffers, and never advertises depth, motion
+// vectors, profiles or GPU metrics this runtime cannot answer.
+NXTEST(graphics_info_reports_live_state_and_frame_extent) {
+    nxp::graphics_reset_for_tests();
+    const nxp::GraphicsTable* t = nxp::graphics_table();
+    REQUIRE(t != nullptr);
+    CHECK_EQ(t->size, nxp::kGraphicsSize);
+    CHECK_EQ(t->version, 1u);
+    const uint32_t caps = t->capabilities();
+    CHECK((caps & nxp::kGraphicsCapPostfx) != 0);
+    CHECK((caps & nxp::kGraphicsCapHdr) != 0);
+    CHECK((caps & nxp::kGraphicsCapDiagnostics) != 0);
+    CHECK((caps & nxp::kGraphicsCapFrameStats) != 0);
+    CHECK((caps & nxp::kGraphicsCapDepthInfo) == 0);
+    CHECK((caps & nxp::kGraphicsCapMotionVectors) == 0);
+    CHECK((caps & nxp::kGraphicsCapProfiles) == 0);
+    CHECK((caps & nxp::kGraphicsCapGpuMetrics) == 0);
+
+    nxp::GraphicsInfo bad{};
+    bad.size = nxp::kGraphicsInfoSize - 4;
+    bad.version = 1;
+    CHECK_EQ(t->info(&bad), 0);
+    CHECK_EQ(t->info(nullptr), 0);
+    bad.size = nxp::kGraphicsInfoSize;
+    bad.version = 2;
+    CHECK_EQ(t->info(&bad), 0);
+
+    nxp::GraphicsInfo info{};
+    info.size = nxp::kGraphicsInfoSize;
+    info.version = 1;
+    CHECK_EQ(t->info(&info), 1);
+    CHECK_EQ(info.capabilities, caps);
+    CHECK_EQ(std::string(info.renderer), std::string("none"));   // no renderer bound yet
+    CHECK_EQ(info.width, 0u);
+    CHECK_EQ(info.depth_format, nxp::kGraphicsDepthUnknown);
+
+    // A bound frame supplies the extent and output kind without exposing a handle.
+    nxp::graphics_bind([] {
+        nxp::GraphicsFrame f{};
+        f.width = 1920;
+        f.height = 1080;
+        f.output = nxp::kGraphicsOutputHdr10;
+        f.known = true;
+        return f;
+    });
+    CHECK_EQ(t->info(&info), 1);
+    CHECK_EQ(info.width, 1920u);
+    CHECK_EQ(info.height, 1080u);
+    CHECK_EQ(info.output, nxp::kGraphicsOutputHdr10);
+    CHECK_EQ(std::string(info.renderer), std::string("vulkan"));
+    nxp::graphics_reset_for_tests();
+
+    // Live picture settings drive the active flags and effect name.
+    const nxrt::extras::Settings saved = nxrt::extras::settings();
+    nxrt::extras::Settings s = saved;
+    s.picture.effect = nxrt::extras::PictureEffect::GameBoy;
+    s.picture.contrast = 1.0;
+    s.picture.saturation = 1.0;
+    s.picture.black = 0.0;
+    s.picture.gamma = 1.0;
+    s.picture.temperature = 0.0;
+    s.picture.tint = 0.0;
+    s.picture.vibrance = 1.0;
+    s.picture.sharpen = 0.0;
+    s.upscale.mode = nxrt::extras::UpscaleMode::Fsr3;
+    s.upscale.frame_generation = true;
+    nxrt::extras::set_settings(s);
+    CHECK_EQ(t->info(&info), 1);
+    CHECK_EQ(std::string(info.postfx_effect), std::string("gameboy"));
+    CHECK((info.flags & nxp::kGraphicsFlagPostfxActive) != 0);
+    CHECK((info.flags & nxp::kGraphicsFlagEffectActive) != 0);
+    CHECK((info.flags & nxp::kGraphicsFlagFramegenActive) != 0);
+    CHECK_EQ(std::string(info.frame_generation), std::string("fsr3"));
+    nxrt::extras::set_settings(saved);
+
+    nxp::GraphicsStats stats{};
+    stats.size = nxp::kGraphicsStatsSize;
+    stats.version = 1;
+    CHECK_EQ(t->stats(&stats), 1);
+    CHECK_EQ(stats.size, nxp::kGraphicsStatsSize);
+    CHECK_EQ(stats.gpu_ms, 0.0);
+    CHECK_EQ(t->stats(nullptr), 0);
+    stats.size = nxp::kGraphicsStatsSize - 4;
+    CHECK_EQ(t->stats(&stats), 0);
+
+    CHECK(get_interface(nullptr, nxp::kGraphicsName, 1) == t);
+    CHECK(get_interface(nullptr, nxp::kGraphicsName, 2) == nullptr);
+    nxp::graphics_reset_for_tests();
+}
+
 NXTEST(host_language_tags_are_trinitys_canonical_tags) {
     struct Row {
         uint32_t language;

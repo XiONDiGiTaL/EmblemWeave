@@ -688,3 +688,185 @@ NXTEST(fsr1_hdr_keeps_highlights) {
     CHECK(hi_bad == 0);
     CHECK(lo_bad == 0);
 }
+
+// ---- 7: native post-processing controls (temperature, tint, vibrance, sharpen) -----------------------------------------------------
+
+NXTEST(picture_temperature_and_vibrance) {
+    Rig r;
+    Teardown td{r};
+    if (!make_device(r)) {
+        nxtest::skip("no headless Vulkan device");
+        return;
+    }
+    if (!formats_supported(*r.dev, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)) {
+        nxtest::skip("needed format not supported");
+        return;
+    }
+    // Flat muted colour: r=0.5, g=0.4, b=0.4. Temperature +1 must warm it (r up, b down); vibrance 2 must widen r-b.
+    std::vector<uint8_t> src(8 * 8 * 4);
+    for (size_t i = 0; i < src.size(); i += 4) {
+        src[i + 0] = 128;
+        src[i + 1] = 102;
+        src[i + 2] = 102;
+        src[i + 3] = 255;
+    }
+    REQUIRE(upload_source(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, src));
+    REQUIRE(make_dst(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, 4));
+    hdr::OutputParams p = base_params(r, 8, 8);
+    p.out = hdr::OutputKind::Sdr8;
+    p.picture = true;
+    p.fx[0] = 1.0f;   // temperature
+    p.fx[1] = 0.0f;
+    p.fx[2] = 1.0f;
+    p.fx[3] = 0.0f;
+    std::vector<uint8_t> warm;
+    CHECK_EQ(run_pass(r, p, &warm), 0);
+    const uint8_t* w = &warm[(4 * 8 + 4) * 4];
+    CHECK(w[0] > 128);
+    CHECK(w[2] < 102);
+
+    p.fx[0] = 0.0f;
+    p.fx[2] = 2.0f;   // vibrance
+    std::vector<uint8_t> vivid;
+    CHECK_EQ(run_pass(r, p, &vivid), 0);
+    const uint8_t* v = &vivid[(4 * 8 + 4) * 4];
+    const int base_span = 128 - 102, vivid_span = static_cast<int>(v[0]) - static_cast<int>(v[2]);
+    std::printf("    postfx: warm rgb %u,%u,%u; vibrance span %d -> %d\n", w[0], w[1], w[2], base_span, vivid_span);
+    CHECK(vivid_span > base_span);
+}
+
+NXTEST(picture_gameboy_native_effect_palette) {
+    Rig r;
+    Teardown td{r};
+    if (!make_device(r)) {
+        nxtest::skip("no headless Vulkan device");
+        return;
+    }
+    if (!formats_supported(*r.dev, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)) {
+        nxtest::skip("needed format not supported");
+        return;
+    }
+    // Flat mid-grey: Game Boy turns it into a palette entry. Dither 0, block 1, 4 shades -> index 2 (0.545, 0.675, 0.059).
+    std::vector<uint8_t> src(8 * 8 * 4);
+    for (size_t i = 0; i < src.size(); i += 4) {
+        src[i + 0] = 128;
+        src[i + 1] = 128;
+        src[i + 2] = 128;
+        src[i + 3] = 255;
+    }
+    REQUIRE(upload_source(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, src));
+    REQUIRE(make_dst(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, 4));
+    nxrt::extras::PictureSettings ps;
+    ps.effect = nxrt::extras::PictureEffect::GameBoy;
+    ps.gameboy_dither = 0.0;
+    ps.gameboy_block_size = 1.0;
+    ps.gameboy_palette = 0;
+    nxrt::extras::OutputParams p = base_params(r, 8, 8);
+    p.out = nxrt::extras::OutputKind::Sdr8;
+    p.picture = true;
+    nxrt::extras::picture_effect_words(ps, p.efx);
+    std::vector<uint8_t> got;
+    CHECK_EQ(run_pass(r, p, &got), 0);
+    const uint8_t* c = &got[(4 * 8 + 4) * 4];
+    std::printf("    native Game Boy: %u,%u,%u (expected about 139,172,15)\n", c[0], c[1], c[2]);
+    CHECK(c[0] > 120 && c[0] < 160);
+    CHECK(c[1] > 150 && c[1] < 190);
+    CHECK(c[2] < 50);
+
+    // Eight-shade Pocket palette: index 4 (0.60, 0.62, 0.58).
+    ps.gameboy_palette = 1;
+    nxrt::extras::picture_effect_words(ps, p.efx);
+    CHECK_EQ(run_pass(r, p, &got), 0);
+    c = &got[(4 * 8 + 4) * 4];
+    std::printf("    native Game Boy Pocket: %u,%u,%u (expected about 153,158,148)\n", c[0], c[1], c[2]);
+    CHECK(c[0] > 140 && c[0] < 170);
+    CHECK(c[1] > 145 && c[1] < 175);
+    CHECK(c[2] > 130 && c[2] < 170);
+}
+
+NXTEST(picture_retro_crt_native_effect_scanlines) {
+    Rig r;
+    Teardown td{r};
+    if (!make_device(r)) {
+        nxtest::skip("no headless Vulkan device");
+        return;
+    }
+    if (!formats_supported(*r.dev, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)) {
+        nxtest::skip("needed format not supported");
+        return;
+    }
+    std::vector<uint8_t> src(8 * 8 * 4);
+    for (size_t i = 0; i < src.size(); i += 4) {
+        src[i + 0] = 160;
+        src[i + 1] = 160;
+        src[i + 2] = 160;
+        src[i + 3] = 255;
+    }
+    REQUIRE(upload_source(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, src));
+    REQUIRE(make_dst(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, 4));
+    nxrt::extras::PictureSettings ps;
+    ps.effect = nxrt::extras::PictureEffect::RetroCrt;
+    ps.scanline_strength = 1.0;
+    ps.scanline_count = 181.0;   // avoid 22.5 cycles per 8-pixel row aliasing every row to the same phase
+    ps.mask_strength = 0.0;
+    ps.vignette = 0.0;
+    ps.glow = 0.0;
+    nxrt::extras::OutputParams p = base_params(r, 8, 8);
+    p.out = nxrt::extras::OutputKind::Sdr8;
+    p.picture = true;
+    nxrt::extras::picture_effect_words(ps, p.efx);
+    std::vector<uint8_t> got;
+    CHECK_EQ(run_pass(r, p, &got), 0);
+    uint8_t lo = 255, hi = 0;
+    for (uint32_t y = 0; y < 8; ++y) {
+        const uint8_t v = got[(y * 8 + 4) * 4];
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    std::printf("    native Retro CRT scanline range: %u..%u\n", lo, hi);
+    CHECK(hi - lo > 10);
+    CHECK(hi <= 170);
+
+    // With scanline strength 0 and all other terms off the picture is unchanged.
+    ps.scanline_strength = 0.0;
+    nxrt::extras::picture_effect_words(ps, p.efx);
+    CHECK_EQ(run_pass(r, p, &got), 0);
+    const uint8_t* c = &got[(4 * 8 + 4) * 4];
+    CHECK(c[0] >= 155 && c[0] <= 162);
+}
+
+NXTEST(picture_sharpen_increases_local_contrast) {
+    Rig r;
+    Teardown td{r};
+    if (!make_device(r)) {
+        nxtest::skip("no headless Vulkan device");
+        return;
+    }
+    if (!formats_supported(*r.dev, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)) {
+        nxtest::skip("needed format not supported");
+        return;
+    }
+    // All mid-grey except the vertical neighbours of (4,4), which are black. The 4-neighbour blur at (4,4) is 0.25, so an unsharp mask
+    // raises the centre above 128 while the untouched copy stays at 128.
+    std::vector<uint8_t> src(8 * 8 * 4);
+    for (size_t i = 0; i < src.size(); i += 4) {
+        src[i + 0] = src[i + 1] = src[i + 2] = 128;
+        src[i + 3] = 255;
+    }
+    for (uint32_t y : {3u, 5u}) {
+        const size_t i = (static_cast<size_t>(y) * 8 + 4) * 4;
+        src[i + 0] = src[i + 1] = src[i + 2] = 0;
+    }
+    REQUIRE(upload_source(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, src));
+    REQUIRE(make_dst(r, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, 4));
+    hdr::OutputParams p = base_params(r, 8, 8);
+    p.out = hdr::OutputKind::Sdr8;
+    p.picture = true;
+    p.fx[3] = 1.0f;
+    std::vector<uint8_t> got;
+    CHECK_EQ(run_pass(r, p, &got), 0);
+    const uint8_t* c = &got[(4 * 8 + 4) * 4];
+    std::printf("    postfx sharpen: centre %u (plain 128), neighbour %u\n", c[0], got[(3 * 8 + 4) * 4]);
+    CHECK(c[0] > 150);
+    CHECK(got[(3 * 8 + 4) * 4] == 0);
+}

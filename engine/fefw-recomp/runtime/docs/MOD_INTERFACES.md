@@ -97,6 +97,7 @@ implements; it does not synthesize another host's names.
 | `nxp.ui` | NXP (shared) | The portable panel canvas (Trinity's adapter). |
 | `nxp.settings`, `nxp.files`, `nxp.frame` | NXP (shared) | The other NXP v1 services (Trinity's adapter). |
 | `nxp.notice` | NXP (shared) | Version 1. Host-rendered, thread-safe player notices (`NxpNoticeApi { size, version, post }`). Optional; check the table before use and fall back to logging. EmblemWeave serves it and advertises `NXP_CAP_NOTICE`. |
+| `nxp.graphics` | NXP (shared) | Version 1. Read-only graphics capability discovery, presentation state and recent frame timing (`NxpGraphicsApi { size, version, capabilities, info, stats }`). No GPU handle crosses it; `depth_format` is informational and reserved, motion vectors/profiles/GPU metrics are not advertised. EmblemWeave serves it (`src/services/mod_nxp_graphics.cpp`), advertises `NXP_CAP_GRAPHICS`, and the renderer binds its current extent/output through an internal callback. Contract and limits: Trinity `docs/NXP.md` 4.4 and `docs/GRAPHICS_COMPAT.md`. |
 | `emblemweave.*` | EmblemWeave | Host-only interfaces and game integrations. |
 | `fefw-recomp.*` | fefw-recomp | Host-only interfaces and game integrations. |
 | `obeliskchamber.*` | ObeliskChamber | Host-only interfaces, e.g. `obeliskchamber.list` version 1. |

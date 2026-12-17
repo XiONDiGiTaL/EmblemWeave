@@ -134,6 +134,14 @@ bool same_settings(const Settings& a, const Settings& b) {
           ea.upscale.frame_generation == eb.upscale.frame_generation))
         return false;
     if (!(ea.latency.mode == eb.latency.mode && ea.latency.log_timings == eb.latency.log_timings && ea.latency.frames_ahead == eb.latency.frames_ahead)) return false;
+    if (!(ea.picture.contrast == eb.picture.contrast && ea.picture.saturation == eb.picture.saturation && ea.picture.black == eb.picture.black &&
+          ea.picture.gamma == eb.picture.gamma && ea.picture.temperature == eb.picture.temperature && ea.picture.tint == eb.picture.tint &&
+          ea.picture.vibrance == eb.picture.vibrance && ea.picture.sharpen == eb.picture.sharpen && ea.picture.effect == eb.picture.effect &&
+          ea.picture.scanline_strength == eb.picture.scanline_strength && ea.picture.scanline_count == eb.picture.scanline_count &&
+          ea.picture.mask_strength == eb.picture.mask_strength && ea.picture.vignette == eb.picture.vignette && ea.picture.glow == eb.picture.glow &&
+          ea.picture.gameboy_palette == eb.picture.gameboy_palette && ea.picture.gameboy_dither == eb.picture.gameboy_dither &&
+          ea.picture.gameboy_block_size == eb.picture.gameboy_block_size))
+        return false;
     if (a.prompts.style != b.prompts.style) return false;
     const FpsSettings &fa = a.fps, &fb = b.fps;
     if (!(fa.show == fb.show && fa.key == fb.key && fa.corner == fb.corner && fa.detail == fb.detail && fa.in_screenshots == fb.in_screenshots))
@@ -1998,4 +2006,78 @@ NXTEST(hdr_post_options_parse_and_round_trip) {
     CHECK(!parse_settings("[hdr]\nsdr_gamma = 3\n", &s, &err));
     CHECK(!parse_settings("[hdr]\nbloom = 4.5\n", &s, &err));
     CHECK(!parse_settings("[hdr]\ngrade_exposure = -2.5\n", &s, &err));
+}
+
+NXTEST(picture_postfx_parse_and_round_trip) {
+    Settings s;
+    std::string err;
+    std::vector<std::string> w;
+    REQUIRE_MSG(parse_settings("[picture]\ncontrast = 1.1\nsaturation = 1.2\nblack = -0.05\ngamma = 1.1\n"
+                               "temperature = 0.4\ntint = -0.25\nvibrance = 1.35\nsharpen = 0.6\n",
+                               &s, &err, &w), err);
+    CHECK(w.empty());
+    const nxrt::extras::PictureSettings& c = s.extras.picture;
+    CHECK(c.contrast == 1.1 && c.saturation == 1.2 && c.black == -0.05 && c.gamma == 1.1);
+    CHECK(c.temperature == 0.4 && c.tint == -0.25 && c.vibrance == 1.35 && c.sharpen == 0.6);
+    CHECK(!c.neutral());
+    Settings r;
+    REQUIRE_MSG(parse_settings(format_settings(s), &r, &err), err);
+    CHECK(same_settings(s, r));
+
+    // neutral defaults and out-of-range refusals
+    nxrt::extras::PictureSettings n;
+    CHECK(n.neutral());
+    CHECK(!parse_settings("[picture]\ntemperature = 1.5\n", &s, &err));
+    CHECK(!parse_settings("[picture]\ntint = -1.5\n", &s, &err));
+    CHECK(!parse_settings("[picture]\nvibrance = 2.5\n", &s, &err));
+    CHECK(!parse_settings("[picture]\nsharpen = 1.5\n", &s, &err));
+}
+
+NXTEST(picture_native_effect_parse_and_round_trip) {
+    Settings s;
+    std::string err;
+    std::vector<std::string> w;
+    REQUIRE_MSG(parse_settings("[picture]\neffect = retro_crt\nscanline_strength = 0.5\nscanline_count = 720\n"
+                               "mask_strength = 0.2\nvignette = 0.3\nglow = 0.4\ngameboy_palette = 1\ngameboy_dither = 0.6\ngameboy_block_size = 4\n",
+                               &s, &err, &w), err);
+    CHECK(w.empty());
+    const nxrt::extras::PictureSettings& c = s.extras.picture;
+    CHECK(c.effect == nxrt::extras::PictureEffect::RetroCrt);
+    CHECK(c.scanline_strength == 0.5 && c.scanline_count == 720 && c.mask_strength == 0.2 && c.vignette == 0.3 && c.glow == 0.4);
+    CHECK(c.gameboy_palette == 1 && c.gameboy_dither == 0.6 && c.gameboy_block_size == 4);
+    CHECK(!c.neutral());
+    Settings r;
+    REQUIRE_MSG(parse_settings(format_settings(s), &r, &err), err);
+    CHECK(same_settings(s, r));
+    CHECK(r.extras.picture.effect == nxrt::extras::PictureEffect::RetroCrt);
+
+    // Presets and invalid values
+    REQUIRE_MSG(parse_settings("[picture]\npreset = gameboy\n", &s, &err), err);
+    CHECK(s.extras.picture.effect == nxrt::extras::PictureEffect::GameBoy);
+    CHECK(!parse_settings("[picture]\neffect = unknown\n", &s, &err));
+    CHECK(!parse_settings("[picture]\nscanline_count = 100\n", &s, &err));
+    CHECK(!parse_settings("[picture]\ngameboy_palette = 2\n", &s, &err));
+    CHECK(!parse_settings("[picture]\ngameboy_block_size = 9\n", &s, &err));
+
+    // Packed effect words: effect id in the first byte and round-trippable parameters.
+    nxrt::extras::PictureSettings p;
+    p.effect = nxrt::extras::PictureEffect::RetroCrt;
+    p.scanline_strength = 0.5;
+    p.scanline_count = 720;
+    p.mask_strength = 0.2;
+    p.vignette = 0.3;
+    p.glow = 0.4;
+    uint32_t words[4] = {};
+    nxrt::extras::picture_effect_words(p, words);
+    CHECK((words[0] & 0xFFu) == 1u);
+    CHECK(((words[0] >> 8) & 0xFFu) == 128u);
+    CHECK((words[1] & 0xFFFFu) == 720u);
+    CHECK(((words[1] >> 24) & 0xFFu) == 77u);
+    p.effect = nxrt::extras::PictureEffect::GameBoy;
+    p.gameboy_palette = 1;
+    p.gameboy_block_size = 4;
+    nxrt::extras::picture_effect_words(p, words);
+    CHECK((words[0] & 0xFFu) == 2u);
+    CHECK(((words[1] >> 16) & 0xFFu) == 4u);
+    CHECK(((words[2] >> 8) & 1u) == 1u);
 }

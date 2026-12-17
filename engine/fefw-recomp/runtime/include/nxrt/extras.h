@@ -78,16 +78,39 @@ struct LatencySettings {
     bool log_timings = false;        // log one line of timings per second
 };
 
+// Native single-pass picture effects ([picture] effect). These are independent ports of the effect math shipped in
+// engine/fefw-recomp/reshade/Shaders/EW_RetroCRT.fx and EW_GameBoy.fx. They are not a general ReShade FX runtime.
+enum class PictureEffect : int { None = 0, RetroCrt = 1, GameBoy = 2 };
+const char* picture_effect_name(PictureEffect effect);
+bool picture_effect_parse(const std::string& word, PictureEffect* out);
+
 // Picture controls applied in the present step (the output pass), on the display-encoded picture: black level, contrast, saturation, then gamma.
-// All neutral (1, 1, 0, 1): the present step is left exactly as it is (the pass is skipped).
+// All neutral (1, 1, 0, 1) and effect None: the present step is left exactly as it is (the pass is skipped).
 struct PictureSettings {
     double contrast = 1.0;     // 0.5 .. 1.5, around mid grey (0.5 of the encoded signal)
     double saturation = 1.0;   // 0 .. 2 (0 = grey)
     double black = 0.0;        // -0.5 .. 0.25: below 0 pulls the blacks down (the signal at -black becomes black), above 0 lifts them; white stays
     double gamma = 1.0;        // 0.5 .. 2: mid-tone brightness (signal^(1/gamma)); above 1 brightens
-    bool neutral() const { return contrast == 1.0 && saturation == 1.0 && black == 0.0 && gamma == 1.0; }
+    double temperature = 0.0;  // -1 .. 1: negative cools (more blue), positive warms (more red)
+    double tint = 0.0;         // -1 .. 1: negative adds magenta, positive adds green
+    double vibrance = 1.0;     // 0 .. 2: saturation weighted toward already muted colours; 1 = neutral
+    double sharpen = 0.0;      // 0 .. 1: luma unsharp mask on the final picture; 0 = off
+    // Native single-pass effect. Applied to the display-encoded signal in SDR modes (output mode 0 and 1); HDR scene modes ignore it.
+    PictureEffect effect = PictureEffect::None;
+    double scanline_strength = 0.35;  // Retro CRT: 0 .. 1
+    double scanline_count = 480.0;    // Retro CRT: 180 .. 1200 lines per screen height
+    double mask_strength = 0.12;      // Retro CRT: aperture-grille strength 0 .. 1
+    double vignette = 0.22;           // Retro CRT: corner darkening 0 .. 1
+    double glow = 0.12;               // Retro CRT: horizontal phosphor bleed 0 .. 1
+    int gameboy_palette = 0;          // Game Boy: 0 = four-shade DMG, 1 = eight-shade Pocket
+    double gameboy_dither = 0.75;     // Game Boy: 0 .. 1 ordered dithering
+    double gameboy_block_size = 2.0;  // Game Boy: 1 .. 8 emulated screen pixels per block
+    bool neutral() const {
+        return effect == PictureEffect::None && contrast == 1.0 && saturation == 1.0 && black == 0.0 && gamma == 1.0 &&
+               temperature == 0.0 && tint == 0.0 && vibrance == 1.0 && sharpen == 0.0;
+    }
 };
-// The named presets ([picture] preset): "neutral" and "vivid". False for any other name (*out unchanged).
+// The named presets ([picture] preset): "neutral", "vivid", "retro_crt" and "gameboy". False for any other name (*out unchanged).
 inline bool picture_preset(const std::string& name, PictureSettings* out) {   // inline: EmblemWeave's settings code uses it without nxrt_gfx
     if (name == "neutral" || name == "off" || name.empty()) {
         *out = PictureSettings{};
@@ -100,9 +123,21 @@ inline bool picture_preset(const std::string& name, PictureSettings* out) {   //
         out->black = -0.03;
         return true;
     }
+    if (name == "retro_crt" || name == "retro") {
+        *out = PictureSettings{};
+        out->effect = PictureEffect::RetroCrt;
+        return true;
+    }
+    if (name == "gameboy" || name == "game_boy") {
+        *out = PictureSettings{};
+        out->effect = PictureEffect::GameBoy;
+        return true;
+    }
     return false;
 }
 PictureSettings picture_clamped(PictureSettings p);
+// Packs the native effect selection and parameters into four 32-bit push-constant words for the output shader.
+void picture_effect_words(const PictureSettings& p, uint32_t out[4]);
 
 struct Settings {
     HdrSettings hdr;
@@ -149,10 +184,17 @@ void temporal_note_game_jitter(float x_ndc, float y_ndc);
 // The picture controls in force for the present step (lock-free; the F1 page's sliders change them live before Apply and save).
 struct PictureLive {
     float contrast = 1, saturation = 1, black = 0, gamma = 1;
+    float temperature = 0, tint = 0, vibrance = 1, sharpen = 0;
+    uint32_t effect_words[4] = {0, 0, 0, 0};   // packed native effect words (picture_effect_words)
     bool active = false;             // false: all neutral, the present step skips the adjustment
 };
 PictureLive picture_live();
 void set_picture_live(const PictureSettings& p);   // only the live copy; set_settings() also sets it
+// Updates only the HDR scene-grade fields of the live settings; the picture controls, effects and upscale state are untouched.
+void set_scene_grade(float exposure, float contrast, float saturation, float shadows, float highlights);
+// While set, picture_live() returns neutral for the four controls the nxp.render frame-end grade already applied
+// (contrast, saturation, black, gamma), keeping temperature, tint, vibrance, sharpen and native effects active on their own.
+void set_picture_grade_override(bool active);
 
 // ---- HDR runtime state ---------------------------------------------------------------------------------------------------------
 enum class OutputKind : uint8_t { Sdr8 = 0, Hdr10, ScRgb };

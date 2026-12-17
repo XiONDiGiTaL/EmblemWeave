@@ -791,7 +791,7 @@ void make_mod_api(::NxModApi* out, uint64_t base) {
     api.get_interface = &::nxrt::nxmod::get_interface;
     api.notice = &api_notice;
     // Build the registry now rather than on the first get_interface: the line it logs then is how a run says which
-    // optional interfaces this build serves (nxp.input, nxp.capture, nxp.render), and a mod that never asks would
+    // optional interfaces this build serves (nxp.input, nxp.capture, nxp.render, nxp.notice, nxp.graphics), and a mod that never asks would
     // otherwise leave that question answered by the binary's strings alone.
     (void)::nxrt::nxmod::interfaces();
     *out = api;

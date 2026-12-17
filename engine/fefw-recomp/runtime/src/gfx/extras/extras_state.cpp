@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 
@@ -29,6 +30,9 @@ std::atomic<int> g_dlss_preset{-1};           // -1: [dlss] preset not read yet
 std::atomic<int> g_scene_scale{100};
 std::atomic<int> g_upscale_quality{static_cast<int>(UpscaleQuality::Quality)};
 std::atomic<float> g_pic_contrast{1.0f}, g_pic_saturation{1.0f}, g_pic_black{0.0f}, g_pic_gamma{1.0f};
+std::atomic<float> g_pic_temperature{0.0f}, g_pic_tint{0.0f}, g_pic_vibrance{1.0f}, g_pic_sharpen{0.0f};
+std::atomic<bool> g_pic_grade_override{false};
+std::atomic<uint32_t> g_efx0{0}, g_efx1{0}, g_efx2{0}, g_efx3{0};
 std::atomic<bool> g_pic_active{false};
 
 // The state is a handful of floats read by the render thread, the guest threads (hooks) and the UI. A seqlock keeps readers lock-free
@@ -45,6 +49,22 @@ const char* output_kind_name(OutputKind k) {
         case OutputKind::ScRgb: return "scrgb";
     }
     return "?";
+}
+
+const char* picture_effect_name(PictureEffect effect) {
+    switch (effect) {
+        case PictureEffect::None: return "none";
+        case PictureEffect::RetroCrt: return "retro_crt";
+        case PictureEffect::GameBoy: return "gameboy";
+    }
+    return "none";
+}
+
+bool picture_effect_parse(const std::string& word, PictureEffect* out) {
+    if (word == "none" || word == "off" || word == "0" || word.empty()) { if (out) *out = PictureEffect::None; return true; }
+    if (word == "retro_crt" || word == "retro" || word == "crt" || word == "1") { if (out) *out = PictureEffect::RetroCrt; return true; }
+    if (word == "gameboy" || word == "game_boy" || word == "2") { if (out) *out = PictureEffect::GameBoy; return true; }
+    return false;
 }
 
 Settings settings_from_config() {
@@ -106,21 +126,40 @@ Settings settings_from_config() {
     pic.saturation = config_get_double("picture", "saturation", pic.saturation);
     pic.black = config_get_double("picture", "black", pic.black);
     pic.gamma = config_get_double("picture", "gamma", pic.gamma);
+    pic.temperature = config_get_double("picture", "temperature", pic.temperature);
+    pic.tint = config_get_double("picture", "tint", pic.tint);
+    pic.vibrance = config_get_double("picture", "vibrance", pic.vibrance);
+    pic.sharpen = config_get_double("picture", "sharpen", pic.sharpen);
+    PictureEffect effect = pic.effect;
+    if (picture_effect_parse(lower(config_get_str("picture", "effect", "none")), &effect)) pic.effect = effect;
+    pic.scanline_strength = config_get_double("picture", "scanline_strength", pic.scanline_strength);
+    pic.scanline_count = config_get_double("picture", "scanline_count", pic.scanline_count);
+    pic.mask_strength = config_get_double("picture", "mask_strength", pic.mask_strength);
+    pic.vignette = config_get_double("picture", "vignette", pic.vignette);
+    pic.glow = config_get_double("picture", "glow", pic.glow);
+    pic.gameboy_palette = static_cast<int>(config_get_int("picture", "gameboy_palette", pic.gameboy_palette));
+    pic.gameboy_dither = config_get_double("picture", "gameboy_dither", pic.gameboy_dither);
+    pic.gameboy_block_size = config_get_double("picture", "gameboy_block_size", pic.gameboy_block_size);
     s.picture = picture_clamped(pic);
     return s;
 }
 
+namespace {
+void load_settings_locked() {
+    if (g_settings_set) return;
+    g_settings = settings_from_config();
+    g_settings_set = true;
+    g_upscale_mode.store(static_cast<int>(g_settings.upscale.mode));
+    g_upscale_sharp.store(static_cast<float>(g_settings.upscale.sharpness));
+    g_scene_scale.store(g_settings.upscale.scene_scale);
+    g_upscale_quality.store(static_cast<int>(g_settings.upscale.quality));
+    set_picture_live(g_settings.picture);
+}
+}  // namespace
+
 Settings settings() {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_settings_set) {
-        g_settings = settings_from_config();
-        g_settings_set = true;
-        g_upscale_mode.store(static_cast<int>(g_settings.upscale.mode));
-        g_upscale_sharp.store(static_cast<float>(g_settings.upscale.sharpness));
-        g_scene_scale.store(g_settings.upscale.scene_scale);
-        g_upscale_quality.store(static_cast<int>(g_settings.upscale.quality));
-        set_picture_live(g_settings.picture);
-    }
+    load_settings_locked();
     return g_settings;
 }
 
@@ -140,7 +179,43 @@ PictureSettings picture_clamped(PictureSettings p) {
     p.saturation = std::clamp(p.saturation, 0.0, 2.0);
     p.black = std::clamp(p.black, -0.5, 0.25);
     p.gamma = std::clamp(p.gamma, 0.5, 2.0);
+    p.temperature = std::clamp(p.temperature, -1.0, 1.0);
+    p.tint = std::clamp(p.tint, -1.0, 1.0);
+    p.vibrance = std::clamp(p.vibrance, 0.0, 2.0);
+    p.sharpen = std::clamp(p.sharpen, 0.0, 1.0);
+    p.scanline_strength = std::clamp(p.scanline_strength, 0.0, 1.0);
+    p.scanline_count = std::clamp(p.scanline_count, 180.0, 1200.0);
+    p.mask_strength = std::clamp(p.mask_strength, 0.0, 1.0);
+    p.vignette = std::clamp(p.vignette, 0.0, 1.0);
+    p.glow = std::clamp(p.glow, 0.0, 1.0);
+    p.gameboy_palette = std::clamp(p.gameboy_palette, 0, 1);
+    p.gameboy_dither = std::clamp(p.gameboy_dither, 0.0, 1.0);
+    p.gameboy_block_size = std::clamp(p.gameboy_block_size, 1.0, 8.0);
     return p;
+}
+
+void picture_effect_words(const PictureSettings& in, uint32_t out[4]) {
+    const PictureSettings p = picture_clamped(in);
+    auto q = [](double v) -> uint32_t { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0, 1.0) * 255.0)); };
+    const uint32_t effect = static_cast<uint32_t>(std::clamp(static_cast<int>(p.effect), 0, 3));
+    out[0] = (effect & 0xFFu) | (q(p.scanline_strength) << 8) | (q(p.mask_strength) << 16) | (q(p.glow) << 24);
+    const uint32_t count = static_cast<uint32_t>(std::lround(p.scanline_count)) & 0xFFFFu;
+    const uint32_t block = (static_cast<uint32_t>(std::lround(p.gameboy_block_size)) & 0xFFu) << 16;
+    out[1] = count | block | (q(p.vignette) << 24);
+    out[2] = q(p.gameboy_dither) | ((static_cast<uint32_t>(p.gameboy_palette) & 0x1u) << 8);
+    out[3] = 0;
+}
+
+void set_picture_grade_override(bool active) { g_pic_grade_override.store(active, std::memory_order_release); }
+
+void set_scene_grade(float exposure, float contrast, float saturation, float shadows, float highlights) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    load_settings_locked();
+    g_settings.hdr.grade_exposure = exposure;
+    g_settings.hdr.grade_contrast = contrast;
+    g_settings.hdr.grade_saturation = saturation;
+    g_settings.hdr.grade_shadows = shadows;
+    g_settings.hdr.grade_highlights = highlights;
 }
 
 void set_picture_live(const PictureSettings& in) {
@@ -149,19 +224,51 @@ void set_picture_live(const PictureSettings& in) {
     g_pic_saturation.store(static_cast<float>(p.saturation), std::memory_order_relaxed);
     g_pic_black.store(static_cast<float>(p.black), std::memory_order_relaxed);
     g_pic_gamma.store(static_cast<float>(p.gamma), std::memory_order_relaxed);
+    g_pic_temperature.store(static_cast<float>(p.temperature), std::memory_order_relaxed);
+    g_pic_tint.store(static_cast<float>(p.tint), std::memory_order_relaxed);
+    g_pic_vibrance.store(static_cast<float>(p.vibrance), std::memory_order_relaxed);
+    g_pic_sharpen.store(static_cast<float>(p.sharpen), std::memory_order_relaxed);
+    uint32_t w[4];
+    picture_effect_words(p, w);
+    g_efx0.store(w[0], std::memory_order_relaxed);
+    g_efx1.store(w[1], std::memory_order_relaxed);
+    g_efx2.store(w[2], std::memory_order_relaxed);
+    g_efx3.store(w[3], std::memory_order_relaxed);
     g_pic_active.store(!p.neutral(), std::memory_order_release);
 }
 
 PictureLive picture_live() {
     upscale_mode();      // reads the settings once
+    const bool stored = g_pic_active.load(std::memory_order_acquire);
+    const bool override_on = g_pic_grade_override.load(std::memory_order_acquire);
+    if (!stored && !override_on) return PictureLive{};
+
     PictureLive l;
+    if (override_on) {
+        // The nxp.render frame-end grade already applied these four on SDR.
+        l.contrast = 1.0f;
+        l.saturation = 1.0f;
+        l.black = 0.0f;
+        l.gamma = 1.0f;
+    } else {
+        l.contrast = g_pic_contrast.load(std::memory_order_relaxed);
+        l.saturation = g_pic_saturation.load(std::memory_order_relaxed);
+        l.black = g_pic_black.load(std::memory_order_relaxed);
+        l.gamma = g_pic_gamma.load(std::memory_order_relaxed);
+    }
+    l.temperature = g_pic_temperature.load(std::memory_order_relaxed);
+    l.tint = g_pic_tint.load(std::memory_order_relaxed);
+    l.vibrance = g_pic_vibrance.load(std::memory_order_relaxed);
+    l.sharpen = g_pic_sharpen.load(std::memory_order_relaxed);
+    l.effect_words[0] = g_efx0.load(std::memory_order_relaxed);
+    l.effect_words[1] = g_efx1.load(std::memory_order_relaxed);
+    l.effect_words[2] = g_efx2.load(std::memory_order_relaxed);
+    l.effect_words[3] = g_efx3.load(std::memory_order_relaxed);
     // SDR only: with the HDR scene on the menus hide these controls, so saved values must not keep changing the picture unseen.
-    l.active = g_pic_active.load(std::memory_order_acquire) && !hdr_scene_active();
-    if (!l.active) return l;
-    l.contrast = g_pic_contrast.load(std::memory_order_relaxed);
-    l.saturation = g_pic_saturation.load(std::memory_order_relaxed);
-    l.black = g_pic_black.load(std::memory_order_relaxed);
-    l.gamma = g_pic_gamma.load(std::memory_order_relaxed);
+    const bool other_active = l.temperature != 0.0f || l.tint != 0.0f || l.vibrance != 1.0f || l.sharpen > 0.0f ||
+                              (l.effect_words[0] & 0xFFu) != 0;
+    l.active = override_on ? (other_active && !hdr_scene_active()) : (stored && !hdr_scene_active());
+    if (!l.active) return PictureLive{};
     return l;
 }
 
