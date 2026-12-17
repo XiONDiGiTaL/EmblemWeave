@@ -2031,6 +2031,22 @@ fn add_recommendation(
     });
 }
 
+/// Whether Linux should recommend the private game heap for the active GPU. AMD's Mesa RADV
+/// driver rejects section-backed host imports, so an AMD device with the setting off is the
+/// only configuration this proposal targets; NVIDIA, Intel, software devices and other vendors
+/// keep their own defaults.
+fn linux_private_heap_applies(
+    config: &Config,
+    profile: Option<&SystemProfile>,
+    linux: bool,
+) -> bool {
+    linux
+        && !config.graphics.heap_import_private
+        && profile
+            .and_then(SystemProfile::active)
+            .is_some_and(|p| p.vendor_id == 0x1002)
+}
+
 /// Hardware-aware proposals. No proposal is applied here; the UI requires an
 /// explicit approval and writes a backup first.
 pub fn recommend(
@@ -2046,23 +2062,28 @@ pub fn recommend(
     let integrated = active.is_some_and(|p| p.device.kind == "Integrated");
     let physical = profile.and_then(|p| p.cpu.physical).unwrap_or(0);
 
-    // AMD's RADV imports a host pointer only from private, committed pages. The launcher defaults the private
-    // heap on for Linux, but a config carried from another platform or an older build can still have it off;
-    // without it every GPU pool falls back to copies (measured 4-7 fps instead of 60 on the RX 7900 XT).
-    if cfg!(target_os = "linux")
-        && !config.graphics.heap_import_private
-        && active.is_some_and(|p| p.vendor_id == 0x1002)
-    {
+    // AMD's Mesa RADV driver imports a host pointer only from private, committed pages. The launcher
+    // defaults the private heap on for Linux, but a config carried from another platform or an older
+    // build can still have it off; without it every GPU pool falls back to copies (measured 4-7 fps
+    // instead of 60 on the RX 7900 XT with RADV). Only AMD devices on Linux are targeted: NVIDIA,
+    // Intel and software Vulkan devices do not refuse the section heap this way.
+    if linux_private_heap_applies(config, profile, cfg!(target_os = "linux")) {
+        let gpu = active.expect("linux_private_heap_applies requires an active GPU");
+        let driver = if gpu.driver.trim().is_empty() {
+            "the Linux AMD Vulkan driver".to_string()
+        } else {
+            gpu.driver.clone()
+        };
         add_recommendation(
             &mut out,
             &mut keys,
             config,
             "linux-private-heap",
             format!(
-                "{} is an AMD GPU on Linux; RADV imports a host pointer only from private, committed pages, so the section heap falls back to copies.",
-                active.map(|p| p.device.name.as_str()).unwrap_or("This GPU")
+                "{} on {} is an AMD GPU on Linux; Mesa RADV imports a host pointer only from private, committed pages, so the section heap falls back to copies.",
+                gpu.device.name, driver
             ),
-            "The private game heap lets GPU pools import directly instead of copying every pool; the measured RX 7900 XT run went from 4-7 fps to 60 fps.",
+            "The private game heap lets GPU pools import directly instead of copying every pool; the measured RX 7900 XT RADV run went from 4-7 fps to 60 fps.",
             "The heap uses private anonymous memory: alias views, private views and pool mirroring are off. Restart the game after applying.",
             true,
             vec![Change::HeapImportPrivate(true)],
@@ -3166,26 +3187,25 @@ mod tests {
     }
 
     #[test]
-    fn linux_recommends_private_heap_for_amd_when_disabled() {
-        if !cfg!(target_os = "linux") {
-            return;
-        }
-        let gpu = crate::gpu::Profile {
-            device: crate::gpu::Device {
-                name: "Radeon RX 7900 XT".into(),
-                kind: "Discrete",
-                vram_mb: 20480,
-                av1_decode: true,
-            },
-            vendor: "AMD".into(),
-            vendor_id: 0x1002,
-            device_id: 0x744c,
-            api_version: "Vulkan 1.3.0".into(),
-            driver: "Mesa RADV".into(),
-            extensions: Vec::new(),
-            heaps: Vec::new(),
+    fn linux_private_heap_recommendation_checks_vendor_driver_and_setting() {
+        let gpu = |vendor_id: u32, vendor: &str, name: &str, kind: &'static str, driver: &str| {
+            crate::gpu::Profile {
+                device: crate::gpu::Device {
+                    name: name.into(),
+                    kind,
+                    vram_mb: if kind == "Integrated" { 512 } else { 20480 },
+                    av1_decode: false,
+                },
+                vendor: vendor.into(),
+                vendor_id,
+                device_id: 0x744c,
+                api_version: "Vulkan 1.3.0".into(),
+                driver: driver.into(),
+                extensions: Vec::new(),
+                heaps: Vec::new(),
+            }
         };
-        let profile = SystemProfile {
+        let profile = |gpus: Vec<crate::gpu::Profile>, active_gpu: Option<usize>| SystemProfile {
             captured_ms: 0,
             cpu: CpuFacts {
                 brand: "CPU".into(),
@@ -3202,8 +3222,8 @@ mod tests {
                 build: "compat".into(),
             },
             memory: host(32768, 24000, 65536, 32000),
-            gpus: vec![gpu],
-            active_gpu: Some(0),
+            gpus,
+            active_gpu,
             display: Display {
                 resolution: None,
                 refresh_hz: None,
@@ -3215,21 +3235,121 @@ mod tests {
             pressure: Pressure::default(),
             gpu_budget: None,
         };
+
+        let amd = gpu(0x1002, "AMD", "Radeon RX 7900 XT", "Discrete", "Mesa RADV");
+        let amd_igpu = gpu(
+            0x1002,
+            "AMD",
+            "Radeon 780M Graphics",
+            "Integrated",
+            "Mesa RADV",
+        );
+        let amd_proprietary = gpu(
+            0x1002,
+            "AMD",
+            "Radeon RX 7900 XT",
+            "Discrete",
+            "AMD proprietary",
+        );
+        let nvidia = gpu(0x10de, "NVIDIA", "GeForce RTX 5090", "Discrete", "NVIDIA");
+        let intel = gpu(
+            0x8086,
+            "Intel",
+            "Intel Arc A770",
+            "Discrete",
+            "Intel open-source Mesa driver",
+        );
+        let software = gpu(0xffff, "Vendor", "llvmpipe", "Cpu", "llvmpipe");
+
         let mut config = Config::default();
         config.graphics.heap_import_private = false;
-        let recs = recommend(&config, Some(&profile), None);
-        let rec = recs
+        let amd_profile = profile(vec![amd.clone()], Some(0));
+        assert!(linux_private_heap_applies(
+            &config,
+            Some(&amd_profile),
+            true
+        ));
+        assert!(linux_private_heap_applies(
+            &config,
+            Some(&profile(vec![amd_igpu.clone()], Some(0))),
+            true
+        ));
+        assert!(linux_private_heap_applies(
+            &config,
+            Some(&profile(vec![amd_proprietary.clone()], Some(0))),
+            true
+        ));
+        assert!(!linux_private_heap_applies(
+            &config,
+            Some(&profile(vec![nvidia.clone()], Some(0))),
+            true
+        ));
+        assert!(!linux_private_heap_applies(
+            &config,
+            Some(&profile(vec![intel.clone()], Some(0))),
+            true
+        ));
+        assert!(!linux_private_heap_applies(
+            &config,
+            Some(&profile(vec![software], Some(0))),
+            true
+        ));
+        assert!(!linux_private_heap_applies(
+            &config,
+            Some(&amd_profile),
+            false
+        )); // Windows
+        assert!(!linux_private_heap_applies(&config, None, true));
+        let mut enabled = config.clone();
+        enabled.graphics.heap_import_private = true;
+        assert!(!linux_private_heap_applies(
+            &enabled,
+            Some(&amd_profile),
+            true
+        ));
+
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        for (name, gpu_profile, expected) in [
+            ("AMD discrete", amd_profile.clone(), true),
+            ("AMD integrated", profile(vec![amd_igpu], Some(0)), true),
+            (
+                "AMD proprietary driver",
+                profile(vec![amd_proprietary], Some(0)),
+                true,
+            ),
+            ("NVIDIA", profile(vec![nvidia], Some(0)), false),
+            ("Intel", profile(vec![intel], Some(0)), false),
+            ("no active GPU", profile(Vec::new(), None), false),
+        ] {
+            let recs = recommend(&config, Some(&gpu_profile), None);
+            let rec = recs.iter().find(|r| r.id == "linux-private-heap");
+            assert_eq!(
+                rec.is_some(),
+                expected,
+                "{name}: private-heap recommendation mismatch"
+            );
+            if let Some(rec) = rec {
+                assert!(rec.restart);
+                assert!(rec
+                    .changes
+                    .iter()
+                    .any(|c| matches!(c, Change::HeapImportPrivate(true))));
+                let mut applied = config.clone();
+                for change in &rec.changes {
+                    change.apply(&mut applied.graphics, &mut applied.performance);
+                }
+                assert!(applied.graphics.heap_import_private);
+            }
+        }
+        let recs = recommend(&config, Some(&amd_profile), None);
+        let rec = recs.iter().find(|r| r.id == "linux-private-heap").unwrap();
+        assert!(rec.reason.contains("Radeon RX 7900 XT"), "{}", rec.reason);
+        assert!(rec.reason.contains("Mesa RADV"), "{}", rec.reason);
+        assert!(!recommend(&enabled, Some(&amd_profile), None)
             .iter()
-            .find(|r| r.id == "linux-private-heap")
-            .expect("AMD on Linux with the private heap off should be recommended");
-        assert!(rec.restart);
-        assert!(rec
-            .changes
-            .iter()
-            .any(|c| matches!(c, Change::HeapImportPrivate(true))));
-        config.graphics.heap_import_private = true;
-        let recs = recommend(&config, Some(&profile), None);
-        assert!(!recs.iter().any(|r| r.id == "linux-private-heap"));
+            .any(|r| r.id == "linux-private-heap"));
     }
 
     #[test]
