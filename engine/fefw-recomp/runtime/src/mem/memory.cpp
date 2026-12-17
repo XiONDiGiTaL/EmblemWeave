@@ -222,7 +222,7 @@ void shutdown() {
         g_aliases.clear();
         g_alias_used.clear();
         if (g_heap_size && !g_section) {
-            nxrt::platform::release(reinterpret_cast<void*>(kHeapBase), 0);
+            nxrt::platform::release(reinterpret_cast<void*>(kHeapBase), static_cast<std::size_t>(g_heap_size));
         } else if (g_heap_size) {
             if (!nxrt::platform::section_unmap_view(kHeapBase, g_heap_size)) {
                 NXLOG_E(kTag, "shutdown: section_unmap_view(heap) failed");
