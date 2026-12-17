@@ -86,6 +86,17 @@ pub fn reveal_file(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+/// Open an external http(s) link in the system's default browser. The caller
+/// reports the error, so a missing browser or a bad URL is visible instead of
+/// looking like an unresponsive button.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!("not an http(s) link: {url}"));
+    }
+    webbrowser::open(url).map_err(|e| format!("could not open {url} in the default browser: {e}"))
+}
+
 /// Whether the game's process is running.
 ///
 /// Windows reads its process list; Linux reads `/proc`, where Proton's Wine process carries the
@@ -1201,6 +1212,19 @@ mod tests {
         assert_eq!(file_manager(), "explorer");
         #[cfg(not(windows))]
         assert_eq!(file_manager(), "xdg-open");
+    }
+
+    #[test]
+    fn external_links_must_be_http_or_https() {
+        for bad in [
+            "",
+            "reshade.me",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+        ] {
+            let err = open_url(bad).unwrap_err();
+            assert!(err.contains("not an http(s) link"), "{bad}: {err}");
+        }
     }
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {

@@ -1056,14 +1056,26 @@ fn submit(app: &App, ui: &egui::Ui, p: &Palette, state: &mut State) {
             state.draft.confirmed_submitted = false;
             state.dirty = true;
             queue_save(state);
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            state.notice = Some((
-                format!(
-                    "GitHub was opened in your browser. This issue is NOT submitted yet. Attach files from {}",
-                    dir.display()
-                ),
-                Tone::Warn,
-            ));
+            match crate::platform::open_url(&url) {
+                Ok(()) => {
+                    state.notice = Some((
+                        format!(
+                            "GitHub was opened in your browser. This issue is NOT submitted yet. Attach files from {}",
+                            dir.display()
+                        ),
+                        Tone::Warn,
+                    ));
+                }
+                Err(e) => {
+                    state.notice = Some((
+                        format!(
+                            "The report was saved in {}, but GitHub could not be opened in your browser: {e}. Open this URL manually: {url}",
+                            dir.display()
+                        ),
+                        Tone::Bad,
+                    ));
+                }
+            }
         }
         Err(e) => {
             state.notice = Some((
@@ -1134,7 +1146,12 @@ fn handoff_status(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) 
                         state.notice = Some(("The complete issue Markdown was copied.".into(), Tone::Ok));
                     }
                     if widgets::button(ui, p, "Reopen GitHub", !state.last_url.is_empty()).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(state.last_url.clone()));
+                        if let Err(e) = crate::platform::open_url(&state.last_url) {
+                            state.notice = Some((
+                                format!("GitHub could not be opened in your browser: {e}. Open this URL manually: {}", state.last_url),
+                                Tone::Bad,
+                            ));
+                        }
                     }
                 });
                 ui.add_space(4.0);

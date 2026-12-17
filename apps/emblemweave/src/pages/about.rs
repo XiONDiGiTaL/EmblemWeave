@@ -59,7 +59,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(theme::SPACE_L);
 
-    links(ui, &p);
+    links(app, ui, &p);
     credits(ui, &p);
     updates(app, ui, &p);
     discord(app, ui, &p);
@@ -82,7 +82,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 /// The canonical site and its mirrors, as one row of brand-colored tiles. The
 /// old page linked only GitHub and the arcade site; the mirror and fallback are
 /// first-class links now, because the main host can be blocked.
-fn links(ui: &mut egui::Ui, p: &theme::Palette) {
+fn links(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     widgets::section(ui, p, "Links", |ui| {
         ui.label(
             crate::i18n::text("The project site, the source, its mirrors, and a fallback if the domain cannot be reached.")
@@ -93,6 +93,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
         ui.horizontal_wrapped(|ui| {
             link_tile(
+                app,
                 ui,
                 p,
                 "◆",
@@ -102,6 +103,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 p.accent_hi,
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "↓",
@@ -111,6 +113,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 p.accent,
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "GD",
@@ -120,6 +123,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(120, 200, 160),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "WK",
@@ -129,6 +133,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(196, 176, 120),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "GH",
@@ -138,6 +143,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(226, 232, 240),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "GL",
@@ -147,6 +153,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(252, 109, 38),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "GG",
@@ -156,6 +163,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(132, 96, 255),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "SC",
@@ -165,6 +173,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(88, 166, 255),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "GF",
@@ -174,6 +183,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
                 egui::Color32::from_rgb(64, 132, 255),
             );
             link_tile(
+                app,
                 ui,
                 p,
                 "↗",
@@ -193,6 +203,7 @@ fn links(ui: &mut egui::Ui, p: &theme::Palette) {
 }
 
 fn link_tile(
+    app: &mut App,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     glyph: &str,
@@ -263,7 +274,7 @@ fn link_tile(
     );
 
     if response.clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        app.open_link(url);
     }
     response.on_hover_text(url);
 }

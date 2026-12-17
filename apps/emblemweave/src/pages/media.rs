@@ -1528,6 +1528,7 @@ const FSR_114_URL: &str =
 const STREAMLINE_URL: &str = "https://github.com/NVIDIA-RTX/Streamline/releases";
 const XESS_URL: &str = "https://github.com/intel/xess/releases";
 const RESHADE_URL: &str = "https://reshade.me";
+const RESHADE_DOWNLOAD_PAGE: &str = "https://reshade.me/#download";
 
 /// ReShade stays an external tool: its license forbids redistributing the
 /// binaries or shader files, so the launcher only detects the install, starts
@@ -1541,6 +1542,10 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let status = crate::engine::reshade_status();
     let mut re_shade = app.config.graphics.re_shade;
+    let guide_id = egui::Id::new("reshade-guide-open");
+    let mut guide_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(guide_id).unwrap_or(false));
     let summary = if !status.installed {
         "not installed".to_string()
     } else if !status.enabled {
@@ -1662,6 +1667,24 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                         }
                     }
                 }
+                if widgets::button(ui, &p, "Download & install ReShade", true)
+                    .on_hover_text(crate::i18n::tr("Downloads the latest full add-on support setup from reshade.me and runs it for this build's fefw.exe with Vulkan selected. Windows asks for administrator approval."))
+                    .clicked()
+                {
+                    match crate::engine::download_reshade_setup() {
+                        Ok((path, version)) => match crate::engine::launch_reshade_setup_silent(&path) {
+                            Ok(msg) => app.notify(
+                                format!("ReShade {version} downloaded to {}. {msg}", path.display()),
+                                Tone::Ok,
+                            ),
+                            Err(e) => app.notify(
+                                format!("ReShade {version} was downloaded to {}, but the silent install could not start: {e}. Use Set up ReShade… to run the installer window.", path.display()),
+                                Tone::Bad,
+                            ),
+                        },
+                        Err(e) => app.notify(format!("Could not download ReShade: {e}"), Tone::Bad),
+                    }
+                }
             } else {
                 // The setup program is a Windows installer, so the launcher cannot run
                 // it here. The layer itself works on Linux; only this one-click step does not.
@@ -1674,8 +1697,14 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                     .color(p.muted),
                 );
             }
+            if widgets::button(ui, &p, "Setup guide", true)
+                .on_hover_text(crate::i18n::tr("Step-by-step ReShade install instructions for this build's fefw.exe"))
+                .clicked()
+            {
+                guide_open = true;
+            }
             if widgets::button(ui, &p, "ReShade website", true).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(RESHADE_URL));
+                app.open_link(RESHADE_URL);
             }
             if let Some(dir) = game.as_ref().filter(|dir| dir.is_dir()) {
                 if widgets::button(ui, &p, "Open game folder", true).clicked() {
@@ -1707,6 +1736,105 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
         );
         },
     );
+    if guide_open {
+        let exe = crate::engine::root().map(|root| crate::engine::game_exe(&root));
+        let exe_text = match &exe {
+            Some(path) if path.is_file() => path.display().to_string(),
+            Some(path) => format!("{} (not built yet; build the game first)", path.display()),
+            None => "the engine folder was not found; build the game first".to_string(),
+        };
+        let shown = widgets::modal(
+            ui.ctx(),
+            &p,
+            "reshade-setup-guide",
+            "ReShade setup guide",
+            "Install ReShade's Vulkan layer for this build's fefw.exe.",
+            700.0,
+            |ui| {
+                ui.label(
+                    crate::i18n::text("ReShade is a separate program. EmblemWeave does not bundle it; it downloads the official setup from reshade.me and points it at this build's fefw.exe.")
+                        .size(12.5)
+                        .color(p.body),
+                );
+                ui.add_space(theme::SPACE_S);
+                ui.label(
+                    crate::i18n::text("This build's fefw.exe:")
+                        .font(theme::semibold(13.0))
+                        .color(p.ink),
+                );
+                ui.label(
+                    egui::RichText::new(&exe_text)
+                        .font(theme::mono(12.0))
+                        .color(p.body),
+                );
+                ui.add_space(theme::SPACE_S);
+                guide_block(
+                    app,
+                    ui,
+                    &p,
+                    "1. Automatic install",
+                    &[
+                        "Press Download & install ReShade. EmblemWeave downloads the latest full add-on support setup from reshade.me and runs it for the fefw.exe path above with Vulkan selected.",
+                        "Approve the Windows administrator prompt. The setup registers the Vulkan layer and writes ReShade.ini beside fefw.exe.",
+                        "The silent install skips optional effect packs and add-ons. To choose them, press Set up ReShade… and run the setup window for the same fefw.exe.",
+                    ],
+                    None,
+                );
+                guide_block(
+                    app,
+                    ui,
+                    &p,
+                    "2. Manual install",
+                    &[
+                        "Open reshade.me/#download and download ReShade with full add-on support.",
+                        "Run the downloaded setup, click Browse, and choose the fefw.exe path shown above.",
+                        "Select Vulkan, choose the effect packs and add-ons you want, then finish the setup.",
+                    ],
+                    Some(("Open ReShade download page", RESHADE_DOWNLOAD_PAGE)),
+                );
+                guide_block(
+                    app,
+                    ui,
+                    &p,
+                    "3. Start the game",
+                    &[
+                        "Start the game from EmblemWeave and press Home to open ReShade's overlay.",
+                        "Keep presets, reshade-shaders and .addon64 files beside fefw.exe. The Load ReShade switch only disables the layer for this game.",
+                    ],
+                    None,
+                );
+                ui.add_space(theme::SPACE_S);
+                ui.horizontal_wrapped(|ui| {
+                    let game_dir = exe.as_ref().and_then(|p| p.parent());
+                    if widgets::button(
+                        ui,
+                        &p,
+                        "Open game folder",
+                        game_dir.is_some_and(|d| d.is_dir()),
+                    )
+                    .clicked()
+                    {
+                        if let Some(dir) = game_dir {
+                            if let Err(e) = crate::platform::open_folder(dir) {
+                                app.notify(
+                                    format!("The file manager did not open: {e}"),
+                                    Tone::Warn,
+                                );
+                            }
+                        }
+                    }
+                    if widgets::button(ui, &p, "ReShade website", true).clicked() {
+                        app.open_link(RESHADE_URL);
+                    }
+                });
+            },
+            |_| {},
+        );
+        if shown.close {
+            guide_open = false;
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(guide_id, guide_open));
     app.config.graphics.re_shade = re_shade;
 }
 
@@ -2261,6 +2389,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
         found < 3,
         |ui| {
             upscaler_line(
+                app,
                 ui,
                 &p,
                 if fsr_missing {
@@ -2281,6 +2410,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             upscaler_line(
+                app,
                 ui,
                 &p,
                 if dlss_missing {
@@ -2301,6 +2431,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             upscaler_line(
+                app,
                 ui,
                 &p,
                 if xess_missing { Tone::Bad } else { Tone::Ok },
@@ -2362,6 +2493,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                     );
                 ui.add_space(theme::SPACE_S);
                 guide_block(
+                        app,
                         ui,
                         &p,
                         "FSR 4.1.2 / 3.1 and FSR 3 frame generation",
@@ -2374,6 +2506,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                         Some(("Open FSR SDK releases", FSR_SDK_URL)),
                     );
                 guide_block(
+                        app,
                         ui,
                         &p,
                         "DLSS and DLSS Frame Generation",
@@ -2385,6 +2518,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                         Some(("Open Streamline releases", STREAMLINE_URL)),
                     );
                 guide_block(
+                        app,
                         ui,
                         &p,
                         "XeSS",
@@ -2417,6 +2551,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn upscaler_line(
+    app: &mut App,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     tone: Tone,
@@ -2444,7 +2579,7 @@ fn upscaler_line(
                 ))
                 .clicked()
             {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                app.open_link(url);
             }
         }
     });
@@ -2452,6 +2587,7 @@ fn upscaler_line(
 }
 
 fn guide_block(
+    app: &mut App,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     title: &str,
@@ -2467,7 +2603,9 @@ fn guide_block(
         ui.add(egui::Label::new(crate::i18n::text(*line).size(12.5).color(p.body)).wrap());
     }
     if let Some((text, url)) = link {
-        ui.hyperlink_to(text, url);
+        if ui.link(text).clicked() {
+            app.open_link(url);
+        }
     }
     ui.add_space(theme::SPACE_S);
 }

@@ -825,6 +825,14 @@ impl App {
         });
     }
 
+    /// Open an external link in the default browser and show a toast if the
+    /// system could not launch it.
+    pub fn open_link(&mut self, url: &str) {
+        if let Err(e) = crate::platform::open_url(url) {
+            self.notify(e, Tone::Bad);
+        }
+    }
+
     /// A toast that carries the action that answers it, and stays long enough to be used.
     /// Offer the one-click shader repair after a run whose log said draws had no translated
     /// shader. The sentence is the one `--play` reports, word for word, so a player who never opens

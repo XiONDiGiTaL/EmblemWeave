@@ -1334,11 +1334,142 @@ fn reshade_apps_contains(path: &Path, game: &Path) -> bool {
     false
 }
 
-/// Find a ReShade setup executable the user already downloaded. This is a
+const RESHADE_PAGE_URL: &str = "https://reshade.me/";
+const RESHADE_DOWNLOAD_PREFIX: &str = "https://reshade.me/downloads/";
+
+/// The latest full add-on support setup listed on reshade.me.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReshadeDownload {
+    pub version: String,
+    pub file_name: String,
+    pub url: String,
+}
+
+/// Read the full add-on support setup link from the ReShade download page.
+/// Only the official `https://reshade.me/downloads/` path is accepted.
+pub fn parse_reshade_download(html: &str) -> Result<ReshadeDownload, String> {
+    let re =
+        regex::Regex::new(r#"href="/downloads/(ReShade_Setup_[0-9][A-Za-z0-9._-]*_Addon\.exe)""#)
+            .map_err(|e| format!("reading the ReShade download link: {e}"))?;
+    let file_name = re.captures(html).map(|c| c[1].to_string()).ok_or_else(|| {
+        "the ReShade download page did not list a full add-on support setup".to_string()
+    })?;
+    let version = file_name
+        .strip_prefix("ReShade_Setup_")
+        .and_then(|s| s.strip_suffix("_Addon.exe"))
+        .unwrap_or_default()
+        .to_string();
+    if version.is_empty() {
+        return Err("the ReShade download link has no version".into());
+    }
+    Ok(ReshadeDownload {
+        url: format!("{RESHADE_DOWNLOAD_PREFIX}{file_name}"),
+        file_name,
+        version,
+    })
+}
+
+fn fetch_reshade_page() -> Result<String, String> {
+    let mut cmd = Command::new(crate::updater::system_tool("curl.exe"));
+    cmd.args([
+        "-fsSL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-time",
+        "30",
+        "-A",
+        concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
+        RESHADE_PAGE_URL,
+    ]);
+    let out = hidden(&mut cmd)
+        .output()
+        .map_err(|e| format!("running curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("could not read {RESHADE_PAGE_URL}: {err}"));
+    }
+    String::from_utf8(out.stdout)
+        .map_err(|_| "the ReShade download page was not valid UTF-8".into())
+}
+
+/// Ask reshade.me for the latest full add-on support setup URL.
+pub fn reshade_download_info() -> Result<ReshadeDownload, String> {
+    parse_reshade_download(&fetch_reshade_page()?)
+}
+
+fn looks_like_pe(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic).is_ok() && &magic == b"MZ"
+}
+
+/// Download the latest full add-on support ReShade setup into the launcher's
+/// cache. The file is checked to be a PE program before it is kept.
+pub fn download_reshade_setup() -> Result<(PathBuf, String), String> {
+    let info = reshade_download_info()?;
+    let dir = Config::dir()
+        .ok_or("the launcher's data folder is unavailable")?
+        .join("cache")
+        .join("reshade");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let dest = dir.join(&info.file_name);
+    let valid_size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) > 100_000;
+    if dest.is_file() && valid_size && looks_like_pe(&dest) {
+        return Ok((dest, info.version));
+    }
+    let part = dir.join(format!("{}.part", info.file_name));
+    let _ = std::fs::remove_file(&part);
+    let mut cmd = Command::new(crate::updater::system_tool("curl.exe"));
+    cmd.args([
+        "-fsSL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-time",
+        "300",
+        "--max-filesize",
+        "67108864",
+        "-A",
+        concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
+        "-o",
+    ]);
+    cmd.arg(&part).arg(&info.url);
+    let out = hidden(&mut cmd)
+        .output()
+        .map_err(|e| format!("running curl: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&part);
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("downloading {} failed: {err}", info.url));
+    }
+    let size = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if size <= 100_000 || !looks_like_pe(&part) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "the file downloaded from {} is not a ReShade setup program",
+            info.url
+        ));
+    }
+    let _ = std::fs::remove_file(&dest);
+    std::fs::rename(&part, &dest).map_err(|e| format!("keeping {}: {e}", dest.display()))?;
+    Ok((dest, info.version))
+}
+
+/// Find a ReShade setup executable the user already downloaded, preferring the
+/// launcher's own cache and the full add-on support build. This is a
 /// convenience only: the Graphics page also opens a file picker, because the
 /// user may keep installers on another drive.
 pub fn find_reshade_setup() -> Option<PathBuf> {
     let mut dirs = Vec::new();
+    if let Some(cache) = Config::dir().map(|d| d.join("cache").join("reshade")) {
+        dirs.push(cache);
+    }
     if let Some(home) = std::env::var_os("USERPROFILE") {
         let home = PathBuf::from(home);
         dirs.push(home.join("Downloads"));
@@ -1347,6 +1478,7 @@ pub fn find_reshade_setup() -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         dirs.push(cwd);
     }
+    let mut candidates = Vec::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -1359,11 +1491,37 @@ pub fn find_reshade_setup() -> Option<PathBuf> {
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             if name.starts_with("reshade_setup") && name.ends_with(".exe") {
-                return Some(path);
+                candidates.push(path);
             }
         }
     }
-    None
+    candidates.sort_by_key(|path| {
+        let addon = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase().contains("_addon"))
+            .unwrap_or(false);
+        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        std::cmp::Reverse((addon, modified))
+    });
+    candidates.into_iter().next()
+}
+
+/// The setup writes ReShade.ini when it finishes, with the overlay key set to
+/// Home and `ForceShortcutModifiers=1` beside it, which makes that key do
+/// nothing. Catch the file as it appears and put the modifier rule back, so the
+/// first launch already answers Home.
+fn watch_reshade_ini(exe: &Path) {
+    if let Some(dir) = exe.parent() {
+        let ini = dir.join("ReShade.ini");
+        std::thread::spawn(move || {
+            for _ in 0..240 {
+                if ini.is_file() && allow_plain_shortcuts(&ini) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
+    }
 }
 
 /// Launch ReShade's official setup tool for this game's Vulkan executable. The
@@ -1385,22 +1543,38 @@ pub fn launch_reshade_setup(setup: &Path) -> Result<(), String> {
     setup_cmd
         .spawn()
         .map_err(|e| format!("starting {}: {e}", setup.display()))?;
-    // The setup writes ReShade.ini when it finishes, with the overlay key set to
-    // Home and `ForceShortcutModifiers=1` beside it, which makes that key do
-    // nothing. Catch the file as it appears and put the modifier rule back, so the
-    // first launch already answers Home.
-    if let Some(dir) = exe.parent() {
-        let ini = dir.join("ReShade.ini");
-        std::thread::spawn(move || {
-            for _ in 0..240 {
-                if ini.is_file() && allow_plain_shortcuts(&ini) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            }
-        });
-    }
+    watch_reshade_ini(&exe);
     Ok(())
+}
+
+/// Run the downloaded setup with `--headless` for this build's Vulkan
+/// executable. ReShade's setup still asks Windows for administrator approval
+/// when it registers the layer; it installs the layer and ReShade.ini without
+/// showing its wizard. Optional effect packs and add-ons are chosen with the
+/// guided setup window instead.
+pub fn launch_reshade_setup_silent(setup: &Path) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("ReShade's setup program is a Windows installer; install ReShade's Vulkan layer with your distribution's package on this system".into());
+    }
+    if !setup.is_file() {
+        return Err(format!("{} is not there", setup.display()));
+    }
+    let root = root().ok_or("the engine was not found")?;
+    let exe = game_exe(&root);
+    if !exe.is_file() {
+        return Err("the game is not built yet: build it before setting up ReShade".into());
+    }
+    let mut setup_cmd = Command::new(setup);
+    setup_cmd.arg(&exe).args(["--api", "vulkan", "--headless"]);
+    hidden(&mut setup_cmd);
+    setup_cmd
+        .spawn()
+        .map_err(|e| format!("starting {}: {e}", setup.display()))?;
+    watch_reshade_ini(&exe);
+    Ok(format!(
+        "ReShade setup started in silent mode for {}. Approve the Windows administrator prompt if shown; the ReShade status below updates when it finishes.",
+        exe.display()
+    ))
 }
 
 /// ReShade 6.8 starts a new `ReShade.ini` with `ForceShortcutModifiers=1`, which
@@ -10691,6 +10865,24 @@ mod tests {
         assert!(!allow_plain_shortcuts(&dir.join("absent.ini")));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_reshade_download_page_yields_the_latest_addon_setup() {
+        let html = r#"<a href="/downloads/ReShade_Setup_6.9.0.exe">Download ReShade 6.9.0</a>
+            <a href="/downloads/ReShade_Setup_6.9.0_Addon.exe">Download ReShade 6.9.0 with full add-on support</a>"#;
+        let info = parse_reshade_download(html).unwrap();
+        assert_eq!(info.version, "6.9.0");
+        assert_eq!(info.file_name, "ReShade_Setup_6.9.0_Addon.exe");
+        assert_eq!(
+            info.url,
+            "https://reshade.me/downloads/ReShade_Setup_6.9.0_Addon.exe"
+        );
+        assert!(parse_reshade_download("<html>no download here</html>").is_err());
+        assert!(parse_reshade_download(
+            r#"<a href="https://evil.example/downloads/ReShade_Setup_6.9.0_Addon.exe">x</a>"#
+        )
+        .is_err());
     }
 
     fn probe_line(

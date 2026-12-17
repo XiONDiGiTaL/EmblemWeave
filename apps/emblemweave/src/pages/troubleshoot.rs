@@ -685,14 +685,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &p, "Open Troubleshooting", true).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                app.open_link(
                     "https://github.com/XiONDiGiTaL/EmblemWeave/blob/main/docs/TROUBLESHOOTING.md",
-                ));
+                );
             }
             if widgets::button(ui, &p, "Open the issue tracker", true).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(
-                    "https://github.com/XiONDiGiTaL/EmblemWeave/issues",
-                ));
+                app.open_link("https://github.com/XiONDiGiTaL/EmblemWeave/issues");
             }
         });
     });

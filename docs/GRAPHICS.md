@@ -113,7 +113,7 @@ reported slow, so use the log's decoder line and a frame-time capture to compare
 | DLSS Frame Generation | Implemented, untested here | Streamline frame generation needs `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` and `NvLowLatencyVk.dll`, an RTX 40 class GPU and hardware-accelerated GPU scheduling. The engine has the path and detects the files; this project has not run it on RTX 40 hardware. |
 | XeSS Frame Generation | Not integrated | Separate SDK capability from XeSS Super Resolution; needs its own inputs and validation. |
 | OptiScaler | Incompatible as designed | It redirects an upscaler interface a game already calls (DLSS/FSR/XeSS shims). This engine calls FidelityFX, Streamline and XeSS directly, so there is no vendor interface to intercept, and DLL replacement would be an unsupported hook. |
-| ReShade | Optional external tool, launcher-managed | The Graphics page detects the 64-bit Vulkan layer in `%ProgramData%\ReShade`, checks this build's entry in `ReShadeApps.ini`, opens the official setup tool for `fefw.exe` with `--api vulkan`, and can disable the layer for this game only. ReShade is not bundled or silently installed. Its own overlay applies shaders on the presented swap chain; depth-dependent effects depend on the depth resources the engine exposes and are not guaranteed. |
+| ReShade | Optional external tool, launcher-managed | The Graphics page detects the 64-bit Vulkan layer in `%ProgramData%\ReShade`, checks this build's entry in `ReShadeApps.ini`, offers a setup guide, downloads the latest official full add-on support setup from `reshade.me`, and can install it silently for this build's `fefw.exe` or open the guided setup with `--api vulkan`. It can disable the layer for this game only. ReShade is not bundled. Its own overlay applies shaders on the presented swap chain; depth-dependent effects depend on the depth resources the engine exposes and are not guaranteed. |
 | vkBasalt | Optional external tool, untested | Same reasoning as ReShade; a presentation-time Vulkan layer, no engine integration. |
 | Other spatial sharpeners | Reusable only with a clean pass | The engine already has FSR 1 and NIS sharpening; a second post chain on top would duplicate work. |
 
@@ -126,7 +126,7 @@ reported slow, so use the log's decoder line and a frame-time capture to compare
   `runtime/third_party/ffmpeg/`. The release also ships the FFmpeg 8.1 GPL shared DLLs in `upscalers\ffmpeg`; they are
   loaded at run time, not linked. Their GPLv3 text, source links and SHA-256 hashes are beside them. Unlike the AMD,
   NVIDIA and Intel upscaler DLLs, these three files are redistributable and need no vendor download.
-- ReShade: its own license; it stays a separate download the user installs. EmblemWeave opens the official setup and never ships ReShade binaries or shader files.
+- ReShade: its own license; it stays a separate download the user installs. EmblemWeave downloads the official setup and never ships ReShade binaries or shader files.
 - vkBasalt: its own license; not integrated.
 
 ## ReShade (optional)
@@ -134,8 +134,10 @@ reported slow, so use the log's decoder line and a frame-time capture to compare
 Verified end to end with the Add-on build of ReShade 6.8.0 and this build of the engine: the layer loads, the overlay
 opens, and the launcher's switch keeps it out of the game process.
 
-1. On **Graphics**, expand **ReShade (optional)** and press **Set up ReShade…**. Choose the official setup executable if the
-   launcher does not find it in your Downloads or Desktop folder.
+1. On **Graphics**, expand **ReShade (optional)**. Press **Download & install ReShade** to fetch the latest official
+   full add-on support setup from `https://reshade.me/#download` and run it for this build's `fefw.exe` in silent mode,
+   or press **Setup guide** for the exact `fefw.exe` path, manual steps and the same automatic install button. The
+   guided **Set up ReShade…** button opens the setup window if you want to choose effect packs and add-ons.
 2. The setup opens with this build's `fefw.exe` and the Vulkan API already selected. Use the **Add-on** build when you
    want `.addon64` add-ons; choose the effect packs you want. Windows asks for administrator approval when the setup
    registers the Vulkan layer and writes `ReShadeApps.ini`. The same install from a console, with no window, is

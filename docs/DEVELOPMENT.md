@@ -61,12 +61,14 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
   presented fps on an RX 7900 XT. The Graphics page has a one-press AMD preset: it selects FSR 4.1.2 when AMD's SDK 2.4 loader pair is installed, FSR 3.1 otherwise, plus FSR 3 frame generation when its v1.1.4 DLL is present.
 - Optional **ReShade**, verified end to end with the Add-on build of 6.8.0: the layer loads into the game, the overlay
   opens with `Home`, and the launcher's switch keeps it out of the game process. The launcher detects the 64-bit Vulkan
-  layer, checks this build in `ReShadeApps.ini`, opens the official setup for `fefw.exe` with Vulkan preselected, and
-  clears the modifier rule 6.8 adds to the overlay key. ReShade stays a separate user install; the add-on build supports
-  `.addon64` files and user presets.
-  Expand **ReShade (optional)** on Graphics, press **Set up ReShade…**, select the Add-on build if you use add-ons, and
-  install the effect packs you want. Put presets, shader packs and `.addon64` files beside `fefw.exe`; press `Home` in
-  game for the overlay. The **Load ReShade** switch disables the layer for this game without uninstalling it.
+  layer, checks this build in `ReShadeApps.ini`, offers a setup guide, can download and silently install the latest
+  official full add-on support setup from `reshade.me` for `fefw.exe`, opens the guided setup with Vulkan preselected,
+  and clears the modifier rule 6.8 adds to the overlay key. ReShade stays a separate user install; the add-on build
+  supports `.addon64` files and user presets.
+  Expand **ReShade (optional)** on Graphics and press **Download & install ReShade**, or press **Setup guide** for the
+  exact `fefw.exe` path and manual steps. Use **Set up ReShade…** if you want to choose effect packs and add-ons during
+  setup. Put presets, shader packs and `.addon64` files beside `fefw.exe`; press `Home` in game for the overlay. The
+  **Load ReShade** switch disables the layer for this game without uninstalling it.
 - The evaluation of further options (the DX12 FSR 4 shader overrides, OptiScaler, vkBasalt) and their status are in
   [GRAPHICS.md](GRAPHICS.md).
 
