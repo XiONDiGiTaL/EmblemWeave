@@ -313,7 +313,82 @@ fn physical_cores() -> Option<usize> {
     (cores > 0).then_some(cores)
 }
 
-#[cfg(not(windows))]
+/// Linux exposes each logical CPU's package and core id in `/proc/cpuinfo`
+/// (x86) and in `/sys/devices/system/cpu/cpu*/topology/` (all architectures).
+/// Counting unique `(physical id, core id)` pairs avoids treating SMT siblings
+/// as separate physical cores.
+#[cfg(target_os = "linux")]
+fn physical_cores() -> Option<usize> {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|text| parse_cpuinfo_cores(&text))
+        .or_else(sysfs_physical_cores)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn parse_cpuinfo_cores(text: &str) -> Option<usize> {
+    let mut cores = HashSet::new();
+    let mut package = 0u32;
+    let mut core: Option<u32> = None;
+    let mut flush = |package: u32, core: &mut Option<u32>, cores: &mut HashSet<(u32, u32)>| {
+        if let Some(id) = core.take() {
+            cores.insert((package, id));
+        }
+    };
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            if line.trim().is_empty() {
+                flush(package, &mut core, &mut cores);
+                package = 0;
+            }
+            continue;
+        };
+        match key.trim() {
+            "physical id" => {
+                if let Ok(v) = value.trim().parse() {
+                    package = v;
+                }
+            }
+            "core id" => {
+                if let Ok(v) = value.trim().parse() {
+                    core = Some(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(package, &mut core, &mut cores);
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn sysfs_physical_cores() -> Option<usize> {
+    let entries = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
+    let mut cores = HashSet::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("cpu") || !name[3..].chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let topology = entry.path().join("topology");
+        let read_id = |file: &str| {
+            std::fs::read_to_string(topology.join(file))
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        let core_id = std::fs::read_to_string(topology.join("core_id"))
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok());
+        if let Some(core_id) = core_id {
+            cores.insert((read_id("physical_package_id"), core_id));
+        }
+    }
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn physical_cores() -> Option<usize> {
     None
 }
@@ -322,6 +397,9 @@ fn physical_cores() -> Option<usize> {
 pub struct Display {
     pub resolution: Option<(i32, i32)>,
     pub refresh_hz: Option<i32>,
+    pub output: Option<String>,
+    pub vrr: Option<String>,
+    pub hdr: Option<bool>,
 }
 
 #[cfg(windows)]
@@ -342,14 +420,190 @@ fn primary_display() -> Display {
     Display {
         resolution: (w > 0 && h > 0).then_some((w, h)),
         refresh_hz: refresh,
+        output: None,
+        vrr: None,
+        hdr: None,
     }
 }
 
-#[cfg(not(windows))]
+/// KDE Plasma's `kscreen-doctor -o` reports the active output, current mode,
+/// scaling-independent geometry, VRR mode and HDR state on Wayland. The parser
+/// is pure so fixtures can cover multiple outputs and the `*` current-mode
+/// marker. If the tool is missing or fails, sysfs DRM connector data is used.
+#[cfg(target_os = "linux")]
+fn primary_display() -> Display {
+    let from_kscreen = std::process::Command::new("kscreen-doctor")
+        .arg("-o")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|text| parse_kscreen_output(&text));
+    from_kscreen.unwrap_or_else(sysfs_display)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn parse_kscreen_output(text: &str) -> Option<Display> {
+    #[derive(Default)]
+    struct Block {
+        name: String,
+        enabled: bool,
+        connected: bool,
+        priority: u32,
+        geometry: Option<(i32, i32)>,
+        current_mode: Option<(i32, i32, i32)>,
+        vrr: Option<String>,
+        hdr: Option<bool>,
+    }
+    let sanitize = |line: &str| strip_ansi(line);
+    let mut blocks: Vec<Block> = Vec::new();
+    for raw in text.lines() {
+        let line = sanitize(raw);
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Output:") {
+            let mut parts = rest.split_whitespace();
+            let _index = parts.next();
+            let name = parts.next().unwrap_or("output").to_string();
+            let mut block = Block {
+                name,
+                ..Block::default()
+            };
+            // The output name is followed by a UUID; keep only the connector.
+            blocks.push(std::mem::take(&mut block));
+        }
+        let Some(block) = blocks.last_mut() else {
+            continue;
+        };
+        if trimmed == "enabled" {
+            block.enabled = true;
+        } else if trimmed == "connected" {
+            block.connected = true;
+        } else if let Some(rest) = trimmed.strip_prefix("priority ") {
+            block.priority = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = trimmed.strip_prefix("Geometry:") {
+            if let Some(size) = rest.split_whitespace().nth(1) {
+                if let Some((w, h)) = size.split_once('x') {
+                    block.geometry = Some((w.parse().ok()?, h.parse().ok()?));
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("Modes:") {
+            if let Some(mode) = rest
+                .split_whitespace()
+                .find_map(|part| part.strip_suffix('*'))
+            {
+                let mode = mode.rsplit_once(':').map(|(_, m)| m).unwrap_or(mode);
+                let (size, hz) = mode.split_once('@')?;
+                let (w, h) = size.split_once('x')?;
+                let hz = hz.parse::<f64>().ok()? as i32;
+                block.current_mode = Some((w.parse().ok()?, h.parse().ok()?, hz));
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("Vrr:") {
+            let value = rest.trim();
+            if !value.is_empty() && !value.eq_ignore_ascii_case("incapable") {
+                block.vrr = Some(value.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("HDR:") {
+            match rest.trim().to_ascii_lowercase().as_str() {
+                "enabled" => block.hdr = Some(true),
+                "disabled" => block.hdr = Some(false),
+                _ => {}
+            }
+        }
+    }
+    // KDE numbers priority with 1 as the primary output.
+    let pick = blocks
+        .iter()
+        .filter(|b| b.enabled && b.connected && b.priority > 0)
+        .min_by_key(|b| b.priority)
+        .or_else(|| blocks.iter().find(|b| b.enabled && b.connected));
+    let b = pick?;
+    let (resolution, refresh_hz) = match b.current_mode {
+        Some((w, h, hz)) => (Some((w, h)), Some(hz)),
+        None => (b.geometry, None),
+    };
+    Some(Display {
+        resolution,
+        refresh_hz,
+        output: Some(b.name.clone()),
+        vrr: b.vrr.clone(),
+        hdr: b.hdr,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn sysfs_display() -> Display {
+    let mut output = None;
+    let mut resolution = None;
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return Display {
+            resolution: None,
+            refresh_hz: None,
+            output: None,
+            vrr: None,
+            hdr: None,
+        };
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("card") || !name.contains('-') || name.contains("Writeback") {
+            continue;
+        }
+        let connected = std::fs::read_to_string(entry.path().join("status"))
+            .map(|s| s.trim() == "connected")
+            .unwrap_or(false);
+        if !connected {
+            continue;
+        }
+        if let Some(mode) = std::fs::read_to_string(entry.path().join("modes"))
+            .ok()
+            .and_then(|text| {
+                text.lines().find_map(|line| {
+                    let (w, h) = line.trim().split_once('x')?;
+                    Some((w.parse().ok()?, h.parse().ok()?))
+                })
+            })
+        {
+            output = name.split_once('-').map(|(_, rest)| rest.to_string());
+            resolution = Some(mode);
+            break;
+        }
+    }
+    Display {
+        resolution,
+        refresh_hz: None,
+        output,
+        vrr: None,
+        hdr: None,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn primary_display() -> Display {
     Display {
         resolution: None,
         refresh_hz: None,
+        output: None,
+        vrr: None,
+        hdr: None,
     }
 }
 
@@ -398,11 +652,89 @@ pub fn storage_facts(path: &Path) -> Option<StorageFacts> {
             total_mb: total / (1024 * 1024),
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let probe = path
+            .ancestors()
+            .find(|p| p.exists())
+            .unwrap_or(path)
+            .to_path_buf();
+        let c_path = std::ffi::CString::new(probe.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let ok = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        if ok != 0 || stat.f_blocks == 0 {
+            return None;
+        }
+        let block = if stat.f_frsize > 0 {
+            stat.f_frsize as u64
+        } else {
+            stat.f_bsize as u64
+        };
+        let total_mb = (stat.f_blocks as u64).saturating_mul(block) / (1024 * 1024);
+        let free_mb = (stat.f_bavail as u64).saturating_mul(block) / (1024 * 1024);
+        let resolved = std::fs::canonicalize(&probe).unwrap_or(probe);
+        let volume = std::fs::read_to_string("/proc/self/mountinfo")
+            .ok()
+            .and_then(|text| mount_point_for(resolved.to_str()?, &text))
+            .unwrap_or_else(|| "/".to_string());
+        return Some(StorageFacts {
+            volume,
+            free_mb,
+            total_mb,
+        });
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = path;
         None
     }
+}
+
+/// Linux mount points are the fifth field of each `/proc/self/mountinfo` line;
+/// spaces and other characters are octal-escaped. Match the longest mount point
+/// that prefixes the path, so `/home` wins over `/`.
+#[cfg(any(test, target_os = "linux"))]
+fn mount_point_for(path: &str, mountinfo: &str) -> Option<String> {
+    fn unescape(field: &str) -> String {
+        let bytes = field.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 3 < bytes.len() {
+                let digits = &field[i + 1..i + 4];
+                if let Ok(value) = u8::from_str_radix(digits, 8) {
+                    out.push(value);
+                    i += 4;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let mut best: Option<String> = None;
+    for line in mountinfo.lines() {
+        let mut fields = line.split_whitespace();
+        let _id = fields.next()?;
+        let _parent = fields.next()?;
+        let _major_minor = fields.next()?;
+        let _root = fields.next()?;
+        let Some(mount) = fields.next() else {
+            continue;
+        };
+        let mount = unescape(mount);
+        let matches = path == mount
+            || (mount == "/" && path.starts_with('/'))
+            || path
+                .strip_prefix(&mount)
+                .is_some_and(|rest| rest.starts_with('/'));
+        if matches && best.as_ref().is_none_or(|b| mount.len() > b.len()) {
+            best = Some(mount);
+        }
+    }
+    best
 }
 
 #[derive(Debug, Clone)]
@@ -2273,6 +2605,9 @@ mod tests {
             display: Display {
                 resolution: None,
                 refresh_hz: None,
+                output: None,
+                vrr: None,
+                hdr: None,
             },
             storage: None,
             pressure: Pressure::default(),
@@ -2662,6 +2997,9 @@ mod tests {
             display: Display {
                 resolution: None,
                 refresh_hz: None,
+                output: None,
+                vrr: None,
+                hdr: None,
             },
             storage: None,
             pressure: Pressure::default(),
@@ -2685,6 +3023,49 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn prints_linux_system_profile() {
+        let cpu = probe_cpu();
+        println!(
+            "cpu: {} / {} physical {:?} logical {} / build {}",
+            cpu.brand, cpu.architecture, cpu.physical, cpu.logical, cpu.build
+        );
+        let mem = memory::snapshot();
+        println!(
+            "memory: installed {:?} MB total {:?} MB available {:?} MB commit {:?}/{:?}",
+            mem.installed_mb,
+            mem.total_mb,
+            mem.available_mb,
+            mem.commit_free_mb,
+            mem.commit_limit_mb
+        );
+        let display = primary_display();
+        println!(
+            "display: {:?} @ {:?} Hz output {:?} vrr {:?} hdr {:?}",
+            display.resolution, display.refresh_hz, display.output, display.vrr, display.hdr
+        );
+        let storage = storage_facts(Path::new("."));
+        println!("storage: {storage:?}");
+        let mut config = Config::default();
+        config.graphics.gpu = "automatic".into();
+        let profile = probe(&config);
+        for gpu in &profile.gpus {
+            println!(
+                "gpu: {} / {} / {} / driver {} / vram {} MB",
+                gpu.device.name, gpu.vendor, gpu.api_version, gpu.driver, gpu.device.vram_mb
+            );
+        }
+        let direct = crate::gpu::profiles();
+        println!("direct Vulkan scan: {} adapter(s)", direct.len());
+        for gpu in &direct {
+            println!(
+                "gpu: {} / {} / {} / driver {} / vram {} MB",
+                gpu.device.name, gpu.vendor, gpu.api_version, gpu.driver, gpu.device.vram_mb
+            );
+        }
+    }
+
+    #[test]
     fn backup_round_trips_graphics_and_performance() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("backup.json");
@@ -2699,6 +3080,57 @@ mod tests {
         config.performance = b.performance;
         assert!((config.graphics.render_scale - 0.72).abs() < 0.001);
         assert_eq!(config.performance.tex_prep_mb, 333);
+    }
+
+    #[test]
+    fn linux_cpuinfo_counts_unique_cores_not_smt_siblings() {
+        let text = "processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 1\nphysical id\t: 0\ncore id\t\t: 8\n\nprocessor\t: 2\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 3\nphysical id\t: 0\ncore id\t\t: 8\n";
+        assert_eq!(parse_cpuinfo_cores(text), Some(2));
+        assert_eq!(
+            parse_cpuinfo_cores("processor\t: 0\nmodel name\t: ARM\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn kscreen_parser_reads_primary_current_mode_and_vrr() {
+        let text = "Output: 1 DP-2 deadbeef\n\tenabled\n\tconnected\n\tpriority 2\n\tModes: 1:1920x1080@60.00* 2:2560x1440@144.00 \n\tGeometry: 0,0 1920x1080\n\tVrr: Automatic\n\tHDR: disabled\nOutput: 2 DP-1 cafebabe\n\tenabled\n\tconnected\n\tpriority 1\n\tModes: 1:2560x1440@59.95 2:2560x1440@180.00*\n\tGeometry: 0,0 2560x1440\n\tVrr: Automatic\n\tHDR: disabled\n";
+        let display = parse_kscreen_output(text).unwrap();
+        assert_eq!(display.output.as_deref(), Some("DP-1"));
+        assert_eq!(display.resolution, Some((2560, 1440)));
+        assert_eq!(display.refresh_hz, Some(180));
+        assert_eq!(display.vrr.as_deref(), Some("Automatic"));
+        assert_eq!(display.hdr, Some(false));
+    }
+
+    #[test]
+    fn kscreen_parser_strips_ansi_colors() {
+        let text = "\x1b[01;32mOutput: \x1b[0;0m1 DP-1 uuid\n\t\x1b[01;32menabled\x1b[0;0m\n\t\x1b[01;32mconnected\x1b[0;0m\n\t\x1b[01;32mpriority 1\x1b[0;0m\n\t\x1b[01;34mModes: \x1b[0;0m 1:\x1b[01;32m2560x1440@180.00*\x1b[0;0m\n\t\x1b[01;33mGeometry: \x1b[0;0m0,0 2560x1440\n\t\x1b[01;33mVrr: \x1b[0;0mAutomatic\n\tHDR: disabled\n";
+        let display = parse_kscreen_output(text).unwrap();
+        assert_eq!(display.output.as_deref(), Some("DP-1"));
+        assert_eq!(display.resolution, Some((2560, 1440)));
+        assert_eq!(display.refresh_hz, Some(180));
+        assert_eq!(display.vrr.as_deref(), Some("Automatic"));
+    }
+
+    #[test]
+    fn kscreen_parser_ignores_disconnected_outputs() {
+        let text = "Output: 1 DP-1 deadbeef\n\tenabled\n\tdisconnected\n\tpriority 1\n\tModes: 1:2560x1440@180.00*\n\tGeometry: 0,0 2560x1440\n";
+        assert!(parse_kscreen_output(text).is_none());
+    }
+
+    #[test]
+    fn mountinfo_uses_the_longest_matching_mount_and_unescapes_spaces() {
+        let text = "10 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n20 10 8:2 / /home rw,relatime - ext4 /dev/sda2 rw\n30 20 8:3 / /home/user/My\\040Drive rw - ext4 /dev/sda3 rw\n";
+        assert_eq!(
+            mount_point_for("/home/user/game", text).as_deref(),
+            Some("/home")
+        );
+        assert_eq!(
+            mount_point_for("/home/user/My Drive/game", text).as_deref(),
+            Some("/home/user/My Drive")
+        );
+        assert_eq!(mount_point_for("/srv/game", text).as_deref(), Some("/"));
     }
 
     #[test]

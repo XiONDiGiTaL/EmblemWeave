@@ -251,12 +251,13 @@ pub fn set_for_capture(devices: Vec<Device>) -> bool {
     true
 }
 
-#[cfg(windows)]
 mod platform {
     use super::{enumerate_retry, Device, Heap, Profile, VK_SUCCESS};
     use std::ffi::c_void;
     use std::ptr;
-    use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+    #[cfg(windows)]
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    #[cfg(windows)]
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
     type VkInstance = *mut c_void;
@@ -264,7 +265,9 @@ mod platform {
 
     const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
     const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
+    const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2: u32 = 1000059006;
     const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2: u32 = 1000059006;
+    const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES: u32 = 1000196000;
     const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT: u32 = 1000237000;
     const VK_API_VERSION_1_0: u32 = 1 << 22;
     const VK_API_VERSION_1_3: u32 = (1 << 22) | (3 << 12);
@@ -350,6 +353,23 @@ mod platform {
         memory_properties: VkPhysicalDeviceMemoryProperties,
     }
 
+    #[repr(C)]
+    struct VkPhysicalDeviceDriverProperties {
+        s_type: u32,
+        p_next: *mut c_void,
+        driver_id: u32,
+        driver_name: [u8; 256],
+        driver_info: [u8; 256],
+        conformance_version: [u8; 4],
+    }
+
+    #[repr(C)]
+    struct VkPhysicalDeviceProperties2 {
+        s_type: u32,
+        p_next: *mut c_void,
+        properties: VkPhysicalDeviceProperties,
+    }
+
     type CreateInstance = unsafe extern "system" fn(
         *const VkInstanceCreateInfo,
         *const c_void,
@@ -364,6 +384,8 @@ mod platform {
         unsafe extern "system" fn(VkPhysicalDevice, *mut VkPhysicalDeviceMemoryProperties);
     type GetPhysicalDeviceMemoryProperties2 =
         unsafe extern "system" fn(VkPhysicalDevice, *mut VkPhysicalDeviceMemoryProperties2);
+    type GetPhysicalDeviceProperties2 =
+        unsafe extern "system" fn(VkPhysicalDevice, *mut VkPhysicalDeviceProperties2);
     type EnumerateDeviceExtensionProperties = unsafe extern "system" fn(
         VkPhysicalDevice,
         *const u8,
@@ -452,20 +474,45 @@ mod platform {
     }
 
     pub fn profiles() -> Vec<Profile> {
-        let dll: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
+        #[cfg(windows)]
         unsafe {
+            let dll: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
             let lib = LoadLibraryW(dll.as_ptr());
             if lib.is_null() {
                 return Vec::new();
             }
-            let out = read_profiles(lib);
+            let out = read_profiles(|name| {
+                let ptr = GetProcAddress(lib, name.as_ptr());
+                (!ptr.is_null()).then_some(ptr as *const c_void)
+            });
             FreeLibrary(lib);
             out
         }
+        #[cfg(target_os = "linux")]
+        unsafe {
+            let open =
+                |name: &[u8]| libc::dlopen(name.as_ptr().cast(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+            let mut lib = open(b"libvulkan.so.1\0");
+            if lib.is_null() {
+                lib = open(b"libvulkan.so\0");
+            }
+            if lib.is_null() {
+                return Vec::new();
+            }
+            let out = read_profiles(|name| {
+                let ptr = libc::dlsym(lib, name.as_ptr().cast());
+                (!ptr.is_null()).then_some(ptr as *const c_void)
+            });
+            libc::dlclose(lib);
+            out
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            Vec::new()
+        }
     }
 
-    unsafe fn read_profiles(lib: HMODULE) -> Vec<Profile> {
-        let sym = |name: &[u8]| GetProcAddress(lib, name.as_ptr()).map(|f| f as *const c_void);
+    unsafe fn read_profiles(sym: impl Fn(&[u8]) -> Option<*const c_void>) -> Vec<Profile> {
         let Some(create) = sym(b"vkCreateInstance\0") else {
             return Vec::new();
         };
@@ -486,6 +533,9 @@ mod platform {
         let query_memory = sym(b"vkGetPhysicalDeviceMemoryProperties2\0")
             .or_else(|| sym(b"vkGetPhysicalDeviceMemoryProperties2KHR\0"))
             .map(|f| std::mem::transmute::<*const c_void, GetPhysicalDeviceMemoryProperties2>(f));
+        let query_properties = sym(b"vkGetPhysicalDeviceProperties2\0")
+            .or_else(|| sym(b"vkGetPhysicalDeviceProperties2KHR\0"))
+            .map(|f| std::mem::transmute::<*const c_void, GetPhysicalDeviceProperties2>(f));
         let create: CreateInstance = std::mem::transmute(create);
         let destroy: DestroyInstance = std::mem::transmute(destroy);
         let enumerate: EnumeratePhysicalDevices = std::mem::transmute(enumerate);
@@ -499,7 +549,7 @@ mod platform {
             application_version: 0,
             p_engine_name: b"EmblemWeave\0".as_ptr(),
             engine_version: 0,
-            api_version: VK_API_VERSION_1_0,
+            api_version: VK_API_VERSION_1_3,
         };
         let info = VkInstanceCreateInfo {
             s_type: VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -567,6 +617,29 @@ mod platform {
                 .iter()
                 .any(|e| e.eq_ignore_ascii_case("VK_KHR_video_decode_av1"));
             let vendor_id = props.vendor_id;
+            let mut driver_name = String::new();
+            let mut driver_info = String::new();
+            if let Some(query) = query_properties {
+                let mut dp: VkPhysicalDeviceDriverProperties = std::mem::zeroed();
+                dp.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+                let mut p2: VkPhysicalDeviceProperties2 = std::mem::zeroed();
+                p2.s_type = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+                p2.p_next = &mut dp as *mut _ as *mut c_void;
+                query(dev, &mut p2);
+                driver_name = c_name(&dp.driver_name);
+                driver_info = c_name(&dp.driver_info);
+            }
+            let driver = if cfg!(target_os = "linux") && !driver_info.is_empty() {
+                if driver_name.is_empty() {
+                    driver_info.clone()
+                } else {
+                    format!("{driver_name} · {driver_info}")
+                }
+            } else if cfg!(target_os = "linux") && !driver_name.is_empty() {
+                driver_name.clone()
+            } else {
+                driver_version(vendor_id, props.driver_version)
+            };
             out.push(Profile {
                 device: Device {
                     name,
@@ -578,7 +651,7 @@ mod platform {
                 vendor_id,
                 device_id: props.device_id,
                 api_version: api_version(props.api_version),
-                driver: driver_version(vendor_id, props.driver_version),
+                driver,
                 extensions: ext,
                 heaps,
             });
@@ -768,16 +841,7 @@ mod enumeration_tests {
     }
 }
 
-#[cfg(not(windows))]
-mod platform {
-    use super::Profile;
-
-    pub fn profiles() -> Vec<Profile> {
-        Vec::new()
-    }
-}
-
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

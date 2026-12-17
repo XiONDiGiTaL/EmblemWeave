@@ -1,7 +1,8 @@
 //! Memory facts and the Low Memory graphics profile.
 //!
-//! The facts come from Windows (installed and available physical memory, the
-//! commit limit) and from the engine's last `fefw.log` (the GPU it picked,
+//! The facts come from the host (installed and available physical memory; on
+//! Windows also the commit limit) and from the engine's last `fefw.log` (the
+//! GPU it picked,
 //! whether it is integrated and sharing system memory, its device-local heap
 //! and the OS video-memory budget). A log line is evidence, not a guarantee:
 //! when the GPU is not in the log, the profile still works but the shared-memory
@@ -85,7 +86,69 @@ fn platform_memory() -> (
     }
 }
 
-#[cfg(not(windows))]
+/// Linux reports physical memory in `/proc/meminfo`. `MemTotal` is the
+/// kernel-usable physical RAM (reserved BIOS/kernel pages are excluded), so it
+/// is used for both installed and total. `MemAvailable` includes reclaimable
+/// page cache; when older kernels omit it, `MemFree + Buffers + Cached` is a
+/// conservative fallback. Linux uses overcommit accounting rather than the
+/// Windows commit limit, so the commit fields stay unknown.
+#[cfg(target_os = "linux")]
+fn platform_memory() -> (
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+) {
+    let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    parse_meminfo(&text)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn parse_meminfo(
+    text: &str,
+) -> (
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+) {
+    let mut mem_total_kb = None;
+    let mut mem_available_kb = None;
+    let mut mem_free_kb = None;
+    let mut buffers_kb = 0u64;
+    let mut cached_kb = 0u64;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(kb) = value
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        match key.trim() {
+            "MemTotal" => mem_total_kb = Some(kb),
+            "MemAvailable" => mem_available_kb = Some(kb),
+            "MemFree" => mem_free_kb = Some(kb),
+            "Buffers" => buffers_kb = kb,
+            "Cached" => cached_kb = kb,
+            _ => {}
+        }
+    }
+    let total = mem_total_kb.map(|kb| kb / 1024).filter(|mb| *mb > 0);
+    let available = mem_available_kb
+        .or_else(|| {
+            mem_free_kb.map(|free| free.saturating_add(buffers_kb).saturating_add(cached_kb))
+        })
+        .map(|kb| kb / 1024);
+    (total, total, available, None, None)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn platform_memory() -> (
     Option<u64>,
     Option<u64>,
@@ -489,5 +552,34 @@ mod tests {
         assert_eq!(g.heap_mb, Some(11469));
         assert_eq!(g.used_mb, Some(5294));
         assert_eq!(g.budget_mb, Some(10906));
+    }
+}
+
+#[cfg(test)]
+mod linux_memory_tests {
+    use super::parse_meminfo;
+
+    #[test]
+    fn parses_linux_meminfo_into_installed_total_and_available() {
+        let text = "MemTotal:       32778696 kB\nMemFree:         2657784 kB\nMemAvailable:    8129180 kB\nBuffers:          168908 kB\nCached:         12763344 kB\n";
+        let (installed, total, available, commit_limit, commit_free) = parse_meminfo(text);
+        assert_eq!(installed, Some(32010));
+        assert_eq!(total, Some(32010));
+        assert_eq!(available, Some(7938));
+        assert_eq!(commit_limit, None);
+        assert_eq!(commit_free, None);
+    }
+
+    #[test]
+    fn falls_back_when_memavailable_is_missing() {
+        let text = "MemTotal: 16384 kB\nMemFree: 1024 kB\nBuffers: 512 kB\nCached: 2048 kB\n";
+        let (installed, _, available, _, _) = parse_meminfo(text);
+        assert_eq!(installed, Some(16));
+        assert_eq!(available, Some(3));
+    }
+
+    #[test]
+    fn missing_meminfo_never_invents_memory() {
+        assert_eq!(parse_meminfo(""), (None, None, None, None, None));
     }
 }

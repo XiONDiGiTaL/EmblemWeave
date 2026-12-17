@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (Linux decode control, managed Python environment and staged replacement)
+**Last updated:** 2026-12-17 (native Linux hardware profile and Vulkan device enumeration)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,34 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Native Linux hardware profile and Vulkan device enumeration
+
+* **Vulkan devices now enumerate on Linux.** The launcher previously returned an empty GPU list outside Windows.
+  `gpu.rs` now opens `libvulkan.so.1` (falling back to `libvulkan.so`) with `dlopen`, resolves the same Vulkan 1.3
+  entry points used on Windows, and reports driver properties through `vkGetPhysicalDeviceProperties2`
+  (`radv · Mesa 26.3.1-arch1.3` on this host). The instance is created with API 1.3, so `VK_EXT_memory_budget`
+  heaps report real budget and usage instead of zero. Windows still loads `vulkan-1.dll` and keeps its old
+  driver-version formatting.
+* **CPU topology is read from Linux.** `labb.rs` parses unique `(physical id, core id)` pairs from
+  `/proc/cpuinfo`, with a `/sys/devices/system/cpu/cpu*/topology` fallback. On the Ryzen 7 5700X3D it reports
+  8 physical cores and 16 logical threads instead of "the Windows processor-topology call was unavailable".
+* **Memory comes from `/proc/meminfo`.** `memory.rs` reports installed/total physical RAM from `MemTotal` and
+  available RAM from `MemAvailable` (falling back to `MemFree + Buffers + Cached` on old kernels). Linux commit
+  fields stay unknown and the UI says Linux uses overcommit accounting rather than inventing a Windows-style commit
+  limit. Values on this host: 32010 MB total, about 7.7 GB available.
+* **Display and storage are native.** `primary_display` parses `kscreen-doctor -o` on KDE Plasma Wayland (stripping
+  its ANSI colour escapes), including the primary output, current mode, VRR state and HDR state, and falls back to
+  DRM connector sysfs if KScreen is absent. On the test host it reports `DP-1`, `2560x1440 @ 180 Hz`, VRR
+  `Automatic`, HDR off. `storage_facts` uses `statvfs` and the longest matching mount point from
+  `/proc/self/mountinfo` (`/home`: 51.6 GB free of 113 GB).
+* **Performance Lab text names the actual platform.** Unavailable reasons now select Linux wording for CPU
+  topology, memory, commit, display, refresh and storage instead of printing Windows API names.
+* **Checks on Arch Linux, rustc 1.100.1:** `cargo test -p emblemweave --locked linux_memory_tests` (3 passed),
+  `kscreen_parser` (3 passed), `linux_cpuinfo_counts_unique_cores_not_smt_siblings` (1 passed),
+  `mountinfo_uses_the_longest_matching_mount_and_unescapes_spaces` (1 passed), and the ignored live probes
+  `gpu::tests::lists_vulkan_profile_detail` / `prints_linux_system_profile` both passed against the real
+  RX 7900 XT, RADV and KDE session. The full launcher suite and a GUI screenshot were not run in this entry.
 
 ## 2026-12-17 — Decode main module on Linux: always reachable, validated, and reversible
 

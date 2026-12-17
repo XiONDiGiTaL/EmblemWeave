@@ -42,6 +42,14 @@ fn unavailable(ui: &mut egui::Ui, p: &theme::Palette, key: &str, why: &str) {
     });
 }
 
+fn platform_reason(windows: &'static str, linux: &'static str) -> &'static str {
+    if cfg!(windows) {
+        windows
+    } else {
+        linux
+    }
+}
+
 fn bytes_or_unavailable(
     ui: &mut egui::Ui,
     p: &theme::Palette,
@@ -84,7 +92,10 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 ui,
                 p,
                 "Physical cores",
-                "the Windows processor-topology call was unavailable",
+                platform_reason(
+                    "the Windows processor-topology call was unavailable",
+                    "the Linux CPU topology files under /proc and /sys were unavailable",
+                ),
             ),
         }
         widgets::kv(ui, p, "Logical threads", &cpu.logical.to_string());
@@ -108,10 +119,13 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui,
             p,
             "Clock speed",
-            "Windows does not expose one reliable current-clock value through the APIs used here",
+            platform_reason(
+                "Windows does not expose one reliable current-clock value through the APIs used here",
+                "This Linux session did not expose one reliable current CPU clock through /proc and /sys",
+            ),
         );
         ui.label(
-            crate::i18n::text("Detected from CPUID and Windows topology. The game build is the engine's own selection, not an estimate.")
+            crate::i18n::text("Detected from CPUID and platform topology. The game build is the engine's own selection, not an estimate.")
                 .size(11.5)
                 .color(p.muted),
         );
@@ -123,21 +137,30 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             p,
             "Installed physical",
             profile.memory.installed_mb,
-            "the Windows memory query did not answer",
+            platform_reason(
+                "the Windows memory query did not answer",
+                "the Linux /proc/meminfo memory query did not answer",
+            ),
         );
         bytes_or_unavailable(
             ui,
             p,
             "Total usable",
             profile.memory.total_mb,
-            "the Windows memory query did not answer",
+            platform_reason(
+                "the Windows memory query did not answer",
+                "the Linux /proc/meminfo memory query did not answer",
+            ),
         );
         bytes_or_unavailable(
             ui,
             p,
             "Available now",
             profile.memory.available_mb,
-            "the Windows memory query did not answer",
+            platform_reason(
+                "the Windows memory query did not answer",
+                "the Linux /proc/meminfo memory query did not answer",
+            ),
         );
         if let (Some(installed), Some(available)) =
             (profile.memory.installed_mb, profile.memory.available_mb)
@@ -176,7 +199,10 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 ui,
                 p,
                 "Commit",
-                "the Windows commit counters were unavailable",
+                platform_reason(
+                    "the Windows commit counters were unavailable",
+                    "Linux uses overcommit accounting rather than a Windows-style commit limit",
+                ),
             ),
         }
         if let Some((level, note)) = &profile.pressure.host {
@@ -332,7 +358,10 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 ui,
                 p,
                 "Primary display",
-                "the Windows display query did not answer",
+                platform_reason(
+                    "the Windows display query did not answer",
+                    "the KScreen and DRM connector queries did not report a display mode",
+                ),
             ),
         }
         match profile.display.refresh_hz {
@@ -341,8 +370,20 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 ui,
                 p,
                 "Refresh rate",
-                "GetDeviceCaps did not report a refresh rate",
+                platform_reason(
+                    "GetDeviceCaps did not report a refresh rate",
+                    "neither KScreen nor the DRM connector data reported a refresh rate",
+                ),
             ),
+        }
+        if let Some(output) = &profile.display.output {
+            widgets::kv(ui, p, "Display output", output);
+        }
+        if let Some(vrr) = &profile.display.vrr {
+            widgets::kv(ui, p, "VRR", vrr);
+        }
+        if let Some(hdr) = profile.display.hdr {
+            widgets::kv(ui, p, "HDR", &yes(hdr));
         }
         widgets::kv(ui, p, "Operating system", &labb::os_label());
         widgets::kv(
@@ -384,7 +425,10 @@ fn profile_tab(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 ui,
                 p,
                 "Storage",
-                "the Windows volume-capacity query did not answer for the game folder",
+                platform_reason(
+                    "the Windows volume-capacity query did not answer for the game folder",
+                    "statvfs did not report storage capacity for the game folder",
+                ),
             ),
         }
     });
