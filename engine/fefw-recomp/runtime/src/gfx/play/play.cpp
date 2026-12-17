@@ -1639,6 +1639,7 @@ void stop() {
     if (!st.started) return;
     if (st.renderer) gfx::nxp_capture_unbind_renderer(st.renderer);   // fails queued captures, stops advertising
     ::nxrt::nxmod::nxp::input_release_all();                         // a plugin's hold does not outlive play mode
+    ::nxrt::services::modapi::input_snapshot_clear();                // stale key/pad state does not outlive play mode
     vpad_shutdown();      // a virtual pad from a test script does not outlive play mode
     if (const GamePlay* gp = game_play(); gp && gp->remove) gp->remove();
     kernel::set_blocked_hook(0, nullptr);

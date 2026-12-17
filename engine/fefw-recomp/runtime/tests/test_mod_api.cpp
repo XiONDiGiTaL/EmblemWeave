@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -305,6 +306,55 @@ NXTEST(a_linux_so_mod_loads_through_the_loader) {
     CHECK(report.find("\"dll\":\"SoMod/SoMod.so\"") != std::string::npos);
     CHECK(report.find("\"folder\":\"LibMod\"") != std::string::npos);
     CHECK(report.find("\"dll\":\"LibMod/LibMod.so\"") != std::string::npos);
+    CHECK(report.find("\"status\":\"waiting\"") != std::string::npos);
+    CHECK(report.find("\"error\"") == std::string::npos);
+#else
+    nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
+#endif
+}
+
+// Optional integration check: stage a real source-ported Trinity module through the same loader path as an installed
+// mod. Set NXRT_TEST_REAL_PORT=/path/to/port_one_tend.so when a Trinity build is available; normal CI skips it.
+NXTEST(a_real_ported_mod_loads_through_the_loader) {
+#ifdef NXRT_TEST_MOD_PATH
+    const char* port_path = std::getenv("NXRT_TEST_REAL_PORT");
+    if (!port_path || !*port_path) {
+        nxtest::skip("NXRT_TEST_REAL_PORT is not set");
+        return;
+    }
+    using namespace nxrt;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+        ("nxrt-real-port-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::filesystem::remove_all(root, ec);
+    const std::filesystem::path exefs = root / "mods" / "OneTend" / "exefs";
+    std::filesystem::create_directories(exefs, ec);
+    REQUIRE(!ec);
+    std::filesystem::copy_file(port_path, exefs / "OneTend.so", std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+
+    const std::filesystem::path log = root / "fefw.log";
+    LogOptions o;
+    const std::string log_text = log.string();
+    o.path = log_text.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", (root / "mods").string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+    const std::string report_path = services::modapi::mods_report_path();
+    std::ifstream in(report_path, std::ios::binary);
+    const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    config_set("fs", "mods", saved_mods.c_str());
+    log_shutdown();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    std::filesystem::remove_all(root, ec);
+
+    CHECK(report.find("\"folder\":\"OneTend\"") != std::string::npos);
+    CHECK(report.find("\"dll\":\"OneTend/OneTend.so\"") != std::string::npos);
     CHECK(report.find("\"status\":\"waiting\"") != std::string::npos);
     CHECK(report.find("\"error\"") == std::string::npos);
 #else
