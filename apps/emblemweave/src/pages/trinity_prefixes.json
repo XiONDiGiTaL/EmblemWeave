@@ -18,7 +18,7 @@
       "id": "emblemweave",
       "prefix": "emblemweave.",
       "aliases": ["ew."],
-      "api": "nxmod-api-4 (0.2.0), nxmod-api-6 (0.3.0)",
+      "api": "nxmod-api-4 (0.2.0), nxmod-api-6/7 (0.3.0)",
       "accent": "#3f80ff",
       "meaning": "Host-only interfaces and game integrations owned by EmblemWeave."
     },

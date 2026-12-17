@@ -200,6 +200,8 @@ pub struct Report {
     pub host_arch: String,
     pub selected_artifact: String,
     pub unsupported: Vec<String>,
+    pub dependencies: Vec<String>,
+    pub capabilities: Vec<String>,
     pub components: Vec<Component>,
     pub binaries: Vec<Binary>,
     /// Who answered. [`analyze`] sets it; the JSON document itself does not
@@ -217,6 +219,34 @@ impl Report {
             "runtime-integration" => "needs the runtime",
             "native-port-required" => "needs a native port",
             _ => "cannot be used",
+        }
+    }
+
+    /// The compatibility state on this host, using the page's status terms.
+    /// A package with native modules but no artifact selected for this host is
+    /// a platform-binary failure, not merely "unsupported"; a native port or
+    /// rebuild requirement keeps its own label even when not installable yet.
+    pub fn state_label(&self) -> &'static str {
+        if !self.installable {
+            if !self.host_platform.is_empty()
+                && self.selected_artifact.is_empty()
+                && !self.binaries.is_empty()
+            {
+                return "requires a different platform binary";
+            }
+            return match self.status.as_str() {
+                "native-port-required" => "requires native port",
+                "build-integration" => "requires rebuild",
+                _ => "unsupported on this host",
+            };
+        }
+        match self.status.as_str() {
+            "direct" => "compatible",
+            "preparation" => "compatible after preparation",
+            "runtime-integration" => "compatible with runtime",
+            "build-integration" => "requires rebuild",
+            "native-port-required" => "requires native port",
+            _ => "unsupported",
         }
     }
 
@@ -367,6 +397,8 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
         host_arch: string_field(text, "host_arch").unwrap_or_default(),
         selected_artifact: string_field(text, "selected_artifact").unwrap_or_default(),
         unsupported: array_field(text, "unsupported"),
+        dependencies: array_field(text, "dependencies"),
+        capabilities: array_field(text, "capabilities"),
         components: Vec::new(),
         binaries: Vec::new(),
         source: Source::Tool,
@@ -505,8 +537,8 @@ mod tests {
   "summary": "a code mod + hook sites",
   "files": 3,
   "bytes": 100,
-  "dependencies": [],
-  "capabilities": [],
+  "dependencies": ["RuntimePatcher"],
+  "capabilities": ["nxmod-api-7"],
   "conversions": ["load the native module through the runtime"],
   "unsupported": [],
   "notes": [],
@@ -525,6 +557,24 @@ mod tests {
         assert!(report.installable);
         assert_eq!(report.platform, "switch");
         assert_eq!(report.components.len(), 2);
+        assert_eq!(report.dependencies, vec!["RuntimePatcher"]);
+        assert_eq!(report.capabilities, vec!["nxmod-api-7"]);
+        assert_eq!(report.state_label(), "compatible with runtime");
+        let mut foreign = report.clone();
+        foreign.installable = false;
+        foreign.selected_artifact.clear();
+        foreign.host_platform = "linux".into();
+        foreign.host_arch = "x64".into();
+        foreign.binaries = vec![Binary {
+            file: "exefs/birb.dll".into(),
+            format: "pe32+".into(),
+            arch: "x64".into(),
+            ..Binary::default()
+        }];
+        assert_eq!(foreign.state_label(), "requires a different platform binary");
+        foreign.binaries.clear();
+        foreign.status = "native-port-required".into();
+        assert_eq!(foreign.state_label(), "requires native port");
         assert_eq!(report.components[0].kind, "exefs-code");
         assert!(report.components[1].reason.contains("hook addresses"));
         assert!(report.text().contains("needs the runtime"));

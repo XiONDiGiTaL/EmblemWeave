@@ -62,7 +62,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mono_options = catalog.mono_options(language);
     let mut import_font = false;
     let mut remove_font: Option<String> = None;
-    widgets::section(ui, &p, "Fonts", |ui| {
+    widgets::section_drawer(
+        ui,
+        &p,
+        "settings-fonts",
+        "Fonts",
+        "Font families, size and preview",
+        false,
+        |ui| {
         ui.label(
             crate::i18n::text(
                 "Choose the interface font, the Unicode fallback, and the monospace font, then adjust size and scale. Missing glyphs use the selected fallback first, then bundled Noto Sans CJK, Noto Sans, Noto Sans Symbols 2 and Noto Emoji, and finally the desktop's system fonts.",

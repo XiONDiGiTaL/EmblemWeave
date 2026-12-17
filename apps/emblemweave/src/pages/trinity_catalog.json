@@ -11,13 +11,13 @@
       "id": "emblemweave",
       "name": "EmblemWeave",
       "monogram": "EW",
-      "host_api": "nxmod-api-4 (0.2.0); nxmod-api-6 (0.3.0)",
+      "host_api": "nxmod-api-4 (0.2.0); nxmod-api-6 (0.3.0); nxmod-api-7 (0.3.0 with notices)",
       "launcher": "egui / Rust",
       "prefix": "emblemweave.",
       "accent": "#3f80ff",
       "status": "Runtime verified",
       "tone": "ok",
-      "evidence": "The 0.2.0 build loaded an NXP panel and persisted settings. The installed runtime loaded 0.3.0 on API 6 and an example provider/consumer exchanged a registry table; the panel was not drawn.",
+      "evidence": "The 0.2.0 build loaded an NXP panel and persisted settings. The installed runtime loaded 0.3.0 on API 6 and an example provider/consumer exchanged a registry table. The API 7 runtime adds host-rendered notices; the overlay renders them in a headless frame test, but the panel and notices were not observed in live gameplay.",
       "adapter": "Native egui page and NXP host adapter",
       "listings": 5
     },
@@ -59,7 +59,7 @@
       "status": "Runtime loaded",
       "tone": "warn",
       "hosts": ["emblemweave", "fefw-recomp", "obelisk-chamber"],
-      "summary": "The shared NXP bridge and trinity.registry. 0.3.0 loaded on EmblemWeave API 6 with an example provider/consumer; panel drawing is still pending."
+      "summary": "The shared NXP bridge, trinity.registry and nxp.notice. 0.3.0 loaded on EmblemWeave with an example provider/consumer; API 7 adds host-rendered notices, with live gameplay still unverified."
     },
     {
       "id": "trinity.hub",
@@ -96,10 +96,10 @@
       "name": "Compatibility Bridge",
       "kind": "bridge",
       "version": "0.3.0",
-      "status": "Loaded on API 3/4/5/6",
+      "status": "Loaded on API 3/4/5/6/7",
       "tone": "warn",
       "hosts": ["emblemweave", "fefw-recomp", "obelisk-chamber"],
-      "summary": "Maps the existing NxModApi 3, 4, 5 and 6 entry points onto NXP without forcing a host API version bump. Desktop plugin loading is verified on all three; gameplay is not."
+      "summary": "Maps the existing NxModApi 3, 4, 5 and 6 entry points onto NXP without forcing a host API version bump, and forwards NxModApi 7 notices when the host provides them. Desktop plugin loading is verified on all three; gameplay is not."
     }
   ],
   "capabilities": [
@@ -127,6 +127,11 @@
       "id": "registry",
       "name": "Plugin interface registry",
       "detail": "Versioned provider-owned tables with discovery, withdrawal, enumeration and generation tracking."
+    },
+    {
+      "id": "notice",
+      "name": "Player notices",
+      "detail": "Host-rendered, thread-safe notifications through nxp.notice and NxModApi 7 notice; optional, with a log fallback."
     }
   ]
 }

@@ -13,6 +13,51 @@ Native Linux re-check: **2026-12-17**. The native Linux runtime now loads ELF `.
 DLL mod in this table can be verified on native Linux yet**. The rows below are launcher-level results on the Windows
 runtime and still stand.
 
+## 2026-12-17 API, Linux and audit update
+
+- **Inventory scope.** The GameBanana audit covers the 14 exact `EmblemWeave` listings in game 26274 (IDs 745342,
+  744264, 744023, 741943, 745602, 743199, 743629, 742827, 744008, 749630, 743476, 744205, 748445, 745461) plus related
+  searches (`fefw-recomp` 32 results, `ObeliskChamber` 6, `Trinity` 1). Classification is by package contents and source
+  or binary inspection, never by DLL/`.sites` presence alone. Twelve target EmblemWeave; #13 and #14 target other
+  launchers. The launcher keeps GameBanana links, original author metadata and user-initiated downloads/updates, and no
+  third-party binary or source is redistributed in this repository. Fields a listing did not expose (such as an
+  explicit supported game version, a public source link, or install steps beyond drop-in/rebuild instructions) are
+  recorded as not stated rather than guessed; the detailed per-mod findings and evidence are in the sections below.
+- **NxModApi 7 notices.** The runtime appends `notice(api, level, text)` and exposes `nxp.notice` version 1. Trinity's
+  adapter forwards both, advertises `NXP_CAP_NOTICE` only when the host provides it, and falls back to logging when it
+  does not. Existing NxModApi 3–6 mods keep their ABI. Queue policy, UTF-8/line limits, thread safety and shutdown are
+  documented in `engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md` and Trinity `docs/NXP.md`/
+  `docs/DEVELOPING.md`; the overlay draws notices in the presented frame and pauses expiry while the F1 menu is open.
+- **Linux source ports.** Trinity `ports/` contains eight upstream NxModApi mods built as ELF `.so` modules
+  (One Tend, Inventory 9,999, Just Take Me There, Please No More Clicking, Carry Weight, Quick Save, Turn Control,
+  Level-Up Reroll) under their upstream licenses (GPL-3.0-or-later, except Level-Up Reroll MIT). Windows-only DLLs
+  without source (Bust Slider) and the Windows GUI/COM wardrobe remain unported; PE execution on Linux is not claimed.
+- **What was run on 2026-12-17 (Linux x64, headless).** Runtime `nxrt_tests`: `mod_notice` 10/10, `nxmod_nxp` 12/12,
+  `mod_api` 16/16 plus one skip, and `mods_report` 7/7. With `NXRT_TEST_REAL_PORT` set to each of the eight Linux
+  ports, `mod_api` ran 17/17 each time: each real port was copied into a mod folder, loaded through the real
+  `dlopen` loader, recorded in `fefw.mods.json` as loaded/waiting with no error, and cleaned up. The gfx overlay test
+  `gfx_overlay` ran 8/8, including a real `make_mod_api` notice drawn into the presented frame (15,379 changed pixels,
+  all in the top-right card area). Launcher `cargo test --release -p emblemweave` with `TRINITY_ROOT` set: 1,261
+  passed, 0 failed, 27 ignored, plus 2 integration tests; Python packaging/release tests: 111 passed. Trinity CTest:
+  27/27, including `notice_demo_host_test`, `notice_demo_fallback_host_test` and `nxmod_adapter_api3`–`api7`.
+- **Not verified.** No decoded game data or engine build exists on the audit machine, so no mod is gameplay-verified,
+  no live window/exclusive-fullscreen notice was observed, and the Windows build/DLL could not be rebuilt (no Windows
+  SDK/compiler). The checked-in `assets/trinity/Trinity.dll` remains the legacy 0.3.0 binary; `assets/trinity/libTrinity.so`
+  is the rebuilt Linux library with the notice changes. The Mods page improvements are covered by parser/unit tests
+  and compilation, not by viewing the page.
+
+| Evidence level | Where it applies here |
+| --- | --- |
+| Source inspected | All published mod sources read earlier; inventory table below. |
+| Compiled | Trinity Linux core, examples, eight Linux ports; runtime tests/fixtures. Windows build not done here. |
+| Packaged | Bundled Linux Trinity payload updated and validated by package tests; Windows DLL is legacy 0.3.0. |
+| Detected | Launcher scans and compatibility tool inspect installed/package folders. |
+| Loaded | Eight real Linux port `.so` files loaded by the runtime loader test; test fixtures loaded in runtime tests. |
+| Initialized | Notice fixture and test mods returned from `nxmod_init` in runtime tests; real ports loaded/waiting only (init not invoked by the loader test). |
+| Rendered | Notice card drawn in the headless overlay frame test; not observed in a live game window. |
+| Functionally exercised | Notice queue/priority/coalescing/shutdown, adapter forwarding, packaging validation, parser tests. |
+| Gameplay verified | **None.** No decoded game data or engine build on the audit machine. |
+
 ## Links in the F1 menu
 
 The Mods tab opens a source link for a mod that has one. GameBanana installs link to their mod page; the mods that do not
@@ -54,7 +99,7 @@ verified. See *Native Linux* below.
 
 **Native ELF `.so` code mods load on Linux; Windows code-mod DLLs do not.** The runtime loads every `*.so` in a mod's
 `exefs/` or `lib/` folder with `dlopen`/`dlsym` and calls its `nxmod_init` (and optional `nxmod_early`) through the same
-`NxModApi` version 6 table as Windows (`runtime/src/services/mods_dll.cpp`). A Windows `.dll` is still refused with
+`NxModApi` version 7 table as Windows (`runtime/src/services/mods_dll.cpp`). A Windows `.dll` is still refused with
 `Windows code-mod DLLs cannot be loaded by the native Linux runtime; install a Linux .so build` and stays listed but
 inert. The launcher classifies `exefs/*.so` and `lib/*.so` as code mods, installs a package's `lib/*.so` under `exefs/`,
 and recognizes an installed `lib/libTrinity.so` (Trinity's Linux payload). See `docs/NATIVE_PLUGIN_ABI.md`.
@@ -188,7 +233,7 @@ mod in the inventory is affected today, because the only package that carries th
 | Requirement | Where it comes from | What EmblemWeave does |
 |---|---|---|
 | EmblemWeave version | mod pages state 0.1.41–0.1.46 | Not enforced for local archives: no page metadata. GameBanana installs read the page. |
-| NxModApi version | DLLs check `api->version` themselves (`>= 2` or `>= 3`) | Runtime is **6**; members are appended only, so v2/v3 mods work. |
+| NxModApi version | DLLs check `api->version` themselves (`>= 2` or `>= 3`) | Runtime is **7**; members are appended only, so v2/v3 mods work. |
 | Trinity | Character Loader needs it if it used the registry (it does not) | Trinity 0.3.0 is bundled and updated by the launcher. |
 | Hook sites | `exefs/*.sites` with `@nsobid` | A site for another build ID is ignored; a site outside `main`'s code stops the build with file and line. |
 | Game update / build ID | stated on most pages (131072) | Read from `game/dump/exefs/main`; mismatched `@nsobid` sites are filtered, not applied. |
@@ -219,7 +264,7 @@ run for this section.
 
 | Area | Finding |
 |---|---|
-| Version guard | `nxmod_init` declines with `-3` when the API is null, `version < 1`, or `log`/`is_mapped`/`on_frame` are missing (line 876). Settings need `version >= 3` and `write_file` (882); the panel needs `version >= 4` **and** `size >= offsetof(panel_visible) + 8` (898); the Obelisk list screen additionally needs the process to be `ObeliskChamber.exe` **and** `version >= 4` (675). On 0.3.0 (version 6, `size = sizeof(NxModApi)`) every gate passes and the Obelisk union member is never read, because `on_obelisk()` is false for `fefw.exe`. |
+| Version guard | `nxmod_init` declines with `-3` when the API is null, `version < 1`, or `log`/`is_mapped`/`on_frame` are missing (line 876). Settings need `version >= 3` and `write_file` (882); the panel needs `version >= 4` **and** `size >= offsetof(panel_visible) + 8` (898); the Obelisk list screen additionally needs the process to be `ObeliskChamber.exe` **and** `version >= 4` (675). On 0.3.0 (version 7, `size = sizeof(NxModApi)`) every gate passes and the Obelisk union member is never read, because `on_obelisk()` is false for `fefw.exe`. |
 | Build guard | `known_build()` accepts the image only if `main+kScheduleVtable-8` points at `main+kScheduleTypeinfo` and that typeinfo's name is the string `N4game12_GLOBAL__N_14ImplE` (131-139), otherwise `nxmod_init` returns `-2`. This is a real guard, but it checks **one** RTTI name; the other hard-coded offsets (clock `+0x30`, `fnVarFind`, facility records, and the `kVtSystem`/`kVtMouseGuide` vtable slots used by the System sub-menu) are trusted once it passes. |
 | Hard-coded paths | None absolute: `settings.ini` is `"%s/settings.ini"` under `mod_dir` (885), and XInput comes from `xinput1_4/1_3/9_1_0.dll` by bare name (268-275). No `%APPDATA%`, no writes outside the mod folder and the game's own heap. |
 | Hook conflicts | No inline hooks on our runtime. Keys are polled with `GetAsyncKeyState`, only while the window has focus, only while the Mods panel is closed, and **ignored entirely while Shift is held** (246), which is what keeps F5 clear of Quick Save. The controller combo (LT+RT + D-pad) is read through XInput directly. The only patching is the System-menu vtable wrap (691-700), and that path is skipped whenever a panel exists (900), i.e. always on EmblemWeave. |
@@ -252,7 +297,7 @@ run for this section.
 
 - **Vendored headers are correct for us.** Turn Control and Quick Save each ship their own `mod_api.h`. I compared
   their `NxModApi` member order against `nxrt/mod_api.h`: identical through `panel_visible`, and ours only appends
-  `get_interface`. Their `offsetof` guards therefore describe our table, and their "version ≥ 4" test is the only thing
+  `get_interface` (v6) and `notice` (v7). Their `offsetof` guards therefore describe our table, and their "version ≥ 4" test is the only thing
   standing between them and a runtime with a shorter table.
 - **No teardown is not a defect here.** None of the three exports `nxmod_shutdown`, but EmblemWeave only calls
   `FreeLibrary` for a DLL that has no `nxmod_init` export (`mods_dll.cpp:491-493`); a module that started stays loaded
@@ -374,8 +419,8 @@ Limits, stated plainly:
   input handling such as Bust Slider's unresolved `GetAsyncKeyState` — is not analyzed. The remaining code mods
   (Carry Weight, No More Clicking, Turn Control, Quick Save, One Tend, Character Loader) publish sources and were read
   there instead.
-- Trinity's NXP paths (input ownership, capture) were not exercised by any mod in this inventory, so nothing here
-  supports or refutes their compatibility.
+- Trinity's NXP paths (input ownership, capture, notices) were not exercised by any mod in the GameBanana inventory;
+  they are exercised by Trinity/runtime test plugins and fixtures, not by third-party gameplay.
 
 Next steps that would move a row from Automated to Verified: build the game once, install one mod, run it, and record the log
 line `mods: this build's hook sites: N (fefw.sites)` against the mod's `.sites`; then repeat per mod, then per

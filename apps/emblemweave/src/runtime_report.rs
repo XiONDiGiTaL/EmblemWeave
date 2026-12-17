@@ -21,6 +21,15 @@ pub struct Report {
     /// How many hook sites this build was lifted with.
     #[serde(default)]
     pub sites: u64,
+    /// NxModApi version the runtime offered; 0 when an older report did not say.
+    #[serde(default)]
+    pub api_version: u32,
+    /// Host platform the runtime ran on ("windows" or "linux"); empty in older reports.
+    #[serde(default)]
+    pub platform: String,
+    /// Whether the runtime offered the NxModApi notice entry point and nxp.notice.
+    #[serde(default)]
+    pub notices: bool,
     #[serde(default)]
     pub mods: Vec<ModRow>,
 }
@@ -75,7 +84,9 @@ impl Hooks {
 pub enum State {
     /// `nxmod_init` returned 0.
     Started,
-    /// Started, but hooked nothing and added no panel: installed, built, does nothing.
+    /// Started with no site hooks and no panels reported. This does NOT prove
+    /// the mod does nothing: it may use vtable patches, file edits, frame
+    /// callbacks or its own desktop UI that the report cannot see.
     Silent,
     /// Loaded, but `nxmod_init` has not run (no frame boundary, or the game stopped first).
     Waiting,
@@ -84,6 +95,60 @@ pub enum State {
     /// The DLL did not load at all; the message is the runtime's reason.
     Failed(String),
     Unknown(String),
+}
+
+impl Report {
+    /// One line naming the NxModApi version, platform and notice capability this run had.
+    /// Older runtime reports leave the fields out, which is said instead of guessed.
+    pub fn capabilities_line(&self) -> String {
+        let mut line = if self.api_version == 0 {
+            "NxModApi version not recorded (older runtime report)".to_string()
+        } else {
+            format!("NxModApi v{}", self.api_version)
+        };
+        if !self.platform.is_empty() {
+            line.push_str(&format!(" · host platform {}", self.platform));
+        }
+        if self.api_version > 0 || self.notices {
+            line.push_str(if self.notices {
+                " · host-rendered notices available"
+            } else {
+                " · host-rendered notices unavailable"
+            });
+        }
+        line
+    }
+
+    /// The platform in the report when it is not the launcher's own, so a report
+    /// copied from another machine is not read as this host's result.
+    pub fn platform_mismatch(&self) -> Option<&str> {
+        if self.platform.is_empty() || self.platform == std::env::consts::OS {
+            None
+        } else {
+            Some(self.platform.as_str())
+        }
+    }
+}
+
+impl State {
+    /// The short status a mod row can carry beside its installed metadata.
+    pub fn phrase(&self) -> String {
+        match self {
+            State::Started => "initialized".into(),
+            State::Silent => "initialized; no site hooks or panels reported".into(),
+            State::Waiting => "loaded, not initialized".into(),
+            State::Declined(code) => format!("initialization declined ({code})"),
+            State::DeclinedAtLoad(code) => format!("declined at load ({code})"),
+            State::Failed(why) => {
+                if why.contains("Windows DLL") && cfg!(not(windows)) {
+                    format!("unsupported on this platform: {why}")
+                } else {
+                    format!("failed to load: {why}")
+                }
+            }
+            State::Unknown(s) => format!("unknown ({s})"),
+        }
+    }
 }
 
 impl ModRow {
@@ -135,7 +200,7 @@ pub fn latest() -> Option<(PathBuf, Report)> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = r#"{"phase":"started","game":"fefw","dll_mods":true,"sites_known":true,"sites":5441,"mods":[
+    const SAMPLE: &str = r#"{"phase":"started","game":"fefw","dll_mods":true,"sites_known":true,"sites":5441,"api_version":7,"platform":"linux","notices":true,"mods":[
         {"folder":"Firebird's Weave - main","dll":"Firebird's Weave - main/exefs/G0.dll","status":"started","early":0,"init":0,
          "hooks":{"inline":634,"midhook":352,"entryhook":6},"panels":2,"missing_sites":0},
         {"folder":"Silent","dll":"Silent/exefs/Silent.dll","status":"started","early":null,"init":0,
@@ -157,10 +222,41 @@ mod tests {
         assert_eq!(r.mods[0].panels, 2);
         assert_eq!(r.mods[2].missing_sites, 4);
         assert_eq!(r.mods[1].early, None);
+        assert_eq!(r.api_version, 7);
+        assert_eq!(r.platform, "linux");
+        assert!(r.notices);
     }
 
     #[test]
-    fn a_mod_that_started_but_did_nothing_is_not_reported_as_working() {
+    fn the_report_names_its_api_and_notice_capability_and_flags_another_platform() {
+        let r = sample();
+        let line = r.capabilities_line();
+        assert!(line.contains("NxModApi v7"), "{line}");
+        assert!(line.contains("host platform linux"), "{line}");
+        assert!(line.contains("notices available"), "{line}");
+        if cfg!(not(target_os = "linux")) {
+            assert_eq!(r.platform_mismatch(), Some("linux"));
+        }
+        let older: Report = serde_json::from_str(r#"{"phase":"started","mods":[]}"#).unwrap();
+        assert!(older.capabilities_line().contains("older runtime report"));
+        assert_eq!(older.platform_mismatch(), None);
+    }
+
+    #[test]
+    fn a_failed_windows_dll_on_linux_says_unsupported() {
+        let mut row = ModRow::default();
+        row.status = "failed".into();
+        row.error = "a Windows DLL cannot be loaded on native Linux".into();
+        let phrase = row.state().phrase();
+        if cfg!(windows) {
+            assert!(phrase.contains("failed to load"), "{phrase}");
+        } else {
+            assert!(phrase.contains("unsupported on this platform"), "{phrase}");
+        }
+    }
+
+    #[test]
+    fn a_mod_with_no_site_hooks_or_panels_is_not_reported_as_verified_active() {
         let r = sample();
         assert_eq!(r.mods[0].state(), State::Started);
         assert_eq!(r.mods[1].state(), State::Silent);

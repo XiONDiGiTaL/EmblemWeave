@@ -13,6 +13,6 @@
     "windows": "Trinity.dll",
     "linux": "libTrinity.so"
   },
-  "capabilities": ["nxp.ui", "nxp.settings", "nxp.files", "nxp.frame", "trinity.registry"],
+  "capabilities": ["nxp.ui", "nxp.settings", "nxp.files", "nxp.frame", "nxp.notice", "trinity.registry"],
   "dependencies": []
 }

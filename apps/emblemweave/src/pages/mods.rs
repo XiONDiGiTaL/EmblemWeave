@@ -213,15 +213,24 @@ enum CompatLine {
     /// Trinity answered: the class, the summary, and the reason each part gives.
     Ready {
         label: String,
+        /// The compatibility state on this host (compatible, requires rebuild,
+        /// unsupported on this host, ...), not the host-agnostic class alone.
+        state: String,
         summary: String,
         reasons: Vec<String>,
         unsupported: Vec<String>,
+        /// Dependencies the package declares, when the report lists them.
+        dependencies: Vec<String>,
+        /// Capabilities the package declares, when the report lists them.
+        capabilities: Vec<String>,
         /// The selected native artifact, empty when the package has none.
         selected: String,
         /// The host platform/arch Trinity selected artifacts for, when it says.
         host: String,
         /// One line per inspected native module: format, arch, portability and why.
         portability: Vec<String>,
+        /// Per-binary actions and unsupported imports, including rebuild hints.
+        binary_notes: Vec<String>,
         /// "runtime" or "tool": who answered, so a wrong report is easy to trace.
         source: &'static str,
     },
@@ -624,6 +633,7 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
         Some(Err(e)) => CompatLine::Failed(e.clone()),
         Some(Ok(report)) => CompatLine::Ready {
             label: report.label().to_string(),
+            state: report.state_label().to_string(),
             summary: report.summary.clone(),
             reasons: report
                 .components
@@ -632,6 +642,8 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
                 .filter(|r| !r.is_empty())
                 .collect(),
             unsupported: report.unsupported.clone(),
+            dependencies: report.dependencies.clone(),
+            capabilities: report.capabilities.clone(),
             selected: report.selected_artifact.clone(),
             host: if report.host_platform.is_empty() {
                 String::new()
@@ -658,6 +670,24 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
                     };
                     if !why.is_empty() {
                         line.push_str(&format!(" — {why}"));
+                    }
+                    line
+                })
+                .collect(),
+            binary_notes: report
+                .binaries
+                .iter()
+                .filter(|b| !b.actions.is_empty() || !b.unsupported.is_empty())
+                .map(|b| {
+                    let mut line = format!("{}: ", b.file);
+                    if !b.actions.is_empty() {
+                        line.push_str(&format!("actions: {}", b.actions.join(", ")));
+                    }
+                    if !b.unsupported.is_empty() {
+                        if !b.actions.is_empty() {
+                            line.push_str("; ");
+                        }
+                        line.push_str(&format!("unsupported: {}", b.unsupported.join(", ")));
                     }
                     line
                 })
@@ -1552,19 +1582,26 @@ fn mod_file(m: &Mod, rel: &str) -> PathBuf {
 /// How often the Mods page looks for a newer engine report.
 const RUNTIME_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The engine's per-mod status from the last run (the runtime's mods report,
-/// written beside its log): whether each code mod loaded, ran `nxmod_init`,
-/// hooked anything, added a panel, and lacks hook sites in this build.
-fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
-    use crate::runtime_report::{self, State};
+/// Refresh the last-run report before installed rows draw, so a fresh page
+/// shows each mod's last-run status on its first frame instead of waiting for
+/// the Runtime section at the bottom to run.
+fn refresh_runtime(app: &mut App) {
     if app
         .mods_ui
         .runtime_read
         .map_or(true, |at| at.elapsed() >= RUNTIME_TTL)
     {
-        app.mods_ui.runtime = runtime_report::latest();
+        app.mods_ui.runtime = crate::runtime_report::latest();
         app.mods_ui.runtime_read = Some(std::time::Instant::now());
     }
+}
+
+/// The engine's per-mod status from the last run (the runtime's mods report,
+/// written beside its log): whether each code mod loaded, ran `nxmod_init`,
+/// hooked anything, added a panel, and lacks hook sites in this build.
+fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
+    use crate::runtime_report::State;
+    refresh_runtime(app);
     let Some((path, report)) = &app.mods_ui.runtime else {
         ui.label(
             RichText::new("No runtime report yet. Start the game once: the engine writes one beside its log, and it shows here what each code mod did.")
@@ -1591,6 +1628,25 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             }
         ),
     );
+    widgets::status_line(
+        ui,
+        p,
+        Tone::Neutral,
+        "Runtime capabilities",
+        &report.capabilities_line(),
+    );
+    if let Some(other) = report.platform_mismatch() {
+        widgets::status_line(
+            ui,
+            p,
+            Tone::Warn,
+            "Report from another platform",
+            &format!(
+                "This report was written on {other}; this launcher runs on {}. Load, init and notice results may differ here.",
+                std::env::consts::OS
+            ),
+        );
+    }
     if !report.dll_mods {
         widgets::status_line(
             ui,
@@ -1612,16 +1668,22 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     }
     for m in &report.mods {
         let (tone, status) = match m.state() {
-            State::Started => (Tone::Ok, "started".to_string()),
+            State::Started => (Tone::Ok, "loaded and initialized".to_string()),
             State::Silent => (
                 Tone::Warn,
-                "started, but it hooked nothing and added no panel: installed and built, it does nothing".to_string(),
+                "loaded and initialized; no site hooks or panels were reported (the mod may still use file edits, frame callbacks, vtable patches or its own UI)".to_string(),
             ),
-            State::Waiting => (Tone::Warn, "loaded, but nxmod_init has not run".to_string()),
-            State::Declined(code) => (Tone::Bad, format!("declined: nxmod_init returned {code}")),
-            State::DeclinedAtLoad(code) => (Tone::Bad, format!("declined at load: nxmod_early returned {code}")),
-            State::Failed(ref why) => (Tone::Bad, format!("did not load: {why}")),
-            State::Unknown(ref s) => (Tone::Warn, s.clone()),
+            State::Waiting => (Tone::Warn, "detected and loaded, but nxmod_init has not run".to_string()),
+            State::Declined(code) => (Tone::Bad, format!("loaded, but initialization was declined: nxmod_init returned {code}")),
+            State::DeclinedAtLoad(code) => (Tone::Bad, format!("detected, but declined at load: nxmod_early returned {code}")),
+            State::Failed(ref why) => {
+                if why.contains("Windows DLL") && cfg!(not(windows)) {
+                    (Tone::Bad, format!("unsupported on this platform: {why}"))
+                } else {
+                    (Tone::Bad, format!("failed to load: {why}"))
+                }
+            }
+            State::Unknown(ref s) => (Tone::Warn, format!("unrecognized runtime status: {s}")),
         };
         let hooks = m.hooks.total();
         let mut detail = format!(
@@ -2645,12 +2707,16 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                     }
                                     CompatLine::Ready {
                                         label,
+                                        state,
                                         summary,
                                         reasons,
                                         unsupported,
+                                        dependencies,
+                                        capabilities,
                                         selected,
                                         host,
                                         portability,
+                                        binary_notes,
                                         source,
                                     } => {
                                         let host_note = if host.is_empty() {
@@ -2665,15 +2731,38 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         };
                                         ui.label(
                                             RichText::new(format!(
-                                                "Trinity: {label}  ·  {summary}{host_note}{selected_note}  ·  from the {source}"
+                                                "Trinity: {state}  ·  {label}  ·  {summary}{host_note}{selected_note}  ·  from the {source}"
                                             ))
                                             .size(12.0)
                                             .color(p.muted),
                                         );
+                                        if !dependencies.is_empty() {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "dependencies: {}",
+                                                    dependencies.join(", ")
+                                                ))
+                                                .size(11.5)
+                                                .color(p.muted),
+                                            );
+                                        }
+                                        if !capabilities.is_empty() {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "declared capabilities: {}",
+                                                    capabilities.join(", ")
+                                                ))
+                                                .size(11.5)
+                                                .color(p.muted),
+                                            );
+                                        }
                                         for r in reasons {
                                             ui.label(RichText::new(r.clone()).size(11.5).color(p.muted));
                                         }
                                         for line in portability {
+                                            ui.label(RichText::new(line.clone()).size(11.0).color(p.muted));
+                                        }
+                                        for line in binary_notes {
                                             ui.label(RichText::new(line.clone()).size(11.0).color(p.muted));
                                         }
                                         for u in unsupported {
@@ -2833,6 +2922,7 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    refresh_runtime(app);
     let p = app.config.theme.palette();
     widgets::page_header(ui, &p, "Mods", "RomFS and code mods for the game, from an archive, a folder or GameBanana, kept up to date from GameBanana.");
     let Some(dir) = mods::dir() else { return };
@@ -3465,7 +3555,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             widgets::pill(ui, &p, &update_label(m, g, f), Tone::Accent).on_hover_text(format!("{}\n{}", f.name, file_meta(f)));
                         }
                     });
-                    let mut bits = vec![format!("{} files", m.files)];
+                    let mut bits = vec![
+                        format!("{} files", m.files),
+                        if m.enabled { "enabled".into() } else { "disabled".into() },
+                    ];
                     if !m.info.author.is_empty() {
                         bits.push(format!("by {}", m.info.author));
                     }
@@ -3491,6 +3584,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
                         CompatLine::Ready {
                             label,
+                            state,
                             source,
                             host,
                             selected,
@@ -3501,11 +3595,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             } else {
                                 format!(" on {host}")
                             };
-                            let mut line = format!("Trinity: {label}{on} (from the {source})");
+                            let mut line = format!(
+                                "Trinity: {state} ({label}){on} (from the {source})"
+                            );
                             if !selected.is_empty() {
                                 line.push_str(&format!("  ·  {selected}"));
                             }
                             bits.push(line);
+                        }
+                    }
+                    if let Some((_, report)) = &app.mods_ui.runtime {
+                        if let Some(row) = report.mods.iter().find(|row| row.folder == m.name) {
+                            bits.push(format!("last run: {}", row.state().phrase()));
                         }
                     }
                     // A code mod whose hook sites the built game lacks still needs
@@ -3527,12 +3628,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     if let CompatLine::Ready {
                         reasons,
                         unsupported,
+                        dependencies,
+                        capabilities,
                         portability,
+                        binary_notes,
                         ..
                     } = &compat
                     {
                         let mut why: Vec<String> = reasons.clone();
+                        if !dependencies.is_empty() {
+                            why.push(format!("dependencies: {}", dependencies.join(", ")));
+                        }
+                        if !capabilities.is_empty() {
+                            why.push(format!("declared capabilities: {}", capabilities.join(", ")));
+                        }
                         for line in portability {
+                            why.push(line.clone());
+                        }
+                        for line in binary_notes {
                             why.push(line.clone());
                         }
                         for u in unsupported {

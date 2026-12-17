@@ -63,10 +63,21 @@ hardcoded version string to drift. `assets/trinity/libTrinity.so` is built from
 the corresponding Trinity source and carries the version/ABI exports and
 marker. The checked-in Windows `0.3.0` DLL is the original tested release
 binary and predates the new version export; it still exposes
-`trinity_get_interface` and the registry. The launcher reports its version from
-the verified `plugin.json` metadata with the source labelled, and reloads the
-binary format and checksum, until the DLL is rebuilt on a Windows machine from
-the updated Trinity source.
+`trinity_get_interface` and the registry, but it does **not** contain the API 7
+notice changes. No Windows compiler/SDK was available on the audit machine, so
+the DLL must be rebuilt from the updated Trinity source on Windows before it
+matches `libTrinity.so`. The launcher reports its version from the verified
+`plugin.json` metadata with the source labelled, and reloads the binary format
+and checksum, until the DLL is rebuilt on a Windows machine from the updated
+Trinity source.
+
+The Linux `libTrinity.so` built for this change supports NxModApi 7 / `nxp.notice`
+on hosts that provide it. The plugin exposes a `Test notice` button on its panel
+when the host serves `nxp.notice`; without the interface it logs that notices
+fall back to the log. `plugin.json` lists `nxp.notice` in its declared
+capabilities. The runtime report (`fefw.mods.json`) now records the NxModApi
+version, host platform and notice availability; the Mods page shows them in the
+Runtime section and warns when a report came from another platform.
 
 ### Version and ABI interface
 
@@ -405,8 +416,12 @@ listed without hiding the parts that can. Trinity's `docs/COMPAT.md` is the cont
 
 The report now also defaults host platform/architecture to the platform it was built for, selects the matching artifact
 when a package carries both a DLL and a Linux `.so`, and reports per-binary format/architecture/portability alongside the
-existing fields. Each installed row shows the class as `Trinity: <class>`, the host platform/arch, the selected artifact,
-who answered (`from the runtime` or `from the tool`), and, under it, each component's reason and portability line. `--compat` ends its report with `from: the loaded Trinity runtime` or `from: the
+existing fields. Each installed row shows the compatibility state on this host (`compatible`, `compatible with
+runtime`, `requires rebuild`, `requires native port`, or `unsupported on this host`), the class, the host platform/arch,
+the selected artifact, who answered (`from the runtime` or `from the tool`), dependencies and declared capabilities, and
+under it each component's reason, portability line, binary rebuild hints and unsupported imports. The row also says
+whether the mod is installed/enabled and, when the runtime report names it, its last-run state (loaded and initialized,
+loaded but not initialized, declined, failed, or unsupported on this platform). `--compat` ends its report with `from: the loaded Trinity runtime` or `from: the
 bundled trinity-compat tool`, so a report that looks wrong is easy to trace. The install review shows the same report
 for the choice being installed, so a package is described once, by Trinity, before and after it is installed. The question runs off the UI thread and is asked once per folder; a folder that changes is
 asked again. When the tool is missing the row says `Trinity: unavailable` and names the reason: the page does not fall
@@ -435,6 +450,7 @@ reported as `native-port-required` or `unsupported`.
   by the selected game backend. Native Linux uses the ELF archive; Windows uses
   the PE archive. A Linux launcher switching to Proton still needs the Windows
   DLL, so keeping both variants current is an outstanding parity issue.
-- The embedded first-install bootstrap still contains only the Windows DLL;
-  native Linux requires the online Linux payload or a separately supplied
-  `libTrinity.so`.
+- The embedded first-install bootstrap carries the platform payload for the
+  target (the Windows DLL or the Linux `libTrinity.so`); the checked-in Windows
+  DLL is the legacy 0.3.0 binary and needs a Windows rebuild for API 7 notice
+  parity with the Linux library.
