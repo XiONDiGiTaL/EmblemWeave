@@ -419,7 +419,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if widgets::button(ui, &p, "Open cheats folder", true).clicked() {
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                let _ = crate::platform::open_folder(&dir);
             }
             if widgets::button(ui, &p, "Reload", true).clicked() {
                 app.cheats_ui.loaded = false;
@@ -1869,7 +1869,11 @@ mod tests {
             "# EmblemWeave unit cheats.\npid 1234\n0x7800000000 10 10 5 400 0 0\n",
         )
         .unwrap();
-        std::fs::write(dir.join("units-meta.txt"), "# person-id max-hp name\n0x29c382bc 48 Hong Hua\n").unwrap();
+        std::fs::write(
+            dir.join("units-meta.txt"),
+            "# person-id max-hp name\n0x29c382bc 48 Hong Hua\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("UNITS-SCAN.TXT"), "scan\n").unwrap();
         std::fs::write(
             dir.join("player.txt"),

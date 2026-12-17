@@ -161,7 +161,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .clicked()
                 {
                     match crate::engine::start_install_lines(&missing_lines) {
-                        Ok(_) => app.notify("Installing in a new window. Accept the Windows prompt, then press Check again.", Tone::Ok),
+                        Ok(_) => app.notify("Installing in a new window. Accept the permission prompt, then press Check again.", Tone::Ok),
                         Err(e) => app.notify(e, Tone::Bad),
                     }
                 }
@@ -370,7 +370,7 @@ fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
                             .clicked()
                         {
                             match crate::engine::start_install_lines(&[install.line().to_string()]) {
-                                Ok(_) => app.notify("Installing in a new window. Accept the Windows prompt, then press Check again.", Tone::Ok),
+                                Ok(_) => app.notify("Installing in a new window. Accept the permission prompt, then press Check again.", Tone::Ok),
                                 Err(e) => app.notify(e, Tone::Bad),
                             }
                         }

@@ -48,21 +48,40 @@ pub fn file_manager() -> &'static str {
 /// Open `path` in the file manager. The caller reports the error: a missing
 /// `xdg-open` is the only way this fails on a desktop Linux install.
 pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
-    std::process::Command::new(file_manager())
-        .arg(path)
-        .spawn()
-        .map(|_| ())
+    let mut cmd = std::process::Command::new(file_manager());
+    #[cfg(windows)]
+    {
+        // Explorer parses its own command line and splits a path at a comma
+        // unless the whole path is quoted. `Command::arg` only quotes for a
+        // space, so pass one quoted argument directly.
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("\"{}\"", path.display()));
+    }
+    #[cfg(not(windows))]
+    cmd.arg(path);
+    cmd.spawn().map(|_| ())
+}
+
+/// Open a file in its default application, or a folder in the file manager.
+/// On Windows Explorer opens the file with its registered app; `xdg-open` and
+/// `open` do the same on Linux and macOS.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    open_folder(path)
 }
 
 /// Show `path` in the file manager: Explorer selects the file, `xdg-open` opens
 /// the folder that holds it.
 pub fn reveal_file(path: &std::path::Path) -> std::io::Result<()> {
-    if WINDOWS {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
         std::process::Command::new(file_manager())
-            .arg(format!("/select,{}", path.display()))
+            .raw_arg(format!("\"/select,{}\"", path.display()))
             .spawn()
             .map(|_| ())
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
         open_folder(path.parent().unwrap_or(path))
     }
 }

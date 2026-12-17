@@ -165,12 +165,12 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
             {
                 if let Some(dir) = crate::crash_report::reports_dir() {
                     let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 }
             }
             if !bundles.is_empty() && widgets::button(ui, p, "Open launcher bundles", true).clicked() {
                 if let Some(dir) = crate::crash::reports_dir() {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 }
             }
         });
@@ -205,9 +205,7 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                     }
                 }
                 if widgets::button(ui, p, "Open", true).clicked() {
-                    let _ = std::process::Command::new("explorer")
-                        .arg(format!("/select,{}", latest.display()))
-                        .spawn();
+                    let _ = crate::platform::reveal_file(latest);
                 }
             });
         }
@@ -301,7 +299,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if widgets::button(ui, &p, "Copy diagnostic summary", true)
                 .on_hover_text(crate::i18n::tr(
-                    "Copies one redacted text block with the launcher and Windows versions, CPU, memory, Vulkan devices, game build, mods, caches, the last completed startup stage and the ends of the relevant logs. Nothing is uploaded.",
+                    "Copies one redacted text block with the launcher and system versions, CPU, memory, Vulkan devices, game build, mods, caches, the last completed startup stage and the ends of the relevant logs. Nothing is uploaded.",
                 ))
                 .clicked()
             {
@@ -535,7 +533,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 if let Some(dir) = &dir {
                     if widgets::button(ui, &p, "Open the log folder", true).clicked() {
-                        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                        let _ = crate::platform::open_folder(dir);
                     }
                 }
                 ui.label(

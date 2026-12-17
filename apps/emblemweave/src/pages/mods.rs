@@ -1508,31 +1508,11 @@ fn stamp(path: &Path) -> String {
     }
 }
 
-/// A file inside a mod, from its `/`-separated path: Explorer needs backslashes.
+/// A file inside a mod, from its `/`-separated path into the mod folder.
 fn mod_file(m: &Mod, rel: &str) -> PathBuf {
     rel.split('/').fold(m.path.clone(), |p, part| p.join(part))
 }
 
-/// Explorer opening `path`: a file in the app Windows uses for it, a folder in
-/// a window. Explorer reads its own command line and splits a path at a comma
-/// unless the whole path is quoted, which `arg` only does for one with a
-/// space, so the path goes in quoted as it is.
-fn explorer(path: &std::path::Path) -> std::process::Command {
-    let mut c = std::process::Command::new("explorer");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.raw_arg(format!("\"{}\"", path.display()));
-    }
-    #[cfg(not(windows))]
-    c.arg(path);
-    c
-}
-
-/// The Settings button of a mod with settings files: one file opens in the
-/// app Windows has for it; with several, or one with the new version's
-/// default beside it (`<file>.new`), a menu lists them and the folder. The
-/// launcher never edits them itself.
 /// How often the Mods page looks for a newer engine report.
 const RUNTIME_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -1656,13 +1636,17 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     }
 }
 
+/// The Settings button of a mod with settings files: one file opens in its
+/// default app; with several, or one with the new version's default beside it
+/// (`<file>.new`), a menu lists them and the folder. The launcher never edits
+/// them itself.
 fn settings_button(ui: &mut egui::Ui, p: &theme::Palette, m: &Mod, files: &[String]) {
     if let [only] = files {
         if widgets::button(ui, p, "Settings", true)
-            .on_hover_text(format!("Opens {only} in the app Windows uses for it"))
+            .on_hover_text(format!("Opens {only} in its default app"))
             .clicked()
         {
-            let _ = explorer(&mod_file(m, only)).spawn();
+            let _ = crate::platform::open_path(&mod_file(m, only));
         }
         return;
     }
@@ -1685,18 +1669,18 @@ fn settings_button(ui: &mut egui::Ui, p: &theme::Palette, m: &Mod, files: &[Stri
                 let (label, tip) = if new_default {
                     (
                         format!("{f} (new default)"),
-                        crate::i18n::tr("The new version's default, put beside your file by an update: opens it in the app Windows uses for it"),
+                        crate::i18n::tr("The new version's default, put beside your file by an update: opens it in its default app"),
                     )
                 } else {
-                    (f.clone(), crate::i18n::tr("Opens it in the app Windows uses for it"))
+                    (f.clone(), crate::i18n::tr("Opens it in its default app"))
                 };
                 if ui.button(RichText::new(label).font(theme::mono(12.0))).on_hover_text(tip).clicked() {
-                    let _ = explorer(&mod_file(m, f)).spawn();
+                    let _ = crate::platform::open_path(&mod_file(m, f));
                 }
             }
             ui.separator();
             if ui.button(crate::i18n::tr("Open mod folder")).clicked() {
-                let _ = explorer(&m.path).spawn();
+                let _ = crate::platform::open_path(&m.path);
             }
         });
 }
@@ -3512,7 +3496,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app.mods_ui.removing.push((m.name.clone(), m.info.title.clone(), slot));
                     }
                     if widgets::button(ui, &p, "Folder", true).clicked() {
-                        let _ = explorer(&m.path).spawn();
+                        let _ = crate::platform::open_path(&m.path);
                     }
                     if let Some(files) = settings.get(&m.path) {
                         settings_button(ui, &p, m, files);
@@ -4016,7 +4000,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if widgets::button(ui, &p, "Open mods folder", true).clicked() {
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = explorer(&dir).spawn();
+                let _ = crate::platform::open_folder(&dir);
             }
         });
         ui.add_space(6.0);
@@ -4698,22 +4682,6 @@ mod tests {
             has_mod_manifest: false,
             installed_at: 0,
         }
-    }
-
-    /// A path with a comma reaches Explorer quoted as a whole.
-    #[cfg(windows)]
-    #[test]
-    fn explorer_gets_the_path_quoted() {
-        let c = explorer(std::path::Path::new(
-            r"C:\Mods\Turn Control, v2\exefs\settings.ini",
-        ));
-        let args: Vec<_> = c.get_args().collect();
-        assert_eq!(
-            args,
-            vec![std::ffi::OsStr::new(
-                r#""C:\Mods\Turn Control, v2\exefs\settings.ini""#
-            )]
-        );
     }
 
     /// A row built for the list tests: its title, what the scan found and when it was installed are what the

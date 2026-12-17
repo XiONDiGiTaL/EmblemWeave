@@ -179,7 +179,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     widgets::kv(ui, &p, "Output", &out.display().to_string());
                     if ui.link(crate::i18n::text("Open folder")).clicked() {
-                        let _ = std::process::Command::new("explorer").arg(out).spawn();
+                        let _ = crate::platform::open_folder(out);
                     }
                 });
             }

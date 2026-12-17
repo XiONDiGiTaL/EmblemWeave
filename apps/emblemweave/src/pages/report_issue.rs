@@ -243,7 +243,7 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
             if let Some(dir) = crate::crash_report::reports_dir() {
                 if widgets::button(ui, p, "Open the crash reports folder", true).clicked() {
                     let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 }
             }
             return;
@@ -438,9 +438,7 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
             }
         }
         if open {
-            let _ = std::process::Command::new("explorer")
-                .arg(format!("/select,{}", selected.display()))
-                .spawn();
+            let _ = crate::platform::reveal_file(&selected);
         }
 
         if let Some((path, text)) = &state.crash_preview {
@@ -465,7 +463,7 @@ fn crash_report_panel(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "The report can contain local folder paths, your Windows user name, the GPU model and driver version. Passwords, tokens and environment variables are not collected; obvious secret assignments are replaced. Reports stay on this PC until you delete them and are never uploaded automatically. Review it before attaching.",
+                "The report can contain local folder paths, your user name in those paths, the GPU model and driver version. Passwords, tokens and environment variables are not collected; obvious secret assignments are replaced. Reports stay on this PC until you delete them and are never uploaded automatically. Review it before attaching.",
             )
             .size(10.5)
             .color(p.muted),
@@ -866,7 +864,7 @@ fn diagnostics(ui: &mut egui::Ui, p: &Palette, state: &mut State) {
             ui.add_space(4.0);
             let mut changed = false;
             changed |= diag_row(ui, p, "Application information", "EmblemWeave version, build revision, and architecture.", &mut state.draft.diagnostics.application);
-            changed |= diag_row(ui, p, "System information", "Windows version, architecture, and the processor name. No user name or serial is collected.", &mut state.draft.diagnostics.system);
+            changed |= diag_row(ui, p, "System information", "Operating-system version, architecture, and the processor name. No user name or serial is collected.", &mut state.draft.diagnostics.system);
             changed |= diag_row(ui, p, "Build information", "Game title/version when detected, game-data verdict, whether a build is ready, and build freshness.", &mut state.draft.diagnostics.build);
             changed |= diag_row(ui, p, "Runtime diagnostics", "Last boot-test result, thread states, and recompiler counts from this session.", &mut state.draft.diagnostics.runtime);
             changed |= diag_row(ui, p, "Recent build log", "The tail of the newest build log plus the build-tool check. It can contain local paths.", &mut state.draft.diagnostics.logs);
@@ -1123,7 +1121,7 @@ fn handoff_status(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) 
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     if widgets::button(ui, p, "Open prepared folder", true).clicked() {
-                        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                        let _ = crate::platform::open_folder(&dir);
                     }
                     if widgets::button(ui, p, "Copy issue Markdown", true).clicked() {
                         let md = if state.last_markdown.is_empty() {

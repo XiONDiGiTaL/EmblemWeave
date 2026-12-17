@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (Linux graphics option gating and native ReShade detection)
+**Last updated:** 2026-12-17 (native file-manager actions and platform-clean Linux text)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -95,6 +95,36 @@ compilation and unit tests; it is not a runtime verification.
   `mountinfo_uses_the_longest_matching_mount_and_unescapes_spaces` (1 passed), and the ignored live probes
   `gpu::tests::lists_vulkan_profile_detail` / `prints_linux_system_profile` both passed against the real
   RX 7900 XT, RADV and KDE session. The full launcher suite and a GUI screenshot were not run in this entry.
+
+## 2026-12-17 — Linux file-manager actions and platform-clean instructions
+
+* **Every folder and reveal button now uses the platform file manager.** `platform::open_folder` runs
+  `xdg-open` on Linux and Explorer on Windows, quotes whole paths for Explorer so commas in mod folders do
+  not split the argument, and `platform::open_path` opens a mod settings file in its default application.
+  `platform::reveal_file` selects the file in Explorer on Windows and opens its folder on Linux. The
+  Diagnostics, Troubleshooter, Report an Issue, Saves, Setup, Cheats, Graphics, Recompile, Mods and crash
+  notice buttons no longer call `explorer` directly, so they work on a native Linux desktop instead of
+  failing silently.
+* **Linux-visible dependency text no longer names Windows installers.** An incomplete Linux Python row now
+  tells the user to install Python 3 with `venv`/`pip` (and `python3-venv` on Debian/Ubuntu) instead of
+  `winget` and `EmblemWeave.exe --fetch-tools`. The Linux engine venv path (`tools/.venv/bin/python`) is now
+  recognized as the venv itself, so it cannot stand in for a system interpreter that creates or repairs it.
+  The Overview's winget install button is hidden unless `platform::install_supported()` is true, and a new
+  test checks every Linux dependency row for `winget`, PowerShell, `python.exe`, `%APPDATA%` and
+  `EmblemWeave.exe`.
+* **Troubleshooter, controls, diagnostics and reports speak about the actual platform.** The Windows-only
+  Intel `#72` section is hidden on Linux. The present-guard memory text says system memory/commit limit
+  rather than Windows' commit limit. The report redaction note names `/home/<user>` on Linux and
+  `%USERPROFILE%` on Windows. Issue reports use the actual platform and neutral compatibility wording.
+  Crash reports omit the Windows event log and minidump sections on Linux and show a `crash evidence`
+  section with the non-Windows note instead.
+* **Checks on Arch Linux, rustc 1.100.1:** `cargo test -p emblemweave --locked --bin EmblemWeave`
+  filters `deps::tests::` (21 passed), `platform::tests::` (9 passed), `issue_report::tests` (27 passed),
+  `crash_report::tests` (35 passed), `report::tests` (68 passed), `pages::report_issue::` (1 passed) and
+  `pages::` (66 passed; 2 `pages::trinity::tests` failures are pre-existing because no Trinity checkout is
+  present at `../../../Trinity/shared/catalog.json`). The launcher test target compiled with
+  `cargo test -p emblemweave --locked --no-run`. No GUI click-through was run in this entry; the
+  buttons were verified by build and unit tests only.
 
 ## 2026-12-17 — Decode main module on Linux: always reachable, validated, and reversible
 

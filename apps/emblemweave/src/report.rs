@@ -324,7 +324,7 @@ fn runtime_summary(app: &App) -> String {
 }
 
 /// A compact diagnostic summary for the clipboard. It carries the launcher and
-/// Windows versions, CPU and memory, Vulkan devices and driver, graphics
+/// platform versions, CPU and memory, Vulkan devices and driver, graphics
 /// configuration, game build, mods, caches, the last completed game startup
 /// stage, the newest crash incident and the ends of the relevant logs. Paths
 /// are redacted and nothing is uploaded.
@@ -720,7 +720,11 @@ pub fn issue_url(app: &App, note: &str, report: Option<&Path>) -> String {
         env!("CARGO_PKG_VERSION"),
         env!("EW_GIT_REV")
     ));
-    body.push_str(&format!("- Windows {}", std::env::consts::ARCH));
+    body.push_str(&format!(
+        "- {} {}",
+        crate::platform::name(),
+        std::env::consts::ARCH
+    ));
     body.push_str(&format!(
         "- Game data: {:?}\n- Built game: {}\n",
         app.game.worst(),

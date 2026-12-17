@@ -735,31 +735,51 @@ impl Report {
             }
         }
 
-        o.push_str("\n== Windows event log ==\n");
-        match self.event_log.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            Some(text) => {
-                o.push_str(text);
-                if !text.ends_with('\n') {
-                    o.push('\n');
-                }
-            }
-            None => o.push_str("(not available: Windows recorded no application error event for this run, or the event log could not be read)\n"),
-        }
-
-        o.push_str("\n== native minidump ==\n");
-        match self.dump.as_deref() {
-            Some(path) => {
-                o.push_str(&format!("found: {path}\n"));
-                o.push_str("The dump was written by Windows Error Reporting for this executable and is not uploaded. It can be attached beside this report if the issue tracker accepts its size.\n");
-            }
-            None => {
-                o.push_str("(not available)\n");
-                if let Some(note) = &self.dump_note {
-                    o.push_str(note);
-                    if !note.ends_with('\n') {
+        if cfg!(windows) {
+            o.push_str("\n== Windows event log ==\n");
+            match self.event_log.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(text) => {
+                    o.push_str(text);
+                    if !text.ends_with('\n') {
                         o.push('\n');
                     }
                 }
+                None => o.push_str("(not available: Windows recorded no application error event for this run, or the event log could not be read)\n"),
+            }
+
+            o.push_str("\n== native minidump ==\n");
+            match self.dump.as_deref() {
+                Some(path) => {
+                    o.push_str(&format!("found: {path}\n"));
+                    o.push_str("The dump was written by Windows Error Reporting for this executable and is not uploaded. It can be attached beside this report if the issue tracker accepts its size.\n");
+                }
+                None => {
+                    o.push_str("(not available)\n");
+                    if let Some(note) = &self.dump_note {
+                        o.push_str(note);
+                        if !note.ends_with('\n') {
+                            o.push('\n');
+                        }
+                    }
+                }
+            }
+        } else {
+            o.push_str("\n== crash evidence ==\n");
+            if let Some(path) = self.dump.as_deref() {
+                o.push_str(&format!("dump: {path}\n"));
+            }
+            if let Some(note) = self
+                .dump_note
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
+                o.push_str(note);
+                if !note.ends_with('\n') {
+                    o.push('\n');
+                }
+            } else if self.dump.is_none() {
+                o.push_str("(no native dump was captured; the report and game logs above are the evidence)\n");
             }
         }
 
@@ -776,7 +796,7 @@ impl Report {
         o.push_str("\n== about this report ==\n");
         o.push_str(
             "This file was written by the launcher on this PC and has not been uploaded. It can contain local \
-             folder paths, the Windows user name in those paths, the GPU model and driver version, and the last \
+             folder paths, your user name in those paths, the GPU model and driver version, and the last \
              lines of the game's own logs. Passwords, tokens, private keys and environment variables are not \
              collected; obvious secret assignments are replaced with <redacted>. Review the file before attaching \
              it to an issue. Reports are kept until you delete them and are never deleted automatically.\n",
@@ -1360,12 +1380,15 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     r.event_log = inc.event_log.clone();
     r.dump = inc.dump.as_ref().map(|p| p.display().to_string());
     if r.dump.is_none() {
-        r.dump_note = Some(
+        r.dump_note = Some(if cfg!(windows) {
             "Windows did not leave a dump for this run. The Troubleshooter can turn on optional Windows crash dumps \
              for fefw.exe (a per-user setting, no administrator rights); the next crash may then leave a minidump \
              beside these reports. The textual report above does not depend on it."
-                .into(),
-        );
+                .into()
+        } else {
+            "No native minidump was written for this run. The textual report above, the game log and the engine's own crash files are kept beside these reports."
+                .into()
+        });
     }
 
     r.activity = crate::crash::recent();
@@ -2606,7 +2629,12 @@ mod tests {
         assert!(text.contains("fefw.log"), "{text}");
         assert!(text.contains("(not available"), "{text}");
         assert!(text.contains("GPU and driver evidence"), "{text}");
-        assert!(text.contains("did not leave a dump"), "{text}");
+        if cfg!(windows) {
+            assert!(text.contains("did not leave a dump"), "{text}");
+        } else {
+            assert!(text.contains("No native minidump was written"), "{text}");
+            assert!(!text.contains("Windows event log"), "{text}");
+        }
     }
 
     #[test]

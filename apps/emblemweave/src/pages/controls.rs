@@ -303,7 +303,17 @@ fn percent(
 /// they change.
 fn pad_tuning(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     let Some(ini) = crate::ingame::controls_ini() else {
-        widgets::status_line(ui, p, Tone::Warn, "No settings folder", "The launcher's data folder is not set (APPDATA on Windows, XDG_CONFIG_HOME or HOME elsewhere), so it cannot write the game's controls.ini.");
+        widgets::status_line(
+            ui,
+            p,
+            Tone::Warn,
+            "No settings folder",
+            if cfg!(windows) {
+                "The launcher's data folder is not set (APPDATA), so it cannot write the game's controls.ini."
+            } else {
+                "The launcher's data folder is not set (XDG_CONFIG_HOME or HOME), so it cannot write the game's controls.ini."
+            },
+        );
         return;
     };
     let seed = app.config.input.deadzone;

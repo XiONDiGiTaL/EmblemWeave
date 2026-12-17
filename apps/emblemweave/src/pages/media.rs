@@ -1379,7 +1379,7 @@ fn video_hw_settings(app: &mut App, ui: &mut egui::Ui, sdk: &crate::engine::Sdk)
                     }
                     if let Some(dir) = &sdk.ffmpeg {
                         if widgets::button(ui, &p, "Open runtime folder", true).clicked() {
-                            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                            let _ = crate::platform::open_folder(dir);
                         }
                     }
                 } else if widgets::primary_button(ui, &p, "Download runtime (about 97 MB)", progress.is_none())
@@ -2025,7 +2025,7 @@ fn reveal_upscalers(dir: &std::path::Path) {
     for f in ["fsr", "streamline", "xess"] {
         let _ = std::fs::create_dir_all(dir.join(f));
     }
-    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    let _ = crate::platform::open_folder(dir);
 }
 
 pub fn audio(app: &mut App, ui: &mut egui::Ui) {

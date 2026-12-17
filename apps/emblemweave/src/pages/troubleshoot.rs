@@ -171,7 +171,7 @@ fn scratch_folders(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     }
     if let Some(dir) = open {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+        let _ = crate::platform::open_folder(&dir);
     }
     if let Some(dir) = remove {
         app.confirm = Some(crate::Confirm::RemoveBuildScratch(dir));
@@ -366,13 +366,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if row(ui, &p, Tone::Neutral, "Task logs", &log_text, Some("Open")) {
             if let Some(dir) = crate::jobs::log_dir() {
-                let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                let _ = crate::platform::open_folder(&dir);
             }
         }
         if row(ui, &p, Tone::Neutral, "Saves", &save_text, Some("Open")) {
             if let Some(dir) = save_dir {
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                let _ = crate::platform::open_folder(&dir);
             }
         }
     });
@@ -459,14 +459,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if widgets::button(ui, &p, "Open the game log", true).clicked() {
                 if let Some(dir) = crate::engine::run_dir() {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 } else {
                     app.notify("The run folder is not available yet. Build or start the game once.", Tone::Warn);
                 }
             }
             if widgets::button(ui, &p, "Open the data folder", true).clicked() {
                 if let Some(dir) = crate::config::Config::dir() {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 }
             }
         });
@@ -490,7 +490,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.label(
             crate::i18n::text(
-                "Copy or save this before opening an issue. It includes the detected Vulkan adapters and driver versions, system memory, the complete launcher graphics configuration, the Safe Graphics recovery snapshot, ReShade state and the shader/pipeline cache files. It is generated locally and is never uploaded automatically. The Windows profile path is replaced with %USERPROFILE%.",
+                if cfg!(windows) {
+                    "Copy or save this before opening an issue. It includes the detected Vulkan adapters and driver versions, system memory, the complete launcher graphics configuration, the Safe Graphics recovery snapshot, ReShade state and the shader/pipeline cache files. It is generated locally and is never uploaded automatically. The Windows profile path is replaced with %USERPROFILE%."
+                } else {
+                    "Copy or save this before opening an issue. It includes the detected Vulkan adapters and driver versions, system memory, the complete launcher graphics configuration, the Safe Graphics recovery snapshot, ReShade state and the shader/pipeline cache files. It is generated locally and is never uploaded automatically. Your home-folder user name in paths is replaced with /home/<user>."
+                },
             )
             .size(12.5)
             .color(p.body),
@@ -566,7 +570,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if widgets::button(ui, &p, "Open the run folder", true).clicked() {
                 if let Some(dir) = crate::engine::run_dir() {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 } else {
                     app.notify(
                         crate::i18n::tr(
@@ -600,21 +604,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     #[cfg(windows)]
     scratch_folders(app, ui, &p);
 
-    widgets::section(
-        ui,
-        &p,
-        "The graphics device was lost at startup (#72)",
-        |ui| {
-            ui.label(
+    if cfg!(windows) {
+        widgets::section(
+            ui,
+            &p,
+            "The graphics device was lost at startup (#72)",
+            |ui| {
+                ui.label(
             crate::i18n::text(
                 "If the game stops in its first seconds and the report says GPU DEVICE LOST with present mode immediate, and the GPU is an Intel one (Iris Xe, UHD, Core Ultra or Arc), Intel's Windows driver reset the device on the immediate present path. It is not a missing game file: the engine avoids that path on Intel graphics that share system memory. Install the newest Intel graphics driver, and press Rebuild once after a launcher update so the built game carries the fix.",
             )
             .size(12.5)
             .color(p.body),
         );
-            ui.add_space(theme::SPACE_S);
-            let safe = app.config.graphics.present_guard == "Always on";
-            ui.horizontal_wrapped(|ui| {
+                ui.add_space(theme::SPACE_S);
+                let safe = app.config.graphics.present_guard == "Always on";
+                ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &p, if safe { "Safe present mode is on" } else { "Use the safe present mode" }, !safe)
                 .on_hover_text(crate::i18n::tr("Uses mailbox instead of immediate presentation on every GPU. The same switch is on Graphics > Display > Present mode safeguard; Off puts immediate back."))
                 .clicked()
@@ -629,21 +634,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.open(Page::Graphics);
             }
         });
-            ui.add_space(theme::SPACE_S);
-            ui.label(
+                ui.add_space(theme::SPACE_S);
+                ui.label(
             crate::i18n::text(
                 "By hand, `[gfx] present_guard = on` in fefw.ini (or present_mode = mailbox) does the same. The game log line `the present-mode guard replaced immediate with ...` says when the engine acted.",
             )
             .size(12.0)
             .color(p.muted),
         );
-        },
-    );
+            },
+        );
+    }
 
     widgets::section(ui, &p, "Long sessions and memory", |ui| {
         ui.label(
             crate::i18n::text(
-                "The engine reserves a large guest heap (12 GiB on this title) and stops itself at its host-memory limit (16 GiB by default). On a 16 GB PC, a long session followed by a scene that opens many voice banks can reach Windows' commit limit before the guard can write its own report. That is one plausible reading of the 0-frames freeze reported after about two hours of play; the attached freeze log did not contain a memory figure, so it is not proven yet.",
+                "The engine reserves a large guest heap (12 GiB on this title) and stops itself at its host-memory limit (16 GiB by default). On a 16 GB PC, a long session followed by a scene that opens many voice banks can reach the system's memory or commit limit before the guard can write its own report. That is one plausible reading of the 0-frames freeze reported after about two hours of play; the attached freeze log did not contain a memory figure, so it is not proven yet.",
             )
             .size(12.5)
             .color(p.body),
@@ -662,7 +668,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::pill(ui, &p, "Game log: run/fefw.log", Tone::Neutral);
             if widgets::button(ui, &p, "Open the run folder", true).clicked() {
                 if let Some(dir) = crate::engine::run_dir() {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_folder(&dir);
                 }
             }
         });

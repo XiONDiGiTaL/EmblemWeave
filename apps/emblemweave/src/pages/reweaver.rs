@@ -11,7 +11,6 @@ use crate::theme::{self, Palette};
 use crate::widgets::{self, Tone};
 use eframe::egui::{self, RichText};
 use std::path::Path;
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -686,14 +685,7 @@ fn reveal(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("{} does not exist", path.display()));
     }
-    #[cfg(windows)]
-    let mut cmd = Command::new("explorer");
-    #[cfg(not(windows))]
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not open {}: {e}", path.display()))
+    crate::platform::open_path(path).map_err(|e| format!("could not open {}: {e}", path.display()))
 }
 
 fn now() -> u64 {

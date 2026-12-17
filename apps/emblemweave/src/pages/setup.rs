@@ -734,12 +734,8 @@ fn take_dropped(ui: &egui::Ui) -> Option<std::path::PathBuf> {
 }
 
 fn open_folder(dir: &std::path::Path) {
-    #[cfg(target_os = "linux")]
-    let opener = "xdg-open";
-    #[cfg(not(target_os = "linux"))]
-    let opener = "explorer";
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::process::Command::new(opener).arg(dir).spawn();
+    let _ = crate::platform::open_folder(dir);
 }
 
 /// A pack's size in the unit that reads honestly for it.
@@ -1395,8 +1391,7 @@ pub(crate) fn saves_section(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::
                 }
             }
             if widgets::button(ui, p, "Open folder", true).clicked() {
-                let _ = std::fs::create_dir_all(&save_dir);
-                let _ = std::process::Command::new("explorer").arg(&save_dir).spawn();
+                open_folder(&save_dir);
             }
         });
         ui.label(crate::i18n::text("Importing moves the current save to the backups folder first; the source is only read."));

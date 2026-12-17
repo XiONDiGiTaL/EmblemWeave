@@ -444,19 +444,23 @@ pub fn build_python() -> Option<Py> {
     pythons().into_iter().find(|p| !is_engine_venv(&p.program))
 }
 
-/// Whether a candidate is `tools/.venv/Scripts/python.exe`. A venv can run Python, but it must not stand in for the
-/// interpreter that creates or repairs itself, and it is not one of the PC's installs for the first-run fetch.
+/// The Python inside the engine's own `tools/.venv` on this platform.
+fn engine_venv_python(root: &Path) -> PathBuf {
+    if cfg!(windows) {
+        root.join("tools")
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe")
+    } else {
+        root.join("tools").join(".venv").join("bin").join("python")
+    }
+}
+
+/// Whether a candidate is the engine's own `tools/.venv` interpreter. A venv can run Python, but it must not
+/// stand in for the interpreter that creates or repairs itself, and it is not one of the PC's installs for the
+/// first-run fetch.
 fn is_engine_venv(program: &Path) -> bool {
-    crate::engine::root().is_some_and(|root| {
-        same_path(
-            program,
-            &root
-                .join("tools")
-                .join(".venv")
-                .join("Scripts")
-                .join("python.exe"),
-        )
-    })
+    crate::engine::root().is_some_and(|root| same_path(program, &engine_venv_python(&root)))
 }
 
 /// The probe the build needs before it can create `tools/.venv`: the venv module, ensurepip (which supplies the venv's
@@ -1136,12 +1140,20 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                     };
                 }
                 return match python_capabilities_for(&p) {
-                    Ok(version) => Status::Ready { version, path: Some(path) },
+                    Ok(version) => Status::Ready {
+                        version,
+                        path: Some(path),
+                    },
                     Err(why) => Status::Incomplete {
                         found: p.version,
                         path: Some(path),
                         why: format!(
-                            "{why}. Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to replace the carried Python, then press Check again"
+                            "{why}. {}",
+                            if cfg!(windows) {
+                                "Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to replace the carried Python, then press Check again"
+                            } else {
+                                "Install Python 3 with the venv and pip modules, then press Check again"
+                            }
                         ),
                     },
                 };
@@ -1176,7 +1188,12 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                             found: p.version,
                             path: Some(path),
                             why: format!(
-                                "{why}. Install Python 3.12 with the venv and pip options (`winget install Python.Python.3.12`), or run EmblemWeave.exe --fetch-tools to use the carried Python"
+                                "{why}. {}",
+                                if cfg!(windows) {
+                                    "Install Python 3.12 with the venv and pip options (`winget install Python.Python.3.12`), or run EmblemWeave.exe --fetch-tools to use the carried Python"
+                                } else {
+                                    "Install Python 3 with the venv and pip modules (on Debian/Ubuntu install python3-venv), then press Check again"
+                                }
                             ),
                         });
                     }
@@ -1859,6 +1876,47 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
                 "the Linux registry is missing {key}"
             );
         }
+    }
+
+    /// No Linux row may show a Windows installer command, shell name or executable path anywhere the
+    /// Requirements page renders it (name, install instruction or note).
+    #[test]
+    fn the_linux_registry_never_offers_windows_installers() {
+        for dep in LINUX_DEPS {
+            let mut text = format!("{} {}", dep.name, dep.note);
+            if let Some(install) = dep.install {
+                text.push(' ');
+                text.push_str(install.line());
+            }
+            for windows_only in [
+                "winget",
+                "PowerShell",
+                "python.exe",
+                "%APPDATA%",
+                "EmblemWeave.exe",
+            ] {
+                assert!(
+                    !text.contains(windows_only),
+                    "the Linux row {} still mentions {windows_only}: {text}",
+                    dep.key
+                );
+            }
+        }
+    }
+
+    /// The engine venv has a different interpreter path on Unix, so the Linux Python row must not
+    /// mistake `tools/.venv/bin/python` for a system interpreter that can create the venv itself.
+    #[test]
+    fn the_engine_venv_path_matches_the_host_layout() {
+        let root = Path::new("/tmp/emblemweave-engine");
+        let venv = engine_venv_python(root);
+        if cfg!(windows) {
+            assert_eq!(venv, root.join("tools/.venv/Scripts/python.exe"));
+        } else {
+            assert_eq!(venv, root.join("tools/.venv/bin/python"));
+        }
+        assert!(same_path(&venv, &engine_venv_python(root)));
+        assert!(!same_path(Path::new("/usr/bin/python3"), &venv));
     }
 
     #[test]

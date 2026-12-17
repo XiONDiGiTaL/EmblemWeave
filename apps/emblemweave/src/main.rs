@@ -1712,9 +1712,7 @@ impl App {
             }
             Some(CrashNoticeAction::OpenLocation) => {
                 if let Some(path) = &notice.report {
-                    let _ = std::process::Command::new("explorer")
-                        .arg(format!("/select,{}", path.display()))
-                        .spawn();
+                    let _ = crate::platform::reveal_file(path);
                 }
             }
             Some(CrashNoticeAction::SafeGraphics) => {

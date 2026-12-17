@@ -217,7 +217,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     // download and the permission prompt, the launcher only
                     // starts it. Restarting is needed because a new PATH is
                     // only read by a new process.
-                    if !building && !missing.is_empty() {
+                    if !building && !missing.is_empty() && crate::platform::install_supported() {
                         ui.add_space(6.0);
                         let winget = crate::engine::have_winget();
                         let label = if missing.len() == 1 { "Install the missing build tool" } else { "Install the missing build tools" };
@@ -235,7 +235,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             let n = missing.len();
                             match crate::engine::start_install() {
                                 Ok(_) => app.notify(
-                                    format!("Installing {n} build tool(s) in a new window. Accept the Windows prompt, then restart EmblemWeave and press Build the game."),
+                                    format!("Installing {n} build tool(s) in a new window. Accept the permission prompt, then restart EmblemWeave and press Build the game."),
                                     Tone::Ok,
                                 ),
                                 Err(e) => app.notify(e, Tone::Bad),

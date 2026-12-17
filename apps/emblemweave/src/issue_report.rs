@@ -105,7 +105,7 @@ impl Category {
                 "Frame rate, stutter, loading, or memory use is worse than it should be."
             }
             Category::Compatibility => {
-                "A GPU, driver, game version, or Windows setup does not work."
+                "A GPU, driver, game version, or operating-system setup does not work."
             }
             Category::FeatureRequest => "Ask for functionality that does not exist yet.",
             Category::Enhancement => "Improve something that already exists.",
@@ -446,7 +446,7 @@ pub fn fields(category: Category) -> Vec<FieldSpec> {
             spec(
                 Field::Steps,
                 "What are you trying to run?",
-                "Game version, GPU, driver, Windows version, or another setup.",
+                "Game version, GPU, driver, OS version, or another setup.",
                 4,
             ),
             spec(

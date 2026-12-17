@@ -1202,9 +1202,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if let Some(item) = selected_item(&items, app.saves_ui.selected_profile.as_deref())
                 {
                     let _ = std::fs::create_dir_all(&item.profile.path);
-                    let _ = std::process::Command::new("explorer")
-                        .arg(&item.profile.path)
-                        .spawn();
+                    let _ = crate::platform::open_folder(&item.profile.path);
                 }
             }
             Action::Rename => {
@@ -1297,9 +1295,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         if widgets::button(ui, &p, "Open backups folder", true).clicked() {
             let _ = std::fs::create_dir_all(save_dir.join("backups"));
-            let _ = std::process::Command::new("explorer")
-                .arg(save_dir.join("backups"))
-                .spawn();
+            let _ = crate::platform::open_folder(&save_dir.join("backups"));
         }
     });
 
@@ -1371,7 +1367,7 @@ fn empty_profiles(
             if widgets::button(ui, p, "Saves folder", true).clicked() {
                 let dir = crate::saves::account_dir(save_dir);
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                let _ = crate::platform::open_folder(&dir);
             }
         });
         if running {
@@ -1485,7 +1481,7 @@ fn current_save(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::button(ui, p, "Open folder", true).clicked() {
                     let _ = std::fs::create_dir_all(&account);
-                    let _ = std::process::Command::new("explorer").arg(&account).spawn();
+                    let _ = crate::platform::open_folder(&account);
                 }
             });
         });
@@ -3095,9 +3091,7 @@ fn manage_dialog(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::button(ui, p, "Open folder", true).clicked() {
                         let _ = std::fs::create_dir_all(&profile.path);
-                        let _ = std::process::Command::new("explorer")
-                            .arg(&profile.path)
-                            .spawn();
+                        let _ = crate::platform::open_folder(&profile.path);
                     }
                 });
             });
