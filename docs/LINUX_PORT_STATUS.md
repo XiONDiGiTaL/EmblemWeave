@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (native Linux `.so` code mods and shader preload pack)
+**Last updated:** 2026-12-17 (native Linux `.so` code mods, shader preload pack and private-heap recommendation)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -34,6 +34,16 @@ compilation and unit tests; it is not a runtime verification.
 | Native Linux shader cache | Implemented, translation and full validation verified | The Linux translator produced 12,009 SPIR-V modules from the existing 12,088-block corpus (79 unsupported compute blocks), and 222/222 stand-in modules passed `spirv-val`; all 12,009 large-cache modules passed the full `spirv-val` run through `tools/shaders/scripts/validate_cache.py`. The runtime loaded 222/222 from the stand-in cache and `gfx_nvn_program` passed 10/10. The preload pack now reads and writes on Linux (self-contained round-trip test passed). Extraction from a live dump was not run |
 | Linux desktop gameplay | Runtime verified (Arch, native, 2026-12-12) | Native `fefw` from the retail dump on a Radeon RX 7900 XT (RADV NAVI31): 57 SVC handlers, six modules at their bases, `gfx: first frame presented: 1280x720`, 12,088-record shader cache with 0 misses, a 70 s run with the guest still running, 0 unknown SVCs. 4.5–7 fps at the boot screen with the default heap, 60 fps with `[memory] heap_import_private = 1`. A play session through the cutscenes, the character creator and the tutorial battle holds 60 fps with the picture correct, 48 kHz audio and 0 dropped voices, and writes `000/Global` and `000/Auto`: see the 2026-12-12 entry |
 | Steam Deck gameplay | Not verified | No Deck hardware was available |
+
+## 2026-12-17 — Performance Lab recommends the private heap on AMD Linux
+
+* **Hardware-aware recommendation.** `labb::recommend` now proposes enabling `[memory] heap_import_private` when the
+  active Vulkan device is AMD (`vendor_id 0x1002`) on Linux and the setting is off. The reason names the measured
+  RADV behavior (section heaps fall back to copied pools, 4-7 fps instead of 60 on the RX 7900 XT), the trade-off
+  names the private-heap limits (no alias/private views, no pool mirroring), and the proposal requires a restart.
+  It is a proposal only; the user still approves it and the launcher writes a backup first.
+* **Tested.** `labb::tests::linux_recommends_private_heap_for_amd_when_disabled` passed on Arch Linux; the existing
+  Linux recommendation test still confirms no Windows-only setting is proposed.
 
 ## 2026-12-17 — Native shader preload pack on Linux
 

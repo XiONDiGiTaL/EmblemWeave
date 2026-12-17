@@ -1836,6 +1836,7 @@ pub enum Change {
     AdaptiveMip(bool),
     Prewarm(bool),
     Gpl(bool),
+    HeapImportPrivate(bool),
 }
 
 impl Change {
@@ -1856,6 +1857,7 @@ impl Change {
             Change::AdaptiveMip(_) => "adaptive mip bias",
             Change::Prewarm(_) => "pipeline prewarming",
             Change::Gpl(_) => "background shader compilation",
+            Change::HeapImportPrivate(_) => "private game heap",
         }
     }
 
@@ -1912,6 +1914,13 @@ impl Change {
                     "off".into()
                 }
             }
+            Change::HeapImportPrivate(v) => {
+                if *v {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
         }
     }
 
@@ -1932,6 +1941,7 @@ impl Change {
             Change::AdaptiveMip(v) => p.adaptive_mip != *v,
             Change::Prewarm(v) => p.prewarm != *v,
             Change::Gpl(v) => p.gpl != *v,
+            Change::HeapImportPrivate(v) => g.heap_import_private != *v,
         }
     }
 
@@ -1952,6 +1962,7 @@ impl Change {
             Change::AdaptiveMip(v) => p.adaptive_mip = *v,
             Change::Prewarm(v) => p.prewarm = *v,
             Change::Gpl(v) => p.gpl = *v,
+            Change::HeapImportPrivate(v) => g.heap_import_private = *v,
         }
     }
 }
@@ -2034,6 +2045,29 @@ pub fn recommend(
     let installed = profile.and_then(|p| p.memory.installed_mb.or(p.memory.total_mb));
     let integrated = active.is_some_and(|p| p.device.kind == "Integrated");
     let physical = profile.and_then(|p| p.cpu.physical).unwrap_or(0);
+
+    // AMD's RADV imports a host pointer only from private, committed pages. The launcher defaults the private
+    // heap on for Linux, but a config carried from another platform or an older build can still have it off;
+    // without it every GPU pool falls back to copies (measured 4-7 fps instead of 60 on the RX 7900 XT).
+    if cfg!(target_os = "linux")
+        && !config.graphics.heap_import_private
+        && active.is_some_and(|p| p.vendor_id == 0x1002)
+    {
+        add_recommendation(
+            &mut out,
+            &mut keys,
+            config,
+            "linux-private-heap",
+            format!(
+                "{} is an AMD GPU on Linux; RADV imports a host pointer only from private, committed pages, so the section heap falls back to copies.",
+                active.map(|p| p.device.name.as_str()).unwrap_or("This GPU")
+            ),
+            "The private game heap lets GPU pools import directly instead of copying every pool; the measured RX 7900 XT run went from 4-7 fps to 60 fps.",
+            "The heap uses private anonymous memory: alias views, private views and pool mirroring are off. Restart the game after applying.",
+            true,
+            vec![Change::HeapImportPrivate(true)],
+        );
+    }
 
     if integrated
         && (installed.is_some_and(|mb| mb <= 16 * 1024)
@@ -3129,6 +3163,73 @@ mod tests {
             }
         }
         assert!(recs.iter().any(|r| r.id == "cpu-capability"));
+    }
+
+    #[test]
+    fn linux_recommends_private_heap_for_amd_when_disabled() {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let gpu = crate::gpu::Profile {
+            device: crate::gpu::Device {
+                name: "Radeon RX 7900 XT".into(),
+                kind: "Discrete",
+                vram_mb: 20480,
+                av1_decode: true,
+            },
+            vendor: "AMD".into(),
+            vendor_id: 0x1002,
+            device_id: 0x744c,
+            api_version: "Vulkan 1.3.0".into(),
+            driver: "Mesa RADV".into(),
+            extensions: Vec::new(),
+            heaps: Vec::new(),
+        };
+        let profile = SystemProfile {
+            captured_ms: 0,
+            cpu: CpuFacts {
+                brand: "CPU".into(),
+                architecture: "x86_64".into(),
+                physical: Some(8),
+                logical: 16,
+                sse42: true,
+                popcnt: true,
+                cx16: true,
+                avx: true,
+                avx2: true,
+                fma: true,
+                bmi2: true,
+                build: "compat".into(),
+            },
+            memory: host(32768, 24000, 65536, 32000),
+            gpus: vec![gpu],
+            active_gpu: Some(0),
+            display: Display {
+                resolution: None,
+                refresh_hz: None,
+                output: None,
+                vrr: None,
+                hdr: None,
+            },
+            storage: None,
+            pressure: Pressure::default(),
+            gpu_budget: None,
+        };
+        let mut config = Config::default();
+        config.graphics.heap_import_private = false;
+        let recs = recommend(&config, Some(&profile), None);
+        let rec = recs
+            .iter()
+            .find(|r| r.id == "linux-private-heap")
+            .expect("AMD on Linux with the private heap off should be recommended");
+        assert!(rec.restart);
+        assert!(rec
+            .changes
+            .iter()
+            .any(|c| matches!(c, Change::HeapImportPrivate(true))));
+        config.graphics.heap_import_private = true;
+        let recs = recommend(&config, Some(&profile), None);
+        assert!(!recs.iter().any(|r| r.id == "linux-private-heap"));
     }
 
     #[test]
