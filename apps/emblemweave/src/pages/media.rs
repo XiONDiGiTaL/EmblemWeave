@@ -208,7 +208,7 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
         widgets::pending_note(
             ui,
             &p,
-            "Presets change only the picture and frame cap; your resolution, display mode and saves stay as they are. Advanced mode adds the native spatial upscaler choice, ReShade and shader-compile tuning.",
+            "Presets change only the picture and frame cap; your resolution, display mode and saves stay as they are. Advanced mode adds native picture effects, the shader library, Vulkan layers, the native spatial upscaler choice, ReShade and shader-compile tuning.",
         );
     }
     let mut chosen = None;
@@ -254,6 +254,11 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
             Tone::Neutral,
         );
     }
+    shader_library(app, ui);
+    if cfg!(target_os = "linux") {
+        vk_layers_settings(app, ui);
+    }
+    graphics_profiles(app, ui);
     let g = &mut app.config.graphics;
     widgets::section(ui, &p, "Display", |ui| {
         widgets::setting_row(ui, &p, "Resolution", "The picture's size and the window's, taken at the game's next start. Native display keeps the game's own console size.", |ui| {
@@ -555,6 +560,11 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         video_hw_settings(app, ui, &sdk);
     }
     reshade_settings(app, ui);
+    shader_library(app, ui);
+    if cfg!(target_os = "linux") {
+        vk_layers_settings(app, ui);
+    }
+    graphics_profiles(app, ui);
     let g = &mut app.config.graphics;
     // The engine resolves `auto` to a float such as 1.7777777777777777. Show the
     // ratio it means, and keep the value itself when it is a custom shape.
@@ -820,6 +830,109 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 combo(ui, "quality", &mut g.quality, &["Original", "Enhanced"]);
             },
         );
+        ui.add_space(theme::SPACE_S);
+        ui.label(
+            crate::i18n::text("Native post-processing")
+                .font(theme::semibold(14.0))
+                .color(p.ink),
+        );
+        ui.label(
+            crate::i18n::text("Runs in the runtime's present pass on every GPU, with no external shader layer. Neutral values leave the game's picture untouched; the same controls are on the in-game F1 Graphics page.")
+                .size(12.0)
+                .color(p.body),
+        );
+        widgets::setting_row(ui, &p, "Contrast", "Spreads tones away from mid grey; 1 is the game's own picture.", |ui| {
+            widgets::Slider::new(&mut g.postfx_contrast, 0.5..=1.5).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Saturation", "Colour intensity; 0 is grey, 1 is the game's own picture.", |ui| {
+            widgets::Slider::new(&mut g.postfx_saturation, 0.0..=2.0).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Black level", "Below 0 deepens the darkest tones; above 0 lifts them. White stays. 0 is the game's own.", |ui| {
+            widgets::Slider::new(&mut g.postfx_black, -0.5..=0.25).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Gamma", "Mid-tone brightness: above 1 brightens, below 1 darkens. Black and white stay. 1 is the game's own.", |ui| {
+            widgets::Slider::new(&mut g.postfx_gamma, 0.5..=2.0).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Temperature", "Warm (positive, more red) or cool (negative, more blue) colour balance. 0 is neutral.", |ui| {
+            widgets::Slider::new(&mut g.postfx_temperature, -1.0..=1.0).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Tint", "Green (positive) or magenta (negative) balance. 0 is neutral.", |ui| {
+            widgets::Slider::new(&mut g.postfx_tint, -1.0..=1.0).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Vibrance", "Lifts muted colours more than already saturated ones. 1 is neutral.", |ui| {
+            widgets::Slider::new(&mut g.postfx_vibrance, 0.0..=2.0).fixed_decimals(2).show(ui, &p);
+        });
+        widgets::setting_row(ui, &p, "Sharpen", "Luma unsharp mask on the final picture, independent of the upscaler. 0 is off.", |ui| {
+            widgets::Slider::new(&mut g.postfx_sharpen, 0.0..=1.0).fixed_decimals(2).show(ui, &p);
+        });
+        {
+            let effect_labels = [("none", "None"), ("retro_crt", "Retro CRT"), ("gameboy", "Game Boy")];
+            let current = effect_labels
+                .iter()
+                .find(|(word, _)| *word == g.postfx_effect)
+                .map(|(_, label)| *label)
+                .unwrap_or("None");
+            widgets::setting_row(ui, &p, "Native effect", "Independent native ports of the shipped EW_RetroCRT and EW_GameBoy effects. Vivid maps to the contrast, saturation and black level above. External-layer shaders are managed in the Shader library below.", |ui| {
+                egui::ComboBox::from_id_salt("postfx-effect")
+                    .selected_text(crate::i18n::tr(current))
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for (word, label) in effect_labels {
+                            if ui.selectable_label(g.postfx_effect == word, crate::i18n::tr(label)).clicked() {
+                                g.postfx_effect = word.into();
+                            }
+                        }
+                    });
+            });
+            if g.postfx_effect == "retro_crt" {
+                widgets::setting_row(ui, &p, "Scanline strength", "CRT scanline darkening, 0..1.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_scanline_strength, 0.0..=1.0).fixed_decimals(2).show(ui, &p);
+                });
+                widgets::setting_row(ui, &p, "Scanline count", "Scanlines per screen height, 180..1200.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_scanline_count, 180.0..=1200.0).fixed_decimals(0).show(ui, &p);
+                });
+                widgets::setting_row(ui, &p, "Aperture grille", "RGB aperture-grille tint, 0..1.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_mask_strength, 0.0..=1.0).fixed_decimals(2).show(ui, &p);
+                });
+                widgets::setting_row(ui, &p, "Vignette", "Corner darkening, 0..1.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_vignette, 0.0..=1.0).fixed_decimals(2).show(ui, &p);
+                });
+                widgets::setting_row(ui, &p, "Glow", "Horizontal phosphor bleed, 0..1.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_glow, 0.0..=1.0).fixed_decimals(2).show(ui, &p);
+                });
+            } else if g.postfx_effect == "gameboy" {
+                widgets::setting_row(ui, &p, "Palette", "Four shades (original DMG) or eight shades (Game Boy Pocket).", |ui| {
+                    let mut palette = g.postfx_gameboy_palette;
+                    combo_num(ui, "gameboy-palette", &mut palette, &[(0, "Four (DMG)"), (1, "Eight (Pocket)")]);
+                    g.postfx_gameboy_palette = palette;
+                });
+                widgets::setting_row(ui, &p, "Dither", "Ordered 4x4 dithering strength, 0..1.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_gameboy_dither, 0.0..=1.0).fixed_decimals(2).show(ui, &p);
+                });
+                widgets::setting_row(ui, &p, "Pixel size", "Emulated screen pixels per block, 1..8.", |ui| {
+                    widgets::Slider::new(&mut g.postfx_gameboy_block_size, 1.0..=8.0).fixed_decimals(0).show(ui, &p);
+                });
+            }
+        }
+        if widgets::button(ui, &p, "Reset post-processing", true).clicked() {
+            g.postfx_contrast = 1.0;
+            g.postfx_saturation = 1.0;
+            g.postfx_black = 0.0;
+            g.postfx_gamma = 1.0;
+            g.postfx_temperature = 0.0;
+            g.postfx_tint = 0.0;
+            g.postfx_vibrance = 1.0;
+            g.postfx_sharpen = 0.0;
+            g.postfx_effect = "none".into();
+            g.postfx_scanline_strength = 0.35;
+            g.postfx_scanline_count = 480.0;
+            g.postfx_mask_strength = 0.12;
+            g.postfx_vignette = 0.22;
+            g.postfx_glow = 0.12;
+            g.postfx_gameboy_palette = 0;
+            g.postfx_gameboy_dither = 0.75;
+            g.postfx_gameboy_block_size = 2.0;
+        }
         widgets::setting_row(
             ui,
             &p,
@@ -1602,6 +1715,344 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
 /// an existing library in the standard XDG/system Vulkan layer folders and
 /// keeps its own Load ReShade switch, which disables the layer for this game
 /// process only.
+/// ReShade FX shader library: discovered `.fx` effects, their parameters and
+/// per-effect compatibility. The shipped EW_Vivid maps to the native colour
+/// controls; EW_RetroCRT and EW_GameBoy map to the runtime's single-pass
+/// native effects. Other effects are parsed and reported as requiring an
+/// external ReShade-FX-capable layer; they are not claimed as native.
+fn shader_library(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.config.theme.palette();
+    let effects = crate::fx_library::cached();
+    let native = effects.iter().filter(|e| e.is_native()).count();
+    let external = effects
+        .iter()
+        .filter(|e| e.compat == crate::fx_library::FxCompat::NeedsExternalLayer)
+        .count();
+    let errors = effects.iter().filter(|e| e.has_errors()).count();
+    let summary = if effects.is_empty() {
+        "No .fx shaders found".to_string()
+    } else {
+        format!("{native} native · {external} external · {errors} error(s)")
+    };
+    widgets::section_drawer(ui, &p, "shader-library", "Shader library (ReShade FX)", &summary, false, |ui| {
+        ui.label(
+            crate::i18n::text("Reads .fx files from the launcher's shaders folder, the game's reshade-shaders/Shaders folder and the engine's shipped shaders. The shipped EW_Vivid, EW_RetroCRT and EW_GameBoy effects run natively: Vivid uses the contrast, saturation and black level above; Retro CRT and Game Boy use the native single-pass effect above. Other .fx files are parsed for their techniques, passes, textures and parameters, but EmblemWeave does not execute arbitrary ReShade FX natively; they need an external ReShade-FX-capable layer (ReShade, vkShade or vkBasalt), which Vulkan layers below can enable per game.")
+                .size(12.5)
+                .color(p.body),
+        );
+        ui.horizontal(|ui| {
+            if widgets::button(ui, &p, "Rescan", true).clicked() {
+                crate::fx_library::clear_cache();
+                ui.ctx().request_repaint();
+            }
+            if widgets::button(ui, &p, "Open shaders folder", true).clicked() {
+                if let Some(dir) = crate::config::Config::dir().map(|d| d.join("shaders")) {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = crate::platform::reveal_file(&dir);
+                }
+            }
+            if let Some(dir) = crate::engine::shipped_shaders_dir() {
+                ui.label(
+                    crate::i18n::text(format!("Shipped: {}", dir.display()))
+                        .font(theme::mono(10.5))
+                        .color(p.muted),
+                );
+            }
+        });
+        if effects.is_empty() {
+            ui.label(crate::i18n::text("No .fx files were found. Put ReShade shaders in the launcher's shaders folder or the game's reshade-shaders/Shaders folder, then press Rescan.").size(12.5).color(p.muted));
+            return;
+        }
+        ui.add_space(theme::SPACE_S);
+        for fx in &effects {
+            let active = crate::fx_library::is_active(fx, &app.config.graphics);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::text(&fx.name).font(theme::semibold(14.0)).color(p.ink));
+                let tone = match fx.compat {
+                    crate::fx_library::FxCompat::NativeControls | crate::fx_library::FxCompat::NativeEffect => Tone::Ok,
+                    crate::fx_library::FxCompat::NeedsExternalLayer => Tone::Neutral,
+                    crate::fx_library::FxCompat::Unsupported => Tone::Warn,
+                    crate::fx_library::FxCompat::Error => Tone::Bad,
+                };
+                widgets::pill(ui, &p, fx.compat.label(), tone);
+                if active {
+                    widgets::pill(ui, &p, "Active", Tone::Accent);
+                }
+                ui.label(
+                    crate::i18n::text(format!(
+                        "{} technique(s) · {} pass(es) · {} parameter(s) · {} texture(s)",
+                        fx.techniques.len(),
+                        fx.pass_count(),
+                        fx.params.len(),
+                        fx.textures.len() + fx.depth_textures.len()
+                    ))
+                    .size(11.5)
+                    .color(p.muted),
+                );
+            });
+            ui.label(crate::i18n::text(fx.path.display().to_string()).font(theme::mono(10.5)).color(p.muted));
+            ui.label(crate::i18n::text(&fx.summary).size(12.5).color(p.body));
+            for t in &fx.techniques {
+                let passes: Vec<String> = t
+                    .passes
+                    .iter()
+                    .map(|pass| {
+                        let shader = if pass.pixel_shader.is_empty() { pass.name.clone() } else { pass.pixel_shader.clone() };
+                        if pass.name.is_empty() { shader } else { format!("{}: {shader}", pass.name) }
+                    })
+                    .collect();
+                ui.label(
+                    crate::i18n::text(format!("Technique {}: {}", if t.label.is_empty() { &t.name } else { &t.label }, passes.join(", ")))
+                        .size(11.5)
+                        .color(p.muted),
+                );
+            }
+            for param in &fx.params {
+                let mut range = String::new();
+                if let Some(min) = param.min {
+                    range.push_str(&format!("  {min:.2}.."));
+                }
+                if let Some(max) = param.max {
+                    if range.is_empty() {
+                        range.push_str(&format!("  ..{max:.2}"));
+                    } else {
+                        range.push_str(&format!("{max:.2}"));
+                    }
+                }
+                ui.label(
+                    crate::i18n::text(format!(
+                        "  {} ({}) = {}{}",
+                        param.label, param.ty, param.default_raw, range
+                    ))
+                    .size(11.5)
+                    .color(p.body),
+                );
+            }
+            for e in &fx.errors {
+                widgets::status_line(ui, &p, Tone::Bad, &format!("line {}", e.line), &e.message);
+            }
+            for w in fx.warnings.iter().take(4) {
+                ui.label(crate::i18n::text(format!("  warning: {w}")).size(11.0).color(p.warn));
+            }
+            if fx.is_native() {
+                ui.horizontal(|ui| {
+                    let label = match fx.native_map {
+                        Some(crate::fx_library::NativeEffect::Vivid) => "Use Vivid defaults",
+                        Some(crate::fx_library::NativeEffect::RetroCrt) => "Enable native Retro CRT",
+                        Some(crate::fx_library::NativeEffect::GameBoy) => "Enable native Game Boy",
+                        None => "Enable",
+                    };
+                    if widgets::button(ui, &p, label, true).clicked() {
+                        crate::fx_library::apply_native_defaults(fx, &mut app.config.graphics);
+                        app.note(format!("{}: native defaults applied to Graphics", fx.name), Tone::Ok);
+                    }
+                    if active && widgets::button(ui, &p, "Disable", true).clicked() {
+                        match fx.native_map {
+                            Some(crate::fx_library::NativeEffect::Vivid) => {
+                                app.config.graphics.postfx_contrast = 1.0;
+                                app.config.graphics.postfx_saturation = 1.0;
+                                app.config.graphics.postfx_black = 0.0;
+                            }
+                            _ => {
+                                app.config.graphics.postfx_effect = "none".into();
+                            }
+                        }
+                        app.note(format!("{}: native effect disabled", fx.name), Tone::Neutral);
+                    }
+                    ui.label(
+                        crate::i18n::text(match fx.native_map {
+                            Some(crate::fx_library::NativeEffect::Vivid) => "Adjust Contrast, Saturation and Black level in Native post-processing above.",
+                            Some(_) => "Adjust the effect parameters in Native post-processing above.",
+                            None => "",
+                        })
+                        .size(11.0)
+                        .color(p.muted),
+                    );
+                });
+            } else if fx.compat == crate::fx_library::FxCompat::NeedsExternalLayer {
+                ui.label(crate::i18n::text("Compile and run this effect with an installed ReShade-FX-capable Vulkan layer. Pick at most one post-processing layer in Vulkan layers below.").size(11.5).color(p.muted));
+            }
+            ui.separator();
+        }
+    });
+}
+
+/// Named per-game graphics profiles and the one-click restore to defaults.
+/// Profiles store the Graphics page only; saves, mods and the game files are
+/// never part of a profile.
+fn graphics_profiles(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.config.theme.palette();
+    let summary = if app.config.graphics_profiles.is_empty() {
+        "No saved profiles".to_string()
+    } else {
+        format!("{} saved profile(s)", app.config.graphics_profiles.len())
+    };
+    widgets::section_drawer(ui, &p, "graphics-profiles", "Graphics profiles", &summary, false, |ui| {
+        ui.label(
+            crate::i18n::text("Save the current Graphics page as a named profile for this game, then switch profiles before Play. A profile changes graphics settings only; saves, mods and the game installation stay as they are.")
+                .size(12.5)
+                .color(p.body),
+        );
+        let name_id = egui::Id::new("graphics-profile-name");
+        let mut name = ui
+            .data(|d| d.get_temp::<String>(name_id).unwrap_or_default());
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .hint_text(crate::i18n::tr("Profile name"))
+                    .desired_width(220.0),
+            );
+            let named = !name.trim().is_empty();
+            if widgets::button(ui, &p, "Save current", named).clicked() {
+                let n = name.trim().to_string();
+                if app.config.save_graphics_profile(&n) {
+                    app.note(format!("Graphics profile '{n}' saved"), Tone::Ok);
+                }
+            }
+            if widgets::button(ui, &p, "Restore defaults", true)
+                .on_hover_text("Reset every Graphics page setting to its default. Saves, mods and the game installation are not changed.")
+                .clicked()
+            {
+                app.config.graphics = Graphics::default();
+                app.note("Graphics settings restored to defaults", Tone::Neutral);
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(name_id, name));
+        if app.config.graphics_profiles.is_empty() {
+            ui.label(crate::i18n::text("No profiles yet. Set the page as you like it, type a name and press Save current.").size(12.5).color(p.muted));
+            return;
+        }
+        ui.add_space(theme::SPACE_S);
+        let mut apply: Option<String> = None;
+        let mut delete: Option<String> = None;
+        for profile in &app.config.graphics_profiles {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::text(&profile.name).font(theme::semibold(13.5)).color(p.ink));
+                ui.label(
+                    crate::i18n::text(format!(
+                        "{:.2}× · {} · {} fps · {}",
+                        profile.graphics.render_scale,
+                        profile.graphics.upscaling,
+                        profile.graphics.frame_limit,
+                        if profile.graphics.re_shade { "ReShade on" } else { "ReShade off" }
+                    ))
+                    .size(11.5)
+                    .color(p.muted),
+                );
+                if widgets::button(ui, &p, "Apply", true).clicked() {
+                    apply = Some(profile.name.clone());
+                }
+                if widgets::button(ui, &p, "Delete", true).clicked() {
+                    delete = Some(profile.name.clone());
+                }
+            });
+        }
+        if let Some(n) = apply {
+            if app.config.apply_graphics_profile(&n) {
+                app.note(format!("Graphics profile '{n}' applied"), Tone::Neutral);
+            }
+        }
+        if let Some(n) = delete {
+            if app.config.delete_graphics_profile(&n) {
+                app.note(format!("Graphics profile '{n}' deleted"), Tone::Neutral);
+            }
+        }
+    });
+}
+
+/// Vulkan layer discovery, conflict warnings and per-game activation. The
+/// launcher only reads manifests and sets child-process environment variables;
+/// it never installs, removes or rewrites a layer.
+fn vk_layers_settings(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.config.theme.palette();
+    let report = crate::vk_layers::cached(&app.config.graphics.vk_layers);
+    let summary = crate::vk_layers::summary(&report);
+    widgets::section_drawer(
+        ui,
+        &p,
+        "vk-layers",
+        "Vulkan layers (optional)",
+        &summary,
+        false,
+        |ui| {
+            ui.label(
+                crate::i18n::text("EmblemWeave reads the Vulkan layer manifests in your user and system folders. Auto leaves the loader's normal choice alone; On and Off change only the next game process, never the manifests or other applications. Use one post-processing layer at a time.")
+                    .size(12.5)
+                    .color(p.body),
+            );
+            if report.gamescope {
+                ui.label(
+                    crate::i18n::text("Gamescope session detected: layer order and presentation are controlled by the compositor; test one layer at a time.")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+            }
+            for c in &report.conflicts {
+                let tone = if c.severity == crate::vk_layers::Severity::Error {
+                    Tone::Bad
+                } else {
+                    Tone::Warn
+                };
+                widgets::status_line(ui, &p, tone, &c.title, &c.detail);
+            }
+            if report.layers.is_empty() {
+                ui.label(
+                    crate::i18n::text("No layer manifests were found. Install a layer with your distribution or its own installer, then reopen this page.")
+                        .size(12.5)
+                        .color(p.muted),
+                );
+                return;
+            }
+            ui.add_space(theme::SPACE_S);
+            for layer in &report.layers {
+                let current = crate::vk_layers::Mode::parse(
+                    app.config.graphics.vk_layers.get(&layer.name).map(String::as_str).unwrap_or("auto"),
+                )
+                .unwrap_or(crate::vk_layers::Mode::Auto);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        crate::i18n::text(&layer.name)
+                            .font(theme::mono(12.0))
+                            .color(p.ink),
+                    );
+                    widgets::pill(ui, &p, layer.kind.label(), Tone::Neutral);
+                    let tone = if layer.library_missing {
+                        Tone::Bad
+                    } else if layer.active {
+                        Tone::Ok
+                    } else {
+                        Tone::Neutral
+                    };
+                    widgets::pill(ui, &p, &layer.state, tone);
+                });
+                if !layer.description.is_empty() {
+                    ui.label(crate::i18n::text(&layer.description).size(12.0).color(p.body));
+                }
+                ui.label(
+                    crate::i18n::text(layer.manifest.display().to_string())
+                        .font(theme::mono(10.5))
+                        .color(p.muted),
+                );
+                let mut choice = current.label().to_string();
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::text("For this game").size(12.0).color(p.body));
+                    combo(ui, &format!("vk-layer-{}", layer.name), &mut choice, &["Auto", "On", "Off"]);
+                });
+                if let Some(mode) = crate::vk_layers::Mode::parse(&choice) {
+                    if mode != current {
+                        if mode == crate::vk_layers::Mode::Auto {
+                            app.config.graphics.vk_layers.remove(&layer.name);
+                        } else {
+                            app.config.graphics.vk_layers.insert(layer.name.clone(), mode.word().into());
+                        }
+                    }
+                }
+                ui.add_space(theme::SPACE_S);
+            }
+        },
+    );
+}
+
 fn reshade_settings_linux(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let status = crate::engine::reshade_status();

@@ -160,6 +160,31 @@ pub struct Graphics {
     /// committed pages; without this the engine copies every pool and the game runs at 4-7 fps instead of 60. On by
     /// default on Linux, where that driver is the one in use; off elsewhere, where the section heap works.
     pub heap_import_private: bool,
+    /// Native post-processing in the runtime's present pass (`[picture]`): colour temperature, tint, vibrance and
+    /// luma sharpening. These run on every GPU in the native Linux and Windows builds; neutral values skip the pass.
+    pub postfx_contrast: f32,
+    pub postfx_saturation: f32,
+    pub postfx_black: f32,
+    pub postfx_gamma: f32,
+    pub postfx_temperature: f32,
+    pub postfx_tint: f32,
+    pub postfx_vibrance: f32,
+    pub postfx_sharpen: f32,
+    /// Native single-pass effect ported from the shipped EW ReShade effects:
+    /// `none`, `retro_crt` or `gameboy`. Vivid maps to the colour sliders above.
+    pub postfx_effect: String,
+    pub postfx_scanline_strength: f32,
+    pub postfx_scanline_count: f32,
+    pub postfx_mask_strength: f32,
+    pub postfx_vignette: f32,
+    pub postfx_glow: f32,
+    pub postfx_gameboy_palette: u32,
+    pub postfx_gameboy_dither: f32,
+    pub postfx_gameboy_block_size: f32,
+    /// Per-game Vulkan layer choices: layer name -> `auto`, `on` or `off`. Only
+    /// the game process's environment is changed; manifests and system files
+    /// are never touched.
+    pub vk_layers: BTreeMap<String, String>,
 }
 
 /// What Safe Graphics / Reset graphics applies: every graphics setting at its
@@ -203,6 +228,24 @@ impl Default for Graphics {
             compile_priority: "Idle".into(),
             compile_eco: true,
             heap_import_private: cfg!(target_os = "linux"),
+            postfx_contrast: 1.0,
+            postfx_saturation: 1.0,
+            postfx_black: 0.0,
+            postfx_gamma: 1.0,
+            postfx_temperature: 0.0,
+            postfx_tint: 0.0,
+            postfx_vibrance: 1.0,
+            postfx_sharpen: 0.0,
+            postfx_effect: "none".into(),
+            postfx_scanline_strength: 0.35,
+            postfx_scanline_count: 480.0,
+            postfx_mask_strength: 0.12,
+            postfx_vignette: 0.22,
+            postfx_glow: 0.12,
+            postfx_gameboy_palette: 0,
+            postfx_gameboy_dither: 0.75,
+            postfx_gameboy_block_size: 2.0,
+            vk_layers: BTreeMap::new(),
         }
     }
 }
@@ -453,6 +496,80 @@ impl Graphics {
             self.video_hwaccel = false;
         }
 
+        // Native post-processing: keep every value inside the runtime's documented range.
+        self.postfx_contrast = if self.postfx_contrast.is_finite() {
+            self.postfx_contrast.clamp(0.5, 1.5)
+        } else {
+            1.0
+        };
+        self.postfx_saturation = if self.postfx_saturation.is_finite() {
+            self.postfx_saturation.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        self.postfx_black = if self.postfx_black.is_finite() {
+            self.postfx_black.clamp(-0.5, 0.25)
+        } else {
+            0.0
+        };
+        self.postfx_gamma = if self.postfx_gamma.is_finite() {
+            self.postfx_gamma.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        self.postfx_temperature = if self.postfx_temperature.is_finite() {
+            self.postfx_temperature.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.postfx_tint = if self.postfx_tint.is_finite() {
+            self.postfx_tint.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.postfx_vibrance = if self.postfx_vibrance.is_finite() {
+            self.postfx_vibrance.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        self.postfx_sharpen = if self.postfx_sharpen.is_finite() {
+            self.postfx_sharpen.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        // Native effect and its parameters: allowlist the effect and clamp every value to the runtime's ranges.
+        if !matches!(self.postfx_effect.as_str(), "none" | "retro_crt" | "gameboy") {
+            self.postfx_effect = "none".into();
+        }
+        self.postfx_scanline_strength = clamp_unit(self.postfx_scanline_strength, 0.35);
+        self.postfx_scanline_count = if self.postfx_scanline_count.is_finite() {
+            self.postfx_scanline_count.clamp(180.0, 1200.0)
+        } else {
+            480.0
+        };
+        self.postfx_mask_strength = clamp_unit(self.postfx_mask_strength, 0.12);
+        self.postfx_vignette = clamp_unit(self.postfx_vignette, 0.22);
+        self.postfx_glow = clamp_unit(self.postfx_glow, 0.12);
+        self.postfx_gameboy_palette = self.postfx_gameboy_palette.min(1);
+        self.postfx_gameboy_dither = clamp_unit(self.postfx_gameboy_dither, 0.75);
+        self.postfx_gameboy_block_size = if self.postfx_gameboy_block_size.is_finite() {
+            self.postfx_gameboy_block_size.clamp(1.0, 8.0)
+        } else {
+            2.0
+        };
+
+        // Vulkan layer choices: keep only known modes; an unknown word falls back to Auto.
+        self.vk_layers.retain(|name, word| {
+            !name.trim().is_empty() && crate::vk_layers::Mode::parse(word).is_some()
+        });
+        for word in self.vk_layers.values_mut() {
+            *word = crate::vk_layers::Mode::parse(word)
+                .unwrap_or(crate::vk_layers::Mode::Auto)
+                .word()
+                .to_string();
+        }
+
         // Compile threads: clamp to 0-8 (0 = automatic)
         self.compile_threads = self.compile_threads.min(8);
 
@@ -501,6 +618,11 @@ impl Graphics {
                 self.frame_gen,
                 self.dlss_upscaler,
                 if self.re_shade { "on" } else { "off" }
+            ),
+            format!(
+                "native post-processing: effect {} · contrast {:.2} · saturation {:.2} · black {:+.2} · gamma {:.2} · temperature {:+.2} · tint {:+.2} · vibrance {:.2} · sharpen {:.2}",
+                self.postfx_effect, self.postfx_contrast, self.postfx_saturation, self.postfx_black, self.postfx_gamma,
+                self.postfx_temperature, self.postfx_tint, self.postfx_vibrance, self.postfx_sharpen
             ),
             format!(
                 "textures and shaders: ASTC {} · precompile {} · compile threads {} ({}, eco {})",
@@ -996,6 +1118,25 @@ pub struct ModProfile {
     pub enabled: Vec<String>,
 }
 
+/// A named snapshot of the Graphics page for this game. Applying one replaces
+/// the graphics settings only; saves, mods and the game installation are not
+/// touched. The profile list lives in the launcher config, so it survives
+/// restarts and can be switched before Play.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct GraphicsProfile {
+    pub name: String,
+    pub graphics: Graphics,
+}
+
+fn clamp_unit(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        fallback
+    }
+}
+
 /// The Low Memory profile's state: what the user had before it was applied, and
 /// what it set, so the previous settings can be restored without touching any
 /// section the preset does not own.
@@ -1120,6 +1261,9 @@ pub struct Config {
     pub updates: Updates,
     pub discord: Discord,
     pub graphics_preset: GraphicsPreset,
+    /// Named per-game graphics profiles saved from the Graphics page.
+    #[serde(default)]
+    pub graphics_profiles: Vec<GraphicsProfile>,
     pub hud: Hud,
     pub nav: NavState,
     pub profiles: Vec<ModProfile>,
@@ -1263,6 +1407,57 @@ impl Config {
     /// Writable directory for decoded modules and lift output.
     pub fn work_dir() -> Option<PathBuf> {
         Self::dir().map(|d| d.join("work"))
+    }
+
+    /// Save the current graphics settings under `name` (replacing a profile
+    /// with the same name, case-insensitively). Empty names are refused.
+    pub fn save_graphics_profile(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let mut graphics = self.graphics.clone();
+        graphics.normalize();
+        match self
+            .graphics_profiles
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+        {
+            Some(existing) => {
+                existing.name = name.to_string();
+                existing.graphics = graphics;
+            }
+            None => self.graphics_profiles.push(GraphicsProfile {
+                name: name.to_string(),
+                graphics,
+            }),
+        }
+        true
+    }
+
+    /// Apply a saved graphics profile. Returns false when no profile has that
+    /// name. The applied values are normalized again so a hand-edited config
+    /// cannot put the engine outside its documented ranges.
+    pub fn apply_graphics_profile(&mut self, name: &str) -> bool {
+        let Some(profile) = self
+            .graphics_profiles
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+            .cloned()
+        else {
+            return false;
+        };
+        self.graphics = profile.graphics;
+        self.graphics.normalize();
+        true
+    }
+
+    /// Delete a saved graphics profile by name.
+    pub fn delete_graphics_profile(&mut self, name: &str) -> bool {
+        let before = self.graphics_profiles.len();
+        self.graphics_profiles
+            .retain(|p| !p.name.eq_ignore_ascii_case(name.trim()));
+        self.graphics_profiles.len() != before
     }
 
     /// Apply the Low Memory graphics profile, keeping the settings it replaces.
@@ -1557,6 +1752,41 @@ mod tests {
         assert_eq!(c.graphics, failed);
         assert!(c.safe_mode_previous.is_none());
         assert!(!c.restore_safe_mode_previous());
+    }
+
+    #[test]
+    fn graphics_profiles_save_apply_delete_and_normalize_effects() {
+        let mut c = Config::default();
+        c.graphics.postfx_effect = "retro_crt".into();
+        c.graphics.postfx_scanline_strength = 0.7;
+        c.graphics.postfx_scanline_count = 720.0;
+        c.graphics.postfx_contrast = 1.1;
+        c.graphics.postfx_gameboy_block_size = 4.0;
+        c.graphics.vk_layers.insert("VK_LAYER_example".into(), "on".into());
+        assert!(c.save_graphics_profile("CRT"));
+        assert!(!c.save_graphics_profile("   "), "empty profile names are refused");
+
+        c.graphics = Graphics::default();
+        assert_eq!(c.graphics.postfx_effect, "none");
+        assert!(c.apply_graphics_profile("crt"), "profile matching is case-insensitive");
+        assert_eq!(c.graphics.postfx_effect, "retro_crt");
+        assert_eq!(c.graphics.postfx_scanline_count, 720.0);
+        assert_eq!(c.graphics.vk_layers.get("VK_LAYER_example").map(String::as_str), Some("on"));
+        assert!(!c.apply_graphics_profile("missing"));
+        assert!(c.delete_graphics_profile("CRT"));
+        assert!(c.graphics_profiles.is_empty());
+        assert!(!c.delete_graphics_profile("CRT"));
+
+        // Invalid persisted values are normalized instead of reaching the runtime.
+        c.graphics.postfx_effect = "bogus".into();
+        c.graphics.postfx_scanline_count = 99999.0;
+        c.graphics.postfx_gameboy_palette = 9;
+        c.graphics.vk_layers.insert("VK_LAYER_bad".into(), "bogus".into());
+        c.graphics.normalize();
+        assert_eq!(c.graphics.postfx_effect, "none");
+        assert_eq!(c.graphics.postfx_scanline_count, 1200.0);
+        assert_eq!(c.graphics.postfx_gameboy_palette, 1);
+        assert!(!c.graphics.vk_layers.contains_key("VK_LAYER_bad"));
     }
 
     #[test]

@@ -317,3 +317,16 @@ whether the idea is worth pursuing here independently.
    run reported. `tools/perf` holds the report scripts.
 
 A change is only recorded above once a run has produced the number.
+
+## Graphics enhancement cost and measurement limits
+
+The native picture pass is one full-screen fragment shader in the existing output path; when every control is neutral and
+`effect = none`, the pass is skipped. The new controls (temperature, tint, vibrance, sharpen) and effects (Retro CRT,
+Game Boy) add fragment work only when enabled, and HDR scene output ignores the native effects. No frame-time measurement
+of the new pass in a real game window was made on this host, so no millisecond or percentage cost is claimed here.
+
+To measure it on real hardware, use the existing frame-time capture route with a neutral profile as the A/B baseline and
+the effect or controls enabled on the other run, at more than one resolution. `nxp.graphics` reports the host's recent
+presented-frame average, worst, FPS and 1 % low when a host serves it; GPU time is not exposed and remains 0. No GPU
+utilisation or VRAM figure is reported by `nxp.graphics` yet, and no launcher benchmark table is filled from synthetic
+tests.

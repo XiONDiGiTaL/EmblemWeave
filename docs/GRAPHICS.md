@@ -202,3 +202,54 @@ redesigned and tested".
   FSR 3 frame-generation run above is a single validated result. The engine's own notes mention XeSS costing about 1.6 ms
   per frame more than TAAU on an RTX 4070 Super at 720p to 1440p; that is a single measurement from the engine's
   documentation, not a project benchmark.
+
+## Native graphics enhancements and Windows compatibility
+
+The Graphics page now groups native picture controls, single-pass effects, the shader library, Vulkan layer selection,
+graphics profiles and hardware/device information. The controls are not a second renderer: the runtime's Vulkan output
+pass applies them, and the launcher writes the same `[picture]` keys documented in `runtime/docs/CONFIG.md`.
+
+### Windows-to-Linux compatibility matrix
+
+| Feature | Windows implementation | Native Linux implementation | In-house potential and status |
+| --- | --- | --- | --- |
+| Post-processing | ReShade/DLL-based and vendor/launcher presets | Native Vulkan output-pass controls (contrast, saturation, black, gamma, temperature, tint, vibrance, sharpen) | **Implemented.** Applies live and is saved per game; neutral skips the pass. |
+| ReShade FX shaders | ReShade runtime | Launcher FX library classifies discovered `.fx` files; shipped Vivid/Retro CRT/Game Boy have native counterparts | **Partial by design.** Native single-pass effects are ported and tested; arbitrary `.fx` files are listed with parsed techniques/parameters and require an installed ReShade-FX-capable layer. EmblemWeave does not compile arbitrary FX. |
+| Spatial upscaling | Vendor integrations | Existing runtime FSR 1/NIS and other native paths; launcher reports selected mode | **Implemented** in the runtime; launcher exposes mode and sharpness. Backend availability still depends on GPU and user-supplied vendor libraries. |
+| Frame generation | Vendor and third-party DLLs | Existing runtime FSR 3/DLSS-G paths remain backend-dependent | **Conditional / unverified here.** No native Linux frame interpolation is claimed or verified in this work; no frame duplication is presented as interpolation. |
+| Frame pacing | Windows presentation integrations | Existing runtime limiter and display interval handling; Vulkan/Wayland/Gamescope advice | Existing host path; Gamescope sessions are detected and warned about, not assumed controllable. |
+| HDR | Windows graphics APIs | Existing runtime HDR10/scRGB output path and HDR scene mode | Existing path; HDR scene ignores native effects. Display capability is reported, not guessed. |
+| Sharpening | ReShade and vendor features | Native output-pass luma unsharp mask plus existing upscale sharpening | **Implemented** for the native output control; no claim of equivalence to vendor filters. |
+| Colour correction | ReShade effects | Native output controls and scene/HDR grade keys | **Implemented** for the exposed controls; saved in `[picture]` and the launcher profile. |
+| Depth-based effects | ReShade depth access | Depth metadata is visible to the renderer, not exported to plugins | **Conditional.** No native depth effect and no plugin depth handle; reserved in NXP. |
+| Motion-vector access | Vendor-specific integrations | Not exported; frame-generation inputs stay internal to existing backend paths | **Conditional / unsupported as a public interface.** |
+| Windows DLL analysis | External tools | Trinity `trinity-compat graphics FILE [--json]` static PE/ELF analyzer | **Implemented** as a diagnostic analyzer; it does not convert or load PE files. |
+| Vulkan layer management | ReShade setup on Windows | Launcher scans manifests and sets per-game loader environment switches only | **Implemented** without installing, removing or editing manifests; conflicts are reported. |
+
+### Shader library and layer selection
+
+- **Shader library** scans the shipped `reshade/Shaders` folder and the game's shader folder. It shows each effect's
+techniques, passes, parameters, warnings and errors, and labels it Native controls, Native effect, Needs external layer,
+Unsupported or Error. Applying a native effect writes its parameters; other files are not compiled or executed by
+EmblemWeave and are explained as requiring an external Vulkan layer.
+- **Vulkan layers** lists installed manifests with their state and conflicts. Choosing On/Off changes only the next game
+process through the loader's documented environment variables. Auto makes no change. EmblemWeave never installs,
+removes, rewrites or elevates for a layer, and warns that Gamescope controls ordering and that only one post-processing
+layer should be active.
+- **Graphics profiles** save the graphics settings under a name and apply or delete them later; restoring defaults
+resets the graphics controls and layer overrides without touching game files or unrelated settings.
+
+### Compatibility analyzer
+
+Trinity's `trinity-compat graphics FILE [--json]` inspects PE and ELF headers, imports, exports and DLL dependencies
+without loading or executing a binary, and classifies the result with concrete reasons. It never claims that an
+arbitrary PE DLL can be converted to ELF; adapter compatibility is reserved for cases the analyzer can prove. See
+Trinity `docs/GRAPHICS_COMPAT.md` for categories, limits and test coverage.
+
+### Verified and unverified in this work
+
+Verified on this Linux host: shader generation and `spirv-val`; headless Vulkan output tests for the native controls,
+Retro CRT and Game Boy effects; launcher unit tests for INI round-trips, profiles, layer selection and FX parsing;
+Trinity ABI tests, graphics analyzer tests and the NXP runtime/panel tests. Not verified: a native game window with the
+retail data, any Windows build after these changes, real ReShade/vkBasalt/vkShade/MAKO/Gamescope/HDR/VRR/frame-generation
+runs, and performance numbers for the new pass. Do not read a unit test as an in-game measurement.

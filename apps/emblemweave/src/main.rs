@@ -86,6 +86,8 @@ mod trinity_bundle;
 mod trinity_update;
 mod updater;
 mod video_hw;
+mod fx_library;
+mod vk_layers;
 mod widgets;
 
 use config::Config;

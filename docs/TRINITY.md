@@ -79,6 +79,14 @@ capabilities. The runtime report (`fefw.mods.json`) now records the NxModApi
 version, host platform and notice availability; the Mods page shows them in the
 Runtime section and warns when a report came from another platform.
 
+The same source also consumes `nxp.graphics` v1 when the host serves it: the
+Trinity panel shows the graphics capability bits, renderer/upscaler/effect
+state, active flags and recent frame timing. The interface is read-only and
+carries no GPU handle; hosts without it keep the panel's "no nxp.graphics"
+message. EmblemWeave's runtime serves `nxp.graphics` alongside `nxp.render`.
+Trinity's `trinity-compat graphics FILE [--json]` tool statically analyzes PE
+and ELF graphics binaries; see Trinity `docs/GRAPHICS_COMPAT.md`.
+
 ### Version and ABI interface
 
 Trinity exports an appended, stable C interface in `include/trinity/version.h`:

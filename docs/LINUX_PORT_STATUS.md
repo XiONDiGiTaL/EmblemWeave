@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (handheld mode, SteamOS/device detection, Steam launcher shortcut, Gamescope advice, performance profiles and lightweight extensions)
+**Last updated:** 2026-12-17 (native graphics controls/effects, shader library, Vulkan layer selection, graphics profiles, DLL compatibility analyzer and `nxp.graphics`)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -38,6 +38,24 @@ compilation and unit tests; it is not a runtime verification.
 | Handheld layout and controller navigation | Implemented, unit and desktop-render verified; Deck hardware unverified | `handheld.rs`, `controller.rs`, `pages/handheld.rs`, handheld Overview and bottom tab bar, focus restore in `widgets::modal`. Arch desktop screenshots at 1280×800, 1280×720 and 960×600 (handheld) and 1280×800 (desktop). Real Steam Input, touch input and physical controller hotplug on a Deck are unverified |
 | Steam launcher shortcut | Implemented, unit verified; real Steam write not run | Separate launcher non-Steam shortcut with `%command% --handheld`, backup, removable without touching the game shortcut, unknown shortcut layout refused. Tests use temporary files and parsed VDF; no Steam install was present in the isolated test profile |
 | Gamescope helper, handheld profiles and extensions | Implemented, unit verified; Gamescope runtime unverified | `gamescope.rs` advice tests, `handheld.rs` profile/snapshot/restore tests, `extensions.rs` discovery/dependency/error-isolation/log/removal tests. Launcher run on Arch: 1242 passed, 2 pre-existing Trinity catalog failures (missing Trinity checkout), 27 ignored; `nxrt_gfx_tests --all`: 700 passed, 145 skipped |
+
+## 2026-12-17 — Native graphics controls, shader library, layer selection, profiles and analyzer
+
+* **Native post-processing.** The runtime's Vulkan output pass gained native single-pass Retro CRT and Game Boy effects
+  ported from the shipped `EW_RetroCRT.fx` / `EW_GameBoy.fx` math, plus temperature, tint, vibrance and sharpen controls.
+  The shader generator validates all seven shaders with `spirv-val`; headless Vulkan `extras_output` passed 11/11 and
+  `play_config` passed 105/105. HDR scene modes ignore the native effects. No real game window run was made.
+* **Launcher Graphics page.** Exposes those controls, a shader library that classifies discovered `.fx` files, a
+  Vulkan layer section that only sets per-game loader environment switches, and named graphics profiles. The FX library
+  parses metadata and errors per effect; arbitrary `.fx` files are not compiled or executed by EmblemWeave. Layer
+  manifests are never installed, removed or rewritten.
+* **Trinity analyzer and API.** `trinity-compat graphics FILE [--json]` statically inspects PE/ELF headers, imports,
+  exports and DLL dependencies and classifies compatibility with reasons. `nxp.graphics` v1 adds read-only capability,
+  presentation-state and frame-timing reporting with no GPU handle; the runtime serves it and Trinity Core's panel
+  shows it. CTest 28/28 and runtime `nxmod_nxp` 14/14 passed.
+* **Limits.** Frame generation, depth effects, motion-vector access and GPU metrics are not newly implemented or
+  claimed; no native Linux game window, Windows rebuild, external layer run or benchmark was available here.
+  See `GRAPHICS.md`, `LINUX_COMPATIBILITY_AUDIT.md` section 9 and Trinity `docs/GRAPHICS_COMPAT.md`.
 
 ## 2026-12-17 — Handheld mode, SteamOS detection, Steam shortcut, profiles and extensions
 

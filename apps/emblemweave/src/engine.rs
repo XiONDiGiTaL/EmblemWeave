@@ -1095,6 +1095,11 @@ pub fn ship_presets() -> Vec<ShipPreset> {
     out
 }
 
+/// The native and ReShade `.fx` shaders that travel with the engine.
+pub fn shipped_shaders_dir() -> Option<PathBuf> {
+    root().map(|r| r.join("reshade").join("Shaders"))
+}
+
 /// The preset `ReShade.ini` names now, without its folder and extension.
 pub fn current_reshade_preset() -> Option<String> {
     let dir = game_folder()?;
@@ -7296,6 +7301,73 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         "dlss.upscaler".into(),
         dlss_upscaler_word(&g.dlss_upscaler).into(),
     );
+    // Native post-processing in the runtime's present pass. Neutral values are written too, so a value changed in
+    // the game's F1 menu is reset to the launcher's choice on the next start.
+    d.insert(
+        "picture.contrast".into(),
+        format!("{:.3}", g.postfx_contrast.clamp(0.5, 1.5)),
+    );
+    d.insert(
+        "picture.saturation".into(),
+        format!("{:.3}", g.postfx_saturation.clamp(0.0, 2.0)),
+    );
+    d.insert(
+        "picture.black".into(),
+        format!("{:.3}", g.postfx_black.clamp(-0.5, 0.25)),
+    );
+    d.insert(
+        "picture.gamma".into(),
+        format!("{:.3}", g.postfx_gamma.clamp(0.5, 2.0)),
+    );
+    d.insert(
+        "picture.temperature".into(),
+        format!("{:.3}", g.postfx_temperature.clamp(-1.0, 1.0)),
+    );
+    d.insert(
+        "picture.tint".into(),
+        format!("{:.3}", g.postfx_tint.clamp(-1.0, 1.0)),
+    );
+    d.insert(
+        "picture.vibrance".into(),
+        format!("{:.3}", g.postfx_vibrance.clamp(0.0, 2.0)),
+    );
+    d.insert(
+        "picture.sharpen".into(),
+        format!("{:.3}", g.postfx_sharpen.clamp(0.0, 1.0)),
+    );
+    d.insert("picture.effect".into(), g.postfx_effect.clone());
+    d.insert(
+        "picture.scanline_strength".into(),
+        format!("{:.3}", g.postfx_scanline_strength.clamp(0.0, 1.0)),
+    );
+    d.insert(
+        "picture.scanline_count".into(),
+        format!("{:.0}", g.postfx_scanline_count.clamp(180.0, 1200.0)),
+    );
+    d.insert(
+        "picture.mask_strength".into(),
+        format!("{:.3}", g.postfx_mask_strength.clamp(0.0, 1.0)),
+    );
+    d.insert(
+        "picture.vignette".into(),
+        format!("{:.3}", g.postfx_vignette.clamp(0.0, 1.0)),
+    );
+    d.insert(
+        "picture.glow".into(),
+        format!("{:.3}", g.postfx_glow.clamp(0.0, 1.0)),
+    );
+    d.insert(
+        "picture.gameboy_palette".into(),
+        g.postfx_gameboy_palette.min(1).to_string(),
+    );
+    d.insert(
+        "picture.gameboy_dither".into(),
+        format!("{:.3}", g.postfx_gameboy_dither.clamp(0.0, 1.0)),
+    );
+    d.insert(
+        "picture.gameboy_block_size".into(),
+        format!("{:.0}", g.postfx_gameboy_block_size.clamp(1.0, 8.0)),
+    );
     d.insert(
         "display.astc_quality".into(),
         g.astc_quality.to_ascii_lowercase(),
@@ -7621,6 +7693,42 @@ fn adopt_from(
     if let Some(v) = take_back(desired, applied, on_file, "dlss.upscaler") {
         if let Some(label) = dlss_upscaler_label(v) {
             changed |= put(&mut g.dlss_upscaler, label.to_string());
+        }
+    }
+    if let Some(v) = take_back(desired, applied, on_file, "picture.effect") {
+        let word = v.trim().to_ascii_lowercase();
+        if matches!(word.as_str(), "none" | "retro_crt" | "gameboy") {
+            changed |= put(&mut g.postfx_effect, word);
+        }
+    }
+    for (id, field, lo, hi) in [
+        ("picture.contrast", &mut g.postfx_contrast, 0.5f32, 1.5f32),
+        ("picture.saturation", &mut g.postfx_saturation, 0.0f32, 2.0f32),
+        ("picture.black", &mut g.postfx_black, -0.5f32, 0.25f32),
+        ("picture.gamma", &mut g.postfx_gamma, 0.5f32, 2.0f32),
+        ("picture.temperature", &mut g.postfx_temperature, -1.0f32, 1.0f32),
+        ("picture.tint", &mut g.postfx_tint, -1.0f32, 1.0f32),
+        ("picture.vibrance", &mut g.postfx_vibrance, 0.0f32, 2.0f32),
+        ("picture.sharpen", &mut g.postfx_sharpen, 0.0f32, 1.0f32),
+        ("picture.scanline_strength", &mut g.postfx_scanline_strength, 0.0f32, 1.0f32),
+        ("picture.scanline_count", &mut g.postfx_scanline_count, 180.0f32, 1200.0f32),
+        ("picture.mask_strength", &mut g.postfx_mask_strength, 0.0f32, 1.0f32),
+        ("picture.vignette", &mut g.postfx_vignette, 0.0f32, 1.0f32),
+        ("picture.glow", &mut g.postfx_glow, 0.0f32, 1.0f32),
+        ("picture.gameboy_dither", &mut g.postfx_gameboy_dither, 0.0f32, 1.0f32),
+        ("picture.gameboy_block_size", &mut g.postfx_gameboy_block_size, 1.0f32, 8.0f32),
+    ] {
+        if let Some(v) = take_back(desired, applied, on_file, id) {
+            if let Ok(n) = v.trim().parse::<f32>() {
+                if n.is_finite() {
+                    changed |= put(field, n.clamp(lo, hi));
+                }
+            }
+        }
+    }
+    if let Some(v) = take_back(desired, applied, on_file, "picture.gameboy_palette") {
+        if let Ok(n) = v.trim().parse::<u32>() {
+            changed |= put(&mut g.postfx_gameboy_palette, n.min(1));
         }
     }
     if let Some(v) = take_back(desired, applied, on_file, "display.astc_quality") {
@@ -9222,6 +9330,14 @@ pub fn launch_env(config: &crate::config::Config) -> Vec<(&'static str, &'static
     }
 }
 
+/// Per-game Vulkan layer environment from the Graphics page's layer choices.
+/// The scan is fresh at launch (not the UI cache) so a manifest installed while
+/// the launcher is open is seen. Nothing is written to disk.
+pub fn vk_layer_launch_env(config: &crate::config::Config) -> Vec<(String, String)> {
+    let report = crate::vk_layers::scan(&config.graphics.vk_layers);
+    crate::vk_layers::launch_env(&report, &config.graphics.vk_layers)
+}
+
 /// Keep `[aoc] dir` and `[aoc] exclude` current in an existing run folder
 /// before Play on Windows. The build wrote them, but an add-on imported or
 /// switched off after the last build must take effect without a rebuild.
@@ -9453,6 +9569,10 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         for (key, value) in launch_env(config) {
             cmd.env(key, value);
         }
+        #[cfg(target_os = "linux")]
+        for (key, value) in vk_layer_launch_env(config) {
+            cmd.env(key, value);
+        }
         if !graphics.re_shade {
             cmd.env("DISABLE_VK_LAYER_reshade_1", "1")
                 .env("DISABLE_VK_LAYER_reshade", "1");
@@ -9483,6 +9603,10 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             // watcher needs to tell a slow start from a black window.
             .env("NXRT_GFX_LOG_FPS", "1");
         for (key, value) in launch_env(config) {
+            cmd.env(key, value);
+        }
+        #[cfg(target_os = "linux")]
+        for (key, value) in vk_layer_launch_env(config) {
             cmd.env(key, value);
         }
         if !graphics.re_shade {
@@ -13410,6 +13534,55 @@ exit /b 0
             text.contains("heap_import_private = 1"),
             "the native engine reads the flag, so it goes back in"
         );
+    }
+
+    #[test]
+    fn native_effect_keys_reach_both_inis_and_are_adopted_back() {
+        let dir = std::env::temp_dir().join(format!("ew-native-fx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
+        let mut g = crate::config::Graphics::default();
+        g.postfx_effect = "retro_crt".into();
+        g.postfx_scanline_strength = 0.55;
+        g.postfx_scanline_count = 720.0;
+        g.postfx_contrast = 1.1;
+        g.postfx_saturation = 1.2;
+        g.postfx_black = -0.02;
+        let mut applied = Values::new();
+        assert!(write_settings(
+            &dir,
+            &g,
+            &crate::config::Audio::default(),
+            &crate::config::Performance::default(),
+            false,
+            &mut applied
+        )
+        .unwrap());
+        let fefw = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        let ctl = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
+        assert!(fefw.contains("effect = retro_crt"), "{fefw}");
+        assert!(fefw.contains("scanline_strength = 0.550"), "{fefw}");
+        assert!(fefw.contains("scanline_count = 720"), "{fefw}");
+        assert!(fefw.contains("contrast = 1.100"), "{fefw}");
+        assert!(fefw.contains("saturation = 1.200"), "{fefw}");
+        assert!(fefw.contains("black = -0.020"), "{fefw}");
+        assert!(ctl.contains("effect = retro_crt"), "{ctl}");
+
+        // The game's F1 page changed the effect and one parameter; adoption brings them back to the page.
+        let desired = desired_values(&g, &crate::config::Audio::default());
+        let mut file = desired.clone();
+        file.insert("picture.effect".into(), "gameboy".into());
+        file.insert("picture.scanline_count".into(), "900".into());
+        file.insert("picture.gameboy_palette".into(), "1".into());
+        let mut adopt_g = g;
+        let mut adopt_a = crate::config::Audio::default();
+        assert!(adopt_from(&mut adopt_g, &mut adopt_a, &desired, &desired, &file));
+        assert_eq!(adopt_g.postfx_effect, "gameboy");
+        assert_eq!(adopt_g.postfx_scanline_count, 900.0);
+        assert_eq!(adopt_g.postfx_gameboy_palette, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

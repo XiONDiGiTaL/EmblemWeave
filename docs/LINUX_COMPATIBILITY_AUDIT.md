@@ -184,3 +184,43 @@ ship native where it works, offer Proton as an explicit compatibility mode for t
 * Proton-assisted: **Wine executes; full Proton session unverified; no gameplay evidence.**
 * The correct next step is not to transplant Proton. It is to finish the platform boundary, then the lifted-code
   build, then test rendering, audio and saves on real hardware.
+
+## 9. Follow-up (2026-12-17): graphics compatibility architecture
+
+This follow-up covers the graphics and presentation stack specifically. The earlier sections above are retained as the
+original audit record.
+
+### Implementation status
+
+| Component | Location | What is real | What is not claimed |
+| --- | --- | --- | --- |
+| Native controls and effects | `engine/fefw-recomp/runtime/src/gfx/extras/`, `extras_shaders.inc` | Output-pass controls plus native Retro CRT and Game Boy ports; headless Vulkan output tests and `spirv-val` pass | Not a general ReShade FX runtime; HDR scene modes ignore native effects; no in-game visual/perf run here |
+| FX library | `apps/emblemweave/src/fx_library.rs`, Graphics page | Discovery, metadata/preprocessor parsing, per-file errors, native mapping, classification, enable/disable | Arbitrary `.fx` compilation/execution or depth textures; other effects need an external layer |
+| DLL/binary analyzer | Trinity `src/compat/graphics.cpp`, `trinity-compat graphics` | Static PE/ELF format/architecture/import/export/DLL dependency inspection and explained classification | Loading, converting or executing PE binaries; controlled execution was not used |
+| Vulkan layer manager | `apps/emblemweave/src/vk_layers.rs`, Graphics page | Manifest scan, state/conflict reporting, per-game process environment only | Installing/removing layers, editing manifests, root/system changes, assuming layer combinations work |
+| Graphics profiles | `apps/emblemweave/src/config.rs`, Graphics page | Named save/apply/delete of graphics settings; restore defaults | Touching game files or unrelated settings |
+| Trinity graphics API | `include/nxp/nxp.h`, runtime `mod_nxp_graphics.cpp`, `mod_interfaces.cpp`, `mod_nxp_host.cpp` | `nxp.graphics` v1 read-only state/frame timing; NXP ABI and runtime tests pass | Depth/motion-vector resources, profile switching through NXP, GPU utilisation/VRAM metrics |
+| Frame generation and MAKO | Existing runtime paths only | State is reported through `nxp.graphics`; no code copied or redistributed | Native Linux frame interpolation or MAKO compatibility; no interpolated frames were produced or verified here |
+
+### Graphics feature matrix
+
+| Feature | Windows path | Linux path | Classification |
+| --- | --- | --- | --- |
+| Post-processing / colour | ReShade, vendor tools, runtime presets | Native Vulkan output-pass controls and native effects | Implemented; limited to the exposed controls and two ported effects |
+| Arbitrary `.fx` shaders | ReShade runtime | Classified library entry; external layer required | Unsupported natively; external-layer dependent |
+| Spatial upscaling / sharpening | Runtime vendor paths | Existing native runtime paths plus output-pass sharpen | Implemented where the backend exists; launcher reports selected mode |
+| Frame generation | Vendor DLLs and runtime paths | Existing backend-dependent paths; state reporting only | Conditional and unverified in this environment |
+| HDR | Windows graphics APIs, runtime HDR path | Native runtime HDR10/scRGB path | Existing path; no new HDR display run here |
+| Depth / motion vectors | ReShade/vendor access | Internal renderer metadata only; not exported | Conditional / unsupported through public interfaces |
+| Windows DLLs | Loaded on Windows | Static inspection via Trinity analyzer | Never loaded or converted into native processes |
+| Vulkan layers | ReShade setup | Per-game loader environment switches only | Implemented; manifests are never modified |
+
+### Verification on this host
+
+* Runtime: shader generator all 7 PASS; `nxrt_gfx_tests extras_output` 11/11; `play_config` 105/105; `nxrt_tests nxmod_nxp`
+  14/14, including `nxp.graphics` state/frame-binding checks.
+* Trinity: CTest 28/28, including `graphics_compat` and `nxp_abi`; `nxp_host_test` exercises Trinity Core's graphics panel against a stub.
+* Launcher: Rust unit tests cover FX parsing/classification, layer manifest scan/conflicts/environment selection,
+  graphics profile save/apply/delete, and native effect keys round-tripping into both INI files.
+* Unverified: native Linux game presentation with retail data; Windows compile after these changes; real ReShade,
+  vkBasalt, vkShade, MAKO, Gamescope, HDR/VRR or frame-generation runs; performance measurement of the new pass.

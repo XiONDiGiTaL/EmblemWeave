@@ -4,15 +4,32 @@
   "name": "Trinity Core",
   "version": "0.3.0",
   "description": "The reference plugin for the Trinity cross-host framework: host discovery, a native panel, settings, a frame hook, the project prefix registry and the trinity.registry plugin-to-plugin interface registry.",
-  "authors": ["XiONDiGiTaL"],
+  "authors": [
+    "XiONDiGiTaL"
+  ],
   "license": "GPL-3.0-or-later",
   "homepage": "https://github.com/XiONDiGiTaL/Trinity",
-  "abi": { "min": 1, "max": 1 },
-  "hosts": ["emblemweave", "fefw-recomp", "obelisk-chamber"],
+  "abi": {
+    "min": 1,
+    "max": 1
+  },
+  "hosts": [
+    "emblemweave",
+    "fefw-recomp",
+    "obelisk-chamber"
+  ],
   "entry": {
     "windows": "Trinity.dll",
     "linux": "libTrinity.so"
   },
-  "capabilities": ["nxp.ui", "nxp.settings", "nxp.files", "nxp.frame", "nxp.notice", "trinity.registry"],
+  "capabilities": [
+    "nxp.ui",
+    "nxp.settings",
+    "nxp.files",
+    "nxp.frame",
+    "nxp.notice",
+    "trinity.registry",
+    "nxp.graphics"
+  ],
   "dependencies": []
 }
