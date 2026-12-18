@@ -1033,7 +1033,16 @@ fn prepare_exefs(
 /// that copy is used as it is.
 fn stale_exefs(root: &Path, exefs: &Path) -> bool {
     match std::fs::read_to_string(root.join("game/dump/exefs/source.txt")) {
-        Ok(text) => text.trim() != exefs.display().to_string(),
+        Ok(text) => {
+            // prepare_exefs.py writes the source path and the NSO build ID
+            // on separate lines. Older stamps contain only the path.
+            let mut lines = text.lines();
+            let source = exefs.to_string_lossy().replace('\\', "/");
+            lines.next() != Some(source.as_str())
+                || lines.next().is_some_and(|id| {
+                    crate::patches::main_build_id(&exefs.join("main")).as_deref() != Some(id)
+                })
+        }
         Err(_) => false,
     }
 }
@@ -2841,6 +2850,21 @@ mod tests {
         assert!(
             !needs_prepared_main(root, &exefs),
             "the same ExeFS is current"
+        );
+        let mut main = [0u8; 0x60];
+        main[..4].copy_from_slice(b"NSO0");
+        std::fs::write(exefs.join("main"), main).unwrap();
+        std::fs::write(
+            prepared.join("source.txt"),
+            format!("{}\n{}\n", exefs.display(), "00".repeat(20)),
+        )
+        .unwrap();
+        assert!(!needs_prepared_main(root, &exefs));
+        main[0x40] = 1;
+        std::fs::write(exefs.join("main"), main).unwrap();
+        assert!(
+            needs_prepared_main(root, &exefs),
+            "new build at the same path"
         );
         std::fs::write(prepared.join("source.txt"), "/somewhere/else/exefs").unwrap();
         assert!(
