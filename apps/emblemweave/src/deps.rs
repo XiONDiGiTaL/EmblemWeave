@@ -59,6 +59,8 @@ pub enum Detect {
     CCompiler,
     /// The shell that runs `recomp/scripts/build_game.sh` on Linux.
     Bash,
+    #[cfg(target_os = "linux")]
+    SpirvVal,
 }
 
 /// How to install a dependency, when the launcher can do more than describe it.
@@ -119,9 +121,9 @@ pub const WINDOWS_SDK_URL: &str = "https://learn.microsoft.com/en-us/windows/app
 /// The one manual step for the native Linux toolchain. Every Linux row uses it, so `manual_fixes` can
 /// print it once instead of repeating the same paragraph for clang, CMake, Ninja, Python and bash.
 pub const LINUX_TOOLS_HINT: &str = "Install the native build tools with your distribution's package manager. \
-Fedora/Bazzite: sudo dnf install clang clang-tools-extra lld cmake ninja-build python3 bash (on an immutable \
+Fedora/Bazzite: sudo dnf install clang clang-tools-extra lld cmake ninja-build python3 bash spirv-tools (on an immutable \
 Bazzite image use sudo rpm-ostree install ... and reboot). Debian/Ubuntu: sudo apt install clang lld cmake \
-ninja-build python3 bash. Arch: sudo pacman -S clang lld cmake ninja python bash. Then press Check again.";
+ninja-build python3 bash spirv-tools. Arch: sudo pacman -S clang lld cmake ninja python bash spirv-tools. Then press Check again.";
 
 /// The registry. Order is the order the Requirements page and the docs show:
 /// the toolchain first, then the build's own helpers, then what decoding and
@@ -375,6 +377,18 @@ pub static LINUX_DEPS: &[Dep] = &[
         need: Need::Always,
         stages: &[Stage::Build, Stage::Decode],
         note: "capstone, lz4, zbic and zstandard are imported by the lifter and the dump preparation scripts. unicorn and pyelftools are test-only and stay in recomp/requirements.txt.",
+    },
+    #[cfg(target_os = "linux")]
+    Dep {
+        key: "spirv-val",
+        name: "SPIR-V validator",
+        min: None,
+        min_parts: &[],
+        detect: Detect::SpirvVal,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build, Stage::Translate],
+        note: "Checks the translated shaders. Set SPIRV_VAL to use a custom spirv-val executable.",
     },
     Dep {
         key: "translator",
@@ -1245,6 +1259,21 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             },
             None => Status::Missing,
         },
+        #[cfg(target_os = "linux")]
+        Detect::SpirvVal => {
+            match crate::engine::root().map(|root| crate::linux::check_shader_validator(&root)) {
+                Some(Ok(path)) => Status::Ready {
+                    version: "installed".into(),
+                    path: Some(path),
+                },
+                Some(Err(why)) => Status::Incomplete {
+                    found: "spirv-val".into(),
+                    path: None,
+                    why,
+                },
+                None => Status::Missing,
+            }
+        }
         Detect::Bash => status_for(versioned("bash", &["--version"]), dep.min_parts),
         Detect::PythonReqs => {
             // `build_game.sh` uses tools/.venv when it is executable and otherwise falls back to python3, so check
@@ -1869,6 +1898,8 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
             "bash",
             "python",
             "python-reqs",
+            #[cfg(target_os = "linux")]
+            "spirv-val",
             "translator",
         ] {
             assert!(

@@ -419,7 +419,27 @@ fn make_executable(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Use the validator's own SDK, environment and PATH lookup for preflight.
+pub(crate) fn check_shader_validator(root: &Path) -> Result<PathBuf, String> {
+    let output = Command::new(python_for(root)?)
+        .current_dir(root)
+        .args([
+            "-I",
+            "tools/shaders/scripts/validate_cache.py",
+            "--check-validator",
+        ])
+        .output()
+        .map_err(|e| format!("checking spirv-val: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&output.stdout).trim(),
+    ))
+}
+
 fn shader_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<ShaderHarness, String> {
+    check_shader_validator(root)?;
     if let Some(exe) = crate::engine::bundled_harness_in(root) {
         make_executable(&exe)?;
         return Ok(ShaderHarness {
@@ -1258,6 +1278,8 @@ pub fn build_native(
     use crate::jobs::StageStatus;
     let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
     let build = data.join("build/native-fefw");
+    // A native build can take hours before reaching shader translation.
+    check_shader_validator(root)?;
     let game_build = build.join("game");
     std::fs::create_dir_all(&game_build)
         .map_err(|e| format!("creating {}: {e}", game_build.display()))?;
