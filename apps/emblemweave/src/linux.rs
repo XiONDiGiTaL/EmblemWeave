@@ -1270,8 +1270,8 @@ pub fn build_native(
             script.display()
         ));
     }
-    if !exefs.is_dir() || !romfs.is_dir() {
-        return Err("Choose the ExeFS and RomFS folders on Game Setup before building.".into());
+    if !exefs.is_dir() || !runtime_romfs(romfs) {
+        return Err("Choose a game package or extracted ExeFS and RomFS folders on Game Setup before building.".into());
     }
 
     ctx.start(0);
