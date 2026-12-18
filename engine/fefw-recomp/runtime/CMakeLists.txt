@@ -173,7 +173,8 @@ list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/gfx/")   # the graphics shell is it
 # no-graphics runtime build, so these two pure/state sources cannot live only in nxrt_gfx.
 list(APPEND NXRT_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/extras_state.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/hdr_math.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/hdr_math.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/picture_effect.cpp")
 list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/platform/")   # both backends live there; only this host's is compiled
 
 # Subsystems that are Windows-only today: they call Win32 APIs that have no POSIX backend yet, not portable features

@@ -20,7 +20,10 @@ add_library(mpr_launcher_core STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/play/play_fastboot.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/diag/ini_merge.cpp"
     # play_config.cpp reads and writes the equalizer preset names/bands; the
     # launcher needs the same table as the engine, without linking the audio device layer.
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/services/audio_eq.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/services/audio_eq.cpp"
+    # play_config.cpp parses and writes the picture-effect names; share the pure
+    # helpers with the engine without pulling in the full extras state.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/extras/picture_effect.cpp")
 target_include_directories(mpr_launcher_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx" "${NXRT_LAUNCHER_DIR}")
 target_compile_definitions(mpr_launcher_core PUBLIC UNICODE _UNICODE)
 target_link_libraries(mpr_launcher_core PUBLIC SDL3::SDL3-static shell32 shlwapi)
