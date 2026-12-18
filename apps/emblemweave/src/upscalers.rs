@@ -1,0 +1,1045 @@
+//! Downloading and installing official vendor upscaler files.
+//!
+//! Vendor DLLs are not bundled with EmblemWeave: the launcher fetches the
+//! official Windows x64 files from their public distribution URLs at the
+//! player's request, verifies pinned SHA-256 digests, and installs them into
+//! the run folder's `upscalers` directory. Existing files are replaced only
+//! after every file of the update is staged and verified; a failed install
+//! restores the previous files.
+
+use sha2::{Digest, Sha256};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vendor {
+    Fsr,
+    Dlss,
+    DlssFg,
+    Xess,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PinnedFile {
+    pub name: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DirectFile {
+    pub name: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum SourceSpec {
+    Direct(&'static [DirectFile]),
+    Zip {
+        url: &'static str,
+        sha256: &'static str,
+        bytes: u64,
+        archive_name: &'static str,
+    },
+}
+
+const FSR_DIRECT: [DirectFile; 3] = [
+    DirectFile {
+        name: "amd_fidelityfx_upscaler_vk.dll",
+        url: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll",
+        sha256: "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7",
+        bytes: 36_135_696,
+    },
+    DirectFile {
+        name: "amd_fidelityfx_loader_vk.dll",
+        url: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll",
+        sha256: "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9",
+        bytes: 39_184,
+    },
+    DirectFile {
+        name: "amd_fidelityfx_vk.dll",
+        url: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v1.1.4/PrebuiltSignedDLL/amd_fidelityfx_vk.dll",
+        sha256: "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+        bytes: 9_332_432,
+    },
+];
+
+const XESS_DIRECT: [DirectFile; 1] = [DirectFile {
+    name: "libxess.dll",
+    url: "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess.dll",
+    sha256: "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+    bytes: 77_795_704,
+}];
+
+const FSR_FILES: [PinnedFile; 3] = [
+    PinnedFile {
+        name: "amd_fidelityfx_upscaler_vk.dll",
+        sha256: "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7",
+        bytes: 36_135_696,
+    },
+    PinnedFile {
+        name: "amd_fidelityfx_loader_vk.dll",
+        sha256: "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9",
+        bytes: 39_184,
+    },
+    PinnedFile {
+        name: "amd_fidelityfx_vk.dll",
+        sha256: "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+        bytes: 9_332_432,
+    },
+];
+
+const DLSS_FILES: [PinnedFile; 4] = [
+    PinnedFile {
+        name: "sl.interposer.dll",
+        sha256: "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+        bytes: 652_928,
+    },
+    PinnedFile {
+        name: "sl.common.dll",
+        sha256: "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+        bytes: 843_904,
+    },
+    PinnedFile {
+        name: "sl.dlss.dll",
+        sha256: "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+        bytes: 422_016,
+    },
+    PinnedFile {
+        name: "nvngx_dlss.dll",
+        sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+        bytes: 58_956_912,
+    },
+];
+
+const DLSS_FG_FILES: [PinnedFile; 9] = [
+    PinnedFile {
+        name: "sl.interposer.dll",
+        sha256: "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+        bytes: 652_928,
+    },
+    PinnedFile {
+        name: "sl.common.dll",
+        sha256: "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+        bytes: 843_904,
+    },
+    PinnedFile {
+        name: "sl.dlss.dll",
+        sha256: "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+        bytes: 422_016,
+    },
+    PinnedFile {
+        name: "nvngx_dlss.dll",
+        sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+        bytes: 58_956_912,
+    },
+    PinnedFile {
+        name: "sl.dlss_g.dll",
+        sha256: "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f",
+        bytes: 637_056,
+    },
+    PinnedFile {
+        name: "sl.reflex.dll",
+        sha256: "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122",
+        bytes: 388_736,
+    },
+    PinnedFile {
+        name: "sl.pcl.dll",
+        sha256: "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770",
+        bytes: 360_064,
+    },
+    PinnedFile {
+        name: "nvngx_dlssg.dll",
+        sha256: "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+        bytes: 7_506_544,
+    },
+    PinnedFile {
+        name: "NvLowLatencyVk.dll",
+        sha256: "2a77dc3e1c724b7eea5755be0ae7423752e79a2459fae72181a9f00e3507e5d6",
+        bytes: 57_840,
+    },
+];
+
+const XESS_FILES: [PinnedFile; 1] = [PinnedFile {
+    name: "libxess.dll",
+    sha256: "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+    bytes: 77_795_704,
+}];
+
+const FSR_SOURCE: SourceSpec = SourceSpec::Direct(&FSR_DIRECT);
+const XESS_SOURCE: SourceSpec = SourceSpec::Direct(&XESS_DIRECT);
+const STREAMLINE_SOURCE: SourceSpec = SourceSpec::Zip {
+    url: "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+    sha256: "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b",
+    bytes: 276_016_170,
+    archive_name: "streamline-sdk-v2.14.16.zip",
+};
+
+impl Vendor {
+    pub fn label(self) -> &'static str {
+        match self {
+            Vendor::Fsr => "FSR",
+            Vendor::Dlss => "DLSS",
+            Vendor::DlssFg => "DLSS Frame Generation",
+            Vendor::Xess => "XeSS",
+        }
+    }
+
+    pub fn dir(self) -> &'static str {
+        match self {
+            Vendor::Fsr => "fsr",
+            Vendor::Dlss | Vendor::DlssFg => "streamline",
+            Vendor::Xess => "xess",
+        }
+    }
+
+    pub fn files(self) -> &'static [PinnedFile] {
+        match self {
+            Vendor::Fsr => &FSR_FILES,
+            Vendor::Dlss => &DLSS_FILES,
+            Vendor::DlssFg => &DLSS_FG_FILES,
+            Vendor::Xess => &XESS_FILES,
+        }
+    }
+
+    pub fn source(self) -> &'static SourceSpec {
+        match self {
+            Vendor::Fsr => &FSR_SOURCE,
+            Vendor::Dlss | Vendor::DlssFg => &STREAMLINE_SOURCE,
+            Vendor::Xess => &XESS_SOURCE,
+        }
+    }
+}
+
+/// State of one pinned file in the launcher's install folder. A file with the
+/// expected name but different contents is reported as mismatched so the UI
+/// can offer a repair instead of treating the vendor folder as complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Verified,
+    Mismatch,
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileCheck {
+    pub name: &'static str,
+    pub state: FileState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VendorStatus {
+    pub dir: Option<PathBuf>,
+    pub files: Vec<FileCheck>,
+}
+
+impl VendorStatus {
+    pub fn ready(&self) -> bool {
+        !self.files.is_empty() && self.files.iter().all(|f| f.state == FileState::Verified)
+    }
+
+    pub fn verified(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|f| f.state == FileState::Verified)
+            .count()
+    }
+
+    pub fn any_present(&self) -> bool {
+        self.files.iter().any(|f| f.state != FileState::Missing)
+    }
+
+    pub fn pending(&self) -> Vec<&'static str> {
+        self.files
+            .iter()
+            .filter(|f| f.state != FileState::Verified)
+            .map(|f| f.name)
+            .collect()
+    }
+
+    pub fn missing(&self) -> Vec<&'static str> {
+        self.files
+            .iter()
+            .filter(|f| f.state == FileState::Missing)
+            .map(|f| f.name)
+            .collect()
+    }
+
+    pub fn mismatched(&self) -> Vec<&'static str> {
+        self.files
+            .iter()
+            .filter(|f| f.state == FileState::Mismatch)
+            .map(|f| f.name)
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Statuses {
+    pub fsr: VendorStatus,
+    pub dlss: VendorStatus,
+    pub dlss_fg: VendorStatus,
+    pub xess: VendorStatus,
+}
+
+impl Statuses {
+    pub fn vendor(&self, vendor: Vendor) -> &VendorStatus {
+        match vendor {
+            Vendor::Fsr => &self.fsr,
+            Vendor::Dlss => &self.dlss,
+            Vendor::DlssFg => &self.dlss_fg,
+            Vendor::Xess => &self.xess,
+        }
+    }
+}
+
+fn file_state(path: &Path, pinned: &PinnedFile) -> FileState {
+    if !path.is_file() {
+        FileState::Missing
+    } else if matches(path, pinned.sha256) {
+        FileState::Verified
+    } else {
+        FileState::Mismatch
+    }
+}
+
+/// Pin-checked status for one vendor inside `dir`. Every file is checked
+/// against the same manifest that `prepare` downloads and `install` stages.
+pub fn vendor_status_in(dir: &Path, vendor: Vendor) -> VendorStatus {
+    let files = vendor
+        .files()
+        .iter()
+        .map(|pinned| FileCheck {
+            name: pinned.name,
+            state: file_state(&dir.join(pinned.name), pinned),
+        })
+        .collect();
+    VendorStatus {
+        dir: Some(dir.to_path_buf()),
+        files,
+    }
+}
+
+fn statuses_in(root: &Path) -> Statuses {
+    Statuses {
+        fsr: vendor_status_in(&root.join(Vendor::Fsr.dir()), Vendor::Fsr),
+        dlss: vendor_status_in(&root.join(Vendor::Dlss.dir()), Vendor::Dlss),
+        dlss_fg: vendor_status_in(&root.join(Vendor::DlssFg.dir()), Vendor::DlssFg),
+        xess: vendor_status_in(&root.join(Vendor::Xess.dir()), Vendor::Xess),
+    }
+}
+
+fn unavailable_status(vendor: Vendor) -> VendorStatus {
+    VendorStatus {
+        dir: None,
+        files: vendor
+            .files()
+            .iter()
+            .map(|pinned| FileCheck {
+                name: pinned.name,
+                state: FileState::Missing,
+            })
+            .collect(),
+    }
+}
+
+fn unavailable_statuses() -> Statuses {
+    Statuses {
+        fsr: unavailable_status(Vendor::Fsr),
+        dlss: unavailable_status(Vendor::Dlss),
+        dlss_fg: unavailable_status(Vendor::DlssFg),
+        xess: unavailable_status(Vendor::Xess),
+    }
+}
+
+static STATUS_CACHE: Mutex<Option<(Instant, PathBuf, Statuses)>> = Mutex::new(None);
+const STATUS_TTL: Duration = Duration::from_secs(30);
+
+/// Cached pin-checked status of the launcher's install folders. Hashing the
+/// vendor DLLs on every UI frame would be wasteful, so the result is shared
+/// for 30 seconds and cleared by `forget_statuses` after an install or adopt.
+pub fn statuses() -> Statuses {
+    let Some(root) = crate::engine::upscalers_dir() else {
+        return unavailable_statuses();
+    };
+    let mut cache = STATUS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, cached_root, cached)) = cache.as_ref() {
+        if *cached_root == root && at.elapsed() < STATUS_TTL {
+            return cached.clone();
+        }
+    }
+    let fresh = statuses_in(&root);
+    *cache = Some((Instant::now(), root, fresh.clone()));
+    fresh
+}
+
+pub fn forget_statuses() {
+    let mut cache = STATUS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
+}
+
+#[derive(Debug)]
+pub struct Prepared {
+    pub vendor: Vendor,
+    pub dir: PathBuf,
+    pub already: bool,
+    /// Target file name and the verified file in the download cache.
+    pub files: Vec<(String, PathBuf)>,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub dir: PathBuf,
+    pub installed: usize,
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    // Heap buffer: the Graphics page calls statuses() deep in the UI stack,
+    // where a 1 MiB local array would overflow the Windows main-thread stack.
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+fn matches(path: &Path, sha256: &str) -> bool {
+    path.is_file() && sha256_file(path).is_ok_and(|got| got.eq_ignore_ascii_case(sha256))
+}
+
+fn cache_dir() -> Result<PathBuf, String> {
+    let config = crate::config::Config::dir().ok_or("the settings folder is unavailable")?;
+    let dir = config.join("downloads").join("upscalers");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+fn curl_download(
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    bytes: u64,
+    label: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let _ = std::fs::remove_file(dest);
+    let part = dest.with_extension(format!(
+        "{}.part",
+        dest.extension().and_then(|e| e.to_str()).unwrap_or("bin")
+    ));
+    let _ = std::fs::remove_file(&part);
+    let mut child =
+        crate::process::hidden(&mut Command::new(crate::process::system_tool("curl.exe")))
+            .args([
+                "-sSfL",
+                "--proto-redir",
+                "=https",
+                "--retry",
+                "2",
+                "--max-time",
+                "1800",
+                "-A",
+                concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
+                "-o",
+            ])
+            .arg(&part)
+            .arg(url)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("running curl: {e}"))?;
+    let mut seen = 0u64;
+    loop {
+        if cancel() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&part);
+            return Err("the download was canceled".into());
+        }
+        let now = std::fs::metadata(&part)
+            .map(|m| m.len())
+            .unwrap_or(0)
+            .min(bytes);
+        if now != seen {
+            seen = now;
+            progress(now, bytes);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let mut err = String::new();
+                    if let Some(mut e) = child.stderr.take() {
+                        let _ = e.read_to_string(&mut err);
+                    }
+                    let _ = std::fs::remove_file(&part);
+                    return Err(format!("downloading {label} failed: {}", err.trim()));
+                }
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("waiting for curl: {e}"));
+            }
+        }
+    }
+    if !matches(&part, sha256) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("{label} did not match its pinned SHA-256"));
+    }
+    if let Ok(meta) = std::fs::metadata(&part) {
+        if meta.len() != bytes {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("{label} had an unexpected size"));
+        }
+    }
+    let _ = std::fs::remove_file(dest);
+    std::fs::rename(&part, dest).map_err(|e| format!("keeping {}: {e}", dest.display()))
+}
+
+fn zip_member(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let wanted = name.to_ascii_lowercase();
+    let preferred = format!("bin/x64/{wanted}");
+    let mut fallback = None;
+    for i in 0..archive.len() {
+        let Ok(mut entry) = archive.by_index(i) else {
+            continue;
+        };
+        let path = entry.name().ok()?.replace('\\', "/").to_ascii_lowercase();
+        let path = path.trim_start_matches("./");
+        if path == preferred {
+            let mut out = Vec::new();
+            entry.read_to_end(&mut out).ok()?;
+            return Some(out);
+        }
+        if path == wanted || path.ends_with(&format!("/{wanted}")) {
+            if path.contains("/development/") {
+                continue;
+            }
+            if fallback.is_none() {
+                let mut out = Vec::new();
+                entry.read_to_end(&mut out).ok()?;
+                fallback = Some(out);
+            }
+        }
+    }
+    fallback
+}
+
+fn ensure_cached_zip(
+    cache: &Path,
+    url: &str,
+    sha256: &str,
+    bytes: u64,
+    archive_name: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<PathBuf, String> {
+    let path = cache.join(archive_name);
+    if !matches(&path, sha256) {
+        curl_download(url, &path, sha256, bytes, archive_name, progress, cancel)?;
+    }
+    Ok(path)
+}
+
+/// Download (or reuse cached) files and verify every digest before any file
+/// under the game run folder is touched.
+pub fn prepare(
+    vendor: Vendor,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared, String> {
+    let dest_root = crate::engine::upscalers_dir().ok_or("the game run folder is unavailable")?;
+    let dir = dest_root.join(vendor.dir());
+    let pending: Vec<PinnedFile> = vendor
+        .files()
+        .iter()
+        .copied()
+        .filter(|file| !matches(&dir.join(file.name), file.sha256))
+        .collect();
+    if pending.is_empty() {
+        return Ok(Prepared {
+            vendor,
+            dir,
+            already: true,
+            files: Vec::new(),
+        });
+    }
+    let cache = cache_dir()?;
+    let mut files = Vec::new();
+    match vendor.source() {
+        SourceSpec::Direct(list) => {
+            let total: u64 = list.iter().map(|f| f.bytes).sum();
+            let mut done = 0u64;
+            for source in *list {
+                if !pending.iter().any(|p| p.name == source.name) {
+                    done += source.bytes;
+                    continue;
+                }
+                let cached = cache.join(source.name);
+                if !matches(&cached, source.sha256) {
+                    curl_download(
+                        source.url,
+                        &cached,
+                        source.sha256,
+                        source.bytes,
+                        source.name,
+                        &mut |now, _| progress(done + now, total),
+                        cancel,
+                    )?;
+                }
+                done += source.bytes;
+                progress(done, total);
+                files.push((source.name.to_string(), cached));
+            }
+        }
+        SourceSpec::Zip {
+            url,
+            sha256,
+            bytes,
+            archive_name,
+        } => {
+            let member_cache = cache.join("streamline-v2.14.16");
+            std::fs::create_dir_all(&member_cache)
+                .map_err(|e| format!("creating {}: {e}", member_cache.display()))?;
+            let mut archive_path: Option<PathBuf> = None;
+            for pinned in &pending {
+                let cached = member_cache.join(pinned.name);
+                if matches(&cached, pinned.sha256) {
+                    files.push((pinned.name.to_string(), cached));
+                    continue;
+                }
+                if archive_path.is_none() {
+                    let archive = ensure_cached_zip(
+                        &cache,
+                        url,
+                        sha256,
+                        *bytes,
+                        archive_name,
+                        progress,
+                        cancel,
+                    )?;
+                    archive_path = Some(archive);
+                }
+                let archive = archive_path.as_ref().unwrap();
+                let data = std::fs::read(archive)
+                    .map_err(|e| format!("reading {}: {e}", archive.display()))?;
+                let Some(member) = zip_member(&data, pinned.name) else {
+                    return Err(format!("{archive_name} does not contain {}", pinned.name));
+                };
+                if member.len() as u64 != pinned.bytes {
+                    return Err(format!("{} had an unexpected size", pinned.name));
+                }
+                let mut hasher = Sha256::new();
+                hasher.update(&member);
+                let got: String = hasher
+                    .finalize()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                if !got.eq_ignore_ascii_case(pinned.sha256) {
+                    return Err(format!("{} did not match its pinned SHA-256", pinned.name));
+                }
+                let part = cached.with_extension("part");
+                std::fs::write(&part, &member)
+                    .map_err(|e| format!("writing {}: {e}", part.display()))?;
+                let _ = std::fs::remove_file(&cached);
+                std::fs::rename(&part, &cached)
+                    .map_err(|e| format!("keeping {}: {e}", cached.display()))?;
+                files.push((pinned.name.to_string(), cached));
+            }
+        }
+    }
+    Ok(Prepared {
+        vendor,
+        dir,
+        already: false,
+        files,
+    })
+}
+
+struct StagedFile {
+    name: String,
+    source: PathBuf,
+    sha256: String,
+}
+
+fn stage_and_swap(dir: &Path, files: &[StagedFile]) -> Result<usize, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let cleanup_staged = |staged: &[(PathBuf, PathBuf)]| {
+        for (tmp, _) in staged {
+            let _ = std::fs::remove_file(tmp);
+        }
+    };
+    for file in files {
+        let target = dir.join(&file.name);
+        let tmp = dir.join(format!("{}.new", file.name));
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::copy(&file.source, &tmp).map_err(|e| {
+            cleanup_staged(&staged);
+            format!("staging {}: {e}", file.name)
+        })?;
+        if !matches(&tmp, &file.sha256) {
+            let _ = std::fs::remove_file(&tmp);
+            cleanup_staged(&staged);
+            return Err(format!("staged {} changed while it was copied", file.name));
+        }
+        staged.push((tmp, target));
+    }
+
+    let mut committed: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    for (tmp, target) in &staged {
+        let old = target.with_file_name(format!(
+            "{}.old",
+            target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+        ));
+        let had_old = target.exists();
+        if had_old {
+            let _ = std::fs::remove_file(&old);
+            if let Err(e) = std::fs::rename(target, &old) {
+                rollback(&committed);
+                cleanup_staged(&staged);
+                return Err(format!("replacing {}: {e}", target.display()));
+            }
+        }
+        if let Err(e) = std::fs::rename(tmp, target) {
+            if had_old {
+                let _ = std::fs::rename(&old, target);
+            }
+            rollback(&committed);
+            cleanup_staged(&staged);
+            return Err(format!("installing {}: {e}", target.display()));
+        }
+        committed.push((target.clone(), had_old.then_some(old)));
+    }
+    for (_, backup) in &committed {
+        if let Some(old) = backup {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(staged.len())
+}
+
+fn rollback(committed: &[(PathBuf, Option<PathBuf>)]) {
+    for (target, backup) in committed.iter().rev() {
+        let _ = std::fs::remove_file(target);
+        if let Some(old) = backup {
+            let _ = std::fs::rename(old, target);
+        }
+    }
+}
+
+/// Stage every file beside its target, verify the staged copies, then swap
+/// them in. Any failure restores the previous files and removes staging files.
+pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
+    if prepared.already {
+        return Ok(Outcome {
+            dir: prepared.dir.clone(),
+            installed: 0,
+        });
+    }
+    let mut files = Vec::new();
+    for (name, cached) in &prepared.files {
+        let Some(pinned) = prepared.vendor.files().iter().find(|f| f.name == name) else {
+            return Err(format!(
+                "{name} is not part of the {} file list",
+                prepared.vendor.label()
+            ));
+        };
+        files.push(StagedFile {
+            name: name.clone(),
+            source: cached.clone(),
+            sha256: pinned.sha256.to_string(),
+        });
+    }
+    let installed = stage_and_swap(&prepared.dir, &files)?;
+    Ok(Outcome {
+        dir: prepared.dir.clone(),
+        installed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_sha256(value: &str) -> bool {
+        value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    #[test]
+    fn every_download_uses_https_and_a_pinned_digest() {
+        for vendor in [Vendor::Fsr, Vendor::Dlss, Vendor::DlssFg, Vendor::Xess] {
+            let mut names = std::collections::HashSet::new();
+            for file in vendor.files() {
+                assert!(file.name.ends_with(".dll"), "{}", file.name);
+                assert!(names.insert(file.name), "duplicate file {}", file.name);
+                assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
+                assert!(file.bytes > 0, "{} has no size pin", file.name);
+            }
+            match vendor.source() {
+                SourceSpec::Direct(list) => {
+                    assert!(!list.is_empty());
+                    for file in *list {
+                        assert!(file.url.starts_with("https://"), "{}", file.url);
+                        assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
+                        assert!(file.bytes > 0, "{} has no size pin", file.name);
+                        assert!(
+                            vendor
+                                .files()
+                                .iter()
+                                .any(|p| p.name == file.name && p.sha256 == file.sha256),
+                            "{} source does not match its target list",
+                            file.name
+                        );
+                    }
+                }
+                SourceSpec::Zip {
+                    url,
+                    sha256,
+                    bytes,
+                    archive_name,
+                } => {
+                    assert!(url.starts_with("https://"), "{url}");
+                    assert!(url.ends_with(archive_name), "{url}");
+                    assert!(is_sha256(sha256));
+                    assert!(*bytes > 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vendor_lists_match_the_engine_expected_file_names() {
+        let mut fsr: Vec<&str> = Vendor::Fsr.files().iter().map(|f| f.name).collect();
+        let mut expected_fsr = crate::engine::FSR_FILES.to_vec();
+        fsr.sort_unstable();
+        expected_fsr.sort_unstable();
+        assert_eq!(fsr, expected_fsr);
+        let dlss: Vec<&str> = Vendor::Dlss.files().iter().map(|f| f.name).collect();
+        assert_eq!(dlss, crate::engine::DLSS_FILES.to_vec());
+        let mut fg: Vec<&str> = Vendor::DlssFg.files().iter().map(|f| f.name).collect();
+        fg.sort_unstable();
+        let mut expected: Vec<&str> = crate::engine::DLSS_FILES
+            .iter()
+            .chain(crate::engine::DLSS_FRAMEGEN_FILES.iter())
+            .copied()
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(fg, expected);
+        let xess: Vec<&str> = Vendor::Xess.files().iter().map(|f| f.name).collect();
+        assert_eq!(xess, crate::engine::XESS_FILES.to_vec());
+    }
+
+    #[test]
+    fn zip_member_prefers_the_release_bin_x64_copy() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buf);
+            let options = zip::write::SimpleFileOptions::default();
+            writer
+                .start_file("bin/x64/development/libxess.dll", options)
+                .unwrap();
+            std::io::Write::write_all(&mut writer, b"development").unwrap();
+            writer.start_file("bin/x64/libxess.dll", options).unwrap();
+            std::io::Write::write_all(&mut writer, b"release").unwrap();
+            writer.finish().unwrap();
+        }
+        let bytes = buf.into_inner();
+        assert_eq!(
+            zip_member(&bytes, "libxess.dll").as_deref(),
+            Some(&b"release"[..])
+        );
+        assert!(zip_member(&bytes, "missing.dll").is_none());
+    }
+
+    #[test]
+    fn stage_and_swap_replaces_outdated_files_and_preserves_unrelated_ones() {
+        let root = std::env::temp_dir().join("emblemweave-upscaler-install-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = root.join("xess");
+        std::fs::create_dir_all(&dest).unwrap();
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let data = b"new verified bytes";
+        let cached = cache.join("libxess.dll");
+        std::fs::write(&cached, data).unwrap();
+        std::fs::write(dest.join("libxess.dll"), b"old copy").unwrap();
+        std::fs::write(dest.join("user-note.txt"), b"keep").unwrap();
+        let digest = sha256_file(&cached).unwrap();
+        let files = [StagedFile {
+            name: "libxess.dll".into(),
+            source: cached,
+            sha256: digest,
+        }];
+        assert_eq!(stage_and_swap(&dest, &files).unwrap(), 1);
+        assert_eq!(std::fs::read(dest.join("libxess.dll")).unwrap(), data);
+        assert_eq!(std::fs::read(dest.join("user-note.txt")).unwrap(), b"keep");
+        assert!(!dest.join("libxess.dll.new").exists());
+        assert!(!dest.join("libxess.dll.old").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stage_and_swap_rolls_back_when_a_staged_digest_is_wrong() {
+        let root = std::env::temp_dir().join("emblemweave-upscaler-rollback-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = root.join("fsr");
+        std::fs::create_dir_all(&dest).unwrap();
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let first = cache.join("first.dll");
+        let second = cache.join("second.dll");
+        std::fs::write(&first, b"good").unwrap();
+        std::fs::write(&second, b"changed").unwrap();
+        std::fs::write(dest.join("first.dll"), b"old-one").unwrap();
+        std::fs::write(dest.join("second.dll"), b"old-two").unwrap();
+        let good = sha256_file(&first).unwrap();
+        let files = [
+            StagedFile {
+                name: "first.dll".into(),
+                source: first,
+                sha256: good,
+            },
+            StagedFile {
+                name: "second.dll".into(),
+                source: second,
+                sha256: "0".repeat(64),
+            },
+        ];
+        assert!(stage_and_swap(&dest, &files).is_err());
+        assert_eq!(std::fs::read(dest.join("first.dll")).unwrap(), b"old-one");
+        assert_eq!(std::fs::read(dest.join("second.dll")).unwrap(), b"old-two");
+        assert!(!dest.join("first.dll.new").exists());
+        assert!(!dest.join("second.dll.new").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn statuses_report_missing_mismatched_and_partial_fsr_installs() {
+        let root = std::env::temp_dir().join("emblemweave-upscaler-status-test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let empty = vendor_status_in(&root.join(Vendor::Fsr.dir()), Vendor::Fsr);
+        assert!(!empty.ready());
+        assert_eq!(empty.verified(), 0);
+        assert!(!empty.any_present());
+        assert_eq!(empty.missing().len(), 3);
+        assert_eq!(empty.pending().len(), 3);
+
+        // A lone v1.1.4 DLL is the partial FSR 3.1 layout that used to hide the
+        // SDK 2.4 loader pair from the download buttons.
+        let fsr = root.join(Vendor::Fsr.dir());
+        std::fs::create_dir_all(&fsr).unwrap();
+        std::fs::write(fsr.join("amd_fidelityfx_vk.dll"), b"old fsr dll").unwrap();
+        let partial = vendor_status_in(&fsr, Vendor::Fsr);
+        assert!(!partial.ready());
+        assert!(partial.any_present());
+        assert_eq!(partial.verified(), 0);
+        assert_eq!(partial.mismatched(), vec!["amd_fidelityfx_vk.dll"]);
+        let missing = partial.missing();
+        assert!(missing.contains(&"amd_fidelityfx_loader_vk.dll"));
+        assert!(missing.contains(&"amd_fidelityfx_upscaler_vk.dll"));
+        assert_eq!(
+            partial.pending().len(),
+            3,
+            "mismatched files need repair too"
+        );
+
+        // A small pinned file proves the verified state and the cache-neutral
+        // directory check without needing a real vendor DLL.
+        let data = b"verified upscaler bytes";
+        let tiny = root.join("tiny.dll");
+        std::fs::write(&tiny, data).unwrap();
+        let digest: &'static str = Box::leak(sha256_file(&tiny).unwrap().into_boxed_str());
+        let pin = PinnedFile {
+            name: "tiny.dll",
+            sha256: digest,
+            bytes: data.len() as u64,
+        };
+        assert_eq!(file_state(&tiny, &pin), FileState::Verified);
+        std::fs::write(&tiny, b"tampered").unwrap();
+        assert_eq!(file_state(&tiny, &pin), FileState::Mismatch);
+        let _ = std::fs::remove_file(&tiny);
+        assert_eq!(file_state(&tiny, &pin), FileState::Missing);
+
+        let statuses = statuses_in(&root);
+        assert_eq!(statuses.dlss.files.len(), 4);
+        assert_eq!(statuses.dlss_fg.files.len(), 9);
+        assert_eq!(statuses.xess.files.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn graphics_status_hashing_fits_a_small_stack_and_reads_every_chunk() {
+        let root = std::env::temp_dir().join(format!(
+            "emblemweave-upscaler-stack-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(Vendor::Fsr.dir());
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("amd_fidelityfx_vk.dll");
+        // Larger than the 64 KiB read buffer, so hashing takes several reads.
+        let data: Vec<u8> = (0..(192 * 1024 + 17)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let mut hasher = Sha256::new();
+        hasher.update(&data);
+        let expected: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+
+        // Graphics calls statuses() -> vendor_status_in() -> sha256_file() from
+        // its UI frame. A 1 MiB read array on the stack overflows the Windows UI
+        // thread there; a 256 KiB stack keeps that regression checked while the
+        // heap buffer passes and still hashes the whole file.
+        let path_for_thread = path.clone();
+        let dir_for_thread = dir.clone();
+        let expected_for_thread = expected.clone();
+        let outcome = std::thread::Builder::new()
+            .name("upscaler-hash-small-stack".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let digest = sha256_file(&path_for_thread).unwrap();
+                assert!(matches(&path_for_thread, &expected_for_thread));
+                let status = vendor_status_in(&dir_for_thread, Vendor::Fsr);
+                (digest, status)
+            })
+            .unwrap()
+            .join();
+        let (digest, status) = outcome.expect("upscaler status hashing must fit a small stack");
+        assert_eq!(digest, expected);
+        assert_eq!(status.mismatched(), vec!["amd_fidelityfx_vk.dll"]);
+        assert!(status.missing().contains(&"amd_fidelityfx_loader_vk.dll"));
+        assert!(status.missing().contains(&"amd_fidelityfx_upscaler_vk.dll"));
+        assert!(!status.ready());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
