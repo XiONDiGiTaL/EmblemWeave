@@ -10,7 +10,9 @@
 //! fonts on demand for scripts no bundled face covers (Arabic, Indic, …). That
 //! provider is backed by fontique and the platform's own font backend
 //! (DirectWrite on Windows, CoreText on macOS, Fontconfig on Linux), so it does
-//! not depend on hard-coded font paths or on the user editing Fontconfig.
+//! not depend on hard-coded font paths or on the user editing Fontconfig. The
+//! installed system families are enumerated once when the cached catalog is
+//! built, so the picker can offer them without scanning the fonts again.
 //!
 //! Warnings are deliberately absent from normal operation: a missing optional
 //! font falls back to Noto Sans and the fallback chain without breaking the UI.
@@ -24,6 +26,7 @@ use fontique::{
 use serde::{Deserialize, Serialize};
 use skrifa::string::StringId;
 use skrifa::MetadataProvider;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -130,6 +133,7 @@ pub enum FontCategory {
     General,
     Unicode,
     Monospace,
+    System,
 }
 
 impl FontCategory {
@@ -138,8 +142,19 @@ impl FontCategory {
             FontCategory::General => "General interface fonts",
             FontCategory::Unicode => "Unicode and multilingual fonts",
             FontCategory::Monospace => "Monospace fonts",
+            FontCategory::System => "Installed system fonts",
         }
     }
+}
+
+/// Prefix for a font discovered through the platform font backend. The rest
+/// of the ID is the family name, so a saved choice survives a restart.
+pub const SYSTEM_FONT_PREFIX: &str = "system:";
+
+fn system_family_name(id: &str) -> Option<&str> {
+    id.strip_prefix(SYSTEM_FONT_PREFIX)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -327,7 +342,7 @@ pub const FALLBACK_FONTS: &[FallbackChoice] = &[
     FallbackChoice {
         id: "fallback_system",
         label: "System fonts",
-        detail: "The desktop's own fallback fonts through the platform font backend (Fontconfig on Linux).",
+        detail: "The desktop's own fallback fonts through the platform font backend (Fontconfig on Linux, DirectWrite on Windows).",
         bundled: false,
         families: &[],
     },
@@ -487,6 +502,10 @@ impl CatalogInner {
 pub struct FontCatalog {
     inner: Mutex<CatalogInner>,
     custom: Vec<CustomFont>,
+    /// Locally installed families discovered once at catalog load. Fixed
+    /// preset families are left out because they already have their own
+    /// entries, and the list is sorted by family name for a stable picker.
+    system: Vec<String>,
 }
 
 impl FontCatalog {
@@ -495,6 +514,34 @@ impl FontCatalog {
             shared: false,
             system_fonts,
         });
+        let system = if system_fonts {
+            let presets: HashSet<String> = UI_FONTS
+                .iter()
+                .flat_map(|choice| choice.families.iter().copied())
+                .chain(
+                    MONO_FONTS
+                        .iter()
+                        .flat_map(|choice| choice.families.iter().copied()),
+                )
+                .chain(
+                    FALLBACK_FONTS
+                        .iter()
+                        .flat_map(|choice| choice.families.iter().copied()),
+                )
+                .map(|family| family.trim().to_ascii_lowercase())
+                .collect();
+            let mut names: Vec<String> = collection
+                .family_names()
+                .map(str::trim)
+                .filter(|name| !name.is_empty() && !presets.contains(&name.to_ascii_lowercase()))
+                .map(str::to_owned)
+                .collect();
+            names.sort_by_key(|name| name.to_ascii_lowercase());
+            names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            names
+        } else {
+            Vec::new()
+        };
         let mut custom = Vec::new();
         if let Some(dir) = app_dir {
             if dir.is_dir() {
@@ -508,6 +555,7 @@ impl FontCatalog {
                 source: SourceCache::new(SourceCacheOptions::default()),
             }),
             custom,
+            system,
         }
     }
 
@@ -549,12 +597,18 @@ impl FontCatalog {
         if let Some(custom) = self.custom_by_id(id) {
             return self.inner().has_family(&[custom.family.as_str()]);
         }
+        if let Some(family) = system_family_name(id) {
+            return self.inner().has_family(&[family]);
+        }
         false
     }
 
     /// Is a Unicode fallback choice usable here? System choices may be absent;
     /// the bundled chain still covers missing glyphs when one is missing.
     pub fn is_fallback_available(&self, id: &str, _language: crate::i18n::Language) -> bool {
+        if let Some(family) = system_family_name(id) {
+            return self.inner().has_family(&[family]);
+        }
         let Some(choice) = FALLBACK_FONTS.iter().find(|c| c.id == id) else {
             return false;
         };
@@ -581,6 +635,13 @@ impl FontCatalog {
         }
         if let Some(custom) = self.custom_by_id(id) {
             return format!("{} (imported)", custom.family);
+        }
+        if let Some(family) = system_family_name(id) {
+            return if self.inner().has_family(&[family]) {
+                format!("{family} (system)")
+            } else {
+                format!("{family} (not installed)")
+            };
         }
         format!("{id} (not installed)")
     }
@@ -610,6 +671,17 @@ impl FontCatalog {
                 available: self.is_available(&custom.id, language),
             });
         }
+        for family in &self.system {
+            options.push(FontOption {
+                id: format!("{SYSTEM_FONT_PREFIX}{family}"),
+                label: family.clone(),
+                detail: "Installed system font, discovered through the platform font backend. Missing glyphs use the automatic fallback chain.".to_owned(),
+                category: FontCategory::System,
+                bundled: false,
+                custom: false,
+                available: true,
+            });
+        }
         options
     }
 
@@ -628,9 +700,10 @@ impl FontCatalog {
             .collect()
     }
 
-    /// Choices for the separate Unicode fallback picker.
+    /// Choices for the separate Unicode fallback picker: bundled/system
+    /// presets first, then installed system families in the System category.
     pub fn fallback_options(&self, language: crate::i18n::Language) -> Vec<FontOption> {
-        FALLBACK_FONTS
+        let mut options: Vec<FontOption> = FALLBACK_FONTS
             .iter()
             .map(|choice| FontOption {
                 id: choice.id.to_owned(),
@@ -641,7 +714,22 @@ impl FontCatalog {
                 custom: false,
                 available: self.is_fallback_available(choice.id, language),
             })
-            .collect()
+            .collect();
+        for family in &self.system {
+            options.push(FontOption {
+                id: format!("{SYSTEM_FONT_PREFIX}{family}"),
+                label: family.clone(),
+                detail: "Installed system font used for missing glyphs first; the automatic fallback chain stays active.".to_owned(),
+                category: FontCategory::System,
+                bundled: false,
+                custom: false,
+                available: self.is_fallback_available(
+                    &format!("{SYSTEM_FONT_PREFIX}{family}"),
+                    language,
+                ),
+            });
+        }
+        options
     }
 
     fn bundled_loaded(id: &str) -> Option<LoadedFamily> {
@@ -712,6 +800,10 @@ impl FontCatalog {
         id: &str,
         mono: bool,
     ) -> Option<String> {
+        if let Some(family) = system_family_name(id) {
+            return Self::insert_system_family(inner, fonts, id, &[family], None)
+                .map(|loaded| loaded.body);
+        }
         match id {
             "fallback_noto_sans" => Some("noto_sans".to_owned()),
             "fallback_dejavu_sans" => Self::insert_system_family(
@@ -784,6 +876,9 @@ impl FontCatalog {
         language: crate::i18n::Language,
         mono: bool,
     ) -> Option<LoadedFamily> {
+        if let Some(family) = system_family_name(id) {
+            return Self::insert_system_family(inner, fonts, id, &[family], None);
+        }
         if id == "noto_sans_cjk" {
             let key = Self::ensure_bundled_cjk(fonts, language, mono);
             return Some(LoadedFamily {
@@ -1573,7 +1668,20 @@ mod tests {
     fn fallback_options_are_listed_with_availability() {
         let catalog = catalog_for_tests();
         let options = catalog.fallback_options(crate::i18n::Language::English);
-        assert_eq!(options.len(), FALLBACK_FONTS.len());
+        assert_eq!(
+            options
+                .iter()
+                .filter(|o| o.category == FontCategory::Unicode)
+                .count(),
+            FALLBACK_FONTS.len()
+        );
+        for option in options
+            .iter()
+            .filter(|o| o.category == FontCategory::System)
+        {
+            assert!(option.id.starts_with(SYSTEM_FONT_PREFIX));
+            assert!(option.available);
+        }
         for choice in FALLBACK_FONTS {
             let option = options
                 .iter()
@@ -1806,6 +1914,195 @@ mod tests {
         });
         assert!(wrapped.0 > 0.0 && wrapped.0 <= 361.0);
         assert!(wrapped.1 > 100.0);
+    }
+
+    #[test]
+    fn installed_system_fonts_are_discovered_once_and_sorted() {
+        let catalog = catalog_for_tests();
+        let options = catalog.ui_options(crate::i18n::Language::English);
+        let discovered: Vec<&FontOption> = options
+            .iter()
+            .filter(|option| option.id.starts_with(SYSTEM_FONT_PREFIX))
+            .collect();
+        if cfg!(any(target_os = "windows", target_os = "linux")) {
+            assert!(
+                !discovered.is_empty(),
+                "the platform font backend returned no installed system fonts"
+            );
+        }
+        for pair in discovered.windows(2) {
+            assert!(
+                pair[0].label.to_ascii_lowercase() <= pair[1].label.to_ascii_lowercase(),
+                "system font choices are not sorted: {} then {}",
+                pair[0].label,
+                pair[1].label
+            );
+        }
+        for option in &discovered {
+            assert_eq!(option.category, FontCategory::System);
+            assert!(
+                option.available,
+                "{} was listed as unavailable",
+                option.label
+            );
+            assert!(option.id.starts_with(SYSTEM_FONT_PREFIX));
+            assert!(!option.custom && !option.bundled);
+            assert!(catalog.is_available(&option.id, crate::i18n::Language::English));
+        }
+        // A fixed preset family is offered once under its own choice, not again
+        // in the installed-font list.
+        assert!(discovered
+            .iter()
+            .all(|option| option.label != "DejaVu Sans" && option.label != "Liberation Sans"));
+        let second = catalog.ui_options(crate::i18n::Language::English);
+        let ids = |list: &[FontOption]| -> Vec<String> {
+            list.iter().map(|option| option.id.clone()).collect()
+        };
+        assert_eq!(ids(&options), ids(&second), "the cached list is stable");
+    }
+
+    #[test]
+    fn a_missing_system_font_falls_back_and_keeps_its_saved_id() {
+        let catalog = catalog_for_tests();
+        let id = "system:Definitely Not An Installed Font 12345";
+        assert!(!catalog.is_available(id, crate::i18n::Language::English));
+        assert!(catalog.label_for(id).contains("not installed"));
+        let mut settings = FontSettings::default();
+        settings.ui_font = id.to_owned();
+        let (ctx, resolution) = context_with(&settings);
+        assert!(resolution.ui_fallback);
+        assert_eq!(resolution.ui_body_key, "noto_sans");
+        assert!(missing_glyphs(&ctx, &all_samples()).is_empty());
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: FontSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.ui_font, id);
+    }
+
+    #[test]
+    fn a_discovered_system_font_loads_draws_latin_and_keeps_the_full_fallback_stack() {
+        let catalog = catalog_for_tests();
+        let options = catalog.ui_options(crate::i18n::Language::English);
+        let candidates: Vec<&FontOption> = options
+            .iter()
+            .filter(|option| option.id.starts_with(SYSTEM_FONT_PREFIX))
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        // Try a few installed faces until one has basic Latin glyphs. Symbol
+        // and emoji-only faces are valid system fonts but are not expected to
+        // carry the interface sample on their own.
+        let mut chosen = None;
+        for option in candidates.iter().take(40) {
+            let mut settings = FontSettings::default();
+            settings.ui_font = option.id.clone();
+            let (defs, resolution) = catalog.build(&settings, crate::i18n::Language::English);
+            assert!(!resolution.ui_fallback);
+            assert!(resolution.ui_body_key.starts_with("font:system:"));
+            assert_eq!(
+                defs.families[&FontFamily::Proportional][0],
+                resolution.ui_body_key
+            );
+            assert!(defs.font_data.contains_key(&resolution.ui_body_key));
+
+            let mut isolated = defs.clone();
+            isolated.families.insert(
+                FontFamily::Name("system-font-test".into()),
+                vec![resolution.ui_body_key.clone()],
+            );
+            let ctx = egui::Context::default();
+            ctx.set_fonts(isolated);
+            let mut missing_latin = Vec::new();
+            run_frame(&ctx, |ui| {
+                ui.fonts_mut(|fonts| {
+                    let font_id = FontId::new(
+                        DEFAULT_FONT_SIZE,
+                        FontFamily::Name("system-font-test".into()),
+                    );
+                    for ch in "EmblemWeave 0123456789".chars() {
+                        if ch != ' ' && !fonts.has_glyph(&font_id, ch) {
+                            missing_latin.push(ch);
+                        }
+                    }
+                    let galley =
+                        fonts.layout_no_wrap("EmblemWeave".to_owned(), font_id, Color32::WHITE);
+                    assert!(galley.size().x > 0.0 && galley.size().y > 0.0);
+                });
+            });
+            if missing_latin.is_empty() {
+                chosen = Some((option.id.clone(), settings));
+                break;
+            }
+        }
+        let Some((id, settings)) = chosen else {
+            panic!("none of the installed system fonts drew Latin text");
+        };
+        let (ctx, resolution) = context_with(&settings);
+        assert!(!resolution.ui_fallback);
+        assert!(resolution.ui_body_key.starts_with("font:system:"));
+        assert!(
+            missing_glyphs(&ctx, &all_samples()).is_empty(),
+            "a system UI font lost the multilingual fallback stack"
+        );
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: FontSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.ui_font, id);
+
+        let fallback_id = id.clone();
+        assert!(catalog.is_fallback_available(&fallback_id, crate::i18n::Language::English));
+        assert!(catalog
+            .fallback_options(crate::i18n::Language::English)
+            .iter()
+            .any(|option| option.id == fallback_id && option.category == FontCategory::System));
+        let mut fallback_settings = FontSettings::default();
+        fallback_settings.fallback_font = fallback_id.clone();
+        let (fallback_defs, fallback_resolution) =
+            catalog.build(&fallback_settings, crate::i18n::Language::English);
+        let key = fallback_resolution
+            .unicode_fallback_key
+            .expect("a discovered system family loaded as the Unicode fallback");
+        assert!(fallback_defs.font_data.contains_key(&key));
+        assert_eq!(
+            fallback_defs.families[&FontFamily::Proportional][1],
+            key,
+            "the selected system fallback comes first after the interface face"
+        );
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fallback_defs);
+        assert!(missing_glyphs(&ctx, &all_samples()).is_empty());
+        let restored: FontSettings =
+            serde_json::from_str(&serde_json::to_string(&fallback_settings).unwrap()).unwrap();
+        assert_eq!(restored.fallback_font, fallback_id);
+    }
+
+    #[test]
+    fn missing_system_fallback_keeps_the_automatic_chain() {
+        let catalog = catalog_for_tests();
+        let id = "system:Definitely Not An Installed Font 12345";
+        assert!(!catalog.is_fallback_available(id, crate::i18n::Language::English));
+        let mut settings = FontSettings::default();
+        settings.fallback_font = id.to_owned();
+        let (defs, resolution) = catalog.build(&settings, crate::i18n::Language::English);
+        assert!(resolution.unicode_fallback_key.is_none());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(defs);
+        assert!(missing_glyphs(&ctx, &all_samples()).is_empty());
+        assert!(catalog.label_for(id).contains("not installed"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_directwrite_discovers_segoe_ui() {
+        let catalog = catalog_for_tests();
+        let id = format!("{SYSTEM_FONT_PREFIX}Segoe UI");
+        assert!(
+            catalog.is_available(&id, crate::i18n::Language::English),
+            "DirectWrite did not report Segoe UI as an installed family"
+        );
+        let options = catalog.ui_options(crate::i18n::Language::English);
+        assert!(options
+            .iter()
+            .any(|option| option.id == id && option.available));
     }
 
     fn bundled_font_file(name: &str) -> PathBuf {
