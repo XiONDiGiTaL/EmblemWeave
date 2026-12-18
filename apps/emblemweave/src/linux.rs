@@ -884,6 +884,8 @@ pub fn translate_missing_shaders(
     ctx.start(0);
     let prepared = prepare_exefs(ctx, root, exefs, &python)?;
     let harness = shader_harness(ctx, root)?;
+    // The runtime needs the overlay even when the shader cache is current.
+    crate::engine::romfs_folder_for_play(root, romfs, ctx)?;
     let corpus = ensure_shader_corpus(ctx, root, exefs, &prepared.join("main"), romfs, &python)?;
     let (_, spirv) = shader_paths(root);
     let before = crate::engine::shader_report(&corpus, &spirv)?;

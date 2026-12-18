@@ -2911,6 +2911,92 @@ mod tests {
         assert!(!crate::linux::current_romfs(root, &other));
     }
 
+    /// Shader repair must refresh the runtime overlay as well as the shader
+    /// cache, even when no shader blocks are missing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn translate_missing_shaders_refreshes_a_missing_romfs_overlay() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let exefs = root.join("dump/exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::write(exefs.join("main"), b"NSO0").unwrap();
+        let package = root.join("game.nup");
+        write_overlay_nup(
+            &package,
+            &[("voice.bin", b"VOICE"), ("effect.bfsha", b"SHADER")],
+        );
+
+        let write_script = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write_script("tools/.venv/bin/python", "#!/bin/sh\nexit 0\n");
+        write_script(
+            "tools/shaders/prebuilt/linux-x64/spirv_harness",
+            r#"#!/bin/sh
+batch=
+out=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --batch) batch="$2"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+mkdir -p "$out"
+printf 'hash\tgroup\tstage\tuses\tstatus\n' > "$out/results.tsv"
+tail -n +2 "$batch/unique.tsv" | while IFS= read -r line; do
+    block=$(printf '%s' "$line" | cut -f1)
+    [ -n "$block" ] || continue
+    : > "$out/$block.spv"
+    printf '%s\t0\t0\t0\tok\n' "$block" >> "$out/results.tsv"
+done
+"#,
+        );
+        for rel in [
+            "tools/shaders/ampere/extract_corpus.py",
+            "tools/shaders/scripts/validate_cache.py",
+        ] {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"#shader tool\n").unwrap();
+        }
+
+        let (corpus, spirv) = crate::linux::shader_paths(root);
+        std::fs::create_dir_all(&corpus).unwrap();
+        std::fs::create_dir_all(&spirv).unwrap();
+        std::fs::write(corpus.join("unique.tsv"), "hash\tgroup\nabc123\t0\n").unwrap();
+        std::fs::write(root.join("work/shaders/programs.bin"), b"programs").unwrap();
+        std::fs::write(
+            corpus.join(".romfs"),
+            crate::engine::shader_source_id(&package),
+        )
+        .unwrap();
+
+        let overlay = root.join("work/romfs-overlay");
+        assert!(!overlay.exists());
+        let ctx = crate::jobs::console(&crate::engine::REPAIR_SHADER_STAGES);
+        let repaired =
+            crate::linux::translate_missing_shaders(&ctx, root, &exefs, &package).unwrap();
+        assert_eq!(repaired, (1, 1, 0));
+        assert!(spirv.join("abc123.spv").is_file());
+        assert_eq!(std::fs::read(overlay.join("voice.bin")).unwrap(), b"VOICE");
+        assert!(overlay_is_current(&package, &overlay));
+
+        std::fs::remove_dir_all(&overlay).unwrap();
+        let ctx = crate::jobs::console(&crate::engine::REPAIR_SHADER_STAGES);
+        let repaired =
+            crate::linux::translate_missing_shaders(&ctx, root, &exefs, &package).unwrap();
+        assert_eq!(repaired, (1, 0, 0));
+        assert_eq!(std::fs::read(overlay.join("voice.bin")).unwrap(), b"VOICE");
+        assert!(overlay_is_current(&package, &overlay));
+    }
+
     /// Replacing a package in place with a same-size package and restoring the
     /// old modification time must still invalidate the corpus and staged-shader
     /// cache keys.
