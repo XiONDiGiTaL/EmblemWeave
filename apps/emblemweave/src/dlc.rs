@@ -1634,22 +1634,20 @@ fn run_apply(
         let dest = pack_path(root, &item.id, &item.slot);
         if let Some(parent) = dest.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
-                rollback(&moved);
+                rollback(&moved, root);
                 return Err(format!("creating {}: {e}", parent.display()));
             }
         }
-        let moved_ok = move_dir(&src, &dest, staging, n).and_then(|_| {
-            if item_matches_dir(item, &dest.join("romfs")) {
-                Ok(())
-            } else {
-                Err(format!("installed pack {} failed verification", item.id))
-            }
-        });
-        if let Err(e) = moved_ok {
-            rollback(&moved);
+        if let Err(e) = move_dir(&src, &dest, staging, n) {
+            rollback(&moved, root);
+            prune_empty_parents(&dest, root);
             return Err(e);
         }
         moved.push(dest.clone());
+        if !item_matches_dir(item, &dest.join("romfs")) {
+            rollback(&moved, root);
+            return Err(format!("installed pack {} failed verification", item.id));
+        }
         report.added.push((item.id.clone(), item.slot.clone()));
     }
 
@@ -1666,7 +1664,7 @@ fn run_apply(
     for item in &plan.items {
         let dest = pack_path(root, &item.id, &item.slot);
         if !item_matches_dir(item, &dest.join("romfs")) {
-            rollback(&moved);
+            rollback(&moved, root);
             return Err(format!(
                 "installed pack {} failed final verification",
                 item.id
@@ -1712,7 +1710,7 @@ fn run_apply(
         });
     }
     if let Err(e) = reg.save(root) {
-        rollback(&moved);
+        rollback(&moved, root);
         return Err(format!("saving the add-on registry failed: {e}"));
     }
     if !plan.skipped.is_empty() {
@@ -1736,9 +1734,20 @@ fn run_apply(
     Ok(report)
 }
 
-fn rollback(moved: &[PathBuf]) {
+fn rollback(moved: &[PathBuf], root: &Path) {
     for dir in moved.iter().rev() {
         let _ = std::fs::remove_dir_all(dir);
+        prune_empty_parents(dir, root);
+    }
+}
+
+fn prune_empty_parents(path: &Path, root: &Path) {
+    let mut parent = path.parent();
+    while let Some(p) = parent {
+        if p == root || !p.starts_with(root) || std::fs::remove_dir(p).is_err() {
+            break;
+        }
+        parent = p.parent();
     }
 }
 
@@ -2374,6 +2383,7 @@ mod tests {
 
     #[test]
     fn path_traversal_absolute_paths_and_symlinks_are_refused() {
+        // Synthetic archives only; these do not use a real FEFW DLC archive.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("dlc");
         for (name, entries) in [
@@ -2386,6 +2396,28 @@ mod tests {
                     ("../escape.txt", b"x".as_slice()),
                 ],
             ),
+            (
+                "nested.zip",
+                vec![
+                    ("dlc/04007ef01f8af001/0/romfs/Fs.bin", INDEX.as_slice()),
+                    (
+                        "dlc/04007ef01f8af001/0/romfs/../../escape.txt",
+                        b"x".as_slice(),
+                    ),
+                ],
+            ),
+            (
+                "backslash.zip",
+                vec![(
+                    "dlc\\04007ef01f8af001\\0\\romfs\\..\\..\\escape.txt",
+                    b"x".as_slice(),
+                )],
+            ),
+            ("drive.zip", vec![("C:\\escape.txt", b"x".as_slice())]),
+            (
+                "unc.zip",
+                vec![("//server/share/escape.txt", b"x".as_slice())],
+            ),
         ] {
             let archive = dir.path().join(name);
             write_zip(&archive, &entries);
@@ -2395,8 +2427,35 @@ mod tests {
                 }
                 other => panic!("{name}: expected Unsafe, got {other:?}"),
             }
+            assert!(
+                inspect(&archive, BASE).is_err(),
+                "{name}: inspect must refuse the archive"
+            );
             assert!(!dir.path().join("escape.txt").exists());
         }
+        let dir_traversal = dir.path().join("dir-traversal.zip");
+        let file = std::fs::File::create(&dir_traversal).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.add_directory("../escape-dir/", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.finish().unwrap();
+        match classify_source(&dir_traversal, BASE, &root) {
+            Classification::Unsupported { reason, .. } => {
+                assert_eq!(reason, UnsupportedReason::Unsafe)
+            }
+            other => panic!("expected Unsafe, got {other:?}"),
+        }
+        assert!(!dir.path().join("escape-dir").exists());
+        let archive7z = dir.path().join("traversal.7z");
+        write_7z(&archive7z, &[("../escape.txt", b"x")]);
+        match classify_source(&archive7z, BASE, &root) {
+            Classification::Unsupported { reason, .. } => {
+                assert_eq!(reason, UnsupportedReason::Unsafe)
+            }
+            other => panic!("expected Unsafe, got {other:?}"),
+        }
+        assert!(inspect(&archive7z, BASE).is_err());
+        assert!(!dir.path().join("escape.txt").exists());
         let link = dir.path().join("link.zip");
         let file = std::fs::File::create(&link).unwrap();
         let mut zip = zip::ZipWriter::new(file);
@@ -2653,6 +2712,104 @@ mod tests {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with(".import-")));
         assert!(Registry::load(&root).packages.is_empty());
+    }
+
+    #[test]
+    fn a_mid_import_failure_rolls_back_the_moved_pack_and_preserves_user_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dlc");
+        std::fs::create_dir_all(root.join("unrelated")).unwrap();
+        std::fs::write(root.join("unrelated/keep.txt"), b"keep").unwrap();
+        // A synthetic multi-pack archive whose second pack cannot be moved
+        // because a regular file occupies its title folder.
+        std::fs::write(root.join("04007EF01F8AF002"), b"blocker").unwrap();
+        let archive = dir.path().join("two-packs.zip");
+        write_zip(
+            &archive,
+            &[
+                ("dlc/04007ef01f8af001/0/romfs/Fs.bin", &INDEX),
+                ("dlc/04007ef01f8af001/0/romfs/data.bin", b"first"),
+                ("dlc/04007ef01f8af002/0/romfs/Fs.bin", &INDEX),
+                ("dlc/04007ef01f8af002/0/romfs/data.bin", b"second"),
+            ],
+        );
+        let plan = inspect(&archive, BASE).unwrap();
+        assert_eq!(plan.items.len(), 2);
+        let err = apply(&plan, &root, BASE, &progress()).unwrap_err();
+        assert!(err.contains("creating"), "{err}");
+        assert!(!root.join("04007EF01F8AF001").exists());
+        assert!(!root.join("04007EF01F8AF002/0").exists());
+        assert_eq!(
+            std::fs::read(root.join("04007EF01F8AF002")).unwrap(),
+            b"blocker"
+        );
+        assert_eq!(
+            std::fs::read(root.join("unrelated/keep.txt")).unwrap(),
+            b"keep"
+        );
+        assert!(!Registry::path(&root).exists());
+        assert!(!std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .any(|e| { e.file_name().to_string_lossy().starts_with(".import-") }));
+    }
+
+    #[test]
+    fn a_registry_save_failure_rolls_back_the_imported_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dlc");
+        // A directory at the registry temp path makes Registry::save fail after
+        // the synthetic pack has been moved into its final folder.
+        std::fs::create_dir_all(root.join(".emblemweave-dlc.json.tmp")).unwrap();
+        let archive = dir.path().join("pack.zip");
+        write_zip(
+            &archive,
+            &[
+                ("dlc/04007ef01f8af001/0/romfs/Fs.bin", &INDEX),
+                ("dlc/04007ef01f8af001/0/romfs/data.bin", b"data"),
+            ],
+        );
+        let plan = inspect(&archive, BASE).unwrap();
+        let err = apply(&plan, &root, BASE, &progress()).unwrap_err();
+        assert!(err.contains("saving the add-on registry failed"), "{err}");
+        assert!(!root.join("04007EF01F8AF001").exists());
+        assert!(!Registry::path(&root).exists());
+        assert!(Registry::load(&root).packages.is_empty());
+        assert!(root.join(".emblemweave-dlc.json.tmp").is_dir());
+        assert!(!std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .any(|e| { e.file_name().to_string_lossy().starts_with(".import-") }));
+    }
+
+    #[test]
+    fn a_synthetic_archive_that_gains_a_traversal_entry_is_refused_during_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dlc");
+        let archive = dir.path().join("late-traversal.zip");
+        write_zip(
+            &archive,
+            &[("dlc/04007ef01f8af001/0/romfs/data.bin", b"safe")],
+        );
+        let plan = inspect(&archive, BASE).unwrap();
+        // Replace the inspected synthetic archive before extraction so the
+        // staging pass must reject the added traversal entry itself.
+        write_zip(
+            &archive,
+            &[
+                ("dlc/04007ef01f8af001/0/romfs/data.bin", b"safe"),
+                ("dlc/04007ef01f8af001/0/romfs/../../escape.txt", b"escaped"),
+            ],
+        );
+        let err = apply(&plan, &root, BASE, &progress()).unwrap_err();
+        assert!(err.contains("outside"), "{err}");
+        assert!(!dir.path().join("escape.txt").exists());
+        assert!(!root.join("04007EF01F8AF001").exists());
+        assert!(!Registry::path(&root).exists());
+        assert!(!std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .any(|e| { e.file_name().to_string_lossy().starts_with(".import-") }));
     }
 
     #[test]
