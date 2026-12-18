@@ -1,83 +1,192 @@
-"""Recolour the cut-out EmblemWeave logo, one colourway per scheme.
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build the EmblemWeave wordmark colourways from the supplied master artwork.
 
-(The Arcade scheme has its own 8-bit artwork, cut out of its white background
-by tools/unmatte_logo.py.)
+The master wordmark (`assets/branding/masters/EmblemWeave2.png`) has four
+layers: a dark navy outline and drop shadow, a silver rim, metallic silver-white
+letters on "Emblem", and metallic blue letters on "Weave". A single flat colour
+filter would merge those layers, so this tool classifies each visible pixel by
+hue, saturation and brightness and recolours each material separately:
 
-The render has three materials: gold (EMBLEM and the scrollwork), silver
-(WEAVE and the rims) and royal blue (the outline band, the bar and the glow).
-Each pixel is classified by hue and saturation and moved to the scheme's
-color for that material. Only hue and saturation change; brightness is kept,
-so the metal shading, bevels and highlights of the render survive.
+* dark pixels -> the colourway's deep outline;
+* blue pixels above the outline brightness -> the colourway's accent (blue,
+  royal blue, ember orange, emerald, ice blue or hot pink);
+* the remaining low-saturation pixels -> the colourway's light metal.
 
-Usage: python tools/recolor_logo.py assets/branding/logo-fe.png assets/branding
-       python tools/recolor_logo.py assets/branding/logo-fe.png assets/branding ember frost
+Only hue and saturation move to the target material; brightness stays relative
+to the source brightness in that material, so bevels, highlights, shadows and
+the layered outline structure survive. Alpha is copied unchanged. The XiØN
+colourway uses the trimmed master pixels themselves, with no recolouring.
+
+The tool also trims the master's transparent margin to an 855x265 canvas with an
+8 px margin so the launcher lays every theme out at the same aspect ratio.
+
+Usage:
+  python tools/recolor_logo.py
+  python tools/recolor_logo.py --out assets/branding
+  python tools/recolor_logo.py --themes ember frost
 """
+
+from __future__ import annotations
+
+import argparse
 import colorsys
-import sys
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-src, out_dir = sys.argv[1], sys.argv[2]
-img = np.asarray(Image.open(src).convert("RGBA")).astype(np.float32) / 255.0
-rgb, alpha = img[..., :3], img[..., 3]
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_MASTER = "assets/branding/masters/EmblemWeave2.png"
+DEFAULT_OUT = "assets/branding"
+MARGIN = 8
+THEME_ORDER = ("xion", "fe", "ember", "verdant", "frost", "arcade")
 
-to_hsv = np.vectorize(colorsys.rgb_to_hsv)
-to_rgb = np.vectorize(colorsys.hsv_to_rgb)
-hue, sat, val = to_hsv(rgb[..., 0], rgb[..., 1], rgb[..., 2])
-deg = hue * 360.0
+# Target materials per theme. The three colours are chosen from the matching
+# Palette in apps/emblemweave/src/theme.rs (accent, light/ink and deep surface).
+THEMES = {
+    "fe": {"light": "#ead9a6", "accent": "#3466e0", "outline": "#0b1433"},
+    "ember": {"light": "#f1d1b1", "accent": "#f97316", "outline": "#3a0e0b"},
+    "verdant": {"light": "#d9c56a", "accent": "#10b981", "outline": "#04261a"},
+    "frost": {"light": "#e4f4ff", "accent": "#38bdf8", "outline": "#08283e"},
+    "arcade": {"light": "#ffd23f", "accent": "#ff2e97", "outline": "#15092f"},
+}
 
-gold = (deg >= 18) & (deg <= 62) & (sat > 0.20)
-blue = (deg >= 195) & (deg <= 265) & (sat > 0.25)
-silver = ~gold & ~blue
+
+def rgb_to_hsv_array(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorised RGB -> HSV for a float array in 0..1 (H in 0..1)."""
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mx = rgb.max(axis=-1)
+    mn = rgb.min(axis=-1)
+    delta = mx - mn
+    hue = np.zeros_like(mx)
+    moving = delta > 1e-8
+    red = moving & (mx == r)
+    green = moving & (mx == g) & ~red
+    blue = moving & ~red & ~green
+    hue[red] = ((g[red] - b[red]) / delta[red]) % 6.0
+    hue[green] = (b[green] - r[green]) / delta[green] + 2.0
+    hue[blue] = (r[blue] - g[blue]) / delta[blue] + 4.0
+    hue = (hue / 6.0) % 1.0
+    sat = np.zeros_like(mx)
+    sat[moving] = delta[moving] / np.maximum(mx[moving], 1e-8)
+    return hue, sat, mx
 
 
-def hsv_of(hex_colour):
-    r, g, b = (int(hex_colour[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+def hsv_to_rgb_array(hue: np.ndarray, sat: np.ndarray, val: np.ndarray) -> np.ndarray:
+    """Vectorised HSV -> RGB for arrays in 0..1."""
+    h6 = (hue % 1.0) * 6.0
+    sector = np.floor(h6).astype(np.int32) % 6
+    frac = h6 - np.floor(h6)
+    p = val * (1.0 - sat)
+    q = val * (1.0 - frac * sat)
+    t = val * (1.0 - (1.0 - frac) * sat)
+    r = np.choose(sector, [val, q, p, p, t, val])
+    g = np.choose(sector, [t, val, val, q, p, p])
+    b = np.choose(sector, [p, p, t, val, val, q])
+    return np.stack([r, g, b], axis=-1)
+
+
+def hex_hsv(colour: str) -> tuple[float, float, float]:
+    r, g, b = (int(colour[i : i + 2], 16) / 255.0 for i in (1, 3, 5))
     return colorsys.rgb_to_hsv(r, g, b)
 
 
-def recolor(name, gold_to, silver_to, blue_to, gold_sat, silver_sat, blue_sat, gold_val=1.0, silver_val=1.0, blue_val=1.0):
-    h, s, v = hue.copy(), sat.copy(), val.copy()
-    for mask, target, sat_scale, val_scale in (
-        (gold, gold_to, gold_sat, gold_val),
-        (silver, silver_to, silver_sat, silver_val),
-        (blue, blue_to, blue_sat, blue_val),
-    ):
-        th, ts, _ = hsv_of(target)
-        h = np.where(mask, th, h)
-        # Saturation follows the target, scaled by how saturated the pixel
-        # was within its material, so highlights stay pale.
-        rel = np.clip(sat / max(float(sat[mask].mean()) if mask.any() else 1.0, 1e-3), 0.0, 1.6)
-        s = np.where(mask, np.clip(ts * sat_scale * rel, 0.0, 1.0), s)
-        v = np.where(mask, np.clip(v * val_scale, 0.0, 1.0), v)
-    r, g, b = to_rgb(h, s, v)
-    out = np.dstack([r, g, b, alpha]) * 255.0
-    path = f"{out_dir}/logo-{name}.png"
-    Image.fromarray(out.astype(np.uint8), "RGBA").save(path)
-    print(path)
+def trim_master(image: Image.Image, margin: int = MARGIN) -> Image.Image:
+    """Crop to the visible artwork and keep a small transparent margin."""
+    image = image.convert("RGBA")
+    alpha = np.asarray(image)[..., 3]
+    ys, xs = np.where(alpha > 0)
+    if not len(xs):
+        raise SystemExit("the master wordmark has no visible artwork")
+    left = max(0, int(xs.min()) - margin)
+    top = max(0, int(ys.min()) - margin)
+    right = min(image.width, int(xs.max()) + 1 + margin)
+    bottom = min(image.height, int(ys.max()) + 1 + margin)
+    return image.crop((left, top, right, bottom))
 
 
-# One entry per scheme: the render's three materials mapped to the scheme's
-# colors. Arcade has its own pixel-art logo, cut out by tools/unmatte_logo.py.
-SCHEMES = {
-    # xiondigital.net: silver-white faces, the site's blue band.
-    "xion": dict(gold_to="#ecedef", silver_to="#c6cad0", blue_to="#3f80ff",
-                 gold_sat=0.05, silver_sat=0.6, blue_sat=1.1,
-                 gold_val=1.18, silver_val=1.05, blue_val=1.45),
-    # Ember: forge orange, hot ash silver and oxblood steel.
-    "ember": dict(gold_to="#f97316", silver_to="#e7c8bd", blue_to="#7a1512",
-                  gold_sat=1.15, silver_sat=0.55, blue_sat=1.0,
-                  gold_val=1.05, silver_val=1.02, blue_val=1.15),
-    # Verdant: pale gold, jade silver and deep emerald.
-    "verdant": dict(gold_to="#d9c56a", silver_to="#7fd8b0", blue_to="#0e6b4c",
-                    gold_sat=0.95, silver_sat=0.5, blue_sat=1.0,
-                    gold_val=1.0, silver_val=1.0, blue_val=1.05),
-    # Frost: ice silver, snow white and glacier blue.
-    "frost": dict(gold_to="#bfe9ff", silver_to="#eaf6ff", blue_to="#1d6fa8",
-                  gold_sat=0.6, silver_sat=0.25, blue_sat=1.05,
-                  gold_val=1.1, silver_val=1.12, blue_val=1.05),
-}
+def recolor(master: Image.Image, light: str, accent: str, outline: str) -> Image.Image:
+    """Return a derivative with each material recoloured separately."""
+    rgba = np.asarray(master.convert("RGBA")).astype(np.float32) / 255.0
+    rgb, alpha = rgba[..., :3], rgba[..., 3]
+    hue, sat, val = rgb_to_hsv_array(rgb)
 
-for name in sys.argv[3:] or list(SCHEMES):
-    recolor(name, **SCHEMES[name])
+    # The master's coloured layers sit between 190 and 258 degrees. Dark navy
+    # pixels (outline and shadow) stay in the outline material even though they
+    # are blue-tinted; brighter blue pixels form the accent material.
+    blue = (hue >= 190.0 / 360.0) & (hue <= 258.0 / 360.0) & (sat > 0.22) & (val > 0.08)
+    dark = val < 0.34
+    accent_mask = blue & ~dark
+    outline_mask = dark
+    light_mask = ~blue & ~dark
+
+    # Reference brightness and saturation measured from the master's layers.
+    # Keeping these fixed makes every run deterministic and makes a theme change
+    # only a change of target hue/saturation/brightness.
+    refs = {
+        "light": (light_mask, 0.86, 0.075),
+        "accent": (accent_mask, 0.74, 0.80),
+        "outline": (outline_mask, 0.24, 0.62),
+    }
+    out = rgb.copy()
+    for name, (mask, v_ref, s_ref) in refs.items():
+        target_h, target_s, target_v = hex_hsv({"light": light, "accent": accent, "outline": outline}[name])
+        new_h = np.full_like(val, target_h)
+        # Near-white specular highlights have almost no saturation in the
+        # master, so they stay pale; mid-tones take the target material colour.
+        new_s = np.clip(target_s * (sat / max(s_ref, 1e-3)), 0.0, 1.0)
+        new_v = np.clip(val * (target_v / v_ref), 0.0, 1.0)
+        new_rgb = hsv_to_rgb_array(new_h, new_s, new_v)
+        out[mask] = new_rgb[mask]
+
+    result = np.dstack([out, alpha])
+    pixels = (np.clip(result, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    pixels[pixels[..., 3] == 0, :3] = 0
+    return Image.fromarray(pixels, "RGBA")
+
+
+def build(master_path: Path, out_dir: Path, themes: list[str]) -> list[Path]:
+    source = Image.open(master_path)
+    trimmed = trim_master(source)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for theme in THEME_ORDER:
+        if themes and theme not in themes:
+            continue
+        if theme == "xion":
+            image = trimmed.copy()
+        else:
+            image = recolor(trimmed, **THEMES[theme])
+        target = out_dir / f"logo-{theme}.png"
+        image.save(target, format="PNG", optimize=True, compress_level=9)
+        written.append(target)
+        print(f"wrote {target} ({image.width}x{image.height})")
+    return written
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--master", default=DEFAULT_MASTER, help="master wordmark PNG")
+    parser.add_argument("--out", default=DEFAULT_OUT, help="output directory")
+    parser.add_argument(
+        "--themes",
+        nargs="+",
+        choices=[t for t in THEME_ORDER if t != "xion"],
+        help="only build these theme variants (xion is always available)",
+    )
+    parser.add_argument("--xion-only", action="store_true", help="build only logo-xion.png")
+    args = parser.parse_args()
+
+    master = Path(args.master)
+    if not master.is_absolute():
+        master = ROOT / master
+    out = Path(args.out)
+    if not out.is_absolute():
+        out = ROOT / out
+    themes = ["xion"] if args.xion_only else (args.themes or [])
+    build(master, out, themes)
+
+
+if __name__ == "__main__":
+    main()

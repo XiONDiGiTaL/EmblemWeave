@@ -161,7 +161,7 @@ real dump and hardware and are not run by the unit tests.
 
 ```
 apps/emblemweave/     the EmblemWeave launcher (egui)
-assets/branding/     the EmblemWeave logo
+assets/branding/     the EmblemWeave emblem and wordmark sources, masters and theme variants (see docs/BRANDING.md)
 crates/ew-format/    container and asset formats (supporting tool)
 crates/ew-lift/      decoder, recompiler and reference interpreter (verification)
 crates/ew-boot/      experimental runtime work: image, startup, scheduler, host services

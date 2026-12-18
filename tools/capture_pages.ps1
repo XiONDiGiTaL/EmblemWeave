@@ -66,6 +66,7 @@ function Save-Shot($p, [string]$name) {
 $pages = [ordered]@{
     "overview" = "Overview"; "setup" = "Game Setup"; "recompilation" = "Recompilation"
     "graphics" = "Graphics"; "audio" = "Audio"; "controls" = "Controls"
+    "mods" = "Mods"; "saves" = "Saves"; "cheats" = "Cheats"
     "appearance" = "Appearance"; "diagnostics" = "Diagnostics"; "about" = "About"
 }
 foreach ($file in $pages.Keys) {

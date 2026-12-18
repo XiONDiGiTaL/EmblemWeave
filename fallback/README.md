@@ -6,14 +6,15 @@ named `emblemweave`, not the GitHub Pages site.
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | The self-contained fallback page. No scripts, cookies or tracking. |
+| `index.html` | The static fallback page. No scripts, cookies or tracking. |
+| `emblem.webp` | The new EmblemWeave emblem, a 192×192 transparent WebP generated from `assets/branding/icon-source.png`. |
 | `release.json` | The public release metadata served at `/release.json`. |
 | `worker.js` | Serves known assets and returns a clean 404 for every other path. |
 
 The Worker uses static assets with `html_handling: auto-trailing-slash` and
-`not_found_handling: none`. Deploy the three files together. The Worker source is
-uploaded as `worker.js`; `index.html` and `release.json` are the only public
-assets.
+`not_found_handling: none`. Deploy these four files together. The Worker source is
+uploaded as `worker.js`; `index.html`, `emblem.webp` and `release.json` are the
+public assets.
 
 ## At a release
 

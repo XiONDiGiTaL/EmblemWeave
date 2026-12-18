@@ -94,7 +94,7 @@ inline constexpr char kLogoRgba[] =
 }}  // namespace nxrt::games::fefw
 """
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
+    out.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {out.relative_to(ROOT)} ({px}x{px}, {len(data)} bytes) from {source.relative_to(ROOT)}")
 
 

@@ -486,7 +486,7 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
             if compact {
                 ui.add_space(6.0);
                 ui.vertical_centered(|ui| {
-                    // The wordmark is 922x439 artwork: at the 58 px rail it only ever
+                    // The wordmark is 855x265 artwork: at the 58 px rail it only ever
                     // fitted as a 34 px thumbnail that read as a squashed smudge against
                     // the panel's rounded corner. The compact rail carries the square
                     // mark instead, at the same artwork the header uses, so the brand

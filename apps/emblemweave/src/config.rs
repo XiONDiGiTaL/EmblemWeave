@@ -9,7 +9,7 @@
 use crate::fonts::FontSettings;
 use crate::i18n::Language;
 use crate::theme::Scheme;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -1255,6 +1255,9 @@ pub struct Config {
     pub lab: Lab,
     pub audio: Audio,
     pub input: Input,
+    /// Interface colour scheme. An unknown saved theme name falls back to
+    /// XiØN instead of discarding the rest of the configuration.
+    #[serde(deserialize_with = "theme_or_xion")]
     pub theme: Scheme,
     /// The launcher's own language. The game's text and voice language is
     /// `system.language`, reported to the runtime through nn::oe.
@@ -1568,6 +1571,16 @@ impl Config {
     }
 }
 
+/// Unknown or malformed saved theme names fall back to the default XiØN
+/// scheme while the other saved settings keep loading normally.
+fn theme_or_xion<'de, D>(deserializer: D) -> Result<Scheme, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<Scheme>(value).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1579,6 +1592,19 @@ mod tests {
         assert_eq!(cfg.system.language, "en-US");
         assert_eq!(cfg.ui_language, Language::English);
         assert_eq!(cfg.input.bindings.len(), default_bindings().len());
+    }
+
+    #[test]
+    fn an_unknown_theme_falls_back_to_xion_without_discarding_settings() {
+        let cfg: Config =
+            serde_json::from_str(r#"{"theme":"neon_future","performance":{"target_fps":90}}"#)
+                .unwrap();
+        assert_eq!(cfg.theme, Scheme::Xion);
+        assert_eq!(cfg.performance.target_fps, 90);
+        let bad: Config =
+            serde_json::from_str(r#"{"theme":42,"performance":{"target_fps":75}}"#).unwrap();
+        assert_eq!(bad.theme, Scheme::Xion);
+        assert_eq!(bad.performance.target_fps, 75);
     }
 
     #[test]

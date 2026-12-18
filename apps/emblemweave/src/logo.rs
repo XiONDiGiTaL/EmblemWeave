@@ -1,12 +1,15 @@
-//! The EmblemWeave logo: the rendered EMBLEM WEAVE artwork, cut out of its
-//! background, in one colourway per scheme.
+//! The EmblemWeave logo: the new EMBLEMWEAVE wordmark in one colourway per
+//! scheme, plus the standalone EmblemWeave emblem as the application icon.
 //!
-//! The artwork lives in `assets/branding` as transparent PNGs:
-//! `logo-fe.png` is the original render (gold, silver and royal blue),
-//! `logo-xion.png` is recoloured from it by `tools/recolor_logo.py`, and
-//! `logo-arcade.png` is separate 8-bit artwork with a neon glow, cut out of its
-//! white background by `tools/unmatte_logo.py`. Each is decoded and uploaded
-//! to the GPU once, the first time it is drawn, and drawn at its own aspect.
+//! The supplied master artwork lives under `assets/branding/masters/`
+//! (`EmblemWeave2.png` for the wordmark, `EmblemWeaveLogo.png` for the emblem).
+//! `assets/branding/icon-source.png` is the emblem master. `tools/recolor_logo.py`
+//! trims the wordmark master to an 855x265 transparent PNG and builds every
+//! theme derivative from it: `logo-xion.png` keeps the master pixels, and
+//! `logo-fe.png`, `logo-ember.png`, `logo-verdant.png`, `logo-frost.png` and
+//! `logo-arcade.png` recolour the light-metal, accent and outline layers
+//! separately. Each is decoded and uploaded to the GPU once, the first time it
+//! is drawn, and drawn at its own aspect.
 
 use eframe::egui::{self, Color32, Rect, Vec2};
 use std::collections::HashMap;
@@ -26,7 +29,7 @@ pub const LOGO_FROST: &[u8] = include_bytes!("../../../assets/branding/logo-fros
 
 /// Height relative to width of the rendered artwork (FE and XiØN); the
 /// fallback when a scheme's texture cannot be loaded.
-pub const LOCKUP_ASPECT: f32 = 439.0 / 922.0;
+pub const LOCKUP_ASPECT: f32 = 265.0 / 855.0;
 
 static TEXTURES: Mutex<Option<HashMap<usize, egui::TextureHandle>>> = Mutex::new(None);
 
@@ -38,9 +41,16 @@ fn texture(ctx: &egui::Context, png: &'static [u8]) -> Option<egui::TextureHandl
     if let Some(t) = map.get(&key) {
         return Some(t.clone());
     }
-    let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .ok()?
-        .to_rgba8();
+    // A theme alias can point at XiØN's artwork when no colourway exists. If a
+    // theme-specific image ever failed to decode, use the XiØN master artwork
+    // so an old logo can never come back and the header is never empty.
+    let decode = |bytes: &'static [u8]| {
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .ok()
+            .map(|img| img.to_rgba8())
+    };
+    let decoded =
+        decode(png).or_else(|| (png != LOGO_XION).then(|| decode(LOGO_XION)).flatten())?;
     let size = [decoded.width() as usize, decoded.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
     let handle = ctx.load_texture(
@@ -147,29 +157,73 @@ mod tests {
 
     #[test]
     fn the_rendered_colourways_share_a_size() {
-        for png in [LOGO_XION, LOGO_FE, LOGO_EMBER, LOGO_VERDANT, LOGO_FROST] {
+        for png in [
+            LOGO_XION,
+            LOGO_FE,
+            LOGO_EMBER,
+            LOGO_VERDANT,
+            LOGO_FROST,
+            LOGO_ARCADE,
+        ] {
             let img = image::load_from_memory(png).unwrap();
-            assert_eq!((img.width(), img.height()), (922, 439));
+            assert_eq!((img.width(), img.height()), (855, 265));
             assert!(img.color().has_alpha());
+            let rgba = img.to_rgba8();
+            for (x, y) in [
+                (0, 0),
+                (rgba.width() - 1, 0),
+                (0, rgba.height() - 1),
+                (rgba.width() - 1, rgba.height() - 1),
+            ] {
+                assert_eq!(rgba.get_pixel(x, y)[3], 0, "corner ({x}, {y})");
+            }
+            assert!(
+                rgba.pixels().any(|p| p[3] == 255),
+                "the colourway has visible artwork"
+            );
         }
     }
 
     #[test]
-    fn the_arcade_artwork_is_cut_out() {
-        let img = image::load_from_memory(LOGO_ARCADE).unwrap().to_rgba8();
-        assert!(img.width() > img.height() * 2);
-        // Corners are transparent: no white background left.
-        for (x, y) in [
-            (0, 0),
-            (img.width() - 1, 0),
-            (0, img.height() - 1),
-            (img.width() - 1, img.height() - 1),
-        ] {
-            assert_eq!(img.get_pixel(x, y)[3], 0, "corner ({x}, {y})");
+    fn every_colourway_is_recoloured_from_the_master_and_remains_distinct() {
+        let all = [
+            LOGO_XION,
+            LOGO_FE,
+            LOGO_EMBER,
+            LOGO_VERDANT,
+            LOGO_FROST,
+            LOGO_ARCADE,
+        ];
+        for (i, a) in all.iter().enumerate() {
+            for b in all.iter().skip(i + 1) {
+                assert_ne!(a, b, "two themes carried the same wordmark bytes");
+            }
         }
-        // No opaque near-white pixels remain anywhere.
-        assert!(!img
-            .pixels()
-            .any(|p| p[3] > 200 && p[0] > 240 && p[1] > 240 && p[2] > 240));
+        // The master supplies the alpha silhouette: every theme keeps the
+        // same transparent shape, so no variant is stretched or re-cropped.
+        let master = image::load_from_memory(LOGO_XION).unwrap().to_rgba8();
+        for png in all.iter().skip(1) {
+            let img = image::load_from_memory(png).unwrap().to_rgba8();
+            assert_eq!(img.dimensions(), master.dimensions());
+            let alpha_diff = img
+                .pixels()
+                .zip(master.pixels())
+                .filter(|(a, b)| a[3] != b[3])
+                .count();
+            assert_eq!(alpha_diff, 0, "recolouring must preserve the master alpha");
+        }
+    }
+
+    #[test]
+    fn the_emblem_master_is_the_square_transparent_icon() {
+        let img = image::load_from_memory(ICON).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (1024, 1024));
+        assert_eq!(img.get_pixel(0, 0)[3], 0, "the corners are transparent");
+        assert_eq!(img.get_pixel(img.width() - 1, img.height() - 1)[3], 0);
+        let opaque = img.pixels().filter(|p| p[3] > 200).count();
+        assert!(
+            opaque > (img.width() * img.height() / 3) as usize,
+            "the emblem artwork fills the square icon"
+        );
     }
 }
