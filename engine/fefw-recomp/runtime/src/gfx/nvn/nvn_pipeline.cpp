@@ -25,6 +25,7 @@
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
+#include "nxrt/platform.h"
 #include "nxrt/renderer_profiling.h"
 #include "nvn_enums.h"
 #include "nvn_format.h"
@@ -62,6 +63,7 @@ std::unordered_map<VkShaderModule, SubgroupShader> g_module_subgroups;
 std::unordered_map<VkShaderModule, uint64_t> g_module_ids;   // every module create_module made: the hash of its words (module_content_id)
 std::atomic<uint64_t> g_built_at_draw{0};                    // whole pipelines built by the render thread at a draw
 std::atomic<bool> g_cache_dirty{false};
+std::mutex g_cache_save_mu;                     // prewarm, preparation and shutdown can save the same cache
 std::atomic<uint32_t> g_new_since_save{0};      // pipelines and parts created since the cache file was last written
 bool g_cache_big = false;                       // the file loaded at start was large (a shader preparation made it): rewritten rarely, see pipeline_cache_dirty
 // Producer modules with extra outputs (nvn_spirv_patch.h): (shader, slots as location * 4 + scalar type).
@@ -182,18 +184,29 @@ void ensure_cache() {
 
 void save_cache() {
     if (!g_cache || g_cache_path.empty()) return;
+    std::lock_guard<std::mutex> save_lk(g_cache_save_mu);
     NXFT("pipe.cache.save");
-    g_cache_dirty.store(false);
-    g_new_since_save.store(0);
+    const bool had_dirty = g_cache_dirty.exchange(false, std::memory_order_relaxed);
+    const uint32_t pending = g_new_since_save.exchange(0, std::memory_order_relaxed);
+    const auto restore_dirty = [&] {
+        if (had_dirty || pending) g_cache_dirty.store(true, std::memory_order_relaxed);
+        if (pending) g_new_since_save.fetch_add(pending, std::memory_order_relaxed);
+    };
     size_t n = 0;
     std::vector<char> data;
     {
         // no compile into the cache while the driver reads it out (Intel only by default: pipeline_cache_locked, #124)
         std::unique_lock<std::shared_mutex> lk;
         if (pipeline_cache_locked()) lk = std::unique_lock<std::shared_mutex>(pipeline_cache_mutex());
-        if (vkGetPipelineCacheData(vkdev(), g_cache, &n, nullptr) != VK_SUCCESS || !n) return;
+        if (vkGetPipelineCacheData(vkdev(), g_cache, &n, nullptr) != VK_SUCCESS || !n) {
+            restore_dirty();
+            return;
+        }
         data.resize(n);
-        if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS) return;
+        if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS) {
+            restore_dirty();
+            return;
+        }
     }
     // written to a temporary file and renamed, so a process that ends in the middle of it leaves the old cache intact
     // A folder that cannot be written (a game folder under a read-only install, a full disk) would otherwise cost the session's
@@ -206,21 +219,23 @@ void save_cache() {
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) {
+            restore_dirty();
             save_failed("cannot write");
             return;
         }
         f.write(data.data(), static_cast<std::streamsize>(n));
+        f.flush();
         if (!f) {
+            restore_dirty();
             save_failed("cannot write");
             return;
         }
     }
-    std::error_code ec;
-    std::filesystem::rename(tmp, g_cache_path, ec);
-    if (ec) {
-        std::filesystem::remove(g_cache_path, ec);
-        std::filesystem::rename(tmp, g_cache_path, ec);
-        if (ec) save_failed("cannot replace");
+    if (!nxrt::platform::file_rename(tmp.c_str(), g_cache_path.c_str(), true)) {
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        restore_dirty();
+        save_failed("cannot replace");
     }
 }
 
