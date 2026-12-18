@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-18 (cached system-font selection on Windows/Linux and backend-aware Trinity payload selection)
+**Last updated:** 2026-12-18 (Linux CI compile coverage for MAKO/NIS spatial upscalers; cached system fonts and backend-aware Trinity payload selection)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -24,7 +24,7 @@ compilation and unit tests; it is not a runtime verification.
 | Steam Deck Game Mode path | Implemented, not verified | shortcut targets `fefw.exe`; Steam supplies Proton; no Deck hardware run |
 | Linux `.tar.gz` packaging | Release verified | 213 files in 29 folders, 110 MB, `verify_archive.py` clean, `sha256sum -c` OK, two runs gave one digest; an engine-backed archive carries the required `tools/proton_validation.sh` |
 | Linux launcher on a desktop | Runtime verified (WSLg) | 1440x900 window, `WM_DELETE_WINDOW` close exits 0, `data/config.json` with 24 keys |
-| Linux CI job | Launcher, platform, runtime and native game link | `.github/workflows/linux.yml` builds/tests the release launcher and packages it, builds the full portable runtime and its tests, and now configures/links/runs the native `fefw` with stub module tables (no dump in public CI) |
+| Linux CI job | Launcher, platform, runtime and native game link; MAKO/NIS compile coverage | `.github/workflows/linux.yml` builds/tests the release launcher and packages it, builds the full portable runtime and its tests, and configures/links/runs the native `fefw` with stub module tables (no dump in public CI). The native `fefw` job compiles the MAKO and NIS spatial paths and checks both object files exist; this is compile/link coverage only, with no upscaler runtime or GPU output check |
 | Native Linux runtime base | Build, link and tests verified | clang 21.1.8, CMake 4.2.3, Ninja 1.13.2: runtime build, 6.3 MB `libnxrt.a`, 3.9 MB `nxrt_linux_link_check` that initialized ABI 3 and shut down cleanly; 61/61 CTest groups passed after the SDL3 audio group was added (59 before); 65/65 on 2026-12-10. [Pipeline map](LINUX_BUILD_PIPELINE.md) |
 | Native lifted modules | Build and link verified | All six modules lifted natively with 0 untranslated instructions; six ELF static archives built by `build_game.sh`; `fefw_link_check` reports every `NxModule` table and ABI 3 `ok` |
 | Native Linux graphics | Build and start verified | `nxrt_gfx` and the ASTC-to-BC7 transcoder compile from source with Vulkan; `fefw --list-gpus` enumerates llvmpipe through lavapipe. No real-GPU presentation or frame test |
@@ -244,6 +244,14 @@ compilation and unit tests; it is not a runtime verification.
 * **Limits:** Windows DLLs are not loadable on Linux; there is no PE emulation or binary translation. A native `.so`
   still needs its `.sites` merged into the game build for hook sites. `modclass.rs` is mirrored in Trinity; the
   external mirror needs the same `.so` change when that repository is updated.
+
+## 2026-12-18 — Linux CI compiles MAKO and NIS spatial upscalers (compile-only)
+
+* **Compile and link coverage:** `.github/workflows/linux.yml` configures the native `fefw` job with
+  `-DNXRT_UPSCALER_NIS=ON -DNXRT_UPSCALER_MAKO=ON` and fails if `nis_spatial.cpp.o` or `mako_spatial.cpp.o` was not
+  built. This checks that both spatial upscaler paths compile and link on Linux. It does not create a Vulkan context,
+  run a compute pass, or verify upscaled output on a GPU; the separate `fefw --list-gpus` smoke step is not an
+  upscaler runtime test.
 
 ## 2026-12-17 — Linux Graphics page: show only native runtime features
 

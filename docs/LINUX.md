@@ -153,9 +153,10 @@ stays unproven. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the checklist.
    (`linux::build_native`): `build_game.sh`, a POSIX translator staging script and `dotnet publish`, with the
    shader corpus and cache built from the user's dump. The Windows-only detection is not used on Linux.
 4. **NVIDIA's and AMD's extras are Windows DLLs.** DLSS through Streamline (`sl.interposer.dll`,
-   `nvngx_dlss.dll`) and FSR 3 through the FidelityFX DLLs are Windows binaries. On Linux the FSR 1/NIS paths and
-   the NVN-level DLSS replacement that ships in the engine (`[dlss] upscaler = taau`) still work; the vendor SDK
-   upscalers do not, and the Graphics page has to say so.
+   `nvngx_dlss.dll`) and FSR 3 through the FidelityFX DLLs are Windows binaries. On Linux the FSR 1/NIS/MAKO
+   spatial paths compile into the engine, and Linux CI checks MAKO/NIS compilation and linking only, not runtime GPU
+   output. The NVN-level DLSS replacement (`[dlss] upscaler = taau`) remains available; the vendor SDK upscalers do
+   not, and the Graphics page has to say so.
 5. **Cheats and the live save editor** read another process's memory. That is `ReadProcessMemory` today; the
    Linux equivalent is `process_vm_readv`/`/proc/<pid>/maps` and is a later phase, not part of "the game runs".
 6. **Crash reporting** uses `dbghelp`. A Linux port uses a signal handler and `backtrace`/`libunwind`.

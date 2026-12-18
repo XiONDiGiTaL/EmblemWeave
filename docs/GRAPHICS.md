@@ -36,10 +36,12 @@ GPU-rule tests.
 ### Native Linux runtime
 
 The native Linux build compiles the spatial scalers (FSR 1.0, NVIDIA Image Scaling and MAKO spatial) and sharpening
-into the engine. It leaves the Windows DLL backends (`NXRT_UPSCALER_FSR`, `NXRT_UPSCALER_DLSS`, `NXRT_UPSCALER_XESS`
-default OFF outside Windows), so temporal FSR 4.1.2 / 3.1, DLSS/DLAA, XeSS and frame generation are not offered by
-the Linux Graphics page. ReShade is detected from its Vulkan layer manifest (`reshade.json` plus an existing
-library) under the XDG and system Vulkan layer folders; the launcher never runs the Windows setup tool on Linux.
+into the engine. Linux CI compiles the MAKO and NIS spatial paths with the native game executable; that job only
+checks compilation and linking and does not run either upscaler or verify GPU output. It leaves the Windows DLL
+backends (`NXRT_UPSCALER_FSR`, `NXRT_UPSCALER_DLSS`, `NXRT_UPSCALER_XESS` default OFF outside Windows), so temporal
+FSR 4.1.2 / 3.1, DLSS/DLAA, XeSS and frame generation are not offered by the Linux Graphics page. ReShade is
+detected from its Vulkan layer manifest (`reshade.json` plus an existing library) under the XDG and system Vulkan
+layer folders; the launcher never runs the Windows setup tool on Linux.
 
 ### Inputs available to a temporal upscaler
 

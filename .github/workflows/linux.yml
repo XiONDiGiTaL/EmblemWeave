@@ -191,6 +191,9 @@ jobs:
             ar rcs "$libs/libfefw_$m.a" "$RUNNER_TEMP/stub.o"
           done
           printf '# CI fixture: no lifted sites\n' > "$libs/main.sites"
+      # MAKO and NIS are portable spatial upscalers. Turning them on here gives
+      # Linux CI compile/link coverage for both paths; this job does not run
+      # either upscaler or verify GPU output at runtime.
       - name: Configure and link the native executable
         run: |
           set -euo pipefail
@@ -201,11 +204,23 @@ jobs:
             -DFEFW_CPU_VARIANT=fma \
             -DNXRT_PLATFORM_ONLY=OFF -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_TESTS=OFF \
             -DNXRT_ASTC2BC7=ON -DNXRT_UPSCALER_FSR=OFF -DNXRT_UPSCALER_DLSS=OFF \
-            -DNXRT_UPSCALER_XESS=OFF -DNXRT_UPSCALER_NIS=OFF -DNXRT_UPSCALER_MAKO=OFF \
+            -DNXRT_UPSCALER_XESS=OFF -DNXRT_UPSCALER_NIS=ON -DNXRT_UPSCALER_MAKO=ON \
             -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF \
             -DNXRT_DEPS_DIR="$RUNNER_TEMP/nxrt-deps" \
             -DSDL_X11_XSCRNSAVER=OFF
           cmake --build "$RUNNER_TEMP/fefw-game" --target fefw -j 4
+      - name: Confirm MAKO and NIS spatial sources compiled (compile-only coverage)
+        run: |
+          set -euo pipefail
+          for src in nis_spatial.cpp mako_spatial.cpp; do
+            obj=$(find "$RUNNER_TEMP/fefw-game" -type f -name "$src.o" -print -quit)
+            if [ -z "$obj" ]; then
+              echo "the Linux build did not compile $src"
+              exit 1
+            fi
+            echo "compiled: $src"
+          done
+          echo "MAKO and NIS spatial paths compiled for Linux; no runtime GPU output check was run."
       - name: Verify the native executable starts
         run: |
           set -euo pipefail
