@@ -870,7 +870,6 @@ mod tests {
             "api_version": 1,
             "author": "Player",
             "description": "A quiet test profile.",
-            "requires": ["linux"],
             "profiles": [{
                 "id": "night",
                 "name": "Night Battery",

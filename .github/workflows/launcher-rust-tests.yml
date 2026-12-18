@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: XiONDiGiTaL/Trinity
-          ref: 4c1cf1937e31de7103baddf234ef00a83fe6c810
+          ref: a74e9bd4cf10b34f1583f0c1b930ae104f09b6d1
           path: Trinity
       # The launcher mirrors Trinity's C tables by hand, so the layout test
       # compares them with Trinity's headers. This checkout holds main rather

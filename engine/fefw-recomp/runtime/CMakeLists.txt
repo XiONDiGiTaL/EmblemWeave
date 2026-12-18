@@ -377,7 +377,9 @@ if(NXRT_BUILD_TESTS)
         endif()
         add_dependencies(nxrt_tests nxrt_${_fixture})
     endforeach()
-    target_link_libraries(nxrt_test_notice_mod PRIVATE Threads::Threads)
+    if(TARGET Threads::Threads)
+        target_link_libraries(nxrt_test_notice_mod PRIVATE Threads::Threads)
+    endif()
     target_compile_definitions(nxrt_tests PRIVATE
         NXRT_TEST_MOD_PATH="$<TARGET_FILE:nxrt_test_mod>"
         NXRT_TEST_EARLY_MOD_PATH="$<TARGET_FILE:nxrt_test_early_mod>"

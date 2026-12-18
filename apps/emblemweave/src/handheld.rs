@@ -836,7 +836,11 @@ mod tests {
     fn old_config_loads_handheld_defaults_and_roundtrips() {
         let old: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(old.handheld.mode, HandheldMode::Auto);
-        assert!(old.handheld.controller_navigation);
+        assert_eq!(
+            old.handheld.controller_navigation,
+            cfg!(target_os = "linux"),
+            "old configs get controller navigation on Linux, where it is part of the handheld layout"
+        );
         assert!(!old.handheld.swap_face_buttons);
         assert!(old.handheld.applied_profile.is_empty());
         assert!(old.extensions.disabled.is_empty());
