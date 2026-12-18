@@ -42,15 +42,18 @@ TrinityCore/plugin.json
 TrinityCore/emblemweave.json
 ```
 
-`EmblemWeave` embeds the same platform payload at build time. On every start it
-installs or repairs the authoritative copy under
-`<profile>/play/mods/TrinityCore/`. The embedded files are selected by the
-target platform (`libTrinity.so` on Linux, `Trinity.dll` on Windows); a Windows
-DLL is never used on Linux. The package-root `TrinityCore/` folder is treated
-as an explicit external payload when it sits beside the launcher; it is staged
-into the same authoritative mods folder and never used as a second live
-installation. Launcher updates replace only the installed copy, preserve user
-configuration and plugin data, and never downgrade a newer installed release.
+`EmblemWeave` embeds the payloads at build time. Windows builds carry
+`Trinity.dll`; Linux builds carry both `libTrinity.so` for the native ELF
+game engine and `Trinity.dll` for a Windows engine run through Proton or Wine.
+On every start, and after an engine build finishes, the launcher installs or
+repairs the payload that matches the active game engine under
+`<profile>/play/mods/TrinityCore/` and removes the other backend's owned binary
+from that folder. A Windows build never uses a Linux library. The package-root
+`TrinityCore/` folder is treated as an explicit external payload when it sits
+beside the launcher; it is staged into the same authoritative mods folder and
+never used as a second live installation. Launcher updates replace only the
+installed copy, preserve user configuration, plugin data and unrelated files,
+and never downgrade a newer installed release.
 
 The launcher writes `.emblemweave-trinity.json` beside the installed files. It
 records the release version, tag, platform binary SHA-256, ABI range and where
@@ -186,11 +189,14 @@ usable only when:
 - its `release.json` matches the release version and tag, lists this
   architecture, declares a valid ABI range, and includes this runtime's NXP ABI.
 
-Asset selection follows the launcher's platform target. A native Linux game
-runtime uses `libTrinity.so`; a Windows game runtime uses `Trinity.dll`. The
-Linux launcher and package use the native Linux payload; running a Windows
-game through Proton uses the Windows runtime's own code-mod directory and is
-outside the native Linux Trinity payload path.
+Asset selection follows the active game backend (`engine::native_engine()`),
+the same choice the Play button makes. A native Linux engine (`fefw` ELF) uses
+the `-linux-x64.tar.gz` asset with `lib/libTrinity.so`. A Windows engine uses
+the `-windows-x64.zip` asset with `exefs/Trinity.dll`; this includes a Linux
+launcher running a Windows engine through Proton or Wine. Windows always uses
+the Windows payload. If a cached release names the other backend's archive,
+the updater refuses it and the Trinity page checks for a release for the
+active backend instead.
 
 **Update**, **Install** and **Reinstall** run off the UI thread and:
 
@@ -368,13 +374,15 @@ There are two ways to ask, and one answer:
 | A native Trinity module is loaded | The runtime, through `trinity.compat` version 1: the same service a plugin asks for |
 | No module, or it cannot answer | The bundled `trinity-compat` tool |
 
-The launcher looks for a native Trinity module in this order: `EMBLEMWEAVE_TRINITY`, the authoritative
-installed `mods/TrinityCore` payload for this platform, then legacy beside-the-launcher and
-`<data>/tools/trinity/` locations. On both Windows and Linux it copies the installed module to a private
-temporary folder before loading it, so the launcher never holds the installed file open and an update can
-still replace it. The copied module is tracked as loaded for the rest of the process; an update made after
-that is staged for the next launcher start. If no module publishes `trinity.compat`, or loading fails, the
-bundled `trinity-compat` tool answers instead.
+The launcher looks for a host-native Trinity module in this order: `EMBLEMWEAVE_TRINITY`, the authoritative
+installed `mods/TrinityCore` payload for the launcher's own platform, then legacy beside-the-launcher and
+`<data>/tools/trinity/` locations. Because this module is loaded into the launcher process, a Linux launcher
+running the Windows game payload under Proton does not load the installed PE DLL; the bundled
+`trinity-compat` tool answers instead. On both Windows and Linux the launcher copies the installed module to
+a private temporary folder before loading it, so the launcher never holds the installed file open and an
+update can still replace it. The copied module is tracked as loaded for the rest of the process; an update
+made after that is staged for the next launcher start. If no module publishes `trinity.compat`, or loading
+fails, the bundled `trinity-compat` tool answers instead.
 
 Both paths return the same JSON from the same engine, so the page cannot show a second opinion. A module that loads
 but does not publish the interface is treated as absent, and the tool answers.
@@ -454,11 +462,20 @@ reported as `native-port-required` or `unsupported`.
 - A successful update is an installation result, not a claim that every code
   mod using Trinity is compatible with the new release. Mod compatibility is
   the mod author's and Trinity's compatibility documentation's subject.
-- The online updater selects its archive by the launcher's build platform, not
-  by the selected game backend. Native Linux uses the ELF archive; Windows uses
-  the PE archive. A Linux launcher switching to Proton still needs the Windows
-  DLL, so keeping both variants current is an outstanding parity issue.
-- The embedded first-install bootstrap carries the platform payload for the
-  target (the Windows DLL or the Linux `libTrinity.so`); the checked-in Windows
-  DLL is the legacy 0.3.0 binary and needs a Windows rebuild for API 7 notice
-  parity with the Linux library.
+- The installed `TrinityCore` folder holds the payload for the active game
+  backend. Switching between native Linux and Proton replaces that payload and
+  removes the other owned binary while preserving settings and user files. If
+  a newer installed release exists only for the other backend, the launcher
+  refuses to downgrade it and asks for an update from the Trinity page. A
+  damaged newer copy for the active backend is reported instead of treated as
+  healthy. Backups and staged updates record their payload path; restore and
+  pending application use only copies for the active backend and keep the
+  other backend's copy for when that backend is active again.
+- The embedded first-install bootstrap carries both payloads on Linux and the
+  Windows DLL on Windows. The checked-in Windows DLL is the legacy 0.3.0 binary
+  and needs a Windows rebuild for API 7 notice parity with the Linux library.
+  Linux builds embed the Windows DLL for Proton mode; Windows builds do not
+  embed the Linux shared object.
+- Mixed-mode Linux verification (native `fefw` and Proton `fefw.exe` on the same
+  profile, switching back and forth with a real Trinity release) has unit and
+  payload-selection coverage but needs a real Linux desktop run.

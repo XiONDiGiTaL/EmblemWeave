@@ -1,7 +1,7 @@
 # Linux and Steam Deck port status
 
 **Branch:** `main` (integrated from `linux/steam-deck`)
-**Last updated:** 2026-12-17 (native graphics controls/effects, shader library, Vulkan layer selection, graphics profiles, DLL compatibility analyzer and `nxp.graphics`)
+**Last updated:** 2026-12-18 (cached system-font selection on Windows/Linux and backend-aware Trinity payload selection)
 **Windows status:** unchanged production target; this branch does not alter the
 Windows launch command line.
 
@@ -123,6 +123,13 @@ compilation and unit tests; it is not a runtime verification.
   A window-manager/display wake issue was environmental (screen idle), not an application error.
   Steam detection reported no Steam install in the isolated profile; Steam shortcut behavior is
   proven by temporary-file tests only.
+
+## 2026-12-18 — Cached system fonts and backend-aware Trinity payloads
+
+* **System font selection is shared by Windows and Linux.** `fonts.rs` enumerates installed families once into a cached `FontCatalog` using fontique's platform provider (DirectWrite on Windows, Fontconfig on Linux). The Appearance interface and Unicode fallback pickers both have a **System** category with `system:<family>` IDs. The selection is persisted, applied at runtime, reset to the bundled defaults, and falls back with a warning when a saved family is missing. Preset families are not listed twice. Discovery is cached, so the picker does not rescan the system on each frame.
+* **Windows verification:** `fonts::tests` passed on Windows, covering sorted cached discovery, missing-font fallback for interface and fallback selectors, DirectWrite discovery of `Segoe UI`, real isolated glyph rendering for a discovered family and the full fallback stack, system fonts as the selected Unicode fallback, and the Turkish/CJK/emoji preview scripts. The Appearance UI was not visually inspected.
+* **Linux verification pending:** the same discovery path uses Fontconfig through fontique; Linux build and font tests must be confirmed by CI and a real Arch desktop check. Optional `noto-fonts-cjk` / `noto-fonts-emoji` packages remain documented in `LINUX.md`; no package manager is called.
+* **Trinity payload follows the active game engine, not the launcher OS.** `trinity_update::payload()` now calls `engine::native_engine()`. Native Linux installs the ELF `.so`; a Linux launcher running a Windows engine through Proton/Wine installs the PE DLL. Linux builds embed both payloads, install the active one at startup and after an engine build, remove the other owned binary, and preserve settings and user files. The Trinity status row names the active binary and backend, and a cached release for the other backend is rejected and refreshed. A late check result for the previous backend is dropped and replaced with a fresh check. Backups and staged updates record their payload path: restore and pending application use only copies for the active backend and leave the other backend's copy in place for when it is active again. A damaged newer active-backend install is reported instead of treated as healthy. Windows unit tests cover payload mapping, the embedded Windows layout, asset mismatch refusal, cross-backend pending/backup handling, newer-copy checks, and payload switching; Linux CI covers both embedded layouts. Real Proton gameplay and switching on a Linux desktop were not run.
 
 ## 2026-12-17 — Separate Unicode fallback; Noto Sans default and bundled CJK
 

@@ -35,16 +35,28 @@ and lightweight declarative extensions. `[STEAMDECK.md](STEAMDECK.md)` documents
 behaviour, safety boundaries and what remains unverified without Steam Deck hardware. The launcher
 adds no new crate dependencies for this work.
 
-## Multilingual font fallback
+## Fonts and multilingual fallback
+
+Appearance has an **Interface font** picker with bundled fonts, **System
+default**, **System fonts**, and a **Unicode fallback** picker. Both pickers
+include a **System** category with installed font families discovered once
+through fontique (Fontconfig on Linux, DirectWrite on Windows) and cached in
+the launcher's font catalog, so opening a picker does not scan the system
+again. A selection is saved as `system:<family>` and survives restarts. If a
+saved family disappears, the launcher keeps the setting, shows a warning and
+uses the active fallback chain instead. Reset returns to the bundled defaults.
 
 The launcher bundles its Latin, Greek/Cyrillic and common-symbol faces. Korean,
-Japanese, Chinese and emoji fallback uses the operating system's font provider;
-the launcher does not silently install system fonts. On Arch Linux, install
-`noto-fonts-cjk` and `noto-fonts-emoji` if those scripts show missing-glyph
-boxes. Verify discovery with `fc-match "Noto Sans CJK"` and `fc-match emoji`.
-The Linux CI installs the corresponding Noto packages so the multilingual
-coverage tests exercise a real Fontconfig fallback rather than an empty
-minimal-runner font set.
+Japanese, Chinese and emoji fallback uses bundled Noto CJK, Symbols 2 and Emoji
+plus the operating system's font provider; the launcher does not silently
+install system fonts. On Arch Linux, install `noto-fonts-cjk` and
+`noto-fonts-emoji` if system CJK or emoji faces are missing. Verify discovery
+with `fc-match "Noto Sans CJK"` and `fc-match emoji`. The Linux CI installs the
+corresponding Noto packages so the multilingual coverage tests exercise a real
+Fontconfig fallback rather than an empty minimal-runner font set. Any installed
+family can be selected for the interface or Unicode fallback; missing glyphs
+continue through the automatic fallback chain without changing the selected
+face.
 
 > **Update 2026-12-14: a native build was built and run.** On an Arch Linux machine with a Radeon RX 7900 XT, a clean
 > native engine build produced a working `fefw` ELF that boots the player's own dump, presents frames (first frame at
