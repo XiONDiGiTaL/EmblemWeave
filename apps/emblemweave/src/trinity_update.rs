@@ -7,12 +7,15 @@
 //! stages the new `TrinityCore` folder before replacing the installed one. The
 //! previous folder is moved to `mods-removed`, never deleted in place.
 //!
-//! `[`Payload`]` is the one place that says what this system installs: the asset
-//! suffix (`-windows-x64.zip`, `-linux-x64.tar.gz`), the file inside `TrinityCore`
-//! (`exefs/Trinity.dll`, `lib/libTrinity.so`), the kind of file it must be (a PE
-//! for the Windows runtime, a 64-bit ELF for the native Linux one) and the archive
-//! format. Every step reads it from there: the asset choice, the unpack, the
-//! payload check, the checksum, the marker and the install folder.
+//! `[`Payload`]` is the one place that says what the active game runtime installs:
+//! the asset suffix (`-windows-x64.zip`, `-linux-x64.tar.gz`), the file inside
+//! `TrinityCore` (`exefs/Trinity.dll`, `lib/libTrinity.so`), the kind of file it
+//! must be (a PE for the Windows runtime, a 64-bit ELF for the native Linux one)
+//! and the archive format. Every step reads it from there: the asset choice, the
+//! unpack, the payload check, the checksum, the marker and the install folder.
+//! On Linux the active runtime can be native ELF or a Windows engine through
+//! Proton, so the payload follows the executable the launcher starts, not the
+//! launcher's own build target.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -80,13 +83,24 @@ pub const LINUX_PAYLOAD: Payload = Payload {
     archive: ArchiveKind::TarGz,
 };
 
-/// The payload this system installs: the one this host's game runtime can load.
-pub fn payload() -> Payload {
+/// The payload for a game backend: `native_linux` is ignored on Windows, where
+/// every game runtime is the Windows PE runtime. On Linux a native `fefw` needs
+/// the ELF shared object, while a Windows `fefw.exe` under Proton, umu-run or
+/// Wine needs the PE DLL.
+pub fn payload_for(native_linux: bool) -> Payload {
     if cfg!(windows) {
         WINDOWS_PAYLOAD
-    } else {
+    } else if native_linux {
         LINUX_PAYLOAD
+    } else {
+        WINDOWS_PAYLOAD
     }
+}
+
+/// The payload the active game backend installs. This follows
+/// `engine::native_engine()` (the same choice Play makes), not the launcher OS.
+pub fn payload() -> Payload {
+    payload_for(crate::engine::native_engine())
 }
 
 impl Payload {
@@ -102,7 +116,8 @@ impl Payload {
                 if bytes.len() < 0x40 || &bytes[..2] != b"MZ" {
                     return Err("is not a Windows PE".into());
                 }
-                let pe = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+                let pe = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]])
+                    as usize;
                 if pe > bytes.len().saturating_sub(24) || &bytes[pe..pe + 4] != b"PE\0\0" {
                     return Err("is not a Windows PE".into());
                 }
@@ -177,7 +192,9 @@ pub fn parse_version_marker(bytes: &[u8]) -> Result<Option<(String, u32)>, Strin
             .map_err(|_| "the version marker is not text".to_string())?
             .to_string();
         if updater::parse_version(&version).is_none() {
-            return Err(format!("the version marker names {version:?}, not a release version"));
+            return Err(format!(
+                "the version marker names {version:?}, not a release version"
+            ));
         }
         let after = &rest[end..];
         let abi_prefix = b";abi=";
@@ -224,7 +241,9 @@ pub struct BinaryInfo {
 impl BinaryInfo {
     /// The release version and ABI as immutable embedded metadata.
     pub fn reported_version(&self) -> Option<(u32, u32, u32)> {
-        self.marker_version.as_deref().and_then(updater::parse_version)
+        self.marker_version
+            .as_deref()
+            .and_then(updater::parse_version)
     }
 }
 
@@ -233,7 +252,8 @@ impl BinaryInfo {
 pub fn inspect_binary(bytes: &[u8], spec: Payload) -> BinaryInfo {
     let mut info = BinaryInfo {
         has_interface: spec.exports_interface(bytes),
-        has_version_interface: bytes.windows(b"trinity_version_string".len())
+        has_version_interface: bytes
+            .windows(b"trinity_version_string".len())
             .any(|w| w == b"trinity_version_string"),
         ..BinaryInfo::default()
     };
@@ -250,7 +270,8 @@ pub fn inspect_binary(bytes: &[u8], spec: Payload) -> BinaryInfo {
         Err(why) => info.marker_error = Some(why),
     }
     if info.has_version_interface && info.marker_version.is_none() && info.marker_error.is_none() {
-        info.marker_error = Some("the binary exports the version interface but has no version marker".into());
+        info.marker_error =
+            Some("the binary exports the version interface but has no version marker".into());
     }
     info
 }
@@ -284,7 +305,10 @@ pub(crate) fn validate_binary_payload(
         ));
     }
     if let Some(why) = &info.marker_error {
-        return Err(format!("the payload's {} has an invalid version marker: {why}", spec.path));
+        return Err(format!(
+            "the payload's {} has an invalid version marker: {why}",
+            spec.path
+        ));
     }
     if let Some(binary_version) = &info.marker_version {
         if updater::parse_version(binary_version) != updater::parse_version(version_text) {
@@ -564,8 +588,8 @@ pub fn cache_dir() -> PathBuf {
     std::env::temp_dir().join("emblemweave-trinity-update")
 }
 
-/// The official latest stable release from GitHub, for this platform only.
-/// This does not fetch `release.json`; call [`check_latest`] for the full check.
+/// The official latest stable release from GitHub, for the active game backend
+/// only. This does not fetch `release.json`; call [`check_latest`] for the full check.
 pub fn latest() -> Result<Release, String> {
     let body = updater::fetch_bytes(API_LATEST, "application/vnd.github+json")?;
     release_from_json(&body)
@@ -574,9 +598,12 @@ pub fn latest() -> Result<Release, String> {
 /// Read `release.json` from the release asset, verify its checksum when GitHub
 /// published one, check the version and extract the supported NXP ABI range.
 pub fn release_metadata_from_json(body: &[u8], release: &Release) -> Result<(u32, u32), String> {
-    let value: serde_json::Value = serde_json::from_slice(body)
-        .map_err(|e| format!("release.json is not JSON: {e}"))?;
-    let version = value.get("version").and_then(|v| v.as_str()).unwrap_or_default();
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("release.json is not JSON: {e}"))?;
+    let version = value
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     if updater::parse_version(version) != Some(release.version) {
         return Err(format!(
             "release.json says version {version:?}, but the release is {}",
@@ -597,7 +624,10 @@ pub fn release_metadata_from_json(body: &[u8], release: &Release) -> Result<(u32
     if min == 0 || max < min {
         return Err("release.json declares an invalid NXP ABI range".into());
     }
-    let architecture = if cfg!(windows) { "windows-x64" } else { "linux-x64" };
+    let architecture = match payload().kind {
+        FileKind::WindowsPe => "windows-x64",
+        FileKind::Elf64 => "linux-x64",
+    };
     if let Some(arches) = value.get("architectures").and_then(|v| v.as_array()) {
         if !arches.iter().any(|a| a.as_str() == Some(architecture)) {
             return Err(format!("release.json does not list {architecture}"));
@@ -629,6 +659,23 @@ fn fetch_release_metadata(release: &mut Release) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuse a release whose archive belongs to the other game backend before it
+/// can be downloaded, unpacked or installed over the active payload.
+fn ensure_release_matches_payload(release: &Release, spec: Payload) -> Result<(), String> {
+    if !release
+        .asset
+        .name
+        .to_ascii_lowercase()
+        .ends_with(spec.asset_suffix)
+    {
+        return Err(format!(
+            "the release asset {} does not match the active {} Trinity payload; check for updates again",
+            release.asset.name, spec.path
+        ));
+    }
+    Ok(())
+}
+
 /// Serialize the latest successful release check beside the config. Best effort:
 /// a failed cache write never hides a successful check.
 fn write_cache_to(path: &Path, cache: &UpdateCache) -> Result<(), String> {
@@ -652,7 +699,9 @@ pub fn read_cache() -> UpdateCache {
 
 /// True when a check at `checked_at` is still inside the configured interval.
 pub fn cache_is_fresh(checked_at: Option<u64>, now: u64, interval_hours: u32) -> bool {
-    let Some(checked_at) = checked_at else { return false };
+    let Some(checked_at) = checked_at else {
+        return false;
+    };
     let interval = (interval_hours.clamp(1, 24 * 30) as u64) * 3600;
     now >= checked_at && now - checked_at < interval
 }
@@ -664,7 +713,10 @@ pub fn check_latest(installed: Option<&Path>) -> Result<Release, String> {
     check_latest_into(installed, cache_path().as_deref())
 }
 
-pub fn check_latest_into(installed: Option<&Path>, cache_file: Option<&Path>) -> Result<Release, String> {
+pub fn check_latest_into(
+    installed: Option<&Path>,
+    cache_file: Option<&Path>,
+) -> Result<Release, String> {
     let checked = (|| {
         let mut release = latest()?;
         fetch_release_metadata(&mut release)?;
@@ -725,7 +777,9 @@ pub fn release_from_json(body: &[u8]) -> Result<Release, String> {
         || lower_tag.contains("dev")
         || lower_tag.contains("nightly")
     {
-        return Err(format!("the release tag {tag} is a pre-release or development build"));
+        return Err(format!(
+            "the release tag {tag} is a pre-release or development build"
+        ));
     }
     let version = updater::parse_version(&tag)
         .ok_or_else(|| format!("the release tag {tag} is not a version"))?;
@@ -848,6 +902,8 @@ fn fetch_sums(release: &Release) -> Result<String, String> {
 /// Download the selected archive, verify its size and SHA-256, safely unpack
 /// the `TrinityCore/` payload, and return the staged payload root.
 pub fn download(release: &Release) -> Result<PathBuf, String> {
+    let spec = payload();
+    ensure_release_matches_payload(release, spec)?;
     let sums_text = fetch_sums(release)?;
     let expected = expected_archive_sha(release, &sums_text)?;
     let dir = cache_dir().join(format!(
@@ -857,7 +913,7 @@ pub fn download(release: &Release) -> Result<PathBuf, String> {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let archive = dir.join(format!("release{}", payload().asset_suffix));
+    let archive = dir.join(format!("release{}", spec.asset_suffix));
     let out = updater::hidden(
         Command::new(updater::system_tool("curl.exe"))
             .args([
@@ -911,12 +967,14 @@ fn unpack_verified(archive: &Path, release: &Release, expected: &str) -> Result<
             "the download does not match SHA256SUMS: got {got}, expected {expected}; nothing was installed"
         ));
     }
+    let spec = payload();
+    ensure_release_matches_payload(release, spec)?;
     let staged = archive
         .parent()
         .ok_or("the download has no folder")?
         .join("payload");
-    if let Err(e) = extract_archive(archive, &staged, payload())
-        .and_then(|_| validate_payload(&staged, release, payload()))
+    if let Err(e) = extract_archive(archive, &staged, spec)
+        .and_then(|_| validate_payload(&staged, release, spec))
     {
         let _ = fs::remove_dir_all(&staged);
         return Err(e);
@@ -1235,13 +1293,20 @@ fn validate_payload(dir: &Path, release: &Release, spec: Payload) -> Result<(), 
 
 /// Build the checksum/version record for a folder that already contains the
 /// new payload. The release version is read back from the binary when possible.
-fn marker_for(dir: &Path, release: &Release, old_marker: &Marker) -> Result<(Marker, String, BinaryInfo), String> {
-    let spec = payload();
+fn marker_for(
+    dir: &Path,
+    release: &Release,
+    old_marker: &Marker,
+    spec: Payload,
+) -> Result<(Marker, String, BinaryInfo), String> {
     let file = spec.file(dir);
     let bytes = fs::read(&file).map_err(|e| format!("reading {}: {e}", spec.path))?;
     let info = inspect_binary(&bytes, spec);
     if !info.format_ok || !info.has_interface || info.marker_error.is_some() {
-        return Err(format!("the staged {} did not pass binary validation", spec.path));
+        return Err(format!(
+            "the staged {} did not pass binary validation",
+            spec.path
+        ));
     }
     if let Some(binary_version) = &info.marker_version {
         if updater::parse_version(binary_version) != Some(release.version) {
@@ -1301,15 +1366,18 @@ pub fn install_payload(
     game_running: bool,
 ) -> Result<InstallReport, String> {
     let spec = payload();
+    ensure_release_matches_payload(release, spec)?;
     validate_payload(staged, release, spec)?;
     check_release_compatibility(release)?;
-    let staged_bytes = fs::read(spec.file(staged))
-        .map_err(|e| format!("reading staged {}: {e}", spec.path))?;
+    let staged_bytes =
+        fs::read(spec.file(staged)).map_err(|e| format!("reading staged {}: {e}", spec.path))?;
     let staged_info = inspect_binary(&staged_bytes, spec);
     let current_status = status_of(target);
     if !staged_info.has_version_interface
         && current_status.has_version_interface
-        && current_status.version_tuple().is_some_and(|v| v >= release.version)
+        && current_status
+            .version_tuple()
+            .is_some_and(|v| v >= release.version)
     {
         return Err(format!(
             "the published Trinity {} archive is a legacy payload without the version/ABI interface; refusing to replace the installed verified copy",
@@ -1334,7 +1402,7 @@ pub fn install_payload(
         return Err(format!("{} is not a folder", target.display()));
     }
     let old_marker = read_marker(target).unwrap_or_default();
-    let (marker, dll_sha256, _binary) = marker_for(staged, release, &old_marker)?;
+    let (marker, dll_sha256, _binary) = marker_for(staged, release, &old_marker, spec)?;
 
     // Never replace a loaded library in place. The verified payload is staged
     // separately and the next launcher start applies it before loading Trinity.
@@ -1347,7 +1415,7 @@ pub fn install_payload(
         let result = (|| {
             copy_tree(staged, &temp)?;
             write_marker(&temp, &marker)?;
-            verify_install_dir(&temp, Some(release))?;
+            verify_install_dir_for(&temp, Some(release), spec)?;
             if pending.exists() {
                 fs::remove_dir_all(&pending)
                     .map_err(|e| format!("clearing old staged update: {e}"))?;
@@ -1378,7 +1446,7 @@ pub fn install_payload(
             copy_user_files(target, &new)?;
         }
         write_marker(&new, &marker)?;
-        verify_install_dir(&new, Some(release))?;
+        verify_install_dir_for(&new, Some(release), spec)?;
 
         let backup = if target.is_dir() {
             fs::create_dir_all(removed)
@@ -1415,7 +1483,7 @@ pub fn install_payload(
                 "could not put the new Trinity folder in place: {error}"
             ));
         }
-        if let Err(error) = verify_install_dir(target, Some(release)) {
+        if let Err(error) = verify_install_dir_for(target, Some(release), spec) {
             let _ = fs::remove_dir_all(target);
             if let Some(backup) = &backup {
                 let _ = rename_retry(backup, target);
@@ -1440,6 +1508,17 @@ pub fn install_payload(
 /// when a staged update became active. A bad staged payload is discarded and
 /// the installed copy is untouched.
 pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, String> {
+    apply_pending_for(target, removed, payload())
+}
+
+/// Apply a staged update only when it belongs to the active game backend. A
+/// staged copy for the other backend is kept untouched until that backend is
+/// active again, so switching runtimes does not destroy a verified update.
+fn apply_pending_for(
+    target: &Path,
+    removed: &Path,
+    active: Payload,
+) -> Result<Option<String>, String> {
     let pending = removed.join(PENDING);
     if !pending.is_dir() {
         return Ok(None);
@@ -1451,16 +1530,23 @@ pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, St
         Some(marker) => marker,
         None => {
             let _ = fs::remove_dir_all(&pending);
-            return Err("The staged Trinity update had no checksum record and was discarded.".into());
+            return Err(
+                "The staged Trinity update had no checksum record and was discarded.".into(),
+            );
         }
     };
-    let spec = payload();
+    let spec = payload_in_folder(&pending).unwrap_or(active);
+    if spec != active {
+        return Ok(None);
+    }
     let file = spec.file(&pending);
     let bytes = match fs::read(&file) {
         Ok(bytes) => bytes,
         Err(error) => {
             let _ = fs::remove_dir_all(&pending);
-            return Err(format!("The staged Trinity update was incomplete and was discarded ({error})."));
+            return Err(format!(
+                "The staged Trinity update was incomplete and was discarded ({error})."
+            ));
         }
     };
     let info = inspect_binary(&bytes, spec);
@@ -1476,7 +1562,10 @@ pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, St
     }
     if marker.marker_checksum_mismatch(&sha256_hex(&bytes)) {
         let _ = fs::remove_dir_all(&pending);
-        return Err("The staged Trinity update does not match its recorded checksum and was discarded.".into());
+        return Err(
+            "The staged Trinity update does not match its recorded checksum and was discarded."
+                .into(),
+        );
     }
     if let Some((min, max)) = manifest_abi(&pending) {
         if !abi_compatible(min, max, HOST_NXP_ABI) {
@@ -1487,7 +1576,7 @@ pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, St
             ));
         }
     }
-    let current = status_of(target);
+    let current = status_of_for(target, active);
     if let (Some(staged), Some(installed)) = (
         updater::parse_version(&marker.version),
         current.version_tuple(),
@@ -1500,7 +1589,9 @@ pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, St
             ));
         }
     }
-    let parent = target.parent().ok_or("the TrinityCore folder has no parent")?;
+    let parent = target
+        .parent()
+        .ok_or("the TrinityCore folder has no parent")?;
     fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
     fs::create_dir_all(removed).map_err(|e| format!("creating {}: {e}", removed.display()))?;
     let stage = parent.join(format!(".trinity-apply-{}", now_millis()));
@@ -1513,7 +1604,7 @@ pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, St
             // Keep settings changed since staging, plus user-created files.
             copy_user_files(target, &stage)?;
         }
-        verify_install_dir(&stage, None)?;
+        verify_install_dir_for(&stage, None, spec)?;
         let backup = if target.is_dir() {
             let name = format!(
                 "{} before {}",
@@ -1533,9 +1624,11 @@ pub fn apply_pending(target: &Path, removed: &Path) -> Result<Option<String>, St
             if let Some(backup) = &backup {
                 let _ = rename_retry(backup, target);
             }
-            return Err(format!("the staged Trinity update could not be moved into place: {error}"));
+            return Err(format!(
+                "the staged Trinity update could not be moved into place: {error}"
+            ));
         }
-        if let Err(error) = verify_install_dir(target, None) {
+        if let Err(error) = verify_install_dir_for(target, None, spec) {
             let _ = fs::remove_dir_all(target);
             if let Some(backup) = &backup {
                 let _ = rename_retry(backup, target);
@@ -1604,6 +1697,43 @@ pub fn latest_backup(target: &Path, removed: &Path) -> Option<PathBuf> {
     found.into_iter().next().map(|(_, path)| path)
 }
 
+/// Which payload spec a marker/folder belongs to. Markers list the owned
+/// payload path; file presence covers older markers without that list.
+fn payload_in_folder(dir: &Path) -> Option<Payload> {
+    let listed = |marker: &Marker, spec: Payload| {
+        marker
+            .files
+            .iter()
+            .any(|f| f.replace('\\', "/").eq_ignore_ascii_case(spec.path))
+    };
+    if let Some(marker) = read_marker(dir) {
+        let windows = listed(&marker, WINDOWS_PAYLOAD);
+        let linux = listed(&marker, LINUX_PAYLOAD);
+        match (windows, linux) {
+            (true, false) => return Some(WINDOWS_PAYLOAD),
+            (false, true) => return Some(LINUX_PAYLOAD),
+            (true, true) => {
+                let active = payload();
+                if listed(&marker, active) && active.file(dir).is_file() {
+                    return Some(active);
+                }
+            }
+            (false, false) => {}
+        }
+    }
+    let windows = WINDOWS_PAYLOAD.file(dir).is_file();
+    let linux = LINUX_PAYLOAD.file(dir).is_file();
+    match (windows, linux) {
+        (true, false) => Some(WINDOWS_PAYLOAD),
+        (false, true) => Some(LINUX_PAYLOAD),
+        (true, true) => {
+            let active = payload();
+            active.file(dir).is_file().then_some(active)
+        }
+        (false, false) => None,
+    }
+}
+
 fn backup_restorable(dir: &Path) -> bool {
     let status = status_of(dir);
     status.present
@@ -1631,6 +1761,7 @@ pub fn restore_previous(
     }
     let backup = latest_backup(target, removed)
         .ok_or("There is no previous working Trinity Core backup to restore.")?;
+    let spec = payload();
     // Restoring an older working copy supersedes any staged update; otherwise
     // the next launcher start would apply it and undo the restore.
     let pending = removed.join(PENDING);
@@ -1642,7 +1773,9 @@ pub fn restore_previous(
         .map(|m| m.version)
         .or_else(|| installed_version(&backup))
         .unwrap_or_else(|| "previous version".into());
-    let parent = target.parent().ok_or("the TrinityCore folder has no parent")?;
+    let parent = target
+        .parent()
+        .ok_or("the TrinityCore folder has no parent")?;
     fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
     fs::create_dir_all(removed).map_err(|e| format!("creating {}: {e}", removed.display()))?;
     let stage = parent.join(format!(".trinity-restore-{}", now_millis()));
@@ -1654,9 +1787,19 @@ pub fn restore_previous(
         if target.is_dir() {
             copy_user_files_overriding(target, &stage)?;
         }
-        verify_install_dir(&stage, None)?;
+        verify_install_dir_for(&stage, None, spec)?;
         let replaced = if target.is_dir() {
-            let path = unique_path(removed, &format!("{} before restore {}", target.file_name().and_then(|n| n.to_str()).unwrap_or("TrinityCore"), now_secs()));
+            let path = unique_path(
+                removed,
+                &format!(
+                    "{} before restore {}",
+                    target
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("TrinityCore"),
+                    now_secs()
+                ),
+            );
             rename_retry(target, &path)?;
             Some(path)
         } else {
@@ -1666,9 +1809,11 @@ pub fn restore_previous(
             if let Some(previous) = &replaced {
                 let _ = rename_retry(previous, target);
             }
-            return Err(format!("the previous Trinity Core could not be put in place: {error}"));
+            return Err(format!(
+                "the previous Trinity Core could not be put in place: {error}"
+            ));
         }
-        if let Err(error) = verify_install_dir(target, None) {
+        if let Err(error) = verify_install_dir_for(target, None, spec) {
             let _ = fs::remove_dir_all(target);
             if let Some(previous) = &replaced {
                 let _ = rename_retry(previous, target);
@@ -1691,7 +1836,11 @@ impl Marker {
 /// Read the actual installed files and report the release version, ABI,
 /// platform binary and compatibility. Nothing here trusts a hardcoded value.
 pub fn status_of(dir: &Path) -> LocalStatus {
-    let spec = payload();
+    status_of_for(dir, payload())
+}
+
+/// Inspect the installed folder against one explicit payload specification.
+pub(crate) fn status_of_for(dir: &Path, spec: Payload) -> LocalStatus {
     let present = dir.is_dir();
     let binary_path = spec.file(dir);
     let mut status = LocalStatus {
@@ -1727,10 +1876,16 @@ pub fn status_of(dir: &Path) -> LocalStatus {
                     hard.push(format!("{} {why}", spec.path));
                 }
                 if !info.has_interface {
-                    hard.push(format!("{} does not export trinity_get_interface", spec.path));
+                    hard.push(format!(
+                        "{} does not export trinity_get_interface",
+                        spec.path
+                    ));
                 }
                 if let Some(why) = &info.marker_error {
-                    hard.push(format!("{} has an invalid version marker: {why}", spec.path));
+                    hard.push(format!(
+                        "{} has an invalid version marker: {why}",
+                        spec.path
+                    ));
                 }
                 binary = Some(info);
             }
@@ -1742,7 +1897,10 @@ pub fn status_of(dir: &Path) -> LocalStatus {
 
     // The binary's own marker wins for detecting the version actually on disk.
     let (version, version_source) = match &status.binary_version {
-        Some(version) => (Some(version.clone()), "binary embedded version marker".to_string()),
+        Some(version) => (
+            Some(version.clone()),
+            "binary embedded version marker".to_string(),
+        ),
         None => (
             manifest_version.clone(),
             "plugin.json manifest (binary has no version marker)".to_string(),
@@ -1828,7 +1986,10 @@ pub fn status_of(dir: &Path) -> LocalStatus {
             }
         }
     } else if !status.has_interface {
-        integrity_issues.push(format!("{} does not export trinity_get_interface", spec.path));
+        integrity_issues.push(format!(
+            "{} does not export trinity_get_interface",
+            spec.path
+        ));
     }
     if let Some(why) = binary.as_ref().and_then(|b| b.marker_error.as_ref()) {
         integrity_issues.push(format!("the version marker is invalid: {why}"));
@@ -1838,16 +1999,25 @@ pub fn status_of(dir: &Path) -> LocalStatus {
         None => {
             if present {
                 checksum_warning = true;
-                status.notes.push("no launcher checksum record yet; reinstall to record one".into());
+                status
+                    .notes
+                    .push("no launcher checksum record yet; reinstall to record one".into());
             }
         }
         Some(marker) => {
             if marker.marker_checksum_mismatch(&file_sha) {
-                let issue = "the library does not match the checksum recorded when it was installed".to_string();
+                let issue =
+                    "the library does not match the checksum recorded when it was installed"
+                        .to_string();
                 integrity_issues.push(issue.clone());
                 hard.push(issue);
             }
-            if !marker.version.is_empty() && status.version.as_deref().is_some_and(|v| v != marker.version) {
+            if !marker.version.is_empty()
+                && status
+                    .version
+                    .as_deref()
+                    .is_some_and(|v| v != marker.version)
+            {
                 let issue = format!(
                     "the checksum record names Trinity {}, but the installed files report {}",
                     marker.version,
@@ -1874,7 +2044,9 @@ pub fn status_of(dir: &Path) -> LocalStatus {
     }
     status.issues = seen;
     if checksum_warning && status.notes.is_empty() {
-        status.notes.push("no launcher checksum record yet; reinstall to record one".into());
+        status
+            .notes
+            .push("no launcher checksum record yet; reinstall to record one".into());
     }
     status
 }
@@ -1894,9 +2066,12 @@ pub fn verify_installed(target: &Path) -> Integrity {
     status_of(target).integrity
 }
 
-fn verify_install_dir(dir: &Path, release: Option<&Release>) -> Result<(), String> {
-    let status = status_of(dir);
-    let spec = payload();
+fn verify_install_dir_for(
+    dir: &Path,
+    release: Option<&Release>,
+    spec: Payload,
+) -> Result<(), String> {
+    let status = status_of_for(dir, spec);
     let version = status
         .version
         .clone()
@@ -1957,13 +2132,20 @@ fn verify_install_dir(dir: &Path, release: Option<&Release>) -> Result<(), Strin
 fn inspect_issue(status: &LocalStatus) -> Option<String> {
     let spec = payload();
     if !status.format_ok {
-        return Some(format!("the installed {} is not a valid {} file", spec.path, match spec.kind {
-            FileKind::WindowsPe => "Windows PE DLL",
-            FileKind::Elf64 => "64-bit x86-64 ELF shared object",
-        }));
+        return Some(format!(
+            "the installed {} is not a valid {} file",
+            spec.path,
+            match spec.kind {
+                FileKind::WindowsPe => "Windows PE DLL",
+                FileKind::Elf64 => "64-bit x86-64 ELF shared object",
+            }
+        ));
     }
     if !status.has_interface {
-        return Some(format!("the installed {} does not export trinity_get_interface", spec.path));
+        return Some(format!(
+            "the installed {} does not export trinity_get_interface",
+            spec.path
+        ));
     }
     for issue in &status.issues {
         if issue.contains("does not match")
@@ -2194,7 +2376,8 @@ fn copy_user_files_overriding(old: &Path, new: &Path) -> Result<(), String> {
         }
         let dst = new.join(name);
         if kind.is_file() {
-            if payload().file(new).ends_with(name) {
+            let lower = name.to_ascii_lowercase();
+            if lower == "trinity.dll" || lower == "libtrinity.so" {
                 continue;
             }
             fs::create_dir_all(new).map_err(|e| format!("creating {}: {e}", new.display()))?;
@@ -2207,7 +2390,9 @@ fn copy_user_files_overriding(old: &Path, new: &Path) -> Result<(), String> {
                     let child = child.map_err(|e| e.to_string())?;
                     let child_path = child.path();
                     let child_name = child.file_name();
-                    let Some(child_name) = child_name.to_str() else { continue };
+                    let Some(child_name) = child_name.to_str() else {
+                        continue;
+                    };
                     let child_lower = child_name.to_ascii_lowercase();
                     if child_lower == "trinity.dll" || child_lower == "libtrinity.so" {
                         continue;
@@ -2271,12 +2456,11 @@ fn files_under(root: &Path) -> Result<Vec<String>, String> {
 /// atomically replaces the destination; on Windows `MoveFileExW` with
 /// replace-existing does the same. The temporary is always cleaned on failure.
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or("the destination has no parent folder")?;
+    let parent = path
+        .parent()
+        .ok_or("the destination has no parent folder")?;
     fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let temporary = parent.join(format!(
         ".{name}.{}.{}.tmp",
         std::process::id(),
@@ -2487,13 +2671,24 @@ mod tests {
             FileKind::WindowsPe => {
                 let mut pe = sample_for(kind, "0.3.0", 1);
                 // Remove the marker and version export strings by clearing them.
-                for needle in [b"trinity_version_string".as_slice(), b"trinity_abi_version", b"trinity_version_info"] {
+                for needle in [
+                    b"trinity_version_string".as_slice(),
+                    b"trinity_abi_version",
+                    b"trinity_version_info",
+                ] {
                     if let Some(at) = pe.windows(needle.len()).position(|w| w == needle) {
-                        for b in &mut pe[at..at + needle.len()] { *b = b'x'; }
+                        for b in &mut pe[at..at + needle.len()] {
+                            *b = b'x';
+                        }
                     }
                 }
-                if let Some(at) = pe.windows(b"TRINITY_CORE:version=".len()).position(|w| w == b"TRINITY_CORE:version=") {
-                    for b in &mut pe[at..at + 24] { *b = b'x'; }
+                if let Some(at) = pe
+                    .windows(b"TRINITY_CORE:version=".len())
+                    .position(|w| w == b"TRINITY_CORE:version=")
+                {
+                    for b in &mut pe[at..at + 24] {
+                        *b = b'x';
+                    }
                 }
                 pe
             }
@@ -2577,16 +2772,29 @@ mod tests {
             "the asset this system installs is the one it can load"
         );
         assert_eq!(release.sums.name, "SHA256SUMS");
-        // The digest belongs to the asset this host picks: the tar.gz on Linux, the zip on Windows.
-        let expected = if cfg!(windows) {
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-        } else {
+        // The digest belongs to the asset the active game backend picks.
+        let expected = if payload().kind == FileKind::Elf64 {
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        } else {
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         };
         assert_eq!(release.asset.sha256.as_deref(), Some(expected));
-        // The Linux payload is the tar.gz this test is written around; a Windows host installs the zip instead.
-        if cfg!(not(windows)) {
-            assert_eq!(payload().asset_suffix, LINUX_PAYLOAD.asset_suffix);
+    }
+
+    #[test]
+    fn payload_selection_follows_the_game_backend() {
+        if cfg!(windows) {
+            assert_eq!(payload_for(true), WINDOWS_PAYLOAD);
+            assert_eq!(payload_for(false), WINDOWS_PAYLOAD);
+        } else {
+            assert_eq!(payload_for(true), LINUX_PAYLOAD);
+            assert_eq!(payload_for(false), WINDOWS_PAYLOAD);
+        }
+        let active = payload();
+        if cfg!(windows) || !crate::engine::native_engine() {
+            assert_eq!(active, WINDOWS_PAYLOAD);
+        } else {
+            assert_eq!(active, LINUX_PAYLOAD);
         }
     }
 
@@ -2732,7 +2940,11 @@ mod tests {
         let cache_file = cache_dir.path().join("cache.json");
         let release = check_latest_into(None, Some(&cache_file)).unwrap();
         assert!(release.version >= (0, 3, 0));
-        assert_eq!(release.abi, Some((1, 1)), "release.json publishes the NXP ABI range");
+        assert_eq!(
+            release.abi,
+            Some((1, 1)),
+            "release.json publishes the NXP ABI range"
+        );
         let cache = read_cache_from(&cache_file);
         assert_eq!(cache.release.as_ref().unwrap().version, release.version);
         assert!(cache.checked_at.is_some());
@@ -3268,7 +3480,10 @@ mod tests {
         assert!(LINUX_PAYLOAD.check(&arm).unwrap_err().contains("x86-64"));
         let mut exe = elf.clone();
         exe[16..18].copy_from_slice(&2u16.to_le_bytes());
-        assert!(LINUX_PAYLOAD.check(&exe).unwrap_err().contains("shared object"));
+        assert!(LINUX_PAYLOAD
+            .check(&exe)
+            .unwrap_err()
+            .contains("shared object"));
         assert!(LINUX_PAYLOAD.check(b"not a module").is_err());
         assert!(LINUX_PAYLOAD.check(&[]).is_err());
         // A binary marker that disagrees with the release version is refused.
@@ -3286,13 +3501,32 @@ mod tests {
     }
 
     #[test]
+    fn install_refuses_a_release_asset_for_the_other_game_backend() {
+        let root = tempfile::tempdir().unwrap();
+        let old = working_installed(root.path(), "0.3.0");
+        let removed = root.path().join("mods-removed");
+        let staged = root.path().join("staged");
+        let mut foreign = release();
+        let other_suffix = if payload().kind == FileKind::WindowsPe {
+            LINUX_PAYLOAD.asset_suffix
+        } else {
+            WINDOWS_PAYLOAD.asset_suffix
+        };
+        foreign.asset.name = format!("Trinity-v0.3.0{other_suffix}");
+        let error = install_payload(&staged, &old, &removed, &foreign, false).unwrap_err();
+        assert!(error.contains("does not match the active"), "{error}");
+        assert_eq!(read_marker(&old).unwrap().version, "0.3.0");
+        assert_eq!(
+            fs::read_to_string(old.join("user-note.txt")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
     fn status_reads_installed_files_and_keeps_version_and_abi_separate() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("mods/TrinityCore");
-        assert_eq!(
-            status_of(&dir).state(None),
-            VersionState::Missing
-        );
+        assert_eq!(status_of(&dir).state(None), VersionState::Missing);
         let dir = working_installed(root.path(), "0.3.0");
         let current = status_of(&dir);
         assert!(current.valid());
@@ -3307,14 +3541,17 @@ mod tests {
         assert_eq!(current.state(None), VersionState::Current);
 
         // The binary marker wins over a lying manifest, and the mismatch is invalid.
-        fs::write(
-            dir.join("plugin.json"),
-            manifest("9.9.9").replace("\"min\":1,\"max\":1", "\"min\":1,\"max\":1"),
-        )
-        .unwrap();
+        fs::write(dir.join("plugin.json"), manifest("9.9.9")).unwrap();
         let lying = status_of(&dir);
         assert_eq!(lying.version.as_deref(), Some("0.3.0"));
-        assert!(lying.issues.iter().any(|i| i.contains("plugin.json says 9.9.9")), "{:?}", lying.issues);
+        assert!(
+            lying
+                .issues
+                .iter()
+                .any(|i| i.contains("plugin.json says 9.9.9")),
+            "{:?}",
+            lying.issues
+        );
         assert_eq!(lying.state(None), VersionState::Invalid);
 
         // Missing binary and corrupt binary are both detected from the files.
@@ -3384,7 +3621,10 @@ mod tests {
         let parsed = release_from_json(stable.as_bytes()).unwrap();
         assert_eq!(parsed.version, (0, 4, 0));
         assert!(parsed.metadata.is_some());
-        assert_eq!(parsed.abi, None, "ABI is read from release.json, not the API listing");
+        assert_eq!(
+            parsed.abi, None,
+            "ABI is read from release.json, not the API listing"
+        );
         let meta = serde_json::json!({
             "version": "0.4.0",
             "tag": "v0.4.0",
@@ -3398,11 +3638,16 @@ mod tests {
         assert!(release_metadata_from_json(&serde_json::to_vec(&wrong).unwrap(), &parsed).is_err());
         let mut wrong_abi = meta.clone();
         wrong_abi["abi"] = serde_json::json!({"min": 0, "max": 0});
-        assert!(release_metadata_from_json(&serde_json::to_vec(&wrong_abi).unwrap(), &parsed).is_err());
+        assert!(
+            release_metadata_from_json(&serde_json::to_vec(&wrong_abi).unwrap(), &parsed).is_err()
+        );
         let mut wrong_arch = meta;
         wrong_arch["architectures"] = serde_json::json!(["windows-x64"]);
-        if cfg!(not(windows)) {
-            assert!(release_metadata_from_json(&serde_json::to_vec(&wrong_arch).unwrap(), &parsed).is_err());
+        if payload().kind == FileKind::Elf64 {
+            assert!(
+                release_metadata_from_json(&serde_json::to_vec(&wrong_arch).unwrap(), &parsed)
+                    .is_err()
+            );
         }
         // Drafts, prereleases and prerelease-looking tags are never accepted.
         for body in [
@@ -3422,10 +3667,13 @@ mod tests {
         let error = release_from_json(other_only.as_bytes()).unwrap_err();
         assert!(error.contains("runtime archive"), "{error}");
         // Plain HTTP assets are refused.
-        let insecure = format!(r#"{{"tag_name":"v0.4.0","assets":[
+        let insecure = format!(
+            r#"{{"tag_name":"v0.4.0","assets":[
             {{"name":"Trinity-v0.4.0{}","browser_download_url":"http://example.com/a","size":1}},
             {{"name":"SHA256SUMS","browser_download_url":"https://example.com/SHA256SUMS","size":2}}
-        ]}}"#, payload().asset_suffix);
+        ]}}"#,
+            payload().asset_suffix
+        );
         assert!(release_from_json(insecure.as_bytes()).is_err());
     }
 
@@ -3447,11 +3695,7 @@ mod tests {
         assert!(error.contains("NXP ABI"), "{error}");
         assert_eq!(installed_version(&old).as_deref(), Some("0.2.0"));
         // Manifest declaring an ABI range that excludes this runtime is refused.
-        fs::write(
-            staged.join("plugin.json"),
-            manifest_with_abi("0.3.0", 2, 2),
-        )
-        .unwrap();
+        fs::write(staged.join("plugin.json"), manifest_with_abi("0.3.0", 2, 2)).unwrap();
         let error = validate_payload(&staged, &base, payload()).unwrap_err();
         assert!(error.contains("provides ABI 1"), "{error}");
         // Mismatch between release.json and the payload manifest is refused.
@@ -3531,6 +3775,92 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_update_for_another_backend_is_kept_until_that_backend_is_active() {
+        let root = tempfile::tempdir().unwrap();
+        let removed = root.path().join("mods-removed");
+        let target = root.path().join("mods/TrinityCore");
+        let pending = removed.join(PENDING);
+        let bytes = sample_for(FileKind::WindowsPe, "0.4.0", 1);
+        fs::create_dir_all(WINDOWS_PAYLOAD.file(&pending).parent().unwrap()).unwrap();
+        fs::write(pending.join("plugin.json"), manifest("0.4.0")).unwrap();
+        fs::write(WINDOWS_PAYLOAD.file(&pending), &bytes).unwrap();
+        let marker = Marker {
+            version: "0.4.0".into(),
+            tag: "v0.4.0".into(),
+            dll_sha256: sha256_hex(&bytes),
+            files: vec!["plugin.json".into(), WINDOWS_PAYLOAD.path.into()],
+            last_checked: None,
+            last_update: Some(1),
+            abi_min: Some(1),
+            abi_max: Some(1),
+            binary_version: Some("0.4.0".into()),
+            version_source: Some("binary marker".into()),
+        };
+        write_marker(&pending, &marker).unwrap();
+
+        assert!(apply_pending_for(&target, &removed, LINUX_PAYLOAD)
+            .unwrap()
+            .is_none());
+        assert!(
+            pending.is_dir(),
+            "a pending update for the other backend must be kept"
+        );
+        assert!(!target.exists());
+
+        let note = apply_pending_for(&target, &removed, WINDOWS_PAYLOAD)
+            .unwrap()
+            .unwrap();
+        assert!(note.contains("0.4.0"));
+        assert!(WINDOWS_PAYLOAD.file(&target).is_file());
+        assert!(!pending.exists());
+    }
+
+    #[test]
+    fn backups_for_the_other_backend_are_preserved_and_filtered_by_active_backend() {
+        let root = tempfile::tempdir().unwrap();
+        let removed = root.path().join("mods-removed");
+        fs::create_dir_all(&removed).unwrap();
+        let target = root.path().join("mods/TrinityCore");
+        let make_backup = |spec: Payload, version: &str, name: &str| {
+            let dir = removed.join(name);
+            fs::create_dir_all(spec.file(&dir).parent().unwrap()).unwrap();
+            fs::write(dir.join("plugin.json"), manifest(version)).unwrap();
+            let bytes = sample_for(spec.kind, version, 1);
+            fs::write(spec.file(&dir), &bytes).unwrap();
+            let marker = Marker {
+                version: version.into(),
+                tag: format!("v{version}"),
+                dll_sha256: sha256_hex(&bytes),
+                files: vec!["plugin.json".into(), spec.path.into()],
+                last_checked: None,
+                last_update: Some(1),
+                abi_min: Some(1),
+                abi_max: Some(1),
+                binary_version: Some(version.into()),
+                version_source: Some("binary marker".into()),
+            };
+            write_marker(&dir, &marker).unwrap();
+            dir
+        };
+        let windows = make_backup(WINDOWS_PAYLOAD, "0.5.0", "TrinityCore before windows 0.5.0");
+        let linux = make_backup(LINUX_PAYLOAD, "0.4.0", "TrinityCore before linux 0.4.0");
+        assert_eq!(payload_in_folder(&windows), Some(WINDOWS_PAYLOAD));
+        assert_eq!(payload_in_folder(&linux), Some(LINUX_PAYLOAD));
+        let active = payload();
+        let expected = if active == WINDOWS_PAYLOAD {
+            &windows
+        } else {
+            &linux
+        };
+        assert_eq!(
+            latest_backup(&target, &removed).as_ref(),
+            Some(expected),
+            "restore must pick a working backup for the active backend and keep the other"
+        );
+        assert!(windows.is_dir() && linux.is_dir());
+    }
+
+    #[test]
     fn restore_brings_back_the_newest_working_backup_and_keeps_settings() {
         let root = tempfile::tempdir().unwrap();
         let old = working_installed(root.path(), "0.2.0");
@@ -3545,14 +3875,20 @@ mod tests {
         fs::create_dir_all(payload().file(&broken).parent().unwrap()).unwrap();
         fs::write(broken.join("plugin.json"), manifest("9.9.9")).unwrap();
         fs::write(payload().file(&broken), b"not a module").unwrap();
-        assert_eq!(latest_backup(&old, &removed).unwrap().parent(), Some(removed.as_path()));
+        assert_eq!(
+            latest_backup(&old, &removed).unwrap().parent(),
+            Some(removed.as_path())
+        );
         // A loaded library/game refuses restore.
         let error = restore_previous(&old, &removed, true).unwrap_err();
         assert!(error.contains("Close the game"), "{error}");
         let message = restore_previous(&old, &removed, false).unwrap();
         assert!(message.contains("0.2.0"), "{message}");
         assert_eq!(installed_version(&old).as_deref(), Some("0.2.0"));
-        assert_eq!(fs::read(payload().file(&old)).unwrap(), sample_for(payload().kind, "0.2.0", 1));
+        assert_eq!(
+            fs::read(payload().file(&old)).unwrap(),
+            sample_for(payload().kind, "0.2.0", 1)
+        );
         assert_eq!(
             fs::read_to_string(old.join(".nxp-settings.ini")).unwrap(),
             "trinity.enabled=0\n"
@@ -3597,7 +3933,10 @@ mod tests {
         fs::write(&old, "blocked").unwrap();
         let error = apply_pending(&old, &removed).unwrap_err();
         assert!(error.contains("not a folder"), "{error}");
-        assert!(pending.is_dir(), "a failed apply must keep the staged update");
+        assert!(
+            pending.is_dir(),
+            "a failed apply must keep the staged update"
+        );
         assert!(pending_info(&removed).is_some());
         fs::remove_file(&old).unwrap();
         fs::rename(&moved, &old).unwrap();
@@ -3618,7 +3957,10 @@ mod tests {
         let error = install_payload(&staged, &old, &removed, &release(), false).unwrap_err();
         assert!(error.contains("legacy payload"), "{error}");
         assert_eq!(installed_version(&old).as_deref(), Some("0.3.0"));
-        assert_eq!(fs::read(payload().file(&old)).unwrap(), sample_for(payload().kind, "0.3.0", 1));
+        assert_eq!(
+            fs::read(payload().file(&old)).unwrap(),
+            sample_for(payload().kind, "0.3.0", 1)
+        );
         assert!(latest_backup(&old, &removed).is_none());
     }
 
@@ -3630,12 +3972,19 @@ mod tests {
         let removed = root.path().join("mods-removed");
         let report = install_payload(&staged, &old, &removed, &release(), true).unwrap();
         assert!(report.pending);
-        fs::write(payload().file(&removed.join(".trinity-pending")), b"corrupt").unwrap();
+        fs::write(
+            payload().file(&removed.join(".trinity-pending")),
+            b"corrupt",
+        )
+        .unwrap();
         let error = apply_pending(&old, &removed).unwrap_err();
         assert!(error.contains("discarded"), "{error}");
         assert!(!removed.join(".trinity-pending").exists());
         assert_eq!(installed_version(&old).as_deref(), Some("0.2.0"));
-        assert_eq!(fs::read(payload().file(&old)).unwrap(), sample_for(payload().kind, "0.2.0", 1));
+        assert_eq!(
+            fs::read(payload().file(&old)).unwrap(),
+            sample_for(payload().kind, "0.2.0", 1)
+        );
         assert!(verify_installed(&old).ok);
     }
 
@@ -3660,10 +4009,15 @@ mod tests {
             "other",
             "user files in lib/ are preserved"
         );
-        assert_eq!(
-            fs::read(lib.join("libTrinity.so")).unwrap_or_default(),
-            if cfg!(not(windows)) { sample(payload().kind) } else { Vec::new() }
-        );
+        let active_lib = payload().file(&old);
+        if active_lib.ends_with("libTrinity.so") {
+            assert_eq!(fs::read(active_lib).unwrap(), sample(FileKind::Elf64));
+        } else {
+            assert!(
+                !lib.join("libTrinity.so").exists(),
+                "an old Linux library must not be copied into a Windows payload folder"
+            );
+            assert_eq!(fs::read(active_lib).unwrap(), sample(FileKind::WindowsPe));
+        }
     }
-
 }

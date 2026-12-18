@@ -30,6 +30,7 @@ mod engine;
 mod exe_icon;
 mod extensions;
 mod fonts;
+mod fx_library;
 mod gamedata;
 mod gamescope;
 mod gpu;
@@ -86,7 +87,6 @@ mod trinity_bundle;
 mod trinity_update;
 mod updater;
 mod video_hw;
-mod fx_library;
 mod vk_layers;
 mod widgets;
 
@@ -1140,10 +1140,26 @@ impl App {
                     drop(p);
                     self.stale_build_cache = None;
                     self.stale_build_cached_at = None;
-                    self.notify(
-                        format!("The game is built and ready to play ({})", dir.display()),
-                        Tone::Ok,
-                    );
+                    // A native Linux build changes which Trinity payload the game
+                    // loads. Refresh the authoritative copy before the next Play.
+                    let (message, tone) = match trinity_bundle::ensure_installed() {
+                        Ok(Some(setup)) => (
+                            format!("The game is built and ready to play ({}) · {setup}", dir.display()),
+                            Tone::Ok,
+                        ),
+                        Ok(None) => (
+                            format!("The game is built and ready to play ({})", dir.display()),
+                            Tone::Ok,
+                        ),
+                        Err(error) => (
+                            format!(
+                                "The game is built and ready to play ({}), but Trinity setup failed: {error}",
+                                dir.display()
+                            ),
+                            Tone::Warn,
+                        ),
+                    };
+                    self.notify(message, tone);
                 }
                 Some(JobResult::Toolchain) => {
                     drop(p);

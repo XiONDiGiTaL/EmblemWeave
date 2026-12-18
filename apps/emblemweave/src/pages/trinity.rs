@@ -34,8 +34,8 @@ pub enum Phase {
 }
 
 enum Event {
-    Checked(Result<trinity_update::Release, String>),
-    Installed(Result<trinity_update::InstallReport, String>),
+    Checked(Result<Box<trinity_update::Release>, String>),
+    Installed(Result<Box<trinity_update::InstallReport>, String>),
     Restored(Result<String, String>),
 }
 
@@ -58,6 +58,9 @@ pub struct Ui {
     cache_loaded: bool,
     cache_checked_at: Option<u64>,
     auto_started: bool,
+    /// The game backend the state was loaded for: Some(true) is native Linux,
+    /// Some(false) is the Windows/Proton runtime. A change resets cached data.
+    backend_native: Option<bool>,
     pending: Option<trinity_update::PendingInfo>,
     status_cache: Option<(Instant, Option<PathBuf>, trinity_update::LocalStatus)>,
     backup_cache: Option<(Instant, Option<PathBuf>, Option<PathBuf>)>,
@@ -109,7 +112,9 @@ impl Ui {
     }
 
     fn phase_for(&self, core: Option<&Mod>, release: &trinity_update::Release) -> Phase {
-        if release.abi.is_some_and(|(min, max)| !trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI)) {
+        if release.abi.is_some_and(|(min, max)| {
+            !trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI)
+        }) {
             return Phase::Current;
         }
         let installed = core.and_then(|m| crate::updater::parse_version(&m.version()));
@@ -124,8 +129,27 @@ impl Ui {
         let Some(rx) = &self.rx else { return };
         match rx.try_recv() {
             Ok(Event::Checked(Ok(release))) => {
+                let active_suffix = trinity_update::payload().asset_suffix;
+                if !release
+                    .asset
+                    .name
+                    .to_ascii_lowercase()
+                    .ends_with(active_suffix)
+                {
+                    // The game backend changed while this check was in flight.
+                    // Drop the stale answer and let the next frame check again.
+                    self.phase = Phase::Idle;
+                    self.release = None;
+                    self.checked = None;
+                    self.cache_checked_at = None;
+                    self.cached = false;
+                    self.auto_started = false;
+                    self.error = None;
+                    self.rx = None;
+                    return;
+                }
                 self.phase = self.phase_for(core, &release);
-                self.release = Some(release);
+                self.release = Some(*release);
                 self.checked = Some(SystemTime::now());
                 self.cache_checked_at = Some(trinity_update::now_unix());
                 self.cached = false;
@@ -214,7 +238,7 @@ impl Ui {
         self.rx = Some(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = trinity_update::check_latest(target.as_deref());
+            let result = trinity_update::check_latest(target.as_deref()).map(Box::new);
             let _ = tx.send(Event::Checked(result));
             ctx.request_repaint();
         });
@@ -245,7 +269,7 @@ impl Ui {
                 let in_use = crate::platform::game_running() || crate::compat_runtime::loaded();
                 trinity_update::install_payload(&payload, &target, &removed, &release, in_use)
             })();
-            let _ = tx.send(Event::Installed(result));
+            let _ = tx.send(Event::Installed(result.map(Box::new)));
             ctx.request_repaint();
         });
     }
@@ -364,6 +388,30 @@ pub fn section(
         .or_else(|| crate::mods::dir().map(|d| d.join(crate::trinity_bundle::MOD_FOLDER)));
     let removed = crate::mods::removed_dir();
     state.poll(ui.ctx(), core, removed.as_deref());
+    let native_backend = crate::engine::native_engine();
+    if state.backend_native != Some(native_backend) {
+        let first_check = state.backend_native.is_none();
+        state.backend_native = Some(native_backend);
+        if !first_check {
+            state.release = None;
+            state.cache_checked_at = None;
+            state.cache_loaded = false;
+            state.checked = None;
+            state.phase = Phase::Idle;
+            state.cached = false;
+            state.pending = None;
+            state.auto_started = false;
+            state.error = None;
+            state.invalidate_file_cache();
+            match trinity_bundle::ensure_installed() {
+                Ok(Some(_)) => state.refresh = true,
+                Ok(None) => {}
+                Err(error) => {
+                    state.error = Some(format!("Trinity payload setup failed: {error}"));
+                }
+            }
+        }
+    }
     if state.pending.is_none() {
         state.pending = removed.as_deref().and_then(trinity_update::pending_info);
     }
@@ -372,13 +420,26 @@ pub fn section(
     if !state.cache_loaded {
         state.cache_loaded = true;
         let cache = trinity_update::read_cache();
-        state.cache_checked_at = cache.last_attempt.or(cache.checked_at);
+        let active_suffix = trinity_update::payload().asset_suffix;
         if state.release.is_none() {
             if let Some(cached) = &cache.release {
-                state.release = Some(cached.to_release());
-                state.cached = true;
-                state.checked = cache.checked_at.map(unix_time);
+                let release = cached.to_release();
+                // A cache written while the other game backend was active names
+                // the other archive; ignore it so the next check fetches ours.
+                if release
+                    .asset
+                    .name
+                    .to_ascii_lowercase()
+                    .ends_with(active_suffix)
+                {
+                    state.release = Some(release);
+                    state.cached = true;
+                    state.checked = cache.checked_at.map(unix_time);
+                    state.cache_checked_at = cache.last_attempt.or(cache.checked_at);
+                }
             }
+        } else {
+            state.cache_checked_at = cache.last_attempt.or(cache.checked_at);
         }
     }
     if !updates.trinity_check {
@@ -398,7 +459,12 @@ pub fn section(
     let status = state.local_status(target.as_deref());
     let has_backup = state.has_backup(target.as_deref(), removed.as_deref());
     let version = status.version.as_deref().unwrap_or("not installed");
-    let (label, tone) = headline(&status, state.phase, state.release.as_ref(), state.pending.as_ref());
+    let (label, tone) = headline(
+        &status,
+        state.phase,
+        state.release.as_ref(),
+        state.pending.as_ref(),
+    );
     widgets::card_frame(p, egui::Margin::symmetric(16, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::CollapsingHeader::new(
@@ -413,7 +479,16 @@ pub fn section(
             identity(ui, p, core, state.phase, tone, &status);
             ui.add_space(4.0);
             status_section(ui, p, &status, state);
-            update_controls(ui, p, &status, target.as_deref(), removed.as_deref(), has_backup, state, updates);
+            update_controls(
+                ui,
+                p,
+                &status,
+                target.as_deref(),
+                removed.as_deref(),
+                has_backup,
+                state,
+                updates,
+            );
             installation_status(ui, p, core);
             if let Some(release) = state.release.clone() {
                 release_area(ui, p, &release);
@@ -479,11 +554,20 @@ fn headline(
     }
 }
 
-fn platform_binary_label() -> &'static str {
+fn platform_binary_label(spec: trinity_update::Payload) -> &'static str {
+    match spec.kind {
+        trinity_update::FileKind::WindowsPe => "Windows x64 PE DLL",
+        trinity_update::FileKind::Elf64 => "Linux x64 ELF shared object",
+    }
+}
+
+fn game_backend_label(spec: trinity_update::Payload) -> &'static str {
     if cfg!(windows) {
-        "Windows x64 PE DLL"
+        "Windows game runtime"
+    } else if spec.kind == trinity_update::FileKind::Elf64 {
+        "native Linux game runtime"
     } else {
-        "Linux x64 ELF shared object"
+        "Windows game runtime (Proton/Wine)"
     }
 }
 
@@ -497,7 +581,12 @@ fn abi_range_text(range: (u32, u32)) -> String {
 
 /// The dedicated Trinity status readout: bundled, installed and latest versions
 /// are separate rows, as are the release versions and the NXP ABI.
-fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::LocalStatus, state: &Ui) {
+fn status_section(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    status: &trinity_update::LocalStatus,
+    state: &Ui,
+) {
     let release = state.release.as_ref();
     let state_label = match status.state(release) {
         trinity_update::VersionState::Missing => "Missing",
@@ -513,7 +602,11 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
             }
         }
     };
-    ui.label(RichText::new("Trinity status").font(theme::semibold(12.5)).color(p.body));
+    ui.label(
+        RichText::new("Trinity status")
+            .font(theme::semibold(12.5))
+            .color(p.body),
+    );
     let bundled_abi = abi_range_text(trinity_bundle::bundled_abi());
     let bundled = format!(
         "{} (NXP ABI {bundled_abi}){}",
@@ -521,7 +614,7 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
         if trinity_bundle::install_supported() {
             ""
         } else {
-            " · not embedded for this target"
+            " · not embedded for the active game backend"
         }
     );
     crate::widgets::kv(ui, p, "Bundled with EmblemWeave", &bundled);
@@ -545,12 +638,24 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
         (None, _) => "not installed".into(),
     };
     crate::widgets::kv(ui, p, "Installed copy", &installed);
-    crate::widgets::kv(ui, p, "Installed ABI", &format!("{} ({})", status.abi_text(), status.abi_source));
+    crate::widgets::kv(
+        ui,
+        p,
+        "Installed ABI",
+        &format!("{} ({})", status.abi_text(), status.abi_source),
+    );
+    let active_payload = trinity_update::payload();
     crate::widgets::kv(
         ui,
         p,
         "Platform binary in use",
-        &format!("{} · {} ({})", trinity_update::payload().path, platform_binary_label(), status.binary_name),
+        &format!(
+            "{} · {} · {} ({})",
+            active_payload.path,
+            platform_binary_label(active_payload),
+            game_backend_label(active_payload),
+            status.binary_name
+        ),
     );
     crate::widgets::kv(ui, p, "Status", state_label);
     let latest = match release {
@@ -581,7 +686,9 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
             "Not offered: the installed copy is incompatible with this runtime".into()
         }
         (Some(r), trinity_update::VersionState::Outdated) => {
-            if r.abi.is_some_and(|(min, max)| !trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI)) {
+            if r.abi.is_some_and(|(min, max)| {
+                !trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI)
+            }) {
                 format!(
                     "Not offered: Trinity {} needs NXP ABI {}, this runtime provides ABI {}",
                     r.version_text(),
@@ -593,7 +700,10 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
             }
         }
         (Some(r), trinity_update::VersionState::Newer) => {
-            format!("No update: installed copy is newer than {}", r.version_text())
+            format!(
+                "No update: installed copy is newer than {}",
+                r.version_text()
+            )
         }
         (Some(r), trinity_update::VersionState::Current) => {
             format!("No update: {} is current", r.version_text())
@@ -614,7 +724,9 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
     crate::widgets::kv(ui, p, "Runtime compatibility", &runtime);
     if let Some(r) = release {
         let latest_compat = match r.abi {
-            Some((min, max)) if trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI) => {
+            Some((min, max))
+                if trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI) =>
+            {
                 format!(
                     "Compatible: NXP ABI {} includes runtime ABI {}",
                     abi_range_text((min, max)),
@@ -626,7 +738,10 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
                 abi_range_text((min, max)),
                 trinity_update::HOST_NXP_ABI
             ),
-            None => "Compatibility is verified from release.json and the payload before installation".into(),
+            None => {
+                "Compatibility is verified from release.json and the payload before installation"
+                    .into()
+            }
         };
         crate::widgets::kv(ui, p, "Latest release compatibility", &latest_compat);
     }
@@ -651,7 +766,14 @@ fn status_section(ui: &mut egui::Ui, p: &Palette, status: &trinity_update::Local
     }
 }
 
-fn identity(ui: &mut egui::Ui, p: &Palette, core: Option<&Mod>, phase: Phase, tone: Tone, status: &trinity_update::LocalStatus) {
+fn identity(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    core: Option<&Mod>,
+    phase: Phase,
+    tone: Tone,
+    status: &trinity_update::LocalStatus,
+) {
     ui.horizontal(|ui| {
         show_logo_at(ui, 64.0);
         ui.add_space(10.0);
@@ -697,8 +819,9 @@ fn update_controls(
     let installed = status.version_tuple();
     let release = state.release.clone();
     let incompatible = release.as_ref().is_some_and(|r| {
-        r.abi
-            .is_some_and(|(min, max)| !trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI))
+        r.abi.is_some_and(|(min, max)| {
+            !trinity_update::abi_compatible(min, max, trinity_update::HOST_NXP_ABI)
+        })
     });
     let update_available = release
         .as_ref()
@@ -828,7 +951,12 @@ fn update_controls(
     if let Some(error) = &state.error {
         widgets::status_line(ui, p, Tone::Bad, "Trinity update did not complete", error);
         if !state.busy() && widgets::button(ui, p, "Try again", true).clicked() {
-            if release.is_some() && !incompatible && !newer_installed && target.is_some() && removed.is_some() {
+            if release.is_some()
+                && !incompatible
+                && !newer_installed
+                && target.is_some()
+                && removed.is_some()
+            {
                 install = true;
             } else {
                 check = true;
@@ -1112,12 +1240,22 @@ fn diagnostics(
         if let Some(target) = target {
             let status = trinity_update::status_of(target);
             crate::widgets::kv(ui, p, "Bundled release", trinity_bundle::BUNDLED_VERSION);
-            crate::widgets::kv(ui, p, "Detected release", status.version.as_deref().unwrap_or("unknown"));
+            crate::widgets::kv(
+                ui,
+                p,
+                "Detected release",
+                status.version.as_deref().unwrap_or("unknown"),
+            );
             crate::widgets::kv(ui, p, "Version source", &status.version_source);
             crate::widgets::kv(ui, p, "Detected NXP ABI", &status.abi_text());
             crate::widgets::kv(ui, p, "ABI source", &status.abi_source);
             crate::widgets::kv(ui, p, "Binary", &status.binary_path.display().to_string());
-            crate::widgets::kv(ui, p, "Runtime NXP ABI", &trinity_update::HOST_NXP_ABI.to_string());
+            crate::widgets::kv(
+                ui,
+                p,
+                "Runtime NXP ABI",
+                &trinity_update::HOST_NXP_ABI.to_string(),
+            );
         }
         if let Some(marker) = &marker {
             crate::widgets::kv(ui, p, "Recorded version", &marker.version);

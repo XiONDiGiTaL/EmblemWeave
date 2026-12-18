@@ -1,13 +1,15 @@
 //! The Trinity Core component that ships with EmblemWeave.
 //!
 //! The platform payload is embedded in the launcher: Windows carries
-//! `Trinity.dll` and native Linux carries `libTrinity.so`. At startup the
+//! `Trinity.dll`, while Linux carries both `libTrinity.so` for the native ELF
+//! engine and `Trinity.dll` for a Windows engine through Proton. At startup the
 //! launcher installs or repairs one authoritative copy under
-//! `<profile>/play/mods/TrinityCore/`, using the layout the game runtime already
-//! scans (`exefs/Trinity.dll` or `lib/libTrinity.so`). User settings and other
-//! files in the folder are preserved, and a newer installed release is never
-//! downgraded.
+//! `<profile>/play/mods/TrinityCore/`, using the layout the active game runtime
+//! already scans (`exefs/Trinity.dll` or `lib/libTrinity.so`). User settings and
+//! other files in the folder are preserved, and a newer installed release is
+//! never downgraded.
 
+use crate::trinity_update::Payload;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,9 +20,18 @@ pub const MOD_FOLDER: &str = "TrinityCore";
 const PLUGIN_JSON: &str = include_str!("../../../assets/trinity/plugin.json");
 const EMBLEMWAVE_JSON: &str = include_str!("../../../assets/trinity/emblemweave.json");
 
-/// Whether this build carries a Trinity payload for its target platform.
+/// The embedded bytes for one payload specification. Linux builds include
+/// both runtime payloads; Windows builds include the Windows DLL only.
+fn embedded_bytes_for(spec: Payload) -> Option<&'static [u8]> {
+    match spec.kind {
+        crate::trinity_update::FileKind::WindowsPe => BUNDLED_WINDOWS_BYTES,
+        crate::trinity_update::FileKind::Elf64 => BUNDLED_LINUX_BYTES,
+    }
+}
+
+/// Whether this build carries a Trinity payload for the active game backend.
 pub fn install_supported() -> bool {
-    BUNDLED_BYTES.is_some() && !BUNDLED_REL_PATH.is_empty()
+    embedded_bytes_for(crate::trinity_update::payload()).is_some()
 }
 
 /// The ABI range declared by the bundled manifest.
@@ -28,9 +39,10 @@ pub fn bundled_abi() -> (u32, u32) {
     (BUNDLED_ABI_MIN, BUNDLED_ABI_MAX)
 }
 
-/// The installed binary path inside a TrinityCore folder for this platform.
+/// The installed binary path inside a TrinityCore folder for the active game
+/// backend.
 pub fn binary_path(folder: &Path) -> PathBuf {
-    folder.join(BUNDLED_REL_PATH)
+    crate::trinity_update::payload().file(folder)
 }
 
 /// Stage the bundled payload into the launcher's mods folder. `Ok(Some(message))`
@@ -90,18 +102,36 @@ const LINUX_EXTERNAL_PATHS: [&str; 8] = [
     "libTrinity.so",
 ];
 
-/// The first platform-matching payload beside the launcher or under `plugins/`.
+/// The first payload beside the launcher or under `plugins/` that matches the
+/// active game backend's file kind.
 fn external_binary() -> Option<PathBuf> {
     let root = crate::platform::exe_dir()?;
-    let paths: &[&str] = if cfg!(windows) {
-        &WINDOWS_EXTERNAL_PATHS
-    } else {
-        &LINUX_EXTERNAL_PATHS
+    let paths: &[&str] = match crate::trinity_update::payload().kind {
+        crate::trinity_update::FileKind::WindowsPe => &WINDOWS_EXTERNAL_PATHS,
+        crate::trinity_update::FileKind::Elf64 => &LINUX_EXTERNAL_PATHS,
     };
     paths
         .iter()
         .map(|rel| root.join(rel))
         .find(|path| path.is_file())
+}
+
+/// Remove the other backend's owned binary after staging the active one. User
+/// settings and unrelated files are never touched.
+fn remove_other_payload(folder: &Path, spec: Payload) {
+    let other = match spec.kind {
+        crate::trinity_update::FileKind::WindowsPe => crate::trinity_update::LINUX_PAYLOAD,
+        crate::trinity_update::FileKind::Elf64 => crate::trinity_update::WINDOWS_PAYLOAD,
+    };
+    let mut owned = vec![other.file(folder)];
+    if other.kind == crate::trinity_update::FileKind::WindowsPe {
+        owned.push(folder.join("exefs").join("trinity.dll"));
+    }
+    for path in owned {
+        if path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Stage an externally supplied payload, keeping a newer installed copy rather
@@ -121,8 +151,9 @@ fn ensure_external_in(mods: &Path, binary: &Path) -> Result<Option<String>, Stri
     };
     let external_manifest = package.join("plugin.json");
     let external_version = manifest_version(&external_manifest);
+    let spec = crate::trinity_update::payload();
     let folder = mods.join(MOD_FOLDER);
-    let target = binary_path(&folder);
+    let target = spec.file(&folder);
     let installed = manifest_version(&folder.join("plugin.json"));
 
     let installed_is_newer_than_known_external = match (&external_version, &installed) {
@@ -135,19 +166,19 @@ fn ensure_external_in(mods: &Path, binary: &Path) -> Result<Option<String>, Stri
     }
 
     let bytes = std::fs::read(binary).map_err(|e| format!("reading {}: {e}", binary.display()))?;
-    let version = external_version.as_deref().unwrap_or(BUNDLED_VERSION).to_string();
+    let version = external_version
+        .as_deref()
+        .unwrap_or(BUNDLED_VERSION)
+        .to_string();
     if crate::updater::parse_version(&version).is_none() {
-        return Err(format!("{} has an invalid Trinity version {version:?}; nothing was staged", external_manifest.display()));
+        return Err(format!(
+            "{} has an invalid Trinity version {version:?}; nothing was staged",
+            external_manifest.display()
+        ));
     }
     let abi = manifest_abi(&external_manifest).unwrap_or((BUNDLED_ABI_MIN, BUNDLED_ABI_MAX));
-    crate::trinity_update::validate_binary_payload(
-        &bytes,
-        &version,
-        abi.0,
-        abi.1,
-        crate::trinity_update::payload(),
-    )
-    .map_err(|why| format!("{} {why}; nothing was staged", binary.display()))?;
+    crate::trinity_update::validate_binary_payload(&bytes, &version, abi.0, abi.1, spec)
+        .map_err(|why| format!("{} {why}; nothing was staged", binary.display()))?;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("creating {}: {e}", parent.display()))?;
@@ -170,41 +201,58 @@ fn ensure_external_in(mods: &Path, binary: &Path) -> Result<Option<String>, Stri
         EMBLEMWAVE_JSON.as_bytes(),
     )?;
 
-    record_bundle_marker(&folder, &version, abi, &bytes)?;
+    record_bundle_marker(&folder, spec, &version, abi, &bytes)?;
+    remove_other_payload(&folder, spec);
     Ok(Some(format!(
         "Trinity {version} installed from {} for code mods",
         binary.display()
     )))
 }
 
-/// The testable part: install under a supplied mods folder.
+/// Install or repair the embedded payload matching the active game backend.
 pub fn ensure_in(mods: &Path) -> Result<Option<String>, String> {
-    let Some(bytes) = BUNDLED_BYTES else {
+    let spec = crate::trinity_update::payload();
+    let Some(bytes) = embedded_bytes_for(spec) else {
         return Ok(None);
     };
+    ensure_bytes_in(mods, spec, bytes, BUNDLED_VERSION, bundled_abi())
+}
+
+fn ensure_bytes_in(
+    mods: &Path,
+    spec: Payload,
+    bytes: &[u8],
+    version: &str,
+    abi: (u32, u32),
+) -> Result<Option<String>, String> {
     let folder = mods.join(MOD_FOLDER);
-    let target = binary_path(&folder);
+    let target = spec.file(&folder);
     let manifest = folder.join("plugin.json");
-    crate::trinity_update::validate_binary_payload(
-        bytes,
-        BUNDLED_VERSION,
-        BUNDLED_ABI_MIN,
-        BUNDLED_ABI_MAX,
-        crate::trinity_update::payload(),
-    )
-    .map_err(|why| format!("the embedded Trinity payload is invalid: {why}"))?;
+    crate::trinity_update::validate_binary_payload(bytes, version, abi.0, abi.1, spec)
+        .map_err(|why| format!("the embedded Trinity payload is invalid: {why}"))?;
     let already = installed_version(&manifest);
-    let installed_status = crate::trinity_update::status_of(&folder);
-    // A newer install wins even if its payload is missing: do not overwrite a
-    // version this launcher does not know how to replace.
-    if already
-        .as_deref()
-        .is_some_and(|v| version_tuple(v) > version_tuple(BUNDLED_VERSION))
-    {
-        return Ok(None);
+    let installed_status = crate::trinity_update::status_of_for(&folder, spec);
+    if let Some(installed) = already.as_deref() {
+        if version_tuple(installed) > version_tuple(version) {
+            if installed_status.valid() {
+                return Ok(None);
+            }
+            if installed_status.binary_present {
+                return Err(format!(
+                    "Trinity {installed} is installed for the active game backend but does not verify; reinstall it from the Trinity page"
+                ));
+            }
+            return Err(format!(
+                "Trinity {installed} is installed for another game backend; check for updates on the Trinity page to get the {} payload",
+                spec.path
+            ));
+        }
     }
-    let matches_bundled = installed_status.integrity.dll_sha256.eq_ignore_ascii_case(&crate::trinity_update::sha256_hex(bytes));
-    let current = already.as_deref() == Some(BUNDLED_VERSION)
+    let matches_bundled = installed_status
+        .integrity
+        .dll_sha256
+        .eq_ignore_ascii_case(&crate::trinity_update::sha256_hex(bytes));
+    let current = already.as_deref() == Some(version)
         && installed_status.valid()
         && installed_status.compatible != Some(false)
         && matches_bundled;
@@ -224,37 +272,27 @@ pub fn ensure_in(mods: &Path) -> Result<Option<String>, String> {
         &folder.join("emblemweave.json"),
         EMBLEMWAVE_JSON.as_bytes(),
     )?;
-    record_bundle_marker(&folder, BUNDLED_VERSION, bundled_abi(), bytes)?;
+    record_bundle_marker(&folder, spec, version, abi, bytes)?;
+    remove_other_payload(&folder, spec);
 
-    // A prior launcher may have left the other platform's payload in the owned
-    // folder. Remove only names this component owns, never settings or mods.
-    #[cfg(not(windows))]
-    {
-        for legacy in [
-            folder.join("exefs").join("Trinity.dll"),
-            folder.join("exefs").join("trinity.dll"),
-        ] {
-            if legacy.is_file() {
-                let _ = std::fs::remove_file(legacy);
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        let legacy = folder.join("lib").join("libTrinity.so");
-        if legacy.is_file() {
-            let _ = std::fs::remove_file(legacy);
-        }
-    }
-
-    let action = if already.is_some() { "updated" } else { "installed" };
+    let action = if already.is_some() {
+        "updated"
+    } else {
+        "installed"
+    };
     Ok(Some(format!(
-        "Trinity {BUNDLED_VERSION} {action} for code mods ({})",
+        "Trinity {version} {action} for code mods ({})",
         folder.display()
     )))
 }
 
-fn record_bundle_marker(folder: &Path, version: &str, abi: (u32, u32), bytes: &[u8]) -> Result<(), String> {
+fn record_bundle_marker(
+    folder: &Path,
+    spec: Payload,
+    version: &str,
+    abi: (u32, u32),
+    bytes: &[u8],
+) -> Result<(), String> {
     let marker = crate::trinity_update::Marker {
         version: version.to_string(),
         tag: format!("v{version}"),
@@ -262,7 +300,7 @@ fn record_bundle_marker(folder: &Path, version: &str, abi: (u32, u32), bytes: &[
         files: vec![
             "plugin.json".to_string(),
             "emblemweave.json".to_string(),
-            BUNDLED_REL_PATH.to_string(),
+            spec.path.to_string(),
         ],
         last_checked: crate::trinity_update::read_marker(folder).and_then(|m| m.last_checked),
         last_update: Some(
@@ -322,40 +360,59 @@ mod tests {
         d
     }
 
-    /// A minimal binary of the right format for this target, with the release marker.
-    fn fixture(version: &str) -> Vec<u8> {
-        let mut bytes = if cfg!(windows) {
-            let mut pe = vec![0u8; 1024];
-            pe[..2].copy_from_slice(b"MZ");
-            pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
-            pe[0x80..0x84].copy_from_slice(b"PE\0\0");
-            pe[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
-            pe[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
-            pe[0x94..0x96].copy_from_slice(&0xf0u16.to_le_bytes());
-            pe[0x96..0x98].copy_from_slice(&0x2022u16.to_le_bytes());
-            pe[0x98..0x9a].copy_from_slice(&0x020bu16.to_le_bytes());
-            pe
-        } else {
-            let mut elf = vec![0u8; 64];
-            elf[..4].copy_from_slice(b"\x7fELF");
-            elf[4] = 2;
-            elf[5] = 1;
-            elf[16..18].copy_from_slice(&3u16.to_le_bytes());
-            elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
-            elf
+    fn active_spec() -> Payload {
+        crate::trinity_update::payload()
+    }
+
+    fn active_name() -> &'static str {
+        active_spec().name()
+    }
+
+    /// A minimal binary of the right format, with the release marker.
+    fn fixture_for(kind: crate::trinity_update::FileKind, version: &str) -> Vec<u8> {
+        let mut bytes = match kind {
+            crate::trinity_update::FileKind::WindowsPe => {
+                let mut pe = vec![0u8; 1024];
+                pe[..2].copy_from_slice(b"MZ");
+                pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+                pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+                pe[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+                pe[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
+                pe[0x94..0x96].copy_from_slice(&0xf0u16.to_le_bytes());
+                pe[0x96..0x98].copy_from_slice(&0x2022u16.to_le_bytes());
+                pe[0x98..0x9a].copy_from_slice(&0x020bu16.to_le_bytes());
+                pe
+            }
+            crate::trinity_update::FileKind::Elf64 => {
+                let mut elf = vec![0u8; 64];
+                elf[..4].copy_from_slice(b"\x7fELF");
+                elf[4] = 2;
+                elf[5] = 1;
+                elf[16..18].copy_from_slice(&3u16.to_le_bytes());
+                elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+                elf
+            }
         };
-        bytes.extend_from_slice(b"trinity_get_interface\0trinity_version_string\0trinity_version_info\0");
+        bytes.extend_from_slice(
+            b"trinity_get_interface\0trinity_version_string\0trinity_version_info\0",
+        );
         bytes.extend_from_slice(format!("TRINITY_CORE:version={version};abi=1;").as_bytes());
         bytes
+    }
+
+    fn fixture(version: &str) -> Vec<u8> {
+        fixture_for(active_spec().kind, version)
     }
 
     #[test]
     fn installs_the_embedded_payload_once() {
         let mods = temp("install");
+        let spec = active_spec();
+        let expected = embedded_bytes_for(spec).unwrap();
         let msg = ensure_in(&mods).unwrap();
         assert!(msg.is_some());
         let folder = mods.join(MOD_FOLDER);
-        assert_eq!(fs::read(binary_path(&folder)).unwrap(), BUNDLED_BYTES.unwrap());
+        assert_eq!(fs::read(spec.file(&folder)).unwrap(), expected);
         assert_eq!(
             installed_version(&folder.join("plugin.json")).as_deref(),
             Some(BUNDLED_VERSION)
@@ -366,23 +423,53 @@ mod tests {
     }
 
     #[test]
-    fn install_uses_the_platform_layout_and_cleans_the_other_payload() {
+    fn embedded_payloads_cover_every_available_backend_layout() {
+        for spec in [
+            crate::trinity_update::WINDOWS_PAYLOAD,
+            crate::trinity_update::LINUX_PAYLOAD,
+        ] {
+            let Some(bytes) = embedded_bytes_for(spec) else {
+                continue;
+            };
+            let mods = temp(spec.name());
+            let folder = mods.join(MOD_FOLDER);
+            assert!(
+                ensure_bytes_in(&mods, spec, bytes, BUNDLED_VERSION, bundled_abi())
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(spec.file(&folder).is_file());
+            let other = if spec.kind == crate::trinity_update::FileKind::WindowsPe {
+                crate::trinity_update::LINUX_PAYLOAD
+            } else {
+                crate::trinity_update::WINDOWS_PAYLOAD
+            };
+            assert!(!other.file(&folder).exists());
+            assert!(
+                ensure_bytes_in(&mods, spec, bytes, BUNDLED_VERSION, bundled_abi())
+                    .unwrap()
+                    .is_none()
+            );
+            let _ = fs::remove_dir_all(mods);
+        }
+    }
+
+    #[test]
+    fn install_uses_the_active_backend_layout_and_cleans_the_other_payload() {
         let mods = temp("layout");
         let folder = mods.join(MOD_FOLDER);
-        if cfg!(windows) {
-            fs::create_dir_all(folder.join("lib")).unwrap();
-            fs::write(folder.join("lib/libTrinity.so"), b"wrong").unwrap();
+        let spec = active_spec();
+        let other = if spec.kind == crate::trinity_update::FileKind::WindowsPe {
+            crate::trinity_update::LINUX_PAYLOAD
         } else {
-            fs::create_dir_all(folder.join("exefs")).unwrap();
-            fs::write(folder.join("exefs/Trinity.dll"), b"MZ wrong").unwrap();
-        }
+            crate::trinity_update::WINDOWS_PAYLOAD
+        };
+        let stale = other.file(&folder);
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, b"wrong").unwrap();
         ensure_in(&mods).unwrap();
-        assert!(binary_path(&folder).is_file());
-        if cfg!(windows) {
-            assert!(!folder.join("lib/libTrinity.so").exists());
-        } else {
-            assert!(!folder.join("exefs/Trinity.dll").exists());
-        }
+        assert!(spec.file(&folder).is_file());
+        assert!(!stale.exists());
         let _ = fs::remove_dir_all(mods);
     }
 
@@ -391,10 +478,11 @@ mod tests {
         let mods = temp("repair");
         ensure_in(&mods).unwrap();
         let folder = mods.join(MOD_FOLDER);
+        let expected = embedded_bytes_for(active_spec()).unwrap();
         fs::write(binary_path(&folder), b"corrupt").unwrap();
         let msg = ensure_in(&mods).unwrap();
         assert!(msg.is_some());
-        assert_eq!(fs::read(binary_path(&folder)).unwrap(), BUNDLED_BYTES.unwrap());
+        assert_eq!(fs::read(binary_path(&folder)).unwrap(), expected);
         let _ = fs::remove_dir_all(mods);
     }
 
@@ -402,17 +490,30 @@ mod tests {
     fn repairs_a_same_version_copy_that_does_not_match_the_bundled_binary() {
         let mods = temp("repair-different");
         let folder = mods.join(MOD_FOLDER);
+        let expected = embedded_bytes_for(active_spec()).unwrap();
         fs::create_dir_all(binary_path(&folder).parent().unwrap()).unwrap();
-        fs::write(
-            folder.join("plugin.json"),
-            PLUGIN_JSON.as_bytes(),
-        )
-        .unwrap();
-        fs::write(binary_path(&folder), fixture(BUNDLED_VERSION)).unwrap();
-        assert!(fs::read(binary_path(&folder)).unwrap() != BUNDLED_BYTES.unwrap());
+        fs::write(folder.join("plugin.json"), PLUGIN_JSON.as_bytes()).unwrap();
+        let other_bytes = if active_spec().kind == crate::trinity_update::FileKind::WindowsPe {
+            fixture_for(crate::trinity_update::FileKind::Elf64, BUNDLED_VERSION)
+        } else {
+            fixture_for(crate::trinity_update::FileKind::WindowsPe, BUNDLED_VERSION)
+        };
+        fs::write(binary_path(&folder), &other_bytes).unwrap();
+        assert!(fs::read(binary_path(&folder)).unwrap() != expected);
         assert!(ensure_in(&mods).unwrap().is_some());
-        assert_eq!(fs::read(binary_path(&folder)).unwrap(), BUNDLED_BYTES.unwrap());
+        assert_eq!(fs::read(binary_path(&folder)).unwrap(), expected);
         assert!(crate::trinity_update::verify_installed(&folder).ok);
+        let _ = fs::remove_dir_all(mods);
+    }
+
+    #[test]
+    fn a_newer_install_for_another_backend_asks_for_an_update() {
+        let mods = temp("other-backend-newer");
+        let folder = mods.join(MOD_FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("plugin.json"), r#"{"version":"9.9.9"}"#).unwrap();
+        let error = ensure_in(&mods).unwrap_err();
+        assert!(error.contains("another game backend"), "{error}");
         let _ = fs::remove_dir_all(mods);
     }
 
@@ -428,14 +529,37 @@ mod tests {
     }
 
     #[test]
-    fn does_not_downgrade_a_newer_install() {
+    fn does_not_downgrade_a_newer_valid_install() {
         let mods = temp("newer");
         let folder = mods.join(MOD_FOLDER);
-        fs::create_dir_all(binary_path(&folder).parent().unwrap()).unwrap();
-        fs::write(folder.join("plugin.json"), r#"{"version":"9.9.9"}"#).unwrap();
-        fs::write(binary_path(&folder), b"newer").unwrap();
+        let spec = active_spec();
+        let newer = fixture("9.9.9");
+        fs::create_dir_all(spec.file(&folder).parent().unwrap()).unwrap();
+        fs::write(
+            folder.join("plugin.json"),
+            r#"{"schema":1,"id":"org.xion.trinity.core","name":"Trinity Core","version":"9.9.9","abi":{"min":1,"max":1}}"#,
+        )
+        .unwrap();
+        fs::write(spec.file(&folder), &newer).unwrap();
+        record_bundle_marker(&folder, spec, "9.9.9", bundled_abi(), &newer).unwrap();
         assert!(ensure_in(&mods).unwrap().is_none());
-        assert_eq!(fs::read(binary_path(&folder)).unwrap(), b"newer");
+        assert_eq!(fs::read(spec.file(&folder)).unwrap(), newer);
+        let _ = fs::remove_dir_all(mods);
+    }
+
+    #[test]
+    fn a_damaged_newer_install_is_reported_instead_of_treated_as_healthy() {
+        let mods = temp("newer-damaged");
+        let folder = mods.join(MOD_FOLDER);
+        fs::create_dir_all(binary_path(&folder).parent().unwrap()).unwrap();
+        fs::write(
+            folder.join("plugin.json"),
+            r#"{"schema":1,"id":"org.xion.trinity.core","name":"Trinity Core","version":"9.9.9","abi":{"min":1,"max":1}}"#,
+        )
+        .unwrap();
+        fs::write(binary_path(&folder), b"damaged").unwrap();
+        let error = ensure_in(&mods).unwrap_err();
+        assert!(error.contains("does not verify"), "{error}");
         let _ = fs::remove_dir_all(mods);
     }
 
@@ -443,19 +567,28 @@ mod tests {
     fn stages_a_valid_external_payload_and_rejects_wrong_format() {
         let root = temp("external");
         let mods = root.join("mods");
-        fs::write(root.join(BUNDLED_NAME), fixture("0.4.0")).unwrap();
-        fs::write(root.join("plugin.json"), r#"{"version":"0.4.0","abi":{"min":1,"max":1}}"#).unwrap();
-        let message = ensure_external_in(&mods, &root.join(BUNDLED_NAME)).unwrap().unwrap();
+        fs::write(root.join(active_name()), fixture("0.4.0")).unwrap();
+        fs::write(
+            root.join("plugin.json"),
+            r#"{"version":"0.4.0","abi":{"min":1,"max":1}}"#,
+        )
+        .unwrap();
+        let message = ensure_external_in(&mods, &root.join(active_name()))
+            .unwrap()
+            .unwrap();
         assert!(message.contains("installed from"));
         let folder = mods.join(MOD_FOLDER);
-        assert_eq!(installed_version(&folder.join("plugin.json")).as_deref(), Some("0.4.0"));
+        assert_eq!(
+            installed_version(&folder.join("plugin.json")).as_deref(),
+            Some("0.4.0")
+        );
         assert!(crate::trinity_update::verify_installed(&folder).ok);
         let _ = fs::remove_dir_all(root);
 
         let root = temp("external-bad");
         let mods = root.join("mods");
-        fs::write(root.join(BUNDLED_NAME), b"not a module").unwrap();
-        assert!(ensure_external_in(&mods, &root.join(BUNDLED_NAME)).is_err());
+        fs::write(root.join(active_name()), b"not a module").unwrap();
+        assert!(ensure_external_in(&mods, &root.join(active_name())).is_err());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -463,13 +596,13 @@ mod tests {
     fn external_payload_with_a_mismatched_marker_is_rejected() {
         let root = temp("external-marker");
         let mods = root.join("mods");
-        fs::write(root.join(BUNDLED_NAME), fixture("5.0.0")).unwrap();
+        fs::write(root.join(active_name()), fixture("5.0.0")).unwrap();
         fs::write(
             root.join("plugin.json"),
             r#"{"id":"org.xion.trinity.core","version":"4.0.0","abi":{"min":1,"max":1}}"#,
         )
         .unwrap();
-        let error = ensure_external_in(&mods, &root.join(BUNDLED_NAME)).unwrap_err();
+        let error = ensure_external_in(&mods, &root.join(active_name())).unwrap_err();
         assert!(error.contains("reports version 5.0.0"), "{error}");
         assert!(!mods.join(MOD_FOLDER).exists());
         let _ = fs::remove_dir_all(root);
@@ -483,10 +616,15 @@ mod tests {
         fs::create_dir_all(binary_path(&folder).parent().unwrap()).unwrap();
         fs::write(folder.join("plugin.json"), r#"{"version":"9.9.9"}"#).unwrap();
         fs::write(binary_path(&folder), fixture("9.9.9")).unwrap();
-        fs::write(root.join(BUNDLED_NAME), fixture("0.2.0")).unwrap();
+        fs::write(root.join(active_name()), fixture("0.2.0")).unwrap();
         fs::write(root.join("plugin.json"), r#"{"version":"0.2.0"}"#).unwrap();
-        assert!(ensure_external_in(&mods, &root.join(BUNDLED_NAME)).unwrap().is_none());
-        assert_eq!(installed_version(&folder.join("plugin.json")).as_deref(), Some("9.9.9"));
+        assert!(ensure_external_in(&mods, &root.join(active_name()))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            installed_version(&folder.join("plugin.json")).as_deref(),
+            Some("9.9.9")
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -498,10 +636,15 @@ mod tests {
         fs::create_dir_all(binary_path(&folder).parent().unwrap()).unwrap();
         fs::write(folder.join("plugin.json"), r#"{"version":"5.0.0"}"#).unwrap();
         fs::write(binary_path(&folder), fixture("5.0.0")).unwrap();
-        fs::write(root.join(BUNDLED_NAME), fixture("2.0.0")).unwrap();
+        fs::write(root.join(active_name()), fixture("2.0.0")).unwrap();
         fs::write(root.join("plugin.json"), r#"{"version":"2.0.0"}"#).unwrap();
-        assert!(ensure_external_in(&mods, &root.join(BUNDLED_NAME)).unwrap().is_none());
-        assert_eq!(installed_version(&folder.join("plugin.json")).as_deref(), Some("5.0.0"));
+        assert!(ensure_external_in(&mods, &root.join(active_name()))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            installed_version(&folder.join("plugin.json")).as_deref(),
+            Some("5.0.0")
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -513,11 +656,16 @@ mod tests {
         fs::create_dir_all(binary_path(&folder).parent().unwrap()).unwrap();
         fs::write(folder.join("plugin.json"), r#"{"version":"2.0.0"}"#).unwrap();
         fs::write(binary_path(&folder), fixture("2.0.0")).unwrap();
-        fs::write(root.join(BUNDLED_NAME), fixture("5.0.0")).unwrap();
+        fs::write(root.join(active_name()), fixture("5.0.0")).unwrap();
         fs::write(root.join("plugin.json"), r#"{"version":"5.0.0"}"#).unwrap();
-        let msg = ensure_external_in(&mods, &root.join(BUNDLED_NAME)).unwrap().unwrap();
+        let msg = ensure_external_in(&mods, &root.join(active_name()))
+            .unwrap()
+            .unwrap();
         assert!(msg.contains("5.0.0"));
-        assert_eq!(installed_version(&folder.join("plugin.json")).as_deref(), Some("5.0.0"));
+        assert_eq!(
+            installed_version(&folder.join("plugin.json")).as_deref(),
+            Some("5.0.0")
+        );
         assert_eq!(fs::read(binary_path(&folder)).unwrap(), fixture("5.0.0"));
         let _ = fs::remove_dir_all(root);
     }
