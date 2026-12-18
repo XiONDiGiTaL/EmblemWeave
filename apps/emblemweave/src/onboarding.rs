@@ -380,7 +380,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             if cfg!(target_os = "linux") && !blocking_rows.is_empty() {
                                 ui.add_space(4.0);
                                 if widgets::button(ui, &p, "Use a prebuilt Windows engine instead", true)
-                                .on_hover_text("Opens Engine setup. The engine runs through Proton, umu-run or Wine; no native build tools are needed on this PC.")
+                                .on_hover_text(crate::i18n::tr("Opens Engine setup. The engine runs through Proton, umu-run or Wine; no native build tools are needed on this PC."))
                                 .clicked()
                             {
                                 action.set(Some(Action::SetupPage));

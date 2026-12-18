@@ -2194,7 +2194,7 @@ fn graphics_profiles(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if widgets::button(ui, &p, "Restore defaults", true)
-                .on_hover_text("Reset every Graphics page setting to its default. Saves, mods and the game installation are not changed.")
+                .on_hover_text(crate::i18n::tr("Reset every Graphics page setting to its default. Saves, mods and the game installation are not changed."))
                 .clicked()
             {
                 app.config.graphics = Graphics::default();

@@ -3368,7 +3368,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut query)
-                        .hint_text("Search mods")
+                        .hint_text(crate::i18n::tr("Search mods"))
                         .desired_width(190.0),
                 );
                 pick(ui, "mods-kind", &mut kind, INSTALLED_KINDS);
@@ -4376,7 +4376,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let res = ui.add_enabled(
                 !app.mods_ui.asking(),
                 egui::TextEdit::singleline(&mut search)
-                    .hint_text("Title, author, category")
+                    .hint_text(crate::i18n::tr("Title, author, category"))
                     .desired_width(210.0),
             );
             if res.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -5655,7 +5655,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.label("behind the card");
+                        ui.label(crate::i18n::text("behind the card"));
                     });
                     egui::Area::new(egui::Id::new("click-test-card"))
                         .fixed_pos(egui::pos2(60.0, 60.0))

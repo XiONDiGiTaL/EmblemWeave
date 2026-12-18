@@ -1,6 +1,6 @@
 {
   " · commit headroom unavailable": " · ayırma payı kullanılamıyor",
-  " · commit {pct}% free": " · ayırma %{pct} boş",
+  " · commit {pct}% free": " · ayırma alanının %{pct} kadarı boş",
   "\"Unit can move again\" is not available yet: where the game keeps a unit's moved flag has not been found.": "«Birim yeniden hareket edebilir» henüz kullanılamıyor: oyunun bir birimin hareket etti bayrağını nerede tuttuğu bulunamadı.",
   ", built {built}": ", derlendi {built}",
   ", {} used in the last run": "Son vadede {} kullanılır",
@@ -2128,7 +2128,7 @@
   "{} bytes, header declares {}": "{}Kaçlar, Başlık {}",
   "{} bytes, matches the header": "{} bytes, Başlıkları Maç",
   "{} bytes, no header to compare": "{} bytes, karşılaştırmak için başlık yok",
-  "{} commit free": "{}Özgürlük",
+  "{} commit free": "{} ayırma alanı boş",
   "{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.": "{} koordineli sistemler. Her bir önizleme kendi paletini ve logo renkliliğini kullanır; seçim kurtarılır.",
   "{} days ago": "{} gün önce",
   "{} entries": "{} Girişleri",
@@ -2641,5 +2641,13 @@
   "Trinity is loaded in this launcher process": "Trinity bu başlatıcı sürecinde yüklü",
   "Use the Install, Update and Repair controls on the Trinity page": "Trinity sayfasındaki Yükle, Güncelle ve Onar denetimlerini kullanın",
   "Windows x64 game runtime (Trinity.dll)": "Windows x64 oyun çalışma zamanı (Trinity.dll)",
-  "{path} — code mods and Trinity plugins load from here when the game starts": "{path} — kod modları ve Trinity eklentileri oyun başladığında buradan yüklenir"
+  "{path} — code mods and Trinity plugins load from here when the game starts": "{path} — kod modları ve Trinity eklentileri oyun başladığında buradan yüklenir",
+  "Body": "İçerik",
+  "OK": "Tamam",
+  "Open dialog": "İletişim kutusunu aç",
+  "Opens Engine setup. The engine runs through Proton, umu-run or Wine; no native build tools are needed on this PC.": "Motor kurulumunu açar. Motor Proton, umu-run veya Wine üzerinden çalışır; bu bilgisayarda yerel derleme araçlarına gerek yoktur.",
+  "Reset every Graphics page setting to its default. Saves, mods and the game installation are not changed.": "Grafikler sayfasındaki tüm ayarları varsayılanlarına sıfırlar. Kayıtlar, modlar ve oyun kurulumu değiştirilmez.",
+  "Search mods": "Modlarda ara",
+  "Title, author, category": "Başlık, yazar, kategori",
+  "behind the card": "kartın arkasında"
 }
