@@ -591,6 +591,10 @@ pub fn detect(config: &Config) -> Job {
                 stop.load(Ordering::Relaxed)
             });
             ctx.end(0, StageStatus::Done, format!("{} checks", g.checks.len()));
+            #[cfg(target_os = "linux")]
+            if ctx.canceled() {
+                return Err("canceled by the user".into());
+            }
             Ok(JobResult::Detected(Box::new(g)))
         },
     )

@@ -1271,6 +1271,36 @@ pub fn needs_prepared_main(root: &Path, exefs: &Path) -> bool {
     stale_exefs(root, exefs)
 }
 
+/// Game Setup stores the selection in game_root. The individual paths
+/// are optional overrides, so fill only the gaps in this launch's copy.
+pub fn use_detected_paths(config: &mut crate::config::Config, game: &crate::gamedata::GameData) {
+    let paths = &mut config.paths;
+    if paths.exefs.trim().is_empty() {
+        if let Some(exefs) = &game.exefs {
+            paths.exefs = exefs.display().to_string();
+        }
+    }
+    if paths.romfs.trim().is_empty() {
+        if let Some(romfs) = &game.romfs {
+            paths.romfs = romfs.display().to_string();
+        }
+    }
+}
+
+/// Command-line launches without --game have no Game Setup detection result.
+pub fn resolve_saved_game(config: &mut crate::config::Config) {
+    let paths = &config.paths;
+    if !paths.game_root.trim().is_empty()
+        && (paths.exefs.trim().is_empty() || paths.romfs.trim().is_empty())
+    {
+        let game = crate::gamedata::detect_with(paths, &mut |_, _| {}, &|| false);
+        use_detected_paths(config, &game);
+        if let Some(dlc) = game.dlc {
+            config.paths.dlc = dlc.display().to_string();
+        }
+    }
+}
+
 /// The first Play on a fresh install: the uncompressed `main` the engine reads, and the SPIR-V
 /// cache it draws with. Both are made from the user's own dump, so a start after this draws its
 /// picture instead of exiting in a second or presenting black frames.
@@ -2893,6 +2923,38 @@ pub fn launcher_shortcut_present(exe: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_uses_detected_package_paths_and_keeps_explicit_overrides() {
+        let mut config = crate::config::Config::default();
+        let game = crate::gamedata::GameData {
+            exefs: Some("/work/exefs".into()),
+            romfs: Some("/game.nup".into()),
+            ..Default::default()
+        };
+        use_detected_paths(&mut config, &game);
+        assert_eq!(config.paths.exefs, "/work/exefs");
+        assert_eq!(config.paths.romfs, "/game.nup");
+        config.paths.exefs = "/custom/exefs".into();
+        config.paths.romfs = "/custom/romfs".into();
+        use_detected_paths(&mut config, &game);
+        assert_eq!(config.paths.exefs, "/custom/exefs");
+        assert_eq!(config.paths.romfs, "/custom/romfs");
+    }
+
+    #[test]
+    fn play_without_game_arg_resolves_the_saved_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let exefs = root.path().join("exefs");
+        let romfs = root.path().join("romfs");
+        std::fs::create_dir(&exefs).unwrap();
+        std::fs::create_dir(&romfs).unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.game_root = root.path().display().to_string();
+        resolve_saved_game(&mut config);
+        assert_eq!(Path::new(&config.paths.exefs), exefs);
+        assert_eq!(Path::new(&config.paths.romfs), romfs);
+    }
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| {
