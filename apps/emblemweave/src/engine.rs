@@ -3901,7 +3901,11 @@ impl ShaderReport {
 /// because a zstd entry is a single frame with no random access into it, so its RomFS is written out into `work/romfs` once and the game
 /// reads that folder. Without this a packed package built, then died two seconds into play on `main.npdm is compressed in the .nup`
 /// (issue #24); the work is done here, where there is a job to report it, instead of being left to the player.
-fn romfs_folder_for_play(root: &Path, romfs: &Path, ctx: &Ctx) -> Result<Option<PathBuf>, String> {
+pub(crate) fn romfs_folder_for_play(
+    root: &Path,
+    romfs: &Path,
+    ctx: &Ctx,
+) -> Result<Option<PathBuf>, String> {
     if romfs.is_dir() {
         return Ok(None);
     }
@@ -3914,6 +3918,29 @@ fn romfs_folder_for_play(root: &Path, romfs: &Path, ctx: &Ctx) -> Result<Option<
         ctx.log(format!("game files: {m}"))
     })?;
     Ok(Some(dest))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn shader_source_id(romfs: &Path) -> String {
+    romfs.display().to_string()
+}
+
+/// All packages share the shader staging folder. Keep the source file in
+/// the cache key so switching games or replacing a package invalidates it.
+#[cfg(target_os = "linux")]
+pub(crate) fn shader_source_id(romfs: &Path) -> String {
+    let path = romfs.canonicalize().unwrap_or_else(|_| romfs.to_owned());
+    if let Ok(meta) = path.metadata() {
+        if meta.is_file() {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |t| t.as_nanos());
+            return format!("{}|{}|{modified}", path.display(), meta.len());
+        }
+    }
+    path.display().to_string()
 }
 
 pub(crate) fn shader_romfs(
@@ -3938,7 +3965,7 @@ pub(crate) fn shader_romfs(
     let stamp = out.join(".source");
     let want = format!(
         "{}|{} files|v{}",
-        romfs.display(),
+        shader_source_id(romfs),
         nup.files.len(),
         pkg.version
     );
@@ -4007,7 +4034,11 @@ fn shader_romfs_nx(root: &Path, romfs: &Path) -> Result<(PathBuf, Option<(usize,
     let tree = nx.tree(snap).map_err(|e| format!("{e:#}"))?;
     let out = root.join("work").join("shaders").join("romfs");
     let stamp = out.join(".source");
-    let want = format!("{}|{} files|v{version}", romfs.display(), tree.len());
+    let want = format!(
+        "{}|{} files|v{version}",
+        shader_source_id(romfs),
+        tree.len()
+    );
     if stamp.is_file()
         && std::fs::read_to_string(&stamp)
             .map(|t| t.trim().to_string())
@@ -8458,6 +8489,18 @@ const OPTIONAL_GRAPHICS_KEYS: [(&str, &str); 9] = [
     ("media", "ffmpeg_dir"),
 ];
 
+#[cfg(target_os = "linux")]
+pub(crate) fn clear_managed_overlay(text: String, overlay: &str) -> String {
+    if ini_parse(&text)
+        .get("fs.romfs_overlay")
+        .is_some_and(|v| v == overlay)
+    {
+        remove_ini_key(&text, "fs", "romfs_overlay")
+    } else {
+        text
+    }
+}
+
 /// Remove one `section.key` line and leave the rest of the file byte-for-byte
 /// as it was, so a reset does not reorder or rewrite the game's own keys.
 fn remove_ini_key(text: &str, section: &str, key: &str) -> String {
@@ -9604,6 +9647,10 @@ pub fn play_needs_preparation(config: &crate::config::Config) -> bool {
     let Some(root) = root() else { return false };
     let exefs = Path::new(config.paths.exefs.trim());
     if crate::linux::needs_prepared_main(&root, exefs) {
+        return true;
+    }
+    let romfs = Path::new(config.paths.romfs.trim());
+    if romfs.exists() && !crate::linux::current_romfs(&root, romfs) {
         return true;
     }
     if !root.join("work/shaders/programs.bin").is_file() {
