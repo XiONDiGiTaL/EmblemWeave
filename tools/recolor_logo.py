@@ -42,14 +42,15 @@ DEFAULT_OUT = "assets/branding"
 MARGIN = 8
 THEME_ORDER = ("xion", "fe", "ember", "verdant", "frost", "arcade")
 
-# Target materials per theme. The three colours are chosen from the matching
-# Palette in apps/emblemweave/src/theme.rs (accent, light/ink and deep surface).
+# Target materials per theme, using the exact Palette tokens from
+# apps/emblemweave/src/theme.rs: `gold` for the light metal, `accent` for the
+# blue Weave letters, and `panel` / `surface` for the deep outline.
 THEMES = {
-    "fe": {"light": "#ead9a6", "accent": "#3466e0", "outline": "#0b1433"},
-    "ember": {"light": "#f1d1b1", "accent": "#f97316", "outline": "#3a0e0b"},
-    "verdant": {"light": "#d9c56a", "accent": "#10b981", "outline": "#04261a"},
-    "frost": {"light": "#e4f4ff", "accent": "#38bdf8", "outline": "#08283e"},
-    "arcade": {"light": "#ffd23f", "accent": "#ff2e97", "outline": "#15092f"},
+    "fe": {"light": "#d9b65a", "accent": "#2e5fd8", "outline": "#0d142a"},
+    "ember": {"light": "#f4c15a", "accent": "#f97316", "outline": "#1a0a08"},
+    "verdant": {"light": "#d9c56a", "accent": "#10b981", "outline": "#081a12"},
+    "frost": {"light": "#cfe3f2", "accent": "#38bdf8", "outline": "#0a1724"},
+    "arcade": {"light": "#ffd23f", "accent": "#ff2e97", "outline": "#150d2b"},
 }
 
 

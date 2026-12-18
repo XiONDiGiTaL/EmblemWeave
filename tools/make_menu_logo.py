@@ -95,7 +95,8 @@ inline constexpr char kLogoRgba[] =
 """
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8", newline="\n")
-    print(f"wrote {out.relative_to(ROOT)} ({px}x{px}, {len(data)} bytes) from {source.relative_to(ROOT)}")
+    shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
+    print(f"wrote {shown} ({px}x{px}, {len(data)} bytes) from {source.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

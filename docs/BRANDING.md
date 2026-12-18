@@ -33,17 +33,19 @@ and saturation and scales brightness relative to the master's brightness in
 that material. Highlights, bevels, outlines, shadows and the original alpha
 channel therefore stay intact. A flat colour filter is not used.
 
-| Theme | File | Light metal | Accent | Outline | Matching palette |
+| Theme | File | Light metal (`Palette.gold`) | Accent (`Palette.accent`) | Outline (deep surface token) | Palette owner |
 | --- | --- | --- | --- | --- | --- |
 | XiØN (default) | `logo-xion.png` | Master artwork, unchanged | Master artwork, unchanged | Master artwork, unchanged | `Scheme::Xion` in `apps/emblemweave/src/theme.rs` |
-| FE | `logo-fe.png` | `#EAD9A6` warm silver-gold | `#3466E0` royal blue | `#0B1433` deep royal navy | `Scheme::Fe`: gold highlight, royal-blue accent, dark blue surfaces |
-| Ember | `logo-ember.png` | `#F1D1B1` hot ash cream | `#F97316` ember orange | `#3A0E0B` oxblood steel | `Scheme::Ember`: ember accent and warm ash/silver body |
-| Verdant | `logo-verdant.png` | `#D9C56A` pale gold | `#10B981` emerald | `#04261A` deep forest | `Scheme::Verdant`: gold detail and emerald accent |
-| Frost | `logo-frost.png` | `#E4F4FF` ice white | `#38BDF8` glacier blue | `#08283E` deep midnight blue | `Scheme::Frost`: ice silver and glacier blue |
-| Arcade | `logo-arcade.png` | `#FFD23F` arcade yellow | `#FF2E97` hot pink | `#15092F` cabinet violet | `Scheme::Arcade`: yellow and hot-pink accents on violet |
+| FE | `logo-fe.png` | `#D9B65A` gold | `#2E5FD8` royal blue | `#0D142A` (`panel`) | `Scheme::Fe` |
+| Ember | `logo-ember.png` | `#F4C15A` gold | `#F97316` ember orange | `#1A0A08` (`panel`) | `Scheme::Ember` |
+| Verdant | `logo-verdant.png` | `#D9C56A` gold | `#10B981` emerald | `#081A12` (`panel`) | `Scheme::Verdant` |
+| Frost | `logo-frost.png` | `#CFE3F2` ice silver | `#38BDF8` glacier blue | `#0A1724` (`panel`) | `Scheme::Frost` |
+| Arcade | `logo-arcade.png` | `#FFD23F` arcade yellow | `#FF2E97` hot pink | `#150D2B` (`surface`) | `Scheme::Arcade` |
 
-Theme colours are taken from the existing `Palette` values in
-`apps/emblemweave/src/theme.rs`; no new interface palette is introduced.
+Every hex value is an existing `Palette` token in
+`apps/emblemweave/src/theme.rs`; no new interface palette is introduced. The
+`tools/recolor_logo.py` `THEMES` table holds the same values, and
+`tools/tests/test_branding_assets.py` checks them against `theme.rs`.
 
 ## Where each asset is consumed
 
@@ -80,8 +82,9 @@ Theme colours are taken from the existing `Palette` values in
 
 ## Regenerating the branding assets
 
-Run these commands from the repository root after changing a master image or a
-theme colour:
+The generators need Python 3 with Pillow and numpy
+(`python -m pip install pillow numpy`). Run these commands from the repository
+root after changing a master image or a theme colour:
 
 ```powershell
 python tools/recolor_logo.py
@@ -96,7 +99,8 @@ Then copy `assets/branding/icon-source.png` to `docs/branding/logo.png` and
 copy `assets/branding/logo-arcade.png` to `docs/branding/logo-arcade.png` if the
 emblem or arcade wordmark changed. Rebuild the launcher and the engine so the new `icon.ico`,
 `fefw.ico`, `fefw_logo_rgba.h` and Linux icons are compiled in, then recapture
-the documentation screenshots (`tools/capture_pages.ps1`). The tests in
+the documentation screenshots with `EmblemWeave.exe --page <name> --screenshot
+<file.png>` (one page per run). The tests in
 `tools/tests/test_branding_assets.py` verify the checked-in derivatives match
 the generator output and the expected dimensions, alpha, icon sizes and theme
 distinctness.
@@ -111,7 +115,7 @@ migration. The following copies cannot be changed by a commit alone:
 | GitHub release assets (`v0.1.47` Windows zip and Linux tarball) | Build and publish a new release with the branded launcher and engine; the existing 0.1.47 archives still contain the old icons and artwork |
 | GitHub repository `main` and source mirrors (GitLab, GitGud, SourceCraft, GitFlic, Disroot) | Push the `main` commit to each mirror through the project's authorized credentials/workflows |
 | Website `https://xiondigital.net/EmblemWeave/` and GitHub Pages | Deploy the updated `docs/` folder (`docs/branding/logo.png`, `logo-arcade.png`, screenshots) |
-| Cloudflare fallback Worker `emblemweave` (`https://emblemweave.xiondigital.workers.dev/`) | Deploy the updated `fallback/index.html` with `worker.js` and `release.json`; a commit alone does not update the Worker |
+| Cloudflare fallback Worker `emblemweave` (`https://emblemweave.xiondigital.workers.dev/`) | Deploy all four files from `fallback/` together: `index.html`, `emblem.webp`, `worker.js` and `release.json`; a commit alone does not update the Worker |
 | GitHub wiki (`ew-wiki` / `ew-wiki-publish` working copies) | The wiki Home page hotlinks `raw.githubusercontent.com/.../main/assets/branding/logo-xion.png`, so it updates after the `main` push; publish any other wiki text or images that show the old branding |
 | Third-party listings (RecompLauncher, Quiver Launcher) | Their cached icons/screenshots are controlled by those services; update through their listing tools if the new emblem should appear there |
 | Existing local installs and unpacked 0.1.47 downloads | Replace with the new build or package; `X:\EmblemWeave` is updated during delivery of this migration |

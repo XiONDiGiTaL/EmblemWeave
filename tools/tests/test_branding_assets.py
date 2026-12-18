@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -117,8 +119,33 @@ class BrandingAssetTests(unittest.TestCase):
                 self.assertEqual(image.size, (size, size), str(path))
                 self.assertEqual(image.mode, "RGBA", str(path))
 
-    def test_f1_menu_header_embeds_the_new_emblem(self):
-        header = (
+    def test_theme_recipes_use_theme_palette_tokens(self):
+        theme = (ROOT / "apps" / "emblemweave" / "src" / "theme.rs").read_text(encoding="utf-8")
+        blocks = {}
+        for name, arm in (("arcade", "Arcade"), ("fe", "Fe"), ("ember", "Ember"), ("verdant", "Verdant"), ("frost", "Frost")):
+            start = theme.index(f"Scheme::{arm} => Palette {{")
+            end = theme.index("logo: crate::logo::", start)
+            blocks[name] = theme[start:end]
+        tokens = {
+            "light": "gold",
+            "accent": "accent",
+            "outline": None,  # panel or surface, checked below
+        }
+        for name, recipe in recolor_logo.THEMES.items():
+            block = blocks[name]
+            for part, token in tokens.items():
+                value = recipe[part].lstrip("#").upper()
+                if token is None:
+                    expected = re.findall(r"(?:panel|surface): rgb\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\)", block)
+                    allowed = {"".join(m) for m in expected}
+                    self.assertIn(value, allowed, f"{name} outline {value} is not a panel/surface token")
+                else:
+                    match = re.search(rf"{token}: rgb\(0x([0-9A-F]{{2}}), 0x([0-9A-F]{{2}}), 0x([0-9A-F]{{2}})\)", block)
+                    self.assertIsNotNone(match, f"{name} has no {token} token")
+                    self.assertEqual(value, "".join(match.groups()), f"{name} {part} must match theme {token}")
+
+    def test_f1_menu_header_is_generated_from_the_emblem_master(self):
+        header_path = (
             ROOT
             / "engine"
             / "fefw-recomp"
@@ -126,13 +153,28 @@ class BrandingAssetTests(unittest.TestCase):
             / "games"
             / "fefw"
             / "fefw_logo_rgba.h"
-        ).read_text(encoding="utf-8")
+        )
+        header = header_path.read_text(encoding="utf-8")
         self.assertIn("assets/branding/icon-source.png", header)
-        self.assertIn("96x96", header)
-        self.assertIn("straight-alpha", header)
-        payload = header.split("kLogoRgba", 1)[1]
-        escapes = payload.count("\\x")
-        self.assertEqual(escapes, 96 * 96 * 4, "the header must hold 96x96 RGBA bytes")
+        self.assertIn("kLogoPx = 96", header)
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "fefw_logo_rgba.h"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "make_menu_logo.py"),
+                    "--out",
+                    str(target),
+                ],
+                check=True,
+                capture_output=True,
+                cwd=ROOT,
+            )
+            self.assertEqual(
+                target.read_text(encoding="utf-8"),
+                header,
+                "fefw_logo_rgba.h is stale: run python tools/make_menu_logo.py",
+            )
 
     def test_website_and_fallback_use_the_new_branding(self):
         docs = ROOT / "docs"
