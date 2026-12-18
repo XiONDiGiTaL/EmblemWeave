@@ -30,7 +30,7 @@ pub const DUPLICATE_NOTICE: &str = "Contains Add-Ons already present in your fil
 pub const MOD_NOTICE: &str =
     "This archive appears to contain a Mod. Please install it through the Mods page.";
 
-fn hex_bytes(bytes: &[u8]) -> String {
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -38,7 +38,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex_bytes(&Sha256::digest(bytes))
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file =
         std::fs::File::open(path).map_err(|e| format!("opening {}: {e}", path.display()))?;
     let mut h = Sha256::new();

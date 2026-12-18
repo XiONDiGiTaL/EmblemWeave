@@ -2911,6 +2911,71 @@ mod tests {
         assert!(!crate::linux::current_romfs(root, &other));
     }
 
+    /// Replacing a package in place with a same-size package and restoring the
+    /// old modification time must still invalidate the corpus and staged-shader
+    /// cache keys.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replacing_a_package_in_place_invalidates_the_shader_corpus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let package = root.join("game.nup");
+        write_overlay_nup(&package, &[("effect.bfsha", b"SHADER")]);
+        let (shaders, copied) = crate::engine::shader_romfs(root, &package).unwrap();
+        assert!(copied.is_some(), "the first package stages its shaders");
+        assert_eq!(
+            std::fs::read(shaders.join("effect.bfsha")).unwrap(),
+            b"SHADER"
+        );
+        let (_, reused) = crate::engine::shader_romfs(root, &package).unwrap();
+        assert!(
+            reused.is_none(),
+            "an unchanged package reuses its staged shaders"
+        );
+
+        let (corpus, _) = crate::linux::shader_paths(root);
+        std::fs::create_dir_all(&corpus).unwrap();
+        let stamp = corpus.join(".romfs");
+        let before = crate::engine::shader_source_id(&package);
+        std::fs::write(&stamp, &before).unwrap();
+        assert!(crate::linux::current_romfs(root, &package));
+
+        let old = std::fs::metadata(&package).unwrap();
+        let old_len = old.len();
+        let old_mtime = old.modified().unwrap();
+        write_overlay_nup(&package, &[("effect.bfsha", b"UPDATE")]);
+        let mut file = std::fs::File::options().write(true).open(&package).unwrap();
+        file.set_modified(old_mtime).unwrap();
+        drop(file);
+        let new = std::fs::metadata(&package).unwrap();
+        assert_eq!(
+            new.len(),
+            old_len,
+            "the replacement must keep the same size"
+        );
+        assert_eq!(
+            new.modified().unwrap(),
+            old_mtime,
+            "the replacement must keep the old timestamp"
+        );
+
+        let after = crate::engine::shader_source_id(&package);
+        assert_ne!(before, after, "the cache key ignored the package content");
+        assert!(
+            !crate::linux::current_romfs(root, &package),
+            "the old corpus stamp still looked current after the replacement"
+        );
+        let (shaders, copied) = crate::engine::shader_romfs(root, &package).unwrap();
+        assert!(
+            copied.is_some(),
+            "the changed package must copy its shaders again"
+        );
+        assert_eq!(
+            std::fs::read(shaders.join("effect.bfsha")).unwrap(),
+            b"UPDATE"
+        );
+    }
+
     /// A package replaced under the same path by one with the same packed count and the same total decompressed bytes must not reuse the
     /// overlay: the old key (path, count, bytes) matched this case, so the stale file was accepted and the engine read the old voice.
     #[test]

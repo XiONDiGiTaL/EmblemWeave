@@ -969,6 +969,7 @@ mod tests {
             ],
             dirs: vec![dir.clone(), dir],
             files: Vec::new(),
+            toc_sha256: [0; 32],
         };
         let found = best_romfs_package(&nup).expect("a RomFS package");
         assert_eq!(found.kind, PackageKind::Update);

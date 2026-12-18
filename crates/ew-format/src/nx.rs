@@ -373,6 +373,32 @@ impl Nx {
         &self.header
     }
 
+    /// A SHA-256 over the header metadata this reader verified, including the
+    /// catalog, manifest and block-index digests. A replaced archive with new
+    /// contents changes these digests without the payloads being read again.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        use sha2::Digest as _;
+        let h = &self.header;
+        let mut d = sha2::Sha256::new();
+        d.update(b"emblemweave-nx-fingerprint-1\0");
+        d.update(h.generation.to_le_bytes());
+        d.update(h.version.to_le_bytes());
+        d.update(h.archive_size.to_le_bytes());
+        d.update(h.catalog_offset.to_le_bytes());
+        d.update(h.catalog_size.to_le_bytes());
+        d.update(h.manifest_offset.to_le_bytes());
+        d.update(h.manifest_size.to_le_bytes());
+        d.update(h.block_index_offset.to_le_bytes());
+        d.update(h.block_count.to_le_bytes());
+        d.update(h.integrity_offset.to_le_bytes());
+        d.update(h.integrity_size.to_le_bytes());
+        d.update(h.check_size.to_le_bytes());
+        d.update(h.catalog_sha256);
+        d.update(h.manifest_sha256);
+        d.update(h.index_sha256);
+        d.finalize().into()
+    }
+
     pub fn applications(&self) -> &[Application] {
         &self.apps
     }
@@ -1147,6 +1173,29 @@ mod tests {
         let result = Nx::open(&p);
         let _ = std::fs::remove_file(&p);
         result
+    }
+
+    #[test]
+    fn the_fingerprint_tracks_the_archive_metadata() {
+        let before = Nx::open(&fixture("minimal_valid.nx"))
+            .unwrap()
+            .fingerprint();
+        let same = Nx::open(&fixture("minimal_valid.nx"))
+            .unwrap()
+            .fingerprint();
+        assert_eq!(before, same);
+        let other = Nx::open(&fixture("raw_only.nx")).unwrap().fingerprint();
+        assert_ne!(before, other);
+        let newer = patched_header("minimal_valid.nx", |h| {
+            h[216..224].copy_from_slice(&1u64.to_le_bytes())
+        });
+        let nx = open_bytes(&newer).expect("the patched header is valid");
+        assert_eq!(nx.header().generation, 1);
+        assert_ne!(
+            before,
+            nx.fingerprint(),
+            "the fingerprint ignored the header metadata"
+        );
     }
 
     #[test]

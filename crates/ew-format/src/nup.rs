@@ -118,6 +118,8 @@ pub struct Nup {
     pub packages: Vec<Package>,
     pub dirs: Vec<Directory>,
     pub files: Vec<FileEntry>,
+    /// The verified SHA-256 of the table of contents.
+    pub toc_sha256: [u8; 32],
 }
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
@@ -308,7 +310,16 @@ impl Nup {
             packages,
             dirs,
             files,
+            toc_sha256: digest,
         })
+    }
+
+    /// A fingerprint of the package contents. The TOC carries every file's
+    /// size and SHA-256 and was verified against the header when the package
+    /// was opened, so this changes when a package is replaced without reading
+    /// its multi-gigabyte payloads again.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        self.toc_sha256
     }
 
     /// The package holding the game program: an update when present (it

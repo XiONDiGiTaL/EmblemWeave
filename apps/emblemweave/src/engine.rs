@@ -3925,6 +3925,30 @@ fn shader_source_id(romfs: &Path) -> String {
     romfs.display().to_string()
 }
 
+/// The content changing can leave a file's path, length and modification time
+/// unchanged, so those fields alone are not a cache key. A `.nup` and `.nx`
+/// carry verified content digests; other files are hashed in full.
+#[cfg(target_os = "linux")]
+fn shader_file_content_id(path: &Path) -> String {
+    fn digest(kind: &str, bytes: &[u8; 32]) -> String {
+        format!("{kind}:{}", crate::dlc::hex_bytes(bytes))
+    }
+    if ew_format::nup::Nup::is_nup(path) {
+        if let Ok(nup) = ew_format::nup::Nup::open(path) {
+            return digest("nup", &nup.fingerprint());
+        }
+    }
+    if ew_format::nx::is_nx(path) {
+        if let Ok(nx) = ew_format::nx::Nx::open(path) {
+            return digest("nx", &nx.fingerprint());
+        }
+    }
+    match crate::dlc::sha256_file(path) {
+        Ok(hex) => format!("file:{hex}"),
+        Err(_) => "unreadable".to_string(),
+    }
+}
+
 /// All packages share the shader staging folder. Keep the source file in
 /// the cache key so switching games or replacing a package invalidates it.
 #[cfg(target_os = "linux")]
@@ -3937,7 +3961,8 @@ pub(crate) fn shader_source_id(romfs: &Path) -> String {
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |t| t.as_nanos());
-            return format!("{}|{}|{modified}", path.display(), meta.len());
+            let content = shader_file_content_id(&path);
+            return format!("{}|{}|{modified}|{content}", path.display(), meta.len());
         }
     }
     path.display().to_string()
