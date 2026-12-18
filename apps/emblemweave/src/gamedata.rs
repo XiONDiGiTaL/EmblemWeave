@@ -2861,6 +2861,56 @@ mod tests {
         std::fs::write(path, out).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_keeps_the_package_and_its_overlay_separate_from_shader_archives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let package = root.join("game.nup");
+        write_overlay_nup(
+            &package,
+            &[("voice.bin", b"VOICE"), ("effect.bfsha", b"SHADER")],
+        );
+        let run = root.join("play");
+        let ctx = crate::jobs::console(&crate::engine::PREPARE_STAGES);
+        crate::engine::romfs_folder_for_play(root, &package, &ctx).unwrap();
+        let (shaders, _) = crate::engine::shader_romfs(root, &package).unwrap();
+        assert!(shaders.join("effect.bfsha").is_file());
+        assert!(!shaders.join("voice.bin").exists());
+        let overlay = root.join("work/romfs-overlay");
+        assert_eq!(std::fs::read(overlay.join("voice.bin")).unwrap(), b"VOICE");
+        let mut config = crate::config::Config::default();
+        config.paths.exefs = root.display().to_string();
+        config.paths.romfs = package.display().to_string();
+        let read_ini = || std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
+        let ini = read_ini();
+        assert!(ini.contains(&format!("romfs = {}\n", package.display())));
+        let overlay_line = format!("romfs_overlay = {}", overlay.display());
+        assert!(ini.contains(&overlay_line));
+
+        config.paths.romfs = root.display().to_string();
+        crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
+        assert!(!read_ini().contains("romfs_overlay"));
+        config.paths.romfs = package.display().to_string();
+        crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
+        assert!(read_ini().contains(&overlay_line));
+
+        let (corpus, _) = crate::linux::shader_paths(root);
+        std::fs::create_dir_all(&corpus).unwrap();
+        std::fs::write(
+            corpus.join(".romfs"),
+            crate::engine::shader_source_id(&package),
+        )
+        .unwrap();
+        assert!(crate::linux::current_romfs(root, &package));
+        let other = root.join("update.nup");
+        write_overlay_nup(&other, &[("effect.bfsha", b"UPDATE")]);
+        let (second, _) = crate::engine::shader_romfs(root, &other).unwrap();
+        assert_eq!(shaders, second);
+        assert!(!crate::linux::current_romfs(root, &other));
+    }
+
     /// A package replaced under the same path by one with the same packed count and the same total decompressed bytes must not reuse the
     /// overlay: the old key (path, count, bytes) matched this case, so the stale file was accepted and the engine read the old voice.
     #[test]

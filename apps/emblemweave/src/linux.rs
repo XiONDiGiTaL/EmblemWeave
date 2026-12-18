@@ -567,10 +567,7 @@ fn ensure_shader_corpus(
     let unique = corpus.join("unique.tsv");
     let stamp = corpus.join(".romfs");
     let programs = root.join("work").join("shaders").join("programs.bin");
-    let romfs_id = std::fs::canonicalize(romfs)
-        .unwrap_or_else(|_| romfs.to_path_buf())
-        .display()
-        .to_string();
+    let romfs_id = crate::engine::shader_source_id(romfs);
     let current = unique.is_file()
         && programs.is_file()
         && std::fs::read_to_string(&stamp)
@@ -590,6 +587,12 @@ fn ensure_shader_corpus(
             "the shader corpus extractor is missing: {}",
             extractor.display()
         ));
+    }
+    // Only the extractor needs a directory. Invalidate the old stamp
+    // before overwriting the corpus in case extraction is interrupted.
+    let romfs = stage_shader_archives(ctx, root, romfs)?;
+    if stamp.exists() {
+        std::fs::remove_file(&stamp).map_err(|e| format!("removing {}: {e}", stamp.display()))?;
     }
     ctx.log(format!(
         "extracting the shader corpus from {} with {}",
@@ -655,6 +658,8 @@ fn translate_shaders(
     harness: &ShaderHarness,
     python: &Path,
 ) -> Result<crate::engine::ShaderReport, String> {
+    // The runtime needs the overlay even when the shader cache is current.
+    crate::engine::romfs_folder_for_play(root, romfs, ctx)?;
     let corpus = ensure_shader_corpus(ctx, root, exefs, main, romfs, python)?;
     let (_, spirv) = shader_paths(root);
     std::fs::create_dir_all(&spirv).map_err(|e| format!("creating {}: {e}", spirv.display()))?;
@@ -879,15 +884,7 @@ pub fn translate_missing_shaders(
     ctx.start(0);
     let prepared = prepare_exefs(ctx, root, exefs, &python)?;
     let harness = shader_harness(ctx, root)?;
-    let (romfs_dir, _) = crate::engine::shader_romfs(root, romfs)?;
-    let corpus = ensure_shader_corpus(
-        ctx,
-        root,
-        exefs,
-        &prepared.join("main"),
-        &romfs_dir,
-        &python,
-    )?;
+    let corpus = ensure_shader_corpus(ctx, root, exefs, &prepared.join("main"), romfs, &python)?;
     let (_, spirv) = shader_paths(root);
     let before = crate::engine::shader_report(&corpus, &spirv)?;
     if before.expected == 0 {
@@ -990,6 +987,21 @@ pub fn shader_tools_available(root: &Path) -> bool {
                 .is_file())
 }
 
+fn stage_shader_archives(
+    ctx: &crate::jobs::Ctx,
+    root: &Path,
+    romfs: &Path,
+) -> Result<PathBuf, String> {
+    let (romfs_dir, copied) = crate::engine::shader_romfs(root, romfs)?;
+    if let Some((files, bytes)) = copied {
+        ctx.log(format!(
+            "copied {files} shader archives ({:.1} GiB) out of the package: the shader extractor walks a folder, and a .nup or .nx is a file",
+            bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+        ));
+    }
+    Ok(romfs_dir)
+}
+
 /// The ExeFS the engine reads: the dump's modules with `main` written uncompressed. A compressed
 /// `main` is why a first start can exit in under a second, so it is prepared before the first
 /// Play as well as during a build. A package ships a prepared copy; this keeps it and only runs
@@ -1082,19 +1094,12 @@ pub fn prepare_first_play(
     );
 
     ctx.start(2);
-    let (romfs_dir, copied) = crate::engine::shader_romfs(root, romfs)?;
-    if let Some((files, bytes)) = copied {
-        ctx.log(format!(
-            "copied {files} shader archives ({:.1} GiB) out of the package: the shader extractor walks a folder, and a .nup or .nx is a file",
-            bytes as f64 / (1024.0 * 1024.0 * 1024.0)
-        ));
-    }
     let report = translate_shaders(
         ctx,
         root,
         exefs,
         &prepared.join("main"),
-        &romfs_dir,
+        romfs,
         &harness,
         &python,
     )?;
@@ -1112,7 +1117,7 @@ pub fn prepare_first_play(
     let run_dir = data.join("play");
     let mut config = crate::config::Config::default();
     config.paths.exefs = prepared.display().to_string();
-    config.paths.romfs = romfs_dir.display().to_string();
+    config.paths.romfs = romfs.display().to_string();
     if let Some(dlc) = dlc {
         config.paths.dlc = dlc.display().to_string();
     }
@@ -1200,22 +1205,7 @@ pub fn build_shaders_only(
     );
 
     ctx.start(6);
-    let (romfs_dir, copied) = crate::engine::shader_romfs(root, romfs)?;
-    if let Some((files, bytes)) = copied {
-        ctx.log(format!(
-            "copied {files} shader archives ({:.1} GiB) out of the package: the shader extractor walks a folder, and a .nup or .nx is a file",
-            bytes as f64 / (1024.0 * 1024.0 * 1024.0)
-        ));
-    }
-    let report = translate_shaders(
-        ctx,
-        root,
-        exefs,
-        &main_for_corpus,
-        &romfs_dir,
-        &harness,
-        &python,
-    )?;
+    let report = translate_shaders(ctx, root, exefs, &main_for_corpus, romfs, &harness, &python)?;
     ctx.end(
         6,
         StageStatus::Done,
@@ -1230,7 +1220,7 @@ pub fn build_shaders_only(
     let run_dir = data.join("play");
     let mut config = crate::config::Config::default();
     config.paths.exefs = exefs.display().to_string();
-    config.paths.romfs = romfs_dir.display().to_string();
+    config.paths.romfs = romfs.display().to_string();
     if let Some(dlc) = dlc {
         config.paths.dlc = dlc.display().to_string();
     }
@@ -1844,6 +1834,23 @@ pub fn ensure_run_config_native(
     Ok(())
 }
 
+pub(crate) fn current_romfs(root: &Path, romfs: &Path) -> bool {
+    let (corpus, _) = shader_paths(root);
+    std::fs::read_to_string(corpus.join(".romfs"))
+        .is_ok_and(|id| id == crate::engine::shader_source_id(romfs))
+}
+
+fn runtime_romfs(path: &Path) -> bool {
+    path.is_dir()
+        || (path.is_file() && (ew_format::nup::Nup::is_nup(path) || ew_format::nx::is_nx(path)))
+}
+
+fn runtime_overlay(root: &Path, romfs: &Path) -> Option<PathBuf> {
+    let overlay = root.join("work/romfs-overlay");
+    (romfs.is_file() && overlay.is_dir() && crate::gamedata::overlay_is_current(romfs, &overlay))
+        .then_some(overlay)
+}
+
 fn ensure_run_config_with(
     root: &Path,
     dir: &Path,
@@ -1859,7 +1866,7 @@ fn ensure_run_config_with(
     }
     let exefs = PathBuf::from(config.paths.exefs.trim());
     let romfs = PathBuf::from(config.paths.romfs.trim());
-    if !exefs.is_dir() || !romfs.is_dir() {
+    if !exefs.is_dir() || !runtime_romfs(&romfs) {
         return Err("Choose your extracted game folder on Game Setup first: the run configuration needs ExeFS and RomFS."
             .into());
     }
@@ -1879,7 +1886,7 @@ fn ensure_run_config_with(
     let text = format!(
         "; Written by EmblemWeave on Linux. {note}\n\
          [log]\npath = fefw.log\n\
-         [fs]\nexefs = {}\nromfs = {}\nsave_dir = {}\nmods = {}\n\
+         [fs]\nexefs = {}\nromfs = {}\n{}save_dir = {}\nmods = {}\n\
          [aoc]\ndir = {}\nexclude = {}\n\
          [nvn]\nshader_cache = {}\nbc7_cache = {}\n\
          [upscale]\nmode = off\n\
@@ -1890,6 +1897,9 @@ fn ensure_run_config_with(
          [engine]\nbuilt_by = {}\n",
         style(&exefs),
         style(&romfs),
+        runtime_overlay(root, &romfs)
+            .map(|p| format!("romfs_overlay = {}\n", style(&p)))
+            .unwrap_or_default(),
         style(&save),
         style(&mods),
         dlc,
@@ -1948,8 +1958,16 @@ fn rewrite_ini_paths_with(
     if exefs.is_dir() {
         text = set_ini_key(&text, "fs", "exefs", &style(&exefs));
     }
-    if romfs.is_dir() {
+    if runtime_romfs(&romfs) {
         text = set_ini_key(&text, "fs", "romfs", &style(&romfs));
+        if let Some(overlay) = runtime_overlay(root, &romfs) {
+            text = set_ini_key(&text, "fs", "romfs_overlay", &style(&overlay));
+        } else {
+            text = crate::engine::clear_managed_overlay(
+                text,
+                &style(&root.join("work/romfs-overlay")),
+            );
+        }
     }
     let dlc = PathBuf::from(config.paths.dlc.trim());
     if dlc.is_dir() {
