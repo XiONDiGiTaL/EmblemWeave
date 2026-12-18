@@ -1145,7 +1145,9 @@ impl Facts {
                 app.config.runtime.max_steps, app.config.runtime.heap_mib
             ));
             let live = crate::performance::runtime_status();
-            let st = live.clone().or_else(crate::performance::runtime_status_snapshot);
+            let st = live
+                .clone()
+                .or_else(crate::performance::runtime_status_snapshot);
             if let Some(st) = st {
                 let label = if live.is_some() { "Live" } else { "Last" };
                 r.push_str(&format!(

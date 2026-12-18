@@ -338,7 +338,9 @@ fn audio_performance_summary(app: &App) -> String {
         if a.eq { format!("on ({})", a.eq_preset) } else { "off".to_string() }
     );
     let live = crate::performance::runtime_status();
-    let st = live.clone().or_else(crate::performance::runtime_status_snapshot);
+    let st = live
+        .clone()
+        .or_else(crate::performance::runtime_status_snapshot);
     if let Some(st) = st {
         let label = if live.is_some() { "live" } else { "last" };
         s.push_str(&format!(

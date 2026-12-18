@@ -539,7 +539,10 @@ impl Graphics {
         };
 
         // Native effect and its parameters: allowlist the effect and clamp every value to the runtime's ranges.
-        if !matches!(self.postfx_effect.as_str(), "none" | "retro_crt" | "gameboy") {
+        if !matches!(
+            self.postfx_effect.as_str(),
+            "none" | "retro_crt" | "gameboy"
+        ) {
             self.postfx_effect = "none".into();
         }
         self.postfx_scanline_strength = clamp_unit(self.postfx_scanline_strength, 0.35);
@@ -1762,16 +1765,30 @@ mod tests {
         c.graphics.postfx_scanline_count = 720.0;
         c.graphics.postfx_contrast = 1.1;
         c.graphics.postfx_gameboy_block_size = 4.0;
-        c.graphics.vk_layers.insert("VK_LAYER_example".into(), "on".into());
+        c.graphics
+            .vk_layers
+            .insert("VK_LAYER_example".into(), "on".into());
         assert!(c.save_graphics_profile("CRT"));
-        assert!(!c.save_graphics_profile("   "), "empty profile names are refused");
+        assert!(
+            !c.save_graphics_profile("   "),
+            "empty profile names are refused"
+        );
 
         c.graphics = Graphics::default();
         assert_eq!(c.graphics.postfx_effect, "none");
-        assert!(c.apply_graphics_profile("crt"), "profile matching is case-insensitive");
+        assert!(
+            c.apply_graphics_profile("crt"),
+            "profile matching is case-insensitive"
+        );
         assert_eq!(c.graphics.postfx_effect, "retro_crt");
         assert_eq!(c.graphics.postfx_scanline_count, 720.0);
-        assert_eq!(c.graphics.vk_layers.get("VK_LAYER_example").map(String::as_str), Some("on"));
+        assert_eq!(
+            c.graphics
+                .vk_layers
+                .get("VK_LAYER_example")
+                .map(String::as_str),
+            Some("on")
+        );
         assert!(!c.apply_graphics_profile("missing"));
         assert!(c.delete_graphics_profile("CRT"));
         assert!(c.graphics_profiles.is_empty());
@@ -1781,7 +1798,9 @@ mod tests {
         c.graphics.postfx_effect = "bogus".into();
         c.graphics.postfx_scanline_count = 99999.0;
         c.graphics.postfx_gameboy_palette = 9;
-        c.graphics.vk_layers.insert("VK_LAYER_bad".into(), "bogus".into());
+        c.graphics
+            .vk_layers
+            .insert("VK_LAYER_bad".into(), "bogus".into());
         c.graphics.normalize();
         assert_eq!(c.graphics.postfx_effect, "none");
         assert_eq!(c.graphics.postfx_scanline_count, 1200.0);

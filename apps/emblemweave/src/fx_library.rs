@@ -144,7 +144,10 @@ impl FxEffect {
     }
 
     pub fn is_native(&self) -> bool {
-        matches!(self.compat, FxCompat::NativeControls | FxCompat::NativeEffect)
+        matches!(
+            self.compat,
+            FxCompat::NativeControls | FxCompat::NativeEffect
+        )
     }
 
     pub fn param(&self, name: &str) -> Option<&FxParam> {
@@ -302,11 +305,16 @@ fn lex(source: &str, macros: &HashMap<String, String>) -> Vec<Token> {
             }
             continue;
         }
-        if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit()) {
+        if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
+        {
             let start_line = line;
             let mut text = String::new();
             while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || ((chars[i] == '+' || chars[i] == '-') && !text.is_empty() && (text.ends_with('e') || text.ends_with('E'))))
+                && (chars[i].is_ascii_alphanumeric()
+                    || chars[i] == '.'
+                    || ((chars[i] == '+' || chars[i] == '-')
+                        && !text.is_empty()
+                        && (text.ends_with('e') || text.ends_with('E'))))
             {
                 text.push(chars[i]);
                 i += 1;
@@ -324,7 +332,10 @@ fn lex(source: &str, macros: &HashMap<String, String>) -> Vec<Token> {
         i += 1;
         if i < chars.len() {
             let pair: String = [c, chars[i]].iter().collect();
-            if matches!(pair.as_str(), "==" | "!=" | "<=" | ">=" | "&&" | "||" | "<<" | ">>" | "+=" | "-=" | "*=" | "/=") {
+            if matches!(
+                pair.as_str(),
+                "==" | "!=" | "<=" | ">=" | "&&" | "||" | "<<" | ">>" | "+=" | "-=" | "*=" | "/="
+            ) {
                 text = pair;
                 i += 1;
             }
@@ -347,9 +358,16 @@ struct Preprocessed {
     missing_include: bool,
 }
 
-fn preprocess(path: &Path, source: &str, out: &mut Preprocessed, depth: usize, seen: &mut BTreeSet<PathBuf>) {
+fn preprocess(
+    path: &Path,
+    source: &str,
+    out: &mut Preprocessed,
+    depth: usize,
+    seen: &mut BTreeSet<PathBuf>,
+) {
     if depth > 6 {
-        out.warnings.push("include depth exceeded (6); included files were not parsed".into());
+        out.warnings
+            .push("include depth exceeded (6); included files were not parsed".into());
         return;
     }
     let stripped = strip_comments(source);
@@ -370,7 +388,8 @@ fn preprocess(path: &Path, source: &str, out: &mut Preprocessed, depth: usize, s
                     ""
                 };
                 if name.is_empty() {
-                    out.warnings.push(format!("line {}: empty #include", idx + 1));
+                    out.warnings
+                        .push(format!("line {}: empty #include", idx + 1));
                     kept.push('\n');
                     continue;
                 }
@@ -384,11 +403,17 @@ fn preprocess(path: &Path, source: &str, out: &mut Preprocessed, depth: usize, s
                             }
                         }
                     } else {
-                        out.warnings.push(format!("line {}: include '{name}' could not be resolved", idx + 1));
+                        out.warnings.push(format!(
+                            "line {}: include '{name}' could not be resolved",
+                            idx + 1
+                        ));
                         out.missing_include = true;
                     }
                 } else {
-                    out.warnings.push(format!("line {}: include '{name}' not found beside the effect", idx + 1));
+                    out.warnings.push(format!(
+                        "line {}: include '{name}' not found beside the effect",
+                        idx + 1
+                    ));
                     out.missing_include = true;
                 }
                 kept.push('\n');
@@ -402,16 +427,31 @@ fn preprocess(path: &Path, source: &str, out: &mut Preprocessed, depth: usize, s
                 if !name.is_empty() && !name.contains('(') {
                     macros.insert(name.to_string(), value.to_string());
                 } else {
-                    out.warnings.push(format!("line {}: function-like #define is not evaluated by the native parser", idx + 1));
+                    out.warnings.push(format!(
+                        "line {}: function-like #define is not evaluated by the native parser",
+                        idx + 1
+                    ));
                 }
                 kept.push('\n');
                 continue;
             }
             // Keep conditional lines out of the token stream but report them: the native parser sees every branch.
-            if rest.starts_with("if") || rest.starts_with("else") || rest.starts_with("endif") || rest.starts_with("undef") {
-                out.warnings.push(format!("line {}: preprocessor directive '#{}' is not evaluated by the native parser", idx + 1, rest.split_whitespace().next().unwrap_or("")));
+            if rest.starts_with("if")
+                || rest.starts_with("else")
+                || rest.starts_with("endif")
+                || rest.starts_with("undef")
+            {
+                out.warnings.push(format!(
+                    "line {}: preprocessor directive '#{}' is not evaluated by the native parser",
+                    idx + 1,
+                    rest.split_whitespace().next().unwrap_or("")
+                ));
             } else {
-                out.warnings.push(format!("line {}: unsupported preprocessor directive '#{}'", idx + 1, rest.split_whitespace().next().unwrap_or("")));
+                out.warnings.push(format!(
+                    "line {}: unsupported preprocessor directive '#{}'",
+                    idx + 1,
+                    rest.split_whitespace().next().unwrap_or("")
+                ));
             }
             kept.push('\n');
             continue;
@@ -458,7 +498,12 @@ impl Parser {
     fn err(&mut self, message: impl Into<String>) {
         let line = self.line();
         let message = message.into();
-        if self.errors.len() < 16 && !self.errors.iter().any(|e| e.line == line && e.message == message) {
+        if self.errors.len() < 16
+            && !self
+                .errors
+                .iter()
+                .any(|e| e.line == line && e.message == message)
+        {
             self.errors.push(FxError { line, message });
         }
     }
@@ -467,7 +512,14 @@ impl Parser {
             true
         } else {
             let got = self.peek_text().to_string();
-            self.err(format!("expected {what}, found '{}'", if got.is_empty() { "end of file" } else { got.as_str() }));
+            self.err(format!(
+                "expected {what}, found '{}'",
+                if got.is_empty() {
+                    "end of file"
+                } else {
+                    got.as_str()
+                }
+            ));
             false
         }
     }
@@ -675,7 +727,10 @@ fn eval_expr(tokens: &[Token]) -> Option<f32> {
 fn parse_effect(path: &Path, source: &str) -> FxEffect {
     let mut effect = FxEffect {
         path: path.to_path_buf(),
-        name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "effect".into()),
+        name: path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "effect".into()),
         lines: source.lines().count(),
         ..Default::default()
     };
@@ -719,7 +774,11 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
     }
 
     let tokens = lex(&pp.text, &macros);
-    let mut p = Parser { tokens, at: 0, errors: Vec::new() };
+    let mut p = Parser {
+        tokens,
+        at: 0,
+        errors: Vec::new(),
+    };
     let mut functions: Vec<String> = Vec::new();
     let mut has_conditional_markers = false;
     while let Some(t) = p.peek().cloned() {
@@ -730,7 +789,10 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                 let name = match p.next() {
                     Some(n) if n.kind == Kind::Ident => n.text,
                     Some(n) => {
-                        p.err(format!("expected a uniform name after type '{ty}', found '{}'", n.text));
+                        p.err(format!(
+                            "expected a uniform name after type '{ty}', found '{}'",
+                            n.text
+                        ));
                         continue;
                     }
                     None => {
@@ -746,7 +808,11 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                 if !p.expect(";", "';' after uniform default") {
                     // keep going at the next token
                 }
-                let default_raw = default_tokens.iter().map(|x| x.text.clone()).collect::<Vec<_>>().join(" ");
+                let default_raw = default_tokens
+                    .iter()
+                    .map(|x| x.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 let default = eval_expr(&default_tokens).unwrap_or_else(|| {
                     if !default_raw.is_empty() && !matches!(ty.as_str(), "bool") {
                         effect.warnings.push(format!("uniform '{name}': default '{default_raw}' is not a numeric expression; using 0"));
@@ -777,7 +843,12 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                             param.items = value
                                 .iter()
                                 .filter(|x| x.kind == Kind::Str)
-                                .flat_map(|x| x.text.split('\0').map(|s| s.to_string()).filter(|s| !s.is_empty()))
+                                .flat_map(|x| {
+                                    x.text
+                                        .split('\0')
+                                        .map(|s| s.to_string())
+                                        .filter(|s| !s.is_empty())
+                                })
                                 .collect();
                         }
                         _ => {}
@@ -789,12 +860,18 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                 let kind = t.text.clone();
                 p.at += 1;
                 let name = p.next().map(|x| x.text).unwrap_or_default();
-                let semantic = if p.eat(":") { p.next().map(|x| x.text).unwrap_or_default() } else { String::new() };
+                let semantic = if p.eat(":") {
+                    p.next().map(|x| x.text).unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 if !p.eat(";") {
                     p.skip_statement();
                 }
                 if kind == "texture3D" {
-                    effect.warnings.push(format!("texture3D '{name}': only 2D textures are modeled by the native parser"));
+                    effect.warnings.push(format!(
+                        "texture3D '{name}': only 2D textures are modeled by the native parser"
+                    ));
                 }
                 if semantic.eq_ignore_ascii_case("DEPTH") {
                     effect.depth_textures.push(name);
@@ -813,7 +890,10 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
             }
             "technique" => {
                 p.at += 1;
-                let name = p.next().map(|x| x.text).unwrap_or_else(|| "technique".into());
+                let name = p
+                    .next()
+                    .map(|x| x.text)
+                    .unwrap_or_else(|| "technique".into());
                 let annotations = p.parse_annotations();
                 let mut tech = FxTechnique {
                     name: name.clone(),
@@ -843,7 +923,9 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                         "pass" => {
                             p.at += 1;
                             let mut pass = FxPass::default();
-                            if p.peek().is_some_and(|t| t.kind == Kind::Ident) && p.peek_text() != "pass" {
+                            if p.peek().is_some_and(|t| t.kind == Kind::Ident)
+                                && p.peek_text() != "pass"
+                            {
                                 pass.name = p.next().map(|t| t.text).unwrap_or_default();
                             }
                             let _pass_annotations = p.parse_annotations();
@@ -870,11 +952,20 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                                             let _ = p.eat("=");
                                             let value = p.expression_until(&[";", "}"]);
                                             p.eat(";");
-                                            let val = value.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
+                                            let val = value
+                                                .iter()
+                                                .map(|t| t.text.clone())
+                                                .collect::<Vec<_>>()
+                                                .join(" ");
                                             match key.to_lowercase().as_str() {
                                                 "pixelshader" => pass.pixel_shader = val,
                                                 "vertexshader" => pass.vertex_shader = val,
-                                                "blendenable" => pass.blend_enable = Some(val.trim() != "0" && !val.eq_ignore_ascii_case("false")),
+                                                "blendenable" => {
+                                                    pass.blend_enable = Some(
+                                                        val.trim() != "0"
+                                                            && !val.eq_ignore_ascii_case("false"),
+                                                    )
+                                                }
                                                 "rendertarget" => pass.render_target = val,
                                                 _ => {}
                                             }
@@ -956,7 +1047,9 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
                 NativeEffect::RetroCrt | NativeEffect::GameBoy => FxCompat::NativeEffect,
             };
             effect.summary = match map {
-                NativeEffect::Vivid => "Native controls: maps to contrast, saturation and black level".into(),
+                NativeEffect::Vivid => {
+                    "Native controls: maps to contrast, saturation and black level".into()
+                }
                 NativeEffect::RetroCrt => "Native effect: Retro CRT single-pass port".into(),
                 NativeEffect::GameBoy => "Native effect: Game Boy single-pass port".into(),
             };
@@ -983,14 +1076,21 @@ fn parse_effect(path: &Path, source: &str) -> FxEffect {
             effect.params.len()
         );
         if !effect.depth_textures.is_empty() {
-            effect.warnings.push("reads a DEPTH texture; external layers need depth access configured for the game".into());
+            effect.warnings.push(
+                "reads a DEPTH texture; external layers need depth access configured for the game"
+                    .into(),
+            );
         }
         if effect.pass_count() > 1 {
-            effect.warnings.push("multi-pass effect: needs an external ReShade-FX-capable layer".into());
+            effect
+                .warnings
+                .push("multi-pass effect: needs an external ReShade-FX-capable layer".into());
         }
     }
     if effect.params.is_empty() && effect.is_native() {
-        effect.warnings.push("no uniforms parsed; defaults are used".into());
+        effect
+            .warnings
+            .push("no uniforms parsed; defaults are used".into());
     }
     if effect.errors.is_empty() && effect.techniques.is_empty() && effect.native_map.is_none() {
         if effect.warnings.is_empty() {
@@ -1005,7 +1105,11 @@ fn classify_known(effect: &FxEffect, functions: &[String]) -> Option<NativeEffec
     // scanning raw comments or string literals mislabels unrelated shaders that merely
     // mention the same words.
     let file_name = effect.name.to_ascii_lowercase();
-    let tech_names: Vec<String> = effect.techniques.iter().map(|t| t.name.to_ascii_lowercase()).collect();
+    let tech_names: Vec<String> = effect
+        .techniques
+        .iter()
+        .map(|t| t.name.to_ascii_lowercase())
+        .collect();
     let shader_names: Vec<String> = effect
         .techniques
         .iter()
@@ -1033,13 +1137,19 @@ fn classify_known(effect: &FxEffect, functions: &[String]) -> Option<NativeEffec
 /// Parses one `.fx` file. Unreadable files come back as an effect with an Error
 /// report, never as a panic. File size is bounded to 512 KiB.
 pub fn parse_file(path: &Path) -> FxEffect {
-    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "effect".into());
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "effect".into());
     match std::fs::metadata(path) {
         Ok(meta) if meta.len() > 512 * 1024 => FxEffect {
             path: path.to_path_buf(),
             name: name.clone(),
             compat: FxCompat::Error,
-            errors: vec![FxError { line: 0, message: "effect is larger than 512 KiB; inspection was refused".into() }],
+            errors: vec![FxError {
+                line: 0,
+                message: "effect is larger than 512 KiB; inspection was refused".into(),
+            }],
             summary: "Parse error: file too large".into(),
             ..Default::default()
         },
@@ -1047,7 +1157,10 @@ pub fn parse_file(path: &Path) -> FxEffect {
             path: path.to_path_buf(),
             name: name.clone(),
             compat: FxCompat::Error,
-            errors: vec![FxError { line: 0, message: format!("cannot read effect: {e}") }],
+            errors: vec![FxError {
+                line: 0,
+                message: format!("cannot read effect: {e}"),
+            }],
             summary: "Parse error: unreadable".into(),
             ..Default::default()
         },
@@ -1057,7 +1170,10 @@ pub fn parse_file(path: &Path) -> FxEffect {
                 path: path.to_path_buf(),
                 name,
                 compat: FxCompat::Error,
-                errors: vec![FxError { line: 0, message: format!("effect is not valid UTF-8 text: {e}") }],
+                errors: vec![FxError {
+                    line: 0,
+                    message: format!("effect is not valid UTF-8 text: {e}"),
+                }],
                 summary: "Parse error: unreadable text".into(),
                 ..Default::default()
             },
@@ -1133,9 +1249,11 @@ pub fn discover_in(roots: &[PathBuf]) -> Vec<FxEffect> {
             FxCompat::Unsupported => 3,
             FxCompat::Error => 4,
         };
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        rank(a).cmp(&rank(b)).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
     effects
 }
@@ -1183,23 +1301,67 @@ pub fn apply_native_defaults(effect: &FxEffect, g: &mut crate::config::Graphics)
     match map {
         NativeEffect::Vivid => {
             g.postfx_effect = "none".into();
-            g.postfx_contrast = effect.param("Contrast").map(|p| p.default).unwrap_or(1.06).clamp(0.5, 1.5);
-            g.postfx_saturation = effect.param("Saturation").map(|p| p.default).unwrap_or(1.18).clamp(0.0, 2.0);
-            g.postfx_black = effect.param("BlackPoint").map(|p| p.default).unwrap_or(-0.015).clamp(-0.5, 0.25);
+            g.postfx_contrast = effect
+                .param("Contrast")
+                .map(|p| p.default)
+                .unwrap_or(1.06)
+                .clamp(0.5, 1.5);
+            g.postfx_saturation = effect
+                .param("Saturation")
+                .map(|p| p.default)
+                .unwrap_or(1.18)
+                .clamp(0.0, 2.0);
+            g.postfx_black = effect
+                .param("BlackPoint")
+                .map(|p| p.default)
+                .unwrap_or(-0.015)
+                .clamp(-0.5, 0.25);
         }
         NativeEffect::RetroCrt => {
             g.postfx_effect = "retro_crt".into();
-            g.postfx_scanline_strength = effect.param("ScanlineStrength").map(|p| p.default).unwrap_or(0.35).clamp(0.0, 1.0);
-            g.postfx_scanline_count = effect.param("ScanlineCount").map(|p| p.default).unwrap_or(480.0).clamp(180.0, 1200.0);
-            g.postfx_mask_strength = effect.param("MaskStrength").map(|p| p.default).unwrap_or(0.12).clamp(0.0, 1.0);
-            g.postfx_vignette = effect.param("Vignette").map(|p| p.default).unwrap_or(0.22).clamp(0.0, 1.0);
-            g.postfx_glow = effect.param("Glow").map(|p| p.default).unwrap_or(0.12).clamp(0.0, 1.0);
+            g.postfx_scanline_strength = effect
+                .param("ScanlineStrength")
+                .map(|p| p.default)
+                .unwrap_or(0.35)
+                .clamp(0.0, 1.0);
+            g.postfx_scanline_count = effect
+                .param("ScanlineCount")
+                .map(|p| p.default)
+                .unwrap_or(480.0)
+                .clamp(180.0, 1200.0);
+            g.postfx_mask_strength = effect
+                .param("MaskStrength")
+                .map(|p| p.default)
+                .unwrap_or(0.12)
+                .clamp(0.0, 1.0);
+            g.postfx_vignette = effect
+                .param("Vignette")
+                .map(|p| p.default)
+                .unwrap_or(0.22)
+                .clamp(0.0, 1.0);
+            g.postfx_glow = effect
+                .param("Glow")
+                .map(|p| p.default)
+                .unwrap_or(0.12)
+                .clamp(0.0, 1.0);
         }
         NativeEffect::GameBoy => {
             g.postfx_effect = "gameboy".into();
-            g.postfx_gameboy_palette = effect.param("Palette").map(|p| p.default.round() as u32).unwrap_or(0).min(1);
-            g.postfx_gameboy_dither = effect.param("Dither").map(|p| p.default).unwrap_or(0.75).clamp(0.0, 1.0);
-            g.postfx_gameboy_block_size = effect.param("BlockSize").map(|p| p.default).unwrap_or(2.0).clamp(1.0, 8.0);
+            g.postfx_gameboy_palette = effect
+                .param("Palette")
+                .map(|p| p.default.round() as u32)
+                .unwrap_or(0)
+                .min(1);
+            g.postfx_gameboy_dither = effect
+                .param("Dither")
+                .map(|p| p.default)
+                .unwrap_or(0.75)
+                .clamp(0.0, 1.0);
+            g.postfx_gameboy_block_size = effect
+                .param("BlockSize")
+                .map(|p| p.default)
+                .unwrap_or(2.0)
+                .clamp(1.0, 8.0);
         }
     }
     true
@@ -1213,9 +1375,23 @@ pub fn is_active(effect: &FxEffect, g: &crate::config::Graphics) -> bool {
         Some(NativeEffect::GameBoy) => g.postfx_effect == "gameboy",
         Some(NativeEffect::Vivid) => {
             g.postfx_effect == "none"
-                && (g.postfx_contrast - effect.param("Contrast").map(|p| p.default).unwrap_or(1.06)).abs() < 0.01
-                && (g.postfx_saturation - effect.param("Saturation").map(|p| p.default).unwrap_or(1.18)).abs() < 0.01
-                && (g.postfx_black - effect.param("BlackPoint").map(|p| p.default).unwrap_or(-0.015)).abs() < 0.002
+                && (g.postfx_contrast - effect.param("Contrast").map(|p| p.default).unwrap_or(1.06))
+                    .abs()
+                    < 0.01
+                && (g.postfx_saturation
+                    - effect
+                        .param("Saturation")
+                        .map(|p| p.default)
+                        .unwrap_or(1.18))
+                .abs()
+                    < 0.01
+                && (g.postfx_black
+                    - effect
+                        .param("BlackPoint")
+                        .map(|p| p.default)
+                        .unwrap_or(-0.015))
+                .abs()
+                    < 0.002
         }
         None => false,
     }
@@ -1255,7 +1431,10 @@ mod tests {
         assert_eq!(fx.textures, vec!["BackBufferTex"]);
         assert_eq!(fx.params.len(), 3);
         let sat = fx.param("Saturation").unwrap();
-        assert_eq!((sat.min, sat.max, sat.step), (Some(0.0), Some(2.0), Some(0.01)));
+        assert_eq!(
+            (sat.min, sat.max, sat.step),
+            (Some(0.0), Some(2.0), Some(0.01))
+        );
         assert!((sat.default - 1.18).abs() < 0.001);
         assert_eq!(sat.label, "Saturation");
         assert!(sat.tooltip.contains("vivid"));
@@ -1271,7 +1450,13 @@ mod tests {
         )
         .unwrap();
         let fx = parse_file(&path);
-        assert_eq!(fx.compat, FxCompat::NeedsExternalLayer, "{:?} {:?}", fx.errors, fx.warnings);
+        assert_eq!(
+            fx.compat,
+            FxCompat::NeedsExternalLayer,
+            "{:?} {:?}",
+            fx.errors,
+            fx.warnings
+        );
         assert_eq!(fx.native_map, None);
     }
 
@@ -1351,7 +1536,13 @@ technique Second < ui_label = "Second look"; > {
         )
         .unwrap();
         let fx = parse_file(&path);
-        assert_eq!(fx.compat, FxCompat::NeedsExternalLayer, "{:?} {:?}", fx.errors, fx.warnings);
+        assert_eq!(
+            fx.compat,
+            FxCompat::NeedsExternalLayer,
+            "{:?} {:?}",
+            fx.errors,
+            fx.warnings
+        );
         assert_eq!(fx.native_map, None);
         assert_eq!(fx.params.len(), 2);
         assert!((fx.param("Amount").unwrap().default - 0.5).abs() < 0.001);
@@ -1401,7 +1592,11 @@ technique Second < ui_label = "Second look"; > {
     #[test]
     fn include_relative_file_is_read_and_unknown_declarations_are_tolerated() {
         let dir = tmp("include-ok");
-        std::fs::write(dir.join("Common.fxh"), "uniform float FromHeader < ui_min = 0; ui_max = 4; > = 2;\n").unwrap();
+        std::fs::write(
+            dir.join("Common.fxh"),
+            "uniform float FromHeader < ui_min = 0; ui_max = 4; > = 2;\n",
+        )
+        .unwrap();
         let path = dir.join("WithHeader.fx");
         std::fs::write(
             &path,
@@ -1412,7 +1607,11 @@ technique Second < ui_label = "Second look"; > {
         assert_eq!(fx.compat, FxCompat::NeedsExternalLayer, "{:?}", fx.errors);
         assert!(fx.errors.is_empty(), "{:?}", fx.errors);
         assert!(fx.includes.contains(&"Common.fxh".to_string()));
-        assert!(fx.params.iter().any(|p| p.name == "FromHeader"), "included declarations are parsed: {:?}", fx.params);
+        assert!(
+            fx.params.iter().any(|p| p.name == "FromHeader"),
+            "included declarations are parsed: {:?}",
+            fx.params
+        );
         assert!(fx.params.iter().any(|p| p.name == "Local"));
     }
 
@@ -1420,7 +1619,11 @@ technique Second < ui_label = "Second look"; > {
     fn broken_effect_reports_error_with_line_and_is_isolated() {
         let dir = tmp("broken");
         let path = dir.join("Broken.fx");
-        std::fs::write(&path, "uniform float A = 1;\ntechnique T {\n pass { PixelShader = PS; }\n").unwrap();
+        std::fs::write(
+            &path,
+            "uniform float A = 1;\ntechnique T {\n pass { PixelShader = PS; }\n",
+        )
+        .unwrap();
         let fx = parse_file(&path);
         assert_eq!(fx.compat, FxCompat::Error);
         assert!(!fx.errors.is_empty());
@@ -1429,11 +1632,19 @@ technique Second < ui_label = "Second look"; > {
 
         // An invalid file does not stop discovery of the valid shipped effects or the sibling effect.
         let good = dir.join("Good.fx");
-        std::fs::write(&good, "uniform float A = 1;\ntechnique Good { pass { PixelShader = PS; } }\n").unwrap();
+        std::fs::write(
+            &good,
+            "uniform float A = 1;\ntechnique Good { pass { PixelShader = PS; } }\n",
+        )
+        .unwrap();
         let found = discover_in(&[dir]);
         assert_eq!(found.len(), 2);
-        assert!(found.iter().any(|e| e.name == "Broken" && e.compat == FxCompat::Error));
-        assert!(found.iter().any(|e| e.name == "Good" && e.compat == FxCompat::NeedsExternalLayer));
+        assert!(found
+            .iter()
+            .any(|e| e.name == "Broken" && e.compat == FxCompat::Error));
+        assert!(found
+            .iter()
+            .any(|e| e.name == "Good" && e.compat == FxCompat::NeedsExternalLayer));
     }
 
     #[test]
@@ -1444,7 +1655,10 @@ technique Second < ui_label = "Second look"; > {
         let fx = parse_file(&path);
         assert!(fx.errors.is_empty(), "{:?}", fx.errors);
         assert_eq!(fx.param("A").unwrap().default, 0.0);
-        assert!(fx.warnings.iter().any(|w| w.contains("not a numeric expression")));
+        assert!(fx
+            .warnings
+            .iter()
+            .any(|w| w.contains("not a numeric expression")));
     }
 
     #[test]
@@ -1468,8 +1682,16 @@ technique Second < ui_label = "Second look"; > {
     fn discovery_finds_fx_files_and_dedupes_across_roots() {
         let dir = tmp("discover");
         std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("A.fx"), "technique A { pass { PixelShader = PS; } }\n").unwrap();
-        std::fs::write(dir.join("sub").join("B.fx"), "technique B { pass { PixelShader = PS; } }\n").unwrap();
+        std::fs::write(
+            dir.join("A.fx"),
+            "technique A { pass { PixelShader = PS; } }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("sub").join("B.fx"),
+            "technique B { pass { PixelShader = PS; } }\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("notes.txt"), "not an effect").unwrap();
         let fx = discover_in(&[dir.clone(), dir.clone()]);
         assert_eq!(fx.len(), 2);

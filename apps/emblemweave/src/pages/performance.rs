@@ -146,13 +146,14 @@ fn runtime(
         return;
     };
     let audio_issues = s.audio_has_issues();
-    let tone = if s.bottleneck.contains("VRAM") || s.bottleneck.contains("compilation") || audio_issues {
-        Tone::Warn
-    } else if s.bottleneck.contains("No dominant") {
-        Tone::Ok
-    } else {
-        Tone::Accent
-    };
+    let tone =
+        if s.bottleneck.contains("VRAM") || s.bottleneck.contains("compilation") || audio_issues {
+            Tone::Warn
+        } else if s.bottleneck.contains("No dominant") {
+            Tone::Ok
+        } else {
+            Tone::Accent
+        };
     widgets::status_line(
         ui,
         p,
@@ -201,7 +202,11 @@ fn runtime(
                 ui,
                 p,
                 &format!("Underruns  {}", s.audio_underruns),
-                if s.audio_underruns > 0 { Tone::Warn } else { Tone::Neutral },
+                if s.audio_underruns > 0 {
+                    Tone::Warn
+                } else {
+                    Tone::Neutral
+                },
             );
             if s.audio_dropped_frames > 0 {
                 widgets::pill(

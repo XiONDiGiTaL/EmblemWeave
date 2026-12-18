@@ -1839,7 +1839,8 @@ fn fit_for(text: &str, native_linux: bool) -> i32 {
     if t.contains("contents/0") {
         n -= 2;
     }
-    if !native_linux && (bracketed("windows") || pair("for", "windows") || pair("windows", "build")) {
+    if !native_linux && (bracketed("windows") || pair("for", "windows") || pair("windows", "build"))
+    {
         n += 2;
     }
     n

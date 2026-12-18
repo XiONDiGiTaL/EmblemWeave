@@ -292,18 +292,8 @@ fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
             widgets::pill(ui, p, &format!("Frames  {}", s.frames), Tone::Neutral);
-            widgets::pill(
-                ui,
-                p,
-                &format!("CPU  {:.2} ms", s.cpu_ms),
-                Tone::Neutral,
-            );
-            widgets::pill(
-                ui,
-                p,
-                &format!("GPU  {:.2} ms", s.gpu_ms),
-                Tone::Neutral,
-            );
+            widgets::pill(ui, p, &format!("CPU  {:.2} ms", s.cpu_ms), Tone::Neutral);
+            widgets::pill(ui, p, &format!("GPU  {:.2} ms", s.gpu_ms), Tone::Neutral);
             if !s.audio_sink.is_empty() {
                 widgets::pill(
                     ui,
@@ -324,16 +314,27 @@ fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
                     ui,
                     p,
                     &format!("Audio underruns  {}", s.audio_underruns),
-                    if s.audio_underruns > 0 { Tone::Warn } else { Tone::Neutral },
+                    if s.audio_underruns > 0 {
+                        Tone::Warn
+                    } else {
+                        Tone::Neutral
+                    },
                 );
                 widgets::pill(
                     ui,
                     p,
                     &format!("Audio dropped  {}", s.audio_dropped_frames),
-                    if s.audio_dropped_frames > 0 { Tone::Warn } else { Tone::Neutral },
+                    if s.audio_dropped_frames > 0 {
+                        Tone::Warn
+                    } else {
+                        Tone::Neutral
+                    },
                 );
             }
-            if !s.audio_sink.is_empty() || s.audio_slow_dsp_frames > 0 || s.audio_longest_dsp_ms > 0.0 {
+            if !s.audio_sink.is_empty()
+                || s.audio_slow_dsp_frames > 0
+                || s.audio_longest_dsp_ms > 0.0
+            {
                 let dsp_warn = s.audio_dsp_is_slow();
                 widgets::pill(
                     ui,
@@ -354,11 +355,7 @@ fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
         } else {
             "Refreshed once a second by the game runtime. Queue values come from the active host audio sink; underruns, drops and slow DSP frames are cumulative for the session. A slow DSP frame takes more than 15 ms."
         };
-        ui.label(
-            crate::i18n::text(note)
-                .size(11.5)
-                .color(p.muted),
-        );
+        ui.label(crate::i18n::text(note).size(11.5).color(p.muted));
     });
 }
 

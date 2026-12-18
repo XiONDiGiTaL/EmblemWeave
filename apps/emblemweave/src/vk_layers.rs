@@ -149,7 +149,11 @@ fn classify(name: &str, description: &str, library: &str) -> (Kind, &'static str
     if hay.contains("obs") && hay.contains("hook") {
         return (Kind::Capture, "OBS game capture");
     }
-    if hay.contains("validation") || hay.contains("api_dump") || hay.contains("gfxreconstruct") || hay.contains("renderdoc") {
+    if hay.contains("validation")
+        || hay.contains("api_dump")
+        || hay.contains("gfxreconstruct")
+        || hay.contains("renderdoc")
+    {
         return (Kind::Diagnostics, "Vulkan diagnostics");
     }
     (Kind::Other, "")
@@ -283,7 +287,10 @@ fn enabled_by_env(layer: &Layer, env: &BTreeMap<String, String>) -> bool {
         return true;
     }
     if let Some(list) = env.get("VK_INSTANCE_LAYERS") {
-        if list.split(instance_layers_sep()).any(|s| s.trim() == layer.name) {
+        if list
+            .split(instance_layers_sep())
+            .any(|s| s.trim() == layer.name)
+        {
             return true;
         }
     }
@@ -429,9 +436,9 @@ pub fn scan_in(
             ),
         });
     }
-    let active_overlay = layers
-        .iter()
-        .any(|l| l.kind == Kind::Overlay && l.active && l.name.to_ascii_lowercase().contains("steam"));
+    let active_overlay = layers.iter().any(|l| {
+        l.kind == Kind::Overlay && l.active && l.name.to_ascii_lowercase().contains("steam")
+    });
     if active_overlay && !active_post.is_empty() {
         conflicts.push(Conflict {
             severity: Severity::Warning,
@@ -484,7 +491,8 @@ pub fn manifest_dirs() -> Vec<PathBuf> {
         push(d.join("vulkan/implicit_layer.d"));
         push(d.join("vulkan/explicit_layer.d"));
     }
-    let data_dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let data_dirs =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
     for part in data_dirs.split(':').filter(|s| !s.is_empty()) {
         push(PathBuf::from(part).join("vulkan/implicit_layer.d"));
         push(PathBuf::from(part).join("vulkan/explicit_layer.d"));
@@ -610,7 +618,10 @@ pub fn launch_env(report: &Report, modes: &BTreeMap<String, String>) -> Vec<(Str
     }
     if changed_paths {
         if let Ok(joined) = std::env::join_paths(&add_paths) {
-            out.push(("VK_ADD_LAYER_PATH".into(), joined.to_string_lossy().into_owned()));
+            out.push((
+                "VK_ADD_LAYER_PATH".into(),
+                joined.to_string_lossy().into_owned(),
+            ));
         }
     }
     out
@@ -655,7 +666,14 @@ mod tests {
         dir
     }
 
-    fn write_manifest(dir: &Path, file: &str, name: &str, kind: &str, lib: &str, extra: &str) -> PathBuf {
+    fn write_manifest(
+        dir: &Path,
+        file: &str,
+        name: &str,
+        kind: &str,
+        lib: &str,
+        extra: &str,
+    ) -> PathBuf {
         let path = dir.join(file);
         let text = format!(
             "{{\"file_format_version\":\"1.0.0\",\"layer\":{{\"name\":\"{name}\",\"type\":\"{kind}\",\"library_path\":\"{lib}\",\"description\":\"{name} layer\"{extra}}}}}"
@@ -669,18 +687,43 @@ mod tests {
         let dir = scratch("parse");
         let lib = dir.join("libvkbasalt.so");
         std::fs::write(&lib, b"not a real library").unwrap();
-        write_manifest(&dir, "vkbasalt.json", "VK_LAYER_VKBASALT_post_processing", "implicit", "libvkbasalt.so", "");
-        write_manifest(&dir, "missing.json", "VK_LAYER_reshade_1", "implicit", "libreshade.so", "");
+        write_manifest(
+            &dir,
+            "vkbasalt.json",
+            "VK_LAYER_VKBASALT_post_processing",
+            "implicit",
+            "libvkbasalt.so",
+            "",
+        );
+        write_manifest(
+            &dir,
+            "missing.json",
+            "VK_LAYER_reshade_1",
+            "implicit",
+            "libreshade.so",
+            "",
+        );
         let report = scan_in(&[dir], &BTreeMap::new(), &BTreeMap::new());
         assert_eq!(report.layers.len(), 2);
-        let basalt = report.layers.iter().find(|l| l.name.contains("VKBASALT")).unwrap();
+        let basalt = report
+            .layers
+            .iter()
+            .find(|l| l.name.contains("VKBASALT"))
+            .unwrap();
         assert_eq!(basalt.kind, Kind::PostProcess);
         assert!(basalt.active);
         assert!(!basalt.library_missing);
-        let reshade = report.layers.iter().find(|l| l.name.contains("reshade")).unwrap();
+        let reshade = report
+            .layers
+            .iter()
+            .find(|l| l.name.contains("reshade"))
+            .unwrap();
         assert!(reshade.library_missing);
         assert!(!reshade.active);
-        assert!(report.conflicts.iter().any(|c| c.severity == Severity::Error && c.title.contains("reshade")));
+        assert!(report
+            .conflicts
+            .iter()
+            .any(|c| c.severity == Severity::Error && c.title.contains("reshade")));
     }
 
     #[test]
@@ -696,10 +739,10 @@ mod tests {
             ",\"enable_environment\":{\"ENABLE_VKBASALT\":\"1\"},\"disable_environment\":{\"DISABLE_VKBASALT\":\"1\"}",
         );
         let mut env = BTreeMap::new();
-        let r = scan_in(&[dir.clone()], &env, &BTreeMap::new());
+        let r = scan_in(std::slice::from_ref(&dir), &env, &BTreeMap::new());
         assert!(!r.layers[0].active, "enable_environment must be set");
         env.insert("ENABLE_VKBASALT".into(), "1".into());
-        let r = scan_in(&[dir.clone()], &env, &BTreeMap::new());
+        let r = scan_in(std::slice::from_ref(&dir), &env, &BTreeMap::new());
         assert!(r.layers[0].active);
         env.insert("DISABLE_VKBASALT".into(), "1".into());
         let r = scan_in(&[dir], &env, &BTreeMap::new());
@@ -711,12 +754,39 @@ mod tests {
         let dir = scratch("conflict");
         std::fs::write(dir.join("a.so"), b"x").unwrap();
         std::fs::write(dir.join("b.so"), b"x").unwrap();
-        write_manifest(&dir, "a.json", "VK_LAYER_VKBASALT_post_processing", "implicit", "a.so", "");
-        write_manifest(&dir, "b.json", "VK_LAYER_VKSHADE_post_processing", "implicit", "b.so", "");
-        write_manifest(&dir, "c.json", "VK_LAYER_VKBASALT_post_processing", "implicit", "a.so", "");
+        write_manifest(
+            &dir,
+            "a.json",
+            "VK_LAYER_VKBASALT_post_processing",
+            "implicit",
+            "a.so",
+            "",
+        );
+        write_manifest(
+            &dir,
+            "b.json",
+            "VK_LAYER_VKSHADE_post_processing",
+            "implicit",
+            "b.so",
+            "",
+        );
+        write_manifest(
+            &dir,
+            "c.json",
+            "VK_LAYER_VKBASALT_post_processing",
+            "implicit",
+            "a.so",
+            "",
+        );
         let r = scan_in(&[dir], &BTreeMap::new(), &BTreeMap::new());
-        assert!(r.conflicts.iter().any(|c| c.title.contains("Duplicate layer manifest")));
-        assert!(r.conflicts.iter().any(|c| c.title.contains("More than one post-processing")));
+        assert!(r
+            .conflicts
+            .iter()
+            .any(|c| c.title.contains("Duplicate layer manifest")));
+        assert!(r
+            .conflicts
+            .iter()
+            .any(|c| c.title.contains("More than one post-processing")));
     }
 
     #[test]
@@ -732,18 +802,37 @@ mod tests {
             "a.so",
             ",\"disable_environment\":{\"DISABLE_VKBASALT\":\"1\"}",
         );
-        write_manifest(&dir, "shade.json", "VK_LAYER_VKSHADE_post_processing", "implicit", "b.so", "");
+        write_manifest(
+            &dir,
+            "shade.json",
+            "VK_LAYER_VKSHADE_post_processing",
+            "implicit",
+            "b.so",
+            "",
+        );
         let mut modes = BTreeMap::new();
         modes.insert("VK_LAYER_VKBASALT_post_processing".into(), "off".into());
         modes.insert("VK_LAYER_VKSHADE_post_processing".into(), "on".into());
-        let r = scan_in(&[dir.clone()], &BTreeMap::new(), &modes);
+        let r = scan_in(std::slice::from_ref(&dir), &BTreeMap::new(), &modes);
         let env = launch_env(&r, &modes);
         assert!(env.iter().any(|(k, v)| k == "DISABLE_VKBASALT" && v == "1"));
-        assert!(env.iter().any(|(k, v)| k == "VK_INSTANCE_LAYERS" && v.contains("VK_LAYER_VKSHADE")));
-        assert!(env.iter().any(|(k, v)| k == "VK_ADD_LAYER_PATH" && v.contains(&dir.display().to_string())));
-        let basalt = r.layers.iter().find(|l| l.name.contains("VKBASALT")).unwrap();
+        assert!(env
+            .iter()
+            .any(|(k, v)| k == "VK_INSTANCE_LAYERS" && v.contains("VK_LAYER_VKSHADE")));
+        assert!(env
+            .iter()
+            .any(|(k, v)| k == "VK_ADD_LAYER_PATH" && v.contains(&dir.display().to_string())));
+        let basalt = r
+            .layers
+            .iter()
+            .find(|l| l.name.contains("VKBASALT"))
+            .unwrap();
         assert!(!basalt.active);
-        let shade = r.layers.iter().find(|l| l.name.contains("VKSHADE")).unwrap();
+        let shade = r
+            .layers
+            .iter()
+            .find(|l| l.name.contains("VKSHADE"))
+            .unwrap();
         assert!(shade.active);
     }
 
@@ -752,7 +841,11 @@ mod tests {
         let dir = scratch("explicit");
         std::fs::write(dir.join("a.so"), b"x").unwrap();
         write_manifest(&dir, "a.json", "VK_LAYER_example", "explicit", "a.so", "");
-        let r = scan_in(&[dir.clone()], &BTreeMap::new(), &BTreeMap::new());
+        let r = scan_in(
+            std::slice::from_ref(&dir),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
         assert!(!r.layers[0].active);
         assert_eq!(r.layers[0].state, "explicit, not requested");
         let mut modes = BTreeMap::new();

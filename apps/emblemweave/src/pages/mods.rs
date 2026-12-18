@@ -207,33 +207,36 @@ struct CompatEntry {
 /// What the page shows for one folder. Owned, so a row can draw it while the
 /// page keeps its own state.
 #[derive(Clone, Debug, PartialEq)]
+struct CompatReady {
+    label: String,
+    /// The compatibility state on this host (compatible, requires rebuild,
+    /// unsupported on this host, ...), not the host-agnostic class alone.
+    state: String,
+    summary: String,
+    reasons: Vec<String>,
+    unsupported: Vec<String>,
+    /// Dependencies the package declares, when the report lists them.
+    dependencies: Vec<String>,
+    /// Capabilities the package declares, when the report lists them.
+    capabilities: Vec<String>,
+    /// The selected native artifact, empty when the package has none.
+    selected: String,
+    /// The host platform/arch Trinity selected artifacts for, when it says.
+    host: String,
+    /// One line per inspected native module: format, arch, portability and why.
+    portability: Vec<String>,
+    /// Per-binary actions and unsupported imports, including rebuild hints.
+    binary_notes: Vec<String>,
+    /// "runtime" or "tool": who answered, so a wrong report is easy to trace.
+    source: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum CompatLine {
     /// The question is running.
     Pending,
     /// Trinity answered: the class, the summary, and the reason each part gives.
-    Ready {
-        label: String,
-        /// The compatibility state on this host (compatible, requires rebuild,
-        /// unsupported on this host, ...), not the host-agnostic class alone.
-        state: String,
-        summary: String,
-        reasons: Vec<String>,
-        unsupported: Vec<String>,
-        /// Dependencies the package declares, when the report lists them.
-        dependencies: Vec<String>,
-        /// Capabilities the package declares, when the report lists them.
-        capabilities: Vec<String>,
-        /// The selected native artifact, empty when the package has none.
-        selected: String,
-        /// The host platform/arch Trinity selected artifacts for, when it says.
-        host: String,
-        /// One line per inspected native module: format, arch, portability and why.
-        portability: Vec<String>,
-        /// Per-binary actions and unsupported imports, including rebuild hints.
-        binary_notes: Vec<String>,
-        /// "runtime" or "tool": who answered, so a wrong report is easy to trace.
-        source: &'static str,
-    },
+    Ready(Box<CompatReady>),
     /// The tool is missing or failed. The page says so instead of guessing.
     Failed(String),
 }
@@ -631,7 +634,7 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
     match &entry.report {
         None => CompatLine::Pending,
         Some(Err(e)) => CompatLine::Failed(e.clone()),
-        Some(Ok(report)) => CompatLine::Ready {
+        Some(Ok(report)) => CompatLine::Ready(Box::new(CompatReady {
             label: report.label().to_string(),
             state: report.state_label().to_string(),
             summary: report.summary.clone(),
@@ -693,7 +696,7 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
                 })
                 .collect(),
             source: report.source.label(),
-        },
+        })),
     }
 }
 
@@ -1657,9 +1660,11 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         widgets::status_line(ui, p, Tone::Warn, "Code mods were off in that run", &detail);
     } else if report.mods.is_empty() {
         ui.label(
-            RichText::new(format!("No code mods ({code_mods}) were loaded in that run."))
-                .size(12.5)
-                .color(p.muted),
+            RichText::new(format!(
+                "No code mods ({code_mods}) were loaded in that run."
+            ))
+            .size(12.5)
+            .color(p.muted),
         );
     }
     for m in &report.mods {
@@ -2702,20 +2707,21 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                                 .color(p.warn),
                                         );
                                     }
-                                    CompatLine::Ready {
-                                        label,
-                                        state,
-                                        summary,
-                                        reasons,
-                                        unsupported,
-                                        dependencies,
-                                        capabilities,
-                                        selected,
-                                        host,
-                                        portability,
-                                        binary_notes,
-                                        source,
-                                    } => {
+                                    CompatLine::Ready(info) => {
+                                        let CompatReady {
+                                            label,
+                                            state,
+                                            summary,
+                                            reasons,
+                                            unsupported,
+                                            dependencies,
+                                            capabilities,
+                                            selected,
+                                            host,
+                                            portability,
+                                            binary_notes,
+                                            source,
+                                        } = &**info;
                                         let host_note = if host.is_empty() {
                                             String::new()
                                         } else {
@@ -3588,14 +3594,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     match &compat {
                         CompatLine::Pending => bits.push("Trinity: checking…".into()),
                         CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
-                        CompatLine::Ready {
-                            label,
-                            state,
-                            source,
-                            host,
-                            selected,
-                            ..
-                        } => {
+                        CompatLine::Ready(info) => {
+                            let CompatReady {
+                                label,
+                                state,
+                                source,
+                                host,
+                                selected,
+                                ..
+                            } = &**info;
                             let on = if host.is_empty() {
                                 String::new()
                             } else {
@@ -3631,16 +3638,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         bits.push("Trinity / NXP".into());
                     }
                     ui.label(RichText::new(bits.join("  ·  ")).size(12.5).color(p.muted));
-                    if let CompatLine::Ready {
-                        reasons,
-                        unsupported,
-                        dependencies,
-                        capabilities,
-                        portability,
-                        binary_notes,
-                        ..
-                    } = &compat
-                    {
+                    if let CompatLine::Ready(info) = &compat {
+                        let CompatReady {
+                            reasons,
+                            unsupported,
+                            dependencies,
+                            capabilities,
+                            portability,
+                            binary_notes,
+                            ..
+                        } = &**info;
                         let mut why: Vec<String> = reasons.clone();
                         if !dependencies.is_empty() {
                             why.push(format!("dependencies: {}", dependencies.join(", ")));
@@ -3751,7 +3758,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     // Trinity's information belongs to the Mods page, not to a page of its own:
     // folded, so the installed mods stay the subject of the page.
-    crate::pages::trinity::section(ui, &p, &installed, &mut app.trinity_ui, &mut app.config.updates);
+    crate::pages::trinity::section(
+        ui,
+        &p,
+        &installed,
+        &mut app.trinity_ui,
+        &mut app.config.updates,
+    );
     if app.trinity_ui.take_refresh() {
         app.mods_ui.invalidate_scan();
     }

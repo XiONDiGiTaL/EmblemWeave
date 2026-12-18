@@ -384,7 +384,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         (
             crate::engine::ready(),
             "Build the game",
-            format!("Compile the engine and write {} from your dump", crate::engine::build_exe_name()),
+            format!(
+                "Compile the engine and write {} from your dump",
+                crate::engine::build_exe_name()
+            ),
             Page::Overview,
         )
     } else if native {

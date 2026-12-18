@@ -517,10 +517,7 @@ fn target_label_for(exe: &Path) -> &'static str {
 #[cfg(target_os = "linux")]
 pub fn native_engine() -> bool {
     root().is_some_and(|root| {
-        native_engine_for(
-            &game_exe(&root),
-            crate::linux::native_toolchain_available,
-        )
+        native_engine_for(&game_exe(&root), crate::linux::native_toolchain_available)
     })
 }
 
@@ -7997,20 +7994,55 @@ fn adopt_from(
     }
     for (id, field, lo, hi) in [
         ("picture.contrast", &mut g.postfx_contrast, 0.5f32, 1.5f32),
-        ("picture.saturation", &mut g.postfx_saturation, 0.0f32, 2.0f32),
+        (
+            "picture.saturation",
+            &mut g.postfx_saturation,
+            0.0f32,
+            2.0f32,
+        ),
         ("picture.black", &mut g.postfx_black, -0.5f32, 0.25f32),
         ("picture.gamma", &mut g.postfx_gamma, 0.5f32, 2.0f32),
-        ("picture.temperature", &mut g.postfx_temperature, -1.0f32, 1.0f32),
+        (
+            "picture.temperature",
+            &mut g.postfx_temperature,
+            -1.0f32,
+            1.0f32,
+        ),
         ("picture.tint", &mut g.postfx_tint, -1.0f32, 1.0f32),
         ("picture.vibrance", &mut g.postfx_vibrance, 0.0f32, 2.0f32),
         ("picture.sharpen", &mut g.postfx_sharpen, 0.0f32, 1.0f32),
-        ("picture.scanline_strength", &mut g.postfx_scanline_strength, 0.0f32, 1.0f32),
-        ("picture.scanline_count", &mut g.postfx_scanline_count, 180.0f32, 1200.0f32),
-        ("picture.mask_strength", &mut g.postfx_mask_strength, 0.0f32, 1.0f32),
+        (
+            "picture.scanline_strength",
+            &mut g.postfx_scanline_strength,
+            0.0f32,
+            1.0f32,
+        ),
+        (
+            "picture.scanline_count",
+            &mut g.postfx_scanline_count,
+            180.0f32,
+            1200.0f32,
+        ),
+        (
+            "picture.mask_strength",
+            &mut g.postfx_mask_strength,
+            0.0f32,
+            1.0f32,
+        ),
         ("picture.vignette", &mut g.postfx_vignette, 0.0f32, 1.0f32),
         ("picture.glow", &mut g.postfx_glow, 0.0f32, 1.0f32),
-        ("picture.gameboy_dither", &mut g.postfx_gameboy_dither, 0.0f32, 1.0f32),
-        ("picture.gameboy_block_size", &mut g.postfx_gameboy_block_size, 1.0f32, 8.0f32),
+        (
+            "picture.gameboy_dither",
+            &mut g.postfx_gameboy_dither,
+            0.0f32,
+            1.0f32,
+        ),
+        (
+            "picture.gameboy_block_size",
+            &mut g.postfx_gameboy_block_size,
+            1.0f32,
+            8.0f32,
+        ),
     ] {
         if let Some(v) = take_back(desired, applied, on_file, id) {
             if let Ok(n) = v.trim().parse::<f32>() {
@@ -10009,7 +10041,11 @@ mod tests {
         assert!(code_mod_library_for(false).contains("native Windows library (.dll in exefs)"));
         assert_eq!(
             build_exe_name(),
-            if cfg!(target_os = "linux") { "fefw" } else { "fefw.exe" }
+            if cfg!(target_os = "linux") {
+                "fefw"
+            } else {
+                "fefw.exe"
+            }
         );
     }
 
@@ -13937,7 +13973,13 @@ exit /b 0
         file.insert("picture.gameboy_palette".into(), "1".into());
         let mut adopt_g = g;
         let mut adopt_a = crate::config::Audio::default();
-        assert!(adopt_from(&mut adopt_g, &mut adopt_a, &desired, &desired, &file));
+        assert!(adopt_from(
+            &mut adopt_g,
+            &mut adopt_a,
+            &desired,
+            &desired,
+            &file
+        ));
         assert_eq!(adopt_g.postfx_effect, "gameboy");
         assert_eq!(adopt_g.postfx_scanline_count, 900.0);
         assert_eq!(adopt_g.postfx_gameboy_palette, 1);

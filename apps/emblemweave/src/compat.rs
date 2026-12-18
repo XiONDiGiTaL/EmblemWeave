@@ -255,10 +255,16 @@ impl Report {
     pub fn text(&self) -> String {
         let mut out = format!("{}: {}\n  {}\n", self.name, self.label(), self.summary);
         if !self.host_platform.is_empty() {
-            out.push_str(&format!("  host: {}/{}\n", self.host_platform, self.host_arch));
+            out.push_str(&format!(
+                "  host: {}/{}\n",
+                self.host_platform, self.host_arch
+            ));
         }
         if !self.selected_artifact.is_empty() {
-            out.push_str(&format!("  selected artifact: {}\n", self.selected_artifact));
+            out.push_str(&format!(
+                "  selected artifact: {}\n",
+                self.selected_artifact
+            ));
         }
         for c in &self.components {
             let mut extra = String::new();
@@ -276,7 +282,10 @@ impl Report {
                 extra.push(']');
             }
             let sep = if extra.is_empty() { ": " } else { ":" };
-            out.push_str(&format!("  - {} ({}){}{}{}\n", c.kind, c.status, sep, extra, c.reason));
+            out.push_str(&format!(
+                "  - {} ({}){}{}{}\n",
+                c.kind, c.status, sep, extra, c.reason
+            ));
             if !c.portability_reason.is_empty() && c.portability_reason != c.reason {
                 out.push_str(&format!("      portability: {}\n", c.portability_reason));
             }
@@ -290,7 +299,10 @@ impl Report {
                 out.push_str(&format!("    compiler: {}\n", b.compiler));
             }
             if !b.dependencies.is_empty() {
-                out.push_str(&format!("    dependencies: {}\n", b.dependencies.join(", ")));
+                out.push_str(&format!(
+                    "    dependencies: {}\n",
+                    b.dependencies.join(", ")
+                ));
             }
             if !b.exports.is_empty() {
                 out.push_str(&format!("    exports: {}\n", b.exports.join(", ")));
@@ -358,9 +370,8 @@ pub(crate) fn tool_analyze(path: &Path, host_build: Option<&str>) -> Result<Repo
 /// return its portability report. The tool only reads headers and tables; it
 /// never executes the file.
 pub fn inspect_tool(path: &Path) -> Result<String, String> {
-    let tool = tool().ok_or_else(|| {
-        format!("{TOOL} is not installed: the binary inspection is unavailable")
-    })?;
+    let tool = tool()
+        .ok_or_else(|| format!("{TOOL} is not installed: the binary inspection is unavailable"))?;
     let mut command = std::process::Command::new(&tool);
     let output = command
         .arg("inspect")
@@ -571,7 +582,10 @@ mod tests {
             arch: "x64".into(),
             ..Binary::default()
         }];
-        assert_eq!(foreign.state_label(), "requires a different platform binary");
+        assert_eq!(
+            foreign.state_label(),
+            "requires a different platform binary"
+        );
         foreign.binaries.clear();
         foreign.status = "native-port-required".into();
         assert_eq!(foreign.state_label(), "requires native port");
@@ -722,7 +736,10 @@ mod tests {
         let text = report.text();
         assert!(text.contains("host: linux/x64"), "{text}");
         assert!(text.contains("selected artifact: exefs/Dual.so"), "{text}");
-        assert!(text.contains("binary exefs/Dual.dll: pe32+ x64, shim-compatible"), "{text}");
+        assert!(
+            text.contains("binary exefs/Dual.dll: pe32+ x64, shim-compatible"),
+            "{text}"
+        );
         assert!(text.contains("dependencies: KERNEL32.dll"), "{text}");
     }
 }

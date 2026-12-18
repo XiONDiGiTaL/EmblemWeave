@@ -2,11 +2,11 @@
 //! The default view is a plain-language readiness summary. The full dependency
 //! matrix and install commands live in one collapsed technical drawer.
 
-use crate::App;
 use crate::deps::{self, Row, Stage, Status};
 use crate::jobs::JobKind;
 use crate::theme;
 use crate::widgets::{self, Tone};
+use crate::App;
 use eframe::egui::{self};
 use std::time::Duration;
 

@@ -294,7 +294,9 @@ impl RuntimeStatus {
 fn parse_runtime_status(text: &str, now_ms: u64, max_age_ms: Option<u64>) -> Option<RuntimeStatus> {
     let status: RuntimeStatus = serde_json::from_str(text).ok()?;
     match max_age_ms {
-        Some(max_age) => (now_ms.saturating_sub(status.updated_unix_ms) < max_age).then_some(status),
+        Some(max_age) => {
+            (now_ms.saturating_sub(status.updated_unix_ms) < max_age).then_some(status)
+        }
         None => Some(status),
     }
 }
