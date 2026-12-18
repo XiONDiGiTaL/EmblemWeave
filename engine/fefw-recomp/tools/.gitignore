@@ -3,4 +3,6 @@ __pycache__/
 *.pyc
 # Archives the launcher carries for CMake's FetchContent (tools/cache/deps). Rebuilt by --fetch-tools.
 cache/
+# Operating-system lock file the launcher uses while a toolchain operation runs.
+.toolchain.lock
 

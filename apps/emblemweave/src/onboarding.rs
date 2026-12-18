@@ -522,7 +522,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(8.0);
                         ui.label(crate::i18n::text("You can close this guide; the build continues in the activity hub at the bottom of the window. Reopening Setup guide from Overview returns here.").size(10.8).color(p.muted));
                     } else {
-                        if rows
+                        if fetch.running {
+                            widgets::status_line(
+                                ui,
+                                &p,
+                                Tone::Neutral,
+                                "Preparing build tools",
+                                &fetch.line,
+                            );
+                            ui.label(crate::i18n::text("Wait for the download to finish; then Build the game becomes available.").size(10.5).color(p.muted));
+                        } else if rows
                             .as_deref()
                             .is_some_and(|r| !crate::deps::blocking(r).is_empty())
                         {
@@ -544,6 +553,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         }
                         ui.add_space(10.0);
                         let can_build = app.game.exefs.is_some()
+                            && !fetch.running
                             && rows
                                 .as_deref()
                                 .is_some_and(|r| crate::deps::blocking(r).is_empty());
@@ -689,9 +699,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 ui.label(crate::i18n::text(footer).size(10.5).color(p.muted));
                             } else {
                                 ui.label(
-                                    crate::i18n::text(
-                                        "The build continues if this guide is closed.",
-                                    )
+                                    crate::i18n::text(if fetch.running {
+                                        "The tool download continues in the background if this guide is closed."
+                                    } else {
+                                        "The build continues if this guide is closed."
+                                    })
                                     .size(10.5)
                                     .color(p.muted),
                                 );

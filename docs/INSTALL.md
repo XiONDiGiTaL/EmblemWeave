@@ -168,10 +168,13 @@ are removed. Older full LLVM installs are trimmed on the next start; CMake, Pyth
 Downloads use `tools\download\*.part` and curl's resume support. A pause, dropped connection or closed launcher keeps the
 partial file, and the next attempt continues it instead of downloading the whole archive again. The finished file is
 always verified against its pinned SHA-256; a stale partial that resumes to the wrong bytes is discarded and fetched once
-from the start. A lock file (`tools\.toolchain.lock`) stops two launcher operations from unpacking into the same folder;
-a lock left by a killed process is ignored after two hours. If an automatic fetch fails, the Requirements page shows
-**Retry download** and **Check again** also retries it. A damaged carried tool is reported on Requirements and Overview
-with a **Repair build tools** button that downloads only the damaged pieces.
+from the start. A lock file (`tools\.toolchain.lock`) uses an operating-system file lock to stop two launcher operations
+from unpacking into the same folder. The lock belongs to the running operation and is released automatically when it
+finishes or its process exits, so a multi-hour download stays locked and a killed process does not leave the toolchain
+blocked; the file itself stays on disk for diagnostics. If the first-run fetch or a repair is still running, **Build the
+game** is disabled and a build attempt stops with a clear wait message instead of racing the files. If an automatic
+fetch fails, the Requirements page shows **Retry download** and **Check again** also retries it. A damaged carried tool is
+reported on Requirements and Overview with a **Repair build tools** button that downloads only the damaged pieces.
 
 The six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by the
 first-run fetch and by `EmblemWeave.exe --fetch-tools`, and are also checked by the build before its CMake configure. They

@@ -88,6 +88,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let ready = crate::engine::can_play();
                     let engine_built = crate::engine::ready();
                     let building = app.running(JobKind::Engine).is_some();
+                    let fetch = crate::portable::fetch_status();
+                    let fetching = fetch.running;
                     ui.horizontal(|ui| {
                         if widgets::primary_button(ui, &p, "▶  Play", ready && !building)
                             .on_disabled_hover_text(if engine_built && !native {
@@ -109,9 +111,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                         if host_builds {
                             let label = if engine_built { "Rebuild" } else { "Build the game" };
-                            let can_build = app.game.files_readable() && !building;
+                            let can_build = app.game.files_readable() && !building && !fetching;
                             if widgets::button(ui, &p, label, can_build)
                                 .on_hover_text(crate::i18n::tr("Compiles the game from your dump and translates its shaders. The first build takes a while; later ones only redo what changed."))
+                                .on_disabled_hover_text(if fetching {
+                                    crate::i18n::tr("Wait for the automatic build-tool download to finish, then build the game.")
+                                } else {
+                                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                                })
                                 .clicked()
                             {
                                 app.start(JobKind::Engine);
@@ -133,7 +140,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.add_space(4.0);
                     let missing = if host_builds { crate::engine::missing_tools() } else { Vec::new() };
                     let damage = if cfg!(windows) { crate::portable::damage() } else { Vec::new() };
-                    let fetch = crate::portable::fetch_status();
                     let (text, color) = if building {
                         ("Building the game from your dump; progress is in the status bar and on Diagnostics.".to_string(), p.body)
                     } else if fetch.running {
@@ -1125,7 +1131,9 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
         (kind == Popup::BuildChanges).then(|| crate::build_notes::current(built.as_deref()));
     // Rebuild reads the same two inputs the Play card needs. A ready game with its data paths removed must not offer a
     // button that closes the popup only to warn that the build could not start.
+    let fetch_running = crate::portable::fetch_in_progress();
     let can_rebuild = !app.busy()
+        && !fetch_running
         && crate::engine::ready()
         && app.game.exefs.is_some()
         && (app.game.nup.is_some() || app.game.romfs.is_some());
@@ -1306,7 +1314,9 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if kind == Popup::BuildChanges {
                                 let rebuild = widgets::primary_button(ui, &p, "Rebuild now", can_rebuild)
-                                    .on_disabled_hover_text(if app.busy() {
+                                    .on_disabled_hover_text(if fetch_running {
+                                        "Wait for the automatic build-tool download to finish, then rebuild"
+                                    } else if app.busy() {
                                         "Wait for the current job to finish"
                                     } else {
                                         "Choose the game data on Game Setup before rebuilding"

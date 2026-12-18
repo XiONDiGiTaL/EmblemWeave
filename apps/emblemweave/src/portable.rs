@@ -226,57 +226,119 @@ pub const FETCH_ARCHIVES: &[FetchArchive] = &[
 
 const STAMP_PREFIX: &str = ".carried-";
 const LOCK_FILE: &str = ".toolchain.lock";
-const STALE_LOCK_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
+fn lock_pid(content: &str) -> Option<u32> {
+    content
+        .lines()
+        .find_map(|line| line.strip_prefix("pid "))
+        .and_then(|value| value.trim().parse().ok())
+}
+
+fn lock_key(tools: &Path, path: &Path) -> PathBuf {
+    fs::canonicalize(tools)
+        .map(|dir| dir.join(LOCK_FILE))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn in_process_locks() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
+    static HELD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    HELD.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// One toolchain operation at a time in this process too, so an in-process repair and the
+/// build cannot both hold the folder even where file locks are reentrant.
+struct InProcessClaim {
+    key: PathBuf,
+}
+
+impl InProcessClaim {
+    fn acquire(key: PathBuf) -> Option<Self> {
+        let mut held = in_process_locks().lock().unwrap_or_else(|e| e.into_inner());
+        let inserted = held.insert(key.clone());
+        drop(held);
+        inserted.then_some(Self { key })
+    }
+}
+
+impl Drop for InProcessClaim {
+    fn drop(&mut self) {
+        let mut held = in_process_locks().lock().unwrap_or_else(|e| e.into_inner());
+        held.remove(&self.key);
+    }
+}
+
+fn in_process_lock_held(key: &Path) -> bool {
+    in_process_locks()
+        .lock()
+        .map(|held| held.contains(key))
+        .unwrap_or(false)
+}
+
+fn busy_lock_message(path: &Path) -> String {
+    format!(
+        "another toolchain operation is running (lock file {}). Wait for it to finish, then try again. If no EmblemWeave is working, delete that file.",
+        path.display()
+    )
+}
+
+fn write_lock_info(file: &fs::File, content: &str) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    file.set_len(0)?;
+    let mut handle = file;
+    handle.seek(SeekFrom::Start(0))?;
+    handle.write_all(content.as_bytes())?;
+    handle.flush()
+}
 
 /// A cross-process lock for anything that changes `tools`. The first-run fetch,
 /// a manual repair and the build's FetchContent preparation all write the same
-/// folders; one lock keeps two of them from unpacking over each other. A lock
-/// left by a killed process is ignored after two hours so a crash cannot block
-/// the toolchain for ever.
+/// folders; one lock keeps two of them from unpacking over each other. The
+/// operating system's file lock holds it for the whole operation: a multi-hour
+/// download stays locked, and a killed process drops the lock with its handle,
+/// so there is no age timeout that could take a live operation's lock away.
 struct ToolsLock {
-    path: PathBuf,
+    file: fs::File,
+    _claim: InProcessClaim,
 }
 
 impl ToolsLock {
     fn acquire(tools: &Path) -> Result<Self, String> {
         fs::create_dir_all(tools).map_err(|e| format!("creating {}: {e}", tools.display()))?;
         let path = tools.join(LOCK_FILE);
-        for attempt in 0..2 {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(mut file) => {
-                    use std::io::Write;
-                    let _ = writeln!(file, "pid {}", std::process::id());
-                    return Ok(Self { path });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = fs::metadata(&path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|m| m.elapsed().ok())
-                        .is_some_and(|age| age > STALE_LOCK_AFTER);
-                    if stale && attempt == 0 {
-                        let _ = fs::remove_file(&path);
-                        continue;
-                    }
-                    return Err(format!(
-                        "another toolchain operation is running (lock file {}). Wait for it to finish, then try again. If no EmblemWeave is working, delete that file.",
-                        path.display()
-                    ));
-                }
-                Err(e) => return Err(format!("locking {}: {e}", path.display())),
+        let key = lock_key(tools, &path);
+        let claim = InProcessClaim::acquire(key).ok_or_else(|| busy_lock_message(&path))?;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| format!("locking {}: {e}", path.display()))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Err(busy_lock_message(&path)),
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(format!("locking {}: {e}", path.display()))
             }
         }
-        Err(format!("locking {}", path.display()))
+        let content = format!("pid {}\n", std::process::id());
+        if let Err(e) = write_lock_info(&file, &content) {
+            let _ = file.unlock();
+            return Err(format!("writing {}: {e}", path.display()));
+        }
+        Ok(Self {
+            file,
+            _claim: claim,
+        })
     }
 }
 
 impl Drop for ToolsLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        // Keep the lock file and release the OS lock; deleting it while unlocking could let
+        // another process lock a different file at the same path.
+        let _ = self.file.unlock();
     }
 }
 
@@ -1135,6 +1197,65 @@ pub fn fetch_in_progress() -> bool {
     fetch_status().running
 }
 
+fn fetch_guard_note(status: &FetchStatus) -> Option<String> {
+    if !status.running {
+        return None;
+    }
+    let line = status.line.trim();
+    Some(if line.is_empty() {
+        "the launcher is still preparing the build tools. Wait for that download to finish, then press Build the game again.".to_string()
+    } else {
+        format!(
+            "the launcher is still preparing the build tools ({line}). Wait for that download to finish, then press Build the game again."
+        )
+    })
+}
+
+fn lock_guard_note(tools: &Path) -> Option<String> {
+    let lock_path = tools.join(LOCK_FILE);
+    let key = lock_key(tools, &lock_path);
+    if in_process_lock_held(&key) {
+        return Some(
+            "a build-tool operation is still running in this launcher. Wait for it to finish, then press Build the game again."
+                .to_string(),
+        );
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .ok()?;
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            None
+        }
+        Err(fs::TryLockError::WouldBlock) => {
+            let pid = fs::read_to_string(&lock_path)
+                .ok()
+                .and_then(|content| lock_pid(&content));
+            Some(match pid {
+                Some(pid) if pid != 0 && pid != std::process::id() => format!(
+                    "another EmblemWeave is preparing the build tools (process {pid}). Wait for it to finish, then press Build the game again."
+                ),
+                _ => "another EmblemWeave is preparing the build tools. Wait for it to finish, then press Build the game again.".to_string(),
+            })
+        }
+        Err(fs::TryLockError::Error(_)) => None,
+    }
+}
+
+/// Why a build must wait while the first-run fetch is writing `tools`, or None when it can start.
+/// Checked before the build's damage scan so a click during the automatic download gets a clear
+/// instruction instead of reading a half-installed toolchain as damaged or failing on the lock.
+pub fn build_guard_note() -> Option<String> {
+    let status = fetch_status();
+    if let Some(note) = fetch_guard_note(&status) {
+        return Some(note);
+    }
+    dir().and_then(|tools| lock_guard_note(&tools))
+}
+
 fn finish_fetch(error: Option<String>, line: String) {
     update_fetch(|status| {
         status.running = false;
@@ -1711,6 +1832,104 @@ mod tests {
             ToolsLock::acquire(temp.path()).is_ok(),
             "the lock is free after the first operation finishes"
         );
+    }
+
+    fn set_lock_age(path: &Path, age: std::time::Duration) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_long_running_operation_keeps_its_lock_however_old_the_file_is() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(LOCK_FILE);
+        let first = ToolsLock::acquire(temp.path()).expect("the first operation takes the lock");
+        set_lock_age(&path, std::time::Duration::from_secs(3 * 60 * 60));
+        let err = ToolsLock::acquire(temp.path())
+            .err()
+            .expect("an old lock file is still held while the operation runs");
+        assert!(err.contains("another toolchain operation"), "{err}");
+        drop(first);
+        assert!(ToolsLock::acquire(temp.path()).is_ok());
+    }
+
+    #[test]
+    fn another_process_holding_the_os_lock_blocks_this_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(LOCK_FILE);
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .unwrap();
+        held.try_lock().expect("the test takes the file lock");
+        let err = ToolsLock::acquire(temp.path())
+            .err()
+            .expect("a second handle cannot take the same file lock");
+        assert!(err.contains("another toolchain operation"), "{err}");
+        drop(held);
+        let lock = ToolsLock::acquire(temp.path()).expect("the released file lock is free");
+        drop(lock);
+    }
+
+    #[test]
+    fn an_old_lock_file_without_a_live_lock_does_not_block() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(LOCK_FILE);
+        fs::write(&path, format!("pid {}\n", std::process::id())).unwrap();
+        set_lock_age(&path, std::time::Duration::from_secs(3 * 60 * 60));
+        let lock = ToolsLock::acquire(temp.path()).expect("file age alone never holds the lock");
+        drop(lock);
+    }
+
+    #[test]
+    fn lock_guard_note_reports_an_in_process_operation() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            lock_guard_note(temp.path()).is_none(),
+            "no lock file means no operation"
+        );
+        let lock = ToolsLock::acquire(temp.path()).expect("the operation takes the lock");
+        let note = lock_guard_note(temp.path()).expect("an in-process operation blocks the build");
+        assert!(note.contains("still running"), "{note}");
+        drop(lock);
+        assert!(
+            lock_guard_note(temp.path()).is_none(),
+            "a released lock no longer blocks the build"
+        );
+    }
+
+    #[test]
+    fn lock_guard_note_reports_a_lock_held_outside_this_launcher() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(LOCK_FILE);
+        fs::write(&path, "pid 424242\n").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        held.try_lock().expect("the test takes the file lock");
+        let note = lock_guard_note(temp.path()).expect("another owner blocks the build");
+        assert!(note.contains("another EmblemWeave"), "{note}");
+        drop(held);
+        assert!(lock_guard_note(temp.path()).is_none());
+    }
+
+    #[test]
+    fn a_build_guard_message_names_the_active_fetch() {
+        let note = fetch_guard_note(&FetchStatus {
+            running: true,
+            line: "downloading llvm.tar.zst — 10 of 264 MB".into(),
+            ..Default::default()
+        })
+        .expect("a running fetch blocks the build");
+        assert!(note.contains("downloading llvm.tar.zst"), "{note}");
+        assert!(note.contains("Wait for"), "{note}");
+        assert!(fetch_guard_note(&FetchStatus::default()).is_none());
     }
 
     #[test]

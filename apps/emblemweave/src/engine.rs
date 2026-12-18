@@ -5191,6 +5191,14 @@ fn build_steps(
         ));
     }
 
+    // The first-run fetch writes tools\bin and its cache for minutes. Starting a build during it would scan a
+    // half-installed toolchain as damage or fail later when it needs the same lock. Stop before any stage with a
+    // clear wait message instead.
+    if let Some(note) = crate::portable::build_guard_note() {
+        ctx.log(note.clone());
+        return Err(note);
+    }
+
     // The carried toolchain is unpacked into tools\bin and deliberately comes first through NX_LLVM and PATH. Damage to
     // a piece whose executable is still there would shadow an installed copy and fail at the first link or configure, so
     // name it and stop. A piece whose executable is gone lets the tool search fall through: with a complete installed
