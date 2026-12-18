@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -414,6 +416,52 @@ bool read_whole(const Node& f, std::vector<uint8_t>& out) {
     return ok;
 }
 
+// The launcher writes `.source` before unpacking the package overlay and `.written` after the last packed file is in place
+// (OVERLAY_SOURCE / OVERLAY_WRITTEN in apps/emblemweave/src/gamedata.rs). A folder whose `.written` is missing or does not match
+// `.source` holds an interrupted or older write: serving it can mix stale files with the package. Folders with no `.source`
+// (installed mods, manual overlays, older launchers) are left alone.
+bool read_overlay_marker(const std::filesystem::path& p, std::string& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    char buf[4096];
+    f.read(buf, sizeof buf - 1);
+    if (f.bad()) return false;
+    const size_t n = static_cast<size_t>(f.gcount());
+    if (n == sizeof buf - 1 && f.peek() != std::char_traits<char>::eof()) return false;
+    out.assign(buf, n);
+    size_t first = 0, last = out.size();
+    while (first < last && std::isspace(static_cast<unsigned char>(out[first]))) ++first;
+    while (last > first && std::isspace(static_cast<unsigned char>(out[last - 1]))) --last;
+    out = out.substr(first, last - first);
+    return true;
+}
+
+bool package_overlay_complete(const std::filesystem::path& dir, std::string& why) {
+    std::error_code ec;
+    const std::filesystem::path source = dir / ".source";
+    if (!std::filesystem::exists(source, ec)) {
+        if (ec) {
+            why = "cannot inspect .source: " + ec.message();
+            return false;
+        }
+        return true;
+    }
+    std::string a, b;
+    if (!read_overlay_marker(source, a) || a.empty()) {
+        why = ".source is empty or unreadable";
+        return false;
+    }
+    if (!read_overlay_marker(dir / ".written", b)) {
+        why = ".written is missing or unreadable";
+        return false;
+    }
+    if (a != b) {
+        why = ".written does not match .source";
+        return false;
+    }
+    return true;
+}
+
 // Everything build() produces. Replaced as a whole.
 struct Layout {
     bool built = false;
@@ -467,6 +515,14 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
         if (oabs.empty() || oec || !std::filesystem::is_directory(oabs, oec)) {
             NXLOG_W("fs", "romfs overlay '%s' is not a folder: left out", o.path.c_str());
             continue;
+        }
+        if (!o.installed_mod) {
+            std::string why;
+            if (!package_overlay_complete(oabs, why)) {
+                NXLOG_W("fs", "romfs overlay '%s' left out: the launcher's write did not finish (%s); the package is served without it until it is rewritten",
+                        o.path.c_str(), why.c_str());
+                continue;
+            }
         }
         Node ov;
         ov.is_dir = true;
