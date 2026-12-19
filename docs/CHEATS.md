@@ -26,10 +26,10 @@ a running game.
 | Master code `{name}` | Same | Runs while any code of the same file is on | Game running | As above | Wired |
 | Cheat Engine script entry | Cheats page, Cheat Engine tables | `aob_scan_parallel` over the guest range; the switch only finds addresses | Game running; the data the pattern looks for loaded | None: the pattern comes from the table | Wired. `unsupported_script` entries get no switch; a miss reports "pattern not found" |
 | Cheat Engine value row | Same | Read every frame; Enter writes; **Freeze** holds the bytes the thread re-writes | Addresses found by the entry's script | Field width from the table; a Byte refuses 256 | Wired. Values, switches and freezes belong to the attached process and are dropped when it changes |
-| 99 weapon durability | — | — | — | Durability layout not verified | **Not implemented** (stated on the page and here) |
-| Promotion ready | — | — | — | Class eligibility and items unknown | **Not implemented** |
-| Move again / movement range / combat resources | — | — | — | Moved-state and action-resource addresses unknown | **Not implemented**; the page says so |
-| Cheat Engine table export | — | — | — | Would need verified addresses | **Not implemented**; user `.CT` tables load and run |
+| 99 weapon durability | n/a | n/a | n/a | Durability layout not verified | **Not implemented** (stated on the page and here) |
+| Promotion ready | n/a | n/a | n/a | Class eligibility and items unknown | **Not implemented** |
+| Move again / movement range / combat resources | n/a | n/a | n/a | Moved-state and action-resource addresses unknown | **Not implemented**; the page says so |
+| Cheat Engine table export | n/a | n/a | n/a | Would need verified addresses | **Not implemented**; user `.CT` tables load and run |
 
 The Cheats page and the in-game menu share one implementation: F10 → Quick calls `pages::cheats::quick`, the same
 function the page calls, so the unit list, selection and switches are the same state, not a second copy. The in-game menu
@@ -267,7 +267,7 @@ values it already changed. The runner implements data writes (types 0 and A), co
 loads and pointer reads (4, 5, 9), arithmetic (6, 7) and button tests (8).
 
 A code whose words use a type the runner has no case for (B, or D and above) changes nothing however often it is
-ticked, so it is listed **without a switch**, with the type named next to it — the same rule Cheat Engine tables already
+ticked, so it is listed **without a switch**, with the type named next to it, the same rule Cheat Engine tables already
 follow for script entries EmblemWeave cannot run. A code that patches the game's instructions still changes nothing: the
 game's code is compiled ahead of time, so the page says so above the list. `codes_to_run` is what hands the thread its
 work, and it never passes a code the runner cannot execute.
@@ -299,11 +299,11 @@ returns a disconnected result.
 
 This page and the two reports it answers:
 
-- **[Issue #151 — cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
+- **[Issue #151: cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
   Covers Find Units returning nothing, another cheat not working, repeated save edits
   damaging a slot, and installed mods not working. The cheat fixes and the Save Editor work
   below belong to this report.
-- **[Issue #76 — Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
+- **[Issue #76: Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
   Covers the scanner returning no units and the scan stuttering the game. The unit scan and
   the name table in this page belong to this report.
 

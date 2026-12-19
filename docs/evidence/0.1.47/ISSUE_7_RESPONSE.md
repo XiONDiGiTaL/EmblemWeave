@@ -2,10 +2,10 @@
 
 Copy everything below the line into https://github.com/XiONDiGiTaL/EmblemWeave/issues/7.
 
-**To attach the screenshot:** drag `docs/evidence/0.1.47/native-linux-gameplay-arch.png` into the comment
-box while the text is open. GitHub uploads it and inserts its own image Markdown. Replace the
-`PASTE-IMAGE-URL-HERE` placeholder below with that URL, or delete the line and leave the link to the
-evidence note. Do not post this file: post the text only.
+**About the screenshot:** the image line below points at `docs/evidence/0.1.47/native-linux-gameplay-arch.png`
+in the canonical repository. If GitHub does not render it in the comment, drag that file into the comment
+box while the text is open, let GitHub upload it, and replace the image URL with the one GitHub returns.
+Do not post this file: post the text only.
 
 ---
 
@@ -18,8 +18,8 @@ executable, it talks to Vulkan directly, and it needs no Wine, no Proton and no 
 **The release includes a Linux x64 distribution next to the Windows one**, in the same release:
 https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.47
 
-* `EmblemWeave-v0.1.47-linux-x64.tar.gz` — launcher **and** native engine, no build step, no Proton.
-* `EmblemWeave-v0.1.47-windows-x64.zip` — the Windows build, unchanged.
+* `EmblemWeave-v0.1.47-linux-x64.tar.gz`: launcher **and** native engine, no build step, no Proton.
+* `EmblemWeave-v0.1.47-windows-x64.zip`: the Windows build, unchanged.
 
 Extract the archive, run `./EmblemWeave`, choose your own dump on **Game Setup**, press **Play**. The
 Linux install steps are in
@@ -45,7 +45,7 @@ unit panel open. The evidence, including the engine log lines and the ELF check 
 in
 [docs/evidence/0.1.47/NATIVE_LINUX_GAMEPLAY_EVIDENCE.md](https://github.com/XiONDiGiTaL/EmblemWeave/blob/main/docs/evidence/0.1.47/NATIVE_LINUX_GAMEPLAY_EVIDENCE.md).
 
-![EmblemWeave 0.1.47 running natively on Arch Linux](PASTE-IMAGE-URL-HERE)
+![EmblemWeave 0.1.47 running natively on Arch Linux](https://raw.githubusercontent.com/XiONDiGiTaL/EmblemWeave/main/docs/evidence/0.1.47/native-linux-gameplay-arch.png)
 
 **Steam Deck has not been independently validated.** No Deck hardware has been used for any part of this
 work, so I cannot tell you it works in Game Mode. The documented route is still "build or take a release,

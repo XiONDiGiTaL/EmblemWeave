@@ -1,4 +1,4 @@
-//! `ew-path` — report how far execution can reach from a starting address.
+//! `ew-path`: report how far execution can reach from a starting address.
 //!
 //! The probe follows call and branch edges through the recovered control flow
 //! graph and stops where the translation cannot continue. Its job is to answer

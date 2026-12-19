@@ -6,7 +6,7 @@ through Proton has not.** It needs a Steam installation, a Proton prefix and a
 real GPU driver, and none of those exist in the build environment. This page is
 the test that closes that gap: one person, one desktop, one recorded run.
 
-`tools/proton_validation.sh` does the mechanical half — it sets up an isolated
+`tools/proton_validation.sh` does the mechanical half: it sets up an isolated
 copy of the launcher, starts it, and afterwards pulls out the three pieces of
 evidence below into a report you can attach to the issue. You do the GUI part:
 choosing the folder, pressing Play, saving in game.
@@ -56,7 +56,7 @@ Until a run is recorded, the honest sentence for any release note is:
 ## What you need
 
 - A Linux desktop session (X11 or Wayland) with Steam installed, and a working
-  Proton — Proton Experimental is what the launcher prefers.
+  Proton (Proton Experimental is what the launcher prefers).
 - A Vulkan-capable GPU with a real driver; software rendering will not present a
   frame in useful time.
 - The **engine-backed** build, i.e. an archive made with
@@ -85,14 +85,14 @@ engine, so there is nothing to play), pass the folder explicitly:
 The second command prints where its scratch install and report live, then opens
 the launcher. If another EmblemWeave launcher is already open it stops first
 and names it: the two would share the Proton prefix and the engine's cache
-folders, so a failure could belong to either run. Close it and start again — no
+folders, so a failure could belong to either run. Close it and start again; no
 report is written when it refuses. In the window:
 
-1. **Game Setup** — choose the folder holding `exefs/`, `romfs/` and
+1. **Game Setup**: choose the folder holding `exefs/`, `romfs/` and
    `control.nacp`.
 2. **Overview → Play.** The game should open through Proton. First launch may
    take a while: Proton is creating the prefix.
-3. **In game** — load a route (or start one), save to a slot, return to the
+3. **In game**: load a route (or start one), save to a slot, return to the
    title, then quit the game.
 4. **Close the launcher window.** The terminal then writes the report.
 
@@ -113,7 +113,7 @@ launcher's output.
 | Evidence | Pass looks like | What a pass means |
 |---|---|---|
 | `fefw.ini` | The launcher wrote it, `[fs] save_dir` points at the scratch `save/`, `[engine] built_by` names the version | Play got far enough to build the run configuration for the game |
-| `fefw.log` | A line containing `gfx: first frame presented: <W>x<H>, format <n>, present mode <name>, frame 1` | The swapchain was created and the first `vkQueuePresentKHR` succeeded — something actually appeared on screen |
+| `fefw.log` | A line containing `gfx: first frame presented: <W>x<H>, format <n>, present mode <name>, frame 1` | The swapchain was created and the first `vkQueuePresentKHR` succeeded: something actually appeared on screen |
 | `save/` diff | At least one file added or changed under `data/save` | The save you made in game reached the folder the launcher manages |
 | `fefw.log` fps lines | One or more `gfx: fps …` lines | The present loop kept running rather than stalling after the first frame |
 
@@ -133,7 +133,7 @@ unless a frame reached the compositor.
 
 A pass covers Play, presentation and one save. It says nothing about audio,
 controller input, frame pacing over a long session, or **Steam Deck Game
-Mode** — the harness needs a terminal and a desktop session, and Deck support
+Mode**: the harness needs a terminal and a desktop session, and Deck support
 remains unclaimed and untested.
 
 ## Before you attach it

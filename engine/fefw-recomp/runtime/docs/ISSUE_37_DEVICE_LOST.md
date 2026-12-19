@@ -19,7 +19,7 @@ on a lost device either fails or hangs, so `device_lost()`:
 On Windows it deliberately uses `TerminateProcess` rather than a normal exit: DLL
 detach runs driver threads on a device the driver has already removed, and that can
 hang the shutdown. The cost is that no destructors run and no Vulkan object is
-destroyed — there is nothing left to destroy on a lost device.
+destroyed; there is nothing left to destroy on a lost device.
 
 **There is no in-process recovery, device recreation, save-state, or automatic
 restart.** A new process is the only recovery. The launcher sees exit code 5 and can
@@ -46,7 +46,7 @@ then adds:
 - the GPU (vendor/device id, discrete or integrated, driver version, Vulkan version),
   window mode, swapchain size, image count, present mode, output encoding and how many
   swapchains were made;
-- `Video memory:` — budget, use and live use, or `budget unknown` without
+- `Video memory:`: budget, use and live use, or `budget unknown` without
   `VK_EXT_memory_budget`;
 - the GPU/Vulkan object gauges that matter for a loss: `nvn.deferred_destroy`,
   `vk.memory_allocs`, `vk.memory_bytes`, `vk.images`, `vk.buffers`, `vk.pipelines`,
@@ -106,7 +106,7 @@ soak_interval_s = 0.5
 Each line is one JSON object: `t`, `frame`, `win_frames`, frame-time percentiles
 (`ft_p50`, `ft_p99`, `ft_max`), `ws`, `private`, `private_fallback`, `peak_ws`,
 `pagefile`, `handles`, `threads`, `gdi`, `user`, `cpu_ms`, and **every registered
-gauge** — including `vk.memory_bytes` and `vk.images` while the device is alive.
+gauge**: including `vk.memory_bytes` and `vk.images` while the device is alive.
 
 The test bounds the run by frames and by sample count (at least 3, at most 20 lines),
 then asserts the last line carries the process memory fields and the GPU gauges, and

@@ -222,7 +222,7 @@ pub struct WrongBuild {
 
 /// The mods whose hook sites are all for a game build other than `build_id`.
 ///
-/// `collect_from` leaves those lists out, which is right — a site from another build is at no instruction this one has —
+/// `collect_from` leaves those lists out, which is right (a site from another build is at no instruction this one has),
 /// but leaving them out silently is how a mod installs, enables, rebuilds and then does nothing in game. A mod that also
 /// carries a list for this build is not reported: the older lists beside it are normal.
 pub fn wrong_build_for(installed: &[crate::mods::Mod], build_id: &str) -> Vec<WrongBuild> {

@@ -150,8 +150,8 @@ out of reach by design because they need privileged or vendor-specific services.
 ## Lightweight extensions
 
 **Handheld → Extensions** has switchable built-in modules and optional user packs. This is inspired
-by the useful parts of a plugin manager — discovery, metadata, enable/disable, dependency checks,
-persistent preferences, error isolation and clean removal — without an executable plugin runtime,
+by the useful parts of a plugin manager (discovery, metadata, enable/disable, dependency checks,
+persistent preferences, error isolation and clean removal) without an executable plugin runtime,
 JavaScript engine, network store or daemon. Built-in modules are **Controller navigation**,
 **Handheld profiles**, **Steam integration** and **Gamescope helper**; switching one off stops that
 feature and keeps the rest working.

@@ -1,4 +1,4 @@
-# EmblemWeave 0.1.47 — native Linux build and run, 2026-12-14
+# EmblemWeave 0.1.47: native Linux build and run, 2026-12-14
 
 **Source:** `a12af4de` (`fix(trinity): make the asset-selection test pass on a Windows host`), the commit the launcher
 and the engine below were built from.
@@ -97,7 +97,7 @@ result=pass
 
 The `fps=4.5` figure is the first second of presentation, during shader and texture warm-up; §3.2 measures the steady
 state. The probe also wrote and restored a guest value (42 → 999 → 42) in the running game, which is the launcher's
-cheat write path working against a live process — not a claim that a cheat row changes a unit (issue #151 stays open).
+cheat write path working against a live process, not a claim that a cheat row changes a unit (issue #151 stays open).
 
 First attempt without `--game` is worth recording because it is a real user path:
 
@@ -138,11 +138,11 @@ Warnings, complete list of distinct kinds:
 
 * `sched: process_set_priority_class failed` (one line, at start)
 * `AudioRenderer: slow DSP frame: 29.2 ms` (one line, at start; no repeat over 120 s)
-* `movie: built without dav1d (NXRT_HAVE_DAV1D): movies are skipped` — this build has no dav1d, so the game's movie
+* `movie: built without dav1d (NXRT_HAVE_DAV1D): movies are skipped`: this build has no dav1d, so the game's movie
   playback is skipped by design of this build configuration, not by a failure at run time
 * `nvn.gpu: not implemented, skipped: statistics counters …` (one line)
 * `mods: birb/BirdTimeHelper.dll: Windows code-mod DLLs cannot be loaded by the native Linux runtime yet` and
-  `mods: birb: 5 of its hook sites (exefs/*.sites) are not in this build` — see §4
+  `mods: birb: 5 of its hook sites (exefs/*.sites) are not in this build`; see §4
 * `fefw.twprobe: the typewriter probe uses Windows memory watchpoints; disabled in native Linux builds`
 
 ### 3.3 Gameplay observed before this pass, not repeated here
@@ -153,10 +153,10 @@ the project's own hardware, and this pass did not repeat that work. These are th
 * **Native Linux, 2026-12-12.** The native engine ran a play session past the boot screen into the opening
   cutscenes, the character creator and the tutorial battle, on this same class of machine (Arch Linux, Radeon
   RX 7900 XT, RADV NAVI31). The evidence log
-  [LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
+  [LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
   records the result: 60 fps held, the picture correct in all three scenes with no missing or wrong textures and no
   black frames, audio at 48 kHz with 0 dropped voices, and saves written to and read back from
-  `save/account/.../000/Global` and `000/Auto`. The same entry lists that day's limits — no mods, no controller, no
+  `save/account/.../000/Global` and `000/Auto`. The same entry lists that day's limits: no mods, no controller, no
   Proton, no scene-for-scene comparison with Windows. No screenshot or recording of that session is stored in this
   repository, so the record is the written log from the run.
 * **Windows, 2026-12-09 and 2026-12-10.** The Windows build was played on a Windows test system: battle maps
@@ -246,7 +246,7 @@ Sampled every 5 s for 120 s while the title scene ran, from `/sys/class/drm/card
 | Process CPU | 148 % at t=5 s, settling to 49 % at t=120 s |
 | Resident memory | 2.91 GB at t=5 s, 3.07 GB from t=10 s, flat for the rest of the run |
 
-Reading: the scene is capped and light — GPU use at 11 % with CPU near half a core means neither is saturated, so the
+Reading: the scene is capped and light: GPU use at 11 % with CPU near half a core means neither is saturated, so the
 19.8 fps plateau is frame pacing or a wait in the frame loop, not a graphics bottleneck. The ini asks for
 `[perf] target_fps = 60` with vsync on a 180 Hz display, and the run did not reach it. **This is a title-scene
 measurement in this validation environment only.** No gameplay FPS was measured, no frame-time histogram was produced (the engine

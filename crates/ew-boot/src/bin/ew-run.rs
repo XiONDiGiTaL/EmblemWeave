@@ -1,4 +1,4 @@
-//! `ew-run` — run the recovered module and report where it stops.
+//! `ew-run`: run the recovered module and report where it stops.
 //!
 //! This is the closest thing the project has to starting the game. It maps the
 //! module image, enters at the module's text start, dispatches recovered

@@ -1,4 +1,4 @@
-//! `ew-lift` — lift a decompressed text segment into C.
+//! `ew-lift`: lift a decompressed text segment into C.
 //!
 //! Input is either a raw `text.bin` produced by `ew-inspect`/`zbic_extract.py`
 //! or an NSO module that the pipeline can decompress itself.

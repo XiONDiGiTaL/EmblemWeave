@@ -1,4 +1,4 @@
-# EmblemWeave 0.1.47 — release verification
+# EmblemWeave 0.1.47: release verification
 
 > **Superseded in part by [NATIVE_LINUX_0147_VALIDATION.md](NATIVE_LINUX_0147_VALIDATION.md) (2026-12-14).** That page
 > records a fresh native engine build and a measured run on the release-candidate revision; read it for the Linux
@@ -77,7 +77,7 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 2 | Clean Linux-native build | **Partly, and now on a real Linux kernel.** WSL2 Ubuntu 26.04.1, clang, CMake, Ninja, 16 cores: the native runtime base builds and **65/65 CTest groups pass** (2026-12-10). The native `fefw` executable is built by `recomp/scripts/build_game.sh` from the dump in this repository; its result is in the third-pass section below. No GPU, no real audio device and no Steam in this environment. |
 | 3 | Windows launcher startup | **Proven earlier** (launcher used interactively on 2026-12-10). |
 | 4 | Linux launcher startup | **Not done.** |
-| 5 | Engine startup and shutdown | **Proven** — the engine started and reached a battle several times today. |
+| 5 | Engine startup and shutdown | **Proven**: the engine started and reached a battle several times today. |
 | 6 | Gameplay stability | **Partly.** Two battles ran without a crash; one ended in GAME OVER by design. No long session. |
 | 7 | Cutscene audio stability | **Not measured.** The engine log shows `AudioRenderer: slow DSP frame: 123.0 ms` at startup. No cutscene run and no underrun count were collected. |
 | 8 | Frame pacing and performance | **Not measured.** The F1 Overview showed 60.0 fps, 1% low 59.4, 0.1% low 21.4 while the menu was open. That is one menu frame, not a benchmark. |
@@ -93,12 +93,12 @@ Both defects were found in the 2026-12-10 in-game pass, not in a test:
 | 18 | Save Editor | **Proven** on a copy: edit, save, `.orig` byte-identical, reopen, restore byte-identical. The game loading an edited slot is **not proven**. |
 | 19 | Updater | **Not tested.** |
 | 20 | Recovery and backup | **Save Editor restore proven.** Launcher-level backup/restore not tested. |
-| 21 | Installed build update | **Updated on 2026-12-10 with a backup** — see "Fourth pass" below. The installed launcher reports 0.1.47 and has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
-| 22 | Final package integrity | **Not applicable** — no package was built. |
+| 21 | Installed build update | **Updated on 2026-12-10 with a backup**: see "Fourth pass" below. The installed launcher reports 0.1.47 and has FileVersion 0.1.47 (the 2026-12-06 build), with its own `EmblemWeave.exe.pre-*` backups beside it. Today's commits (shader-order validation, upscaler defaults) are not in that binary, and no deployment was made: the acceptance list below is not complete. |
+| 22 | Final package integrity | **Not applicable**: no package was built. |
 
 ## Third pass, 2026-12-10: native Linux build and shader-order validation
 
-Environment: WSL2 — a real Linux kernel, not Wine or Proton — Ubuntu 26.04.1 LTS, x86-64, 16 cores, clang,
+Environment: WSL2 (a real Linux kernel, not Wine or Proton), Ubuntu 26.04.1 LTS, x86-64, 16 cores, clang,
 CMake and Ninja from the distribution, Rust through `~/.cargo`.
 
 ### Native Linux runtime: build and tests
@@ -215,8 +215,8 @@ The file itself was left in place: a real game run rewrites it, and deleting it 
 
 These two reports asked for the work this page checks:
 
-- [Issue #151 — cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151)
-- [Issue #76 — Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76)
+- [Issue #151: cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151)
+- [Issue #76: Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76)
 
 ### What each commit does
 
@@ -306,7 +306,7 @@ side and the launcher's writer were both built; only the launcher's writer did n
 
 ## Documentation changes made with this pass
 
-- `docs/changelog/0.1.47.md` — a section for the two fixes, and below it the 2026-12-10 in-game re-check:
+- `docs/changelog/0.1.47.md`: a section for the two fixes, and below it the 2026-12-10 in-game re-check:
   one click on **Set Level 10** wrote one `units: record` line (six clicks, six lines), and **Infinite HP** off gave
   53/53 back with `restored to 53 HP on 1 record(s)`. Screenshots are in this folder.
 - This page.

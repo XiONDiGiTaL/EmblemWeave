@@ -1926,8 +1926,8 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     let mut romfs = Vec::new();
     find_named(staged, "romfs", 4, &[], &mut romfs);
     if romfs.is_empty() {
-        // A mod packed for fefw-recomp's own folder layout wraps its overlay in `g0-data/` — the name of the game image's
-        // root folder — instead of `romfs/`. Its contents are the overlay, exactly as a romfs folder's are, so it is
+        // A mod packed for fefw-recomp's own folder layout wraps its overlay in `g0-data/` (the name of the game image's
+        // root folder) instead of `romfs/`. Its contents are the overlay, exactly as a romfs folder's are, so it is
         // installed as `<mod>/romfs` and the runtime needs no second convention (Firebird's Weave, GameBanana 750206,
         // whose 24 MB of GameData/Layout/Msg/plans sat beside a DLL that did load: the mod was code-only on install and
         // every data-driven menu and feature it brings was dropped).
@@ -4342,8 +4342,8 @@ pub struct GbFile {
 }
 
 impl GbFile {
-    /// The mod's source code, offered beside the mod ("SOURCE CODE ONLY —
-    /// Not required to play"): nothing to install.
+    /// The mod's source code, offered beside the mod ("SOURCE CODE ONLY"; not required
+    /// to play): nothing to install.
     pub fn source_only(&self) -> bool {
         let name = self.name.to_lowercase();
         let desc = self.description.to_lowercase();
@@ -5555,8 +5555,8 @@ mod tests {
     }
 
     /// Firebird's Weave (GameBanana 750206) packs its overlay as `g0-data/` beside `exefs/`, the folder layout of
-    /// fefw-recomp itself. Both halves are installed, the overlay as `<mod>/romfs` so the runtime mounts it — before this
-    /// the mod installed as a code-only mod and its 24 MB of GameData, Layout, Msg and plans never reached the game.
+    /// fefw-recomp itself. Both halves are installed, the overlay as `<mod>/romfs` so the runtime mounts it. Before this
+    /// the mod installed as a code-only mod, and its 24 MB of GameData, Layout, Msg and plans never reached the game.
     #[test]
     fn mod_safe_mode_skips_enabled_code_mods_and_leaves_folders_and_order_alone() {
         let root = temp("safe-mode");

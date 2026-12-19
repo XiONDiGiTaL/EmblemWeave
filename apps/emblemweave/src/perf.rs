@@ -55,7 +55,7 @@ impl Frames {
 
     /// The sorted samples once, then every number below read from that order.
     /// The percentiles and both lows used to take a copy each and sort it, so
-    /// one call sorted the same 900 samples three times — on every frame the
+    /// one call sorted the same 900 samples three times, on every frame the
     /// Diagnostics page and the overview graph asked for them.
     pub fn stats(&self) -> Stats {
         let mut times: Vec<f32> = self.times.iter().copied().collect();

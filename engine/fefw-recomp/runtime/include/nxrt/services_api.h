@@ -79,7 +79,7 @@ ModHookClash mod_hook_clash_text(uint32_t id, uint64_t addr, const char* kind, c
                                  const std::string& owners);
 // Tests: calls fn with the loader's "a mod's nxmod_init is running" state set to a synthetic mod named `name`, which is what
 // the notice path and track() read, and restores the previous state afterwards (even if fn throws). This runs the real
-// registration path — api_hook_*, the clash check, the log line and the notice entry — without a DLL on disk. Hooks the
+// registration path (api_hook_*, the clash check, the log line and the notice entry) without a DLL on disk. Hooks the
 // synthetic mod registers stay registered, as a real mod's would until it is removed or declines.
 void with_init_mod_for_tests(const char* name, const std::function<void()>& fn);
 // Tests: the start-up notices (notice()) one entry at a time, so a test can name the line it expects instead of matching a
@@ -87,7 +87,7 @@ void with_init_mod_for_tests(const char* name, const std::function<void()>& fn);
 std::vector<std::string> notices_for_tests();
 void clear_notices_for_tests();
 // Tests: points "the hook sites this build was lifted with" at a file of the same format as <exe>.sites instead of the one next
-// to the running binary, so load_dll_mods()'s start-up pass — and the notice a code mod with missing sites gets — can run
+// to the running binary, so load_dll_mods()'s start-up pass (and the notice a code mod with missing sites gets) can run
 // without a built game next to the test binary. Null restores the default.
 void set_lifted_sites_for_tests(const char* sites_path);
 // Tests: forgets that load_dll_mods() already ran, so a test can run that start-up pass again.

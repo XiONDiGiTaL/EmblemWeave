@@ -6,7 +6,7 @@ Wine. The portable runtime base builds, links, starts and passes its tests nativ
 audio sink are built, and a native `fefw` executable links and starts headlessly. Real GPU presentation, audio
 playback with a live server and gameplay were verified later: the native engine presented frames on 2026-12-12 and
 played through the opening cutscenes, the character creator and the tutorial battle on that day
-([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
+([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
 The native runtime loads ELF `.so` code mods from `exefs/` and `lib/`; when a package has both a `.so` and a `.dll`,
 the `.so` is selected and the Windows artifact is kept but not loaded. Windows `.dll` code mods remain unsupported on
 their own by the native runtime. Trinity's `trinity-compat` inspector (bundled with the launcher and rebuilt for this
@@ -90,7 +90,7 @@ face.
 > 3.5 s), brings audio up on the host sink and holds a title scene at 19.8 fps with no engine error line. That pass
 > did not drive interactive gameplay (no input-injection tool); a native play session on 2026-12-12 had already
 > reached the cutscenes, the character creator and the tutorial battle at 60 fps with sound and working saves, as
-> [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
+> [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
 > records. Windows code-mod DLLs still cannot load into the native runtime; Linux `.so` mods load through the native
 > loader, but gameplay with a ported code mod is not yet verified. Steam Deck hardware is still untested. The
 > commands, logs and measurements of the 2026-12-14 pass are in
@@ -155,8 +155,8 @@ can be repeated.
 
 One path is deliberately absent from that list: pressing **Play** and getting the game up through Proton. It needs
 Steam, a Proton prefix and a GPU driver, none of which the machine that built this port has. The test for it is
-written and repeatable — `tools/proton_validation.sh` on a Steam desktop records the run configuration, the
-`gfx: first frame presented` line and a save round-trip — but until someone runs it and attaches the report, Play
+written and repeatable: `tools/proton_validation.sh` on a Steam desktop records the run configuration, the
+`gfx: first frame presented` line and a save round-trip. Until someone runs it and attaches the report, Play
 stays unproven. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the checklist.
 
 ## What blocks it

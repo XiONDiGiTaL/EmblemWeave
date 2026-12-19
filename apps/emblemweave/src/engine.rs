@@ -2137,7 +2137,7 @@ fn error_line(l: &str) -> bool {
     let lower = t.to_lowercase();
     // cmd wraps "'git' is not recognized …" onto a second line, so the last
     // two lines of such a run are "…subcommand failed. | operable program
-    // or batch file." — the name of the missing tool would be lost.
+    // or batch file.": the name of the missing tool would be lost.
     !t.starts_with("--")
         && (lower.starts_with("error")
             || lower.contains("cmake error")
@@ -2368,7 +2368,7 @@ fn bracket_progress(line: &str) -> Option<f32> {
 }
 
 /// Lines from a child's pipe, tolerating bytes that are not UTF-8. `BufRead::lines`
-/// stops at the first bad byte and every line after it is lost — which is how a
+/// stops at the first bad byte and every line after it is lost, which is how a
 /// CMake error block disappears from a log whose summary line still arrives.
 fn stream_lines(reader: impl std::io::Read, mut each: impl FnMut(String)) {
     let mut reader = BufReader::new(reader);
@@ -4557,7 +4557,7 @@ pub fn built_by() -> Option<String> {
 
 /// Refresh the `[engine] built_by` stamp when the engine binary is newer than the ini that names it. A `fefw.exe` rebuilt
 /// outside the launcher (CMake straight from the engine folder, or a script) left the old stamp behind, and the Overview then
-/// called a current folder stale and told the player to rebuild — the different-version notice that reappeared in the
+/// called a current folder stale and told the player to rebuild. That was the different-version notice that reappeared in the
 /// screenshots after every rebuild. Only that one line is rewritten when the stamp names another release; a binary newer than
 /// the ini only because startup branding touched it is ignored once the stamp already names this launcher. The rewrite also
 /// moves the ini's timestamp forward so the comparison settles; every other key is left exactly as it was.
@@ -10905,7 +10905,7 @@ mod tests {
 
     /// The consumer thread sees the channel close only after every sender is gone. The manager keeps its own
     /// handle to the emitter, so a build that drops only its local one prints its last line and then waits on
-    /// `join()` for ever — which is exactly how a finished RomFS overlay looked like a hang.
+    /// `join()` for ever, which is exactly how a finished RomFS overlay looked like a hang.
     #[test]
     fn the_event_channel_closes_after_the_manager_is_dropped() {
         let (emitter, events) = BuildEventEmitter::with_channel("test".to_string());

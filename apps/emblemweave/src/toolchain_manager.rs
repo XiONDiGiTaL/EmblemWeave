@@ -1059,7 +1059,7 @@ impl ToolchainManager {
 
         // The release carries CMake, Ninja, Python, clang-cl and lld-link in `<checkout>/tools/bin`. The build roots
         // the manager at the engine folder, so check the checkout beside it as well as the root itself. A carried tool
-        // is the known-good one, so it wins over the process PATH — which a launcher started from Explorer may not
+        // is the known-good one, so it wins over the process PATH, which a launcher started from Explorer may not
         // have refreshed since a tool was installed.
         for base in [
             self.toolchain_root.clone(),

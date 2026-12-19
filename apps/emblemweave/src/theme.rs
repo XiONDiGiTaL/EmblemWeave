@@ -475,7 +475,7 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
 
     style.spacing.item_spacing = egui::vec2(SPACE_S + 2.0, SPACE_S);
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
-    // Every control on a row — a button, a combo box, a text field — is the
+    // Every control on a row (a button, a combo box, a text field) is the
     // same height, so a toolbar reads as one line.
     style.spacing.interact_size.y = 34.0;
     style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(RADIUS_PILL);

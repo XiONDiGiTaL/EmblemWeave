@@ -39,7 +39,7 @@ compilation and unit tests; it is not a runtime verification.
 | Steam launcher shortcut | Implemented, unit verified; real Steam write not run | Separate launcher non-Steam shortcut with `%command% --handheld`, backup, removable without touching the game shortcut, unknown shortcut layout refused. Tests use temporary files and parsed VDF; no Steam install was present in the isolated test profile |
 | Gamescope helper, handheld profiles and extensions | Implemented, unit verified; Gamescope runtime unverified | `gamescope.rs` advice tests, `handheld.rs` profile/snapshot/restore tests, `extensions.rs` discovery/dependency/error-isolation/log/removal tests. Launcher run on Arch: 1242 passed, 2 pre-existing Trinity catalog failures (missing Trinity checkout), 27 ignored; `nxrt_gfx_tests --all`: 700 passed, 145 skipped |
 
-## 2026-12-17 — Native graphics controls, shader library, layer selection, profiles and analyzer
+## 2026-12-17: Native graphics controls, shader library, layer selection, profiles and analyzer
 
 * **Native post-processing.** The runtime's Vulkan output pass gained native single-pass Retro CRT and Game Boy effects
   ported from the shipped `EW_RetroCRT.fx` / `EW_GameBoy.fx` math, plus temperature, tint, vibrance and sharpen controls.
@@ -57,7 +57,7 @@ compilation and unit tests; it is not a runtime verification.
   claimed; no native Linux game window, Windows rebuild, external layer run or benchmark was available here.
   See `GRAPHICS.md`, `LINUX_COMPATIBILITY_AUDIT.md` section 9 and Trinity `docs/GRAPHICS_COMPAT.md`.
 
-## 2026-12-17 — Handheld mode, SteamOS detection, Steam shortcut, profiles and extensions
+## 2026-12-17: Handheld mode, SteamOS detection, Steam shortcut, profiles and extensions
 
 * **Device and session detection (`device.rs`).** Reads Linux user-space signals only: `/etc/os-release`,
   DMI vendor/product/board (`Valve Jupiter` = Steam Deck LCD, `Galileo` = OLED), `SteamDeck`/`SteamOS`,
@@ -124,14 +124,14 @@ compilation and unit tests; it is not a runtime verification.
   Steam detection reported no Steam install in the isolated profile; Steam shortcut behavior is
   proven by temporary-file tests only.
 
-## 2026-12-18 — Cached system fonts and backend-aware Trinity payloads
+## 2026-12-18: Cached system fonts and backend-aware Trinity payloads
 
 * **System font selection is shared by Windows and Linux.** `fonts.rs` enumerates installed families once into a cached `FontCatalog` using fontique's platform provider (DirectWrite on Windows, Fontconfig on Linux). The Appearance interface and Unicode fallback pickers both have a **System** category with `system:<family>` IDs. The selection is persisted, applied at runtime, reset to the bundled defaults, and falls back with a warning when a saved family is missing. Preset families are not listed twice. Discovery is cached, so the picker does not rescan the system on each frame.
 * **Windows verification:** `fonts::tests` passed on Windows, covering sorted cached discovery, missing-font fallback for interface and fallback selectors, DirectWrite discovery of `Segoe UI`, real isolated glyph rendering for a discovered family and the full fallback stack, system fonts as the selected Unicode fallback, and the Turkish/CJK/emoji preview scripts. The Appearance UI was not visually inspected.
 * **Linux verification pending:** the same discovery path uses Fontconfig through fontique; Linux build and font tests must be confirmed by CI and a real Arch desktop check. Optional `noto-fonts-cjk` / `noto-fonts-emoji` packages remain documented in `LINUX.md`; no package manager is called.
 * **Trinity payload follows the active game engine, not the launcher OS.** `trinity_update::payload()` now calls `engine::native_engine()`. Native Linux installs the ELF `.so`; a Linux launcher running a Windows engine through Proton/Wine installs the PE DLL. Linux builds embed both payloads, install the active one at startup and after an engine build, remove the other owned binary, and preserve settings and user files. The Trinity status row names the active binary and backend, and a cached release for the other backend is rejected and refreshed. A late check result for the previous backend is dropped and replaced with a fresh check. Backups and staged updates record their payload path: restore and pending application use only copies for the active backend and leave the other backend's copy in place for when it is active again. A damaged newer active-backend install is reported instead of treated as healthy. Windows unit tests cover payload mapping, the embedded Windows layout, asset mismatch refusal, cross-backend pending/backup handling, newer-copy checks, and payload switching; Linux CI covers both embedded layouts. Real Proton gameplay and switching on a Linux desktop were not run.
 
-## 2026-12-17 — Separate Unicode fallback; Noto Sans default and bundled CJK
+## 2026-12-17: Separate Unicode fallback; Noto Sans default and bundled CJK
 
 * **Selected font and fallback font are separate settings.** `FontSettings` now stores `fallback_font` separately
   from `ui_font` and `mono_font`. Appearance has an **Interface font** picker, a **Unicode fallback** picker and the
@@ -172,7 +172,7 @@ compilation and unit tests; it is not a runtime verification.
   fallback, and CJK preview lines still rendered through the automatic bundled chain. The window was not clicked
   through by hand.
 
-## 2026-12-17 — Priority 3 validation: mod loader, preload-pack recovery, AMD gating
+## 2026-12-17: Priority 3 validation: mod loader, preload-pack recovery, AMD gating
 
 * **Native loader integration tests cover real fixtures end to end.** `nxrt_tests mod_api` (15/15) now runs
   `linux_loader_handles_early_edits_declines_and_bad_libraries`: it copies real `.so` fixtures into temporary mod
@@ -196,7 +196,7 @@ compilation and unit tests; it is not a runtime verification.
   asking Linux users to start `EmblemWeave.exe`; `platform::tests::portable_storage_refuses_to_touch_a_launcher_managed_copy`
   checks the Linux wording.
 
-## 2026-12-17 — Performance Lab recommends the private heap on AMD Linux
+## 2026-12-17: Performance Lab recommends the private heap on AMD Linux
 
 * **Hardware-aware recommendation.** `labb::recommend` now proposes enabling `[memory] heap_import_private` when the
   active Vulkan device is AMD (`vendor_id 0x1002`) on Linux and the setting is off. The reason names the measured
@@ -206,7 +206,7 @@ compilation and unit tests; it is not a runtime verification.
 * **Tested.** `labb::tests::linux_recommends_private_heap_for_amd_when_disabled` passed on Arch Linux; the existing
   Linux recommendation test still confirms no Windows-only setting is proposed.
 
-## 2026-12-17 — Native shader preload pack on Linux
+## 2026-12-17: Native shader preload pack on Linux
 
 * **The preload pack now works on Linux.** `ShaderCache::pack_open`, `pack_read`, `pack_prefetch` and `pack_build` in
   `src/gfx/nvn/nvn_shaders.cpp` use POSIX file descriptors, `pread`, `fsync` and atomic `rename` instead of the
@@ -221,7 +221,7 @@ compilation and unit tests; it is not a runtime verification.
   It passed on Arch Linux with clang. The existing real-cache pack tests remain skipped on a host without a shader
   cache. This is build and test verified, not a gameplay run.
 
-## 2026-12-17 — Native Linux `.so` code mods
+## 2026-12-17: Native Linux `.so` code mods
 
 * **The runtime loads ELF `.so` code mods.** `mods_dll.cpp` now scans `exefs/*.so` and `lib/*.so` on Linux, opens them
   with `platform::library_open` (`dlopen`), resolves `nxmod_init` / `nxmod_early` with `dlsym`, and uses the same
@@ -245,7 +245,7 @@ compilation and unit tests; it is not a runtime verification.
   still needs its `.sites` merged into the game build for hook sites. `modclass.rs` is mirrored in Trinity; the
   external mirror needs the same `.so` change when that repository is updated.
 
-## 2026-12-18 — Linux CI compiles MAKO and NIS spatial upscalers (compile-only)
+## 2026-12-18: Linux CI compiles MAKO and NIS spatial upscalers (compile-only)
 
 * **Compile and link coverage:** `.github/workflows/linux.yml` configures the native `fefw` job with
   `-DNXRT_UPSCALER_NIS=ON -DNXRT_UPSCALER_MAKO=ON` and fails if `nis_spatial.cpp.o` or `mako_spatial.cpp.o` was not
@@ -253,7 +253,7 @@ compilation and unit tests; it is not a runtime verification.
   run a compute pass, or verify upscaled output on a GPU; the separate `fefw --list-gpus` smoke step is not an
   upscaler runtime test.
 
-## 2026-12-17 — Linux Graphics page: show only native runtime features
+## 2026-12-17: Linux Graphics page: show only native runtime features
 
 * **Advanced upscaling is limited to compiled backends on Linux.** `pages/media.rs` now offers Off, FSR 1.0,
   NVIDIA Image Scaling and MAKO (spatial) outside Windows. FSR 4.1.2 / 3.1, DLSS/DLAA and XeSS need Windows
@@ -286,7 +286,7 @@ compilation and unit tests; it is not a runtime verification.
   The launcher binary/test targets compiled. No GUI click-through was run in this entry; Windows UI code paths
   were kept behind `cfg!(windows)` runtime branches and were not compiled on Windows here.
 
-## 2026-12-17 — Native Linux hardware profile and Vulkan device enumeration
+## 2026-12-17: Native Linux hardware profile and Vulkan device enumeration
 
 * **Vulkan devices now enumerate on Linux.** The launcher previously returned an empty GPU list outside Windows.
   `gpu.rs` now opens `libvulkan.so.1` (falling back to `libvulkan.so`) with `dlopen`, resolves the same Vulkan 1.3
@@ -314,7 +314,7 @@ compilation and unit tests; it is not a runtime verification.
   `gpu::tests::lists_vulkan_profile_detail` / `prints_linux_system_profile` both passed against the real
   RX 7900 XT, RADV and KDE session. The full launcher suite and a GUI screenshot were not run in this entry.
 
-## 2026-12-17 — Linux file-manager actions and platform-clean instructions
+## 2026-12-17: Linux file-manager actions and platform-clean instructions
 
 * **Every folder and reveal button now uses the platform file manager.** `platform::open_folder` runs
   `xdg-open` on Linux and Explorer on Windows, quotes whole paths for Explorer so commas in mod folders do
@@ -344,7 +344,7 @@ compilation and unit tests; it is not a runtime verification.
   `cargo test -p emblemweave --locked --no-run`. No GUI click-through was run in this entry; the
   buttons were verified by build and unit tests only.
 
-## 2026-12-17 — Decode main module on Linux: always reachable, validated, and reversible
+## 2026-12-17: Decode main module on Linux: always reachable, validated, and reversible
 
 * **The Game Setup control is no longer hidden before a decode.** The launcher only showed the **Decoded module**
   drawer when decoded segment files already existed. Segment checks are now created as missing whenever the ExeFS
@@ -366,7 +366,7 @@ compilation and unit tests; it is not a runtime verification.
   `installing_decoded_segments_keeps_old_files_on_failure` (1 passed). The full launcher suite and a GUI click-through
   were not run in this entry.
 
-## 2026-12-13 — the host-import probe: one line instead of a failed import per pool
+## 2026-12-13: the host-import probe: one line instead of a failed import per pool
 
 The `-1000072003` (`VK_ERROR_INVALID_EXTERNAL_HANDLE`) failures that held a section-heap run at about 10 fps came
 from the pool import path, not from the extension: `VK_EXT_external_memory_host` is present on RADV and the driver
@@ -387,7 +387,7 @@ Measured on the same binary, dump and ini (Radeon RX 7900 XT, RADV NAVI31, 70 s 
 The probe imports the heap's own first page, not a fresh private mapping: a private mapping imports on a driver that
 refuses the section, which would answer for the wrong memory. Not verified: a driver other than RADV.
 
-## 2026-12-12 — Arch Linux desktop: native build, first real frames, and the host-import limit
+## 2026-12-12: Arch Linux desktop: native build, first real frames, and the host-import limit
 
 The first run of this workstream on the project's own hardware: Arch Linux x86-64, Ryzen 7 5700X3D, Radeon RX 7900
 XT (Mesa RADV 26.3.1), 32 GB, with the retail dump present at `/mnt/WD/FEFW/{exefs,romfs}` (28 GB RomFS). No
@@ -432,7 +432,7 @@ SDL3 3.4.22.
   2026-12-12; off on Windows, where the section heap imports; `NXRT_MEMORY_HEAP_IMPORT_PRIVATE`) makes `heap_create`
   use private memory, commits the range a pool import covers
   before the pin, and leaves the import freeze out of that pin. Same binary, same dump, same ini, 60 s windowed
-  runs: **off — 16 refused imports, 5 copy fallbacks, 4.4–7.1 fps; on — 0 refused imports, 0 fallbacks, 60.0 fps from
+  runs: **off**: 16 refused imports, 5 copy fallbacks, 4.4–7.1 fps; **on**: 0 refused imports, 0 fallbacks, 60.0 fps from
   the second sample, and 60.0 fps minimum across a 100 s run** (5,815 presents, 289,983 draws, 193 pipelines, 2,911
   textures, 0 error lines, 4.7 M audio frames accepted with 0 underruns). The game now reaches its own 60 fps cap.
   Not measured: a longer session, a scene-for-scene comparison against the Windows build, and whether the skipped
@@ -456,7 +456,7 @@ SDL3 3.4.22.
   upscalers, Deck hardware, and a scene-for-scene comparison against the Windows build. The launcher's **Build the
   game** button was not clicked; its steps were run by hand from the shell.
 
-## 2026-12-10 — re-verified end to end, and the shader order file
+## 2026-12-10: re-verified end to end, and the shader order file
 
 Re-run on the same host (WSL2, Ubuntu 26.04.1, clang 21.1.8, CMake, Ninja, 16 cores) to confirm the 0.1.47 tree still
 builds natively after the cheat and overlay work:
@@ -482,7 +482,7 @@ builds natively after the cheat and overlay work:
   the pack list, and the runtime copy is ignored by git next to the root copy. See
   [the 0.1.47 evidence](evidence/0.1.47/RELEASE_VERIFICATION.md).
 
-## 2026-12-03 — native shader translation and cache generation
+## 2026-12-03: native shader translation and cache generation
 
 * **The native build no longer depends on a cache made elsewhere.** `linux::build_native` now runs the two shader
   stages it used to skip. It uses `tools/shaders/prebuilt/linux-x64/spirv_harness` when present; otherwise it
@@ -517,7 +517,7 @@ builds natively after the cheat and overlay work:
   `engine::tests::the_shader_report_counts_work_not_just_files`; the Linux launcher compiles with `cargo check`
   and its 8 tests pass, including the new `linux::tests::the_translator_is_made_executable`.
 
-## 2026-12-03 — native SDL3 audio sink and no-server fallback
+## 2026-12-03: native SDL3 audio sink and no-server fallback
 
 * **The Linux runtime now has a real output sink.** `src/services/audio_sdl.cpp` implements the existing `AudioSink`
   contract on SDL3: a bounded stream queue (65536 source frames; drop-newest when full), the device queue as the clock,
@@ -558,7 +558,7 @@ builds natively after the cheat and overlay work:
   hotplug/recovery, 5.1 output, and gameplay audio through RomFS. Those need a desktop or Deck run with a real server.
   The old entries below that say "no native sink" describe the state before this change.
 
-## 2026-12-03 — native fefw executable, launcher native mode and CI link gate
+## 2026-12-03: native fefw executable, launcher native mode and CI link gate
 
 * **The native executable now links and starts.** `game-build/fefw` was ported (`fefw_main.cpp`, `fefw_cpu.h`),
   `nxrt_gfx` built, and the six native archives linked into `fefw`: 186 MB, ELF 64-bit PIE, not stripped.
@@ -582,7 +582,7 @@ builds natively after the cheat and overlay work:
   fallback is tested), controller, saves in the game, Steam/Proton, Deck hardware, and a full GUI native build. The headless run proves linking, ELF loading, Vulkan
   enumeration and runtime initialization only.
 
-## 2026-12-03 — native recompiler wrapper and ELF guest code
+## 2026-12-03: native recompiler wrapper and ELF guest code
 
 * **The recompiler now runs natively.** `recomp/scripts/build_game.sh` is the POSIX counterpart to
   `build_game.cmd`: it configures CMake/Ninja with clang, selects a POSIX Python, and builds the lifted
@@ -604,7 +604,7 @@ builds natively after the cheat and overlay work:
   portable game entry point and a `fefw` executable. The recompiler result is not a game launch or
   gameplay test; `platform::build_supported()` remains false on Linux.
 
-## 2026-12-03 — native runtime link smoke, full portable tests and a pipeline map
+## 2026-12-03: native runtime link smoke, full portable tests and a pipeline map
 
 * **The runtime now links into a native ELF and starts.** `runtime/tools/linux_link_check.cpp` forces the full
   portable runtime through the linker, calls `nxrt::init()` with the Windows-only diagnostics disabled and shuts it
@@ -623,11 +623,11 @@ builds natively after the cheat and overlay work:
 * **Windows is untouched by the code change:** the new executable target and test are guarded by `if(NOT WIN32)`.
   Windows CI was not run in this session, so no Windows regression result is claimed here.
 
-## 2026-11-30 — setup no longer dead-ends, and the native runtime links
+## 2026-11-30: setup no longer dead-ends, and the native runtime links
 
 * **The Linux first-run guide no longer stops on a screen it cannot complete.** It used to force the Windows
-  "Install the build tools" step whenever the dependency report had blocking rows — which on Linux is every row,
-  because the detectors are Windows tools — so `Continue` could never enable. The guide now skips that screen on a
+  "Install the build tools" step whenever the dependency report had blocking rows (which on Linux is every row,
+  because the detectors are Windows tools), so `Continue` could never enable. The guide now skips that screen on a
   host that cannot build (`platform::build_supported()`), carries a stored Windows step to the engine screen, and
   explains that the engine is built on Windows and pointed at here. The Overview setup list shows the compatibility
   runner instead of a "Build tools" row that could never be true. `guide_step`/`screen_number` are pure functions
@@ -644,7 +644,7 @@ builds natively after the cheat and overlay work:
 * **`crash_set_memory_hint` exists on POSIX.** `mem/memory.cpp` calls it on every platform, but only the Win32
   diagnostic source defined it, so `nxrt_tests` failed to link on Linux. `diag/diag_posix.cpp` now keeps a memory
   hint in its own buffer and writes it into the signal-handler report before the setup hint. With that, the full
-  runtime — not just the platform layer — links.
+  runtime (not just the platform layer) links.
 * **One launcher test assumed Windows wording.** `a_damaged_executable_is_refused_before_launch` required "Build the
   game" in a message that says "rebuild it" on Linux, where the launcher cannot build. It now expects each host's
   actual recovery action.
@@ -666,7 +666,7 @@ python3 tools/package_linux.py --version 0.1.43 \
 The archive is launcher-only: CI cannot build a playable engine (it is compiled from the player's own dump), so
 `--engine` is how an engine-backed archive is made on a machine that has one.
 
-## Milestone A — native launcher with Proton compatibility
+## Milestone A: native launcher with Proton compatibility
 
 ### What changed
 
@@ -778,9 +778,9 @@ changes and passed.
 * AppImage packaging is not implemented. The tar.gz is the reproducible format
   in this branch.
 
-## Milestone B — native Linux engine
+## Milestone B: native Linux engine
 
-### First pass — 2026-11-29
+### First pass: 2026-11-29
 
 The host-call move has started and the runtime library now compiles on Linux.
 
@@ -788,7 +788,7 @@ The host-call move has started and the runtime library now compiles on Linux.
   `platform::process_exit` instead of `TerminateProcess(GetCurrentProcess(), …)`; the handheld check reads SMBIOS through a
   new `platform::smbios_string` (the registry's BIOS key on Windows, `/sys/class/dmi/id` on POSIX) and the environment through
   `std::getenv`. Neither file has a `_WIN32` branch or a `windows.h` include left, and both compile and link on Linux.
-* `third_party/dav1d/config/config.h` had every aligned allocator switched off — it is a Windows-only generated config — so
+* `third_party/dav1d/config/config.h` had every aligned allocator switched off (it is a Windows-only generated config), so
   `mem.h` stopped the build with `#error No aligned allocation functions are available`. POSIX builds use `posix_memalign` now.
 * `src/media/movie_vdec.cpp` uses `platform::tick_count_ms` and `platform::ThreadPriority` in place of `GetTickCount64` and
   `THREAD_PRIORITY_*`; `src/media/movie_stats.cpp` answers with zeroed counters where no movie decoder is built, so
@@ -828,7 +828,7 @@ loader itself applied the right flags.
 
 The lifted libraries are still MSVC objects, and audio is still XAudio2, so this is a compile milestone, not a playable one.
 
-## Integration onto `main` — 2026-11-29
+## Integration onto `main`: 2026-11-29
 
 The launcher half of this workstream is no longer a branch experiment. `linux.rs`, the `engine.rs` Linux launch
 path, the Overview integration, `tools/package_linux.py` and the Linux workflow were applied onto `main`; the

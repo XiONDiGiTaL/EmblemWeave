@@ -15,7 +15,7 @@ OUT="build/lift"
 CC="${CC:-zig cc}"
 
 if [ ! -f "$TEXT" ]; then
-    echo "missing $TEXT — run tools/zbic_extract.py first" >&2
+    echo "missing $TEXT: run tools/zbic_extract.py first" >&2
     exit 1
 fi
 

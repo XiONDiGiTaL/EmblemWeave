@@ -75,7 +75,7 @@ def main():
         linux_name = Path(args.linux).name
         text += [
             '',
-            '## Linux launcher (experimental — no game engine)',
+            '## Linux launcher (experimental, no game engine)',
             '',
             f'`sha256` of `{linux_name}`: `{sha256(args.linux)}`',
             '',
@@ -90,7 +90,7 @@ def main():
             '   (through Steam), `umu-launcher` or Wine is required.',
             '',
             'Tried it on a Steam desktop? `tools/proton_validation.sh` in the repository runs the Play test and writes a report',
-            'bundle with `fefw.ini`, the `gfx: first frame presented` line and a save round-trip — attach that `.tar.gz` to the',
+            'bundle with `fefw.ini`, the `gfx: first frame presented` line and a save round-trip. Attach that `.tar.gz` to the',
             'Linux port issue: it is the one path the project cannot reach from its own machines.',
             '',
             'The launcher is native Linux; the engine it starts is the Windows build, and Windows remains the',

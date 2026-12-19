@@ -453,8 +453,8 @@ impl App {
                 let _ = crate::updater::clean_cache();
             }
         });
-        // A fresh copy has no build of its own. Find one already on the PC — an older copy beside this one, or a checkout an
-        // earlier copy's `engine.txt` names — and offer it before the player is asked to compile the engine again.
+        // A fresh copy has no build of its own. Find one already on the PC (an older copy beside this one, or a checkout an
+        // earlier copy's `engine.txt` names) and offer it before the player is asked to compile the engine again.
         // Run in background to avoid blocking startup on filesystem scans.
         let reuse_arc = std::sync::Arc::new(std::sync::Mutex::new(None::<crate::engine::Existing>));
         let reuse_clone = reuse_arc.clone();
@@ -2981,8 +2981,8 @@ fn recover_saves_cli() -> i32 {
     }
 }
 
-/// `--verify-log [path]`: read an engine build log — the newest one, or the one
-/// named — and print the error that explains a failed build, the repair the
+/// `--verify-log [path]`: read an engine build log (the newest one, or the one
+/// named) and print the error that explains a failed build, the repair the
 /// launcher would try, and nothing else. It runs without the window, so a log
 /// pasted from another machine can be diagnosed with one command.
 ///

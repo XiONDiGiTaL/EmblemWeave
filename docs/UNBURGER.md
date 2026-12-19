@@ -108,8 +108,8 @@ and no code patch. The next build then uses only the variant that is on.
 ## Supported format and future releases
 
 The detection reads the layout above, not a version string or a fixed file list.
-A later release that keeps this layout — message tables under `romfs/Msg/`, an
-archive under `Layout/`, and one ExeFS patch named after the game build — is
+A later release that keeps this layout (message tables under `romfs/Msg/`, an
+archive under `Layout/`, and one ExeFS patch named after the game build) is
 recognized the same way. A release that changes the layout, adds a manifest or
 ships unpatchable code is not claimed to work; the installer still tries the
 archive as a normal mod, and the page reports what it found.
@@ -143,7 +143,7 @@ user's extracted RomFS (`<game-dump>/romfs`).
 
 ### Automated tests
 
-- `cargo test -p emblemweave --bin EmblemWeave -- retranslation::` — 14
+- `cargo test -p emblemweave --bin EmblemWeave -- retranslation::`: 14
   passed, 0 failed. With `EW_UNBURGER_HONORIFICS`, `EW_UNBURGER_NOHONORIFICS`
   and `EW_FEFW_ROMFS` set, the suite covers:
   - each variant alone is identified, on, and produces no warning;
@@ -161,12 +161,12 @@ user's extracted RomFS (`<game-dump>/romfs`).
     variant, replace 519 message tables, and their IPS32 parses to three
     records, is accepted for build `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`
     and refused for another build.
-- `cargo test -p emblemweave --bin EmblemWeave -- pages::mods::tests` — 18
+- `cargo test -p emblemweave --bin EmblemWeave -- pages::mods::tests`: 18
   passed, 0 failed, including the new check that a variant pair is not listed
   file by file.
-- `cargo test -p emblemweave --bin EmblemWeave -- mods::tests` — 73 passed,
+- `cargo test -p emblemweave --bin EmblemWeave -- mods::tests`: 73 passed,
   0 failed, 7 ignored.
-- `cargo build -p emblemweave --bin EmblemWeave` — exit 0.
+- `cargo build -p emblemweave --bin EmblemWeave`: exit 0.
 
 ### Launcher UI
 

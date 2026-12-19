@@ -64,8 +64,8 @@ Each refusal leaves the slot and its directory untouched and reports the reason.
 
 **Automated tests.** The recorded test run passed **36 savefile tests**, including:
 
-- `repeated_edits_keep_the_slot_loadable` — six edit/save/reopen cycles checking checksums, native decode, length, block table, and edited value.
-- `every_save_keeps_the_state_it_replaced` — verifies the newest backup is exactly the state replaced by the last save.
+- `repeated_edits_keep_the_slot_loadable`: six edit/save/reopen cycles checking checksums, native decode, length, block table, and edited value.
+- `every_save_keeps_the_state_it_replaced`: verifies the newest backup is exactly the state replaced by the last save.
 - `an_edit_that_resizes_the_payload_is_refused`
 - `a_slot_changed_on_disk_is_not_overwritten`
 - `block_table_damage_is_reported`

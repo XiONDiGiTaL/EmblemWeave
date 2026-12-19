@@ -682,8 +682,8 @@ pub fn gradient_fill(
 /// edge to its bottom edge at that x, shortened by the corner arc, with the
 /// color going from `top` at the top edge to `bottom` at the bottom. The
 /// silhouette follows the corners exactly and the color is interpolated across
-/// the whole height, so there is no banding and no seam between rows, and —
-/// unlike a triangle fan around the outline — no geometry that can leave the
+/// the whole height, so there is no banding and no seam between rows, and,
+/// unlike a triangle fan around the outline, no geometry that can leave the
 /// rectangle when a corner radius is large next to a short side.
 pub fn gradient_shape(rect: Rect, radius: f32, top: Color32, bottom: Color32) -> egui::Shape {
     let (w, h) = (rect.width().max(0.0), rect.height().max(0.0));

@@ -138,7 +138,7 @@ def table(calls: dict[str, Counter], files: dict[str, set[str]], top: int) -> st
     lines = ["| Subsystem | Files | Calls | Replace with | Most used |", "|---|---:|---:|---|---|"]
     for name, replacement, _ in SUBSYSTEMS:
         c, f = calls[name], files[name]
-        used = ", ".join(f"`{api}`" for api, _ in c.most_common(4)) or "—"
+        used = ", ".join(f"`{api}`" for api, _ in c.most_common(4)) or "n/a"
         lines.append(f"| {name} | {len(f)} | {sum(c.values())} | {replacement} | {used} |")
     total_files = len(set().union(*files.values())) if files else 0
     lines.append(f"| **Total** | **{total_files}** | **{sum(sum(c.values()) for c in calls.values())}** | | |")

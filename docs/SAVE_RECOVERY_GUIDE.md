@@ -81,7 +81,7 @@ a stale `Auto` current.
 ## If you move files yourself
 
 - Close the game first.
-- Slot files go **directly** into `save\account\0100000000000000706d635257464546\000` — no
+- Slot files go **directly** into `save\account\0100000000000000706d635257464546\000`, with no
   extra folder level.
 - A profile is `save\profiles\<name>\000` with the slot files inside.
 - A whole old save is a folder that contains a `000` folder, placed directly under `save\`

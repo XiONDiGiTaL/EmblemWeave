@@ -148,8 +148,8 @@ That playable archive carries the shader tools beside the engine: `tools/shaders
 validator, the published `linux-x64/spirv_harness` with its notices, and `recomp/requirements-player.txt`. It does not
 carry the recompiler, so **Build the game** there translates the dump's shaders into `work/shaders/spirv` and writes the
 run configuration, and reports the five compiling stages as skipped. `EmblemWeave --build-shaders` runs the same job
-from a terminal. The first press of **Play** on a fresh extraction does that preparation on its own — the uncompressed
-`main` and the shader cache — and then starts the game, so a new install never reaches the black-window state that a
+from a terminal. The first press of **Play** on a fresh extraction does that preparation on its own (the uncompressed
+`main` and the shader cache) and then starts the game, so a new install never reaches the black-window state that a
 missing cache causes.
 
 ## The native Linux archive and its manifest
@@ -172,7 +172,7 @@ python3 tools/publish_linux_native.py --tag vX.Y.Z \
     --manifest dist/release-manifest-linux.json
 ```
 
-The script checks the pair — name, SHA-256, size, and the stamp against the commit — then uploads the archive, the
+The script checks the pair (name, SHA-256, size, and the stamp against the commit) then uploads the archive, the
 manifest and an updated `SHA256SUMS`. `--dry-run` prints the upload and changes nothing.
 
 ## What the publish job does with a release that already exists

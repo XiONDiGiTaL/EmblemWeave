@@ -1,4 +1,4 @@
-//! `ew-tables` — measure jump-table recovery over a whole text segment.
+//! `ew-tables`: measure jump-table recovery over a whole text segment.
 //!
 //! Every `br` in the image is an indirect branch. This tool asks the same
 //! detector the control-flow recovery uses whether that `br` can be resolved to

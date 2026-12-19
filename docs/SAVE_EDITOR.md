@@ -143,10 +143,10 @@ and native decoder; they do not prove every edit is visible in a running game.
 
 ## Related GitHub Issues and Verification
 
-- **[Issue #151 — cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
+- **[Issue #151: cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
   Part 2 of that report is the Save Editor: repeated edits could make a slot unloadable. This
   page describes the editor that report asks about.
-- **[Issue #76 — Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
+- **[Issue #76: Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
   This report is about the unit scan, not the Save Editor. It does not cover this work.
 
 The live checks and the screenshots are in

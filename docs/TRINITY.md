@@ -140,19 +140,19 @@ from the installed files and a short state: not installed, current, update
 available, incompatible, invalid, restart to apply a staged update, or needs
 attention. Expanding it shows a dedicated **Trinity status** block:
 
-- **Bundled with EmblemWeave** — the release and NXP ABI shipped in this
+- **Bundled with EmblemWeave**: the release and NXP ABI shipped in this
   launcher.
-- **Installed copy** — the authoritative file in `mods/TrinityCore`, with the
+- **Installed copy**: the authoritative file in `mods/TrinityCore`, with the
   release read from its binary marker (or labelled manifest fallback for a
   legacy binary), plus presence, status, installed ABI and its source, and the
   platform-specific binary in use (`lib/libTrinity.so` on Linux,
   `exefs/Trinity.dll` on Windows). Whether this process has loaded it is shown
   separately as runtime evidence.
-- **Latest stable release** — the checked or cached stable release and its
+- **Latest stable release**: the checked or cached stable release and its
   published ABI, or "not checked yet".
-- **Update** — current, update available, repair/reinstall available, no
+- **Update**: current, update available, repair/reinstall available, no
   downgrade, or not offered because the release needs an incompatible ABI.
-- **Runtime compatibility** — whether the installed NXP ABI accepts this
+- **Runtime compatibility**: whether the installed NXP ABI accepts this
   EmblemWeave runtime's ABI 1, and the latest release's compatibility.
 
 It also shows the Trinity identity and logo, **Check for updates**, **Update**,
@@ -161,7 +161,7 @@ version** as applicable, the latest release notes and links, integrity details,
 runtime evidence, a collapsed Diagnostics area, and the framework catalog.
 
 Version detection reads the actual installed files on every refresh. The three
-versions — bundled, installed/active, and latest online — are shown separately
+versions (bundled, installed/active, and latest online) are shown separately
 and are never presented as the same value.
 
 The layout uses the page's existing card, button, pill and section widgets, so

@@ -18,8 +18,8 @@ a full re-emission of 6.7 M instruction words, ~155 s for `main`, before one tra
 
 ### Discovery
 
-Discovery lifts every function once to find branch targets that are not listed entries. Its result — the function list and each
-function's exact end — depends only on:
+Discovery lifts every function once to find branch targets that are not listed entries. Its result (the function list and each
+function's exact end) depends only on:
 
 * the module bytes (SHA-256 of the input),
 * the nxrecomp code (SHA-256 over every `.py` of the package: a different lifter must never reuse another's text),
@@ -74,7 +74,7 @@ A cached lift must write exactly what a clean lift writes. Checked with `diff -r
 | Same inputs, cache warm, fresh output directory | restored vs clean | identical |
 | One `entryhook` added | 152 shards restored + 1 lifted vs clean | identical (only `c_056.cpp` differs from the stock lift) |
 | One `midhook` added (splits a function) | discovery recomputed + 1 shard lifted vs clean | identical |
-| Lifter sources changed | cold cache through CMake: 153 shards lifted | **0 files rewritten** — no recompiles |
+| Lifter sources changed | cold cache through CMake: 153 shards lifted | **0 files rewritten**: no recompiles |
 
 `recomp/tests/test_liftcache.py` pins the key discipline (what a key covers, and that an entryhook does not invalidate discovery)
 and the failure handling (truncated, edited and foreign entries are dropped; an unwritable cache disables itself; concurrent
@@ -96,7 +96,7 @@ Machine: 16 logical cores, Windows 11, `NX_JOBS=12`, lift `--jobs 10`. Wall cloc
 | `entryhook` change, lift only | 154 s | **19 s** | 152/153 shards reused, 1 lifted |
 | `entryhook` change, whole build | 150 s | **30 s** | both compile exactly one TU (`c_056.cpp`) and archive |
 | `midhook` change, lift only | 138 s | 86 s | discovery correctly recomputed (73 s); 152 shards reused |
-| Cache size, all modules | — | 598 MB | `main` 404 MB, `sdk` 135 MB, the rest 59 MB |
+| Cache size, all modules | n/a | 598 MB | `main` 404 MB, `sdk` 135 MB, the rest 59 MB |
 
 The remaining cost after a hook change is one shard's translation, one `clang-cl` compile of that shard and one `lib` archive.
 

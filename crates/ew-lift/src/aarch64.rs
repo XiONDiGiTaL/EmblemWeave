@@ -424,11 +424,11 @@ pub mod sysreg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Op {
     Nop,
-    /// `b` — unconditional branch to an absolute guest address.
+    /// `b`: unconditional branch to an absolute guest address.
     B {
         target: u64,
     },
-    /// `bl` — call, setting x30.
+    /// `bl`: call, setting x30.
     Bl {
         target: u64,
     },
@@ -465,7 +465,7 @@ pub enum Op {
         rd: u8,
         target: u64,
     },
-    /// `movz` / `movn` / `movk` — `kind` is 0/1/2 respectively.
+    /// `movz` / `movn` / `movk`: `kind` is 0/1/2 respectively.
     MoveWide {
         rd: u8,
         imm: u16,
@@ -556,7 +556,7 @@ pub enum Op {
         sub: bool,
         is64: bool,
     },
-    /// `csel`/`csinc`/`csinv`/`csneg` — `kind` is 0..3.
+    /// `csel`/`csinc`/`csinv`/`csneg`: `kind` is 0..3.
     CondSelect {
         rd: u8,
         rn: u8,

@@ -18,8 +18,9 @@ public assets.
 
 ## At a release
 
-1. Set `index.html` and `release.json` to the published version and the exact
-   Windows zip URL.
+1. Set `index.html` and `release.json` to the published stable version and the exact
+   Windows and Linux asset URLs. Note any published Linux prerelease separately and keep
+   `release.json` on the stable release.
 2. Commit and push the source.
 3. Deploy the asset set to the `emblemweave` Worker.
 4. Check `https://emblemweave.xiondigital.workers.dev/`,

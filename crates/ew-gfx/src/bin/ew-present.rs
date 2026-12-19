@@ -1,4 +1,4 @@
-//! `ew-present` — show a test pattern in the window the game's frames go to.
+//! `ew-present`: show a test pattern in the window the game's frames go to.
 //!
 //! It opens the presenter on its own, draws a moving gradient into a frame the
 //! size of the window and presents it, so the window, surface, swap chain and

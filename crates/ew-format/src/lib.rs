@@ -1,4 +1,4 @@
-//! `ew-format` — container and asset format layer for EmblemWeave.
+//! `ew-format`: container and asset format layer for EmblemWeave.
 //!
 //! This crate is the evidence-driven foundation of the project: it parses the
 //! Nintendo Switch 2 executable containers found in a retail dump, decompresses

@@ -35,7 +35,8 @@ rather than implying it was tried.
 ## Install the release
 
 Download `EmblemWeave-<version>-windows-x64.zip` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases),
-unzip it anywhere and run `EmblemWeave.exe`. On Linux, the 0.1.48-beta.1 prerelease is the AppImage
+unzip it anywhere and run `EmblemWeave.exe`. On Linux, the current stable package is
+`EmblemWeave-v0.1.47-linux-x64.tar.gz` (see below). The 0.1.48-beta.1 prerelease is also published as the AppImage
 `EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage` (or its backup `.tar.gz`); run it directly or unpack it and start
 `AppRun`. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md). A new install opens in **Standard** mode, which keeps the everyday pages in
 front; **Appearance → Interface** switches to Advanced without moving files. Choose your game on **Game Setup**, then press

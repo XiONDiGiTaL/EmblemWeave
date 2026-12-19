@@ -183,8 +183,8 @@ its sites merged, and the game is driven past the title screen by hand or by too
 
 | # | Mod | Author | Version | Structure | EmblemWeave | Trinity / NXP | Evidence |
 |---|---|---|---|---|---|---|---|
-| 1 | [Carry Weight — Better Build & Build+](https://gamebanana.com/mods/745342) (745342) | ebo900 | 1.0.0 | Code mod: `nxmod_early` + `edit_file("GameData/Skill.bin")`; no hook sites | Automated | n/a | Real package installed through `prepare`/`finish` (`exefs` only, no build). Source read: NxModApi v3 (`edit_file`/`alloc`/`free_mem`), SHA-256 of the stock table plus four 16-byte code guards, declines cleanly when they do not match |
-| 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | — | Code mod, declares "DLL mod API v2 or later"; the package carries `source/one_tend.cpp` | Automated | n/a | Real package installed (`exefs` only, no build). Source read, and the shipped 3.5 KB DLL matches it: mod API ≥ 2 with `size ≥ 0x70`, an 8-byte Stable signature, then a command-table patch; see the static inspection section |
+| 1 | [Carry Weight - Better Build & Build+](https://gamebanana.com/mods/745342) (745342) | ebo900 | 1.0.0 | Code mod: `nxmod_early` + `edit_file("GameData/Skill.bin")`; no hook sites | Automated | n/a | Real package installed through `prepare`/`finish` (`exefs` only, no build). Source read: NxModApi v3 (`edit_file`/`alloc`/`free_mem`), SHA-256 of the stock table plus four 16-byte code guards, declines cleanly when they do not match |
+| 2 | [One Tend Max Mount Affinity](https://gamebanana.com/mods/744264) (744264) | javado | not stated | Code mod, declares "DLL mod API v2 or later"; the package carries `source/one_tend.cpp` | Automated | n/a | Real package installed (`exefs` only, no build). Source read, and the shipped 3.5 KB DLL matches it: mod API ≥ 2 with `size ≥ 0x70`, an 8-byte Stable signature, then a command-table patch; see the static inspection section |
 | 3 | [Inventory 9,999](https://gamebanana.com/mods/744023) (744023) | ebo900 | 1.0.0 | Code mod | Automated | n/a | Real package installed (`exefs` only, no build). DLL read: only `nxmod_init`; requires mod API ≥ 2 and `size ≥ 0x70`, matches `game_id` against `fefw`, checks five addresses with `is_function`, then patches a vtable slot with `make_function`/`make_writable` |
 | 4 | [FEFW PlayStation Prompts](https://gamebanana.com/mods/741943) (741943) | Dallon Avery | 1.0 | Asset-only RomFS, 12 variants | Automated | n/a | Real package: 12 choices recognized as platform builds, so the launcher picked the recommended one (`1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]`) and installed it; RomFS only, no build |
 | 5 | [Quicksave](https://gamebanana.com/mods/745602) (745602) | dg^ | 1.0.0 | Code mod (input, save file); source shipped | Automated | n/a | Real package installed (`exefs` only, no build). Source read (460 lines): mod API ≥ 2 gate, `Auto` identity check plus six `is_function` checks, Shift-held keys, settings and quick file beside the mod, no shutdown export |
@@ -209,20 +209,20 @@ back with `list`, and was deleted afterwards.
 
 | Package | Choices | Picked | Result |
 |---|---|---|---|
-| `carryweight-v100.zip` | 1 | — | Installed; `exefs` only, no build |
-| `onetend-v100.zip` | 1 | — | Installed; its source and README kept as extras |
-| `inventory9999-v100.zip` | 1 | — | Installed; no build |
+| `carryweight-v100.zip` | 1 | n/a | Installed; `exefs` only, no build |
+| `onetend-v100.zip` | 1 | n/a | Installed; its source and README kept as extras |
+| `inventory9999-v100.zip` | 1 | n/a | Installed; no build |
 | `psprompts-v100.zip` | 12 | `1 - Button Prompts / Cross confirms (EmblemWeave) / PS Prompts - DS4 Dark, Label [Cross]` | Installed; the 12 variants are platform builds, so one was selected rather than all |
-| `wardrobe-v407.zip` | 1 | — | Installed; no build |
-| `nomoreclicking-v200.zip` | 1 | — | Installed; no build |
-| `autotravel-v210.zip` | 1 | — | Installed; no build |
-| `levelupreroll-v110.zip` | 1 | — | Installed; `needs_build = true` |
-| `bustscaler-ew-1911859.zip` | 1 | — | Installed; `needs_build = true` |
-| `charloader-1.2.0.zip` | 1 | — | Installed; `needs_build = true` |
-| `cl-file-1918728.zip` (Claude pack) | 1 | — | Installed; RomFS and `charloader/` data |
-| `cl-file-1918729.zip` (Edelgard pack) | 1 | — | Installed; RomFS and `charloader/` data |
-| `turncontrol-030-1904422.zip` | 1 | — | Installed; no build |
-| `quicksave-100-1904415.zip` | 1 | — | Installed; no build |
+| `wardrobe-v407.zip` | 1 | n/a | Installed; no build |
+| `nomoreclicking-v200.zip` | 1 | n/a | Installed; no build |
+| `autotravel-v210.zip` | 1 | n/a | Installed; no build |
+| `levelupreroll-v110.zip` | 1 | n/a | Installed; `needs_build = true` |
+| `bustscaler-ew-1911859.zip` | 1 | n/a | Installed; `needs_build = true` |
+| `charloader-1.2.0.zip` | 1 | n/a | Installed; `needs_build = true` |
+| `cl-file-1918728.zip` (Claude pack) | 1 | n/a | Installed; RomFS and `charloader/` data |
+| `cl-file-1918729.zip` (Edelgard pack) | 1 | n/a | Installed; RomFS and `charloader/` data |
+| `turncontrol-030-1904422.zip` | 1 | n/a | Installed; no build |
+| `quicksave-100-1904415.zip` | 1 | n/a | Installed; no build |
 
 **Failures: none among the packages the launcher offers.** The only two archives that fail are the source-only
 downloads, and they fail by design: `carryweight-1.0.0-src.zip` and `nomoreclicking-2.0.0-src.zip` are refused by
@@ -242,7 +242,7 @@ appended `game_language` member, Trinity's canonical BCP-47 tag for the game's c
 instead, and a mod then uses its own default. Eleven are NxModApi DLLs or `.sites` hooks, one is asset-only, two target other launchers.
 
 The one exception is worth stating precisely: the **Character Loader 1.2.0** package ships `source/trinity/registry.h`
-and `source/trinity/registry_client.h`, but **no source file in the package includes them** — its `char_loader.cpp`
+and `source/trinity/registry_client.h`, but **no source file in the package includes them**: its `char_loader.cpp`
 never calls `provide`, `lookup` or `trinity_get_interface`. The shipped `char_loader.dll` therefore does not touch the
 registry, and works with Trinity present, absent, or switched off. That is a package-level fact, not an assumption: the
 two headers are the only files in `source/` that mention "registry".
@@ -280,7 +280,7 @@ per entry, and an `order` field reads the table pointer. `result_text()` receive
 
 This launcher and Trinity **will not** serve a second layout, add an alias, or accept a shim for the fork's v1: one
 interface name at one version has one ABI here, and the fork is the party that diverged. The remediation belongs to the
-consumer — compile against this header, or publish under its own name (for example `mikel.charloader.registry`). No
+consumer: compile against this header, or publish under its own name (for example `mikel.charloader.registry`). No
 mod in the inventory is affected today, because the only package that carries those headers never includes them.
 
 ## Dependencies and version requirements
@@ -315,7 +315,7 @@ come from their own code at the line numbers given. Bust Slider ships only a DLL
 export/import/string tables and from reading the `nxmod_init` prologue at RVA 0x1000 by hand. Nothing was installed or
 run for this section.
 
-### Turn Control 0.3.0 — `turn_control.cpp`
+### Turn Control 0.3.0: `turn_control.cpp`
 
 | Area | Finding |
 |---|---|
@@ -326,7 +326,7 @@ run for this section.
 | Teardown | No `nxmod_shutdown`; it registers one `on_frame` callback and one panel and never unregisters. Every decline path returns before either registration (876-895), so the host never holds a callback into a half-initialized module. Acceptable because EmblemWeave never unloads a module that started (see below); a future live-disable feature would need a shutdown export. |
 | Residual risk | The runtime is identified by exe filename and version number only, and "version ≥ 4 means the panel table" is assumed to hold across runtimes. A renamed exe or a fork with a different v4 table would be treated as EmblemWeave. On 131072 with `fefw.exe` this does not fire. |
 
-### Quick Save 1.0.0 — `quick_save.cpp`
+### Quick Save 1.0.0: `quick_save.cpp`
 
 | Area | Finding |
 |---|---|
@@ -337,7 +337,7 @@ run for this section.
 | Teardown | No `nxmod_shutdown`; patches only the `Quick`/`000/Quick` save-name strings via `make_writable`, registers `on_frame` after all guards. Nothing needs restoring at process end. |
 | Save-data note | It calls the game's own save routine and rewrites the small `Global` save counter, in the game's save folder. Back up saves before use; this is the one mod here that writes player data by design. |
 
-### Bust Slider 1 — `BustScaler.dll`
+### Bust Slider 1: `BustScaler.dll`
 
 | Area | Finding |
 |---|---|
@@ -367,7 +367,7 @@ run for this section.
 ## Static inspection: the remaining code mods
 
 **Sources, up front.** Four of these five ship **no source**: Inventory 9,999, Just Take Me There, the wardrobe and
-Level-Up Reroll. One Tend is the exception — its download carries `source/one_tend.cpp` (the page says "Includes source
+Level-Up Reroll. One Tend is the exception: its download carries `source/one_tend.cpp` (the page says "Includes source
 and README" and the archive contains it), so javado publishes One Tend's code but not Level-Up Reroll's. One Tend's
 findings come from that code, cross-checked against its DLL; everything in the table below is binary-only.
 
@@ -389,9 +389,9 @@ The four DLL-only packages, read at the PE level:
 | DLL | Version gate | API members it reaches | Other static findings |
 |---|---|---|---|
 | `Inventory9999.dll` (18.9 KB) | `api->version >= 2` **and** `api->size >= 0x70` (112) before anything else; declines with 1 | `call_guest` 0x40, `on_frame` 0x50, `is_function` 0x58 ×5, `make_function` 0x60 ×3, `make_writable` 0x68 ×3 | Compares `api->game_id` with the literal `fefw`; verifies six game addresses with `is_function` (`main+0x652310`, `+0x1a42840`, `+0x8a3300`, `+0x8a95c0`, `+0x65ec20`, `+0x661370`); builds callbacks with `make_function` and unlocks vtable slots with `make_writable`; strings show a fallback (`Failed to allocate expanded Convoy slot buffer; keeping vanilla 999 slots`) and clean aborts (`make_function failed; aborting cleanly`, `Failed to patch vtable slot`) |
-| `NativeAppearance.dll` (5.9 MB) | `nxmod_early`: `api->version >= 3` **and** `api->size >= 0xb8` (184), with `edit_file`, `read_file`, `write_file`, `on_frame`, `is_mapped` and `log` all non-null; `nxmod_init` then checks `call_guest`/`is_function` and 16-byte instruction signatures | `log`, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58, `make_function` 0x60, `make_writable` 0x68, `edit_file` 0x70, `read_file` 0x88, `write_file` 0x90 | The strongest gate here: it refuses to start on a runtime below version 3 or with a table shorter than `add_panel`. It imports `CreateThread` and `bcrypt`, creates windows, and writes `/native_appearance.settings` beside the mod. **It makes no calls through any hook slot** — `hook_inline`, `hook_mid`, `hook_entry` and `hook_remove` appear zero times in `.text`, directly or via a loaded pointer — so its missing `.sites` costs nothing; it hooks by replacing one vtable slot with `make_function`/`make_writable`. `add_panel` is never called either: the editor is its own window |
+| `NativeAppearance.dll` (5.9 MB) | `nxmod_early`: `api->version >= 3` **and** `api->size >= 0xb8` (184), with `edit_file`, `read_file`, `write_file`, `on_frame`, `is_mapped` and `log` all non-null; `nxmod_init` then checks `call_guest`/`is_function` and 16-byte instruction signatures | `log`, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58, `make_function` 0x60, `make_writable` 0x68, `edit_file` 0x70, `read_file` 0x88, `write_file` 0x90 | The strongest gate here: it refuses to start on a runtime below version 3 or with a table shorter than `add_panel`. It imports `CreateThread` and `bcrypt`, creates windows, and writes `/native_appearance.settings` beside the mod. **It makes no calls through any hook slot**: `hook_inline`, `hook_mid`, `hook_entry` and `hook_remove` appear zero times in `.text`, directly or via a loaded pointer, so its missing `.sites` costs nothing; it hooks by replacing one vtable slot with `make_function`/`make_writable`. `add_panel` is never called either: the editor is its own window |
 | `AutoTravel.dll` (78 KB) | `api->version >= 2`; **no `size` check**; instead null-checks `call_guest`, `is_mapped`, `on_frame`, `is_function`, `make_function` one by one | `is_mapped` 0x48 ×11, `on_frame` 0x50, `is_function` 0x58 ×24, `make_function` 0x60 ×14 | Compares `game_id` with `fefw`; validates six descriptor-table addresses with `is_function` (`main+0x14f4b30`, `+0x14f76c0`, `+0x14f8240`, `+0x14f8700`, `+0x14f88c0`, `+0x14f8be0`) and hooks three of them (`ProcGmapPhaseSeq`, `ProcGmapSelectMove`, `ProcGmapMove`) through `make_function`; asks a Yes/No question with a native dialog built by guest calls, logs `failed to create native Yes/No dialog` if that fails, and declines with `required NxModApi callbacks missing` when a member is absent |
-| `level_up_reroll.dll` (146 KB) | Rejects only `version == 0` and `api->size < 0x60` (96) | `hook_inline` 0x20, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58 | The tightest build coupling: before hooking it reads four bytes at `main+0x177acf8` and `main+0x177c1bc` through `is_mapped` and compares them with `62 9e bd 97` and `68 b2 43 b9`, i.e. exactly the two addresses its `.sites` declares; it also verifies four more functions with `is_function` (`+0x6e2680`, `+0x6df410`, `+0x77cbc0`, `+0x77cde0`). Its floor is the weakest version gate of the four — anything above 0 is accepted — but the signature check compensates. Imports `GetAsyncKeyState`, `VirtualProtect` and file APIs (`CreateFileW`, `WriteFile`, `FindFirstFileExW`), presumably for its reroll key and a trace file; which key and which path are not visible in the strings, and nothing here proves the trace file is written |
+| `level_up_reroll.dll` (146 KB) | Rejects only `version == 0` and `api->size < 0x60` (96) | `hook_inline` 0x20, `call_guest` 0x40, `is_mapped` 0x48, `on_frame` 0x50, `is_function` 0x58 | The tightest build coupling: before hooking it reads four bytes at `main+0x177acf8` and `main+0x177c1bc` through `is_mapped` and compares them with `62 9e bd 97` and `68 b2 43 b9`, i.e. exactly the two addresses its `.sites` declares; it also verifies four more functions with `is_function` (`+0x6e2680`, `+0x6df410`, `+0x77cbc0`, `+0x77cde0`). Its floor is the weakest version gate of the four: anything above 0 is accepted, but the signature check compensates. Imports `GetAsyncKeyState`, `VirtualProtect` and file APIs (`CreateFileW`, `WriteFile`, `FindFirstFileExW`), presumably for its reroll key and a trace file; which key and which path are not visible in the strings, and nothing here proves the trace file is written |
 
 What this establishes and what it does not:
 
@@ -404,7 +404,7 @@ What this establishes and what it does not:
 - **None of these five exports `nxmod_shutdown`**, and none unregisters what it registers (the wardrobe also starts a
   thread). That is harmless under the current host, which never unloads a module that started.
 
-### One Tend Max Mount Affinity 1.0.0 — source, cross-checked against its DLL
+### One Tend Max Mount Affinity 1.0.0: source, cross-checked against its DLL
 
 The only one of the five with code to read, and the binary agrees with it: `one_tend.dll` is 3.5 KB, exports only
 `nxmod_init`, contains the 8-byte signature `0x17fffbef9102e000` and the four log strings, and its prologue is the
@@ -416,7 +416,7 @@ source-level, not inferred.
 | Version gate | `api->version < 2`, or a table shorter than `offsetof(make_writable) + 8`, returns 1 without logging |
 | Build gate | Reads eight bytes at `main+0x1989a00` and requires `0x17fffbef9102e000`, then `is_function` on `main+0x1989a00` (the vanilla Tend), `+0x93da00` (bond writer) and `+0x9482f0` (ride-pool store); on any miss it logs `One Tend expects the Fortune's Weave 1.1.0 Stable routine` and declines |
 | Attachment | `make_function` builds a guest callback; `on_frame` retries until the Stable's command table is built (lazy-init byte `& 1`, opcode `0x0d` at `main+0x22abb98+0x480`, slot at `+0x490` holding `main+0x1989a00`), then `make_writable(slot, 8)` and the callback is written into the table. No code patch, no site hooks, no `.sites` |
-| What it does | Calls the vanilla Tend first — the food is consumed normally — then reads the unit's bond points by walking a sentinel-terminated tree (depth limit 16), compares against the last entry of a thresholds table at `main+0x2219a38` (capped at level 5), and if the value differs calls the bond writer and re-stores the ride in its pool, then writes the total gain into the scene's result field |
+| What it does | Calls the vanilla Tend first (the food is consumed normally), then reads the unit's bond points by walking a sentinel-terminated tree (depth limit 16), compares against the last entry of a thresholds table at `main+0x2219a38` (capped at level 5), and if the value differs calls the bond writer and re-stores the ride in its pool, then writes the total gain into the scene's result field |
 | Paths / input | None: no file I/O, no key polling, no windows. It reads and writes only guest memory it validated first |
 | Teardown | No `nxmod_shutdown`; the command-table pointer stays until the process ends. The README says a restart is required to install or remove it |
 | Honest limits | The single signature proves one function, not the whole command-table layout or the thresholds table; those are checked by the mod's own guards at run time (`One Tend found an unexpected Stable callback.`), never here. The README also states that OpenAI Codex wrote the code, which is a provenance fact, not a compatibility one |
@@ -433,8 +433,8 @@ What its features actually rest on, from its own log strings and the call sites 
 
 | Feature | Mechanism on 0.3.0 | Works? |
 |---|---|---|
-| F8 desktop Wardrobe window (`F8 opens desktop Wardrobe`, `Native Appearance 4.0.7 (Wardrobe) initialized`) | Its own Win32 windows (`CreateWindowExW`), `GetAsyncKeyState`, one `on_frame` callback | Yes — no host hook involved |
-| Five Wardrobe scopes replacing the game's context selector (`native context selector replaced tiers with 5 Wardrobe scopes`) | Single vtable slot patch at RVA `0x287af`: `is_function(slot value)` → `make_function` → `make_writable(slot, 8)` → write the replacement | Yes — all three calls are served |
+| F8 desktop Wardrobe window (`F8 opens desktop Wardrobe`, `Native Appearance 4.0.7 (Wardrobe) initialized`) | Its own Win32 windows (`CreateWindowExW`), `GetAsyncKeyState`, one `on_frame` callback | Yes: no host hook involved |
+| Five Wardrobe scopes replacing the game's context selector (`native context selector replaced tiers with 5 Wardrobe scopes`) | Single vtable slot patch at RVA `0x287af`: `is_function(slot value)` → `make_function` → `make_writable(slot, 8)` → write the replacement | Yes: all three calls are served |
 | Reclass Studio 3D preview, Hub decorations (`Reclass Studio and Hub decorations ready`) | 16-byte instruction signatures compared in `nxmod_init`; on a miss it logs `Reclass Studio guard failed. F8 remains available.` and keeps the F8 path | Build-dependent, not hook-dependent |
 | Applying an appearance to the character | `call_guest` (70 call sites) plus `edit_file` (8) on the appearance tables | Yes |
 | Settings and favorites (`/native_appearance.settings`, `.wardrobe-favorites`) | `read_file`/`write_file` beside the mod | Yes |
@@ -451,7 +451,7 @@ What its features actually rest on, from its own log strings and the call sites 
 | Trinity `ctest -R registry_state_machine` | **1/1 passed**, including the new ABI pins |
 | Static read of #5, #8, #11 (source, headers, PE tables) | Done; nothing executed. Findings in the sections above. |
 | Static read of #2 (source + DLL cross-check), #3, #6, #9, #12 (DLL exports, imports, strings, entry prologues) | Done; nothing executed |
-| Game run, any mod | **Blocked** — no decoded data or engine build on the audit machine |
+| Game run, any mod | **Blocked**: no decoded data or engine build on the audit machine |
 
 Package hashes used: Character Loader 1.2.0 `5aea091fcb3587306fec962e3b726746`; Claude pack (1918728)
 `b5053ceec546d8b6a8a9ddf107268cb8`; Edelgard pack (1918729) `0a6ce2e6433816057ac6522ad04e8637`; Bust Slider
@@ -473,8 +473,8 @@ Limits, stated plainly:
   work in play.
 - **No combination testing.** Conflicts above are author claims.
 - **Binary reading stops at exports, imports, strings and entry prologues.** That covers Bust Slider, Inventory 9,999,
-  the wardrobe, Just Take Me There and Level-Up Reroll. What runs past those prologues — hook callbacks, patched code,
-  input handling such as Bust Slider's unresolved `GetAsyncKeyState` — is not analyzed. The remaining code mods
+  the wardrobe, Just Take Me There and Level-Up Reroll. What runs past those prologues (hook callbacks, patched code,
+  input handling such as Bust Slider's unresolved `GetAsyncKeyState`) is not analyzed. The remaining code mods
   (Carry Weight, No More Clicking, Turn Control, Quick Save, One Tend, Character Loader) publish sources and were read
   there instead.
 - Trinity's NXP paths (input ownership, capture, notices) were not exercised by any mod in the GameBanana inventory;

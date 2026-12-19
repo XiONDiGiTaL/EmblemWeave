@@ -1,4 +1,4 @@
-//! `ew-boot` — the whole-program dispatcher.
+//! `ew-boot`: the whole-program dispatcher.
 //!
 //! `ew-lift` recovers one function at a time and `ew-lift`'s emitter returns to
 //! a dispatcher at every edge that leaves a function. This crate is that

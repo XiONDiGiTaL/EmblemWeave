@@ -488,8 +488,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Select an interface mode. The page moves to Overview only when the new mode hides it, and every setting — including
-/// the values only the Advanced graphics page can edit — is left exactly as it was. Returns whether the mode changed.
+/// Select an interface mode. The page moves to Overview only when the new mode hides it, and every setting (including
+/// the values only the Advanced graphics page can edit) is left exactly as it was. Returns whether the mode changed.
 fn switch_mode(config: &mut Config, page: &mut Page, mode: InterfaceMode) -> bool {
     if config.interface_mode == mode {
         return false;

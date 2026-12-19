@@ -239,7 +239,7 @@ vulkan_devices() {
 
 preflight() {
     local problems=0
-    say "EmblemWeave — Proton Play preflight"
+    say "EmblemWeave: Proton Play preflight"
     rule
 
     say "system"
@@ -370,9 +370,9 @@ launch() {
     say "  engine: $ENGINE (read from the install, not copied)"
     blank
     say "Now, in the launcher window that opens:"
-    say "  1. Game Setup — pick the folder that holds exefs/, romfs/ and control.nacp."
-    say "  2. Overview — press Play. The game should open through Proton."
-    say "  3. In game — load a route (or start one), save to a slot, return to the title, quit."
+    say "  1. Game Setup: pick the folder that holds exefs/, romfs/ and control.nacp."
+    say "  2. Overview: press Play. The game should open through Proton."
+    say "  3. In game: load a route (or start one), save to a slot, return to the title, quit."
     say "  4. Close the launcher window. This terminal then writes the report."
     blank
     say "Leave this terminal open. Ctrl-C aborts without a report."
@@ -442,25 +442,25 @@ collect() {
     # verdicts, stated one at a time so a partial run still says what it proved
     local v_play v_frame v_save overall
     if [ "$have_log" = yes ]; then
-        v_play="PASS — the game wrote fefw.log, so Play started it"
+        v_play="PASS: the game wrote fefw.log, so Play started it"
     elif [ "$rc" = 0 ] && [ "$have_ini" = yes ]; then
-        v_play="FAIL — the launcher exited 0 but the game wrote no fefw.log; Play never started it"
+        v_play="FAIL: the launcher exited 0 but the game wrote no fefw.log; Play never started it"
     else
-        v_play="FAIL — no fefw.log and the launcher exited $rc; read launcher-stdout.log"
+        v_play="FAIL: no fefw.log and the launcher exited $rc; read launcher-stdout.log"
     fi
     if [ -n "$first_frame" ]; then
-        v_frame="PASS — $first_frame"
+        v_frame="PASS: $first_frame"
     elif [ "$have_log" = yes ]; then
-        v_frame="FAIL — fefw.log exists but has no '$FIRST_FRAME' line; the game never presented a frame"
+        v_frame="FAIL: fefw.log exists but has no '$FIRST_FRAME' line; the game never presented a frame"
     else
-        v_frame="INCOMPLETE — no log to read"
+        v_frame="INCOMPLETE: no log to read"
     fi
     if [ "$added" -gt 0 ] || [ "$changed" -gt 0 ]; then
-        v_save="PASS — $added new and $changed changed file(s) under data/save"
+        v_save="PASS: $added new and $changed changed file(s) under data/save"
     elif [ "$have_log" = yes ]; then
-        v_save="FAIL — the game ran but wrote nothing to data/save; check that fs.save_dir was the launcher folder and that you saved"
+        v_save="FAIL: the game ran but wrote nothing to data/save; check that fs.save_dir was the launcher folder and that you saved"
     else
-        v_save="INCOMPLETE — no game run to judge"
+        v_save="INCOMPLETE: no game run to judge"
     fi
     case "$v_play$v_frame$v_save" in
         PASS*PASS*PASS*) overall=PASS ;;
@@ -470,7 +470,7 @@ collect() {
 
     # --- report
     {
-        printf '# EmblemWeave Proton validation — %s\n\n' "${dir##*/}"
+        printf '# EmblemWeave Proton validation: %s\n\n' "${dir##*/}"
         printf '**Verdict: %s**\n\n' "$overall"
         printf '| check | result |\n|---|---|\n'
         printf '| Play started the game | %s |\n' "$v_play"

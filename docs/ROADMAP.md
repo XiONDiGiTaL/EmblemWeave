@@ -1,8 +1,9 @@
 # Roadmap
 
 This is a working order, not a release promise. It starts from the current tree
-and the 0.1.40 public release; anything still marked unreleased below needs a
-build and real-hardware checks before it can be described as shipped.
+and the 0.1.47 stable public release; the 0.1.48-beta.1 Linux x86-64 prerelease is
+published separately and is not a stable release. Anything still marked unreleased
+below needs a build and real-hardware checks before it can be described as shipped.
 
 Priority means what should be done first to make the next build trustworthy, not
 how interesting the work is. P0 is a release gate.

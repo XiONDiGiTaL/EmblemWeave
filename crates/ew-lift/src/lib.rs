@@ -1,4 +1,4 @@
-//! `ew-lift` — the static recompilation pipeline.
+//! `ew-lift`: the static recompilation pipeline.
 //!
 //! Pipeline: decode AArch64 words -> discover dispatchable addresses -> recover
 //! basic blocks and their control-flow edges (including jump tables) -> emit C

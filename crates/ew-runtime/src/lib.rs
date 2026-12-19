@@ -1,10 +1,10 @@
-//! `ew-runtime` — the native runtime's host service layer.
+//! `ew-runtime`: the native runtime's host service layer.
 //!
 //! The runtime has two halves:
 //!
-//! * **Guest execution** — lifted C (see `ew-lift`) executing guest instructions,
+//! * **Guest execution**: lifted C (see `ew-lift`) executing guest instructions,
 //!   with a dispatcher that resolves `pc` to a lifted function.
-//! * **Host services** — this crate: the guest memory bus, module layout, and the
+//! * **Host services**: this crate: the guest memory bus, module layout, and the
 //!   HLE registry for Nintendo SDK services.
 //!
 //! Memory and HLE live here because they are the parts that must be *correct*

@@ -1,4 +1,4 @@
-# EmblemWeave 0.1.47 — release record
+# EmblemWeave 0.1.47: release record
 
 > **Published 2026-12-14:** <https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.47>. The tag points at
 > `91fc8e19fad1124e5998a61f82e048889241ee11`, the revision both archives were built from. Six assets: both packages,
@@ -15,8 +15,8 @@ each one's manifest names it: `tools/package_linux.py --commit` for Linux, `tool
 | --- | --- | --- | --- |
 | `EmblemWeave-v0.1.47-windows-x64.zip` | 110,416,534 | `c00ad2369689cdd204a78cb242acf0721d5a0050ed9b23dafb3d4af33a77b849` | `release.yml` dry run 49247726813 on `windows-latest`, 2020 files |
 | `EmblemWeave-v0.1.47-linux-x64.tar.gz` | 210,525,300 | `2571c100c23c909a5ab21396bf2d531950352f28bde4c6f2b535b4d88a554c83` | `tools/package_linux.py --native` on the build host, 1849 files |
-| `release-manifest-linux.json` | 745 | — | written by the Linux packager, names the archive, its hash and its commit |
-| `manifest.json`, `release-manifest.json` | 529 / 433,092 | — | written by the Windows packager (`candidate: true`) |
+| `release-manifest-linux.json` | 745 | n/a | written by the Linux packager, names the archive, its hash and its commit |
+| `manifest.json`, `release-manifest.json` | 529 / 433,092 | n/a | written by the Windows packager (`candidate: true`) |
 
 `SHA256SUMS` beside them holds both archive lines and was checked with `sha256sum -c` after the files were moved into
 place. The release workflow sums every uploaded asset again at publish time.
@@ -40,7 +40,7 @@ files a worked-in checkout carried were excluded after they were found in the fi
 | Native Linux engine build | **Built and run.** Clean build dir, clang 23.1.7 / cmake 4.5.1 / ninja 1.13.2, 669 steps, 194 MB ELF. |
 | Native Linux launch and rendering | **Run.** First frame 3.5 s, "startup ready" 6.0 s, 1280x720 fifo, audio up at 48 kHz (REV16), no engine error line. |
 | Linux title-scene performance | **Measured.** 120 one-second samples: mean 19.8 fps, min 17.5, GPU 11–13 %, RSS 3.07 GB flat. Not gameplay. |
-| Interactive Linux gameplay | **Verified earlier, on 2026-12-12.** A native play session reached the opening cutscenes, the character creator and the tutorial battle at 60 fps, with correct picture, 48 kHz audio, 0 dropped voices and saves written and read back ([LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12--arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)). Not repeated on the candidate revision: the 2026-12-14 machine cannot inject input. |
+| Interactive Linux gameplay | **Verified earlier, on 2026-12-12.** A native play session reached the opening cutscenes, the character creator and the tutorial battle at 60 fps, with correct picture, 48 kHz audio, 0 dropped voices and saves written and read back ([LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)). Not repeated on the candidate revision: the 2026-12-14 machine cannot inject input. |
 | Code mods on native Linux | **Blocked.** A Windows code-mod DLL cannot load into the native runtime; 12 of the 14 inventory mods are code mods. |
 | Linux package standalone | **Run.** Extracted to an empty folder with its own data root, `--play` reported `result=pass`, first frames at 6 s, cheat write and restore 0 → 999 → 0. |
 | Windows launcher tests and engine gate | **CI.** `cargo test -p emblemweave` green on `windows-latest`; `Build fefw.exe with ASTC2BC7` green. |

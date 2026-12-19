@@ -3080,8 +3080,8 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Which of `desired`'s settings are still waiting for the launcher to write
-/// them, and which the game's own menu has changed since — those the launcher
-/// now leaves alone.
+/// them, and which the game's own menu has changed since (those the launcher
+/// now leaves alone).
 fn waiting(
     desired: &std::collections::BTreeMap<String, String>,
     on_file: &std::collections::BTreeMap<String, String>,

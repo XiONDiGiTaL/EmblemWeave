@@ -1121,7 +1121,7 @@ pub fn install(
 }
 
 /// [`install`] with the launcher's own path and the kept build's folder passed in, so a test can drive the whole
-/// sequence — overlay, kept copy, replace, restart — against a temporary install.
+/// sequence (overlay, kept copy, replace, restart) against a temporary install.
 fn install_to(
     target: &Path,
     new_exe: &Path,
@@ -1939,7 +1939,7 @@ mod tests {
     }
 
     /// A real release archive, when one is given: it is served from this machine and goes through every check the
-    /// updater makes before it installs anything — pick, size, SHA-256, `tar -xzf`, and the launcher's stamp. Nothing is
+    /// updater makes before it installs anything: pick, size, SHA-256, `tar -xzf`, and the launcher's stamp. Nothing is
     /// installed, so the real launcher is not started. Ignored by default because a release archive is 170 MB and not in
     /// the repository: `EW_E2E_ARCHIVE=<path> EW_E2E_COMMIT=<40 hex> cargo test … -- --ignored`.
     #[cfg(unix)]

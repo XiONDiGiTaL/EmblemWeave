@@ -82,8 +82,8 @@ The tab set is the one added in 0.1.41. The page is themed with the XiØN palett
 
 In a portable install the run folder is `data\play`; in a profile install it is `%APPDATA%\EmblemWeave\play`. The files are:
 
-- `fefw.ini` — engine/graphics/performance/mod keys.
-- `controls.ini` — display, audio and controller bindings.
+- `fefw.ini`: engine/graphics/performance/mod keys.
+- `controls.ini`: display, audio and controller bindings.
 
 Close the game before editing either file by hand. Copy the file to a backup first, change one key at a time, and start the game to test it. The launcher reads the files back on its pages, so a manual change that disagrees with a page is visible rather than silently overwritten.
 

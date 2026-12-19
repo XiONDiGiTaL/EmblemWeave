@@ -27,20 +27,20 @@ is worth opening.
 The archive is unpacked into a staging folder and read there, so the enclosing folder a download usually has is
 harmless. Recognised, in the same terms the Mods page shows:
 
-- **RomFS mods** — a `romfs/` folder, or the game's own RomFS top folders (`Character`, `Sound`, `GameData`, …) at the
+- **RomFS mods**: a `romfs/` folder, or the game's own RomFS top folders (`Character`, `Sound`, `GameData`, …) at the
   top of the mod.
-- **Code mods** — one or more `exefs/*.dll` exports (`nxmod_init`), optionally with `exefs/*.sites` declaring the hook
+- **Code mods**: one or more `exefs/*.dll` exports (`nxmod_init`), optionally with `exefs/*.sites` declaring the hook
   sites the library needs.
-- **ExeFS patches** — `exefs/*.sites`, `.ips`, `.ips32`, `.pchtxt` files, which apply when the game is built. An
+- **ExeFS patches**: `exefs/*.sites`, `.ips`, `.ips32`, `.pchtxt` files, which apply when the game is built. An
   emulator package's `exefs_patches/` folder is recognized as its patch half and installed under `exefs/`; malformed
   patch files are flagged in the review.
-- **Combined mods** — RomFS and code together, which is what most gameplay mods are.
-- **One archive holding several mods** (`Mod/enable/…`, `Mod/disable/…`, platform folders) — the launcher offers the
+- **Combined mods**: RomFS and code together, which is what most gameplay mods are.
+- **One archive holding several mods** (`Mod/enable/…`, `Mod/disable/…`, platform folders): the launcher offers the
   variants to pick from instead of guessing. Optional parts of one mod install together; variants that exclude each
   other install one, with the others switched off.
-- **Mods with extra data folders** — a mod's own files beside `romfs/` and `exefs/` (a `settings.ini`, a
+- **Mods with extra data folders**: a mod's own files beside `romfs/` and `exefs/` (a `settings.ini`, a
   `charloader/` data folder) are installed with it.
-- **EmblemWeave metadata** — `emblemweave.json` supplies title, author, version, description and GameBanana identity
+- **EmblemWeave metadata**: `emblemweave.json` supplies title, author, version, description and GameBanana identity
   when present. Missing metadata shows as unknown; installation is not blocked by it.
 
 A package that cannot be identified (no RomFS, no code, no patch, no data) is refused with the reason rather than
@@ -63,23 +63,23 @@ is executed: code libraries are only loaded by the game, at its next start.
 
 ## Dependencies and compatibility
 
-- **EmblemWeave and game build** — the `.sites` file in a code mod names the build ID of the `main` its hook sites
+- **EmblemWeave and game build**: the `.sites` file in a code mod names the build ID of the `main` its hook sites
   belong to. Sites for another build ID are left out instead of applied to the wrong code, and a `.sites` line that
   does not name a site inside `main`'s code stops the build with the file and line.
-- **Trinity / NxModApi** — a native library (`.dll` on Windows, `.so` on Linux) is loaded only by a game built with the matching runtime; the runtime checks
+- **Trinity / NxModApi**: a native library (`.dll` on Windows, `.so` on Linux) is loaded only by a game built with the matching runtime; the runtime checks
   `api->version` and the mod declines cleanly when it is too old. Trinity is bundled, so a Trinity-using code mod needs
   no separate install.
-- **Declared requirements** — a GameBanana page's requirements are read when installing from GameBanana, not from a
+- **Declared requirements**: a GameBanana page's requirements are read when installing from GameBanana, not from a
   local archive, which carries no page metadata.
 - **Unknown compatibility is not a refusal.** A missing description, author or version is reported as unknown and the
   install proceeds; only a structure the launcher cannot use, or an unsafe archive, is refused.
 
 ## Conflicts, updates and rollback
 
-- **Existing files** — the conflict scan on the Mods page lists files two switched-on mods both ship, and install
+- **Existing files**: the conflict scan on the Mods page lists files two switched-on mods both ship, and install
   warnings name a library two code mods share. A shared asset is composed rather than left to name order: the page runs
-  Trinity's `trinity-modweave` on the game's own copy and each mod's copy, and shows the result there — every
-  applied change and the mod that made it, or the engine's reason for refusing — instead of the old last-mod-wins
+  Trinity's `trinity-modweave` on the game's own copy and each mod's copy, and shows the result there (every
+  applied change and the mod that made it, or the engine's reason for refusing) instead of the old last-mod-wins
   warning. The launcher ships the tool: it writes it to the data folder's `tools\trinity-modweave`
   (`data\tools\trinity-modweave` for a portable copy, `%APPDATA%\EmblemWeave\tools\trinity-modweave` otherwise)
   whenever it is missing or different, so a clean install composes without building Trinity. A copy named by
@@ -87,13 +87,13 @@ is executed: code libraries are only loaded by the game, at its next start.
   keeps the warning and says which place it looked.
   Installing a second copy of a mod never overwrites the first: it comes in under its own folder, switched off while
   the first is on.
-- **Updates** — GameBanana installs of the same page update in place: the previous copy is moved aside (its folder is
+- **Updates**: GameBanana installs of the same page update in place: the previous copy is moved aside (its folder is
   reported), settings files are carried over, `.ini` files gain the sections and keys the new version added, and the
   new version's defaults for other settings are written beside the user's as `<name>.new`.
-- **Rollback** — the previous copy is kept in the mods folder's removed folder rather than deleted, so an update can be
+- **Rollback**: the previous copy is kept in the mods folder's removed folder rather than deleted, so an update can be
   undone by moving it back and switching it on. Removing a mod moves its folder there too and removes only that
   folder: no file another mod ships is touched.
-- **Installation record** — `emblemweave.json` in each installed folder records what the launcher knows: title, author,
+- **Installation record**: `emblemweave.json` in each installed folder records what the launcher knows: title, author,
   version, GameBanana mod and file, install time, the extra folders it installed and the variant chosen.
 
 ## Build state

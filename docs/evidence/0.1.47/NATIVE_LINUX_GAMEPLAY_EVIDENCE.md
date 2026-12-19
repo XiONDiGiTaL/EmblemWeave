@@ -1,4 +1,4 @@
-# Native Linux gameplay — EmblemWeave 0.1.47 on Arch Linux
+# Native Linux gameplay: EmblemWeave 0.1.47 on Arch Linux
 
 **Screenshot:** [native-linux-gameplay-arch.png](native-linux-gameplay-arch.png)
 **Captured:** 2026-12-14, 07:22 EST (12:22 UTC)

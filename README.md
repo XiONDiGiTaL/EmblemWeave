@@ -18,7 +18,7 @@
   <a href="https://gitgud.io/xiondigital/EmblemWeave">GitGud</a> ·
   <a href="https://gitflic.ru/project/xiondigital-mirror/emblemweave">GitFlic</a> ·
   <a href="https://sourcecraft.dev/xiondigital/emblemweave">SourceCraft</a> ·
-    <a href="https://git.disroot.org/XiONDiGiTaL/EmblemWeave">Disroot</a> ·
+  <a href="https://git.disroot.org/XiONDiGiTaL/EmblemWeave">Disroot</a> ·
   <a href="https://emblemweave.xiondigital.workers.dev">Fallback</a>
 </p>
 
@@ -48,8 +48,8 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
-> **Linux beta: 0.1.48-beta.1 is in development** as a Linux x86-64 prerelease (not a stable release, and not a Windows
-> release). It adds in-launcher Linux dependency management without terminal windows, opt-in prerelease updates, and
+> **Linux beta: 0.1.48-beta.1 is in development as a published Linux x86-64 prerelease** (not a stable release, and
+> not a Windows release). It adds in-launcher Linux dependency management without terminal windows, opt-in prerelease updates, and
 > a RecompLauncher-compatible unpacked AppImage (`EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage`) with a backup
 > tarball. Stable 0.1.47 remains the public stable release below; see
 > [docs/LINUX_DEPENDENCIES.md](docs/LINUX_DEPENDENCIES.md) and the [0.1.48-beta.1 changelog](docs/changelog/0.1.48-beta.1.md).
@@ -61,8 +61,8 @@ game code, no assets and no keys, and it only ever reads your files.
 > hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476),
 > `nxp.host`, and a defined order for two mods at one hook site. On 2026-12-14 the native Linux engine built and
 > ran during validation (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors). Gameplay was
-> verified earlier on both platforms — native Linux on 2026-12-12 (cutscenes, character creator, tutorial battle,
-> saves) and Windows on 2026-12-09/10 (battles, cheats) — but not repeated on this revision, so those records stand
+> verified earlier on both platforms (native Linux on 2026-12-12: cutscenes, character creator, tutorial battle,
+> saves; Windows on 2026-12-09/10: battles, cheats), but not repeated on this revision, so those records stand
 > for the builds that were played. Windows DLL code mods still cannot load into the native Linux runtime; packages
 > can carry a Linux `.so` selected automatically, and Trinity now ships an inspector plus eight Linux source ports,
 > but live gameplay with a ported code mod has not been verified yet. The
@@ -129,7 +129,7 @@ The canonical repository and releases are on GitHub. The other repositories are 
 | [GitFlic](https://gitflic.ru/project/xiondigital-mirror/emblemweave) | Source mirror. |
 | [Project site](https://xiondigital.net/EmblemWeave/) | Project page and release links. |
 | [Fallback site](https://emblemweave.xiondigital.workers.dev) | Static copy of the project page outside GitHub. |
-| [Releases](https://github.com/XiONDiGiTaL/EmblemWeave/releases) | Windows x64 downloads and release notes. |
+| [Releases](https://github.com/XiONDiGiTaL/EmblemWeave/releases) | Windows and Linux x64 downloads, prereleases and release notes. |
 
 ## Disclaimer
 

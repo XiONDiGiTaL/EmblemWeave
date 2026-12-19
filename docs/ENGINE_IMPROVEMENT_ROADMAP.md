@@ -56,10 +56,10 @@ Important invariants:
 
 Maturity labels used here:
 
-- **Implemented** — code exists and is exercised by unit/integration tests or a documented boot path.
-- **Partial** — works for known cases; unsupported cases are reported or bounded.
-- **Experimental** — opt-in, research, or not on the shipping path.
-- **Unknown** — not established by this inspection; do not treat as working.
+- **Implemented**: code exists and is exercised by unit/integration tests or a documented boot path.
+- **Partial**: works for known cases; unsupported cases are reported or bounded.
+- **Experimental**: opt-in, research, or not on the shipping path.
+- **Unknown**: not established by this inspection; do not treat as working.
 
 | Subsystem | Key paths | Maturity | Evidence | Main limitation / opportunity |
 | --- | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ These are not roadmap gaps and should not be rebuilt:
 
 ## 4. Priority weaknesses and risks
 
-### P0 — diagnostic gaps that make field reports hard to use
+### P0: diagnostic gaps that make field reports hard to use
 
 1. **No minidump.** Reports are text. A corrupted stack, a fault inside the report path, or a driver crash may
    leave no attachable dump. A minidump is the single biggest diagnostic gap, but it must be written from a
@@ -129,7 +129,7 @@ These are not roadmap gaps and should not be rebuilt:
 5. **No checked-in performance baseline.** The repository has frame timing, hitch counters, gauges and a soak
    format, but no baseline artifact tied to a game build, GPU, driver and settings.
 
-### P1 — reliability and resource lifetime
+### P1: reliability and resource lifetime
 
 6. **No system-wide deadlock graph.** Individual waits have timeouts and the watchdog dumps stacks on a frame
    stall, but there is no graph naming waiters, owners and dependency cycles across mutexes/events/semaphores.
@@ -147,7 +147,7 @@ These are not roadmap gaps and should not be rebuilt:
 11. **Input hot-plug.** Controller disconnect/reconnect and focus changes are not covered by a dedicated test
     matrix; the runtime must not leave a guest pad stuck.
 
-### P2 — validation and platform coverage
+### P2: validation and platform coverage
 
 12. **Save fault injection.** The journal design is sound; tests should kill/abort at each commit phase and prove
     recovery, including a full disk and a read-only folder.

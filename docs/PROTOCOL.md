@@ -44,10 +44,10 @@ No job gets `contents: write`. The review job needs `issues: write` to create an
 
 Add any needed provider key as a repository or organization secret in GitHub Actions. The workflow only references these secret names; it contains no credential values:
 
-- `OPENROUTER_API_KEY` — OpenRouter free models.
-- `GROQ_API_KEY` — Groq free-tier models.
-- `PROTOCOL_AI_API_KEY` — optional custom-provider key.
-- `AI_API_KEY` — optional first-provider key passed to the action input.
+- `OPENROUTER_API_KEY`: OpenRouter free models.
+- `GROQ_API_KEY`: Groq free-tier models.
+- `PROTOCOL_AI_API_KEY`: optional custom-provider key.
+- `AI_API_KEY`: optional first-provider key passed to the action input.
 
 `github.token` is passed as the action's GitHub token and is never sent to an AI provider. Protocol uses free-only inference and falls back when a provider is missing or fails.
 

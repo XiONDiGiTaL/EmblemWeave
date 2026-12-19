@@ -69,8 +69,8 @@ Each case states which layer must invalidate and which entries must stay reusabl
 | `overrides` / `inline_edges` | recomputed | changes | changes |
 | Patch word changed | **recomputed** | key changes | reused |
 | Inline callee changed | reused | caller's key changes | reused |
-| Function extent / fall-through marker changed | reused | key changes | — |
-| Catch entry, hot-section rank, jump table, landing pad | reused | key changes | — |
+| Function extent / fall-through marker changed | reused | key changes | n/a |
+| Catch entry, hot-section rank, jump table, landing pad | reused | key changes | n/a |
 
 The last five rows are the edge cases the brief names: function boundaries, jump tables, catch entries, padding and hot
 ranks are all part of the per-entry witness; inline-callout callees are part of their callers' shard keys.
@@ -186,7 +186,7 @@ touching a generated `funcs.h` rebuilds exactly the module that includes it.
 
 | Change | Units rebuilt | Wall |
 |---|---|---|
-| Nothing | 0 of 232 | — |
+| Nothing | 0 of 232 | n/a |
 | One lifted source (`lift/rtld/c_000.cpp`) | 1 TU + `fefw_rtld.lib` | 13.6 s |
 | One hand-written source (`games/fefw/link_check.cpp`) | 1 TU + the 155 MB link | 20.0 s |
 | A generated header of a small module (`lift/subsdk2/funcs.h`) | 5 TUs + 1 archive | 13.9 s (some sccache hits) |
@@ -226,7 +226,7 @@ the system's free memory.
 
 | Stage | Wall | Peak process-tree RAM | Peak system RAM | CPU (avg / peak) | Disk read / written | Concurrency |
 |---|---|---|---|---|---|---|
-| Lift, six modules, cold | 236 s | 1.5 GB | 26.6 GB / 31.9 GB | 25 % / — | 367 MB / 14.6 GB (system) | 13 python (10 workers + pool), 2 cmake |
+| Lift, six modules, cold | 236 s | 1.5 GB | 26.6 GB / 31.9 GB | 25 % / n/a | 367 MB / 14.6 GB (system) | 13 python (10 workers + pool), 2 cmake |
 | Compile, 226 TUs, cold sccache | 300 s | 5.1 GB | 28.6 GB / 31.9 GB | 56 % / 201 % | 4.95 GB / 148 MB | 12 clang-cl, 13 sccache, 1 llvm-lib |
 
 The lift is not CPU-saturating: it is a mostly sequential text-generation workload whose ten processes spend much of their

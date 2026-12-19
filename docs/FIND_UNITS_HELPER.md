@@ -30,7 +30,7 @@ The probe does not alter the game: it opens it read-only, and the scan is the sa
 
 The uncapped run is the stall from the report, reproduced on this machine: the whole process is scanned (30.8 GB at
 this point, because the launcher-side cap is what bounds it), the game drops to 6 fps for that period, and the scan
-ends by timing out with no units — “never completes successfully, audio and visual stutter”.
+ends by timing out with no units: “never completes successfully, audio and visual stutter”.
 
 ### Where the worker waits
 
@@ -59,7 +59,7 @@ BLOCKED addr=0x7600960000 len=35848192 in flight 8.183s;
   progress and the final address list from the child's stdout; it never calls `ReadProcessMemory` itself.
 - **Hard stop:** Cancel, the deadline (plus one second of grace), a dropped scan or a panic terminate the job. The OS
   releases the child's process handle and the partially copied pages, and the launcher returns regardless of what the
-  child was doing — including a `ReadProcessMemory` that never returns.
+  child was doing, including a `ReadProcessMemory` that never returns.
 - **Read-only:** the child opens the game with `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` rights through the same
   `Process` type; it never writes. Killing it cannot corrupt the game, the save or the save volume.
 - **Fallback:** if the helper cannot be started (no executable, restricted machine), the launcher runs the in-process
@@ -71,10 +71,10 @@ All tests are `#[ignore]` and require a running `fefw.exe` plus `EW_HELPER_EXE` 
 
 | Test | Result |
 | --- | --- |
-| `supervised_scan_matches_the_in_process_scan_and_reaps_the_helper` | **PASS** — direct and supervised scans returned the same address list (empty in the field at that time), supervised took 7.25 s, a second scan started immediately, no helper left running |
-| `cancel_mid_scan_terminates_the_helper_promptly` | **PASS** — cancel at 1.0 s returned in 1.05 s with `canceled=true` and no helper left |
-| `the_deadline_kills_a_helper_that_is_stuck_in_a_read` | **PASS** — 0.5 s deadline returned in 1.44 s (deadline + grace) with `timed_out=true`, 146/956 pieces |
-| `the_game_exiting_mid_scan_is_device_lost_and_reaps_the_helper` | **PASS** — the game was terminated at 1.0 s; the scan returned in 1.29 s with `device_lost=true`, 115/957 pieces, no helper left |
+| `supervised_scan_matches_the_in_process_scan_and_reaps_the_helper` | **PASS**: direct and supervised scans returned the same address list (empty in the field at that time), supervised took 7.25 s, a second scan started immediately, no helper left running |
+| `cancel_mid_scan_terminates_the_helper_promptly` | **PASS**: cancel at 1.0 s returned in 1.05 s with `canceled=true` and no helper left |
+| `the_deadline_kills_a_helper_that_is_stuck_in_a_read` | **PASS**: 0.5 s deadline returned in 1.44 s (deadline + grace) with `timed_out=true`, 146/956 pieces |
+| `the_game_exiting_mid_scan_is_device_lost_and_reaps_the_helper` | **PASS**: the game was terminated at 1.0 s; the scan returned in 1.29 s with `device_lost=true`, 115/957 pieces, no helper left |
 
 After every run, `tasklist` showed no `EmblemWeave.exe` child: the job is reaped inside the call.
 

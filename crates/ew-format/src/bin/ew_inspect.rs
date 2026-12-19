@@ -1,4 +1,4 @@
-//! `ew-inspect` — evidence collector for an extracted Fire Emblem: Fortune's
+//! `ew-inspect`: evidence collector for an extracted Fire Emblem: Fortune's
 //! Weave dump.
 //!
 //! It never writes to the game data. It parses the ExeFS modules, decompresses

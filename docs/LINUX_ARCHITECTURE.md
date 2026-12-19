@@ -66,8 +66,8 @@ reverse.
 `runtime/include/nxrt/platform.h` is the contract: memory, threads, synchronisation, time, files, page protection,
 sections, named mutexes, fault handling. Two implementations exist:
 
-* `src/platform/win32/platform_win32.cpp` — today's calls, unchanged behavior.
-* `src/platform/posix/platform_posix.cpp` — mmap/pthreads/clock_gettime/descriptors; the version in this branch
+* `src/platform/win32/platform_win32.cpp`: today's calls, unchanged behavior.
+* `src/platform/posix/platform_posix.cpp`: mmap/pthreads/clock_gettime/descriptors; the version in this branch
   builds and passes `platform_selftest`.
 
 Rules for finishing the port:

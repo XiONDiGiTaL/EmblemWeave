@@ -145,7 +145,7 @@ decision; a later mod's hook runs only when the earlier one passes.
   registration that failed (a null function) never runs and is not a clash, and a site only that same mod already
   hooked is its own chain, not a clash between mods. The wording comes from `modapi::mod_hook_clash_text`
   (`include/nxrt/services_api.h`), a pure function, so the host logs a warning and adds a start-up notice naming the
-  target, the kind and both owners in chain order — before either hook can run — and the test asserts that text.
+  target, the kind and both owners in chain order (before either hook can run), and the test asserts that text.
   `hook_conflicts` / `hook_conflict_report` answer the same question for the diagnostics readers (crash report included).
 - A clash is reported, not refused. Refusing would break mods that legitimately share a site, and the order above is
   already deterministic; what was missing was that nobody said which mods met at which address.

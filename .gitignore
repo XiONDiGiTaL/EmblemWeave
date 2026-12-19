@@ -12,7 +12,7 @@
 /engine/fefw-recomp/game-build/fefw/build
 /engine/fefw-recomp/runtime/build
 
-# Derived from the user's own dump — never committed
+# Derived from the user's own dump: never committed
 /work/
 /build/
 *.bin

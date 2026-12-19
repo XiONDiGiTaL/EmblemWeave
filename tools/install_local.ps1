@@ -1,4 +1,4 @@
-# Builds the launcher and installs it into a local EmblemWeave folder — the hand copy, without the EmblemWeave.exe.pre-*
+# Builds the launcher and installs it into a local EmblemWeave folder: the hand copy, without the EmblemWeave.exe.pre-*
 # files a hand copy leaves beside the launcher.
 #
 # It also installs the bundled FFmpeg runtime (`upscalers\ffmpeg`), so a fresh local install has the same payload the

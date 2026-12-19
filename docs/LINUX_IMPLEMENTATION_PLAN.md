@@ -23,7 +23,7 @@ working tree; see the audit's provenance note. Every edit above is in `ew-linux`
 
 Each phase ends with something that was built and run. A phase is not done because it compiles.
 
-### P0 — Foundation (done in this branch)
+### P0: Foundation (done in this branch)
 
 * POSIX platform layer compiles with clang 21 on Ubuntu 26.04.
 * `platform_selftest` passes (1/1 CTest).
@@ -36,7 +36,7 @@ test change did not regress the Windows side.
 
 **Acceptance met.** This is the baseline every later phase builds on.
 
-### P1 — Launcher runs on a Linux desktop (started)
+### P1: Launcher runs on a Linux desktop (started)
 
 1. ~~Install the GUI development packages and build the launcher.~~ Done: debug link verified (release not attempted).
 2. ~~Open a window on X11 and Wayland.~~ Done under WSLg: 1440x900 X11 window, and a Wayland `xdg_toplevel` with
@@ -50,7 +50,7 @@ test change did not regress the Windows side.
 **Exit:** a window opens, settings persist under `$XDG_CONFIG_HOME`, and Play is refused with an accurate sentence.
 **Remaining:** steps 3–6, a release link, and a real desktop (WSLg is a software-GL launch, not a desktop GPU test).
 
-### P2 — Native engine platform layer
+### P2: Native engine platform layer
 
 1. Move the remaining thread/sync/file/clock call sites onto `nxrt::platform` (start with `kernel/thread.cpp`,
    `kernel/starvation_guard.cpp`, `svc/`, `diag/log.cpp`).
@@ -62,7 +62,7 @@ test change did not regress the Windows side.
 **Exit:** `nxrt_tests` and `nxrt_gfx_tests` build and pass on Linux, with SDL3 + Vulkan present.
 **Blocked by:** the 700-call surface; this is the largest single phase.
 
-### P3 — Lifted code and a first frame
+### P3: Lifted code and a first frame
 
 1. Teach the recompiler's `build_game.cmd` equivalent to emit ELF objects with clang and `llvm-ar`.
 2. Add the ABI shim for generated code (`__declspec`, struct packing, `#pragma comment`, symbol decoration).
@@ -72,7 +72,7 @@ test change did not regress the Windows side.
 **Exit:** the game reaches its first rendered frame with the test data.
 **Blocked by:** P2 and the recompiler output format; this is the highest-risk phase.
 
-### P4 — Playable Linux build
+### P4: Playable Linux build
 
 1. Input (SDL gamepad + keyboard/mouse), audio (PipeWire/ALSA), saves/profiles, shader caches.
 2. Video playback through `movie_ffmpeg.cpp`; Opus audio through the existing decoder.
@@ -82,7 +82,7 @@ test change did not regress the Windows side.
 **Exit:** the Linux validation list passes on at least one AMD and one NVIDIA desktop.
 **Blocked by:** hardware access (none in this environment).
 
-### P5 — Steam Deck
+### P5: Steam Deck
 
 1. Prebuilt-engine install/verify flow in the launcher (no compiler on device).
 2. Gamescope-compatible fullscreen, Steam Input mapping, suspend/resume, shader-cache location.
@@ -94,11 +94,11 @@ test change did not regress the Windows side.
 
 ## 3. Priorities
 
-1. Finish the platform boundary (P2) — it removes 531 of 700 calls and is testable without a GPU.
-2. Make the launcher a truthful native artifact (P1) — small, visible, low risk.
-3. Lift the game for ELF (P3) — the real gate to gameplay.
-4. Audio/media/saves (P4) — needed for "playable", not for "renders".
-5. Deck packaging (P5) — last, because it depends on everything else.
+1. Finish the platform boundary (P2): it removes 531 of 700 calls and is testable without a GPU.
+2. Make the launcher a truthful native artifact (P1): small, visible, low risk.
+3. Lift the game for ELF (P3): the real gate to gameplay.
+4. Audio/media/saves (P4): needed for "playable", not for "renders".
+5. Deck packaging (P5): last, because it depends on everything else.
 
 Proton mode is orthogonal: it can be offered earlier as an explicit compatibility option, but it must be tested on a
 real Steam installation before it is advertised.
