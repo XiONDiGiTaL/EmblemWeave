@@ -228,7 +228,7 @@ pass applies them, and the launcher writes the same `[picture]` keys documented 
 | Depth-based effects | ReShade depth access | Depth metadata is visible to the renderer, not exported to plugins | **Conditional.** No native depth effect and no plugin depth handle; reserved in NXP. |
 | Motion-vector access | Vendor-specific integrations | Not exported; frame-generation inputs stay internal to existing backend paths | **Conditional / unsupported as a public interface.** |
 | Windows DLL analysis | External tools | Trinity `trinity-compat graphics FILE [--json]` static PE/ELF analyzer | **Implemented** as a diagnostic analyzer; it does not convert or load PE files. |
-| Vulkan layer management | ReShade setup on Windows | Launcher scans manifests and sets per-game loader environment switches only | **Implemented** without installing, removing or editing manifests; conflicts are reported. |
+| Vulkan layer management | ReShade setup on Windows | Launcher scans manifests, offers quiet user-level downloads for missing known layers, and sets per-game loader environment switches | **Implemented.** Downloads use distribution packages and copy files into the XDG user folder without root; existing/system manifests are never modified, and conflicts are reported. |
 
 ### Shader library and layer selection
 
@@ -237,9 +237,10 @@ techniques, passes, parameters, warnings and errors, and labels it Native contro
 Unsupported or Error. Applying a native effect writes its parameters; other files are not compiled or executed by
 EmblemWeave and are explained as requiring an external Vulkan layer.
 - **Vulkan layers** lists installed manifests with their state and conflicts. Choosing On/Off changes only the next game
-process through the loader's documented environment variables. Auto makes no change. EmblemWeave never installs,
-removes, rewrites or elevates for a layer, and warns that Gamescope controls ordering and that only one post-processing
-layer should be active.
+process through the loader's documented environment variables. Auto makes no change. The Download buttons find the
+matching distribution packages for missing known layers (Khronos validation, Mesa device select and overlay) and copy
+their manifest and library into `~/.local/share/vulkan` without root. Existing manifests and system files are never
+modified or removed. It warns that Gamescope controls ordering and that only one post-processing layer should be active.
 - **Graphics profiles** save the graphics settings under a name and apply or delete them later; restoring defaults
 resets the graphics controls and layer overrides without touching game files or unrelated settings.
 

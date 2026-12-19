@@ -46,9 +46,9 @@ compilation and unit tests; it is not a runtime verification.
   The shader generator validates all seven shaders with `spirv-val`; headless Vulkan `extras_output` passed 11/11 and
   `play_config` passed 105/105. HDR scene modes ignore the native effects. No real game window run was made.
 * **Launcher Graphics page.** Exposes those controls, a shader library that classifies discovered `.fx` files, a
-  Vulkan layer section that only sets per-game loader environment switches, and named graphics profiles. The FX library
-  parses metadata and errors per effect; arbitrary `.fx` files are not compiled or executed by EmblemWeave. Layer
-  manifests are never installed, removed or rewritten.
+  Vulkan layer section that sets per-game loader environment switches and a user-level download button for missing
+  known layers, and named graphics profiles. The FX library parses metadata and errors per effect; arbitrary `.fx` files
+  are not compiled or executed by EmblemWeave. Existing layer manifests are never installed over, removed or rewritten.
 * **Trinity analyzer and API.** `trinity-compat graphics FILE [--json]` statically inspects PE/ELF headers, imports,
   exports and DLL dependencies and classifies compatibility with reasons. `nxp.graphics` v1 adds read-only capability,
   presentation-state and frame-timing reporting with no GPU handle; the runtime serves it and Trinity Core's panel

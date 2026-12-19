@@ -1,11 +1,13 @@
 //! Vulkan layer discovery, conflict detection and per-game activation.
 //!
-//! EmblemWeave never installs, removes or rewrites Vulkan layer manifests. It
-//! reads the manifests the loader would read (user XDG folders, system folders
-//! and `VK_ADD_LAYER_PATH`/`VK_LAYER_PATH`), reports what is installed, and
-//! builds per-process environment variables for the next game launch. A layer
-//! switched off here stays installed for every other application; a layer
-//! switched on is enabled only for the child process.
+//! EmblemWeave reads the manifests the loader would read (user XDG folders,
+//! system folders and `VK_ADD_LAYER_PATH`/`VK_LAYER_PATH`), reports what is
+//! installed, and builds per-process environment variables for the next game
+//! launch. A layer switched off here stays installed for every other
+//! application; a layer switched on is enabled only for the child process.
+//! The optional downloader in `vk_layer_download` adds missing known layers as
+//! user-level copies; it never removes or rewrites existing manifests or
+//! system files.
 //!
 //! The loader's own rules are followed: an implicit layer is active unless its
 //! `disable_environment` is set (and, when it declares `enable_environment`,
@@ -180,21 +182,192 @@ fn env_map(value: Option<&Value>) -> BTreeMap<String, String> {
     out
 }
 
-fn expand_library(manifest_dir: &Path, raw: &str) -> PathBuf {
-    let replaced = raw
+fn expand_library(manifest_dir: &Path, raw: &str) -> String {
+    raw.replace("${ORIGIN}", &manifest_dir.display().to_string())
         .replace("$ORIGIN", &manifest_dir.display().to_string())
-        .replace("${ORIGIN}", &manifest_dir.display().to_string());
-    let p = PathBuf::from(&replaced);
-    if p.is_absolute() {
-        p
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while i < t.len() {
+        if j < p.len() && (p[j] == b'?' || p[j] == t[i]) {
+            i += 1;
+            j += 1;
+        } else if j < p.len() && p[j] == b'*' {
+            star = Some(j);
+            j += 1;
+            mark = i;
+        } else if let Some(s) = star {
+            j = s + 1;
+            mark += 1;
+            i = mark;
+        } else {
+            return false;
+        }
+    }
+    while j < p.len() && p[j] == b'*' {
+        j += 1;
+    }
+    j == p.len()
+}
+
+fn add_ld_so_conf(path: &Path, seen_conf: &mut BTreeSet<PathBuf>, dirs: &mut Vec<PathBuf>) {
+    if !seen_conf.insert(path.to_path_buf()) {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let base = path.parent().unwrap_or_else(|| Path::new("/etc"));
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("include ") {
+            let pattern = rest.trim();
+            if pattern.is_empty() {
+                continue;
+            }
+            let full = if Path::new(pattern).is_absolute() {
+                PathBuf::from(pattern)
+            } else {
+                base.join(pattern)
+            };
+            let parent = full.parent().unwrap_or(base);
+            let Some(pat) = full.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Ok(entries) = std::fs::read_dir(parent) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|name| glob_match(pat, name))
+                })
+                .collect();
+            files.sort();
+            for file in files {
+                add_ld_so_conf(&file, seen_conf, dirs);
+            }
+        } else {
+            let dir = if Path::new(line).is_absolute() {
+                PathBuf::from(line)
+            } else {
+                base.join(line)
+            };
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+}
+
+/// Folders the dynamic linker searches for a bare `library_path` name, in
+/// addition to the manifest's own folder. The Vulkan loader passes such a name
+/// to `dlopen`, so Arch and Debian manifests normally name a `.so` that lives
+/// in `/usr/lib*`, not beside the JSON file.
+fn library_search_dirs(env: &BTreeMap<String, String>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(path) = env.get("LD_LIBRARY_PATH") {
+        for part in path.split(instance_layers_sep()).filter(|s| !s.is_empty()) {
+            let dir = PathBuf::from(part);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    let mut seen_conf = BTreeSet::new();
+    add_ld_so_conf(Path::new("/etc/ld.so.conf"), &mut seen_conf, &mut dirs);
+    for standard in [
+        "/usr/local/lib",
+        "/usr/local/lib64",
+        "/usr/lib",
+        "/usr/lib64",
+        "/lib",
+        "/lib64",
+    ] {
+        let dir = PathBuf::from(standard);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    for root in ["/usr/lib", "/lib"] {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        let mut multiarch: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with("-linux-gnu"))
+            })
+            .collect();
+        multiarch.sort();
+        for dir in multiarch {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs
+}
+
+fn resolve_library(manifest_dir: &Path, raw: &str, search_dirs: &[PathBuf]) -> Option<PathBuf> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let expanded = expand_library(manifest_dir, raw);
+    let path = PathBuf::from(&expanded);
+    if path.is_absolute() {
+        return path.is_file().then_some(path);
+    }
+    if expanded.contains('/') || expanded.contains('\\') {
+        let candidate = manifest_dir.join(path);
+        return candidate.is_file().then_some(candidate);
+    }
+    let local = manifest_dir.join(&path);
+    if local.is_file() {
+        return Some(local);
+    }
+    for dir in search_dirs {
+        let candidate = dir.join(&path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The loader decides whether a layer is implicit by the folder its manifest
+/// sits in, not by `layer.type` (which is normally `GLOBAL` for both kinds).
+fn layer_type_for(manifest_dir: &Path, declared: &str) -> String {
+    let folder = manifest_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if folder == "implicit_layer.d" {
+        "implicit".into()
+    } else if folder == "explicit_layer.d" {
+        "explicit".into()
+    } else if declared == "implicit" || declared == "explicit" {
+        declared.to_string()
     } else {
-        manifest_dir.join(p)
+        "explicit".into()
     }
 }
 
 /// Parse one manifest. Returns `None` for a file that is not a layer manifest
 /// (for example a JSON file with no `layer` object).
-pub fn parse_manifest(path: &Path, text: &str) -> Option<Layer> {
+fn parse_manifest_with_search(path: &Path, text: &str, search_dirs: &[PathBuf]) -> Option<Layer> {
     let root: Value = serde_json::from_str(text).ok()?;
     let layer = root.get("layer")?;
     let name = layer.get("name")?.as_str()?.trim().to_string();
@@ -206,7 +379,7 @@ pub fn parse_manifest(path: &Path, text: &str) -> Option<Layer> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let layer_type = layer
+    let declared = layer
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or("")
@@ -216,8 +389,24 @@ pub fn parse_manifest(path: &Path, text: &str) -> Option<Layer> {
         .and_then(Value::as_str)
         .unwrap_or("");
     let manifest_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let library = (!raw_lib.is_empty()).then(|| expand_library(manifest_dir, raw_lib));
-    let library_missing = library.as_ref().is_some_and(|p| !p.is_file());
+    let layer_type = layer_type_for(manifest_dir, &declared);
+    let resolved = resolve_library(manifest_dir, raw_lib, search_dirs);
+    let library_missing = resolved.is_none();
+    let library = resolved.or_else(|| {
+        if raw_lib.trim().is_empty() {
+            None
+        } else {
+            let expanded = expand_library(manifest_dir, raw_lib);
+            let path = PathBuf::from(&expanded);
+            if path.is_absolute() || raw_lib.contains('/') || raw_lib.contains("$ORIGIN") {
+                Some(path)
+            } else {
+                // Show the bare soname the manifest asked for, not a made-up
+                // path beside the manifest.
+                Some(PathBuf::from(raw_lib))
+            }
+        }
+    });
     let enable_environment = env_map(layer.get("enable_environment"));
     let disable_environment = env_map(layer.get("disable_environment"));
     let (kind, _) = classify(
@@ -350,6 +539,7 @@ pub fn scan_in(
 ) -> Report {
     let mut layers = Vec::new();
     let mut seen_manifests = BTreeSet::new();
+    let search_dirs = library_search_dirs(env);
     for dir in manifest_dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -371,7 +561,7 @@ pub fn scan_in(
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some(mut layer) = parse_manifest(&path, &text) {
+            if let Some(mut layer) = parse_manifest_with_search(&path, &text, &search_dirs) {
                 let mode = mode_for(modes, &layer.name);
                 resolve_state(&mut layer, env, mode);
                 layers.push(layer);
@@ -379,6 +569,18 @@ pub fn scan_in(
         }
     }
     layers.sort_by(|a, b| a.name.cmp(&b.name).then(a.manifest.cmp(&b.manifest)));
+    // A broken system manifest and a complete user-level copy for the same
+    // layer name are normal after the downloader repairs a missing library.
+    // Hide the broken copy when the loader has a usable one to use instead.
+    let usable: BTreeMap<String, usize> =
+        layers
+            .iter()
+            .filter(|l| !l.library_missing)
+            .fold(BTreeMap::new(), |mut counts, l| {
+                *counts.entry(l.name.clone()).or_insert(0) += 1;
+                counts
+            });
+    layers.retain(|l| !l.library_missing || usable.get(&l.name).copied().unwrap_or(0) == 0);
 
     let mut conflicts = Vec::new();
     let mut by_name: BTreeMap<&str, Vec<&Layer>> = BTreeMap::new();
@@ -408,7 +610,7 @@ pub fn scan_in(
                 severity: Severity::Error,
                 title: format!("{} has no library", l.name),
                 detail: format!(
-                    "The manifest {} names {}, which does not exist. The loader will skip or reject this layer.",
+                    "The manifest {} names {}, which was not found in the layer folder or the library search paths. The loader will skip or reject this layer.",
                     l.manifest.display(),
                     l.library
                         .as_ref()
@@ -540,6 +742,13 @@ pub fn cached(modes: &BTreeMap<String, String>) -> Report {
 /// Scan the real loader folders with the current process environment.
 pub fn scan(modes: &BTreeMap<String, String>) -> Report {
     scan_in(&manifest_dirs(), &process_env(), modes)
+}
+
+/// Drop the short UI cache after the layer files change.
+pub fn invalidate_cache() {
+    if let Some(lock) = CACHE.get() {
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Environment variables for the next game process that implement the user's
@@ -852,5 +1061,108 @@ mod tests {
         modes.insert("VK_LAYER_example".into(), "on".into());
         let r = scan_in(&[dir], &BTreeMap::new(), &modes);
         assert!(r.layers[0].active);
+    }
+
+    #[test]
+    fn bare_library_name_resolves_in_loader_search_paths() {
+        let dir = scratch("bare-manifest");
+        let libdir = scratch("bare-lib");
+        std::fs::write(libdir.join("libew_test_layer.so"), b"x").unwrap();
+        write_manifest(
+            &dir,
+            "layer.json",
+            "VK_LAYER_EW_test_bare",
+            "GLOBAL",
+            "libew_test_layer.so",
+            "",
+        );
+        let mut env = BTreeMap::new();
+        env.insert("LD_LIBRARY_PATH".into(), libdir.display().to_string());
+        let r = scan_in(std::slice::from_ref(&dir), &env, &BTreeMap::new());
+        let layer = r
+            .layers
+            .iter()
+            .find(|l| l.name == "VK_LAYER_EW_test_bare")
+            .unwrap();
+        assert!(!layer.library_missing);
+        assert_eq!(
+            layer.library.as_deref(),
+            Some(libdir.join("libew_test_layer.so").as_path())
+        );
+        assert!(r.conflicts.is_empty());
+    }
+
+    #[test]
+    fn manifest_folder_decides_implicit_layer_despite_global_type() {
+        let root = scratch("folder-kind");
+        let implicit = root.join("implicit_layer.d");
+        let explicit = root.join("explicit_layer.d");
+        std::fs::create_dir_all(&implicit).unwrap();
+        std::fs::create_dir_all(&explicit).unwrap();
+        std::fs::write(implicit.join("libdev.so"), b"x").unwrap();
+        std::fs::write(explicit.join("libval.so"), b"x").unwrap();
+        write_manifest(
+            &implicit,
+            "device.json",
+            "VK_LAYER_MESA_device_select",
+            "GLOBAL",
+            "libdev.so",
+            "",
+        );
+        write_manifest(
+            &explicit,
+            "validation.json",
+            "VK_LAYER_KHRONOS_validation",
+            "GLOBAL",
+            "libval.so",
+            "",
+        );
+        let r = scan_in(&[implicit, explicit], &BTreeMap::new(), &BTreeMap::new());
+        let device = r
+            .layers
+            .iter()
+            .find(|l| l.name == "VK_LAYER_MESA_device_select")
+            .unwrap();
+        let validation = r
+            .layers
+            .iter()
+            .find(|l| l.name == "VK_LAYER_KHRONOS_validation")
+            .unwrap();
+        assert_eq!(device.layer_type, "implicit");
+        assert!(device.active_by_default);
+        assert!(device.active);
+        assert_eq!(validation.layer_type, "explicit");
+        assert!(!validation.active_by_default);
+        assert!(!validation.active);
+    }
+
+    #[test]
+    fn complete_user_copy_hides_broken_duplicate() {
+        let root = scratch("user-repair");
+        let system = root.join("system/explicit_layer.d");
+        let user = root.join("user/explicit_layer.d");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("libVkLayer_example.so"), b"x").unwrap();
+        write_manifest(
+            &system,
+            "VkLayer_example.json",
+            "VK_LAYER_EW_example",
+            "GLOBAL",
+            "libVkLayer_example.so",
+            "",
+        );
+        write_manifest(
+            &user,
+            "VkLayer_example.json",
+            "VK_LAYER_EW_example",
+            "GLOBAL",
+            "libVkLayer_example.so",
+            "",
+        );
+        let r = scan_in(&[user, system], &BTreeMap::new(), &BTreeMap::new());
+        assert_eq!(r.layers.len(), 1);
+        assert!(!r.layers[0].library_missing);
+        assert!(r.conflicts.is_empty());
     }
 }

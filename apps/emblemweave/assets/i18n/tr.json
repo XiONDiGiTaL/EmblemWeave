@@ -2649,5 +2649,13 @@
   "Reset every Graphics page setting to its default. Saves, mods and the game installation are not changed.": "Grafikler sayfasındaki tüm ayarları varsayılanlarına sıfırlar. Kayıtlar, modlar ve oyun kurulumu değiştirilmez.",
   "Search mods": "Modlarda ara",
   "Title, author, category": "Başlık, yazar, kategori",
-  "behind the card": "kartın arkasında"
+  "behind the card": "kartın arkasında",
+  "Download missing layers": "Eksik katmanları indir",
+  "Download": "İndir",
+  "Finding and downloading Vulkan layers…": "Vulkan katmanları aranıyor ve indiriliyor…",
+  "Finds packages in your distribution's repositories and copies their layers into your user Vulkan folder. It needs no administrator password and leaves system files unchanged.": "Dağıtımınızın depolarında paketleri bulur ve katmanlarını kullanıcı Vulkan klasörünüze kopyalar. Yönetici parolası gerekmez ve sistem dosyaları değişmez.",
+  "All Vulkan layer libraries are already present.": "Tüm Vulkan katman kitaplıkları zaten mevcut.",
+  "Downloaded {count} Vulkan layer(s).": "{count} Vulkan katmanı indirildi.",
+  "Could not download {layer}: {error}": "{layer} indirilemedi: {error}",
+  "Vulkan layer download failed: {error}": "Vulkan katmanı indirilemedi: {error}"
 }

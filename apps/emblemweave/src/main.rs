@@ -90,6 +90,7 @@ mod trinity_update;
 mod updater;
 mod upscalers;
 mod video_hw;
+mod vk_layer_download;
 mod vk_layers;
 mod widgets;
 
@@ -3373,6 +3374,34 @@ fn main() -> eframe::Result<()> {
     if args.iter().any(|a| a == "--build-commit") {
         println!("{}", env!("EW_BUILD_STAMP"));
         return Ok(());
+    }
+    // The Vulkan layers button without the window: repair missing known layers in the user Vulkan folder.
+    if let Some(i) = args.iter().position(|a| a == "--download-vulkan-layers") {
+        let filter = args
+            .get(i + 1)
+            .filter(|a| !a.starts_with('-'))
+            .map(String::as_str);
+        match vk_layer_download::download_now(filter) {
+            vk_layer_download::Outcome::NothingMissing => {
+                println!("all Vulkan layer libraries are already present");
+                std::process::exit(0);
+            }
+            vk_layer_download::Outcome::Finished {
+                installed,
+                failures,
+            } => {
+                for name in &installed {
+                    println!("installed {name}");
+                }
+                for failure in &failures {
+                    eprintln!("{}: {}", failure.layer, failure.message);
+                }
+                if !installed.is_empty() {
+                    println!("downloaded {} Vulkan layer(s)", installed.len());
+                }
+                std::process::exit(if failures.is_empty() { 0 } else { 1 });
+            }
+        }
     }
     // Read-only evidence for issue #70: hash the effective ExeFS and RomFS from
     // a `.nup` and from an extracted folder, write both manifests and the

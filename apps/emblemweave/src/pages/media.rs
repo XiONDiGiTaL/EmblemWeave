@@ -2253,11 +2253,17 @@ fn graphics_profiles(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-/// Vulkan layer discovery, conflict warnings and per-game activation. The
-/// launcher only reads manifests and sets child-process environment variables;
-/// it never installs, removes or rewrites a layer.
+/// Vulkan layer discovery, conflict warnings, quiet user-level download of
+/// missing known layers, and per-game activation. Existing manifests and
+/// system files are never changed; On and Off only set child-process environment
+/// variables.
 fn vk_layers_settings(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
+    let snapshot = crate::vk_layer_download::status();
+    if snapshot.running {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
     let report = crate::vk_layers::cached(&app.config.graphics.vk_layers);
     let summary = crate::vk_layers::summary(&report);
     widgets::section_drawer(
@@ -2287,6 +2293,81 @@ fn vk_layers_settings(app: &mut App, ui: &mut egui::Ui) {
                     Tone::Warn
                 };
                 widgets::status_line(ui, &p, tone, &c.title, &c.detail);
+            }
+            let busy = snapshot.running;
+            ui.add_space(theme::SPACE_S);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &p, "Download missing layers", !busy).clicked() {
+                    match crate::vk_layer_download::start(None) {
+                        Ok(()) => ui.ctx().request_repaint(),
+                        Err(e) => app.note(
+                            format!("Vulkan layer download did not start: {e}"),
+                            Tone::Warn,
+                        ),
+                    }
+                }
+                if busy {
+                    ui.add(egui::Spinner::new().size(13.0).color(p.accent));
+                    ui.label(
+                        crate::i18n::text("Finding and downloading Vulkan layers…")
+                            .size(12.0)
+                            .color(p.muted),
+                    );
+                }
+            });
+            ui.label(
+                crate::i18n::text("Finds packages in your distribution's repositories and copies their layers into your user Vulkan folder. It needs no administrator password and leaves system files unchanged.")
+                    .size(11.5)
+                    .color(p.muted),
+            );
+            if let Some(outcome) = &snapshot.outcome {
+                match outcome {
+                    crate::vk_layer_download::Outcome::NothingMissing => {
+                        ui.label(
+                            crate::i18n::text("All Vulkan layer libraries are already present.")
+                                .size(12.0)
+                                .color(p.muted),
+                        );
+                    }
+                    crate::vk_layer_download::Outcome::Finished {
+                        installed,
+                        failures,
+                    } => {
+                        if !installed.is_empty() {
+                            ui.label(
+                                crate::i18n::text(crate::i18n::tr_args(
+                                    "Downloaded {count} Vulkan layer(s).",
+                                    &[("count", installed.len().to_string())],
+                                ))
+                                .size(12.0)
+                                .color(Tone::Ok.color(&p)),
+                            )
+                            .on_hover_text(installed.join(", "));
+                        }
+                        if installed.is_empty() && failures.is_empty() {
+                            ui.label(
+                                crate::i18n::text(
+                                    "All Vulkan layer libraries are already present.",
+                                )
+                                .size(12.0)
+                                .color(p.muted),
+                            );
+                        }
+                        for failure in failures {
+                            ui.label(
+                                crate::i18n::text(crate::i18n::tr_args(
+                                    "Could not download {layer}: {error}",
+                                    &[
+                                        ("layer", failure.layer.clone()),
+                                        ("error", failure.message.clone()),
+                                    ],
+                                ))
+                                .size(12.0)
+                                .color(Tone::Bad.color(&p)),
+                            );
+                        }
+                    }
+                }
             }
             if report.layers.is_empty() {
                 ui.label(
@@ -2336,7 +2417,8 @@ fn vk_layers_settings(app: &mut App, ui: &mut egui::Ui) {
                         .color(p.muted),
                 );
                 let mut choice = current.label().to_string();
-                ui.horizontal(|ui| {
+                let mut download_this = false;
+                ui.horizontal_wrapped(|ui| {
                     ui.label(crate::i18n::text("For this game").size(12.0).color(p.body));
                     combo(
                         ui,
@@ -2344,7 +2426,21 @@ fn vk_layers_settings(app: &mut App, ui: &mut egui::Ui) {
                         &mut choice,
                         &["Auto", "On", "Off"],
                     );
+                    if crate::vk_layer_download::is_known_layer(&layer.name)
+                        && widgets::button(ui, &p, "Download", !busy).clicked()
+                    {
+                        download_this = true;
+                    }
                 });
+                if download_this {
+                    match crate::vk_layer_download::start(Some(layer.name.clone())) {
+                        Ok(()) => ui.ctx().request_repaint(),
+                        Err(e) => app.note(
+                            format!("Vulkan layer download did not start: {e}"),
+                            Tone::Warn,
+                        ),
+                    }
+                }
                 if let Some(mode) = crate::vk_layers::Mode::parse(&choice) {
                     if mode != current {
                         if mode == crate::vk_layers::Mode::Auto {
