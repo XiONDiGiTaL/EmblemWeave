@@ -298,25 +298,18 @@ void stats_report_loop(int64_t seconds) {
 
 }  // namespace
 
-// One sleep on t's condition variable (lock held, released while sleeping). On the thread set_blocked_hook names it sleeps 10 ms at most and,
-// when that runs out, calls the hook with lock released. Every caller loops and re-checks its condition, so a wake that comes while the hook
-// runs is not lost.
+// Sleep at most one slice on the window thread. The hook can itself wake the
+// waiter, so let the caller recheck its condition and deadline before sleeping again.
 void sleep_locked(KThread& t, uint32_t ms, platform::Mutex* lock) {
-    void (*fn)() = g_blocked_fn.load(std::memory_order_acquire);
-    if (fn && platform::thread_id() == g_blocked_tid.load(std::memory_order_relaxed)) {
-        // Run the hook between 10 ms slices. The wait takes the lock again before it returns.
-        uint32_t left = ms;
-        while (left) {
-            const uint32_t slice = std::min<uint32_t>(left, 10);
-            if (platform::cond_wait_ms(thread_cv(t), lock, slice)) return;
-            left -= slice;
-            platform::mutex_unlock(lock);
-            fn();
-            platform::mutex_lock(lock);
-        }
+    if (auto fn = blocked_hook_here()) {
+        platform::cond_wait_ms(thread_cv(t), lock, std::min<uint32_t>(ms, 10));
+        // Unrelated event notifications can wake a synchronization wait more
+        // often than every 10 ms. The keyboard must still get a chance to run.
+        platform::mutex_unlock(lock);
+        fn();
+        platform::mutex_lock(lock);
         return;
     }
-    // A synchronization wait is woken by notify_waitable_changed(), not by KThread::wake.
     if (ms == UINT32_MAX) {
         platform::cond_wait(thread_cv(t), lock);
     } else {
@@ -365,22 +358,13 @@ bool block_on_wake(KThread& t, int64_t timeout_ns, int kind, platform::Mutex* lo
         return ok;
     };
     while (!t.wake) {
-        int64_t timeout = -1;
+        uint32_t ms = UINT32_MAX;
         if (timeout_ns >= 0) {
-            int64_t rem = until - now_ns();
+            const int64_t rem = until - now_ns();
             if (rem <= 0) return done(false);
-            timeout = rem;
+            ms = static_cast<uint32_t>(std::min<int64_t>((rem + 999999) / 1000000, UINT32_MAX - 1));
         }
-        if (timeout >= 0) {
-            // A real timed wait, so a wake during the timeout returns at once
-            // instead of after the whole sleep. Rounded up: the loop re-checks
-            // the deadline and waits again if the signal was spurious.
-            const int64_t ms = (timeout + 999999) / 1000000;
-            nxrt::platform::cond_wait_ms(thread_cv(t), lock,
-                                         static_cast<uint32_t>(std::min<int64_t>(ms, UINT32_MAX)));
-        } else {
-            nxrt::platform::cond_wait(thread_cv(t), lock);
-        }
+        sleep_locked(t, ms, lock);
         slept = true;
     }
     return done(true);
