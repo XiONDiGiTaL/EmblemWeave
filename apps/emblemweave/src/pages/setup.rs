@@ -1,27 +1,13 @@
 //! Game Setup: locate, validate and prepare the user's own game data, and the
 //! system values the runtime reports to the game.
 
+use crate::config::LANGUAGES;
 use crate::gamedata::Severity;
 use crate::jobs::JobKind;
 use crate::theme;
 use crate::widgets::{self, Tone};
 use crate::App;
 use eframe::egui::{self};
-
-const LANGUAGES: [(&str, &str); 12] = [
-    ("en-US", "English (US)"),
-    ("en-GB", "English (UK)"),
-    ("ja", "日本語"),
-    ("fr", "Français"),
-    ("fr-CA", "Français (Canada)"),
-    ("de", "Deutsch"),
-    ("es", "Español"),
-    ("es-419", "Español (Latinoamérica)"),
-    ("it", "Italiano"),
-    ("ko", "한국어"),
-    ("zh-Hans", "简体中文"),
-    ("zh-Hant", "繁體中文"),
-];
 
 /// What a path row's Browse button picks.
 #[derive(Clone, Copy, PartialEq)]
