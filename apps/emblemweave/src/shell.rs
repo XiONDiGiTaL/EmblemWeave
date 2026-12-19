@@ -101,7 +101,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(RAIL_TOGGLE_SIZE), Sense::click());
     if ui.is_rect_visible(rect) {
         let hover = ui
             .ctx()
@@ -454,6 +454,26 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
 /// `NAV_RAIL_WIDTH` minus its 6 + 3 px margins, and the mark must stay inside it.
 const RAIL_MARK: f32 = 30.0;
 
+/// The rail collapse/expand control's clickable size, in pixels.
+const RAIL_TOGGLE_SIZE: f32 = 28.0;
+/// Inset of the expanded rail's wordmark from the panel's left edge, in pixels.
+const RAIL_LOCKUP_INSET: f32 = 16.0;
+/// Gap and slot reserved for the collapse control at the right of the row.
+const RAIL_LOCKUP_TOGGLE_GAP: f32 = 2.0;
+const RAIL_LOCKUP_TOGGLE_SLOT: f32 = RAIL_LOCKUP_TOGGLE_GAP + RAIL_TOGGLE_SIZE;
+/// Largest width of the expanded rail wordmark. The artwork is 855x265, so a
+/// wider copy only gets taller; the rail column left of the collapse control
+/// decides the width at the standard rail size.
+const RAIL_LOCKUP_MAX: f32 = 164.0;
+
+/// The width of the expanded rail's wordmark column and the wordmark inside
+/// it, for a given `header_w`. The column fills the space between the left
+/// inset and the collapse control so a narrow rail cannot paint past its panel.
+fn expanded_lockup_layout(header_w: f32) -> (f32, f32) {
+    let column_w = (header_w - RAIL_LOCKUP_INSET - RAIL_LOCKUP_TOGGLE_SLOT).max(24.0);
+    (column_w, column_w.min(RAIL_LOCKUP_MAX))
+}
+
 /// The grouped navigation rail. Groups are persistent drawers; the whole rail
 /// can fold to an icon strip, with every label still available as a tooltip.
 pub fn nav(app: &mut App, ui: &mut egui::Ui) {
@@ -501,28 +521,26 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 ui.add_space(4.0);
                 let header_w = ui.available_width();
+                let (column_w, lockup_w) = expanded_lockup_layout(header_w);
                 ui.horizontal_top(|ui| {
-                    // Equal side gutters keep the lockup on the rail's true
-                    // center in every theme; the collapse control occupies the
-                    // right gutter instead of pushing the artwork left. Both
-                    // gutters shrink with the rail, so the wordmark is centered by
-                    // what is left rather than by a fixed 28 px that a narrow
-                    // rail cannot pay for.
-                    let gutter = ((header_w - 96.0) / 2.0).clamp(4.0, 28.0);
-                    let centre_w = (header_w - 2.0 * gutter - 16.0).max(24.0);
-                    ui.add_space(gutter);
+                    // The wordmark carries the launcher's name. Give it the whole
+                    // column left of the collapse control: the old 100 px cap
+                    // squeezed the beveled lettering down to a smudge that could
+                    // not be read beside the navigation labels.
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(RAIL_LOCKUP_INSET);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(centre_w, 0.0),
+                        Vec2::new(column_w, 0.0),
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
-                            ui.set_width(centre_w);
-                            logo::show_lockup(ui, &p, centre_w.min(100.0));
+                            ui.set_width(column_w);
+                            logo::show_lockup(ui, &p, lockup_w);
                             ui.add_space(1.0);
                             widgets::tracked(ui, "RECOMPILATION LAUNCHER", 6.8, p.muted, 0.8);
                         },
                     );
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        ui.add_space(2.0);
+                        ui.add_space(RAIL_LOCKUP_TOGGLE_GAP);
                         if rail_toggle(ui, &p, false).clicked() {
                             app.config.nav.rail = true;
                         }
@@ -1294,6 +1312,29 @@ mod tests {
             super::RAIL_MARK >= 24.0,
             "the rail mark {} is too small to read",
             super::RAIL_MARK
+        );
+    }
+
+    #[test]
+    fn the_expanded_rail_wordmark_is_large_enough_to_read() {
+        // exit frame margins: 6 px left + 3 px right (see nav()).
+        let inner = crate::theme::NAV_WIDTH - 9.0;
+        let (column_w, lockup_w) = super::expanded_lockup_layout(inner);
+        // 100 px wide (31 px tall) was the old cap and read as a smudge. The
+        // expanded header must keep the full artwork large, and the column,
+        // inset and collapse control must still fit without clipping.
+        assert!(
+            lockup_w >= 150.0,
+            "the expanded rail wordmark is {lockup_w} px wide; it needs at least 150 px"
+        );
+        assert!(lockup_w <= column_w);
+        assert!(
+            lockup_w * crate::logo::LOCKUP_ASPECT >= 44.0,
+            "the expanded rail wordmark is too short to show the letter details"
+        );
+        assert!(
+            super::RAIL_LOCKUP_INSET + column_w + super::RAIL_LOCKUP_TOGGLE_SLOT <= inner + 0.001,
+            "the expanded rail header overflows the rail"
         );
     }
 }

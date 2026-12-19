@@ -9,7 +9,9 @@
 //! `logo-fe.png`, `logo-ember.png`, `logo-verdant.png`, `logo-frost.png` and
 //! `logo-arcade.png` recolour the light-metal, accent and outline layers
 //! separately. Each is decoded and uploaded to the GPU once, the first time it
-//! is drawn, and drawn at its own aspect.
+//! is drawn, with trilinear mipmaps so the artwork stays readable when it is
+//! drawn far smaller than its source resolution (the rail wordmark and the
+//! 18 px header emblem), and drawn at its own aspect.
 
 use eframe::egui::{self, Color32, Rect, Vec2};
 use std::collections::HashMap;
@@ -33,6 +35,13 @@ pub const LOCKUP_ASPECT: f32 = 265.0 / 855.0;
 
 static TEXTURES: Mutex<Option<HashMap<usize, egui::TextureHandle>>> = Mutex::new(None);
 
+/// The logo textures are minified heavily (the 855x265 wordmark is well under a
+/// quarter of its source width in the expanded rail, and the 1024 px emblem is
+/// 18 px in the header). Plain bilinear filtering skips texels at those scales
+/// and breaks up the letters and emblem, so ask for trilinear mipmaps.
+const TEXTURE_OPTIONS: egui::TextureOptions =
+    egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+
 /// The scheme's artwork as a texture, created on first use.
 fn texture(ctx: &egui::Context, png: &'static [u8]) -> Option<egui::TextureHandle> {
     let mut guard = TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
@@ -53,11 +62,7 @@ fn texture(ctx: &egui::Context, png: &'static [u8]) -> Option<egui::TextureHandl
         decode(png).or_else(|| (png != LOGO_XION).then(|| decode(LOGO_XION)).flatten())?;
     let size = [decoded.width() as usize, decoded.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
-    let handle = ctx.load_texture(
-        format!("logo-{key:x}"),
-        pixels,
-        egui::TextureOptions::LINEAR,
-    );
+    let handle = ctx.load_texture(format!("logo-{key:x}"), pixels, TEXTURE_OPTIONS);
     map.insert(key, handle.clone());
     Some(handle)
 }
@@ -212,6 +217,17 @@ mod tests {
                 .count();
             assert_eq!(alpha_diff, 0, "recolouring must preserve the master alpha");
         }
+    }
+
+    #[test]
+    fn logo_textures_use_trilinear_mipmaps_for_small_draws() {
+        assert_eq!(TEXTURE_OPTIONS.magnification, egui::TextureFilter::Linear);
+        assert_eq!(TEXTURE_OPTIONS.minification, egui::TextureFilter::Linear);
+        assert_eq!(
+            TEXTURE_OPTIONS.mipmap_mode,
+            Some(egui::TextureFilter::Linear),
+            "minified logo draws need mipmaps to keep their lettering legible"
+        );
     }
 
     #[test]

@@ -270,28 +270,38 @@ pub(crate) fn decode_python(ctx: &crate::jobs::Ctx) -> Result<PathBuf, String> {
     Ok(python)
 }
 
-/// Shader preparation also runs prepare_exefs.py, which needs zbic
-/// to decompress main before extracting shaders.
+/// Shader preparation also runs prepare_exefs.py, which needs zbic to decompress main before
+/// extracting shaders. The launcher's managed environment is preferred over a system Python:
+/// it is the one the launcher fills itself, even when Python is not on PATH.
+const SHADER_PYTHON_IMPORTS: &str = "import lz4.block, zstandard, zbic";
+const SHADER_PYTHON_PACKAGES: [&str; 3] = ["lz4", "zstandard", "zbic"];
+
+fn shader_python_usable(python: &Path) -> bool {
+    Command::new(python)
+        .args(["-I", "-c", SHADER_PYTHON_IMPORTS])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn managed_shader_python(env: Option<&Path>) -> Option<PathBuf> {
+    let python = env?.join("bin/python");
+    shader_python_usable(&python).then_some(python)
+}
+
+/// A Python the shader extractor can run. It imports `lz4.block`, `zstandard` and `zbic`;
+/// a bare `python3` has none of them. The managed environment in the launcher's data folder
+/// is used when complete; otherwise the documented Python is tried, and a managed environment
+/// is made and filled with the player requirements so a packaged install can read the shaders.
 fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
-    fn usable(python: &Path) -> bool {
-        Command::new(python)
-            .args(["-I", "-c", "import lz4.block, zstandard, zbic"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-    // Reuse the launcher's environment even when Python is missing from PATH.
     let env = crate::config::Config::dir().map(|data| data.join("tools/pyenv"));
-    if let Some(env) = &env {
-        let python = env.join("bin/python");
-        if usable(&python) {
-            return Ok(python);
-        }
+    if let Some(python) = managed_shader_python(env.as_deref()) {
+        return Ok(python);
     }
     let documented = python_for(root)?;
-    if usable(&documented) {
+    if shader_python_usable(&documented) {
         return Ok(documented);
     }
     let env = env.ok_or(crate::platform::NO_DATA_DIR)?;
@@ -313,10 +323,10 @@ fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
         ctx,
         root,
         &python,
-        &["lz4", "zstandard", "zbic"],
+        &SHADER_PYTHON_PACKAGES,
         "install the shader tools' Python packages",
     )?;
-    if !usable(&python) {
+    if !shader_python_usable(&python) {
         return Err(format!(
             "{} cannot import lz4, zstandard and zbic after installation",
             python.display()
@@ -1272,8 +1282,11 @@ pub fn build_native(
             script.display()
         ));
     }
-    if !exefs.is_dir() || !romfs.is_dir() {
-        return Err("Choose the ExeFS and RomFS folders on Game Setup before building.".into());
+    if !native_build_inputs_ok(&exefs, &romfs) {
+        return Err(
+            "Choose a game package or extracted ExeFS and RomFS folders on Game Setup before building."
+                .into(),
+        );
     }
 
     ctx.start(0);
@@ -1856,6 +1869,10 @@ pub(crate) fn current_romfs(root: &Path, romfs: &Path) -> bool {
 fn runtime_romfs(path: &Path) -> bool {
     path.is_dir()
         || (path.is_file() && (ew_format::nup::Nup::is_nup(path) || ew_format::nx::is_nx(path)))
+}
+
+fn native_build_inputs_ok(exefs: &Path, romfs: &Path) -> bool {
+    exefs.is_dir() && runtime_romfs(romfs)
 }
 
 fn runtime_overlay(root: &Path, romfs: &Path) -> Option<PathBuf> {
@@ -2893,6 +2910,81 @@ mod tests {
             needs_prepared_main(root, &exefs),
             "a prepared copy from another ExeFS is stale"
         );
+    }
+
+    #[cfg(unix)]
+    fn fake_python(path: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_path_buf()
+    }
+
+    /// PR #171: the managed environment wins over a system Python, and every candidate must
+    /// import zbic as well as lz4 and zstandard. A system Python with only lz4/zstandard is the
+    /// failure reported for shader preparation and must not be selected.
+    #[cfg(unix)]
+    #[test]
+    fn shader_python_prefers_the_managed_environment_and_requires_zbic() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path().join("data/tools/pyenv");
+        std::fs::create_dir_all(env.join("bin")).unwrap();
+        let full = "case \"$3\" in *lz4.block*zstandard*zbic*) exit 0;; *) exit 1;; esac";
+        let old =
+            "case \"$3\" in *zbic*) exit 1;; *lz4.block*zstandard*) exit 0;; *) exit 1;; esac";
+        let managed = fake_python(&env.join("bin/python"), full);
+        assert!(shader_python_usable(&managed));
+        assert_eq!(managed_shader_python(Some(&env)), Some(managed));
+
+        let partial = fake_python(&dir.path().join("system-python"), old);
+        assert!(
+            !shader_python_usable(&partial),
+            "lz4 and zstandard without zbic must be rejected"
+        );
+        assert!(shader_python_usable(&fake_python(
+            &dir.path().join("full-system-python"),
+            full
+        )));
+
+        // An incomplete managed environment is skipped, never treated as usable.
+        let incomplete = dir.path().join("incomplete/tools/pyenv");
+        std::fs::create_dir_all(incomplete.join("bin")).unwrap();
+        fake_python(&incomplete.join("bin/python"), old);
+        assert_eq!(managed_shader_python(Some(&incomplete)), None);
+        assert_eq!(managed_shader_python(None), None);
+
+        // The fallback package list repairs an environment created without player requirements.
+        assert_eq!(SHADER_PYTHON_IMPORTS, "import lz4.block, zstandard, zbic");
+        assert!(SHADER_PYTHON_PACKAGES.contains(&"zbic"));
+    }
+
+    /// PR #172: native Game Setup accepts the same RomFS folders and .nup/.nx game packages as
+    /// Play, while ExeFS still has to be an extracted folder.
+    #[test]
+    fn native_build_accepts_game_packages_and_extracted_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let exefs = dir.path().join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let romfs = dir.path().join("romfs");
+        std::fs::create_dir_all(&romfs).unwrap();
+        assert!(native_build_inputs_ok(&exefs, &romfs));
+
+        let nup = dir.path().join("game.nup");
+        std::fs::write(&nup, b"NUP\x01").unwrap();
+        let nx = dir.path().join("game.nx");
+        std::fs::write(&nx, b"NXAR").unwrap();
+        assert!(runtime_romfs(&nup));
+        assert!(runtime_romfs(&nx));
+        assert!(native_build_inputs_ok(&exefs, &nup));
+        assert!(native_build_inputs_ok(&exefs, &nx));
+
+        let plain = dir.path().join("plain.bin");
+        std::fs::write(&plain, b"not a package").unwrap();
+        assert!(!runtime_romfs(&plain));
+        assert!(!native_build_inputs_ok(&exefs, &plain));
+        assert!(!native_build_inputs_ok(&exefs, &dir.path().join("missing")));
+        // Package input does not relax the ExeFS directory check.
+        assert!(!native_build_inputs_ok(&nup, &nup));
     }
 
     #[test]
