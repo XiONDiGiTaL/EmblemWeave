@@ -16,7 +16,9 @@ libraries the engine needs beside the host's graphics and audio drivers.
 
 `appimagetool` and the type-2 runtime come from the official AppImage continuous releases. Their
 SHA-256 digests are pinned below and checked before either file runs. Pass `--appimagetool` and
-`--runtime` to use copies you already verified yourself.
+`--runtime` to use copies you already verified yourself. Pass `--runtime-libs DIR` to bundle the X11
+keyboard libraries that winit loads with dlopen (soname-named files in DIR, for example Debian bullseye
+copies built for an older glibc than the build host).
 """
 
 from __future__ import annotations
@@ -47,6 +49,19 @@ ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
 # older supported systems such as Ubuntu 22.04 (glibc 2.35) lack.
 BUNDLED_LIBS = ("libstdc++.so.6",)
 ALLOWED_BUNDLED = frozenset(BUNDLED_LIBS)
+# winit loads the X11 keyboard libraries with dlopen, so they never appear in a NEEDED list. When
+# --runtime-libs points at soname-named copies (for example from Debian bullseye, built for an older glibc
+# than the Arch build host), all of them are bundled. The list includes their own dependencies.
+RUNTIME_LIBS = (
+    "libxkbcommon.so.0",
+    "libxkbcommon-x11.so.0",
+    "libxcb-xkb.so.1",
+    "libxcb.so.1",
+    "libXau.so.6",
+    "libXdmcp.so.6",
+    "libbsd.so.0",
+    "libmd.so.0",
+)
 
 APPRUN = """#!/bin/sh
 # EmblemWeave AppRun. Runs from a mounted AppImage and from an unpacked, moved folder.
@@ -141,7 +156,9 @@ def bundled_library_sources(stage: Path, launcher_rel: str = "EmblemWeave") -> d
     return wanted
 
 
-def build_appdir(stage: Path, appdir: Path, version: str, root: Path = ROOT) -> dict:
+def build_appdir(
+    stage: Path, appdir: Path, version: str, root: Path = ROOT, runtime_libs_dir: Path | None = None
+) -> dict:
     """Create the AppDir from a staged Linux release folder. Returns details for the manifest."""
     if not stage.is_dir():
         fail(f"the staged release folder {stage} does not exist")
@@ -203,6 +220,17 @@ def build_appdir(stage: Path, appdir: Path, version: str, root: Path = ROOT) -> 
         shutil.copyfile(source.resolve(), dst)
         dst.chmod(0o644)
         bundled[name] = sha256_file(dst)
+    if runtime_libs_dir is not None:
+        if not runtime_libs_dir.is_dir():
+            fail(f"the runtime libraries folder {runtime_libs_dir} does not exist")
+        for name in RUNTIME_LIBS:
+            source = runtime_libs_dir / name
+            if not source.is_file():
+                fail(f"the runtime libraries folder {runtime_libs_dir} is missing {name}")
+            dst = lib_dir / name
+            shutil.copyfile(source.resolve(), dst)
+            dst.chmod(0o644)
+            bundled[name] = sha256_file(dst)
 
     # Guard against absolute or escaping links: every shipped link must stay inside the AppDir.
     for path in appdir.rglob("*"):
@@ -355,6 +383,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tools-dir", type=Path, default=ROOT / "target" / "appimage-tools",
                         help="where the verified appimagetool/runtime downloads are cached")
     parser.add_argument("--appdir-only", action="store_true", help="build the AppDir and stop (no AppImage)")
+    parser.add_argument(
+        "--runtime-libs",
+        type=Path,
+        help="folder of soname-named X11 keyboard runtime libraries (libxkbcommon, libxkbcommon-x11 and "
+        "their libxcb/libXau/libXdmcp/libbsd/libmd dependencies) built for the oldest target glibc; bundles them",
+    )
     parser.add_argument("--no-verify", action="store_true", help="skip the extraction and unpacked-run check")
     parser.add_argument("--manifest", type=Path, help="update this release-manifest-linux.json with the AppImage entry")
     args = parser.parse_args(argv)
@@ -363,7 +397,8 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     appdir = out_dir / f"EmblemWeave-v{args.version}.AppDir"
-    info = build_appdir(stage, appdir, args.version)
+    runtime_libs = args.runtime_libs.resolve() if args.runtime_libs is not None else None
+    info = build_appdir(stage, appdir, args.version, runtime_libs_dir=runtime_libs)
     print(f"package_appimage: AppDir at {appdir}")
     if args.appdir_only:
         return 0

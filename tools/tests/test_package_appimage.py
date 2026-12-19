@@ -112,6 +112,22 @@ class AppDirTests(unittest.TestCase):
         for forbidden in ("libc.so.6", "libm.so.6", "libgcc_s.so.1", "libvulkan.so.1", "libX11.so.6", "libasound.so.2", "libSDL3.so.0"):
             self.assertNotIn(forbidden, pai.ALLOWED_BUNDLED)
 
+    def test_runtime_x11_keyboard_libraries_are_bundled_when_given(self):
+        libs = self.root / "runtime-libs"
+        libs.mkdir()
+        for name in pai.RUNTIME_LIBS:
+            (libs / name).write_bytes(b"\x7fELF" + name.encode())
+        self.assertIn("libxkbcommon-x11.so.0", pai.RUNTIME_LIBS)
+        info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
+        for name in pai.RUNTIME_LIBS:
+            bundled = self.appdir / "usr" / "lib" / name
+            self.assertTrue(bundled.is_file(), name)
+            self.assertEqual(bundled.read_bytes(), b"\x7fELF" + name.encode())
+            self.assertIn(name, info["bundled_libraries"])
+        (libs / "libxkbcommon-x11.so.0").unlink()
+        with self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
+
     def test_bundled_libraries_are_copied_as_plain_files(self):
         libstdcxx = self.root / "host-libstdc++.so.6"
         libstdcxx.write_bytes(b"\x7fELFruntime")
