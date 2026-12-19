@@ -41,9 +41,11 @@ RUNTIME_SHA256 = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a
 
 APPIMAGE_SUFFIX = "-x86_64.AppImage"
 ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
-# Only these C++ runtime libraries travel inside the AppImage. libc, libm, the Vulkan loader, X11/Wayland
-# and audio libraries stay host-supplied so the AppImage never fights the host's graphics or audio stack.
-BUNDLED_LIBS = ("libstdc++.so.6", "libgcc_s.so.1")
+# Only this C++ runtime library travels inside the AppImage. libc, libm, libgcc_s, the Vulkan loader,
+# X11/Wayland and audio libraries stay host-supplied so the AppImage never fights the host's runtime stack.
+# libgcc_s is tied to the host glibc: a newer copy from the build host can need GLIBC_ABI_DT_RELR, which
+# older supported systems such as Ubuntu 22.04 (glibc 2.35) lack.
+BUNDLED_LIBS = ("libstdc++.so.6",)
 ALLOWED_BUNDLED = frozenset(BUNDLED_LIBS)
 
 APPRUN = """#!/bin/sh

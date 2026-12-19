@@ -108,8 +108,8 @@ class AppDirTests(unittest.TestCase):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
 
     def test_only_the_cpp_runtime_libraries_may_be_bundled(self):
-        self.assertEqual(pai.ALLOWED_BUNDLED, frozenset({"libstdc++.so.6", "libgcc_s.so.1"}))
-        for forbidden in ("libc.so.6", "libm.so.6", "libvulkan.so.1", "libX11.so.6", "libasound.so.2", "libSDL3.so.0"):
+        self.assertEqual(pai.ALLOWED_BUNDLED, frozenset({"libstdc++.so.6"}))
+        for forbidden in ("libc.so.6", "libm.so.6", "libgcc_s.so.1", "libvulkan.so.1", "libX11.so.6", "libasound.so.2", "libSDL3.so.0"):
             self.assertNotIn(forbidden, pai.ALLOWED_BUNDLED)
 
     def test_bundled_libraries_are_copied_as_plain_files(self):
