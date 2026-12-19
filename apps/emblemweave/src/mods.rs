@@ -1589,6 +1589,12 @@ pub struct Choice {
     /// Patch files the install-time preflight rejected (syntax, size): shown in
     /// the review so a broken patch is visible before the game build refuses it.
     pub patch_issues: Vec<String>,
+    /// Layout adaptations package detection applied for this choice (`g0-data/`
+    /// or a bare RomFS folder as `romfs/`, `lib/` or `exefs_patches/` as `exefs/`).
+    pub layout_adaptations: Vec<String>,
+    /// Platforms of the accepted native code libraries (`windows` for a `.dll`,
+    /// `linux` for an `.so`). Empty when the choice has no native library.
+    pub code_platforms: Vec<String>,
 }
 
 /// A download or folder unpacked and looked at, before anything is written
@@ -1608,6 +1614,10 @@ pub struct Prepared {
     /// share only byte-identical files (two map packs carrying the same textures)
     /// do not: both can be on.
     pub clashes: Vec<(usize, usize)>,
+    /// The unified manifest metadata read for each choice, in `choices` order.
+    pub manifests: Vec<crate::modmanifest::Manifest>,
+    /// The compatibility classification for each choice, in `choices` order.
+    pub compatibility: Vec<crate::modmanifest::Compatibility>,
 }
 
 impl Prepared {
@@ -2077,6 +2087,8 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         .zip(homes.into_iter().zip(ambiguous))
         .map(
             |((((r, x, extra_exefs), label), parts), (home, ambiguous))| {
+                let layout_adaptations =
+                    detected_layout_adaptations(r.as_deref(), x.as_deref(), &extra_exefs);
                 let mut dirs: Vec<(&Path, &str)> = Vec::new();
                 if let Some(r) = r.as_deref() {
                     dirs.push((r, "romfs"));
@@ -2121,6 +2133,7 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
                             .is_some_and(|b| crate::modclass::dll_has_entry(&b))
                     })
                 });
+                let code_platforms = detected_code_platforms(&paths, &report);
                 let mut patch_issues = Vec::new();
                 for d in &exefs_sources {
                     patch_issues.extend(patch_file_issues(d));
@@ -2141,6 +2154,8 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
                     extras_error,
                     report,
                     patch_issues,
+                    layout_adaptations,
+                    code_platforms,
                 }
             },
         )
@@ -3653,9 +3668,144 @@ pub fn install_from(staged: &Path, mods: &Path, info: &Info) -> Result<Installed
     finish(&p, &all, mods)
 }
 
+/// Layout adaptations package detection applied for one choice, in stable
+/// order, for the compatibility explanation.
+fn detected_layout_adaptations(
+    romfs: Option<&Path>,
+    exefs: Option<&Path>,
+    extra_exefs: &[PathBuf],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let name = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    if let Some(romfs) = romfs {
+        match name(romfs).as_str() {
+            "romfs" => {}
+            "g0-data" => out.push("g0-data/ is installed as romfs/".to_string()),
+            _ => out.push("a bare RomFS folder is installed as romfs/".to_string()),
+        }
+    }
+    for path in exefs
+        .into_iter()
+        .chain(extra_exefs.iter().map(PathBuf::as_path))
+    {
+        match name(path).as_str() {
+            "exefs_patches" => out.push("exefs_patches/ is installed as exefs/".to_string()),
+            "lib" => out.push("lib/*.so is installed as exefs/".to_string()),
+            _ => {}
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Platforms of the native code libraries package detection accepted. A
+/// library the report lists as unsupported (no entry point) is not counted,
+/// so hook sites beside it do not inherit a foreign platform.
+fn detected_code_platforms(paths: &[String], report: &crate::modclass::Report) -> Vec<String> {
+    if !report.has(crate::modclass::Part::Code) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for path in paths {
+        let low = path.to_ascii_lowercase();
+        let platform = if low.starts_with("exefs/") && low.ends_with(".dll") {
+            "windows"
+        } else if (low.starts_with("exefs/") || low.starts_with("lib/")) && low.ends_with(".so") {
+            "linux"
+        } else {
+            continue;
+        };
+        let prefix = format!("{low}:");
+        let rejected = report
+            .unsupported
+            .iter()
+            .any(|u| u.to_ascii_lowercase().starts_with(&prefix));
+        if !rejected {
+            out.push(platform.to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The folder that holds a choice's manifest: its `emblemweave.json` when the
+/// package has one, else the folder above its `romfs`/`exefs`/`lib` source
+/// (or a bare RomFS folder). Falls back to the package root.
+fn choice_manifest_home(c: &Choice, package_root: &Path) -> PathBuf {
+    for extra in &c.extras {
+        if extra
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("emblemweave.json"))
+        {
+            if let Some(parent) = extra.parent() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    for path in c
+        .romfs
+        .iter()
+        .chain(c.exefs.iter())
+        .chain(c.extra_exefs.iter())
+    {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(
+            name.as_str(),
+            "romfs" | "g0-data" | "exefs" | "exefs_patches" | "lib"
+        ) {
+            if let Some(parent) = path.parent() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    for path in &c.romfs {
+        if path != package_root && path.starts_with(package_root) {
+            return path.clone();
+        }
+    }
+    package_root.to_path_buf()
+}
+
 fn prepare_dir(dir: &Path, stage: Option<PathBuf>, info: Info) -> Result<Prepared, String> {
     let (choices, unusable_exefs, patch_only, exefs_only) = analyze(dir)?;
     let clashes = find_clashes(&choices);
+    let mut host = crate::modmanifest::Host::current();
+    host.game_build = crate::engine::root().and_then(|root| {
+        crate::patches::main_build_id(&root.join("game").join("dump").join("exefs").join("main"))
+    });
+    let mut manifests = Vec::with_capacity(choices.len());
+    let mut compatibility = Vec::with_capacity(choices.len());
+    for choice in &choices {
+        let home = choice_manifest_home(choice, dir);
+        let choice_manifest = if info.title.trim().is_empty() {
+            crate::modmanifest::read(&home)
+        } else {
+            crate::modmanifest::read_named(&home, &info.title)
+        };
+        compatibility.push(
+            if choice.layout_adaptations.is_empty() && choice.code_platforms.is_empty() {
+                crate::modmanifest::classify(&choice_manifest, &choice.report, &host)
+            } else {
+                crate::modmanifest::classify_with_layout(
+                    &choice_manifest,
+                    &choice.report,
+                    &host,
+                    &choice.layout_adaptations,
+                    &choice.code_platforms,
+                )
+            },
+        );
+        manifests.push(choice_manifest);
+    }
     Ok(Prepared {
         stage,
         info,
@@ -3664,6 +3814,8 @@ fn prepare_dir(dir: &Path, stage: Option<PathBuf>, info: Info) -> Result<Prepare
         patch_only,
         exefs_only,
         clashes,
+        manifests,
+        compatibility,
     })
 }
 
@@ -10399,6 +10551,150 @@ mod tests {
         assert!(cached_meta_at(&path, GAMEBANANA_GAME, true, meta.fetched).is_none());
         remember_meta_at(&path, &meta, true).unwrap();
         assert!(cached_meta_at(&path, GAMEBANANA_GAME, true, meta.fetched).is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A native library for another platform is not "directly compatible":
+    /// the prepared package classifies it from detected code, and --preview
+    /// prints that class and reason.
+    #[test]
+    fn prepare_classifies_foreign_code_and_preview_shows_it() {
+        let root = temp("manifest-foreign-code");
+        let staged = root.join("staged");
+        let foreign = if cfg!(windows) {
+            "Foreign/exefs/foreign.so"
+        } else {
+            "Foreign/exefs/foreign.dll"
+        };
+        write(&staged.join(foreign));
+        let p = prepare_dir(
+            &staged,
+            None,
+            Info {
+                title: "Foreign Mod".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(p.manifests.len(), 1);
+        assert_eq!(p.compatibility.len(), 1);
+        assert_eq!(p.manifests[0].origin, crate::modmanifest::Source::Folder);
+        assert_eq!(p.manifests[0].name, "Foreign Mod");
+        assert_eq!(
+            p.compatibility[0].class,
+            crate::modmanifest::Class::Incompatible,
+            "{:?}",
+            p.compatibility[0]
+        );
+        assert!(
+            p.compatibility[0].summary.contains("code libraries target"),
+            "{:?}",
+            p.compatibility[0]
+        );
+        let text = crate::preview_text(&p);
+        assert!(
+            text.contains("Fundamentally incompatible without porting"),
+            "{text}"
+        );
+        assert!(
+            text.contains("manifest: Foreign Mod (folder name)"),
+            "{text}"
+        );
+        assert!(text.contains("code libraries target"), "{text}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A manifest beside a g0-data overlay is read at the choice's folder and
+    /// the layout adaptation package detection recorded is classified.
+    #[test]
+    fn prepare_reads_manifest_and_classifies_detected_layout_adaptation() {
+        let root = temp("manifest-g0-prep");
+        let pkg = root.join("Packed");
+        write(&pkg.join("g0-data/GameData/Person.bin"));
+        std::fs::write(
+            pkg.join("emblemweave.json"),
+            r#"{
+                "id": "me.example.g0",
+                "title": "G0 Manifest",
+                "author": "Tester",
+                "description": "g0 overlay",
+                "target_platform": "any",
+                "package_contents": ["romfs"],
+                "installation_instructions": "Install it."
+            }"#,
+        )
+        .unwrap();
+        let p = prepare_dir(&root, None, Info::default()).unwrap();
+        assert_eq!(p.manifests.len(), 1);
+        assert_eq!(
+            p.manifests[0].origin,
+            crate::modmanifest::Source::EmblemWeave
+        );
+        assert_eq!(p.manifests[0].name, "G0 Manifest");
+        assert_eq!(
+            p.compatibility[0].class,
+            crate::modmanifest::Class::AssetAdaptation,
+            "{:?}",
+            p.compatibility[0]
+        );
+        let text = crate::preview_text(&p);
+        assert!(
+            text.contains("manifest: me.example.g0 (emblemweave.json)"),
+            "{text}"
+        );
+        assert!(text.contains("name: G0 Manifest"), "{text}");
+        assert!(
+            text.contains("Needs filesystem or asset adaptation"),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("g0-data/ is installed as romfs/").count(),
+            1,
+            "the summary reason is not printed twice: {text}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Each choice keeps its own manifest and classification; --preview does
+    /// not print the first choice's manifest name for the second choice.
+    #[test]
+    fn prepare_keeps_a_manifest_for_each_choice() {
+        let root = temp("manifest-choices");
+        for (dir, id, title) in [
+            ("Pack/Alpha", "me.alpha", "Alpha Manifest"),
+            ("Pack/Beta", "me.beta", "Beta Manifest"),
+        ] {
+            write(&root.join(dir).join("romfs/a.bin"));
+            std::fs::write(
+                root.join(dir).join("emblemweave.json"),
+                format!(r#"{{"id":"{id}","title":"{title}"}}"#),
+            )
+            .unwrap();
+        }
+        let p = prepare_dir(
+            &root,
+            None,
+            Info {
+                title: "Pack".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(p.choices.len(), 2);
+        assert_eq!(p.manifests.len(), 2);
+        assert_eq!(p.compatibility.len(), 2);
+        let names: Vec<&str> = p.manifests.iter().map(|m| m.name.as_str()).collect();
+        assert!(names.contains(&"Alpha Manifest"), "{names:?}");
+        assert!(names.contains(&"Beta Manifest"), "{names:?}");
+        let text = crate::preview_text(&p);
+        assert!(
+            text.contains("manifest: Alpha Manifest (emblemweave.json)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("manifest: Beta Manifest (emblemweave.json)"),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

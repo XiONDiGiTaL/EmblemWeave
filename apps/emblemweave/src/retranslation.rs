@@ -988,6 +988,8 @@ mod tests {
             extras_error: None,
             report: crate::modclass::Report::default(),
             patch_issues: Vec::new(),
+            layout_adaptations: Vec::new(),
+            code_platforms: Vec::new(),
         };
         assert_eq!(
             variant_to_record(

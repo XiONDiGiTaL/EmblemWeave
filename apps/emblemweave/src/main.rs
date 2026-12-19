@@ -47,6 +47,7 @@ mod logo;
 mod manifest;
 mod memory;
 mod modclass;
+mod modmanifest;
 mod mods;
 mod modweave;
 mod object_store;
@@ -1865,17 +1866,69 @@ impl App {
     }
 }
 
-/// What `--preview` prints: the name, each choice's classification, the build
-/// it names, and what cannot be installed.
+/// What `--preview` prints: the name, the manifest metadata, each choice's
+/// classification and build, and what cannot be installed.
 fn preview_text(p: &mods::Prepared) -> String {
     let mut out = format!("{}\n", p.info.title);
     if !p.info.source.trim().is_empty() {
         out.push_str(&format!("source: {}\n", p.info.source));
     }
-    for c in &p.choices {
+    let single = p.choices.len() == 1;
+    if single {
+        if let Some(m) = p.manifests.first() {
+            out.push_str(&format!("manifest: {} ({})\n", m.id, m.origin.label()));
+            if !m.name.is_empty() && m.name != p.info.title {
+                out.push_str(&format!("  name: {}\n", m.name));
+            }
+            let mut meta = Vec::new();
+            if !m.author.is_empty() {
+                meta.push(format!("author: {}", m.author));
+            }
+            if !m.version.is_empty() {
+                meta.push(format!("version: {}", m.version));
+            }
+            if !m.source_url.is_empty() {
+                meta.push(format!("source: {}", m.source_url));
+            }
+            if !meta.is_empty() {
+                out.push_str(&format!("  {}\n", meta.join("; ")));
+            }
+            if !m.description.is_empty() {
+                out.push_str(&format!("  description: {}\n", m.description));
+            }
+            if !m.installation_instructions.is_empty() {
+                out.push_str(&format!(
+                    "  installation: {}\n",
+                    m.installation_instructions.replace('\n', " / ")
+                ));
+            }
+            for n in &m.notes {
+                out.push_str(&format!("  manifest note: {n}\n"));
+            }
+        }
+    }
+    for (i, c) in p.choices.iter().enumerate() {
         out.push_str(&format!("  [{}] {}\n", c.label, c.report.summary()));
+        if !single {
+            if let Some(m) = p.manifests.get(i) {
+                let name = if m.name.is_empty() { &m.id } else { &m.name };
+                out.push_str(&format!("    manifest: {} ({})\n", name, m.origin.label()));
+            }
+        }
         if let Some(b) = &c.report.build {
             out.push_str(&format!("    build: {b}\n"));
+        }
+        if let Some(k) = p.compatibility.get(i) {
+            out.push_str(&format!(
+                "    compatibility: {} - {}\n",
+                k.class.label(),
+                k.summary
+            ));
+            for r in &k.reasons {
+                if *r != k.summary {
+                    out.push_str(&format!("      {r}\n"));
+                }
+            }
         }
         for u in &c.report.unsupported {
             out.push_str(&format!("    not installed: {u}\n"));

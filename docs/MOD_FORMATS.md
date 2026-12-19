@@ -150,6 +150,49 @@ Imported packages are untrusted input:
 A manifest is optional. Without one, the folder name is the mod's name, and the
 review lets you change it before installing.
 
+## Unified manifest and compatibility classification
+
+`emblemweave.json` at a mod folder's root is the unified manifest. It is
+optional, and an existing manifest with only `title`, `author`, `version`,
+`description` and `source` keeps working. The reader ignores keys it does not
+know; the launcher's install record keeps them when it rewrites the file. A
+field that takes a list also accepts one string.
+
+| Key in `emblemweave.json` | Meaning |
+| --- | --- |
+| `id` (`mod_id`) | Mod ID. Falls back to `plugin.json`'s `id`, then the folder name. |
+| `title` (`name`) | Display name. Falls back to `plugin.json`'s `name`, then the folder name. |
+| `author` (`authors`) | One author or a list. |
+| `version` | Mod version. |
+| `description` | Short description. |
+| `source` | Project or download page. |
+| `supported_game_version` (`supported_game_versions`) | Game update versions or `main` build IDs the mod supports; `*` or `any` accepts every version. |
+| `supported_api_versions` | API versions or ranges the mod accepts, as `namespace:version` or `namespace:min-max` (for example `nxmod:2-6`, `nxp:1`). |
+| `target_platform` (`target_platforms`) | `windows`, `linux`, `any`, or a list of them. |
+| `required_runtime` (`required_runtimes`) | Host runtimes the package accepts, such as `emblemweave`. A list is a set of alternatives. |
+| `dependencies` | Mod IDs or names that must be active. All are required. |
+| `conflicts` | Mod IDs or names that must not be active. |
+| `required_capabilities` (`requires_capabilities`) | Host capabilities the mod requires, such as `nxp.notice`. All are required. |
+| `package_contents` | Parts the package declares: `romfs`, `code`, `patch`. These are checked against package detection; other entries are informational. |
+| `installation_instructions` (`install_instructions`) | Text, or a list joined by newlines. |
+
+Fields missing from `emblemweave.json` are filled from a legacy `plugin.json`:
+`id`, `name`, `authors`, `version`, `description`, `dependencies`, `homepage`
+(as `source`), `hosts` (as accepted runtimes), `abi` (as the API range
+`nxp:<min>-<max>`) and the `windows`/`linux` keys of `entry` (as target
+platforms). Its `capabilities` list is not treated as a requirement; use
+`required_capabilities` for that. `mod.toml` is recognized as package metadata
+but is not parsed by this reader; use `emblemweave.json` for unified fields.
+
+A malformed manifest or a field of the wrong type is ignored with a note, not
+an install error. Package detection still decides what can be installed.
+
+The launcher also classifies the package from the manifest and the detected
+parts. `--preview PATH` prints the manifest source, the class and the reasons
+for each choice. The seven classes and the checks are described in
+[MOD_COMPATIBILITY.md](MOD_COMPATIBILITY.md#package-compatibility-classes).
+Classification does not change install decisions.
+
 ## Limitations
 
 - An archive must be one the launcher can read: ZIP, 7z, RAR, TAR, TAR.GZ. On
@@ -192,5 +235,6 @@ The archive in 05 and 06 is the UNBURGER No Honorifics public test release by
 entries). It was installed with no installed copy of that name present, then
 removed and the machine's previous copy restored.
 
-The tests behind these rules are in `apps/emblemweave/src/modclass.rs` and the
-`mods::tests` cases named for import, classification, re-import and conflicts.
+The tests behind these rules are in `apps/emblemweave/src/modclass.rs`,
+`apps/emblemweave/src/modmanifest.rs` and the `mods::tests` cases named for
+import, classification, re-import and conflicts.

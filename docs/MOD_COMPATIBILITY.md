@@ -74,6 +74,61 @@ gamebanana.com only):
 Runtime test group `svc_mod_info` covers these rules; whether the button is on screen was not observed yet (the F1 menu
 did not open in the attract/story states used on 2026-12-10).
 
+## Package compatibility classes
+
+`apps/emblemweave/src/modmanifest.rs` reads a package's unified manifest
+(`emblemweave.json`, with `plugin.json` as a legacy fallback; see
+[MOD_FORMATS.md](MOD_FORMATS.md#unified-manifest-and-compatibility-classification))
+and classifies it over the existing package detection in
+`apps/emblemweave/src/modclass.rs`. It does not replace the inventory below,
+Trinity's compatibility tool, or gameplay verification. `--preview PATH`
+prints the class and its reasons for each choice.
+
+| Class | What it means |
+| --- | --- |
+| **Directly compatible** | Detected parts are installable and all stated requirements that the host could check are met, with no adaptation outstanding. |
+| **Needs filesystem or asset adaptation** | Package detection used an existing layout adaptation: `g0-data/` or a bare RomFS folder installed as `romfs/`, `lib/*.so` or `exefs_patches/` installed as `exefs/`. |
+| **Needs patch conversion** | The package holds a patch for another game build than the host's `main` build, with no other installable part. The patch needs conversion before it applies. |
+| **Needs an API compatibility layer** | Code targets the NXP/Trinity compatibility API (NXP version 1 on this host). NxModApi code is not put in this class. |
+| **Needs runtime hook adaptation** | Code ships hook sites (`*.sites`) that the game build must merge before the hooks work. |
+| **Partially compatible** | At least one part is installable, but unsupported files remain, a declared package part is missing, a patch for another build sits beside working parts, or code for another platform sits beside RomFS content. |
+| **Fundamentally incompatible without porting** | No supported part is detected, a native library is built for another platform (for example a Windows DLL on Linux), or a stated requirement cannot be met on this host: platform, game version, runtime, API, required capability, missing dependency or active conflict. |
+
+The classifier uses the host facts in `modmanifest::Host`. `Host::current()`
+reports the current platform, the EmblemWeave runtime's own API facts (its
+NxModApi table version 7 with the append-only older versions 1–7, NXP version
+1), the `emblemweave` runtime ID, and the capabilities the runtime serves
+(`nxp.host`, `nxp.nxmod`, `nxp.notice`, `nxp.graphics`). These are local host
+facts, not a claim of official upstream NxModApi 7 certification. Package
+preparation adds the user's extracted `main` build ID and the platform of each
+accepted native library (`.dll` is `windows`, `.so` is `linux`) when they are
+available.
+
+`--preview` and package preparation check the platform, runtime, API,
+capabilities, detected code platform, and current `main` build ID. They do not
+read the installed mods folder or the game update version, so dependencies,
+conflicts and update-version constraints are reported as not checked there. A
+caller with those facts fills `Host::active_mods` and `Host::game_versions` to
+check them.
+
+- Supported game versions, APIs and runtimes are alternatives: one match is
+  enough. All dependencies and required capabilities must be present, and no
+  declared conflict may be active. IDs and names match without regard to case.
+- A check is skipped with a reason when the host does not know the fact:
+  game version/build, capabilities, or the active mod list. The classifier does
+  not guess a missing fact or fail a mod for it.
+- If several classes apply, blockers come first, then partial compatibility,
+  then patch mismatch. Otherwise the adaptation order is runtime hook, API
+  layer, asset layout; every applicable reason is still listed.
+
+The tests are the `modmanifest::tests` cases in
+`apps/emblemweave/src/modmanifest.rs` and the prepared-package cases in
+`mods::tests`. They cover legacy manifests, unified fields, `plugin.json`
+fallback, malformed input, every class, requirement blockers, skipped checks,
+detected code platforms and per-choice manifests. Classification is
+package-level evidence, not a gameplay test: it does not establish that a mod
+runs, behaves correctly with other mods, or is stable in the game.
+
 ## Status vocabulary
 
 | Status | Meaning here |
