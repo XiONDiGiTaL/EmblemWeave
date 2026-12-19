@@ -939,9 +939,11 @@ bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out
     // solid BC7 blocks taken from a small level (decoded once per layer) instead of being encoded, so it costs about 1 ms, not 50-150.
     size_t solid_src = geo.size();
     if (provisional && geo[0].d == 1 && geo.size() > 1) {
-        // [nvn] standin_full_px: levels up to this size are encoded (preset 0), the bigger ones are solid blocks taken from the first of them. 256 cost
-        // 5-10 s of render thread per Dagsion load (580 stand-ins at 10-40 ms, mostly the 256 level's encode); 64 costs 0.5 s.
-        static const uint32_t solid_max = static_cast<uint32_t>(std::max<int64_t>(16, config_get_int("nvn", "standin_full_px", 64)));
+        // [nvn] standin_full_px: the first level at or below this size is the source of the solid blocks (nearest texel per block) for the
+        // larger levels; levels up to standin_encode_px are BC7-encoded instead. 128 keeps twice the detail of 64 for a half second stand-in
+        // (a 4096x4096 compact stand-in measured 1.0 ms against 0.5 ms in gfx_nvn_texdata); 256 measured 2.1 ms there and costs much more per
+        // stand-in at a large load-in.
+        static const uint32_t solid_max = static_cast<uint32_t>(std::max<int64_t>(16, config_get_int("nvn", "standin_full_px", 128)));
         for (size_t i = 0; i < geo.size(); ++i)
             if (std::max(geo[i].w, geo[i].h) <= solid_max) { solid_src = i; break; }
         if (solid_src == 0 || solid_src >= geo.size()) solid_src = geo.size();

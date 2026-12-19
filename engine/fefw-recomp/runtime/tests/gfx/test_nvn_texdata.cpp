@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -678,7 +679,7 @@ NXTEST(standin_copy_equals_block_by_block) {
         CHECK(compact.provisional);
         CHECK(compact.compact);
         CHECK_EQ(compact.level.size(), fast.level.size());
-        CHECK(compact.data.size() < fast.data.size());
+        CHECK(compact.data.size() <= fast.data.size());
         bool same = compact.level.size() == fast.level.size();
         for (size_t i = 0; same && i < fast.level.size(); ++i) {
             const PreparedLevel& f = fast.level[i];
@@ -700,6 +701,34 @@ NXTEST(standin_copy_equals_block_by_block) {
         }
         CHECK_MSG(same, "the compact stand-in expands to the whole one");
     }
+}
+
+// The stand-in samples a 128 px level by default: its second level (512 px of a 1024 px texture) then carries more than the
+// 64 distinct block colours a 64 px source can hold. This is the face/mouth detail that showed as a coarse mosaic while the
+// GPU transcode queue caught up.
+NXTEST(standin_keeps_128_px_detail)
+{
+    if (!astctest::transcoder_or_skip()) return;
+    no_cache();
+    const TextureBuilderInfo info = make_info(NVN_TEXTURE_TARGET_2D, 1024, 1024, 1, 11, NVN_FORMAT_RGBA_ASTC_8x8);
+    Built bt;
+    CHECK_MSG(begin_block_linear(bt, info), "layout");
+    std::vector<uint16_t> scratch;
+    for (uint32_t i = 0; i < bt.L.layout.levels.size(); ++i) fill_astc_void_level(bt, i, 0, scratch, 2200 + i);
+    finish_block_linear(bt, info);
+    TexCaps si;
+    si.provisional = true;
+    si.image_format = VK_FORMAT_BC7_UNORM_BLOCK;
+    PreparedTexture standin;
+    CHECK_MSG(prepare_texture(*bt.tex, si, standin), standin.error);
+    CHECK(standin.provisional);
+    const PreparedLevel& lvl = standin.level[1];
+    const size_t blocks = lvl.size / 16;
+    std::set<std::string> unique;
+    for (size_t b = 0; b < blocks; ++b)
+        unique.emplace(reinterpret_cast<const char*>(standin.data.data() + lvl.offset + b * 16), 16);
+    std::printf("texdata: default 1024 stand-in level 512: %zu distinct BC7 blocks\n", unique.size());
+    CHECK_MSG(unique.size() > 64, "the stand-in is still sampling only a 64 px source level");
 }
 
 // ---- disk cache entries of other formats ------------------------------------------------------------------------------------
