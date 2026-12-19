@@ -26,7 +26,7 @@ rather than implying it was tried.
 | Two copies side by side | Supported | Sibling-discovery tests; a portable copy keeps its own settings, saves and build |
 | A non-ASCII install or game path (for example a CJK user folder) | Not verified | The code uses Windows UTF-16 paths throughout, but no test or release run exercises one. Not claimed either way |
 | Linux native launcher with an engine built on Windows, run through Proton | Experimental | The launcher builds and its tests pass on Linux; Play through Proton is not yet verified on a Steam desktop (see [PROTON_VALIDATION.md](PROTON_VALIDATION.md)). The engine must be built once on Windows |
-| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage`) | Prerelease beta, packaging verified | Unpacked `AppRun` and moved-folder runs are checked by `tools/package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.43+ and a Vulkan 1.3 driver. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
+| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta, packaging verified | Unpacked `AppRun` and moved-folder runs are checked by `tools/package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.43+ and a Vulkan 1.3 driver. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
 | Linux native package: launcher **and** native engine, no Proton, no Wine | Experimental, run verified | The engine builds on Linux with clang, cmake and ninja and the game runs: first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors on 2026-12-14. A native play session on 2026-12-12 reached the cutscenes, the character creator and the tutorial battle at 60 fps and wrote its saves; the 2026-12-14 pass did not repeat that because it has no input-injection tool. Windows code mods do not load. See [NATIVE_LINUX_0147_VALIDATION.md](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) |
 | Linux launcher-only archive (the CI package, no engine) | Partial | Builds, verifies, installs and opens a window; it cannot play until an engine folder is supplied |
 | Steam shortcut and Game Mode | Implemented, not verified | `shortcuts.vdf` parser/writer, backup and atomic replace, **Add to Steam**; no Steam Deck hardware run |
@@ -37,7 +37,7 @@ rather than implying it was tried.
 Download `EmblemWeave-<version>-windows-x64.zip` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases),
 unzip it anywhere and run `EmblemWeave.exe`. On Linux, the current stable package is
 `EmblemWeave-v0.1.47-linux-x64.tar.gz` (see below). The 0.1.48-beta.1 prerelease is also published as the AppImage
-`EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage` (or its backup `.tar.gz`); run it directly or unpack it and start
+`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` (or its backup `.tar.gz`); run it directly or unpack it and start
 `AppRun`. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md). A new install opens in **Standard** mode, which keeps the everyday pages in
 front; **Appearance → Interface** switches to Advanced without moving files. Choose your game on **Game Setup**, then press
 **Build the game** on the Overview page (once; it lists any build tools you still need) and **Play**. To build the launcher

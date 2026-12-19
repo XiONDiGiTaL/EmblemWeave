@@ -25,7 +25,7 @@ in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
 
 ## 0.1.48-beta.1 beta package: AppImage, dependency manager and no terminal windows
 
-The 0.1.48-beta.1 Linux x86-64 prerelease ships as `EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage` with a backup
+The 0.1.48-beta.1 Linux x86-64 prerelease ships as `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup
 `.tar.gz`. The AppImage is RecompLauncher-compatible: its root `AppRun` sets `APPDIR`, keeps `OWD` and `ARGV0`,
 unsets `APPIMAGE` and runs from a mounted image or an unpacked, moved folder; `recomplauncher.json` is embedded at
 the AppDir root and at the release top. With `RECOMPLAUNCHER_DATA` set, settings, saves, logs, caches and managed

@@ -50,7 +50,7 @@ game code, no assets and no keys, and it only ever reads your files.
 
 > **Linux beta: 0.1.48-beta.1 is in development as a published Linux x86-64 prerelease** (not a stable release, and
 > not a Windows release). It adds in-launcher Linux dependency management without terminal windows, opt-in prerelease updates, and
-> a RecompLauncher-compatible unpacked AppImage (`EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage`) with a backup
+> a RecompLauncher-compatible unpacked AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) with a backup
 > tarball. Stable 0.1.47 remains the public stable release below; see
 > [docs/LINUX_DEPENDENCIES.md](docs/LINUX_DEPENDENCIES.md) and the [0.1.48-beta.1 changelog](docs/changelog/0.1.48-beta.1.md).
 >

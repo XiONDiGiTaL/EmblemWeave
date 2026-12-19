@@ -39,7 +39,7 @@ APPIMAGE_TOOL_SHA256 = "e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee8
 RUNTIME_URL = "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
 RUNTIME_SHA256 = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
 
-APPIMAGE_SUFFIX = "-Linux-x64.AppImage"
+APPIMAGE_SUFFIX = "-x86_64.AppImage"
 ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
 # Only these C++ runtime libraries travel inside the AppImage. libc, libm, the Vulkan loader, X11/Wayland
 # and audio libraries stay host-supplied so the AppImage never fights the host's graphics or audio stack.

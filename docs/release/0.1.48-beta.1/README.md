@@ -6,8 +6,12 @@ publish or draft Windows `0.1.48`.
 - Tag: `v0.1.48-beta.1` -> `7995180dc331718bf22084011ccebf0c21f3648a` (initial release record; the tag is not moved)
 - Current asset build, launcher and release-manifest source commit:
   `7dabed7c45c7d595aec5867e032e21ea762c8f11` (`main`; clean working tree for the launcher's sources when packaged).
-  The assets were rebuilt and re-uploaded with the same asset names and version; the tag stays on the earlier commit
-  because published tags are not force-pushed.
+  The assets were rebuilt and re-uploaded with the same version; the tag stays on the earlier commit because
+  published tags are not force-pushed. On 2026-12-19 after the appimage.github.io catalog test (PR #13993), the
+  AppImage was rebuilt and re-uploaded as `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` (the old `-Linux-x64` asset
+  was removed): the desktop entry now uses `Version=1.0` (`desktop-file-validate` 0.26 rejected `Version=1.5`), the
+  launcher was relinked against a glibc 2.31 sysroot so it needs only `GLIBC_2.30` instead of `GLIBC_2.43`, and
+  `recomplauncher.json` names the new AppImage. The tarball, engine and manifest archive pin are unchanged.
 - PR integration in this build: local merge commits `d7932707` (PR #176), `e09113a8` (PR #174) and `479a0299`
   (PR #175) are ancestors of `7dabed7c`; `8dc6e64c` carries the main Linux audit fixes, `14aa02c7` the follow-up
   audit fixes and `7dabed7c` the launcher fixes found by the Linux CI test run, all listed below.
@@ -16,17 +20,20 @@ publish or draft Windows `0.1.48`.
   `07d21d1e846ed801b1c85c8ab71595513cb69005`, SHA-256
   `f54ea36ea5167dff9547aa4a5091c43c9a8cf2934dc27cad6a2d3a61e5c9c4d6`. `fefw.sites` (11,690 bytes, SHA-256
   `cd0c899d427be5ce60554e19f6be078ed015a29aedf20b8ffe71617ca40fb6ac`) ships beside it.
-- Release launcher: built from `7dabed7c`, 68,371,608 bytes, SHA-256
+- Release launcher (tarball): built from `7dabed7c`, 68,371,608 bytes, SHA-256
   `2568dbc215c42bf700a18e8853519a66917dbdfa2cc16b5ad881f025a65affb1`.
+- AppImage launcher (relinked for the catalog test, same `7dabed7c` commit stamp): 68,372,416 bytes, SHA-256
+  `b0a30387efbf170f214187e3e859e92aac7b352ed584fc032027813bfcc59f81`, maximum required glibc symbol
+  `GLIBC_2.30`.
 
 ## Assets
 
 | Asset | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage` | 208,017,912 | `cc64d448989b82d222d44c973258500343a1e13a38735b5647e84503ccea572c` |
+| `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | 208,022,008 | `4b7f2a6de697b4118069d5913da479155816a4b30c63e55d578f2967bbeaaf72` |
 | `EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz` | 218,336,374 | `3319ed5fae724ac49b1af831e1f3526c5bdf6090c7063c64366402b48e0feda5` |
-| `release-manifest-linux.json` | 1,465 | `d0c58486583946ae1b55f05c14511f8cc1425d608f5fc0b1a8d6b874997a2ee7` |
-| `recomplauncher.json` | 3,892 | `fa6d83164db34b8d7a20a5e6027a64ebea7ea940a1c1cb26f88601445edd03ba` |
+| `release-manifest-linux.json` | 1,462 | `0c988cb0960216ed29dbcda037744faf578b1ad746962d3004910b6ec362150a` |
+| `recomplauncher.json` | 3,889 | `711832653f0c345c1bf896100b5ac69c673643f00d2d2602f7446d1f2b7dd363` |
 
 `SHA256SUMS` lists every uploaded asset except itself, including the dependency documentation and this verification
 report. `release-manifest-linux.json` pins both the tarball (`archive`) and AppImage (`appimage`), with the launcher
@@ -52,11 +59,19 @@ commit `7dabed7c45c7d595aec5867e032e21ea762c8f11` and the hashes of the bundled 
 - AppDir: launcher at `usr/bin/emblemweave`, root `AppRun` (executable) sets `APPDIR`, keeps `OWD`/`ARGV0`, records
   whether the AppImage runtime started it in `EMBLEMWAVE_APPIMAGE_MOUNTED=1` before it unsets `APPIMAGE` (the marker is
   used only by the self-update and desktop-entry guard, never for paths), prepends `usr/lib` to `LD_LIBRARY_PATH`;
-  root `recomplauncher.json`; `emblemweave.desktop` with `Exec=emblemweave %U`, `TryExec=emblemweave`,
-  `Terminal=false`; `emblemweave.png` and `.DirIcon` relative links to
+  root `recomplauncher.json`; `emblemweave.desktop` with `Version=1.0`, `Exec=emblemweave %U`,
+  `TryExec=emblemweave`, `Terminal=false`; `emblemweave.png` and `.DirIcon` relative links to
   `usr/share/icons/hicolor/256x256/apps/emblemweave.png`. Only `libstdc++.so.6` and `libgcc_s.so.1` are bundled.
   A scan refuses any absolute or escaping symlink in the AppDir. The engine tree in the AppDir includes
   `fefw.sites` next to `fefw`.
+- AppImage catalog rebuild (PR #13993): the AppDir was rebuilt from the existing staged release with the fixed
+  desktop entry and the relinked launcher, the AppImage was repacked with the same pinned `appimagetool` and
+  type-2 runtime, and `recomplauncher.json` was updated to `EmblemWeave-x86_64.AppImage`. The AppImage is now
+  named `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` per the catalog naming rule (no `Linux` in the AppImage file
+  name). The launcher was built from a detached `7dabed7c` worktree with a Debian bullseye glibc 2.31 sysroot
+  (`libc6`, `libc6-dev`, `libgcc-s1` 2.31/10.2.1) and `clang --sysroot` + `lld`; the build stamp is still
+  `ew-build-commit:7dabed7c45c7d595aec5867e032e21ea762c8f11`. The embedded desktop entry and the AppDir/desktop
+  file use `Version=1.0`. The tarball and engine were not rebuilt.
 - Tarball: 1,818 files, 222 directories inside the prefix; carries `recomplauncher.json`,
   `engine/fefw-recomp/wheels` with `SHA256SUMS` for capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1, zstandard 0.26.0
   (cp314), desktop files, `README-LINUX.txt` (diagnostics paths corrected for `RECOMPLAUNCHER_DATA` / `data/` /
@@ -84,9 +99,13 @@ commit `7dabed7c45c7d595aec5867e032e21ea762c8f11` and the hashes of the bundled 
 | `python3 -m unittest tools.tests.test_package_appimage tools.tests.test_branding_assets tools.tests.test_release_validation tools.tests.test_check_linux_release` | 58/58 passed (branding test from PR #176 passes against the existing PNG) |
 | `python3 tools/check_release.py` and `--candidate --version 0.1.48-beta.1` | both exit 0; public metadata agrees on 0.1.47, candidate 0.1.48-beta.1 packable |
 | `python3 tools/package_linux.py --native ... --lifter-wheels ...` | exit 0; archive verified with 1,818 files; manifest written with commit `7dabed7c` (clean) and tarball SHA-256 `3319ed5f...`; verify_archive required `fefw.sites` |
-| `python3 tools/package_appimage.py ... --manifest ...` | exit 0; internal check `extracted_runs: true`, `appimage_unset: true`, `moved_folder_runs: true`, version `0.1.48-beta.1`; AppImage SHA-256 `cc64d448...` |
-| Direct FUSE AppImage run (`EmblemWeave-...AppImage --version`) | exit 0, `EmblemWeave 0.1.48-beta.1 (linux-x64)` |
+| `python3 tools/package_appimage.py ... --manifest ...` (catalog rebuild) | exit 0; internal check `extracted_runs: true`, `appimage_unset: true`, `moved_folder_runs: true`, version `0.1.48-beta.1`; AppImage SHA-256 `4b7f2a6d...`; old pre-rebuild AppImage was `cc64d448...` |
+| Direct FUSE AppImage run (`EmblemWeave-...x86_64.AppImage --version`) | exit 0, `EmblemWeave 0.1.48-beta.1 (linux-x64)` (before the rebuild: `EmblemWeave-...Linux-x64.AppImage`, also exit 0) |
 | AppImage extraction and moved folder | AppImage `--appimage-extract` exit 0; extracted folder moved to `/tmp/ew-post-final/moved-appdir`; `AppRun --version` run from `/tmp` with `APPIMAGE` unset printed `EmblemWeave 0.1.48-beta.1 (linux-x64)`; `fefw` and `fefw.sites` present under the AppDir engine release folder |
+| `desktop-file-validate` (0.29 and Ubuntu 22.04's 0.26) on `packaging/linux/emblemweave.desktop` and the extracted AppImage entry | both exit 0 after changing `Version=1.5` to `Version=1.0`; 0.26 had rejected the old file with `value "1.5" for key "Version" ... is not a known version` |
+| appimage.github.io `code/appdir-lint.sh` on the rebuilt AppDir with the 0.26 validator | exit 0, `Lint found no fatal issues`; only warnings (icon MIME check, no appdata file, bundled `libgcc_s.so.1` and `libstdc++.so.6` on the excludelist) |
+| appimage.github.io `code/check-name.sh --appimage EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | no `Linux` warning and no output (the old `-Linux-x64.AppImage` name triggered the warning) |
+| Rebuilt AppImage launcher glibc requirement | `objdump -T` max undefined `GLIBC_2.30` (was `GLIBC_2.43`); `--version` exit 0 with the native glibc 2.44 loader and with the Debian bullseye glibc 2.31 loader; the engine `fefw` still needs `GLIBC_2.43` |
 | Unpacked moved AppRun, fresh `RECOMPLAUNCHER_DATA`, offline bundled wheels install | exit 0; log: `bundled wheels: 4 file(s) verified against SHA256SUMS in /tmp/ew-post-final/moved-appdir/engine/fefw-recomp/wheels`; `{data}/tools/pyenv` created; `verified: Python packages (capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1, zstandard 0.26.0)` |
 | Tarball extraction + `EmblemWeave --version` + offline bundled wheels install | exit 0, `EmblemWeave 0.1.48-beta.1 (linux-x64)`; fresh copy adopted `data/` beside the launcher; `bundled wheels: 4 file(s) verified against SHA256SUMS`; `data/tools/pyenv` created and packages verified |
 | Managed `spirv-tools` install on the final artifact (`--deps-install spirv-tools`, fresh `{data}`) | exit 0; Arch package `spirv-tools-1:1.4.370.0-1-x86_64.pkg.tar.zst` cached under `{data}/cache/deps/...`; `pacman-key --verify: exit 0` (`gpg: Good signature from "Robin Candau <antiz@archlinux.org>" [full]`); `staged spirv-val version: 2026.5`; installed and verified `SPIRV-Tools v2026.5 v2026.5-0-g340b4c41f` |
@@ -169,8 +188,10 @@ rows and install lock).
   behaviour on other desktops/polkit agents is unverified.
 - **One machine, one GPU, one driver:** AMD Radeon RX 7900 XT (RADV NAVI31), Arch Linux, kernel/driver of
   2026-12-19. NVIDIA, Intel, other Mesa versions, Wayland vs X11 variations and Steam Deck hardware were not tested.
-- **glibc 2.43 or newer is required** by this build (built on glibc 2.44); older distributions are not supported by
-  this beta package. The AppImage does not bundle libc, Vulkan, audio or windowing libraries.
+- **glibc 2.43 or newer is required to play** by this build (the engine was built on glibc 2.44); older
+  distributions cannot start the game. The rebuilt AppImage launcher itself is linked for glibc 2.30+ so the
+  appimage.github.io catalog test (Ubuntu 22.04, glibc 2.35) can start it, but no full game run was made on an older
+  glibc. The AppImage does not bundle libc, Vulkan, audio or windowing libraries.
 - **No RecompLauncher application was run.** Compatibility is checked by following the unpacked-execution guide and
   by running the AppImage, its unpacked `AppRun`, and a moved extracted folder with `RECOMPLAUNCHER=1` and
   `RECOMPLAUNCHER_DATA`. `recomplauncher.json` is validated by `check_release.py` tests and included at the AppDir

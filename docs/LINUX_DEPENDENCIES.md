@@ -1,7 +1,7 @@
 # EmblemWeave Linux dependencies and installation (0.1.48-beta.1)
 
 This document covers the Linux x86-64 beta. The primary package is
-`EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage`; the backup package is
+`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`; the backup package is
 `EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz`. Both contain the same application.
 
 ## Quick start
@@ -10,10 +10,10 @@ This document covers the Linux x86-64 beta. The primary package is
 
 ```sh
 # Run directly (needs FUSE) ...
-./EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage
+./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
 
 # ... or unpack it and run AppRun from any writable folder:
-./EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage --appimage-extract
+./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage --appimage-extract
 mv squashfs-root ~/EmblemWeave
 cd /tmp
 env -u APPIMAGE ~/EmblemWeave/AppRun

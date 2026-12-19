@@ -138,7 +138,7 @@ class AppDirTests(unittest.TestCase):
     def test_appimage_name_carries_the_linux_x64_suffix(self):
         self.assertEqual(
             pai.append_tag("0.1.48-beta.1", pai.APPIMAGE_SUFFIX),
-            "EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage",
+            "EmblemWeave-v0.1.48-beta.1-x86_64.AppImage",
         )
 
 
