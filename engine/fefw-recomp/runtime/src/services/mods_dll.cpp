@@ -60,9 +60,11 @@ struct Mod {
     NxModApi api{};              // the mod's own copy (log() finds the mod by it)
     HMODULE dll = nullptr;
     NxModInitFn init = nullptr;
+    NxModShutdownFn shutdown = nullptr;   // optional nxmod_shutdown export
     std::string dir;             // the mod's folder, UTF-8
     std::vector<uint32_t> hooks; // added during nxmod_init, removed if the mod declines
     bool declined = false;       // nxmod_early returned nonzero: nxmod_init is not called
+    bool shutdown_called = false;
     int early_rc = -1;           // nxmod_early's answer (-1: the DLL has no nxmod_early)
     int init_rc = -1;            // nxmod_init's answer (-1: not called, or declined at load)
     int hooks_inline = 0;        // registrations, for the mods report: a mod with no hooks and no panels does nothing
@@ -121,6 +123,7 @@ struct State {
     std::vector<std::pair<std::string, std::string>> failures;   // (mod/folder.dll, why it did not load), for the mods report
     bool loaded = false;
     bool started = false;        // nxmod_init has run (first frame boundary)
+    bool shut_down = false;      // shutdown_dll_mods has run
 };
 State& st() {
     static State s;
@@ -733,6 +736,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     m->dll = dll;
     make_mod_api(&m->api, base);
     m->init = init;
+    m->shutdown = reinterpret_cast<NxModShutdownFn>(platform::library_symbol(dll, "nxmod_shutdown"));
     m->dir = u8(mod_dir);
     {
         std::lock_guard<std::mutex> lk(st().mu);
@@ -860,7 +864,18 @@ void set_lifted_sites_for_tests(const char* sites_path) {
 void reset_loader_for_tests() {
     std::lock_guard<std::mutex> lk(st().mu);
     st().loaded = false;
+    st().started = false;
+    st().shut_down = false;
     st().in_init = nullptr;
+    st().mods.clear();
+    st().frame.clear();
+    st().editors.clear();
+    st().panels.clear();
+    st().folders.clear();
+    st().folders_known = false;
+    st().edits_closed = false;
+    st().frame_hook = 0;
+    st().failures.clear();
 }
 
 void set_codec(const ModCodec& c) { st().codec = c; }
@@ -929,6 +944,7 @@ bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data) {
 void load_dll_mods(uint64_t base, uint64_t frame_update) {
     if (st().loaded) return;
     st().loaded = true;
+    st().shut_down = false;
     st().main_base = base;
     // a mod whose hook sites this build was not lifted with: say so on screen as well as in the log, since its hooks would never run
     for (const RomfsMod& mod : installed_mods()) {
@@ -994,6 +1010,44 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     }
     if (any && !frame_update) NXLOG_W(kTag, "the game names no frame boundary: code mods are loaded but never started");
     write_mods_report("loaded");
+}
+
+void shutdown_dll_mods() {
+    std::vector<Mod*> mods;
+    uint32_t frame_hook = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (st().shut_down) return;
+        st().shut_down = true;
+        st().started = false;
+        mods = st().mods;
+        frame_hook = st().frame_hook;
+        st().frame_hook = 0;
+    }
+    if (frame_hook) hook_remove(frame_hook);
+    // Reverse load order: a mod that depends on an earlier one tears down first. Declined mods are skipped, and so is a mod
+    // whose nxmod_early or nxmod_init never succeeded (it was loaded but not started). The callback runs without any state
+    // lock held so it may log, post notices or call free_mem safely.
+    for (auto it = mods.rbegin(); it != mods.rend(); ++it) {
+        Mod* m = *it;
+        if (!m || m->declined) continue;
+        const bool initialized = m->early_rc == 0 || m->init_rc == 0;
+        if (!initialized) {
+            m->shutdown_called = true;
+            withdraw(m);
+            continue;
+        }
+        if (m->shutdown && !m->shutdown_called) {
+            m->shutdown_called = true;
+            NXLOG_I(kTag, "%s: nxmod_shutdown", m->name.c_str());
+            m->shutdown();
+            NXLOG_I(kTag, "%s: stopped", m->name.c_str());
+            diag_note_event("mods", (m->name + ": shut down").c_str());
+        } else {
+            m->shutdown_called = true;
+        }
+        withdraw(m);   // remove this mod's hooks, frame callbacks, editors, panels and functions
+    }
 }
 
 // ---- the Mods tab's panels (mod API version 4) ----

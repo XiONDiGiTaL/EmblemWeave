@@ -150,6 +150,18 @@ decision; a later mod's hook runs only when the earlier one passes.
 - A clash is reported, not refused. Refusing would break mods that legitimately share a site, and the order above is
   already deterministic; what was missing was that nobody said which mods met at which address.
 
+## Mod shutdown lifecycle
+
+`nxmod_shutdown` is an optional EmblemWeave host extension exported by a mod, not an `NxModApi` member; the table stays
+at version 7. Its signature is `void nxmod_shutdown(void)`. When play mode stops (play stop, window close or F1 quit),
+the runtime calls it once, on the main thread, for every loaded mod whose `nxmod_early` or `nxmod_init` returned 0, in
+reverse load order. A mod joins worker threads there; logging and notices remain safe while it runs. Afterwards the
+runtime withdraws the mod's hooks, frame callbacks and panels. Libraries are not unloaded, mods without the export are
+unaffected, and a mod that declined or never initialized is skipped.
+Tests: `tests/test_mod_api.cpp` (`shutdown_runs_optional_export_once_in_reverse_load_order_and_skips_declined_mods`,
+`shutdown_skips_a_mod_that_never_initialized`), using the real fixtures in `tests/mods/test_early_mod.cpp`,
+`tests/mods/test_decline_mod.cpp` and `tests/mods/test_mod.cpp`.
+
 ## Version 5 is not part of EmblemWeave's lineage
 
 EmblemWeave goes from 4 to 6. Version 5 was ObeliskChamber's `open_list` variant, which placed `open_list` in the

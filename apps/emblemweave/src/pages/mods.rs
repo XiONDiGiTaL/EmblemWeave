@@ -2095,7 +2095,9 @@ fn start_install(ui: &mut Ui, name: String, m: GbMod, f: GbFile, dir: PathBuf, t
     let id = m.id;
     let slot = spawn(move || {
         let p = mods::gb_prepare(&m, &f)?;
-        if p.choices.len() > 1 {
+        // Several choices, or a patch that failed the install-time preflight,
+        // open the review so that warning is shown before anything is copied.
+        if p.choices.len() > 1 || p.choices.iter().any(|c| !c.patch_issues.is_empty()) {
             return Ok(Step::Choose(p));
         }
         let picks: Vec<usize> = (0..p.choices.len()).collect();
@@ -2786,6 +2788,13 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                             );
                                         }
                                     }
+                                }
+                                for issue in &c.patch_issues {
+                                    ui.label(
+                                        RichText::new(format!("patch problem: {issue}"))
+                                            .size(11.5)
+                                            .color(p.bad),
+                                    );
                                 }
                                 for (m, n) in mods::shared_with(c, &installed) {
                                     ui.label(

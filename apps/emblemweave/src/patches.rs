@@ -816,6 +816,35 @@ pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) 
     out
 }
 
+/// Check one patch file's syntax and limits without a game dump or a main
+/// size. This is the install-time preflight: it does not compare the patch
+/// with the current game build (that needs `main` and happens at build time).
+pub fn validate_patch_file(path: &Path) -> Result<Format, String> {
+    let ext = extension(path).ok_or_else(|| "not a supported patch file".to_string())?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read the file: {e}"))?;
+    if meta.len() > MAX_PATCH_BYTES {
+        return Err(format!(
+            "the file is {} bytes; patches over 16 MiB are refused",
+            meta.len()
+        ));
+    }
+    let data = std::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
+    match ext.as_str() {
+        "ips" | "ips32" => parse_ips(&data, None).map(|(f, _)| f),
+        "pchtxt" => {
+            let text = std::str::from_utf8(&data)
+                .map_err(|_| "the pchtxt is not UTF-8 text".to_string())?;
+            let declared = text.lines().map(str::trim).find_map(|line| {
+                line.strip_prefix("@nsobid-")
+                    .map(|r| r.trim().to_ascii_uppercase())
+            });
+            let _ = parse_pchtxt(&data, declared.as_deref(), None)?;
+            Ok(Format::Pchtxt)
+        }
+        other => Err(format!("'{other}' is not a supported patch format")),
+    }
+}
+
 fn audit_path() -> Option<PathBuf> {
     crate::engine::run_dir().map(|d| d.join("patch-audit.json"))
 }
@@ -1037,6 +1066,39 @@ mod tests {
         v.extend_from_slice(data);
         v.extend_from_slice(if wide { b"EEOF" } else { b"EOF" });
         v
+    }
+
+    #[test]
+    fn validation_checks_patch_syntax_without_a_game_build() {
+        let d = temp("validate");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let ips_path = d.join("a.ips");
+        std::fs::write(&ips_path, ips(0x120, &[1, 2], false)).unwrap();
+        assert_eq!(validate_patch_file(&ips_path).unwrap(), Format::Ips);
+        let ips32_path = d.join("b.ips32");
+        std::fs::write(&ips32_path, ips(0x120, &[3], true)).unwrap();
+        assert_eq!(validate_patch_file(&ips32_path).unwrap(), Format::Ips32);
+        let pch = d.join("c.pchtxt");
+        std::fs::write(
+            &pch,
+            format!("@nsobid-{id}\n@flag offset_shift 0x100\n1000 AA BB\n"),
+        )
+        .unwrap();
+        assert_eq!(validate_patch_file(&pch).unwrap(), Format::Pchtxt);
+        let bad = d.join("d.ips");
+        std::fs::write(&bad, "not a patch").unwrap();
+        assert!(validate_patch_file(&bad).unwrap_err().contains("PATCH"));
+        let bad_pch = d.join("e.pchtxt");
+        std::fs::write(&bad_pch, "1000 AA\n").unwrap();
+        assert!(validate_patch_file(&bad_pch)
+            .unwrap_err()
+            .contains("@nsobid"));
+        let bad_utf = d.join("f.pchtxt");
+        std::fs::write(&bad_utf, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(validate_patch_file(&bad_utf).unwrap_err().contains("UTF-8"));
+        assert!(validate_patch_file(&d.join("a.txt")).is_err());
+        assert!(validate_patch_file(&d.join("missing.ips")).is_err());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

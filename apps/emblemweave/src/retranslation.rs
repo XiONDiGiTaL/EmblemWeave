@@ -980,12 +980,14 @@ mod tests {
             label: "UNBURGER Honorifics".into(),
             romfs: None,
             exefs: None,
+            extra_exefs: Vec::new(),
             fit: 0,
             files: paths.len(),
             paths: paths.clone(),
             extras: Vec::new(),
             extras_error: None,
             report: crate::modclass::Report::default(),
+            patch_issues: Vec::new(),
         };
         assert_eq!(
             variant_to_record(

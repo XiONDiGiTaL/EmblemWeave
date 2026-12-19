@@ -31,7 +31,9 @@ harmless. Recognised, in the same terms the Mods page shows:
   top of the mod.
 - **Code mods** — one or more `exefs/*.dll` exports (`nxmod_init`), optionally with `exefs/*.sites` declaring the hook
   sites the library needs.
-- **ExeFS patches** — `exefs/*.sites`, `.ips`, `.ips32`, `.pchtxt` files, which apply when the game is built.
+- **ExeFS patches** — `exefs/*.sites`, `.ips`, `.ips32`, `.pchtxt` files, which apply when the game is built. An
+  emulator package's `exefs_patches/` folder is recognized as its patch half and installed under `exefs/`; malformed
+  patch files are flagged in the review.
 - **Combined mods** — RomFS and code together, which is what most gameplay mods are.
 - **One archive holding several mods** (`Mod/enable/…`, `Mod/disable/…`, platform folders) — the launcher offers the
   variants to pick from instead of guessing. Optional parts of one mod install together; variants that exclude each
@@ -50,8 +52,9 @@ installed as an empty folder.
    data folder.
 2. The staging tree is analyzed: what it holds, which variants it offers, how many files each has, which version of
    the game's ExeFS its hook sites name.
-3. One structure installs straight away; several open the variant dialog, where each variant is listed with its file
-   count and the install is confirmed.
+3. One structure installs straight away unless a patch fails the install-time preflight; several structures, or a
+   patch preflight problem, open the review dialog, where each variant is listed with its file count, patch problems
+   are shown, and the install is confirmed.
 4. The mod is built in a `.partial-…` folder and renamed into place, so a failed install leaves nothing half copied.
    On an error, every folder that install had made is removed again.
 

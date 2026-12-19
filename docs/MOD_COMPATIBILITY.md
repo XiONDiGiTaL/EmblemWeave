@@ -300,8 +300,11 @@ run for this section.
   `get_interface` (v6) and `notice` (v7). Their `offsetof` guards therefore describe our table, and their "version ≥ 4" test is the only thing
   standing between them and a runtime with a shorter table.
 - **No teardown is not a defect here.** None of the three exports `nxmod_shutdown`, but EmblemWeave only calls
-  `FreeLibrary` for a DLL that has no `nxmod_init` export (`mods_dll.cpp:491-493`); a module that started stays loaded
-  until the process ends. Declining is handled: hooks are removed and the module stays resident.
+  `FreeLibrary` for a DLL that has no `nxmod_init` export; a module that started stays loaded until the process ends.
+  At play mode stop (including window close and F1 quit) the runtime now calls the optional `void nxmod_shutdown(void)`
+  export of EmblemWeave's host extension once for every mod whose `nxmod_early` or `nxmod_init` returned 0, in reverse
+  load order, then removes its hooks, callbacks and panels; a mod without the export or one that never initialized is
+  unaffected. Declining is handled: hooks are removed and the module stays resident.
 - **What this does not establish.** That the panel works, that the clock/date writes are correct, that quick save
   produces a loadable save, or that Bust Slider's lift is applied on 131072. All of that needs a game run, which is
   Blocked.

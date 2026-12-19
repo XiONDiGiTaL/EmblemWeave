@@ -349,10 +349,15 @@ fn read_dlls(exefs: &[PathBuf]) -> (bool, bool) {
     (nxmod, nxp)
 }
 
-/// The `exefs` folders of a mod (up to three folders deep).
+/// The `exefs` folders of a mod (up to three folders deep), including an
+/// emulator-style `exefs_patches` folder kept by a manually installed mod.
 pub fn exefs_dirs(path: &Path) -> Vec<PathBuf> {
     let mut x = Vec::new();
-    find_named(path, "exefs", 3, &extras_of(path), &mut x);
+    let skip = extras_of(path);
+    find_named(path, "exefs", 3, &skip, &mut x);
+    find_named(path, "exefs_patches", 3, &skip, &mut x);
+    x.sort();
+    x.dedup();
     x
 }
 
@@ -442,6 +447,7 @@ fn extras_of(folder: &Path) -> Vec<String> {
             || low == "__macosx"
             || low == "romfs"
             || low == "exefs"
+            || low == "exefs_patches"
             || (low == "lib" && lib_has_code(&folder.join("lib")))
             || low == "plugin.json"
             || low == "emblemweave.json"
@@ -570,6 +576,9 @@ pub fn list(mods: &Path) -> Vec<Mod> {
         let extras = extras_of(&path);
         find_named(&path, "romfs", 3, &extras, &mut r);
         find_named(&path, "exefs", 3, &extras, &mut x);
+        find_named(&path, "exefs_patches", 3, &extras, &mut x);
+        x.sort();
+        x.dedup();
         let l = lib_dirs(&path);
         let has_code = x.iter().any(|d| is_code_exefs(d)) || !l.is_empty();
         let has_patches = x.iter().any(|d| exefs_has_patches(d));
@@ -1555,6 +1564,10 @@ pub struct Choice {
     pub label: String,
     pub romfs: Option<PathBuf>,
     pub exefs: Option<PathBuf>,
+    /// Other `exefs`-like folders that belong to the same choice (for example
+    /// `exefs/` code beside an emulator `exefs_patches/` folder): their files
+    /// install into the same `exefs/` folder.
+    pub extra_exefs: Vec<PathBuf>,
     /// How well it fits this PC build, from its folder names: above zero
     /// for EmblemWeave / recomp / PC builds, below zero for console or
     /// emulator builds.
@@ -1573,6 +1586,9 @@ pub struct Choice {
     /// What the choice holds, from its files: the preview and the install use
     /// this one answer, so a package is classified once.
     pub report: crate::modclass::Report,
+    /// Patch files the install-time preflight rejected (syntax, size): shown in
+    /// the review so a broken patch is visible before the game build refuses it.
+    pub patch_issues: Vec<String>,
 }
 
 /// A download or folder unpacked and looked at, before anything is written
@@ -1704,20 +1720,36 @@ fn find_clashes(choices: &[Choice]) -> Vec<(usize, usize)> {
     let file_of = |c: &Choice, rel: &str| -> Option<PathBuf> {
         // `paths` are lower case; find the real file by walking the same folder.
         let (top, rest) = rel.split_once('/')?;
-        let base = if top == "romfs" {
-            c.romfs.as_ref()?
+        let bases: Vec<&Path> = if top == "romfs" {
+            c.romfs.iter().map(PathBuf::as_path).collect()
         } else {
-            c.exefs.as_ref()?
+            c.exefs
+                .iter()
+                .chain(c.extra_exefs.iter())
+                .map(PathBuf::as_path)
+                .collect()
         };
-        let mut cur = base.clone();
-        for part in rest.split('/') {
-            let hit = std::fs::read_dir(&cur)
-                .ok()?
-                .flatten()
-                .find(|e| e.file_name().to_string_lossy().to_lowercase() == part)?;
-            cur = hit.path();
+        for base in bases {
+            let mut cur = base.to_path_buf();
+            let mut found = true;
+            for part in rest.split('/') {
+                let hit = std::fs::read_dir(&cur).ok().and_then(|d| {
+                    d.flatten()
+                        .find(|e| e.file_name().to_string_lossy().to_lowercase() == part)
+                });
+                match hit {
+                    Some(e) => cur = e.path(),
+                    None => {
+                        found = false;
+                        break;
+                    }
+                }
+            }
+            if found {
+                return Some(cur);
+            }
         }
-        Some(cur)
+        None
     };
     let mut out = Vec::new();
     for a in 0..choices.len() {
@@ -1847,6 +1879,39 @@ fn fit_for(text: &str, native_linux: bool) -> i32 {
 }
 
 /// Look at an unpacked download (or a folder) and list what it can install.
+/// Syntax and size problems in the patch files under one choice's `exefs`
+/// or `exefs_patches` folder. The build still checks the patch against the
+/// game's build ID and main size; these checks need neither.
+fn patch_file_issues(exefs: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    walk_rel_cased(exefs, exefs, &mut names);
+    names.sort();
+    let mut issues = Vec::new();
+    for rel in names {
+        let Some(ext) = Path::new(&rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+        else {
+            continue;
+        };
+        if !crate::modclass::PATCH_EXTENSIONS
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(&ext))
+        {
+            continue;
+        }
+        if let Err(e) = crate::patches::validate_patch_file(&exefs.join(&rel)) {
+            issues.push(format!("{rel}: {e}"));
+            if issues.len() == 8 {
+                issues.push("further patch problems are not listed".into());
+                break;
+            }
+        }
+    }
+    issues
+}
+
 pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String> {
     let mut romfs = Vec::new();
     find_named(staged, "romfs", 4, &[], &mut romfs);
@@ -1892,6 +1957,9 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     }
     let mut exefs = Vec::new();
     find_named(staged, "exefs", 4, &[], &mut exefs);
+    // Emulator LayeredFS packages keep patches under `exefs_patches/` (usually
+    // in a patchset subfolder). They install under `exefs/` like any other patch.
+    find_named(staged, "exefs_patches", 4, &[], &mut exefs);
     // Native Linux packages may put their code mod in `lib/*.so` (the layout
     // Trinity's Linux payload uses). Install it under `exefs/`, where the
     // runtime loads `.so` files on every platform layout.
@@ -1919,17 +1987,20 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     }
     let patch_only = romfs.is_empty() && code.is_empty() && !patches.is_empty();
     let exefs_only = romfs.is_empty() && patches.is_empty() && !code.is_empty();
-    // What each mod is made of: its romfs and/or an exefs from the same folder.
-    let mut units: Vec<(Option<PathBuf>, Option<PathBuf>)> = if romfs.is_empty() {
-        content.iter().map(|x| (None, Some(x.clone()))).collect()
+    // What each mod is made of: its romfs and/or all exefs-like folders from the same folder.
+    let mut units: Vec<(Option<PathBuf>, Option<PathBuf>, Vec<PathBuf>)> = if romfs.is_empty() {
+        content
+            .iter()
+            .map(|x| (None, Some(x.clone()), Vec::new()))
+            .collect()
     } else {
         romfs
             .iter()
             .map(|r| {
-                (
-                    Some(r.clone()),
-                    content.iter().find(|x| pairs(r, x)).cloned(),
-                )
+                let mut paired = content.iter().filter(|x| pairs(r, x));
+                let first = paired.next().cloned();
+                let rest = paired.cloned().collect();
+                (Some(r.clone()), first, rest)
             })
             .collect()
     };
@@ -1937,14 +2008,14 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         for x in &content {
             let paired = romfs.iter().any(|r| pairs(r, x));
             if !paired {
-                units.push((None, Some(x.clone())));
+                units.push((None, Some(x.clone()), Vec::new()));
             }
         }
     }
     // Each choice's folder below the download, as path parts.
     let parts: Vec<Vec<String>> = units
         .iter()
-        .map(|(r, x)| {
+        .map(|(r, x, _)| {
             let key = r
                 .as_ref()
                 .or(x.as_ref())
@@ -1974,7 +2045,7 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
     // A bare RomFS folder (Graphics/, Msg/…) is game data, not a mod folder: it has no other content.
     let homes: Vec<Option<PathBuf>> = units
         .iter()
-        .map(|(r, x)| match (r, x) {
+        .map(|(r, x, _)| match (r, x) {
             (Some(r), _)
                 if !r
                     .file_name()
@@ -1993,10 +2064,9 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         .enumerate()
         .map(|(i, h)| {
             h.as_ref().is_some_and(|h| {
-                units
-                    .iter()
-                    .enumerate()
-                    .any(|(j, (r, x))| j != i && r.iter().chain(x).any(|p| p.starts_with(h)))
+                units.iter().enumerate().any(|(j, (r, x, extra))| {
+                    j != i && r.iter().chain(x).chain(extra).any(|p| p.starts_with(h))
+                })
             })
         })
         .collect();
@@ -2005,51 +2075,75 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
         .zip(labels)
         .zip(parts)
         .zip(homes.into_iter().zip(ambiguous))
-        .map(|((((r, x), label), parts), (home, ambiguous))| {
-            let mut names = Vec::new();
-            let mut paths = Vec::new();
-            for (d, top) in [(r.as_deref(), "romfs"), (x.as_deref(), "exefs")] {
-                let Some(d) = d else { continue };
-                let at = names.len();
-                walk_rel(d, d, &mut names);
-                paths.extend(names[at..].iter().map(|n| format!("{top}/{n}")));
-            }
-            paths.sort();
-            paths.dedup();
-            // An NRO plugin only runs on an emulator's plugin loader.
-            let nro = if names.iter().any(|n| n.ends_with(".nro"))
-                && !names
+        .map(
+            |((((r, x, extra_exefs), label), parts), (home, ambiguous))| {
+                let mut dirs: Vec<(&Path, &str)> = Vec::new();
+                if let Some(r) = r.as_deref() {
+                    dirs.push((r, "romfs"));
+                }
+                for d in x.iter().chain(extra_exefs.iter()) {
+                    dirs.push((d.as_path(), "exefs"));
+                }
+                let mut names = Vec::new();
+                let mut paths = Vec::new();
+                for (d, top) in dirs {
+                    let at = names.len();
+                    walk_rel(d, d, &mut names);
+                    paths.extend(names[at..].iter().map(|n| format!("{top}/{n}")));
+                }
+                paths.sort();
+                paths.dedup();
+                // An NRO plugin only runs on an emulator's plugin loader.
+                let nro = if names.iter().any(|n| n.ends_with(".nro"))
+                    && !names
+                        .iter()
+                        .any(|n| n.ends_with(".dll") || n.ends_with(".so"))
+                {
+                    -3
+                } else {
+                    0
+                };
+                let (extras, extras_error) = match home.map(|h| extra_entries(&h, ambiguous)) {
+                    Some(Ok(e)) => (e, None),
+                    Some(Err(e)) => (Vec::new(), Some(e)),
+                    None => (Vec::new(), None),
+                };
+                let exefs_sources: Vec<&Path> = x
                     .iter()
-                    .any(|n| n.ends_with(".dll") || n.ends_with(".so"))
-            {
-                -3
-            } else {
-                0
-            };
-            let (extras, extras_error) = match home.map(|h| extra_entries(&h, ambiguous)) {
-                Some(Ok(e)) => (e, None),
-                Some(Err(e)) => (Vec::new(), Some(e)),
-                None => (Vec::new(), None),
-            };
-            let report = crate::modclass::classify(&paths, &|p| {
-                let rel = p.strip_prefix("exefs/").unwrap_or(p);
-                x.as_deref()
-                    .and_then(|dir| find_file_ci(dir, rel))
-                    .and_then(|f| std::fs::read(f).ok())
-                    .is_some_and(|b| crate::modclass::dll_has_entry(&b))
-            });
-            Choice {
-                fit: fit(&parts.join("/")) + nro,
-                label,
-                romfs: r,
-                exefs: x,
-                files: names.len(),
-                paths,
-                extras,
-                extras_error,
-                report,
-            }
-        })
+                    .chain(extra_exefs.iter())
+                    .map(PathBuf::as_path)
+                    .collect();
+                let report = crate::modclass::classify(&paths, &|p| {
+                    let rel = p.strip_prefix("exefs/").unwrap_or(p);
+                    exefs_sources.iter().any(|dir| {
+                        find_file_ci(dir, rel)
+                            .and_then(|f| std::fs::read(f).ok())
+                            .is_some_and(|b| crate::modclass::dll_has_entry(&b))
+                    })
+                });
+                let mut patch_issues = Vec::new();
+                for d in &exefs_sources {
+                    patch_issues.extend(patch_file_issues(d));
+                }
+                if patch_issues.len() > 8 {
+                    patch_issues.truncate(8);
+                    patch_issues.push("further patch problems are not listed".into());
+                }
+                Choice {
+                    fit: fit(&parts.join("/")) + nro,
+                    label,
+                    romfs: r,
+                    exefs: x,
+                    extra_exefs,
+                    files: names.len(),
+                    paths,
+                    extras,
+                    extras_error,
+                    report,
+                    patch_issues,
+                }
+            },
+        )
         .collect::<Vec<_>>();
     if choices.is_empty() || choices.iter().all(|c| !c.report.installable()) {
         let why = choices
@@ -2347,6 +2441,7 @@ fn extra_entries(home: &Path, ambiguous: bool) -> Result<Vec<PathBuf>, String> {
             || n == "__MACOSX"
             || low == "romfs"
             || low == "exefs"
+            || low == "exefs_patches"
             || (low == "lib" && t.is_dir() && lib_has_code(&e.path()))
             || low == "plugin.json"
             || (low == "emblemweave.json" && !manifest)
@@ -2452,21 +2547,23 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
         return Err(e.clone());
     }
     let mut needs_build = false;
+    let mut exefs_sources: Vec<&Path> = Vec::new();
+    if let Some(x) = c.exefs.as_deref() {
+        exefs_sources.push(x);
+    }
+    exefs_sources.extend(c.extra_exefs.iter().map(PathBuf::as_path));
     if let Some(r) = &c.romfs {
         copy_tree(r, &folder.join("romfs"))?;
-        // A bare RomFS folder may hold the mod's exefs too: it is not game data.
-        if c.exefs
-            .as_deref()
-            .is_some_and(|x| x.parent() == Some(r.as_path()))
-        {
-            let _ = std::fs::remove_dir_all(
-                folder
-                    .join("romfs")
-                    .join(c.exefs.as_deref().unwrap().file_name().unwrap_or_default()),
-            );
+        // A bare RomFS folder may hold the mod's exefs sources too: they are not game data.
+        for x in &exefs_sources {
+            if x.parent() == Some(r.as_path()) {
+                let _ = std::fs::remove_dir_all(
+                    folder.join("romfs").join(x.file_name().unwrap_or_default()),
+                );
+            }
         }
     }
-    if let Some(x) = &c.exefs {
+    for x in exefs_sources {
         // Only the parts the preview called supported are copied: a stray
         // executable or an unknown DLL stays in the package, not in the mod.
         copy_supported_exefs(x, &folder.join("exefs"))?;
@@ -8358,6 +8455,208 @@ mod tests {
             "t=9",
             "the user's copy stays in the mod folder"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Emulator LayeredFS packages keep patches in `exefs_patches/` (often one
+    /// patchset folder deeper) beside `romfs/`. The pair installs as one mod,
+    /// the patches land under `exefs/`, and the patcher inspects them there.
+    #[test]
+    fn emulator_exefs_patches_layout_installs_and_is_inspected() {
+        let root = temp("emulator-patches");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let staged = root.join("staged");
+        write(&staged.join("atmosphere/contents/0100ABCDEF123000/romfs/GameData/Test.bin"));
+        let patch_rel =
+            format!("atmosphere/contents/0100ABCDEF123000/exefs_patches/MyPatch/{id}.pchtxt");
+        let patch_path = staged.join(&patch_rel);
+        std::fs::create_dir_all(patch_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &patch_path,
+            format!("@nsobid-{id}\n@flag offset_shift 0x100\n1000 AA BB\n"),
+        )
+        .unwrap();
+        let (choices, unusable, patch_only, exefs_only) = analyze(&staged).unwrap();
+        assert!(!unusable && !patch_only && !exefs_only, "{choices:?}");
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        let c = &choices[0];
+        assert!(c.romfs.is_some());
+        assert!(c
+            .exefs
+            .as_ref()
+            .is_some_and(|p| p.ends_with("exefs_patches")));
+        assert!(c.patch_issues.is_empty(), "{:?}", c.patch_issues);
+        assert!(c.report.installable(), "{:?}", c.report);
+
+        let mods = root.join("mods");
+        let installed = install_from(
+            &staged,
+            &mods,
+            &Info {
+                title: "Emu Patch".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert!(installed.needs_build, "{installed:?}");
+        // The patch names a build, not the current one; the install switches it
+        // off. Switch the folder on for the enabled-only inspect pass.
+        let mut folder = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        if let Some(on) = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix('_'))
+            .map(str::to_string)
+        {
+            let target = folder.with_file_name(on);
+            std::fs::rename(&folder, &target).unwrap();
+            folder = target;
+        }
+        assert!(folder.join("romfs/GameData/Test.bin").is_file());
+        assert!(folder.join(format!("exefs/MyPatch/{id}.pchtxt")).is_file());
+        let listed = list(&mods);
+        assert!(listed[0].has_patches, "{:?}", listed[0]);
+        assert!(listed[0].enabled);
+        let ins = crate::patches::inspect(&mods, Some(id.into()), Some(0x2000));
+        assert!(ins.errors().is_empty(), "{:?}", ins.errors());
+        assert_eq!(ins.patches.len(), 1, "{:?}", ins.patches);
+        assert!(ins.patches[0].file.contains("MyPatch"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A manually installed emulator-layout patch folder is listed and read by
+    /// the patcher without being rewritten first.
+    #[test]
+    fn an_installed_emulator_patch_folder_is_listed_and_inspected() {
+        let root = temp("manual-emulator-patches");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let mods = root.join("mods");
+        let path = mods.join(format!("Manual Emu/exefs_patches/Set/{id}.ips"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut ips = b"PATCH".to_vec();
+        ips.extend_from_slice(&[0x00, 0x01, 0x20, 0x00, 0x02, 0xAA, 0xBB]);
+        ips.extend_from_slice(b"EOF");
+        std::fs::write(&path, ips).unwrap();
+        let listed = list(&mods);
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].has_patches, "{:?}", listed[0]);
+        assert!(!listed[0].has_code, "patches are not code");
+        assert_eq!(exefs_dirs(&listed[0].path).len(), 1);
+        let ins = crate::patches::inspect(&mods, Some(id.into()), Some(0x1000));
+        assert!(ins.errors().is_empty(), "{:?}", ins.errors());
+        assert_eq!(ins.patches.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A malformed patch is shown in the review as a patch problem; the build
+    /// still refuses it later, and the mod remains installable for other content.
+    #[test]
+    fn invalid_patch_is_reported_in_the_review_without_blocking_install() {
+        let root = temp("bad-patch");
+        let staged = root.join("staged");
+        std::fs::create_dir_all(staged.join("exefs")).unwrap();
+        std::fs::write(staged.join("exefs/broken.ips"), b"not a patch").unwrap();
+        let (choices, _, _, _) = analyze(&staged).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert!(!choices[0].patch_issues.is_empty(), "{:?}", choices[0]);
+        assert!(choices[0].patch_issues[0].contains("broken.ips"));
+        let mods = root.join("mods");
+        install_from(
+            &staged,
+            &mods,
+            &Info {
+                title: "Broken".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A package with both `exefs/` code and an emulator `exefs_patches/` folder
+    /// combines them into one choice; neither half is dropped.
+    #[test]
+    fn hybrid_romfs_code_and_emulator_patches_install_together() {
+        let root = temp("hybrid-patches");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let staged = root.join("staged");
+        write(&staged.join("Hybrid/romfs/GameData/Test.bin"));
+        write(&staged.join("Hybrid/exefs/Code.so"));
+        let patch = staged.join(format!("Hybrid/exefs_patches/Set/{id}.pchtxt"));
+        std::fs::create_dir_all(patch.parent().unwrap()).unwrap();
+        std::fs::write(
+            &patch,
+            format!("@nsobid-{id}\n@flag offset_shift 0x100\nF00 AA BB\n"),
+        )
+        .unwrap();
+        let (choices, unusable, patch_only, exefs_only) = analyze(&staged).unwrap();
+        assert!(!unusable && !patch_only && !exefs_only, "{choices:?}");
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        let c = &choices[0];
+        assert!(c.romfs.is_some());
+        assert!(c.exefs.as_ref().is_some_and(|p| p.ends_with("exefs")));
+        assert_eq!(c.extra_exefs.len(), 1, "{:?}", c.extra_exefs);
+        assert!(c.extra_exefs[0].ends_with("exefs_patches"));
+        assert!(c.patch_issues.is_empty(), "{:?}", c.patch_issues);
+        assert!(
+            c.paths.iter().any(|p| p == "exefs/code.so"),
+            "{:?}",
+            c.paths
+        );
+        assert!(
+            c.paths
+                .iter()
+                .any(|p| p.starts_with("exefs/set/") && p.ends_with(".pchtxt")),
+            "{:?}",
+            c.paths
+        );
+        assert!(c.report.installable(), "{:?}", c.report);
+
+        let mods = root.join("mods");
+        let installed = install_from(
+            &staged,
+            &mods,
+            &Info {
+                title: "Hybrid".into(),
+                ..Info::default()
+            },
+        )
+        .unwrap();
+        assert!(installed.needs_build, "{installed:?}");
+        let mut folder = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        if let Some(on) = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix('_'))
+            .map(str::to_string)
+        {
+            let target = folder.with_file_name(on);
+            std::fs::rename(&folder, &target).unwrap();
+            folder = target;
+        }
+        assert!(folder.join("romfs/GameData/Test.bin").is_file());
+        assert!(folder.join("exefs/Code.so").is_file());
+        assert!(folder.join(format!("exefs/Set/{id}.pchtxt")).is_file());
+        let listed = list(&mods);
+        assert!(
+            listed[0].has_code && listed[0].has_patches,
+            "{:?}",
+            listed[0]
+        );
+        let ins = crate::patches::inspect(&mods, Some(id.into()), Some(0x2000));
+        assert!(ins.errors().is_empty(), "{:?}", ins.errors());
+        assert_eq!(ins.patches.len(), 1, "{:?}", ins.patches);
         let _ = std::fs::remove_dir_all(root);
     }
 

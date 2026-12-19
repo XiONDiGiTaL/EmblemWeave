@@ -13,6 +13,16 @@
  * modules are mapped and relocated, so nxmod_init can check the game's code and data (e.g. a signature check of the build it targets).
  * Nonzero = the mod declines (wrong game build, ...): its hooks are removed and it gets no frame calls. So one mod folder can carry both an emulator's IPS and this runtime's library.
  *
+ * EmblemWeave's optional host extension
+ *
+ *     extern "C" __declspec(dllexport) void nxmod_shutdown(void);   // Windows
+ *     extern "C" __attribute__((visibility("default"))) void nxmod_shutdown(void);   // Linux
+ *
+ * is an export, not a member of this table (the table stays at version 7). It is called once on the main thread when play
+ * mode stops (play stop, window close, F1 quit), for each loaded mod whose nxmod_early or nxmod_init returned 0, in reverse
+ * load order. Join worker threads there (log and notice remain safe to call). The host then removes the mod's hooks, frame
+ * callbacks and panels and keeps the library loaded; mods without the export are unaffected.
+ *
  * A Windows DLL is not loadable by the native Linux runtime: Linux loads ELF shared objects built against this same header. The
  * launcher installs a package's `.so` from exefs/ or lib/ under exefs/, and also recognizes an installed lib/ `.so` (Trinity's
  * Linux layout). See docs/NATIVE_PLUGIN_ABI.md for the build command and the layout.
@@ -235,6 +245,7 @@ typedef struct NxModApi {
 
 typedef int (*NxModInitFn)(const NxModApi* api, const char* mod_dir);
 typedef int (*NxModEarlyFn)(const NxModApi* api, const char* mod_dir);   /* optional export nxmod_early (version 3) */
+typedef void (*NxModShutdownFn)(void);   /* optional export nxmod_shutdown: joins workers at play mode stop */
 
 #ifdef __cplusplus
 }

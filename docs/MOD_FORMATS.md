@@ -32,7 +32,7 @@ parts. Each part is found by its folder:
 | --- | --- | --- |
 | RomFS | `romfs/` anywhere in the package | Game files the engine lays over its own |
 | Code | `exefs/*.dll`, `exefs/*.so`, `lib/*.so`, `exefs/*.sites` | A native library the runtime loads (`.dll` on Windows, `.so` on Linux), or hook sites the build needs |
-| Patch | `exefs/*.ips`, `*.ips32`, `*.pchtxt` (also in subfolders) | A patch the build applies to its copy of `main` |
+| Patch | `exefs/*.ips`, `*.ips32`, `*.pchtxt` (also in subfolders), or an emulator package's `exefs_patches/` | A patch the build applies to its copy of `main` |
 
 A package with `romfs/` only is a **RomFS** mod. A package with a native library
 or hook sites only is a **code mod**. A package with patches only is a **patch** mod. A
@@ -45,6 +45,11 @@ Two other layouts are understood, because real downloads use them:
   treated as the overlay itself.
 - `g0-data/` beside `exefs/` (the fefw-recomp layout) is installed as the mod's
   `romfs/`.
+- An emulator LayeredFS layout with `exefs_patches/` beside `romfs/` (patches
+  usually one patchset folder deeper) is installed as one mod, with those patch
+  files under `exefs/`. A package that has both `exefs/` and `exefs_patches/`
+  installs both halves into its `exefs/`. A manually installed mod that keeps
+  `exefs_patches/` is listed and read by the patcher without being moved first.
 
 Nested wrappers are searched a few folders deep, so an archive with one top
 folder (`MyMod/romfs/…`) works.
@@ -98,6 +103,9 @@ Nothing is copied into the mods folder until the review has shown:
   for build DB93…`);
 - the build a patch names;
 - files that will not be installed, and why;
+- patch files that fail the install-time syntax or size check, as `patch
+  problem: …` warnings (the build still checks the patch against the game's
+  build ID and main size);
 - files the choice would replace in a mod that is switched on;
 - an installed mod of the same name: installing replaces that copy and keeps
   its settings, instead of adding a second one.

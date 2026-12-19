@@ -492,6 +492,9 @@ void vib_sink(uint32_t slot, int hand, const hid::VibrationValue& v, void*) {
 [[noreturn]] void exit_process(int code, const char* verdict, const std::string& message) {
     G& st = g();
     NXLOG_I(kTag, "ending the process (%s): %s", verdict, message.c_str());
+    // Window close, F1 Quit and selftest termination skip stop(): give code mods their optional shutdown and remove their
+    // hooks, frame callbacks and panels here too. shutdown_dll_mods() is idempotent, so an earlier stop() is harmless.
+    ::nxrt::services::modapi::shutdown_dll_mods();
     if (st.dirty) {
         std::string err;
         std::lock_guard<std::mutex> lk(st.mu);
@@ -1647,6 +1650,7 @@ void stop() {
     kernel::set_blocked_hook(0, nullptr);
     if (st.hook_update) hook_remove(st.hook_update);
     st.hook_update = 0;
+    ::nxrt::services::modapi::shutdown_dll_mods();   // optional nxmod_shutdown, reverse load order, removes their hooks/panels
     hid::set_vibration_sink(nullptr, nullptr);
     haptic::shutdown();
     if (hid::input_source() == st.source) hid::set_input_source(nullptr);

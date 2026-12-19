@@ -4,7 +4,9 @@
 // that failed. nxmod_init is an ordinary version-4 mod; nxmod_init_v3 only touches version-3 members.
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 
 #include "nxrt/mod_api.h"
 
@@ -82,4 +84,13 @@ TEST_MOD_EXPORT int nxmod_init_v7(const NxModApi* api, const char*) {
     if (table->size < 16 || table->version != 1 || !table->post) return 44;
     if (api->get_interface(api, "nxp.notice", 2) != nullptr) return 45;
     return 0;
+}
+
+// Optional shutdown export. A test points NXRT_TEST_SHUTDOWN_MARKER at a file to detect an unexpected call (for example
+// a mod that never initialized); a normal mod run has no marker variable and does nothing here.
+TEST_MOD_EXPORT void nxmod_shutdown(void) {
+    const char* path = std::getenv("NXRT_TEST_SHUTDOWN_MARKER");
+    if (!path || !*path) return;
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    if (out) out << 'x';
 }

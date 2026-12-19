@@ -95,6 +95,10 @@ void reset_loader_for_tests();
 // Loads the exefs/*.dll (Windows) or exefs/*.so and lib/*.so (Linux) of the installed mods and calls their nxmod_init (once; later calls do nothing). base = main's guest address,
 // frame_update = the game's frame boundary relative to base (GamePlay::frame_update; 0 = no frame calls). Play mode start, main thread.
 void load_dll_mods(uint64_t base, uint64_t frame_update);
+// Stops the loaded code mods at play mode end: calls the optional `nxmod_shutdown(void)` export of every mod whose nxmod_early
+// or nxmod_init returned 0 and did not decline, once, in reverse load order on the calling (main) thread, then removes their
+// hooks, frame callbacks and panels. Mods that never initialized are skipped. Later calls do nothing. Libraries stay loaded.
+void shutdown_dll_mods();
 // The file edits code mods registered (edit_file), for the RomFS image as it is built (fs.cpp). wants: some mod edits this image path
 // ("/GameData/Job.bin"). edit: runs the editors on the file's bytes; true when one of them replaced them. The first call of either
 // closes registration: edit_file answers 0 afterwards.

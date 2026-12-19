@@ -762,3 +762,132 @@ NXTEST(linux_loader_handles_early_edits_declines_and_bad_libraries) {
     nxtest::skip("native code-mod fixture paths are not defined");
 }
 #endif
+
+// The optional nxmod_shutdown export: called once for loaded mods that did not decline, in reverse load order, and the mod's
+// registered hooks/frame callbacks/panels are removed afterwards. A declined mod's export is not called.
+NXTEST(shutdown_runs_optional_export_once_in_reverse_load_order_and_skips_declined_mods) {
+#if defined(NXRT_TEST_EARLY_MOD_PATH) && defined(NXRT_TEST_DECLINE_MOD_PATH)
+    using namespace nxrt;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() /
+        ("nxrt-mod-shutdown-" + std::to_string(static_cast<unsigned long>(platform::process_id())));
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+#ifdef _WIN32
+    constexpr const char* kExt = "dll";
+#else
+    constexpr const char* kExt = "so";
+#endif
+    auto place = [&](const char* folder, const fs::path& src, const char* name) {
+        const fs::path dir = mods / folder / "exefs";
+        fs::create_directories(dir, ec);
+        REQUIRE(!ec);
+        fs::copy_file(src, dir / name, fs::copy_options::overwrite_existing, ec);
+        REQUIRE(!ec);
+    };
+    place("A_First", fs::path(std::string(NXRT_TEST_EARLY_MOD_PATH)), (std::string("early.") + kExt).c_str());
+    place("B_Second", fs::path(std::string(NXRT_TEST_EARLY_MOD_PATH)), (std::string("early.") + kExt).c_str());
+    place("C_Decline", fs::path(std::string(NXRT_TEST_DECLINE_MOD_PATH)), (std::string("decline.") + kExt).c_str());
+
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+
+    const fs::path first_marker = mods / "A_First" / "shutdown-ran.txt";
+    const fs::path second_marker = mods / "B_Second" / "shutdown-ran.txt";
+    const fs::path declined_marker = mods / "C_Decline" / "shutdown-ran.txt";
+    CHECK(!fs::exists(first_marker));
+    CHECK(!fs::exists(second_marker));
+
+    std::vector<std::string> stopped;
+    log_set_sink([](LogLevel, const char* line, void* user) {
+        if (line && std::strstr(line, "nxmod_shutdown")) static_cast<std::vector<std::string>*>(user)->emplace_back(line);
+    }, &stopped);
+    services::modapi::shutdown_dll_mods();
+    log_set_sink(nullptr, nullptr);
+
+    const bool first_ran = fs::exists(first_marker);
+    const bool second_ran = fs::exists(second_marker);
+    const auto marker_size = first_ran ? fs::file_size(first_marker) : 0;
+    services::modapi::shutdown_dll_mods();   // a second stop must not call the export again
+    const auto marker_size_after = fs::exists(first_marker) ? fs::file_size(first_marker) : 0;
+    const bool declined_ran = fs::exists(declined_marker);
+    // Shutdown withdraws what the mods registered: the early file edit no longer runs.
+    std::vector<uint8_t> data = {'z'};
+    const bool edited_after_shutdown = services::modapi::file_edit_run("/gamedata/early.txt", data);
+
+    config_set("fs", "mods", saved_mods.c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    fs::remove_all(root, ec);
+
+    CHECK(first_ran);
+    CHECK(second_ran);
+    CHECK_EQ(static_cast<unsigned long long>(marker_size), 1ULL);
+    CHECK_EQ(static_cast<unsigned long long>(marker_size_after), 1ULL);
+    CHECK(!declined_ran);
+    CHECK(!edited_after_shutdown);
+    CHECK_EQ(data.size(), size_t(1));
+    REQUIRE(stopped.size() == 2u);
+    CHECK(stopped[0].find("B_Second") != std::string::npos);
+    CHECK(stopped[1].find("A_First") != std::string::npos);
+#else
+    nxtest::skip("native code-mod fixture paths are not defined");
+#endif
+}
+
+// A mod loaded without a frame boundary never ran nxmod_init (and has no nxmod_early): stopping play must not call its
+// shutdown export, because its init has not prepared anything yet.
+NXTEST(shutdown_skips_a_mod_that_never_initialized) {
+#ifdef NXRT_TEST_MOD_PATH
+    using namespace nxrt;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() /
+        ("nxrt-mod-unstarted-" + std::to_string(static_cast<unsigned long>(platform::process_id())));
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+#ifdef _WIN32
+    constexpr const char* kExt = "dll";
+#else
+    constexpr const char* kExt = "so";
+#endif
+    const fs::path dir = mods / "Unstarted" / "exefs";
+    fs::create_directories(dir, ec);
+    REQUIRE(!ec);
+    fs::copy_file(fs::path(std::string(NXRT_TEST_MOD_PATH)), dir / (std::string("late.") + kExt),
+                  fs::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+    const fs::path marker = root / "unstarted-shutdown.txt";
+    const std::string marker_text = marker.string();
+#ifdef _WIN32
+    _putenv_s("NXRT_TEST_SHUTDOWN_MARKER", marker_text.c_str());
+#else
+    setenv("NXRT_TEST_SHUTDOWN_MARKER", marker_text.c_str(), 1);
+#endif
+
+    const std::string saved_mods = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);   // no frame boundary: nxmod_init did not run
+    services::modapi::shutdown_dll_mods();
+    const bool ran = fs::exists(marker);
+
+    config_set("fs", "mods", saved_mods.c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+#ifdef _WIN32
+    _putenv_s("NXRT_TEST_SHUTDOWN_MARKER", "");
+#else
+    unsetenv("NXRT_TEST_SHUTDOWN_MARKER");
+#endif
+    fs::remove_all(root, ec);
+    CHECK(!ran);
+#else
+    nxtest::skip("native code-mod fixture paths are not defined");
+#endif
+}
