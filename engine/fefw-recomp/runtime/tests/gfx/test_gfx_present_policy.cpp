@@ -52,6 +52,15 @@ NXTEST(mailbox_and_fifo_relaxed_keep_their_existing_fallbacks) {
     CHECK(choose_present_mode(PresentMode::Fifo, false, true, kEveryMode) == PresentMode::Fifo);
 }
 
+NXTEST(guarded_mailbox_without_mailbox_falls_back_to_fifo_not_immediate) {
+    // vsync-on uncapped asks for mailbox; when the surface has no mailbox the old fallback picked immediate, which the guard exists to avoid.
+    CHECK(choose_present_mode(PresentMode::Mailbox, false, auto_guards(kIntel, kIntegrated), kNoMailbox) == PresentMode::Fifo);
+    CHECK(choose_present_mode(PresentMode::Mailbox, false, true, kNoMailbox) == PresentMode::Fifo);
+    // A hand-written override and unguarded devices keep the old closest-mode fallback.
+    CHECK(choose_present_mode(PresentMode::Mailbox, true, auto_guards(kIntel, kIntegrated), kNoMailbox) == PresentMode::Immediate);
+    CHECK(choose_present_mode(PresentMode::Mailbox, false, auto_guards(kNvidia, kDiscrete), kNoMailbox) == PresentMode::Immediate);
+}
+
 NXTEST(the_guard_is_automatic_for_intel_gpus_that_are_not_discrete) {
     CHECK(auto_guards(kIntel, kIntegrated));
     CHECK(auto_guards(kIntel, VK_PHYSICAL_DEVICE_TYPE_OTHER));

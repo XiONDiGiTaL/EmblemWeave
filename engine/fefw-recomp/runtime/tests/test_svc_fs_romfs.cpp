@@ -803,6 +803,45 @@ NXTEST(romfs_from_nup_package) {
     }
 }
 
+// An interrupted launcher overlay over a packed .nup must fall back to reading the package itself (including zstd entries), not stop
+// the game or keep stale overlay files. Once the write is complete the overlay is used over the package again.
+NXTEST(romfs_interrupted_overlay_leaves_packed_nup_usable) {
+    TempTree pkg, overlay;
+    const std::vector<uint8_t> a = pattern(5000, 1), b = pattern(70000, 2);
+    const auto path = pkg.root / "game.nup";
+    const std::vector<uint8_t> bytes = tiny_nup(a, b, 1);
+    {
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    write_host(overlay.root, {{"/a.bin", false, pattern(11, 5)}, {"/d/b.bin", false, pattern(13, 6)}, {"/.source", false, {'k', 'e', 'y'}}});
+    const std::vector<RomfsOverlay> overlays{{utf8(overlay.root), "", false}};
+
+    RomfsImage img;
+    std::string err;
+    REQUIRE(img.build(utf8(path), &err, overlays));
+    CHECK_EQ(img.stats().package_overlay_files, 0u);
+    CHECK_EQ(img.stats().files, 2u);
+    uint64_t off = 0, size = 0;
+    for (const auto& [p, want] : {std::pair{std::string("/a.bin"), &a}, std::pair{std::string("/d/b.bin"), &b}}) {
+        REQUIRE(img.file_extent(p, &off, &size));
+        CHECK_EQ(size, want->size());
+        std::vector<uint8_t> got(size);
+        REQUIRE(img.read(off, got.data(), size));
+        CHECK(got == *want);
+    }
+
+    write_host(overlay.root, {{"/.written", false, {'k', 'e', 'y'}}});
+    RomfsImage complete;
+    REQUIRE(complete.build(utf8(path), &err, overlays));
+    CHECK_EQ(complete.stats().package_overlay_files, 2u);
+    REQUIRE(complete.file_extent("/a.bin", &off, &size));
+    CHECK_EQ(size, uint64_t{11});
+    std::vector<uint8_t> got(size);
+    REQUIRE(complete.read(off, got.data(), size));
+    CHECK(got == pattern(11, 5));
+}
+
 // The .nup cache is bounded: it evicts the least recently used entry instead of clearing every entry, and an entry over the per-file
 // cap is served but not retained. The tiny limits make the policy visible without allocating a gigabyte-sized fixture.
 NXTEST(packed_cache_evicts_lru_and_skips_oversize_entries) {
@@ -977,7 +1016,7 @@ NXTEST(romfs_mod_added_files_exclude_replacements) {
 NXTEST(romfs_package_overlay_markers_are_not_game_files) {
     TempTree base, package, mod;
     write_host(base.root, {{"/GameData/Item.bin", false, pattern(20, 1)}});
-    write_host(package.root, {{"/GameData/Item.bin", false, pattern(20, 2)}, {"/.source", false, pattern(40, 9)}, {"/.written", false, pattern(40, 8)}});
+    write_host(package.root, {{"/GameData/Item.bin", false, pattern(20, 2)}, {"/.source", false, {'k', 'e', 'y'}}, {"/.written", false, {'k', 'e', 'y'}}});
     RomfsImage img;
     std::string err;
     const std::vector<RomfsOverlay> overlays{{utf8(package.root), "", false}};
@@ -1060,6 +1099,55 @@ NXTEST(romfs_overlay_diagnostics_separate_mods_from_package) {
     CHECK(has_line(reversed_log, "package overlay"));
     CHECK(has_line(reversed_log, "shadows 1 file(s) from installed mod 'Weapon Durability'"));
     CHECK(has_line(reversed_log, "below mods, so the mod's files are not used"));
+}
+
+// A package overlay whose launcher write was interrupted has `.source` but no matching `.written`. Serving it can shadow the
+// package with stale or missing files, so it is left out and the package itself supplies the game files.
+NXTEST(romfs_package_overlay_interrupted_write_is_left_out) {
+    TempTree base, package;
+    write_host(base.root, {{"/GameData/Item.bin", false, pattern(20, 1)}, {"/GameData/OnlyBase.bin", false, pattern(20, 5)}});
+    write_host(package.root, {{"/GameData/Item.bin", false, pattern(20, 2)}, {"/GameData/OnlyBase.bin", false, pattern(20, 6)},
+                             {"/.source", false, {'k', 'e', 'y'}}});
+    const std::vector<RomfsOverlay> overlays{{utf8(package.root), "", false}};
+
+    std::vector<std::string> missing_log;
+    {
+        LogCapture capture(missing_log);
+        RomfsImage img;
+        std::string err;
+        REQUIRE(img.build(utf8(base.root), &err, overlays));
+        CHECK_EQ(img.stats().package_overlay_files, 0u);
+        check_tree(img, {{"/GameData/Item.bin", false, pattern(20, 1)}, {"/GameData/OnlyBase.bin", false, pattern(20, 5)}});
+    }
+    CHECK(has_line(missing_log, "did not finish"));
+
+    write_host(package.root, {{"/.written", false, {'o', 'l', 'd'}}});
+    {
+        RomfsImage img;
+        std::string err;
+        REQUIRE(img.build(utf8(base.root), &err, overlays));
+        CHECK_EQ(img.stats().package_overlay_files, 0u);
+        check_tree(img, {{"/GameData/Item.bin", false, pattern(20, 1)}, {"/GameData/OnlyBase.bin", false, pattern(20, 5)}});
+    }
+
+    write_host(package.root, {{"/.written", false, {'k', 'e', 'y'}}});
+    {
+        RomfsImage img;
+        std::string err;
+        REQUIRE(img.build(utf8(base.root), &err, overlays));
+        CHECK_EQ(img.stats().package_overlay_files, 2u);
+        check_tree(img, {{"/GameData/Item.bin", false, pattern(20, 2)}, {"/GameData/OnlyBase.bin", false, pattern(20, 6)}});
+    }
+
+    // A mod's files are never checked for the launcher's markers.
+    TempTree mod;
+    write_host(mod.root, {{"/.source", false, {'x'}}});
+    RomfsImage modded;
+    std::string err;
+    const std::vector<RomfsOverlay> with_mod{{utf8(base.root), "", false}, {utf8(mod.root), "Odd Mod", true}};
+    REQUIRE(modded.build(utf8(package.root), &err, with_mod));
+    uint64_t off = 0, sz = 0;
+    CHECK_MSG(modded.file_extent("/.source", &off, &sz), "a mod's .source file was dropped from the image");
 }
 
 // #70: the completeness warning compares the game's own RomFS with the complete count. A mod that adds files must not make a complete

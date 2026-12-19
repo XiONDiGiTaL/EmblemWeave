@@ -274,7 +274,8 @@ bool present_guard_applies(PresentGuard guard, uint32_t vendor_id, int device_ty
 
 // The presentation rule alone (no GPU or window): the mode to use given what the surface offers. from_ini means a hand-written
 // [gfx] present_mode named exactly this mode, a deliberate override. guard: present_guard_applies() for this device; true turns an
-// immediate request into mailbox, else FIFO. Other requests take the closest supported mode.
+// immediate request into mailbox, else FIFO, and keeps an implicit mailbox request whose mode is unavailable off the immediate
+// fallback (FIFO instead). Other requests take the closest supported mode.
 PresentMode choose_present_mode(PresentMode want, bool from_ini, bool guard,
                                 const std::vector<VkPresentModeKHR>& supported) {
     auto has = [&](PresentMode m) { return std::find(supported.begin(), supported.end(), to_vk(m)) != supported.end(); };
@@ -282,7 +283,7 @@ PresentMode choose_present_mode(PresentMode want, bool from_ini, bool guard,
         want = has(PresentMode::Mailbox) ? PresentMode::Mailbox : PresentMode::Fifo;
     if (has(want)) return want;
     switch (want) {
-        case PresentMode::Mailbox: if (has(PresentMode::Immediate)) return PresentMode::Immediate; break;
+        case PresentMode::Mailbox: if ((!guard || from_ini) && has(PresentMode::Immediate)) return PresentMode::Immediate; break;
         case PresentMode::Immediate: if (has(PresentMode::Mailbox)) return PresentMode::Mailbox; break;
         default: break;
     }
@@ -564,14 +565,20 @@ struct Renderer::Impl {
         const VkPhysicalDeviceProperties& props = dev->properties();
         const bool from_ini = present_mode_ini && want == ini_present_mode;
         const bool guarded = present_guard_applies(guard, props.vendorID, static_cast<int>(props.deviceType));
-        const bool immediate_guarded = want == PresentMode::Immediate && !from_ini && guarded;
+        const bool guarded_request = guarded && !from_ini && (want == PresentMode::Immediate || want == PresentMode::Mailbox);
         const PresentMode got = choose_present_mode(want, from_ini, guarded, supported_modes);
-        if (immediate_guarded && got != PresentMode::Immediate && !warned_guard) {
+        if (guarded_request && got != want && !warned_guard) {
             warned_guard = true;
-            NXLOG_W(kTag,
-                    "the present-mode guard replaced immediate with %s: that path can reset the driver (issue #72). "
-                    "[gfx] present_mode = immediate or present_guard = off keeps it.",
-                    present_mode_name(got));
+            if (want == PresentMode::Immediate)
+                NXLOG_W(kTag,
+                        "the present-mode guard replaced immediate with %s: the immediate path can reset the driver (issue #72). "
+                        "[gfx] present_mode = immediate or present_guard = off keeps it.",
+                        present_mode_name(got));
+            else
+                NXLOG_W(kTag,
+                        "the present-mode guard replaced mailbox with %s: mailbox is not offered and the immediate fallback can reset "
+                        "the driver (issue #72). [gfx] present_mode = mailbox or present_guard = off keeps the unguarded fallback.",
+                        present_mode_name(got));
         }
         return got;
     }
@@ -865,14 +872,21 @@ struct Renderer::Impl {
         }
         dirty = false;
         st.swapchain_creates++;
+        const VkPhysicalDeviceProperties& p = dev->properties();
         const bool requested_supported = std::find(supported_modes.begin(), supported_modes.end(), to_vk(requested)) != supported_modes.end();
+        const bool immediate_supported = std::find(supported_modes.begin(), supported_modes.end(), to_vk(PresentMode::Immediate)) != supported_modes.end();
+        const bool from_ini = present_mode_ini && requested == ini_present_mode;
+        const bool guarded_fallback = active != requested && !from_ini &&
+            present_guard_applies(guard, p.vendorID, static_cast<int>(p.deviceType)) &&
+            ((requested == PresentMode::Immediate && requested_supported) ||
+             (requested == PresentMode::Mailbox && !requested_supported && immediate_supported));
         const char* mode_note = active == requested ? ""
-                                : requested_supported ? " (immediate avoided on this Intel GPU, issue #72)"
-                                                      : " (requested mode not available)";
+                                : guarded_fallback ? (requested == PresentMode::Immediate ? " (immediate avoided by the present-mode guard, issue #72)"
+                                                                                         : " (immediate fallback avoided by the present-mode guard, issue #72)")
+                                                   : " (requested mode not available)";
         NXLOG_I(kTag, "swapchain %ux%u, %u images, format %d, color space %d (%s), present mode %s%s", ext.width, ext.height, count, static_cast<int>(format),
                 static_cast<int>(color_space), extras::output_kind_name(kind), present_mode_name(active), mode_note);
         {
-            const VkPhysicalDeviceProperties& p = dev->properties();
             char c[512];
             std::snprintf(c, sizeof c,
                           "  GPU: %s (vendor 0x%04x, device 0x%04x, %s, driver 0x%08x, Vulkan %u.%u.%u)\n"

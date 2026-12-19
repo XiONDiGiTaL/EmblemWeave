@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <ostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,7 @@
 #include "nxrt/config.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
+#include "nxrt/platform.h"
 
 namespace nxrt::perf {
 namespace {
@@ -251,24 +254,67 @@ void act(State& s) {
     }
 }
 
+void write_json_string(std::ostream& f, const char* text) {
+    f << '"';
+    if (text) {
+        for (const unsigned char* p = reinterpret_cast<const unsigned char*>(text); *p; ++p) {
+            switch (*p) {
+                case '"': f << "\\\""; break;
+                case '\\': f << "\\\\"; break;
+                case '\b': f << "\\b"; break;
+                case '\f': f << "\\f"; break;
+                case '\n': f << "\\n"; break;
+                case '\r': f << "\\r"; break;
+                case '\t': f << "\\t"; break;
+                default:
+                    if (*p < 0x20) {
+                        char esc[7];
+                        std::snprintf(esc, sizeof esc, "\\u%04x", static_cast<unsigned>(*p));
+                        f << esc;
+                    } else {
+                        f << static_cast<char>(*p);
+                    }
+            }
+        }
+    }
+    f << '"';
+}
+
+std::filesystem::path path_from_utf8(const std::string& text) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
 // A one-second snapshot next to fefw.ini for the launcher's Performance page.
-// The presenting thread writes it; it is small and never read on this thread.
+// The presenting thread writes it through a temporary file so a reader never
+// sees a half-written JSON document. This is a non-critical status file, so
+// replacement is atomic without the metadata flush used for configuration files.
 void write_status(State& s, bool force = false) {
     const auto now = std::chrono::steady_clock::now();
     const std::string ini = config_file_path();
     if (ini.empty()) return;
     if (!force && now - s.last_status < std::chrono::seconds(1)) return;
     s.last_status = now;
-    const std::filesystem::path path = std::filesystem::path(ini).parent_path() / "perf_status.json";
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) return;
+    std::string dir;
+#ifdef _WIN32
+    const std::size_t sep = ini.find_last_of("/\\");
+#else
+    const std::size_t sep = ini.find_last_of('/');
+#endif
+    if (sep != std::string::npos) dir = ini.substr(0, sep + 1);
+    const std::string path = dir + "perf_status.json";
+    const std::string tmp = path + ".tmp";
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     const audio::AudioSnapshot au = audio::snapshot();
     const double au_ms = au.stats.sample_rate ? 1000.0 / static_cast<double>(au.stats.sample_rate) : 0.0;
+    std::ostringstream f;
     f << "{\"updated_unix_ms\":" << ms << ",\"frames\":" << s.st.frames << ",\"enabled\":" << (s.p.enabled ? "true" : "false")
-      << ",\"mode\":\"" << mode_name(s.p.mode) << "\",\"scene\":\"" << scene_name(s.st.scene) << "\""
-      << ",\"bottleneck\":\"" << bottleneck_name(s.st.bottleneck) << "\""
-      << ",\"avg_fps\":" << s.st.avg_fps << ",\"low1_fps\":" << s.st.low1_fps << ",\"low01_fps\":" << s.st.low01_fps
+      << ",\"mode\":";
+    write_json_string(f, mode_name(s.p.mode));
+    f << ",\"scene\":";
+    write_json_string(f, scene_name(s.st.scene));
+    f << ",\"bottleneck\":";
+    write_json_string(f, bottleneck_name(s.st.bottleneck));
+    f << ",\"avg_fps\":" << s.st.avg_fps << ",\"low1_fps\":" << s.st.low1_fps << ",\"low01_fps\":" << s.st.low01_fps
       << ",\"p50_ms\":" << s.st.p50_ms << ",\"p95_ms\":" << s.st.p95_ms << ",\"p99_ms\":" << s.st.p99_ms
       << ",\"cpu_ms\":" << s.st.cpu_ms << ",\"gpu_ms\":" << s.st.gpu_ms << ",\"upload_ms\":" << s.st.upload_ms
       << ",\"replay_ms\":" << s.st.replay_ms << ",\"vram_percent\":" << s.st.vram_percent << ",\"shader_backlog\":" << s.st.shader_backlog
@@ -279,14 +325,44 @@ void write_status(State& s, bool force = false) {
     }
     f << "]"
       << ",\"target_fps\":" << s.st.target_fps << ",\"mip_bias\":" << s.bias << ",\"adjustments\":" << s.st.adjustments
-      << ",\"spikes\":" << s.st.spikes << ",\"action\":\"" << s.st.action << "\",\"profile_reason\":\"" << s.st.profile_reason
-      << "\",\"audio_sink\":\"" << au.sink << "\",\"audio_sample_rate\":" << au.stats.sample_rate
+      << ",\"spikes\":" << s.st.spikes << ",\"action\":";
+    write_json_string(f, s.st.action);
+    f << ",\"profile_reason\":";
+    write_json_string(f, s.st.profile_reason);
+    f << ",\"audio_sink\":";
+    write_json_string(f, au.sink.c_str());
+    f << ",\"audio_sample_rate\":" << au.stats.sample_rate
       << ",\"audio_underruns\":" << au.stats.underruns << ",\"audio_dropped_frames\":" << au.stats.frames_dropped
       << ",\"audio_queue_ms\":" << au.queued_frames * au_ms
       << ",\"audio_queue_low_ms\":" << au.stats.queued_low_frames * au_ms
       << ",\"audio_queue_peak_ms\":" << au.stats.queued_peak_frames * au_ms
       << ",\"audio_slow_dsp_frames\":" << au.slow_dsp_frames
       << ",\"audio_longest_dsp_ms\":" << static_cast<double>(au.longest_dsp_ns) / 1e6 << "}\n";
+    const std::string text = f.str();
+    const auto discard_tmp = [&] {
+        std::error_code ec;
+        std::filesystem::remove(path_from_utf8(tmp), ec);
+    };
+    platform::File* out = platform::file_open(tmp.c_str(), true);
+    if (!out) return;
+    const bool wrote = platform::file_write(out, text.data(), text.size()) == text.size();
+    platform::file_close(out);
+    if (!wrote) {
+        discard_tmp();
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(path_from_utf8(tmp), path_from_utf8(path), ec);
+    if (ec) {
+        // A reader that opened the snapshot without delete sharing (older tools, some test readers) can block the
+        // rename. Keep the snapshot current by overwriting it in place as a fallback.
+        platform::File* direct = platform::file_open(path.c_str(), true);
+        if (direct) {
+            (void)platform::file_write(direct, text.data(), text.size());
+            platform::file_close(direct);
+        }
+        discard_tmp();
+    }
 }
 
 void load(State& s) {

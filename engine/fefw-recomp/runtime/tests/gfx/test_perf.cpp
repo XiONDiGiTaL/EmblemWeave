@@ -197,3 +197,45 @@ NXTEST(status_json_carries_audio_telemetry) {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
+
+namespace {
+class QuotedNameSink final : public nxrt::audio::AudioSink {
+public:
+    bool open(uint32_t, uint32_t) override { return true; }
+    void close() override {}
+    uint32_t write(const int16_t*, uint32_t frames) override { return frames; }
+    uint32_t queued_frames() override { return 0; }
+    const char* name() const override { return "speaker \"left\"\\path\nnext"; }
+};
+}  // namespace
+
+NXTEST(status_json_escapes_sink_text_and_replaces_snapshot) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("ew-perf-escape-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path ini = dir / "fefw.ini";
+    nxrt::config_load_file(ini.string().c_str());
+    policy("manual");
+
+    auto sink = std::make_shared<QuotedNameSink>();
+    nxrt::audio::set_sink(sink);
+    REQUIRE(sink->open(48000, 2));
+    perf::Sample sample;
+    sample.cpu_ms = 16.0;
+    sample.gpu_ms = 8.0;
+    sample.vram_percent = 50;
+    perf::frame(sample);
+    perf::flush_status();   // replaces the file written by frame()
+
+    std::ifstream f(dir / "perf_status.json");
+    REQUIRE(f.good());
+    const std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    CHECK_MSG(json.find("\"audio_sink\":\"speaker \\\"left\\\"\\\\path\\nnext\"") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\\nnext\"") != std::string::npos, "newline in the sink name must be escaped, not raw");
+    CHECK_MSG(!std::filesystem::exists(dir / "perf_status.json.tmp"), "temporary snapshot must be renamed away");
+
+    nxrt::audio::set_sink(std::make_shared<nxrt::audio::NullSink>());
+    nxrt::config_load_file("");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}

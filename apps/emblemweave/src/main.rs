@@ -86,6 +86,7 @@ mod toolchain_manager;
 mod trinity_bundle;
 mod trinity_update;
 mod updater;
+mod upscalers;
 mod video_hw;
 mod vk_layers;
 mod widgets;

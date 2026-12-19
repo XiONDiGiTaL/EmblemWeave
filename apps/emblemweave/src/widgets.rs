@@ -1940,7 +1940,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    let trigger = ui.button("Open dialog");
+                    let trigger = ui.button(crate::i18n::tr("Open dialog"));
                     trigger_id = Some(trigger.id);
                     if request_trigger {
                         trigger.request_focus();
@@ -1954,10 +1954,10 @@ mod tests {
                             "",
                             320.0,
                             |ui| {
-                                ui.label("Body");
+                                ui.label(crate::i18n::text("Body"));
                             },
                             |ui| {
-                                let _ = ui.button("OK");
+                                let _ = ui.button(crate::i18n::tr("OK"));
                             },
                         );
                     }
