@@ -178,6 +178,30 @@ impl ToastAction {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum ReadyUpdateToast {
+    Install(String),
+    Notice(String),
+}
+
+/// Choose the toast for a ready release. Only a copy that has an archive for this system and can
+/// replace itself gets the one-click install action; the other copies get a plain notice.
+fn ready_update_toast(rel: &updater::Release, install_supported: bool) -> ReadyUpdateToast {
+    if rel.asset_for_platform().is_none() {
+        ReadyUpdateToast::Notice(format!(
+            "EmblemWeave {} is available from its release page",
+            rel.tag
+        ))
+    } else if install_supported {
+        ReadyUpdateToast::Install(format!("EmblemWeave {} is available", rel.tag))
+    } else {
+        ReadyUpdateToast::Notice(format!(
+            "EmblemWeave {} is available; open About > Updates to update this copy",
+            rel.tag
+        ))
+    }
+}
+
 /// A question the user must answer before an action runs.
 pub enum Confirm {
     ResetBindings,
@@ -1340,6 +1364,15 @@ impl App {
         self.update.install = Some(slot);
     }
 
+    fn present_ready_update(&mut self, rel: &updater::Release, install_supported: bool) {
+        match ready_update_toast(rel, install_supported) {
+            ReadyUpdateToast::Install(text) => {
+                self.notify_action(text, Tone::Accent, ToastAction::InstallUpdate)
+            }
+            ReadyUpdateToast::Notice(text) => self.notify(text, Tone::Accent),
+        }
+    }
+
     fn poll_updates(&mut self, ctx: &egui::Context) {
         if let Some(slot) = self.update.slot.clone() {
             let done = slot.lock().unwrap().take();
@@ -1351,21 +1384,9 @@ impl App {
                             UpdateState::Idle
                         } else {
                             // A release with no archive for this system cannot be installed from here; the card offers its page instead.
-                            if rel.asset_for_platform().is_some() {
-                                self.notify_action(
-                                    format!("EmblemWeave {} is available", rel.tag),
-                                    Tone::Accent,
-                                    ToastAction::InstallUpdate,
-                                );
-                            } else {
-                                self.notify(
-                                    format!(
-                                        "EmblemWeave {} is available from its release page",
-                                        rel.tag
-                                    ),
-                                    Tone::Accent,
-                                );
-                            }
+                            // A mounted AppImage or unpacked AppDir cannot replace itself either: its card explains how to
+                            // update, so the toast must not offer an Update now action that can only report that it cannot.
+                            self.present_ready_update(&rel, updater::install_supported());
                             UpdateState::Ready(Box::new(rel))
                         }
                     }
@@ -1946,7 +1967,88 @@ fn preview_text(p: &mods::Prepared) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{audio_boost_master, capture_unit, game_arg, parse_capture_devices, App};
+    use super::{
+        audio_boost_master, capture_unit, game_arg, parse_capture_devices, ready_update_toast, App,
+        ReadyUpdateToast, ToastAction,
+    };
+    use crate::updater::{Asset, Release};
+    use crate::widgets::Tone;
+
+    fn release_with(tag: &str, with_asset: bool) -> Release {
+        let asset = Asset {
+            name: "EmblemWeave-v0.1.49-x86_64.AppImage".into(),
+            url: "https://example.com/EmblemWeave.AppImage".into(),
+            size: None,
+            sha256: None,
+        };
+        Release {
+            tag: tag.into(),
+            version: None,
+            notes: String::new(),
+            page: String::new(),
+            asset: with_asset.then(|| asset.clone()),
+            linux: with_asset.then_some(asset),
+            manifest: None,
+        }
+    }
+
+    #[test]
+    fn ready_update_toast_uses_the_release_asset_and_install_support() {
+        let with_asset = release_with("v0.1.49", true);
+        let without_asset = release_with("v0.1.49", false);
+        assert_eq!(
+            ready_update_toast(&with_asset, true),
+            ReadyUpdateToast::Install("EmblemWeave v0.1.49 is available".into())
+        );
+        assert_eq!(
+            ready_update_toast(&with_asset, false),
+            ReadyUpdateToast::Notice(
+                "EmblemWeave v0.1.49 is available; open About > Updates to update this copy".into()
+            )
+        );
+        let release_page = ReadyUpdateToast::Notice(
+            "EmblemWeave v0.1.49 is available from its release page".into(),
+        );
+        assert_eq!(ready_update_toast(&without_asset, true), release_page);
+        assert_eq!(ready_update_toast(&without_asset, false), release_page);
+    }
+
+    #[test]
+    fn an_unsupported_copy_gets_a_plain_update_toast_without_the_install_action() {
+        let mut app = App::minimal();
+        app.present_ready_update(&release_with("v0.1.49", true), false);
+        let toast = app.toasts.last().expect("a ready update toast");
+        assert_eq!(
+            toast.text,
+            "EmblemWeave v0.1.49 is available; open About > Updates to update this copy"
+        );
+        assert!(
+            toast.action.is_none(),
+            "a copy that cannot install itself must not offer Update now"
+        );
+        assert_eq!(toast.tone, Tone::Accent);
+    }
+
+    #[test]
+    fn a_ready_update_toast_offers_install_only_with_an_asset_and_supported_install() {
+        let mut app = App::minimal();
+        app.present_ready_update(&release_with("v0.1.49", true), true);
+        let install = app.toasts.last().expect("an install toast");
+        assert!(matches!(install.action, Some(ToastAction::InstallUpdate)));
+        assert_eq!(install.text, "EmblemWeave v0.1.49 is available");
+
+        let mut app = App::minimal();
+        app.present_ready_update(&release_with("v0.1.49", false), false);
+        let page = app.toasts.last().expect("a release page toast");
+        assert!(
+            page.action.is_none(),
+            "a release without an archive must not offer Update now"
+        );
+        assert_eq!(
+            page.text,
+            "EmblemWeave v0.1.49 is available from its release page"
+        );
+    }
 
     #[test]
     fn open_unit_applies_only_to_a_screenshot_run() {

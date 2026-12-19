@@ -311,6 +311,8 @@ mod tests {
                 "Save profile",
                 "Next start",
                 "Game ready",
+                crate::pages::setup::UPDATE_STEP_SUPPORTED,
+                crate::pages::setup::UPDATE_STEP_UNSUPPORTED,
             ] {
                 assert!(
                     catalog.contains_key(key),

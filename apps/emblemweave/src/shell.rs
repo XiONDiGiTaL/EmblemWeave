@@ -146,6 +146,62 @@ fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Re
         }))
 }
 
+struct UpdateChip {
+    value: String,
+    tip: &'static str,
+    target: Option<Page>,
+    tone: Tone,
+}
+
+/// The header update chip: what it says, its tooltip, and where a click goes. A ready update
+/// opens its card on About; every other state checks GitHub again.
+fn update_chip(state: &crate::UpdateState) -> UpdateChip {
+    match state {
+        crate::UpdateState::Ready(rel) => UpdateChip {
+            value: rel.tag.clone(),
+            tip: "Open the update card on About",
+            target: Some(Page::About),
+            tone: Tone::Accent,
+        },
+        crate::UpdateState::Checking => UpdateChip {
+            value: "checking".to_string(),
+            tip: "The update check is running",
+            target: None,
+            tone: Tone::Neutral,
+        },
+        crate::UpdateState::Downloading => UpdateChip {
+            value: "updating".to_string(),
+            tip: "The update is downloading and installing",
+            target: None,
+            tone: Tone::Accent,
+        },
+        crate::UpdateState::UpToDate(_) => UpdateChip {
+            value: "latest".to_string(),
+            tip: "You are on the newest release; check again",
+            target: None,
+            tone: Tone::Ok,
+        },
+        crate::UpdateState::Failed(_) => UpdateChip {
+            value: "retry".to_string(),
+            tip: "The update check failed; try again",
+            target: None,
+            tone: Tone::Bad,
+        },
+        crate::UpdateState::InstallFailed(_) => UpdateChip {
+            value: "retry".to_string(),
+            tip: "The update did not finish; try again",
+            target: None,
+            tone: Tone::Bad,
+        },
+        crate::UpdateState::Idle => UpdateChip {
+            value: "check".to_string(),
+            tip: "Check GitHub for a newer release",
+            target: None,
+            tone: Tone::Neutral,
+        },
+    }
+}
+
 /// The application header: identity, page context, live game/build/tool state,
 /// and the window controls. Forty-four pixels, one hairline, no banner.
 pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
@@ -337,56 +393,13 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                         if width >= if handheld { 1180.0 } else { 1000.0 } {
                             // The update control is also the update status: it
                             // checks GitHub when there is nothing ready and opens
-                            // the Overview card once a release has been found.
-                            let (value, tip, target, tone) = match &app.update.state {
-                                crate::UpdateState::Ready(rel) => (
-                                    rel.tag.clone(),
-                                    "Open the update card on Overview",
-                                    Some(Page::Overview),
-                                    Tone::Accent,
-                                ),
-                                crate::UpdateState::Checking => (
-                                    "checking".to_string(),
-                                    "The update check is running",
-                                    None,
-                                    Tone::Neutral,
-                                ),
-                                crate::UpdateState::Downloading => (
-                                    "updating".to_string(),
-                                    "The update is downloading and installing",
-                                    None,
-                                    Tone::Accent,
-                                ),
-                                crate::UpdateState::UpToDate(_) => (
-                                    "latest".to_string(),
-                                    "You are on the newest release; check again",
-                                    None,
-                                    Tone::Ok,
-                                ),
-                                crate::UpdateState::Failed(_) => (
-                                    "retry".to_string(),
-                                    "The update check failed; try again",
-                                    None,
-                                    Tone::Bad,
-                                ),
-                                crate::UpdateState::InstallFailed(_) => (
-                                    "retry".to_string(),
-                                    "The update did not finish; try again",
-                                    None,
-                                    Tone::Bad,
-                                ),
-                                crate::UpdateState::Idle => (
-                                    "check".to_string(),
-                                    "Check GitHub for a newer release",
-                                    None,
-                                    Tone::Neutral,
-                                ),
-                            };
-                            if widgets::header_chip(ui, &p, "UPDATE", &value, tone)
-                                .on_hover_text(crate::i18n::tr(tip))
+                            // the About update card once a release has been found.
+                            let chip = update_chip(&app.update.state);
+                            if widgets::header_chip(ui, &p, "UPDATE", &chip.value, chip.tone)
+                                .on_hover_text(crate::i18n::tr(chip.tip))
                                 .clicked()
                             {
-                                match target {
+                                match chip.target {
                                     Some(page) => goto = Some(page),
                                     None => app.check_updates(),
                                 }
@@ -1299,6 +1312,80 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    use super::update_chip;
+    use crate::pages::Page;
+    use crate::widgets::Tone;
+
+    fn ready_update(tag: &str) -> crate::UpdateState {
+        crate::UpdateState::Ready(Box::new(crate::updater::Release {
+            tag: tag.into(),
+            version: None,
+            notes: String::new(),
+            page: String::new(),
+            asset: None,
+            linux: None,
+            manifest: None,
+        }))
+    }
+
+    #[test]
+    fn a_ready_update_chip_opens_the_about_update_card() {
+        let chip = update_chip(&ready_update("v0.1.49"));
+        assert_eq!(chip.value, "v0.1.49");
+        assert_eq!(chip.tip, "Open the update card on About");
+        assert_eq!(chip.target, Some(Page::About));
+        assert_eq!(chip.tone, Tone::Accent);
+    }
+
+    #[test]
+    fn other_update_chip_states_check_again_instead_of_opening_a_page() {
+        let cases: [(crate::UpdateState, &str, &str, Tone); 6] = [
+            (
+                crate::UpdateState::Idle,
+                "check",
+                "Check GitHub for a newer release",
+                Tone::Neutral,
+            ),
+            (
+                crate::UpdateState::Checking,
+                "checking",
+                "The update check is running",
+                Tone::Neutral,
+            ),
+            (
+                crate::UpdateState::Downloading,
+                "updating",
+                "The update is downloading and installing",
+                Tone::Accent,
+            ),
+            (
+                crate::UpdateState::UpToDate("v0.1.48".into()),
+                "latest",
+                "You are on the newest release; check again",
+                Tone::Ok,
+            ),
+            (
+                crate::UpdateState::Failed("network".into()),
+                "retry",
+                "The update check failed; try again",
+                Tone::Bad,
+            ),
+            (
+                crate::UpdateState::InstallFailed("write".into()),
+                "retry",
+                "The update did not finish; try again",
+                Tone::Bad,
+            ),
+        ];
+        for (state, value, tip, tone) in cases {
+            let chip = update_chip(&state);
+            assert_eq!(chip.value, value, "{state:?}");
+            assert_eq!(chip.tip, tip, "{state:?}");
+            assert_eq!(chip.target, None, "{state:?}");
+            assert_eq!(chip.tone, tone, "{state:?}");
+        }
+    }
+
     #[test]
     fn the_compact_rail_mark_fits_the_rail() {
         // exit frame margins: 6 px left + 3 px right (see nav()).

@@ -860,6 +860,27 @@ fn pack_row(
     toggle
 }
 
+/// Step 1 when this copy can replace itself from the update controls.
+pub(crate) const UPDATE_STEP_SUPPORTED: &str =
+    "1. When a newer release is found, press Update now on the update notice, or open About > Updates and press Download and install. It writes the new launcher, docs and engine sources over this install and restarts once. data\\, the built game, the fetched tools and the third-party sources are kept, and portable storage stays as it is.";
+
+/// Step 1 for a mounted AppImage or unpacked AppDir, which cannot replace themselves.
+pub(crate) const UPDATE_STEP_UNSUPPORTED: &str =
+    "1. A mounted AppImage or an unpacked AppDir cannot replace itself. Update the package or use RecompLauncher: download the new AppImage or archive from the releases page, then replace the AppImage file or unpack the archive over this copy. data\\, the built game, the fetched tools and the third-party sources are kept, and portable storage stays as it is.";
+
+fn updating_steps(install_supported: bool) -> [&'static str; 4] {
+    [
+        if install_supported {
+            UPDATE_STEP_SUPPORTED
+        } else {
+            UPDATE_STEP_UNSUPPORTED
+        },
+        "2. Updating by hand instead? Unzip the new release over this folder, or copy data\\ and engine\\ into a new one. Nothing is moved or deleted.",
+        "3. A fresh copy with no build finds one already on this PC by itself: Overview opens with A build is already on this PC and a Use this build button. Not now declines it until you say otherwise.",
+        "4. If a swap cannot replace the running launcher, the old one starts and the reason is written to logs\\update.log.",
+    ]
+}
+
 /// Everything a player touches once and needs only for a problem: folded away
 /// at the bottom, in the order a report usually asks for.
 fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
@@ -1173,12 +1194,7 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         "what to keep, and why nothing is rebuilt",
         false,
         |ui| {
-            let steps = [
-                "1. Press Update now on Overview, or Download and install on About > Updates. It writes the new launcher, docs and engine sources over this install and restarts once. data\\, the built game, the fetched tools and the third-party sources are kept, and portable storage stays as it is.",
-                "2. Updating by hand instead? Unzip the new release over this folder, or copy data\\ and engine\\ into a new one. Nothing is moved or deleted.",
-                "3. A fresh copy with no build finds one already on this PC by itself: Overview opens with A build is already on this PC and a Use this build button. Not now declines it until you say otherwise.",
-                "4. If a swap cannot replace the running launcher, the old one starts and the reason is written to logs\\update.log.",
-            ];
+            let steps = updating_steps(crate::updater::install_supported());
             for step in steps {
                 ui.label(crate::i18n::text(step).size(12.5).color(p.body));
                 ui.add_space(3.0);
@@ -1392,4 +1408,24 @@ pub(crate) fn saves_section(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::
 fn import_notice(r: Result<crate::saves::Imported, String>) -> (String, Tone) {
     let (text, ok) = crate::saves::import_message(r);
     (text, if ok { Tone::Ok } else { Tone::Bad })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unsupported_copy_is_not_told_to_use_in_place_update_controls() {
+        let unsupported = updating_steps(false)[0];
+        assert!(unsupported.contains("mounted AppImage"));
+        assert!(unsupported.contains("unpacked AppDir"));
+        assert!(unsupported.contains("replace the AppImage file"));
+        assert!(unsupported.contains("unpack the archive over this copy"));
+        assert!(!unsupported.contains("Update now"));
+        assert!(!unsupported.contains("Download and install"));
+
+        let supported = updating_steps(true)[0];
+        assert!(supported.contains("Update now"));
+        assert!(supported.contains("Download and install"));
+    }
 }
