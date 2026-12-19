@@ -419,6 +419,15 @@ fn io_err(context: &str, e: std::io::Error) -> String {
     format!("{context}: {e}")
 }
 
+/// Removes a staging folder when its install returns early, so a failed step leaves no half-built tool behind.
+struct CleanupDir(PathBuf);
+
+impl Drop for CleanupDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Command execution with captured output
 // ---------------------------------------------------------------------------
@@ -938,6 +947,7 @@ fn install_python_packages(
     let target = tools.join("pyenv");
     let backup = tools.join(format!(".pyenv-old-{stamp}"));
     let _ = fs::remove_dir_all(&staging);
+    let _cleanup = CleanupDir(staging.clone());
     progress(
         "Creating the launcher's managed Python environment…",
         Some(0.05),
@@ -1832,6 +1842,7 @@ fn install_spirv_tools(
         let target = tools.join("spirv-tools");
         let backup = tools.join(format!(".spirv-tools-old-{stamp}"));
         let _ = fs::remove_dir_all(&staging);
+        let _cleanup = CleanupDir(staging.clone());
         fs::create_dir_all(staging.join("bin"))
             .map_err(|e| io_err("creating the staging folder", e))?;
         fs::create_dir_all(staging.join("lib"))
@@ -1868,11 +1879,16 @@ fn install_spirv_tools(
         }
         progress("Checking the staged validator…", Some(0.85));
         let staged_bin = staging.join("bin").join("spirv-val");
-        let (staged_version, _) = run_spirv_version(&staged_bin, Some(&staging.join("lib"))).map_err(|e| {
-            let _ = fs::remove_dir_all(&staging);
-            format!("the staged spirv-val did not run on this system ({e}); the existing installation was kept")
-        })?;
+        let (staged_version, staged_tuple) =
+            run_spirv_version(&staged_bin, Some(&staging.join("lib"))).map_err(|e| {
+                format!("the staged spirv-val did not run on this system ({e}); the existing installation was kept")
+            })?;
         log(&format!("staged spirv-val version: {staged_version}"));
+        if !meets(staged_tuple, SPIRV_MIN) {
+            return Err(format!(
+                "the downloaded spirv-val {staged_version} is older than {SPIRV_MIN_LABEL}; the package mirror may be out of date. The existing installation was kept."
+            ));
+        }
 
         let had_old = target.exists();
         if had_old {
@@ -1897,6 +1913,28 @@ fn install_spirv_tools(
                 target.display()
             ));
         }
+        let final_bin = target.join("bin").join("spirv-val");
+        let verified =
+            run_spirv_version(&final_bin, Some(&target.join("lib"))).and_then(|(v, t)| {
+                if meets(t, SPIRV_MIN) {
+                    Ok(v)
+                } else {
+                    Err(format!(
+                        "the installed spirv-val {v} is older than {SPIRV_MIN_LABEL}"
+                    ))
+                }
+            });
+        let final_version = match verified {
+            Ok(v) => v,
+            Err(e) => {
+                // The new copy did not verify after the swap: put the previous install back.
+                let _ = fs::remove_dir_all(&target);
+                if had_old {
+                    let _ = fs::rename(&backup, &target);
+                }
+                return Err(format!("{e}; the existing installation was kept"));
+            }
+        };
         if had_old {
             if let Err(e) = fs::remove_dir_all(&backup) {
                 log(&format!(
@@ -1904,14 +1942,6 @@ fn install_spirv_tools(
                     backup.display()
                 ));
             }
-        }
-        let final_bin = target.join("bin").join("spirv-val");
-        let (final_version, final_tuple) =
-            run_spirv_version(&final_bin, Some(&target.join("lib")))?;
-        if !meets(final_tuple, SPIRV_MIN) {
-            return Err(format!(
-                "the downloaded spirv-val {final_version} is older than {SPIRV_MIN_LABEL}; the package mirror may be out of date"
-            ));
         }
         record_install(
             "spirv-tools",
