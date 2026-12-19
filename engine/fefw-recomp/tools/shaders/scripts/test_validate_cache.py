@@ -70,6 +70,20 @@ class ValidateCacheRegressionTests(unittest.TestCase):
     def failures(self):
         return (self.cache / "validation-failures.tsv").read_text(encoding="utf-8")
 
+    def test_check_validator_without_a_cache(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = validate_cache.main(["--check-validator", "--spirv-val", sys.executable])
+        self.assertEqual(status, 0)
+        self.assertEqual(output.getvalue().strip(), sys.executable)
+
+    def test_check_validator_reports_missing_tools(self):
+        error = io.StringIO()
+        with mock.patch.object(validate_cache, "resolve_validator", return_value=None), \
+                redirect_stderr(error):
+            self.assertEqual(validate_cache.main(["--check-validator"]), 2)
+        self.assertIn("install spirv-tools", error.getvalue())
+
     def test_valid_cache_passes(self):
         self.write_results([("aaaa", "fragment", "ok")])
         self.write_spv("aaaa")

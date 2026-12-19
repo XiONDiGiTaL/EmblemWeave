@@ -134,6 +134,7 @@ with a generated fefw.ini.
 Requirements
 ------------
 * x86-64 Linux with a Vulkan 1.3 driver (Mesa RADV, NVIDIA or Intel) and SDL3.
+* Install spirv-tools for shader validation, or point SPIRV_VAL at spirv-val.
 * Your own extracted game data: an ExeFS folder, a RomFS folder and control.nacp.
   The ExeFS `main` must be an uncompressed NSO. A ZBIC-compressed `main` (the
   retail file) is decoded once by the launcher's Decode step, and Play reports
