@@ -270,30 +270,32 @@ pub(crate) fn decode_python(ctx: &crate::jobs::Ctx) -> Result<PathBuf, String> {
     Ok(python)
 }
 
-/// A Python the shader extractor can run. It imports `lz4` and `zstandard` while it reads the
-/// dump, and a bare `python3` has neither. The documented venv is used when it is there;
-/// otherwise one is made in the launcher's data folder and the player requirements are
-/// installed into it, so a packaged install with no recompiler can still read the shaders.
+/// Shader preparation also runs prepare_exefs.py, which needs zbic
+/// to decompress main before extracting shaders.
 fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
     fn usable(python: &Path) -> bool {
         Command::new(python)
-            .args(["-I", "-c", "import lz4.block, zstandard"])
+            .args(["-I", "-c", "import lz4.block, zstandard, zbic"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
     }
+    // Reuse the launcher's environment even when Python is missing from PATH.
+    let env = crate::config::Config::dir().map(|data| data.join("tools/pyenv"));
+    if let Some(env) = &env {
+        let python = env.join("bin/python");
+        if usable(&python) {
+            return Ok(python);
+        }
+    }
     let documented = python_for(root)?;
     if usable(&documented) {
         return Ok(documented);
     }
-    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
-    let env = data.join("tools/pyenv");
+    let env = env.ok_or(crate::platform::NO_DATA_DIR)?;
     let python = env.join("bin/python");
-    if usable(&python) {
-        return Ok(python);
-    }
     if !python.is_file() {
         ctx.log(format!(
             "making a Python environment for the shader tools: {}",
@@ -303,7 +305,7 @@ fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
         cmd.arg("-m").arg("venv").arg(&env);
         run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
             format!(
-                "{e}. The shader extractor needs the lz4 and zstandard modules; install python3-venv and try again"
+                "{e}. Shader preparation needs lz4, zstandard and zbic; install python3-venv and try again"
             )
         })?;
     }
@@ -311,12 +313,12 @@ fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
         ctx,
         root,
         &python,
-        &["lz4", "zstandard"],
+        &["lz4", "zstandard", "zbic"],
         "install the shader tools' Python packages",
     )?;
     if !usable(&python) {
         return Err(format!(
-            "{} cannot import lz4 and zstandard even after the install; the shader extractor needs both",
+            "{} cannot import lz4, zstandard and zbic after installation",
             python.display()
         ));
     }
