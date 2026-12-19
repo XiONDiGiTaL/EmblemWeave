@@ -147,6 +147,7 @@ fn install_player_packages(
         let mut cmd = pip_install_command(python, &requirements, fallback, Some(&wheels));
         match run_logged(ctx, label, &mut cmd) {
             Ok(()) => return Ok(()),
+            Err(error) if error == "canceled" || ctx.canceled() => return Err("canceled".into()),
             Err(error) => ctx.log(format!(
                 "{error}; the package's wheels do not fit this Python, so the install uses the package index"
             )),
@@ -191,9 +192,13 @@ fn lifter_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
         let mut cmd = Command::new(&base);
         cmd.arg("-m").arg("venv").arg(&env);
         run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
-            format!(
-                "{e}. The build needs a Python environment it can fill; install python3-venv and try again"
-            )
+            if e == "canceled" {
+                e
+            } else {
+                format!(
+                    "{e}. The build needs a Python environment it can fill; install python3-venv and try again"
+                )
+            }
         })?;
     }
     install_player_packages(
@@ -249,9 +254,13 @@ pub(crate) fn decode_python(ctx: &crate::jobs::Ctx) -> Result<PathBuf, String> {
         let mut cmd = Command::new(&base);
         cmd.arg("-m").arg("venv").arg(&env);
         run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
-            format!(
-                "{e}. The decoder needs a Python environment it can fill; install python3-venv and try again"
-            )
+            if e == "canceled" {
+                e
+            } else {
+                format!(
+                    "{e}. The decoder needs a Python environment it can fill; install python3-venv and try again"
+                )
+            }
         })?;
     }
     install_player_packages(
@@ -314,9 +323,13 @@ fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
         let mut cmd = Command::new(&documented);
         cmd.arg("-m").arg("venv").arg(&env);
         run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
-            format!(
-                "{e}. Shader preparation needs lz4, zstandard and zbic; install python3-venv and try again"
-            )
+            if e == "canceled" {
+                e
+            } else {
+                format!(
+                    "{e}. Shader preparation needs lz4, zstandard and zbic; install python3-venv and try again"
+                )
+            }
         })?;
     }
     install_player_packages(
@@ -696,6 +709,9 @@ fn build_linux_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<(), String
         // A killed publish can leave a truncated single-file binary behind;
         // remove it so the next build does not mistake it for a usable one.
         let _ = std::fs::remove_file(out.join("spirv_harness"));
+        if e == "canceled" || ctx.canceled() {
+            return Err("canceled".into());
+        }
         return Err(format!(
             "building the Linux shader translator failed: {e}. It needs the .NET 10 SDK; check `dotnet --list-sdks`."
         ));
@@ -916,10 +932,14 @@ fn validate_shader_cache(
         .arg("--jobs")
         .arg(shader_jobs().to_string());
     run_logged(ctx, "validate shaders", &mut cmd).map_err(|e| {
-        format!(
-            "{e}; the complete cache validation failed (see {}).",
-            spirv.join("validation-summary.txt").display()
-        )
+        if e == "canceled" || ctx.canceled() {
+            "canceled".to_string()
+        } else {
+            format!(
+                "{e}; the complete cache validation failed (see {}).",
+                spirv.join("validation-summary.txt").display()
+            )
+        }
     })
 }
 
@@ -1105,9 +1125,21 @@ pub fn translate_missing_shaders(
         .arg(shader_jobs().to_string())
         .arg("--no-val");
     let ran = run_logged(ctx, "translate the missing shaders", &mut cmd);
-    let added = absorb_translation(&out, &spirv)?;
+    // A canceled or failed translator can leave partial modules behind. Never copy them
+    // into the live cache, and remove the staging folders on every exit path.
+    if ctx.canceled() || matches!(&ran, Err(e) if e == "canceled" || e == "Build canceled.") {
+        let _ = std::fs::remove_dir_all(&pending);
+        let _ = std::fs::remove_dir_all(&out);
+        return Err("Build canceled.".into());
+    }
+    let absorbed = if ran.is_ok() {
+        absorb_translation(&out, &spirv)
+    } else {
+        Ok(0)
+    };
     let _ = std::fs::remove_dir_all(&pending);
     let _ = std::fs::remove_dir_all(&out);
+    let added = absorbed?;
     ran?;
     ctx.end(
         1,
@@ -3630,14 +3662,7 @@ mod tests {
         ctx.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         let result = handle.join().expect("run_logged thread");
         assert_eq!(result.unwrap_err(), "canceled");
-        let stopped = |pid: u32| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Err(_) => true,
-            Ok(text) => matches!(
-                text.rsplit_once(')')
-                    .and_then(|(_, rest)| rest.split_whitespace().next()),
-                Some("Z") | Some("X") | None
-            ),
-        };
+        let stopped = crate::engine::linux_process_stopped;
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline && !stopped(grandchild) {
             std::thread::sleep(Duration::from_millis(25));

@@ -162,10 +162,18 @@ std::string device_lost_text(const char* where, VkResult r, uint64_t frames) {
     }
     const std::string path = crash_report_path();
     if (!path.empty()) {
-        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        const char* written = path.c_str();
+        if (f == nullptr && path != "fefw_crash.txt") {
+            // The executable may sit on a read-only AppImage/AppDir mount; the launcher
+            // starts the engine in its run folder and reads fefw_crash.txt there.
+            f = std::fopen("fefw_crash.txt", "wb");
+            written = "fefw_crash.txt";
+        }
+        if (f != nullptr) {
             std::fwrite(text.data(), 1, text.size(), f);
             std::fclose(f);
-            NXLOG_E(kTag, "device lost report written to %s", path.c_str());
+            NXLOG_E(kTag, "device lost report written to %s", written);
         }
     }
     log_flush();

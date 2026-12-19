@@ -44,9 +44,11 @@ command-line switches, and [changelog/0.1.48-beta.1.md](changelog/0.1.48-beta.1.
 
 The package ships `fefw.sites` beside the engine so hook-site validation and code-mod site checks stay on. Linux
 builds and shader/tool commands stream their output live and are started as their own process group; Cancel stops the
-whole tree with SIGTERM followed by SIGKILL, and build tools end with the launcher. The POSIX crash handler writes
+whole tree with SIGTERM followed by SIGKILL, and build tools end with the launcher. A canceled shader repair
+discards its staging output instead of copying partial modules into the cache. The POSIX crash handler writes
 `fefw_crash.txt` next to the executable by default, falling back to the working folder (the run folder when started
-by the launcher) on read-only AppImage/AppDir mounts; `[fatal] report_path` in `fefw.ini` points at the run folder.
+by the launcher) on read-only AppImage/AppDir mounts, and the Vulkan device-lost report uses the same fallback;
+`[fatal] report_path` in `fefw.ini` points at the run folder.
 
 ## Handheld launcher and Steam Deck preparation
 

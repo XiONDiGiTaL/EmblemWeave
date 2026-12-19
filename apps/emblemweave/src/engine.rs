@@ -3178,11 +3178,12 @@ enum Either {
 }
 
 /// Stop a process and everything it started. On Windows `taskkill /T` walks the
-/// tree; on Unix the caller starts the child as its own process group leader and
+/// tree; on Linux the caller starts the child as its own process group leader and
 /// this sends SIGTERM, then SIGKILL after a short grace period, to that group and
 /// to every descendant found in `/proc`. A canceled build must not leave ninja and
 /// a core's worth of compiler processes writing into the build folder after the
-/// launcher has moved on.
+/// launcher has moved on. Other Unix targets have no `/proc` scan and signal the
+/// process group only.
 pub(crate) fn kill_tree(pid: u32, log: &mut impl FnMut(String)) {
     if pid == 0 {
         return;
@@ -3199,15 +3200,17 @@ pub(crate) fn kill_tree(pid: u32, log: &mut impl FnMut(String)) {
         cmd.creation_flags(0x0800_0000);
         let _ = cmd.status();
     }
-    #[cfg(unix)]
-    unix_kill_tree(pid, log);
+    #[cfg(target_os = "linux")]
+    linux_kill_tree(pid, log);
+    #[cfg(all(unix, not(target_os = "linux")))]
+    unix_kill_tree_without_proc(pid, log);
 }
 
 /// Whether a pid is still running. A zombie has already exited and only waits to
 /// be reaped, so it counts as stopped; otherwise a canceled build waits out its
 /// whole grace period for children a shell has not collected yet.
-#[cfg(unix)]
-fn unix_process_alive(pid: u32) -> bool {
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_process_alive(pid: u32) -> bool {
     let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return false;
     };
@@ -3220,9 +3223,15 @@ fn unix_process_alive(pid: u32) -> bool {
     )
 }
 
+/// The inverse of [`linux_process_alive`], for waiting loops in the launcher and tests.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_process_stopped(pid: u32) -> bool {
+    !linux_process_alive(pid)
+}
+
 /// Every descendant of `root`, from the parent links in `/proc/<pid>/stat`.
-#[cfg(unix)]
-fn unix_descendants(root: u32) -> Vec<u32> {
+#[cfg(target_os = "linux")]
+fn linux_descendants(root: u32) -> Vec<u32> {
     use std::collections::{HashMap, VecDeque};
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     let Ok(entries) = std::fs::read_dir("/proc") else {
@@ -3264,13 +3273,13 @@ fn unix_descendants(root: u32) -> Vec<u32> {
     out
 }
 
-#[cfg(unix)]
-fn unix_kill_tree(pid: u32, log: &mut impl FnMut(String)) {
+#[cfg(target_os = "linux")]
+fn linux_kill_tree(pid: u32, log: &mut impl FnMut(String)) {
     use std::time::{Duration, Instant};
     if pid > i32::MAX as u32 {
         return;
     }
-    let mut tree = unix_descendants(pid);
+    let mut tree = linux_descendants(pid);
     // Ask the tree to stop first, so tools that handle SIGTERM can remove their
     // temporary files. A negative pid signals the process group that the child
     // leads (process_group(0) at spawn); each pid is signalled too for a
@@ -3286,13 +3295,13 @@ fn unix_kill_tree(pid: u32, log: &mut impl FnMut(String)) {
     }
     let deadline = Instant::now() + Duration::from_millis(600);
     loop {
-        for found in unix_descendants(pid) {
+        for found in linux_descendants(pid) {
             if !tree.contains(&found) {
                 tree.push(found);
             }
         }
-        tree.retain(|&member| unix_process_alive(member));
-        if !unix_process_alive(pid) && tree.is_empty() {
+        tree.retain(|&member| linux_process_alive(member));
+        if !linux_process_alive(pid) && tree.is_empty() {
             break;
         }
         if Instant::now() >= deadline {
@@ -3300,8 +3309,8 @@ fn unix_kill_tree(pid: u32, log: &mut impl FnMut(String)) {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let leftover = if unix_process_alive(pid) { 1 } else { 0 }
-        + tree.iter().filter(|&&p| unix_process_alive(p)).count();
+    let leftover = if linux_process_alive(pid) { 1 } else { 0 }
+        + tree.iter().filter(|&&p| linux_process_alive(p)).count();
     if leftover > 0 {
         // Something ignored SIGTERM or started during the grace period.
         for &member in &tree {
@@ -3320,11 +3329,29 @@ fn unix_kill_tree(pid: u32, log: &mut impl FnMut(String)) {
         // race the still-exiting process when it releases the build folder.
         let deadline = Instant::now() + Duration::from_millis(300);
         while Instant::now() < deadline
-            && (unix_process_alive(pid) || tree.iter().any(|&p| unix_process_alive(p)))
+            && (linux_process_alive(pid) || tree.iter().any(|&p| linux_process_alive(p)))
         {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn unix_kill_tree_without_proc(pid: u32, log: &mut impl FnMut(String)) {
+    use std::time::Duration;
+    if pid > i32::MAX as u32 {
+        return;
+    }
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGTERM);
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+        libc::kill(pid as i32, libc::SIGKILL);
+    }
+    log(format!("canceling: stopped the process group of {pid}"));
 }
 
 type Tail = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
@@ -15612,23 +15639,12 @@ exit /b 0
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod kill_tree_tests {
-    use super::kill_tree;
+    use super::{kill_tree, linux_process_stopped as stopped};
     use std::io::{BufRead as _, BufReader};
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
-
-    fn stopped(pid: u32) -> bool {
-        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Err(_) => true,
-            Ok(text) => matches!(
-                text.rsplit_once(')')
-                    .and_then(|(_, rest)| rest.split_whitespace().next()),
-                Some("Z") | Some("X") | None
-            ),
-        }
-    }
 
     #[test]
     fn cancellation_stops_the_child_and_its_grandchildren() {
