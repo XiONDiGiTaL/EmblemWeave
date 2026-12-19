@@ -71,7 +71,10 @@ Every hex value is an existing `Palette` token in
 - `Config` deserializes an unknown or malformed saved `theme` value to `Xion`
   without rejecting the rest of `config.json`.
 - `logo::texture` caches each image in memory under a stable key and uploads it
-  once. If a theme image ever failed to decode, it falls back to `LOGO_XION`;
+  once with trilinear mipmaps, so the wordmark and emblem stay crisp when drawn
+  much smaller than their source files (the expanded rail wordmark and the
+  18 px header emblem). If a theme image ever failed to decode, it falls back
+  to `LOGO_XION`;
   the assets are compiled in with `include_bytes!`, so a missing file cannot
   expose an old logo at runtime.
 - Switching scheme in Appearance immediately uses that scheme's compiled-in
