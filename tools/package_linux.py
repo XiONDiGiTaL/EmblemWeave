@@ -106,8 +106,11 @@ configuration before every launch.
 
 Diagnostics
 -----------
-* ~/.config/EmblemWeave/play/fefw.log is the engine log.
-* ~/.config/EmblemWeave/play/fefw.ini is the generated run configuration.
+The launcher keeps its data in {{data}}: RECOMPLAUNCHER_DATA when RecompLauncher
+starts it, data/ beside the launcher in portable mode (a fresh extracted copy
+switches to it on first run), or ~/.config/EmblemWeave otherwise. There you
+find play/fefw.log (engine log), play/fefw.ini (generated run configuration)
+and logs/dependencies.log (dependency downloads, commands and errors).
 * EMBLEMWEAVE_LINUX_RUNNER overrides the runner, for example:
     EMBLEMWEAVE_LINUX_RUNNER='"/path/Proton - Experimental/proton" waitforexitandrun' ./EmblemWeave
 
@@ -162,10 +165,14 @@ First run
 
 Diagnostics
 -----------
-* ~/.config/EmblemWeave/play/fefw.log is the engine log.
-* ~/.config/EmblemWeave/logs/dependencies.log records dependency downloads,
-  commands, verification results and errors.
-* ~/.config/EmblemWeave/play/fefw.ini is the generated run configuration.
+The launcher keeps its data in {{data}}: RECOMPLAUNCHER_DATA when RecompLauncher
+starts it, data/ beside the launcher in portable mode (a fresh extracted copy
+switches to it on first run), or ~/.config/EmblemWeave otherwise. There you
+find:
+* play/fefw.log is the engine log.
+* logs/dependencies.log records dependency downloads, commands, verification
+  results and errors.
+* play/fefw.ini is the generated run configuration.
 
 Limitations
 -----------
@@ -469,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     launcher = args.launcher.resolve()
     engine = args.engine.resolve() if args.engine else None
     exe_name = "fefw" if args.native else "fefw.exe"
+    site_name = Path(exe_name).stem.lower() + ".sites"
     exe = engine / "game-build" / "fefw" / "build" / "release" / exe_name if engine else None
     if not launcher.is_file():
         fail(f"the Linux launcher was not found at {launcher}; build it with `cargo build -p emblemweave --release --target x86_64-unknown-linux-gnu`")
@@ -515,6 +523,17 @@ def main(argv: list[str] | None = None) -> int:
         ):
             if not (engine / rel).is_file():
                 fail(f"native engine package requires {rel} under {engine}")
+        # The engine reads its hook-site list from `<exe>.sites` next to the executable. Without it the
+        # runtime logs that the sites behind its frame-rate fixes cannot be checked and code-mod site
+        # checks stay off. A release folder can carry the file; a rebuild output often does not, so the
+        # engine checkout's authoritative list under recomp/games/fefw is the fallback.
+        if not (exe.parent / site_name).is_file() and not (
+            engine / "recomp" / "games" / "fefw" / "main.sites"
+        ).is_file():
+            fail(
+                f"native engine package requires the hook-site list: put {site_name} next to "
+                f"{exe_name} or keep recomp/games/fefw/main.sites in the engine checkout"
+            )
     if exe is not None:
         if args.native and head_bytes(exe, 4) != b"\x7fELF":
             fail(
@@ -581,8 +600,10 @@ def main(argv: list[str] | None = None) -> int:
         # not release files. The native engine is one ELF file, but a build can
         # also drop shared objects beside it, so both kinds travel.
         release = exe.parent
+        release_stage = (
+            stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release"
+        )
         wanted_suffixes = (".so", ".json") if args.native else (".dll", ".json")
-        site_name = Path(exe_name).stem.lower() + ".sites"
         for item in sorted(release.iterdir()):
             if not item.is_file():
                 continue
@@ -601,8 +622,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
         copy_tree(
             release / "fonts",
-            stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fonts",
+            release_stage / "fonts",
         )
+        if args.native and not (release_stage / site_name).is_file():
+            source_sites = engine / "recomp" / "games" / "fefw" / "main.sites"
+            if source_sites.is_file():
+                stage_file(source_sites, release_stage / site_name, 0o644)
 
         if args.native:
             # A native package can build the game on the player's machine, so it carries what that build
@@ -781,6 +806,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.native:
             required.append(f"{top}/engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness")
             required.append(f"{top}/engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh")
+            required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{site_name}")
         for name in wheel_names:
             required.append(f"{top}/engine/fefw-recomp/wheels/{name}")
     command = [sys.executable, str(VERIFY), str(archive)]

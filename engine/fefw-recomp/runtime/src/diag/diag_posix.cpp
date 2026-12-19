@@ -15,8 +15,10 @@
 // Explicitly absent, each with the reason:
 //   * crash_install: no vectored/SEH chain exists. A POSIX signal handler (SEGV/BUS/ILL/FPE/ABRT) is installed instead; it writes
 //     "HOST EXCEPTION (signal N)", the hint, the recent files and the host frames to the report path and exits with the configured
-//     code. The report names the faulting host address and fault address, prints the guest registers when a Ctx is registered, and
-//     appends host frames as addresses plus module offsets (execinfo); symbolize them with addr2line. It has no symbol table of its own.
+//     code. The default report path matches Windows (<exe>_crash.txt next to the executable), falling back to fefw_crash.txt in
+//     the working folder when the executable's folder is read-only. The report names the faulting host address and fault address,
+//     prints the guest registers when a Ctx is registered, and appends host frames as addresses plus module offsets (execinfo);
+//     symbolize them with addr2line. It has no symbol table of its own.
 //   * symbols_load_map / symbols_map_path: the input is link.exe's /MAP format. Nothing produces it on Linux, so no map is loaded
 //     (0 symbols) and the path is "".
 //   * prof_sampler_*: the `[prof] sample_hz` profiler needs a stack walker; it does nothing, and prof_sampler_running stays false.
@@ -108,6 +110,10 @@ std::string g_zstd_error;
 // crash_install/set_hint. The memory hint has a slot of its own, as on Windows: a heap-commit failure is a more direct
 // cause than a setup hint, and setting or clearing one must not erase the other.
 char g_report_path[1024] = {};
+// When the default report path is next to an executable on a read-only mount (an AppImage
+// or a RecompLauncher AppDir), the handler writes the same report into the working folder
+// instead; the launcher starts the engine in its run folder and looks for the file there.
+bool g_report_fallback = false;
 char g_hint[512] = {};
 char g_mem_hint[256] = {};
 int g_exit_code = 4;
@@ -173,7 +179,10 @@ void on_signal(int sig, siginfo_t* info, void* context) {
         write_host_frames(STDERR_FILENO);
     }
     if (g_report_path[0] != '\0' && n > 0) {
-        const int fd = ::open(g_report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        int fd = ::open(g_report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd < 0 && g_report_fallback) {
+            fd = ::open("fefw_crash.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        }
         if (fd >= 0) {
             write_all(fd, buf, static_cast<size_t>(n < static_cast<int>(sizeof buf) ? n : sizeof buf - 1));
             write_host_frames(fd);
@@ -307,11 +316,29 @@ std::string diag_last_zstd_error() {
     return g_zstd_error;
 }
 
+// The Windows handler defaults to <exe path without extension>_crash.txt next to the
+// executable. Match that on POSIX instead of writing no file: the launcher's crash
+// reporting looks for fefw_crash.txt beside the executable or in the run folder.
+std::string default_crash_report_path() {
+    std::string p = platform::module_path();
+    const size_t slash = p.find_last_of("\\/");
+    const size_t dot = p.find_last_of('.');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) p.erase(dot);
+    return p + "_crash.txt";
+}
+
 void crash_install(const CrashOptions& opt) {
     g_terminate = opt.terminate;
     g_exit_code = static_cast<int>(opt.exit_code);
     g_report_path[0] = '\0';
-    if (opt.report_path != nullptr && opt.report_path[0] != '\0') {
+    g_report_fallback = false;
+    if (opt.report_path == nullptr) {
+        const std::string path = default_crash_report_path();
+        if (!path.empty()) {
+            std::snprintf(g_report_path, sizeof g_report_path, "%s", path.c_str());
+            g_report_fallback = true;
+        }
+    } else if (opt.report_path[0] != '\0') {
         std::snprintf(g_report_path, sizeof g_report_path, "%s", opt.report_path);
     }
     static bool installed = false;

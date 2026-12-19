@@ -352,21 +352,88 @@ pub fn is_native_exe(path: &Path) -> bool {
         && magic == *b"\x7fELF"
 }
 
+/// Copy one child output stream into the job log, one line at a time, on its own
+/// thread so a long build cannot fill the pipe while the waiter polls for cancel.
+fn log_reader<R: std::io::Read + Send + 'static>(
+    pipe: R,
+    ctx: crate::jobs::Ctx,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        use std::io::BufRead as _;
+        for line in std::io::BufReader::new(pipe).lines() {
+            let Ok(line) = line else { break };
+            if !line.trim().is_empty() {
+                ctx.log(line);
+            }
+        }
+    })
+}
+
+/// Run one build or tool command with its output streamed to the job log while it
+/// runs, so a long configure, compile or download shows live progress and Cancel
+/// stops the whole process tree immediately instead of after the command ends.
 fn run_logged(ctx: &crate::jobs::Ctx, label: &str, cmd: &mut Command) -> Result<(), String> {
+    if ctx.canceled() {
+        return Err("canceled".into());
+    }
     ctx.log(format!("{label}: {cmd:?}"));
-    let out = cmd.output().map_err(|e| format!("{label}: {e}"))?;
-    for line in String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .chain(String::from_utf8_lossy(&out.stderr).lines())
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
     {
-        if !line.trim().is_empty() {
-            ctx.log(line);
+        use std::os::unix::process::CommandExt as _;
+        // Own process group: kill_tree sends its signal to the group and to every
+        // descendant, so cmake, ninja and the compiler processes stop together.
+        cmd.process_group(0);
+        #[cfg(target_os = "linux")]
+        unsafe {
+            cmd.pre_exec(|| {
+                // If the launcher exits mid-command, stop the command with it.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
         }
     }
-    if out.status.success() {
+    let mut child = cmd.spawn().map_err(|e| format!("{label}: {e}"))?;
+    let mut readers = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        readers.push(log_reader(out, ctx.clone()));
+    }
+    if let Some(err) = child.stderr.take() {
+        readers.push(log_reader(err, ctx.clone()));
+    }
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if ctx.canceled() {
+                    crate::engine::kill_tree(child.id(), &mut |m| ctx.log(m));
+                    let _ = child.wait();
+                    for reader in readers {
+                        let _ = reader.join();
+                    }
+                    return Err("canceled".into());
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                for reader in readers {
+                    let _ = reader.join();
+                }
+                return Err(format!("{label}: waiting failed: {e}"));
+            }
+        }
+    };
+    for reader in readers {
+        let _ = reader.join();
+    }
+    if status.success() {
         Ok(())
     } else {
-        Err(format!("{label} failed with {}", out.status))
+        Err(format!("{label} failed with {status}"))
     }
 }
 
@@ -2011,6 +2078,7 @@ fn ensure_run_config_with(
          [upscale]\nmode = off\n\
          [dlss]\nupscaler = auto\n\
          [diag]\nwatchdog_seconds = 30\n\
+         [fatal]\nreport_path = {}\n\
          [fefw]\nfps60 = 1\n\
          [memory]\nheap_import_private = {}\n\
          [engine]\nbuilt_by = {}\n",
@@ -2025,6 +2093,7 @@ fn ensure_run_config_with(
         dlc_exclude,
         style(&spirv_cache),
         style(&bc7_cache_dir(root)),
+        style(&dir.join("fefw_fatal.txt")),
         if memory_private { 1 } else { 0 },
         env!("CARGO_PKG_VERSION"),
     );
@@ -2110,6 +2179,15 @@ fn rewrite_ini_paths_with(
         "memory",
         "heap_import_private",
         if memory_private { "1" } else { "0" },
+    );
+    // The POSIX runtime's default fatal-report path is beside the executable, which is
+    // read-only inside an AppImage or RecompLauncher AppDir. Keep the report in the run
+    // folder where the launcher's crash reporting reads it.
+    text = set_ini_key(
+        &text,
+        "fatal",
+        "report_path",
+        &style(&dir.join("fefw_fatal.txt")),
     );
     std::fs::write(&ini, text).map_err(|e| format!("writing {}: {e}", ini.display()))
 }
@@ -3309,6 +3387,13 @@ mod tests {
         assert!(text.contains(&format!("exefs = Z:{}", dump.join("exefs").display())));
         assert!(!text.contains("C:/old/exefs"));
         assert!(text.contains("mods = Z:"));
+        assert!(
+            text.contains(&format!(
+                "report_path = Z:{}",
+                run.join("fefw_fatal.txt").display()
+            )),
+            "the fatal report stays in the run folder: {text}"
+        );
     }
 
     /// A retail dump's `main` is ZBIC-compressed and the native NSO loader refuses it, so the run configuration names
@@ -3334,6 +3419,18 @@ mod tests {
         assert!(
             text.contains(&format!("main = {}", prepared.display())),
             "the ini names the uncompressed main: {text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "[fatal]\nreport_path = {}",
+                run.join("fefw_fatal.txt").display()
+            )),
+            "the fatal report lands in the run folder: {text}"
+        );
+        assert_eq!(
+            text.matches("report_path = ").count(),
+            1,
+            "one fatal key: {text}"
         );
 
         // Play rewrites the ini on every launch: the key must not be added twice.
@@ -3507,5 +3604,47 @@ mod tests {
         );
         assert!(ini_dirs(&proton_ini).contains(&dlc));
         assert!(retained.is_file(), "the excluded pack remains on disk");
+    }
+
+    #[test]
+    fn run_logged_streams_output_and_cancels_the_whole_command_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("sleep.pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", pidfile.display());
+        let ctx = crate::jobs::console(&["build"]);
+        let worker_ctx = ctx.clone();
+        let handle = std::thread::spawn(move || {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", &script]);
+            run_logged(&worker_ctx, "test command", &mut cmd)
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut grandchild = String::new();
+        while Instant::now() < deadline && grandchild.is_empty() {
+            grandchild = std::fs::read_to_string(&pidfile).unwrap_or_default();
+            if grandchild.is_empty() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let grandchild: u32 = grandchild.trim().parse().expect("sleep pid written");
+        ctx.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let result = handle.join().expect("run_logged thread");
+        assert_eq!(result.unwrap_err(), "canceled");
+        let stopped = |pid: u32| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(text) => matches!(
+                text.rsplit_once(')')
+                    .and_then(|(_, rest)| rest.split_whitespace().next()),
+                Some("Z") | Some("X") | None
+            ),
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !stopped(grandchild) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            stopped(grandchild),
+            "grandchild {grandchild} survived cancellation"
+        );
     }
 }

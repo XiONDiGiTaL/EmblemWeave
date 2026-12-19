@@ -415,6 +415,8 @@ if(NXRT_BUILD_TESTS)
         # its group on Windows even though the group name is read from the source at configure time. Without this the two
         # entries below run a group that does not exist and CTest reports "no test matches 'svc_audio_sdl'".
         list(FILTER NXRT_GROUPS EXCLUDE REGEX "^svc_audio_sdl$")
+        # tests/test_posix_crash.cpp is under `#ifndef _WIN32`, so its group is registered on POSIX only.
+        list(FILTER NXRT_GROUPS EXCLUDE REGEX "^posix_crash$")
     endif()
     foreach(g ${NXRT_GROUPS})
         add_test(NAME ${g} COMMAND nxrt_tests ${g} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")

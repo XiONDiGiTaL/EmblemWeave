@@ -149,6 +149,8 @@ class PackageLinuxTests(unittest.TestCase):
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
             (engine / "tools/shaders/scripts").mkdir(parents=True)
             (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
+            (engine / "recomp/games/fefw").mkdir(parents=True)
+            (engine / "recomp/games/fefw/main.sites").write_text("site 0x1000 0x0\n")
             out = base / "out"
             result = subprocess.run(
                 [
@@ -235,6 +237,8 @@ class PackageLinuxTests(unittest.TestCase):
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
             (engine / "tools/shaders/scripts").mkdir(parents=True)
             (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
+            (engine / "recomp/games/fefw").mkdir(parents=True)
+            (engine / "recomp/games/fefw/main.sites").write_text("site 0x1000 0x0\n")
             wheels = base / "wheels"
             wheels.mkdir()
             (wheels / "capstone-5.0.9-py3-none-any.whl").write_bytes(b"wheel")
@@ -295,6 +299,75 @@ class PackageLinuxTests(unittest.TestCase):
             )
             self.assertNotEqual(refused.returncode, 0, refused.stdout)
             self.assertIn("--native", refused.stderr)
+
+    def test_native_package_ships_the_hook_site_list_next_to_the_engine(self):
+        """fefw.sites lets the runtime check its hook sites and code-mod sites; never ship without it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            engine = base / "engine"
+            release = engine / "game-build" / "fefw" / "build" / "release"
+            release.mkdir(parents=True)
+            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            shader = engine / "tools/shaders/prebuilt/linux-x64"
+            shader.mkdir(parents=True)
+            (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
+            (engine / "tools/shaders/scripts").mkdir(parents=True)
+            (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
+
+            def pack(out: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(SCRIPT),
+                        "--version",
+                        "9.9.9",
+                        "--native",
+                        "--launcher",
+                        str(launcher),
+                        "--engine",
+                        str(engine),
+                        "--out-dir",
+                        str(out),
+                        "--source-tree",
+                        str(source),
+                    ],
+                    cwd=ROOT,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+
+            # Neither the release folder nor the engine checkout has the list: refuse to build a
+            # package whose engine would silently run with hook-site validation and mod sites off.
+            missing = pack(base / "missing")
+            self.assertNotEqual(missing.returncode, 0, missing.stdout)
+            self.assertIn("hook-site list", missing.stderr)
+
+            site_path = (
+                "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw.sites"
+            )
+            fallback = engine / "recomp" / "games" / "fefw" / "main.sites"
+            fallback.parent.mkdir(parents=True)
+            fallback.write_text("fallback-site 0x1000 0x0\n", encoding="utf-8")
+            out = base / "fallback-out"
+            result = pack(out)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with tarfile.open(out / "EmblemWeave-v9.9.9-linux-x64.tar.gz") as tar:
+                self.assertEqual(tar.extractfile(site_path).read(), fallback.read_bytes())
+                readme = tar.extractfile("EmblemWeave-v9.9.9-linux-x64/README-LINUX.txt").read().decode()
+            self.assertIn("RECOMPLAUNCHER_DATA", readme)
+            self.assertIn("data/ beside the launcher", readme)
+
+            # A release folder that already carries fefw.sites is the source the build produced.
+            (release / "fefw.sites").write_text("release-site 0x2000 0x0\n", encoding="utf-8")
+            out2 = base / "release-out"
+            result2 = pack(out2)
+            self.assertEqual(result2.returncode, 0, result2.stdout + result2.stderr)
+            with tarfile.open(out2 / "EmblemWeave-v9.9.9-linux-x64.tar.gz") as tar:
+                self.assertEqual(tar.extractfile(site_path).read(), b"release-site 0x2000 0x0\n")
 
     def test_launcher_only_archive_says_the_engine_is_missing(self):
         """CI on Linux cannot build the Windows engine; that package must say so."""

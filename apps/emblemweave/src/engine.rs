@@ -2918,6 +2918,22 @@ fn run_env(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        // Its own process group, so a cancel can stop the whole build tree and not
+        // only the first process. build_native and run_logged do the same on Linux.
+        cmd.process_group(0);
+        #[cfg(target_os = "linux")]
+        unsafe {
+            cmd.pre_exec(|| {
+                // If the launcher exits while this step is running, take the step down
+                // with it instead of leaving it compiling into the build folder.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+    }
     let command = format!("{program} {}", args.join(" "));
     let started = std::time::Instant::now();
     ctx.log(format!("> {command}"));
@@ -3161,25 +3177,154 @@ enum Either {
     Err(std::process::ChildStderr),
 }
 
-/// Stop a process and everything it started. `taskkill /T` walks the tree, so a
-/// canceled build does not leave ninja and a core's worth of `clang-cl` writing
-/// into the build folder after the launcher has moved on.
-fn kill_tree(pid: u32, log: &mut impl FnMut(String)) {
+/// Stop a process and everything it started. On Windows `taskkill /T` walks the
+/// tree; on Unix the caller starts the child as its own process group leader and
+/// this sends SIGTERM, then SIGKILL after a short grace period, to that group and
+/// to every descendant found in `/proc`. A canceled build must not leave ninja and
+/// a core's worth of compiler processes writing into the build folder after the
+/// launcher has moved on.
+pub(crate) fn kill_tree(pid: u32, log: &mut impl FnMut(String)) {
     if pid == 0 {
         return;
     }
     log(format!("canceling: stopping the process tree of {pid}"));
-    let mut cmd = Command::new("taskkill");
-    cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
     #[cfg(windows)]
     {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
+        let _ = cmd.status();
     }
-    let _ = cmd.status();
+    #[cfg(unix)]
+    unix_kill_tree(pid, log);
+}
+
+/// Whether a pid is still running. A zombie has already exited and only waits to
+/// be reaped, so it counts as stopped; otherwise a canceled build waits out its
+/// whole grace period for children a shell has not collected yet.
+#[cfg(unix)]
+fn unix_process_alive(pid: u32) -> bool {
+    let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some((_, rest)) = text.rsplit_once(')') else {
+        return false;
+    };
+    !matches!(
+        rest.trim_start().chars().next(),
+        Some('Z') | Some('X') | None
+    )
+}
+
+/// Every descendant of `root`, from the parent links in `/proc/<pid>/stat`.
+#[cfg(unix)]
+fn unix_descendants(root: u32) -> Vec<u32> {
+    use std::collections::{HashMap, VecDeque};
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // The command name is parenthesised and can contain spaces and parens, so
+        // split after the last ')': state, then ppid.
+        let Some((_, rest)) = text.rsplit_once(')') else {
+            continue;
+        };
+        let Some(ppid) = rest
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        children.entry(ppid).or_default().push(pid);
+    }
+    let mut out = Vec::new();
+    let mut queue = VecDeque::from([root]);
+    while let Some(parent) = queue.pop_front() {
+        if let Some(kids) = children.get(&parent) {
+            for &kid in kids {
+                if kid != root && !out.contains(&kid) {
+                    out.push(kid);
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn unix_kill_tree(pid: u32, log: &mut impl FnMut(String)) {
+    use std::time::{Duration, Instant};
+    if pid > i32::MAX as u32 {
+        return;
+    }
+    let mut tree = unix_descendants(pid);
+    // Ask the tree to stop first, so tools that handle SIGTERM can remove their
+    // temporary files. A negative pid signals the process group that the child
+    // leads (process_group(0) at spawn); each pid is signalled too for a
+    // descendant that moved to another group.
+    for &member in &tree {
+        unsafe {
+            libc::kill(member as i32, libc::SIGTERM);
+        }
+    }
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGTERM);
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + Duration::from_millis(600);
+    loop {
+        for found in unix_descendants(pid) {
+            if !tree.contains(&found) {
+                tree.push(found);
+            }
+        }
+        tree.retain(|&member| unix_process_alive(member));
+        if !unix_process_alive(pid) && tree.is_empty() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let leftover = if unix_process_alive(pid) { 1 } else { 0 }
+        + tree.iter().filter(|&&p| unix_process_alive(p)).count();
+    if leftover > 0 {
+        // Something ignored SIGTERM or started during the grace period.
+        for &member in &tree {
+            unsafe {
+                libc::kill(member as i32, libc::SIGKILL);
+            }
+        }
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+        log(format!(
+            "canceling: {leftover} process(es) in the tree of {pid} ignored SIGTERM and were killed"
+        ));
+        // Wait briefly for the kernel to tear them down, so the caller does not
+        // race the still-exiting process when it releases the build folder.
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < deadline
+            && (unix_process_alive(pid) || tree.iter().any(|&p| unix_process_alive(p)))
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 type Tail = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
@@ -4324,6 +4469,20 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     // An empty dir is what the engine reads as "no add-on content"; it never falls back to scanning the working folder.
     let dlc = run.dlc.as_ref().map(|p| fwd(p)).unwrap_or_default();
     let dlc_exclude = run.dlc_exclude.join(",");
+    // The POSIX runtime writes its fatal report beside the executable by default, which is a
+    // read-only mount when the launcher is an AppImage or RecompLauncher AppDir. Name the run
+    // folder so the report lands where the launcher looks for it.
+    #[cfg(target_os = "linux")]
+    let fatal_report = format!(
+        "[fatal]\nreport_path = {}\n",
+        fwd(&run
+            .mods
+            .parent()
+            .unwrap_or(run.save_dir.as_path())
+            .join("fefw_fatal.txt"))
+    );
+    #[cfg(not(target_os = "linux"))]
+    let fatal_report = String::new();
     #[cfg(target_os = "linux")]
     let (shader_cache, bc7_cache) = (
         crate::linux::shader_paths(root).1,
@@ -4343,6 +4502,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
          [upscale]\nmode = off\n\
          [dlss]\nupscaler = auto\n\
          [diag]\nwatchdog_seconds = 30\n\
+         {fatal_report}\
          [fefw]\nfps60 = 1\n\
          [engine]\nbuilt_by = {}\npacked_nup = 1\n",
         fwd(&run.exefs),
@@ -8418,7 +8578,10 @@ fn write_settings(
     }
     let mut desired = desired_values(g, a);
     desired.extend(crate::performance::values(p));
-    if crate::config::LANGUAGES.iter().any(|(tag, _)| *tag == language) {
+    if crate::config::LANGUAGES
+        .iter()
+        .any(|(tag, _)| *tag == language)
+    {
         // Older launchers defaulted to en-US without writing it. On upgrade,
         // keep an existing F1 choice until the player changes Game Setup.
         if language == "en-US" {
@@ -12256,6 +12419,12 @@ add_dependencies(lift probe)
         assert!(ini.contains("[upscale]\nmode = off"));
         // A dump with no add-on content must not make the engine scan a default folder.
         assert!(ini.contains("[aoc]\ndir = \n"));
+        // The fixture uses Windows-style paths on Linux too, where `C:\\play\\mods` has no `/`
+        // parent; the real-path form is covered by the linux::tests run-configuration tests.
+        #[cfg(target_os = "linux")]
+        assert!(ini.contains("[fatal]\nreport_path ="), "{ini}");
+        #[cfg(target_os = "linux")]
+        assert!(ini.contains("fefw_fatal.txt"), "{ini}");
     }
 
     #[test]
@@ -15440,5 +15609,60 @@ exit /b 0
         assert!(text.contains("carried_by = 0.1.48"), "{text}");
         assert!(text.contains("built_by = 0.1.42"), "{text}");
         assert!(!text.contains("E:/EmblemWeave"), "{text}");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod kill_tree_tests {
+    use super::kill_tree;
+    use std::io::{BufRead as _, BufReader};
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+
+    fn stopped(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(text) => matches!(
+                text.rsplit_once(')')
+                    .and_then(|(_, rest)| rest.split_whitespace().next()),
+                Some("Z") | Some("X") | None
+            ),
+        }
+    }
+
+    #[test]
+    fn cancellation_stops_the_child_and_its_grandchildren() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo $!; wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        cmd.process_group(0);
+        let mut child = cmd.spawn().expect("start sh");
+        let mut reader = BufReader::new(child.stdout.take().expect("stdout"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read grandchild pid");
+        let grandchild: u32 = line.trim().parse().expect("grandchild pid");
+        assert!(
+            std::path::Path::new(&format!("/proc/{grandchild}")).exists(),
+            "the test grandchild did not start"
+        );
+
+        let mut messages = Vec::new();
+        kill_tree(child.id(), &mut |m| messages.push(m));
+        let status = child.wait().expect("reap child");
+        assert!(!status.success(), "the canceled shell exited cleanly");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && !stopped(grandchild) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            stopped(grandchild),
+            "grandchild {grandchild} survived cancellation"
+        );
+        assert!(
+            messages.iter().any(|m| m.contains("process tree of")),
+            "{messages:?}"
+        );
     }
 }
