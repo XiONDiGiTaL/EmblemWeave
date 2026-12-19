@@ -534,8 +534,9 @@ fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
 // ---------------------------------------------------------------------------
 
 /// The Linux Requirements page. Every dependency has its own row with a purpose, classification, detected version,
-/// minimum, update state, install state and action button. Install, update and repair run asynchronously in the
-/// background with progress, verification, rollback and full logging; no terminal window is opened.
+/// minimum, update state, install state and, where the launcher can act on it, an Install, Update or Repair button.
+/// Install, update and repair run asynchronously in the background with progress, verification, rollback and full
+/// logging; no terminal window is opened.
 #[cfg(target_os = "linux")]
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     use crate::dep_manager::{self, Need, Row as DepRow};
@@ -793,6 +794,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         (
             "Conditional build tools (only for rebuilding the engine from source)",
             Need::Conditional,
+        ),
+        (
+            "Development-only tools (source development and packaging; not needed to run EmblemWeave)",
+            Need::DevOnly,
         ),
     ] {
         let group: Vec<&DepRow> = rows.iter().filter(|r| r.dep.need == need).collect();

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +57,7 @@ class AppDirTests(unittest.TestCase):
         self.assertTrue(os.access(apprun, os.X_OK))
         text = apprun.read_text(encoding="utf-8")
         self.assertIn('unset APPIMAGE', text)
+        self.assertIn('EMBLEMWAVE_APPIMAGE_MOUNTED=1', text)
         self.assertIn('APPDIR="${APPDIR:-$SELF_DIR}"', text)
         self.assertIn('OWD="${OWD:-$PWD}"', text)
         self.assertIn('ARGV0="${ARGV0:-AppRun}"', text)
@@ -70,6 +72,26 @@ class AppDirTests(unittest.TestCase):
             self.assertFalse(os.path.isabs(os.readlink(link)))
         self.assertEqual(info["launcher"], "usr/bin/emblemweave")
         self.assertEqual(info["apprun"], "AppRun")
+
+    def test_apprun_marks_a_mounted_launch_and_hides_appimage_from_the_app(self):
+        pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        launcher = self.appdir / "usr" / "bin" / "emblemweave"
+        launcher.write_text(
+            '#!/bin/sh\nprintf "%s|%s|%s|%s|%s\\n" "${APPIMAGE-unset}" "${EMBLEMWAVE_APPIMAGE_MOUNTED-unset}" "$APPDIR" "$OWD" "$ARGV0"\n',
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+        other = self.root / "somewhere-else"
+        other.mkdir()
+        clean = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "EMBLEMWAVE_APPIMAGE_MOUNTED", "APPDIR", "OWD", "ARGV0")}
+        mounted = dict(clean, APPIMAGE="/tmp/.mount_EmblemX/EmblemWeave.AppImage")
+        done = subprocess.run([str(self.appdir / "AppRun")], cwd=other, env=mounted, text=True, capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), f"unset|1|{self.appdir}|{other}|AppRun")
+        unpacked = {k: v for k, v in clean.items() if k not in ("APPIMAGE", "EMBLEMWAVE_APPIMAGE_MOUNTED")}
+        done = subprocess.run([str(self.appdir / "AppRun")], cwd=other, env=unpacked, text=True, capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), f"unset|unset|{self.appdir}|{other}|AppRun")
 
     def test_desktop_entry_names_the_binary_apprun_puts_on_path(self):
         pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")

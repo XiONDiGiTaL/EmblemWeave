@@ -19,12 +19,17 @@ cd /tmp
 env -u APPIMAGE ~/EmblemWeave/AppRun
 ```
 
-`AppRun` works when the folder is moved. It sets `APPDIR`, keeps `OWD` and `ARGV0`, unsets `APPIMAGE`, and starts
+`AppRun` works when the folder is moved. It sets `APPDIR`, keeps `OWD` and `ARGV0`, records whether the AppImage
+runtime started it (a mount marker used only by the self-update guard) before it unsets `APPIMAGE`, and starts
 `usr/bin/emblemweave`. No path from the original AppImage file or mount point is used.
 
 RecompLauncher installs the AppImage by unpacking it and starting `AppRun` with `RECOMPLAUNCHER=1` and
 `RECOMPLAUNCHER_DATA={data}`. The launcher then keeps settings, saves, logs, caches and managed tools in `{data}`
 (caches under `{data}/cache`), leaves updates to RecompLauncher, and does not write into the AppImage mount.
+
+A mounted AppImage and an unpacked AppDir do not self-update and do not install a desktop entry: their update card
+shows the releases page instead, because the in-place updater expects the tarball layout. Update them by replacing
+the package (or through RecompLauncher). The tarball and an ordinary independent install keep the in-place updater.
 
 ### Tarball (backup format)
 
@@ -38,10 +43,13 @@ The tarball has the same layout, desktop files, `recomplauncher.json`, offline w
 
 ### After the first start
 
-Open **Requirements** in the launcher. Press **Install All Required** for anything missing. Each row has its own
-**Install**, **Update** or **Repair** button, a **Recheck installed dependencies** button and expandable **View
-diagnostic details**. Operations run in the background with progress and an outcome panel; full output goes to
-`{data}/logs/dependencies.log` (`~/.config/EmblemWeave/logs/dependencies.log` for an independent install).
+Open **Requirements** in the launcher. Press **Install All Required** for anything missing. Each row shows its
+state and version; missing, outdated or broken launcher-managed dependencies have their own **Install**, **Update**
+or **Repair** button (a working managed dependency offers **Repair**), while satisfied system rows and manual rows
+show no action button. Every row has expandable **View diagnostic details**, and the page has **Recheck installed
+dependencies** and a **Retry** button after a failure. Operations run in the background with progress and an outcome
+panel; full output goes to `{data}/logs/dependencies.log` (`~/.config/EmblemWeave/logs/dependencies.log` for an
+independent install).
 
 No terminal window opens. Launcher-managed tools install for the current user and need no password. A system package
 uses the distribution's package manager with non-interactive arguments and the desktop's polkit authorization
@@ -53,17 +61,18 @@ dialog.
 | --- | --- | --- | --- |
 | Python 3.10+ with `venv`/`ensurepip` | Required | Launcher's shader and game-preparation tools; source builds | Detected on PATH. Installed from the distribution's package manager when missing (Debian/Ubuntu also need `python3-venv`). |
 | Python packages: capstone, lz4, zbic, zstandard | Required | Decoding the game, shader preparation, source builds | Installed into a launcher-managed environment at `{data}/tools/pyenv`. Bundled wheels are verified against `SHA256SUMS`; if they do not fit the installed Python, pip installs from PyPI over HTTPS. A system Python that already imports all four is reused. |
-| `spirv-val` (SPIRV-Tools, minimum 1.4.290 or 2023.1+) | Required | Shader validation before the engine loads shaders | Accepted from `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, `{data}/tools/spirv-tools` or PATH. Install downloads the official Arch Linux `spirv-tools` package, verifies its signature with `pacman-key --verify`, extracts only `spirv-val` and `libSPIRV-Tools`, checks the staged binary, then swaps it in. On distributions without `pacman-key`, the system package is offered instead. |
+| `spirv-val` (SPIRV-Tools, minimum 1.4.290 or 2023.1+) | Required | Shader validation before the engine loads shaders | Accepted from `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, `{data}/tools/spirv-tools` or PATH. Install downloads the official Arch Linux `spirv-tools` package, verifies its signature with `pacman-key --verify`, extracts only `spirv-val` and `libSPIRV-Tools`, checks the staged binary, then swaps it in. On distributions without `pacman-key`, the system package is offered instead. A broken `SPIRV_VAL`/`NXRT_SPIRV_VAL` override is reported, but a working launcher-managed or PATH validator is still used, so a bad override never blocks **Install All Required**. |
 | Shader translator (`spirv_harness`) | Required | Translating the game's shaders to SPIR-V | Bundled in the package at `engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness`. No download; a missing copy means an incomplete package. |
 | Vulkan loader (`libvulkan.so.1`) | Required | Finding the GPU driver | Detected in the standard library folders. Install uses the distribution's package manager (for example `vulkan-icd-loader`, `libvulkan1`). |
 | Vulkan 1.3 graphics driver (Mesa RADV, Intel ANV, NVIDIA) | Required | Rendering | **Manual.** Detected from `/usr/share/vulkan/icd.d`, `/etc/vulkan/icd.d` and the user ICD folder. The launcher reports the driver's API version and explains what to install; it never installs or replaces GPU drivers. |
 | Khronos Vulkan validation layer | Optional | Diagnosing rendering problems | Installed only on request: the launcher downloads the distribution package without root, checks Arch packages against the pacman keyring, and extracts only the layer manifest and library into the current user's Vulkan layer folder. Existing system files are never changed. Not part of Install All Required. |
 | bash 4+, clang/clang++ 16+, CMake 3.20+, Ninja 1.10+ | Conditional | Rebuilding the native engine from source | Listed separately and never installed by Install All Required. Install uses the system package manager with polkit authorization. The packaged engine runs without them. |
 | glibc 2.43+, SDL3, X11/Wayland, audio stack (PipeWire/PulseAudio/ALSA), fontconfig | Host runtime | Running the launcher and engine | Supplied by the host. SDL3 is linked into the engine; `libstdc++.so.6` and `libgcc_s.so.1` are bundled in the AppImage and present on the host for the tarball. No graphics, audio, or libc libraries are bundled. |
-| FFmpeg (`upscalers/ffmpeg`) | Optional | AV1 movie decoding | User-supplied optional folder; not needed for play. Not installed automatically. |
-| Unicorn Engine (Python) | Development only | Independent CPU verification tests | Not required by end users. |
-| Rust toolchain, Git, Python build tools, appimagetool/runtime | Development/packaging only | Building the launcher, engine and AppImage | Not required by end users. appimagetool and the AppImage runtime are verified against pinned SHA-256 digests before use. |
-| .NET 10 SDK | Development only | Rebuilding the shader translator from source | Not needed by end users; the release carries the prebuilt translator. |
+| Git | Development only | Source checkouts, packaging and release tools | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. Not needed to run EmblemWeave. |
+| Rust toolchain (cargo, rustc) | Development only | Building the launcher from source | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. |
+| .NET SDK 10 | Development only | Rebuilding the shader translator from source | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. The release carries the prebuilt translator. |
+| Unicorn Engine (Python) | Development only | Independent CPU verification tests | Shown under Development-only tools; detected through Python, never installed or updated by the launcher. Not needed to play or build the game. |
+| User-supplied extras: FFmpeg (`upscalers/ffmpeg`), Python build tools, appimagetool/runtime for packaging | Not in the launcher inventory | Optional AV1 movie decoding; building release artifacts | FFmpeg is an optional folder you supply and is not needed for play. Packaging tools are for maintainers only; appimagetool and the AppImage runtime are verified against pinned SHA-256 digests before use. |
 | Windows code-mod DLLs / Proton or Wine | Compatibility path | Running the Windows engine and DLL code mods | Not used by the native Linux engine. Native ELF plugins are supported through the existing loader; Windows DLL code mods do not load in the native runtime. |
 
 ## Downloads, integrity and rollback
@@ -82,9 +91,10 @@ dialog.
 - **System packages:** the package manager checks repository signatures itself; the launcher passes
   non-interactive arguments and never pipes a script to a shell.
 - **Staging and rollback:** Python environments and spirv-tools are built in hidden staging folders under
-  `{data}/tools`, verified by running the staged interpreter/validator, and only then swapped in by rename. The old
-  copy is kept until the new one is in place and restored if the rename fails. A failed install removes its staging
-  folder and leaves the previous working copy untouched.
+  `{data}/tools`, verified by running the staged interpreter/validator (including the spirv-val minimum version),
+  and only then swapped in by rename. The old copy is kept until the new one is in place, restored if the rename
+  fails, and for spirv-tools restored if the installed validator does not verify after the swap. Every early return
+  removes its staging folder, so a failed install leaves no half-built tool and the previous working copy untouched.
 - **Verification before success:** after every install the launcher re-detects the dependency. A package manager
   that exits successfully but leaves the tool missing is reported as a failure, not as installed.
 - **Records:** installed versions, source and path are recorded in `{data}/tools/dependencies.json`; every command,
@@ -113,7 +123,8 @@ agent or `pkexec` is available, the launcher prints the exact command to run and
 - Ordinary operations use direct process execution with `stdin` closed and stdout/stderr captured; no command is
   built through a shell, and no terminal emulator is started.
 - The dependency operation runs on a background thread. The window stays responsive and can be used on other pages.
-  At most one dependency operation runs at a time, so the same dependency is never installed twice concurrently.
+  At most one dependency operation runs at a time: `{data}/tools/.install.lock` refuses a second operation from
+  another window or a CLI run while one is running, and a lock whose owning process is gone is removed automatically.
 - Child processes are waited for; a process that runs past its time limit is killed and its pipes are closed.
 - Logs: `{data}/logs/dependencies.log` (dependency operations), `{data}/logs/update.log` (launcher updates), and the
   engine log under `{data}/play/fefw.log` for an independent install.

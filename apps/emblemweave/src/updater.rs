@@ -27,25 +27,60 @@ pub const LINUX_ASSET_SUFFIX: &str = "-linux-x64.tar.gz";
 /// and `tools/verify_archive.py` read the same string, so an archive and an update can both be tied to a commit.
 pub const STAMP: &str = "ew-build-commit:";
 
-/// Whether this copy runs from a mounted AppImage. The mount is read-only and gets a new path every start, so this
-/// copy cannot replace itself: updates come from the release page or from RecompLauncher. An AppImage that was
-/// unpacked (its `AppRun` unsets `APPIMAGE`) is an ordinary writable folder and can update itself.
+/// The environment variable `AppRun` sets before it clears `APPIMAGE` when the AppImage runtime started it.
+pub const APPIMAGE_MOUNT_MARKER: &str = "EMBLEMWAVE_APPIMAGE_MOUNTED";
+
+/// Whether the environment says this copy was started from a mounted AppImage: either the runtime's own
+/// `APPIMAGE` (a launcher started without our `AppRun`) or the marker our `AppRun` records before it clears
+/// `APPIMAGE`. The mount is read-only and gets a new path every start, so this copy cannot replace itself.
+fn appimage_mount_marked(get: &dyn Fn(&str) -> Option<String>) -> bool {
+    ["APPIMAGE", APPIMAGE_MOUNT_MARKER]
+        .iter()
+        .any(|name| get(name).is_some_and(|v| !v.is_empty()))
+}
+
 pub fn running_appimage() -> bool {
-    std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty())
+    appimage_mount_marked(&|name| std::env::var(name).ok())
+}
+
+/// Whether `exe` is the launcher inside an unpacked AppDir: `<root>/usr/bin/emblemweave` with `AppRun` and
+/// `recomplauncher.json` beside the AppDir root. Such a copy is part of an AppImage folder and must be updated by
+/// replacing the package (or by RecompLauncher), not by the archive updater, which expects the tarball layout.
+fn appdir_launcher_layout(exe: &Path) -> bool {
+    let Some(bin_dir) = exe.parent() else {
+        return false;
+    };
+    let Some(usr_dir) = bin_dir.parent() else {
+        return false;
+    };
+    let Some(root) = usr_dir.parent() else {
+        return false;
+    };
+    bin_dir.file_name().is_some_and(|n| n == "bin")
+        && usr_dir.file_name().is_some_and(|n| n == "usr")
+        && root.join("AppRun").is_file()
+        && root.join("recomplauncher.json").is_file()
+}
+
+pub fn unpacked_appimage_layout() -> bool {
+    std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| appdir_launcher_layout(&exe))
 }
 
 /// Whether this launcher can install a release itself. Windows downloads a zip and swaps the executable after it exits;
-/// Linux downloads a tar.gz, replaces the launcher by rename and starts it. A mounted AppImage and other systems get
-/// their release page.
+/// the Linux tarball downloads a tar.gz, replaces the launcher by rename and starts it. A mounted AppImage and an
+/// unpacked AppDir get their release page instead (or RecompLauncher, which owns updates for its installs).
 pub fn install_supported() -> bool {
-    cfg!(windows) || (cfg!(target_os = "linux") && !running_appimage())
+    cfg!(windows)
+        || (cfg!(target_os = "linux") && !running_appimage() && !unpacked_appimage_layout())
 }
 
 /// What the card says where [`install_supported`] is false.
 pub const INSTALL_UNAVAILABLE: &str =
-    "This copy cannot replace itself. On Linux, run the unpacked AppImage (extract it with --appimage-extract and \
-     start AppRun), or download the new archive from the releases page and unpack it over this copy; your data and \
-     saves are kept.";
+    "This copy cannot replace itself. A mounted AppImage and an unpacked AppDir are replaced by updating the package \
+     or through RecompLauncher: download the new AppImage or archive from the releases page and unpack it over this \
+     copy; your data and saves are kept.";
 
 /// One file attached to a release, with the size and SHA-256 GitHub records for it when the response carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1422,6 +1457,48 @@ mod tests {
     /// The first kept copy's name on this system: `EmblemWeave.exe.old` on Windows, `EmblemWeave.old` on Linux.
     fn kept_first() -> String {
         format!("{}.old", backup_base())
+    }
+
+    #[test]
+    fn a_mounted_appimage_is_recognized_from_appimage_or_the_apprun_marker() {
+        let with = |name: &str, value: Option<&str>| {
+            let value = value.map(str::to_string);
+            appimage_mount_marked(&move |k| if k == name { value.clone() } else { None })
+        };
+        assert!(with(
+            "APPIMAGE",
+            Some("/tmp/.mount_EmblemAbC/EmblemWeave.AppImage")
+        ));
+        assert!(with(APPIMAGE_MOUNT_MARKER, Some("1")));
+        assert!(!with("APPIMAGE", None));
+        assert!(!with("APPIMAGE", Some("")));
+        assert!(!with(APPIMAGE_MOUNT_MARKER, Some("")));
+        let empty = |_: &str| None;
+        assert!(!appimage_mount_marked(&empty));
+    }
+
+    #[test]
+    fn an_unpacked_appdir_launcher_layout_is_recognized() {
+        let base = std::env::temp_dir().join(format!("ew-appdir-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("EmblemWeave");
+        let bin = root.join("usr").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("emblemweave");
+        std::fs::write(&exe, "").unwrap();
+        assert!(
+            !appdir_launcher_layout(&exe),
+            "needs AppRun and recomplauncher.json"
+        );
+        std::fs::write(root.join("AppRun"), "#!/bin/sh\n").unwrap();
+        assert!(!appdir_launcher_layout(&exe));
+        std::fs::write(root.join("recomplauncher.json"), "{}").unwrap();
+        assert!(appdir_launcher_layout(&exe));
+        // The tarball layout beside the same root is an ordinary install, not an AppDir.
+        let tarball_exe = root.join("EmblemWeave");
+        std::fs::write(&tarball_exe, "").unwrap();
+        assert!(!appdir_launcher_layout(&tarball_exe));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

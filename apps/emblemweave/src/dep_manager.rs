@@ -145,7 +145,7 @@ impl Row {
     }
 }
 
-const ORDER: [&str; 11] = [
+const ORDER: [&str; 15] = [
     "python",
     "python-packages",
     "spirv-tools",
@@ -157,6 +157,10 @@ const ORDER: [&str; 11] = [
     "clang",
     "cmake",
     "ninja",
+    "git",
+    "rust",
+    "dotnet",
+    "unicorn",
 ];
 
 fn dep_def(id: &str) -> Option<Dep> {
@@ -248,6 +252,38 @@ fn dep_def(id: &str) -> Option<Dep> {
             "Only for rebuilding the engine from source; the packaged engine runs without it.",
             Some("1.10"),
             InstallKind::System,
+        ),
+        "git" => (
+            "Git",
+            "Fetches source checkouts and runs packaging and release tools.",
+            Need::DevOnly,
+            "Only for source development and release packaging; not needed to run EmblemWeave.",
+            None,
+            InstallKind::Manual,
+        ),
+        "rust" => (
+            "Rust toolchain (cargo, rustc)",
+            "Builds the EmblemWeave launcher from source.",
+            Need::DevOnly,
+            "Only for building the launcher from source; not needed to run EmblemWeave.",
+            None,
+            InstallKind::Manual,
+        ),
+        "dotnet" => (
+            ".NET SDK 10",
+            "Rebuilds the shader translator from source.",
+            Need::DevOnly,
+            "Only for rebuilding the shader translator from source; the release includes the prebuilt translator.",
+            Some("10"),
+            InstallKind::Manual,
+        ),
+        "unicorn" => (
+            "Unicorn Engine (Python)",
+            "Runs independent CPU verification tests for developers.",
+            Need::DevOnly,
+            "Only for development verification tests; not needed to play or build the game.",
+            None,
+            InstallKind::Manual,
         ),
         _ => return None,
     };
@@ -1244,40 +1280,44 @@ fn spirv_override_candidates() -> Vec<(&'static str, PathBuf, bool)> {
     out
 }
 
-fn spirv_configured_override_broken() -> Option<(String, PathBuf)> {
-    for (label, path, _) in spirv_override_candidates() {
-        if !executable_file(&path) {
-            return Some((label.to_string(), path));
-        }
-        if run_spirv_version(&path, None).is_err() {
-            return Some((label.to_string(), path));
-        }
-    }
-    None
-}
-
 fn detect_spirv(online: bool) -> Status {
-    if let Some((label, path)) = spirv_configured_override_broken() {
-        return Status {
-            state: State::Incomplete,
-            installed: false,
-            version: None,
-            meets_min: Some(false),
-            update: "—".into(),
-            detail: format!(
-                "{label} is set to {}, but it is not a working spirv-val executable.",
-                path.display()
-            ),
-            why: format!(
-                "Fix or clear {label}, or install the launcher-managed spirv-val (which does not override {label})."
-            ),
-            path: Some(path),
+    // A broken SPIRV_VAL/NXRT_SPIRV_VAL is reported, but it never hides a working launcher-managed or PATH
+    // validator: otherwise Install All Required could reinstall the managed copy and the row would stay broken
+    // because the bad override is still the first thing the check sees.
+    let mut failures: Vec<String> = Vec::new();
+    let mut ignored_overrides: Vec<String> = Vec::new();
+    let mut broken_path: Option<PathBuf> = None;
+    let mut configured: Vec<(&'static str, PathBuf)> = Vec::new();
+    for (label, path, _) in spirv_override_candidates() {
+        let problem = if !executable_file(&path) {
+            Some("it is not an executable file".to_string())
+        } else if let Err(e) = run_spirv_version(&path, None) {
+            Some(e)
+        } else {
+            None
         };
+        if let Some(problem) = problem {
+            let note = format!(
+                "{label} is set to {}, but it is not a working spirv-val executable ({problem})",
+                path.display()
+            );
+            ignored_overrides.push(note.clone());
+            failures.push(note);
+            if broken_path.is_none() {
+                broken_path = Some(path);
+            }
+            continue;
+        }
+        configured.push((label, path));
     }
-    let configured: Vec<(&'static str, PathBuf)> = spirv_override_candidates()
-        .into_iter()
-        .map(|(l, p, _)| (l, p))
-        .collect();
+    let ignored_note = if ignored_overrides.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; ignored broken override: {}",
+            ignored_overrides.join("; ")
+        )
+    };
     let managed = managed_spirv_bin();
     let mut candidates: Vec<(&'static str, PathBuf, Option<PathBuf>)> = Vec::new();
     for (label, path) in configured {
@@ -1307,6 +1347,18 @@ fn detect_spirv(online: bool) -> Status {
         }
     }
     if candidates.is_empty() {
+        if !ignored_overrides.is_empty() {
+            return Status {
+                state: State::Incomplete,
+                installed: false,
+                version: None,
+                meets_min: Some(false),
+                update: "—".into(),
+                detail: format!("{}.", ignored_overrides.join("; ")),
+                why: "Fix or clear the broken override, or install the launcher-managed spirv-val under {data}/tools/spirv-tools; Install All Required does not rely on a broken override.".into(),
+                path: broken_path,
+            };
+        }
         let managed_label = managed
             .as_ref()
             .map(|p| p.display().to_string())
@@ -1324,53 +1376,78 @@ fn detect_spirv(online: bool) -> Status {
             path: None,
         };
     }
-    let mut failures = Vec::new();
+    let mut outdated: Option<Status> = None;
     for (label, path, lib) in &candidates {
         match run_spirv_version(path, lib.as_deref()) {
             Ok((display, tuple)) => {
-                let meets_min = meets(tuple, SPIRV_MIN);
-                if !meets_min {
-                    return Status {
-                        state: State::Outdated,
-                        installed: true,
-                        version: Some(display.clone()),
-                        meets_min: Some(false),
-                        update: "Update available".into(),
-                        detail: format!(
-                            "spirv-val {display} ({label}, {}) is older than {SPIRV_MIN_LABEL}.",
-                            path.display()
-                        ),
-                        why: "Update installs a current, signed spirv-tools package for this user under {data}/tools/spirv-tools.".into(),
-                        path: Some(path.clone()),
-                    };
+                if !meets(tuple, SPIRV_MIN) {
+                    if outdated.is_none() {
+                        outdated = Some(Status {
+                            state: State::Outdated,
+                            installed: true,
+                            version: Some(display.clone()),
+                            meets_min: Some(false),
+                            update: "Update available".into(),
+                            detail: format!(
+                                "spirv-val {display} ({label}, {}) is older than {SPIRV_MIN_LABEL}.{ignored_note}",
+                                path.display()
+                            ),
+                            why: "Update installs a current, signed spirv-tools package for this user under {data}/tools/spirv-tools.".into(),
+                            path: Some(path.clone()),
+                        });
+                    }
+                    continue;
                 }
                 let update = spirv_update_note(*label, online, &mut |msg| log_line(msg));
+                let why = if ignored_overrides.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "The broken override was ignored for this check; fix or clear it, or keep relying on the working spirv-val at {}.",
+                        path.display()
+                    )
+                };
                 return Status {
                     state: State::Ready,
                     installed: true,
                     version: Some(display.clone()),
                     meets_min: Some(true),
                     update,
-                    detail: format!("spirv-val {display} ({label}) at {}", path.display()),
-                    why: String::new(),
+                    detail: format!(
+                        "spirv-val {display} ({label}) at {}{ignored_note}",
+                        path.display()
+                    ),
+                    why,
                     path: Some(path.clone()),
                 };
             }
             Err(e) => failures.push(format!("{label}: {e}")),
         }
     }
+    if let Some(status) = outdated {
+        return status;
+    }
+    let first_path = candidates
+        .first()
+        .map(|(_, p, _)| p.clone())
+        .or(broken_path);
+    let detail = if failures.is_empty() {
+        "spirv-val was found but could not be checked.".to_string()
+    } else {
+        format!(
+            "spirv-val was found but could not run: {}",
+            failures.join("; ")
+        )
+    };
     Status {
         state: State::Incomplete,
         installed: false,
         version: None,
         meets_min: Some(false),
         update: "—".into(),
-        detail: format!(
-            "spirv-val was found but could not run: {}",
-            failures.join("; ")
-        ),
+        detail,
         why: "Repair installs a working, signed spirv-tools package for this user under {data}/tools/spirv-tools; the existing files stay untouched if it fails.".into(),
-        path: candidates.first().map(|(_, p, _)| p.clone()),
+        path: first_path,
     }
 }
 
@@ -2285,6 +2362,161 @@ fn tool_version(programs: &[&str], version_args: &[&str], min: Option<(u32, u32,
 }
 
 // ---------------------------------------------------------------------------
+// Development-only tools: detected for the inventory, never installed by the launcher
+// ---------------------------------------------------------------------------
+
+/// A development-only tool that the inventory names but the launcher never installs or updates. Detection is a
+/// plain PATH lookup and version read; a missing tool stays Missing and points to a manual install.
+fn manual_tool_status(
+    programs: &[&str],
+    version_args: &[&str],
+    min: Option<(u32, u32, u32)>,
+    hint: &str,
+) -> Status {
+    let mut found: Option<(String, PathBuf)> = None;
+    for name in programs {
+        if let Some(path) = find_program(name) {
+            found = Some(((*name).to_string(), path));
+            break;
+        }
+    }
+    let Some((name, path)) = found else {
+        return Status {
+            state: State::Missing,
+            installed: false,
+            version: None,
+            meets_min: min.map(|_| false),
+            update: "—".into(),
+            detail: format!("{} was not found on PATH.", programs.join(" / ")),
+            why: format!(
+                "Development only: {hint} EmblemWeave does not install or update it, and it is not needed to run EmblemWeave."
+            ),
+            path: None,
+        };
+    };
+    let args: Vec<OsString> = version_args.iter().map(|a| os(a)).collect();
+    let Ok(out) = run_program(&path, &args, &[], None, Duration::from_secs(10)) else {
+        return Status {
+            state: State::Incomplete,
+            installed: true,
+            version: None,
+            meets_min: min.map(|_| false),
+            update: "—".into(),
+            detail: format!(
+                "{name} was found at {} but its version could not be read.",
+                path.display()
+            ),
+            why: format!("Development only: {hint} EmblemWeave does not repair it."),
+            path: Some(path),
+        };
+    };
+    let text = out.all();
+    let Some(version) = parse_version_tuple(&text) else {
+        return Status {
+            state: State::Incomplete,
+            installed: true,
+            version: None,
+            meets_min: min.map(|_| false),
+            update: "—".into(),
+            detail: format!(
+                "{name} at {} printed no readable version: {}",
+                path.display(),
+                out.tail(2)
+            ),
+            why: format!("Development only: {hint} EmblemWeave does not repair it."),
+            path: Some(path),
+        };
+    };
+    let display = first_version_text(&text)
+        .unwrap_or_else(|| format!("{}.{}.{}", version.0, version.1, version.2));
+    if let Some(min) = min {
+        if !meets(version, min) {
+            return Status {
+                state: State::Outdated,
+                installed: true,
+                version: Some(display.clone()),
+                meets_min: Some(false),
+                update: "Update required".into(),
+                detail: format!(
+                    "{name} {display} at {} is older than {}.{}.{}.",
+                    path.display(),
+                    min.0,
+                    min.1,
+                    min.2
+                ),
+                why: format!("Development only: {hint} EmblemWeave does not update it."),
+                path: Some(path.clone()),
+            };
+        }
+    }
+    Status {
+        state: State::Ready,
+        installed: true,
+        version: Some(display.clone()),
+        meets_min: Some(true),
+        update: "System managed".into(),
+        detail: format!("{name} {display} at {}", path.display()),
+        why: String::new(),
+        path: Some(path.clone()),
+    }
+}
+
+fn detect_python_unicorn() -> Status {
+    let python = managed_pyenv()
+        .map(|env| env.join("bin").join("python"))
+        .filter(|p| executable_file(p))
+        .or_else(|| find_program("python3"));
+    let Some(python) = python else {
+        return Status {
+            state: State::Missing,
+            installed: false,
+            version: None,
+            meets_min: None,
+            update: "—".into(),
+            detail: "Python 3 was not found, so the Unicorn Engine module could not be checked.".into(),
+            why: "Development only: install Unicorn for Python with `python3 -m pip install unicorn`; it is only for independent CPU verification tests.".into(),
+            path: None,
+        };
+    };
+    let out = run_program(
+        &python,
+        &[os("-c"), os("import unicorn; print(unicorn.__version__)")],
+        &[("PYTHONNOUSERSITE", "1")],
+        None,
+        Duration::from_secs(15),
+    );
+    let parsed = out.ok().filter(|o| o.success).and_then(|o| {
+        parse_version_tuple(&o.stdout).map(|v| {
+            let display =
+                first_version_text(&o.stdout).unwrap_or_else(|| format!("{}.{}.{}", v.0, v.1, v.2));
+            (display, v)
+        })
+    });
+    match parsed {
+        Some((display, _)) => Status {
+            state: State::Ready,
+            installed: true,
+            version: Some(display.clone()),
+            meets_min: Some(true),
+            update: "Not managed by EmblemWeave".into(),
+            detail: format!("unicorn {display} importable from {}", python.display()),
+            why: String::new(),
+            path: Some(python),
+        },
+        None => Status {
+            state: State::Missing,
+            installed: false,
+            version: None,
+            meets_min: None,
+            update: "—".into(),
+            detail: format!("{} does not import a Unicorn Engine module.", python.display()),
+            why: "Development only: install Unicorn for Python with `python3 -m pip install unicorn`; it is only for independent CPU verification tests and is not needed to play or build the game.".into(),
+            path: None,
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Detection entry point and row cache
 // ---------------------------------------------------------------------------
 
@@ -2301,6 +2533,25 @@ fn detect(id: &str, online: bool) -> Status {
         "clang" => tool_version(&["clang", "clang++"], &["--version"], Some((16, 0, 0))),
         "cmake" => tool_version(&["cmake"], &["--version"], Some((3, 20, 0))),
         "ninja" => tool_version(&["ninja"], &["--version"], Some((1, 10, 0))),
+        "git" => manual_tool_status(
+            &["git"],
+            &["--version"],
+            None,
+            "install Git with your package manager or toolchain manager.",
+        ),
+        "rust" => manual_tool_status(
+            &["cargo", "rustc"],
+            &["--version"],
+            None,
+            "install the Rust toolchain with rustup or your package manager.",
+        ),
+        "dotnet" => manual_tool_status(
+            &["dotnet"],
+            &["--version"],
+            Some((10, 0, 0)),
+            "install the .NET 10 SDK with your package manager or from Microsoft.",
+        ),
+        "unicorn" => detect_python_unicorn(),
         _ => Status {
             state: State::Missing,
             installed: false,
@@ -2890,6 +3141,63 @@ struct ActiveJob {
     started: Instant,
 }
 
+/// Held while a dependency operation runs: a second launcher window, or a CLI install in another process, is
+/// refused instead of installing the same dependency at the same time. A lock whose owning process is gone is
+/// removed, so a crashed install cannot block every later attempt.
+#[derive(Debug)]
+struct InstallLock {
+    path: PathBuf,
+}
+
+impl InstallLock {
+    fn acquire() -> Result<Self, String> {
+        let path = tools_dir()?.join(".install.lock");
+        Self::acquire_at(path)
+    }
+
+    fn acquire_at(path: PathBuf) -> Result<Self, String> {
+        for _attempt in 0..2 {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let pid = fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|t| t.trim().parse::<u32>().ok());
+                    let alive = pid.is_some_and(|p| Path::new(&format!("/proc/{p}")).exists());
+                    if !alive {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    return Err(format!(
+                        "Another EmblemWeave dependency operation is already running (lock file {}). Wait for it to finish before starting another.",
+                        path.display()
+                    ));
+                }
+                Err(e) => {
+                    return Err(format!("creating {}: {e}", path.display()));
+                }
+            }
+        }
+        Err(format!(
+            "could not lock {} because another operation kept taking it; try again",
+            path.display()
+        ))
+    }
+}
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct JobView {
     pub label: String,
@@ -3027,6 +3335,7 @@ fn ids_label(ids: &[String]) -> String {
 /// job is already running or nothing needs work. Concurrent operations are refused so the same dependency is
 /// never installed twice at once.
 pub fn start_install(spec: &str) -> Result<String, String> {
+    let lock = InstallLock::acquire()?;
     {
         let guard = job_slot().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(job) = guard.as_ref() {
@@ -3054,6 +3363,7 @@ pub fn start_install(spec: &str) -> Result<String, String> {
     let spawned = std::thread::Builder::new()
         .name("ew-deps-install".into())
         .spawn(move || {
+            let _lock = lock;
             let mut details: Vec<String> = Vec::new();
             let result = run_install_ids(
                 &thread_ids,
@@ -3224,6 +3534,13 @@ pub fn cli(args: &[String]) -> i32 {
             eprintln!("usage: EmblemWeave --deps-install <required|optional|all|id[,id...]>");
             return 2;
         }
+        let _lock = match InstallLock::acquire() {
+            Ok(lock) => lock,
+            Err(e) => {
+                eprintln!("deps: {e}");
+                return 1;
+            }
+        };
         let ids = match resolve_targets(&spec) {
             Ok(ids) => ids,
             Err(e) => {
@@ -3437,6 +3754,43 @@ mod tests {
             dep_def("vulkan-validation-layer").unwrap().need,
             Need::Optional
         );
+        assert_eq!(dep_def("rust").unwrap().need, Need::DevOnly);
+        assert_eq!(dep_def("dotnet").unwrap().need, Need::DevOnly);
+        assert_eq!(dep_def("rust").unwrap().install, InstallKind::Manual);
+        for need in [
+            Need::Required,
+            Need::Conditional,
+            Need::Optional,
+            Need::DevOnly,
+        ] {
+            assert!(
+                ORDER
+                    .iter()
+                    .any(|id| dep_def(id).is_some_and(|d| d.need == need)),
+                "the inventory uses the {need:?} classification"
+            );
+        }
+    }
+
+    #[test]
+    fn install_lock_refuses_a_second_holder_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".install.lock");
+        let first = InstallLock::acquire_at(path.clone()).unwrap();
+        assert!(path.is_file());
+        let second = InstallLock::acquire_at(path.clone());
+        assert!(second.is_err());
+        assert!(second.unwrap_err().contains("already running"));
+        drop(first);
+        assert!(!path.exists());
+        let again = InstallLock::acquire_at(path.clone()).unwrap();
+        drop(again);
+        // A lock left by a process that no longer exists is taken over instead of blocking forever.
+        fs::write(&path, format!("{}\n", u32::MAX)).unwrap();
+        let taken = InstallLock::acquire_at(path.clone()).unwrap();
+        assert!(path.is_file());
+        drop(taken);
+        assert!(!path.exists());
     }
 
     #[test]

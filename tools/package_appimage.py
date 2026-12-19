@@ -54,7 +54,12 @@ APPDIR="${APPDIR:-$SELF_DIR}"
 export APPDIR
 export OWD="${OWD:-$PWD}"
 export ARGV0="${ARGV0:-AppRun}"
-# Unpacked there is no AppImage file, and a mounted one must never be trusted for paths or writes.
+# The runtime sets APPIMAGE only for a mounted AppImage. Record that for the self-update guard, then remove it
+# from the app's environment: an unpacked folder has no AppImage and no mount path is ever used for data.
+if [ -n "${APPIMAGE:-}" ]; then
+  EMBLEMWAVE_APPIMAGE_MOUNTED=1
+  export EMBLEMWAVE_APPIMAGE_MOUNTED
+fi
 unset APPIMAGE
 PATH="$APPDIR/usr/bin:$PATH"
 export PATH

@@ -29,8 +29,8 @@ The 0.1.48-beta.1 Linux x86-64 prerelease ships as `EmblemWeave-v0.1.48-beta.1-L
 `.tar.gz`. The AppImage is RecompLauncher-compatible: its root `AppRun` sets `APPDIR`, keeps `OWD` and `ARGV0`,
 unsets `APPIMAGE` and runs from a mounted image or an unpacked, moved folder; `recomplauncher.json` is embedded at
 the AppDir root and at the release top. With `RECOMPLAUNCHER_DATA` set, settings, saves, logs, caches and managed
-tools stay in `{data}` (caches under `{data}/cache`); a mounted AppImage does not self-update and a RecompLauncher
-start leaves updates to RecompLauncher.
+tools stay in `{data}` (caches under `{data}/cache`); a mounted AppImage and an unpacked AppDir do not
+self-update, and a RecompLauncher start leaves updates to RecompLauncher.
 
 The Linux **Requirements** page is now a dependency manager. It lists each dependency's purpose, classification,
 installed and minimum version, update and install status, with per-row Install/Update/Repair buttons,

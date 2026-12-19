@@ -66,9 +66,9 @@ pub fn ensure_installed() {}
 #[cfg(target_os = "linux")]
 fn install() -> Result<(), String> {
     // A mounted AppImage is read-only and gets a new mount path every run, so an entry pointing at it would break
-    // after the first close. RecompLauncher manages its own shortcuts and updates. The unpacked AppImage folder is
-    // an ordinary writable path and does install the entry, repairing it when the folder moves.
-    if std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()) {
+    // after the first close. An unpacked AppDir is updated by replacing the package and keeps `Exec=emblemweave`
+    // on PATH through AppRun, so it also leaves desktop entries alone. RecompLauncher manages its own shortcuts.
+    if crate::updater::running_appimage() || crate::updater::unpacked_appimage_layout() {
         return Ok(());
     }
     if std::env::var("RECOMPLAUNCHER").is_ok_and(|v| v.trim() == "1") {
