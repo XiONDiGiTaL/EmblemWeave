@@ -48,8 +48,6 @@ ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
 # driver fail to load on Ubuntu 22.04 (glibc 2.35). The engine itself needs glibc 2.43, so systems that can
 # run it carry a matching libstdc++ on the host. libc, libm, libstdc++, libgcc_s, the Vulkan loader,
 # X11/Wayland and audio libraries stay host-supplied.
-BUNDLED_LIBS = ()
-ALLOWED_BUNDLED = frozenset(BUNDLED_LIBS)
 # winit loads the X11 keyboard libraries with dlopen, so they never appear in a NEEDED list. When
 # --runtime-libs points at soname-named copies (for example from Debian bullseye, built for an older glibc
 # than the Arch build host), all of them are bundled. The list includes their own dependencies.
@@ -81,7 +79,7 @@ fi
 unset APPIMAGE
 PATH="$APPDIR/usr/bin:$PATH"
 export PATH
-LD_LIBRARY_PATH="$APPDIR/usr/lib:$APPDIR/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LD_LIBRARY_PATH
 EW_ENGINE="${EW_ENGINE:-$APPDIR/engine/fefw-recomp}"
 export EW_ENGINE
@@ -122,41 +120,6 @@ def desktop_file(root: Path) -> str:
     return "\n".join(out) + "\n"
 
 
-def ldd_resolved(binary: Path) -> dict[str, Path]:
-    """Map library name -> resolved path for a dynamically linked binary, using `ldd`."""
-    done = subprocess.run(["ldd", str(binary)], text=True, capture_output=True, check=False)
-    if done.returncode != 0:
-        fail(f"ldd could not read {binary}: {done.stderr.strip()}")
-    found: dict[str, Path] = {}
-    for line in done.stdout.splitlines():
-        line = line.strip()
-        if "=>" not in line:
-            continue
-        name, rest = line.split("=>", 1)
-        name = name.strip()
-        target = rest.strip().split(" ", 1)[0].strip()
-        if not name or not target or target == "not":
-            continue
-        path = Path(target)
-        if path.is_file():
-            found[name] = path
-    return found
-
-
-def bundled_library_sources(stage: Path, launcher_rel: str = "EmblemWeave") -> dict[str, Path]:
-    """The host libraries to bundle: only those in BUNDLED_LIBS that the launcher or engine needs."""
-    binaries = [stage / launcher_rel, stage / ENGINE_REL]
-    wanted: dict[str, Path] = {}
-    for binary in binaries:
-        if not binary.is_file():
-            continue
-        for name, path in ldd_resolved(binary).items():
-            base = Path(name).name
-            if base in ALLOWED_BUNDLED and base not in wanted:
-                wanted[base] = path
-    return wanted
-
-
 def build_appdir(
     stage: Path, appdir: Path, version: str, root: Path = ROOT, runtime_libs_dir: Path | None = None
 ) -> dict:
@@ -172,7 +135,6 @@ def build_appdir(
     if not (stage / "recomplauncher.json").is_file():
         fail(f"the staged release has no recomplauncher.json at its root: {stage}")
 
-    libs = bundled_library_sources(stage)
     if appdir.exists():
         shutil.rmtree(appdir)
     shutil.copytree(stage, appdir, symlinks=True)
@@ -214,13 +176,6 @@ def build_appdir(
     lib_dir = appdir / "usr" / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
     bundled: dict[str, str] = {}
-    for name, source in sorted(libs.items()):
-        if name not in ALLOWED_BUNDLED:
-            continue
-        dst = lib_dir / name
-        shutil.copyfile(source.resolve(), dst)
-        dst.chmod(0o644)
-        bundled[name] = sha256_file(dst)
     if runtime_libs_dir is not None:
         if not runtime_libs_dir.is_dir():
             fail(f"the runtime libraries folder {runtime_libs_dir} does not exist")

@@ -18,9 +18,10 @@ publish or draft Windows `0.1.48`.
   bullseye copies of `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, `libxcb-xkb.so.1`, `libxcb.so.1`, `libXau.so.6`,
   `libXdmcp.so.6`, `libbsd.so.0` and `libmd.so.0`. A third retest reached OpenGL setup but Mesa's software driver
   could not load because the bundled Arch `libstdc++.so.6` requires `GLIBC_2.38`; the final rebuild bundles no host
-  runtime library and leaves `libstdc++.so.6` to the host, like `libgcc_s.so.1`. A fourth `/retest` of this final
-  `a4b5e594...` AppImage passed (run `50540582362`; labels `screenshot-ok` and `auto-discovered`). The tarball, engine
-  and manifest archive pin are unchanged.
+  runtime library and leaves `libstdc++.so.6` to the host, like `libgcc_s.so.1`. A fourth `/retest` of the
+  `a4b5e594...` AppImage passed (run `50540582362`; labels `screenshot-ok` and `auto-discovered`). After an audit
+  removed dead host-library bundling code and the unused `usr/lib/x86_64-linux-gnu` AppRun search path, the
+  AppImage was repacked as `d441fee3...`. The tarball, engine and manifest archive pin are unchanged.
 - PR integration in this build: local merge commits `d7932707` (PR #176), `e09113a8` (PR #174) and `479a0299`
   (PR #175) are ancestors of `7dabed7c`; `8dc6e64c` carries the main Linux audit fixes, `14aa02c7` the follow-up
   audit fixes and `7dabed7c` the launcher fixes found by the Linux CI test run, all listed below.
@@ -39,9 +40,9 @@ publish or draft Windows `0.1.48`.
 
 | Asset | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | 207,231,480 | `a4b5e5940cc530f41ece445633ba83fa7a8013c355c1fad01838aa54be78781d` |
+| `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | 207,231,480 | `d441fee3895c16cb4983e680a9429871d508b4462ee976c649161fe4c31bc441` |
 | `EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz` | 218,336,374 | `3319ed5fae724ac49b1af831e1f3526c5bdf6090c7063c64366402b48e0feda5` |
-| `release-manifest-linux.json` | 2,012 | `143a8a2908fb01e664f3761b96947f5852cbdba0cdb66cfc90208e53816f2eb4` |
+| `release-manifest-linux.json` | 2,012 | `7bf0f9fe521beee4b04b5715824150aec45bdd6476131bd4361011af63851ae9` |
 | `recomplauncher.json` | 3,889 | `711832653f0c345c1bf896100b5ac69c673643f00d2d2602f7446d1f2b7dd363` |
 
 `SHA256SUMS` lists every uploaded asset except itself, including the dependency documentation and this verification
@@ -89,7 +90,10 @@ libraries.
   `GLIBC_2.25`). After a third `/retest` failed with `libGL error: MESA-LOADER: failed to open swrast` because the
   bundled Arch `libstdc++.so.6` requires `GLIBC_2.38`, `BUNDLED_LIBS` became empty and the final AppImage was
   repacked with only the eight X11 keyboard runtime libraries. The engine needs glibc 2.43, so hosts that can run
-  it supply a matching `libstdc++.so.6`. The tarball and engine were not rebuilt.
+  it supply a matching `libstdc++.so.6`. An audit then removed the empty `BUNDLED_LIBS`/`ALLOWED_BUNDLED`
+  host-library code, the `ldd`-based helper and two tautological tests, and dropped the unused
+  `usr/lib/x86_64-linux-gnu` entry from AppRun's `LD_LIBRARY_PATH`; the AppImage was repacked with the same size
+  and SHA-256 `d441fee3...`. The tarball and engine were not rebuilt.
 - Tarball: 1,818 files, 222 directories inside the prefix; carries `recomplauncher.json`,
   `engine/fefw-recomp/wheels` with `SHA256SUMS` for capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1, zstandard 0.26.0
   (cp314), desktop files, `README-LINUX.txt` (diagnostics paths corrected for `RECOMPLAUNCHER_DATA` / `data/` /
@@ -117,18 +121,18 @@ libraries.
 | `python3 -m unittest tools.tests.test_package_appimage tools.tests.test_branding_assets tools.tests.test_release_validation tools.tests.test_check_linux_release` | 58/58 passed (branding test from PR #176 passes against the existing PNG) |
 | `python3 tools/check_release.py` and `--candidate --version 0.1.48-beta.1` | both exit 0; public metadata agrees on 0.1.47, candidate 0.1.48-beta.1 packable |
 | `python3 tools/package_linux.py --native ... --lifter-wheels ...` | exit 0; archive verified with 1,818 files; manifest written with commit `7dabed7c` (clean) and tarball SHA-256 `3319ed5f...`; verify_archive required `fefw.sites` |
-| `python3 tools/package_appimage.py ... --manifest ... --runtime-libs /tmp/ew-extralibs/lib` (catalog rebuild) | exit 0; internal check `extracted_runs: true`, `appimage_unset: true`, `moved_folder_runs: true`, version `0.1.48-beta.1`; final AppImage SHA-256 `a4b5e594...`; earlier rebuilds were `678f025c...`, `55dfaf3b...` and `4b7f2a6d...`, old pre-rebuild AppImage `cc64d448...` |
+| `python3 tools/package_appimage.py ... --manifest ... --runtime-libs /tmp/ew-extralibs/lib` (catalog rebuild) | exit 0; internal check `extracted_runs: true`, `appimage_unset: true`, `moved_folder_runs: true`, version `0.1.48-beta.1`; final AppImage SHA-256 `d441fee3...`; earlier rebuilds were `a4b5e594...`, `678f025c...`, `55dfaf3b...` and `4b7f2a6d...`, old pre-rebuild AppImage `cc64d448...` |
 | appimage.github.io retest of the `4b7f2a6d...` rebuild | desktop-file-validate and AppImage name checks passed; the launcher then exited because the bundled Arch `libgcc_s.so.1` required `GLIBC_ABI_DT_RELR` (glibc 2.36+), which Ubuntu 22.04's glibc 2.35 lacks; fixed by not bundling `libgcc_s.so.1` |
 | appimage.github.io retest of the `55dfaf3b...` rebuild | launcher started under glibc 2.35, then panicked with `Library libxkbcommon-x11.so could not be loaded` because Ubuntu 22.04 has no `libxkbcommon-x11`; fixed by bundling the eight X11 keyboard runtime libraries with `--runtime-libs` |
 | appimage.github.io retest of the `678f025c...` rebuild | launcher started and reached GLX setup, then `libGL error: MESA-LOADER: failed to open swrast` / `Error: Glutin(... GLXBadFBConfig)` because the bundled Arch `libstdc++.so.6` requires `GLIBC_2.38`, which Ubuntu 22.04's glibc 2.35 lacks; fixed by not bundling `libstdc++.so.6` |
-| appimage.github.io retest of the final `a4b5e594...` rebuild | run `50540582362` passed; PR labels `screenshot-ok`, `auto-discovered`; bot posted `Test passed` with the screenshot and noted the AppImage uses the system C library (references glibc 2.43); optional suggestions: light default theme, update information |
+| appimage.github.io retest of the `a4b5e594...` rebuild | run `50540582362` passed; PR labels `screenshot-ok`, `auto-discovered`; bot posted `Test passed` with the screenshot and noted the AppImage uses the system C library (references glibc 2.43); optional suggestions: light default theme, update information |
 | Direct FUSE AppImage run (`EmblemWeave-...x86_64.AppImage --version`) | exit 0, `EmblemWeave 0.1.48-beta.1 (linux-x64)` (before the rebuild: `EmblemWeave-...Linux-x64.AppImage`, also exit 0) |
 | AppImage extraction and moved folder | AppImage `--appimage-extract` exit 0; extracted folder moved to `/tmp/ew-post-final/moved-appdir`; `AppRun --version` run from `/tmp` with `APPIMAGE` unset printed `EmblemWeave 0.1.48-beta.1 (linux-x64)`; `fefw` and `fefw.sites` present under the AppDir engine release folder |
 | `desktop-file-validate` (0.29 and Ubuntu 22.04's 0.26) on `packaging/linux/emblemweave.desktop` and the extracted AppImage entry | both exit 0 after changing `Version=1.5` to `Version=1.0`; 0.26 had rejected the old file with `value "1.5" for key "Version" ... is not a known version` |
 | appimage.github.io `code/appdir-lint.sh` on the final AppDir with the 0.26 validator | exit 0, `Lint found no fatal issues`; only warnings for the icon MIME check, no appdata file and `Blacklisted file libxcb.so.1 found` |
 | appimage.github.io `code/check-name.sh --appimage EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | no `Linux` warning and no output (the old `-Linux-x64.AppImage` name triggered the warning) |
 | Rebuilt AppImage launcher glibc requirement | `objdump -T` max undefined `GLIBC_2.30` (was `GLIBC_2.43`); `--version` exit 0 with the native glibc 2.44 loader and with the Debian bullseye glibc 2.31 loader; the engine `fefw` still needs `GLIBC_2.43`; the eight bundled X11 keyboard libraries require `GLIBC_2.25` or older; extracted AppImage libs match the AppDir hashes |
-| Final AppImage screenshot mode on local X11 (`--page Overview --screenshot ...`) | exit 0; PNG 628,238 bytes; `--version` exit 0 under the native loader and the Debian bullseye glibc 2.31 loader |
+| Final AppImage screenshot mode on local X11 (`--page Overview --screenshot ...`) | exit 0; PNG 624,880 bytes; `--version` exit 0 under the native loader and the Debian bullseye glibc 2.31 loader |
 | Unpacked moved AppRun, fresh `RECOMPLAUNCHER_DATA`, offline bundled wheels install | exit 0; log: `bundled wheels: 4 file(s) verified against SHA256SUMS in /tmp/ew-post-final/moved-appdir/engine/fefw-recomp/wheels`; `{data}/tools/pyenv` created; `verified: Python packages (capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1, zstandard 0.26.0)` |
 | Tarball extraction + `EmblemWeave --version` + offline bundled wheels install | exit 0, `EmblemWeave 0.1.48-beta.1 (linux-x64)`; fresh copy adopted `data/` beside the launcher; `bundled wheels: 4 file(s) verified against SHA256SUMS`; `data/tools/pyenv` created and packages verified |
 | Managed `spirv-tools` install on the final artifact (`--deps-install spirv-tools`, fresh `{data}`) | exit 0; Arch package `spirv-tools-1:1.4.370.0-1-x86_64.pkg.tar.zst` cached under `{data}/cache/deps/...`; `pacman-key --verify: exit 0` (`gpg: Good signature from "Robin Candau <antiz@archlinux.org>" [full]`); `staged spirv-val version: 2026.5`; installed and verified `SPIRV-Tools v2026.5 v2026.5-0-g340b4c41f` |

@@ -3,7 +3,7 @@
 
 The full AppImage step needs appimagetool and a real engine binary; these tests cover the layout rules
 that make the unpacked AppImage work: AppRun, relative links, the launcher location, the desktop entry
-and recomplauncher.json, and the refusal to bundle libraries outside the C++ runtime allowlist.
+and recomplauncher.json, and the bundling of only the X11 keyboard runtime libraries.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from tools import package_appimage as pai
 
@@ -40,9 +39,6 @@ class AppDirTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.stage = fake_stage(self.root)
         self.appdir = self.root / "EmblemWeave.AppDir"
-        patcher = mock.patch.object(pai, "ldd_resolved", return_value={})
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -63,6 +59,8 @@ class AppDirTests(unittest.TestCase):
         self.assertIn('ARGV0="${ARGV0:-AppRun}"', text)
         self.assertIn('exec "$APPDIR/usr/bin/emblemweave" "$@"', text)
         self.assertIn("exec", text)
+        self.assertIn('LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"', text)
+        self.assertNotIn("x86_64-linux-gnu", text)
         self.assertTrue((self.appdir / "recomplauncher.json").is_file())
         self.assertTrue((self.appdir / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").is_file())
         for name, target in (("emblemweave.png", "usr/share/icons/hicolor/256x256/apps/emblemweave.png"), (".DirIcon", "emblemweave.png")):
@@ -107,11 +105,6 @@ class AppDirTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
 
-    def test_no_host_runtime_libraries_are_bundled_by_default(self):
-        self.assertEqual(pai.ALLOWED_BUNDLED, frozenset())
-        for forbidden in ("libstdc++.so.6", "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libvulkan.so.1", "libX11.so.6", "libasound.so.2", "libSDL3.so.0"):
-            self.assertNotIn(forbidden, pai.ALLOWED_BUNDLED)
-
     def test_runtime_x11_keyboard_libraries_are_bundled_when_given(self):
         libs = self.root / "runtime-libs"
         libs.mkdir()
@@ -127,23 +120,6 @@ class AppDirTests(unittest.TestCase):
         (libs / "libxkbcommon-x11.so.0").unlink()
         with self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
-
-    def test_host_libraries_from_ldd_are_not_bundled(self):
-        libstdcxx = self.root / "host-libstdc++.so.6"
-        libstdcxx.write_bytes(b"\x7fELFruntime")
-        libc = self.root / "host-libc.so.6"
-        libc.write_bytes(b"\x7fELFc")
-        fake_maps = {
-            self.stage / "EmblemWeave": {"libc.so.6": libc},
-            self.stage / pai.ENGINE_REL: {"libstdc++.so.6": libstdcxx, "libc.so.6": libc, "libvulkan.so.1": self.root / "missing"},
-        }
-        with mock.patch.object(pai, "ldd_resolved", side_effect=lambda b: fake_maps[b]):
-            sources = pai.bundled_library_sources(self.stage)
-            self.assertEqual(sources, {})
-            info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
-        for name in ("libstdc++.so.6", "libc.so.6"):
-            self.assertFalse((self.appdir / "usr" / "lib" / name).exists(), f"{name} must stay host-supplied")
-        self.assertEqual(info["bundled_libraries"], {})
 
     def test_an_absolute_link_inside_the_stage_is_refused(self):
         (self.stage / "absolute-link").symlink_to("/etc/passwd")
