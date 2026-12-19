@@ -21,6 +21,7 @@
 
 #include "nxrt/ipc.h"
 #include "nxrt/kernel.h"
+#include "nxrt/language.h"
 
 namespace nxrt::services {
 
@@ -92,10 +93,6 @@ private:
 // Facts about the program and the console that several services answer from. The defaults below are neutral; the registered game fills
 // its own (nxrt/game.h, Info::title_defaults: its main.npdm and control.nacp values) and every field can be overridden by an ini key
 // (docs/CONFIG.md, sections [title] and [system]).
-enum class Language : uint32_t {   // nn::settings::Language / set LanguageCode order (Switchbrew "Settings services")
-    Japanese = 0, AmericanEnglish, French, German, Italian, Spanish, Chinese, Korean, Dutch, Portuguese, Russian, Taiwanese,
-    BritishEnglish, CanadianFrench, LatinAmericanSpanish, SimplifiedChinese, TraditionalChinese, BrazilianPortuguese, Count
-};
 struct TitleProfile {
     uint64_t program_id = 0;                               // [title] program_id
     std::string name;                                      // [title] name
