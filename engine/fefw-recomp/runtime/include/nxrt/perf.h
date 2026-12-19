@@ -34,7 +34,10 @@ constexpr int kFrameHistory = 120;
 
 struct Sample {
     double cpu_ms = 0.0;             // wall time between presented frames
-    double gpu_ms = 0.0;             // present pass GPU time
+    double gpu_ms = 0.0;             // total GPU time this frame (game submissions + present pass)
+    double game_gpu_ms = 0.0;        // game submission GPU time (optional breakdown; summed with present_gpu_ms)
+    double present_gpu_ms = 0.0;     // present pass GPU time (optional breakdown)
+    double pacing_wait_ms = 0.0;     // frame-limiter wait included in cpu_ms (not CPU work)
     double upload_total_ms = 0.0;    // HitchPhase kHpRenderUpload, cumulative
     double replay_total_ms = 0.0;    // HitchPhase kHpRenderReplay, cumulative
     double present_total_ms = 0.0;   // HitchPhase kHpRenderPresent, cumulative
@@ -55,8 +58,12 @@ struct Status {
     bool scene_manual = false;
     Bottleneck bottleneck = Bottleneck::None;
     double avg_fps = 0.0, low1_fps = 0.0, low01_fps = 0.0;
-    double p50_ms = 0.0, p95_ms = 0.0, p99_ms = 0.0, worst_ms = 0.0;
-    double cpu_ms = 0.0, gpu_ms = 0.0, upload_ms = 0.0, replay_ms = 0.0;
+    double p50_ms = 0.0, p95_ms = 0.0, p99_ms = 0.0, worst_ms = 0.0;   // wall frame interval
+    double cpu_ms = 0.0;             // active CPU time per frame: wall interval minus pacing wait
+    double gpu_ms = 0.0;             // total GPU time per frame: game submissions + present pass
+    double game_gpu_ms = 0.0, present_gpu_ms = 0.0;   // the two GPU parts of gpu_ms
+    double pacing_wait_ms = 0.0;     // frame-limiter wait excluded from cpu_ms
+    double upload_ms = 0.0, replay_ms = 0.0;
     float frame_history_ms[kFrameHistory] = {};   // the last kFrameHistory presented frames, oldest first
     int frame_history_count = 0;
     int vram_percent = -1;

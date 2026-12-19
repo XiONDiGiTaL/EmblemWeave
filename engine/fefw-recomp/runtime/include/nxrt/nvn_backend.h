@@ -82,6 +82,10 @@ struct BackendStats {
     uint64_t submit_replay_ns = 0;
 };
 BackendStats backend_stats();
+// GPU time of the last game frame whose submissions retired, in ms: the sum of its NVN submissions' GPU timestamp intervals
+// (present pass excluded). Measured while the back end is up when the device supports timestamps; 0 before the first frame
+// retires, without a back end, or with unsupported timestamps. Safe from any thread.
+double game_frame_gpu_ms();
 // Operations that were skipped because they are not implemented, with how often (for the log and docs/S4d.md).
 std::string backend_unsupported_report();
 

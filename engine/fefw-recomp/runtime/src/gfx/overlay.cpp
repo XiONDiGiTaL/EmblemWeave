@@ -497,7 +497,7 @@ void Overlay::Impl::build_ui_inner() {
         const float dt_ms = ImGui::GetIO().DeltaTime * 1000.f;
         frame_ms[frame_ms_pos] = dt_ms;
         frame_ms_pos = (frame_ms_pos + 1) % 120;
-        ImGui::Text("CPU frame %.2f ms (%.0f fps)   GPU %.2f ms (avg %.2f)", dt_ms, dt_ms > 0 ? 1000.f / dt_ms : 0.f, rs.gpu_ms_last, rs.gpu_ms_avg);
+        ImGui::Text("Frame %.2f ms (%.0f fps)   Present GPU %.2f ms (avg %.2f)", dt_ms, dt_ms > 0 ? 1000.f / dt_ms : 0.f, rs.gpu_ms_last, rs.gpu_ms_avg);
         ImGui::PlotLines("##ft", frame_ms, 120, frame_ms_pos, nullptr, 0.f, 33.f, ImVec2(0, 48));
         ImGui::Text("frames %llu, swapchains %llu, out-of-date %llu, screenshots %llu", static_cast<unsigned long long>(rs.frames),
                     static_cast<unsigned long long>(rs.swapchain_creates), static_cast<unsigned long long>(rs.out_of_date),
@@ -1547,7 +1547,9 @@ void Overlay::draw(const FrameInfo& f) {
         // live visual output is the sampler mip-bias offset (a texture-detail knob, not a render-target change).
         nxrt::perf::Sample ps;
         ps.cpu_ms = std::chrono::duration<double, std::milli>(now - s.last_frame).count();
-        ps.gpu_ms = s.ctx.renderer->stats().gpu_ms_last;
+        ps.game_gpu_ms = nxrt::nvn::game_frame_gpu_ms();
+        ps.present_gpu_ms = s.ctx.renderer->stats().gpu_ms_last;
+        ps.pacing_wait_ms = s.ctx.limiter ? static_cast<double>(s.ctx.limiter->last_wait_ns()) * 1e-6 : 0.0;
         ps.upload_total_ms = nxrt::hitch_phase_total_ms(nxrt::kHpRenderUpload);
         ps.replay_total_ms = nxrt::hitch_phase_total_ms(nxrt::kHpRenderReplay);
         ps.present_total_ms = nxrt::hitch_phase_total_ms(nxrt::kHpRenderPresent);

@@ -193,3 +193,38 @@ NXTEST(destroyed_resources_survive_deferred_destruction_under_load) {
     CHECK_EQ(static_cast<int64_t>(gauge("nvn.deferred_destroy")), 0);
     CHECK_EQ(r.dev->memory_stats().allocations, 0ull);   // every test buffer and the back end's own released
 }
+
+// The controller's game-frame GPU time is published when submission slots retire, a few frames behind the newest frame. The
+// back end's timestamps must support a positive value on a working device, and an unsupported or absent timestamp pool must
+// leave the accessor at zero (the stub and the no-qpool path).
+NXTEST(game_frame_gpu_time_is_published_when_slots_retire) {
+    Rig r;
+    if (!bring_up(r)) {
+        nxtest::skip("no Vulkan device");
+        return;
+    }
+    Buffer src{}, dst{};
+    constexpr VkDeviceSize kSize = 1ull << 20;
+    if (!make_buffer(*r.dev, kSize, &src) || !make_buffer(*r.dev, kSize, &dst)) {
+        CHECK_MSG(false, "the test buffers could not be made");
+        tear_down(r);
+        return;
+    }
+    const double before = gpu::game_frame_gpu_ms();
+    CHECK_MSG(before == 0.0, "no frame has retired before the loop");
+    // More than kSlots submissions over several simulated game frames, so the first slots retire and publish their frame sums.
+    constexpr int kFrames = 12, kSubsPerFrame = 4;
+    for (int frame = 0; frame < kFrames; ++frame) {
+        gpu::counters().presents.fetch_add(1, std::memory_order_relaxed);
+        for (int j = 0; j < kSubsPerFrame; ++j)
+            gpu::run_frame_sync([&](gpu::Frame& f) { copy_frame(f, src, dst, kSize); });
+    }
+    const double ms = gpu::game_frame_gpu_ms();
+    std::printf("    game_frame_gpu_ms (last retired frame): %.4f ms\n", ms);
+    CHECK_MSG(ms > 0.0, "a retired frame with GPU work must publish a positive GPU time");
+    CHECK_MSG(ms < 1000.0, "the game-frame GPU time must be bounded");
+    r.dev->destroy_buffer(src);
+    r.dev->destroy_buffer(dst);
+    tear_down(r);
+    CHECK_MSG(gpu::game_frame_gpu_ms() == 0.0, "the accessor is zero without a back end");
+}

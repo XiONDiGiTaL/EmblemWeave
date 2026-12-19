@@ -71,4 +71,10 @@ void set_window_modes(int origin_mode, int depth_mode);
 // ---- device facts for the api files ------------------------------------------------------------------------------------
 uint64_t timestamp_ns();                       // nvnDeviceGetCurrentTimestampInNanoseconds
 
+// GPU time of the last game frame whose submissions retired, in ms: the sum of its NVN submissions' first-to-last GPU
+// timestamp intervals (present pass excluded). Slots retire in order, so this lags the newest frame by roughly a few frames
+// (kSlots submissions). Measured while the back end is up when the device supports timestamps; 0 before the first frame
+// retires, without a back end, or when timestamps are unsupported. Safe from any thread.
+double game_frame_gpu_ms();
+
 }  // namespace nxrt::nvn::be::gpu

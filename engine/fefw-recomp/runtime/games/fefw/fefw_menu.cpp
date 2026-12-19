@@ -1395,7 +1395,7 @@ void perf_status_table(const nxrt::perf::Status& s, bool full) {
         line("1% low", s.low1_fps < s.avg_fps * 0.7 ? kOrange : kInk, "%.1f fps", s.low1_fps);
         line("0.1% low", s.low01_fps < s.avg_fps * 0.5 ? kOrange : kInk, "%.1f fps", s.low01_fps);
         line("Frame time P50 / P95 / P99", kInk, "%.2f / %.2f / %.2f ms", s.p50_ms, s.p95_ms, s.p99_ms);
-        line("CPU / GPU", kInk, "%.2f / %.2f ms", s.cpu_ms, s.gpu_ms);
+        line("Active CPU / total GPU", kInk, "%.2f / %.2f ms", s.cpu_ms, s.gpu_ms);
         line("Upload / replay", kInk, "%.2f / %.2f ms", s.upload_ms, s.replay_ms);
         if (full) {
             if (s.vram_percent >= 0) line("VRAM budget used", s.vram_percent >= 92 ? kOrange : kInk, "%d%%", s.vram_percent);

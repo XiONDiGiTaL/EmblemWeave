@@ -749,14 +749,14 @@ fn results(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App, s: &Summary) {
             result_line(
                 ui,
                 p,
-                "CPU frame time",
+                "Active CPU (limits excluded)",
                 Some(format!("{:.2} ms", s.cpu_ms)),
                 "",
             );
             result_line(
                 ui,
                 p,
-                "GPU frame time",
+                "Total GPU frame time",
                 Some(format!("{:.2} ms", s.gpu_ms)),
                 "",
             );

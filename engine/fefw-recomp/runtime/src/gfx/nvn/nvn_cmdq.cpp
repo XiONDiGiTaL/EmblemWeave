@@ -80,7 +80,7 @@ void wake_worker() {
 #ifdef _WIN32
     if (g_q->sleeping.load(std::memory_order_seq_cst)) WakeByAddressSingle(&g_q->pub);
 #else
-    g_q->pub.notify_all();
+    if (g_q->sleeping.load(std::memory_order_seq_cst)) g_q->pub.notify_all();
 #endif
 }
 
@@ -155,6 +155,7 @@ void worker_main() {
     Queue& q = *g_q;
     uint64_t t = 0;
     for (;;) {
+        if (q.stop.load(std::memory_order_acquire)) break;
         uint64_t p = q.pub.load(std::memory_order_acquire);
         if (p == t) {
             if (q.stop.load()) break;
@@ -167,13 +168,15 @@ void worker_main() {
 #ifdef _WIN32
                 if (q.pub.load(std::memory_order_seq_cst) == t && !q.stop.load()) WaitOnAddress(&q.pub, &t, sizeof t, 5);
 #else
-                // The portable C++20 atomic wait has no timeout form in C++20; a short sleep keeps the stop flag responsive.
-                if (q.pub.load(std::memory_order_seq_cst) == t && !q.stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                // Sleep on the queue until a publish or Scope wakes it. wake_worker() only notifies after the seq_cst sleeping store;
+                // shutdown notifies unconditionally. The loop covers a spurious wake or a notify that raced with arming.
+                while (q.pub.load(std::memory_order_seq_cst) == t && !q.stop.load()) q.pub.wait(t);
 #endif
                 q.sleeping.store(0, std::memory_order_relaxed);
                 continue;
             }
         }
+        if (q.stop.load(std::memory_order_acquire)) break;   // shutdown changed pub; do not process the sentinel
         const auto w0 = std::chrono::steady_clock::now();
         while (t < p) {
             const Hdr* h = reinterpret_cast<const Hdr*>(q.mem + t % kRingBytes);
@@ -754,7 +757,11 @@ void install() {
 void shutdown() {
     if (!g_q || !g_running) return;
     Queue& q = *g_q;
-    q.stop.store(true);
+    q.stop.store(true, std::memory_order_seq_cst);
+    // Change pub as well as notifying: C++20 atomic wait has no timeout, so a notify sent just before the worker enters wait()
+    // would be lost. A changed value makes wait() return even when the notification races with arming. The worker checks stop
+    // before touching pub, so the sentinel is never processed; install() resets pub for a later bring-up.
+    q.pub.store(~uint64_t{0}, std::memory_order_seq_cst);
 #ifdef _WIN32
     WakeByAddressSingle(&q.pub);
 #else
@@ -770,11 +777,7 @@ Scope::Scope() {
     on_ = true;
     t_q = true;
     g_q->active.store(1, std::memory_order_relaxed);
-#ifdef _WIN32
-    if (g_q->sleeping.load(std::memory_order_seq_cst)) WakeByAddressSingle(&g_q->pub);
-#else
-    g_q->pub.notify_all();
-#endif
+    wake_worker();
 }
 
 Scope::~Scope() {

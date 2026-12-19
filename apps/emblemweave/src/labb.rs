@@ -1657,8 +1657,8 @@ pub fn report_markdown(run: &Run) -> String {
         ("P50 frame", frame_value(s.p50_ms, " ms")),
         ("P95 frame", frame_value(s.p95_ms, " ms")),
         ("P99 frame", frame_value(s.p99_ms, " ms")),
-        ("CPU frame time", frame_value(s.cpu_ms, " ms")),
-        ("GPU frame time", frame_value(s.gpu_ms, " ms")),
+        ("Active CPU (limits excluded)", frame_value(s.cpu_ms, " ms")),
+        ("Total GPU frame time", frame_value(s.gpu_ms, " ms")),
         (
             "Spikes",
             if measured {

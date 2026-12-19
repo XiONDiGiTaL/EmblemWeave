@@ -150,9 +150,12 @@ struct Gpu {
     std::chrono::steady_clock::time_point last_present{};
     Slot slots[kSlots];
     StagingRing ring;
-    VkQueryPool qpool = VK_NULL_HANDLE;   // frame trace: two timestamps per slot
+    VkQueryPool qpool = VK_NULL_HANDLE;   // GPU timestamps: two per slot for frame trace, frame GPU time and soak
     VkQueryPool gpool = VK_NULL_HANDLE;   // GPU pass profiler ([prof] gpu_passes): kGpMax timestamps per slot
     GpuStats stats;
+    std::atomic<uint64_t> game_frame_gpu_ns{0};   // last retired game frame: summed NVN submission GPU time, read by game_frame_gpu_ms()
+    uint64_t frame_gpu_frame = UINT64_MAX;        // render thread: frame whose submission GPU time is being summed for the controller
+    double frame_gpu_ns = 0;                      // render thread: that frame's sum so far (separate from the optional [prof] gpu_stats state)
     std::atomic<uint64_t> gpu_busy_ns{0};   // nvn.cnt.gpu_us (qpool: frame trace or [diag] soak_csv)
     uint64_t gpu_last_end = 0;              // render thread: last submission's end timestamp
     uint32_t next_slot = 0;
@@ -527,6 +530,19 @@ uint64_t stats_counter(int i) {
     }
 }
 
+// The adaptive controller's per-frame GPU sum: one submission's GPU time, added to the frame it was recorded in. A completed
+// frame publishes its sum atomically when the next frame's first slot retires. Kept apart from GpuStats so [prof] gpu_stats is
+// only touched when that profiler is on.
+void frame_gpu_add(uint64_t frame, double ns) {
+    if (frame != g->frame_gpu_frame) {
+        if (g->frame_gpu_frame != UINT64_MAX && g->frame_gpu_ns > 0)
+            g->game_frame_gpu_ns.store(static_cast<uint64_t>(g->frame_gpu_ns), std::memory_order_relaxed);
+        g->frame_gpu_frame = frame;
+        g->frame_gpu_ns = 0;
+    }
+    g->frame_gpu_ns += ns;
+}
+
 // [prof] gpu_stats: one submission's GPU time, added to the frame it was recorded in; a full window of frames is logged.
 void stats_add(uint64_t frame, double ns) {
     GpuStats& st = g->stats;
@@ -587,6 +603,7 @@ Slot& acquire_slot() {
             static const uint16_t z = ft::zone_id("gpu.exec");
             const double ns = static_cast<double>(ts[1] - ts[0]) * g->dev->properties().limits.timestampPeriod;
             if (ft::on()) ft::event(z, s.cpu_t0, s.cpu_t0 + static_cast<uint64_t>(ns), static_cast<uint32_t>(s.serial));
+            if (ns > 0) frame_gpu_add(s.frame, ns);   // adaptive controller frame GPU time
             if (g->stats.every > 0) stats_add(s.frame, ns);   // [prof] gpu_stats
             // nvn.cnt.gpu_us: GPU time of the game's submissions, overlaps counted once (slots retire in queue order)
             const uint64_t from = std::max(ts[0], g->gpu_last_end);
@@ -1416,6 +1433,10 @@ uint64_t timestamp_ns() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) + 1000000000ull;
 }
 
+double game_frame_gpu_ms() {
+    return g && g->qpool ? static_cast<double>(g->game_frame_gpu_ns.load(std::memory_order_relaxed)) * 1e-6 : 0.0;
+}
+
 std::string unsupported_report() {
     std::string out;
     if (!g) return out;
@@ -1477,8 +1498,10 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
             return false;
         }
     gp->stats.every = std::max<int64_t>(0, config_get_int("prof", "gpu_stats", 0));
-    // frame trace, [prof] gpu_stats, or a soak ([diag] soak_csv: GPU time per submission for nvn.cnt.gpu_us)
-    if (ft::on() || gp->stats.every > 0 || !config_get_str("diag", "soak_csv", "").empty()) {
+    // GPU timestamps when the queue family supports them and the device reports a positive period: the adaptive controller's
+    // per-frame GPU time, plus the frame trace, [prof] gpu_stats and a soak ([diag] soak_csv: GPU time per submission for
+    // nvn.cnt.gpu_us). Without support qpool stays null, timestamp commands are not recorded and game_frame_gpu_ms() returns 0.
+    if (dev.timestamps_supported() && dev.timestamp_period_ns() > 0.0f) {
         VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qi.queryCount = kSlots * 2;
@@ -1672,6 +1695,8 @@ void backend_drain_deferred_destruction() {
 void backend_trace_next_frame() {
     if (be::gpu::active()) be::gpu::replay_request_trace();
 }
+
+double game_frame_gpu_ms() { return be::gpu::game_frame_gpu_ms(); }
 
 BackendStats backend_stats() {
     BackendStats s;

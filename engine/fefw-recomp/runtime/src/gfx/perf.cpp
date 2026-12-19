@@ -30,7 +30,7 @@ constexpr std::size_t kWindow = 300;   // five seconds at 60 fps
 constexpr int kRefreshFrames = 30;
 
 struct Point {
-    double cpu = 0, gpu = 0, upload = 0, replay = 0, present = 0;
+    double cpu = 0, cpu_active = 0, gpu = 0, game_gpu = 0, present_gpu = 0, pacing = 0, upload = 0, replay = 0, present = 0;
     int backlog = 0, vram = -1;
 };
 
@@ -57,7 +57,7 @@ struct State {
     int since_adjust = 0;
     double upload_total = -1, replay_total = -1, present_total = -1;
     double p50 = 0, p95 = 0, p99 = 0;
-    double avg = 0, cpu_avg = 0, gpu_avg = 0, upload_avg = 0, replay_avg = 0, present_avg = 0;
+    double avg = 0, cpu_avg = 0, gpu_avg = 0, game_gpu_avg = 0, present_gpu_avg = 0, pacing_avg = 0, upload_avg = 0, replay_avg = 0, present_avg = 0;
     float bias = 0.0f;
     std::chrono::steady_clock::time_point last_log{};
     std::chrono::steady_clock::time_point last_status{};
@@ -87,14 +87,17 @@ void refresh(State& s) {
     // Fixed windows: this runs on the presenting thread every 30 frames, so it does not allocate a new set of vectors each time. The
     // means are accumulated in the same pass that copies the frame times; only the frame-time window is sorted, for the percentiles.
     double ft[kWindow];
-    double sum = 0, cpu_sum = 0, gpu_sum = 0, upload_sum = 0, replay_sum = 0, present_sum = 0;
+    double sum = 0, cpu_sum = 0, gpu_sum = 0, game_gpu_sum = 0, present_gpu_sum = 0, pacing_sum = 0, upload_sum = 0, replay_sum = 0, present_sum = 0;
     const std::size_t n = s.count;
     for (std::size_t i = 0; i < n; ++i) {
         const Point& p = s.ring[(s.head + kWindow - n + i) % kWindow];
         ft[i] = p.cpu;
         sum += p.cpu;
-        cpu_sum += p.cpu;
+        cpu_sum += p.cpu_active;
         gpu_sum += p.gpu;
+        game_gpu_sum += p.game_gpu;
+        present_gpu_sum += p.present_gpu;
+        pacing_sum += p.pacing;
         upload_sum += p.upload;
         replay_sum += p.replay;
         present_sum += p.present;
@@ -107,6 +110,9 @@ void refresh(State& s) {
     s.avg = sum / static_cast<double>(n);
     s.cpu_avg = cpu_sum / static_cast<double>(n);
     s.gpu_avg = gpu_sum / static_cast<double>(n);
+    s.game_gpu_avg = game_gpu_sum / static_cast<double>(n);
+    s.present_gpu_avg = present_gpu_sum / static_cast<double>(n);
+    s.pacing_avg = pacing_sum / static_cast<double>(n);
     s.upload_avg = upload_sum / static_cast<double>(n);
     s.replay_avg = replay_sum / static_cast<double>(n);
     s.present_avg = present_sum / static_cast<double>(n);
@@ -128,6 +134,9 @@ void refresh(State& s) {
     s.st.low01_fps = s.st.worst_ms > 0 ? 1000.0 / s.st.worst_ms : 0.0;
     s.st.cpu_ms = s.cpu_avg;
     s.st.gpu_ms = s.gpu_avg;
+    s.st.game_gpu_ms = s.game_gpu_avg;
+    s.st.present_gpu_ms = s.present_gpu_avg;
+    s.st.pacing_wait_ms = s.pacing_avg;
     s.st.upload_ms = s.upload_avg;
     s.st.replay_ms = s.replay_avg;
 }
@@ -316,7 +325,9 @@ void write_status(State& s, bool force = false) {
     write_json_string(f, bottleneck_name(s.st.bottleneck));
     f << ",\"avg_fps\":" << s.st.avg_fps << ",\"low1_fps\":" << s.st.low1_fps << ",\"low01_fps\":" << s.st.low01_fps
       << ",\"p50_ms\":" << s.st.p50_ms << ",\"p95_ms\":" << s.st.p95_ms << ",\"p99_ms\":" << s.st.p99_ms
-      << ",\"cpu_ms\":" << s.st.cpu_ms << ",\"gpu_ms\":" << s.st.gpu_ms << ",\"upload_ms\":" << s.st.upload_ms
+      << ",\"cpu_ms\":" << s.st.cpu_ms << ",\"gpu_ms\":" << s.st.gpu_ms << ",\"game_gpu_ms\":" << s.st.game_gpu_ms
+      << ",\"present_gpu_ms\":" << s.st.present_gpu_ms << ",\"pacing_wait_ms\":" << s.st.pacing_wait_ms
+      << ",\"upload_ms\":" << s.st.upload_ms
       << ",\"replay_ms\":" << s.st.replay_ms << ",\"vram_percent\":" << s.st.vram_percent << ",\"shader_backlog\":" << s.st.shader_backlog
       << ",\"frame_history_ms\":[";
     for (int i = 0; i < s.st.frame_history_count; ++i) {
@@ -506,10 +517,20 @@ void frame(const Sample& sample) {
         return;
     }
 
-    if (sample.cpu_ms > 0.1 && sample.cpu_ms < 1000.0) {
+    const double wall = std::max(0.0, sample.cpu_ms);
+    const double pacing = std::clamp(sample.pacing_wait_ms, 0.0, wall);
+    const double cpu_active = wall - pacing;
+    const double game_gpu = std::max(0.0, sample.game_gpu_ms);
+    const double present_gpu = std::max(0.0, sample.present_gpu_ms);
+    const double total_gpu = std::max(std::max(0.0, sample.gpu_ms), game_gpu + present_gpu);
+    if (wall > 0.1 && wall < 1000.0) {
         Point& p = s.ring[s.head];
-        p.cpu = sample.cpu_ms;
-        p.gpu = std::max(0.0, sample.gpu_ms);
+        p.cpu = wall;
+        p.cpu_active = cpu_active;
+        p.gpu = total_gpu;
+        p.game_gpu = game_gpu;
+        p.present_gpu = present_gpu;
+        p.pacing = pacing;
         p.upload = upload;
         p.replay = replay;
         p.present = present;
@@ -552,9 +573,9 @@ void frame(const Sample& sample) {
     const auto now = std::chrono::steady_clock::now();
     if (now - s.last_log > std::chrono::seconds(1)) {
         s.last_log = now;
-        NXLOG_D(kTag, "%s, profile %s, %.1f fps, %.2f/%.2f ms CPU/GPU, VRAM %d%%, shaders %d, bias %.2f: %s",
-                bottleneck_name(s.st.bottleneck), scene_name(s.st.scene), s.st.avg_fps, s.cpu_avg, s.gpu_avg, s.st.vram_percent,
-                s.st.shader_backlog, static_cast<double>(s.bias), s.st.action);
+                NXLOG_D(kTag, "%s, profile %s, %.1f fps, %.2f/%.2f ms CPU/GPU (wait %.2f ms), VRAM %d%%, shaders %d, bias %.2f: %s", bottleneck_name(s.st.bottleneck),
+                scene_name(s.st.scene), s.st.avg_fps, s.cpu_avg, s.gpu_avg, s.pacing_avg, s.st.vram_percent, s.st.shader_backlog,
+                static_cast<double>(s.bias), s.st.action);
     }
     write_status(s);
 }
@@ -584,7 +605,7 @@ void reset() {
     s.head = s.count = 0;
     s.since_refresh = s.since_adjust = 0;
     s.upload_total = s.replay_total = s.present_total = -1;
-    s.p50 = s.p95 = s.p99 = s.avg = s.cpu_avg = s.gpu_avg = s.upload_avg = s.replay_avg = s.present_avg = 0;
+    s.p50 = s.p95 = s.p99 = s.avg = s.cpu_avg = s.gpu_avg = s.game_gpu_avg = s.present_gpu_avg = s.pacing_avg = s.upload_avg = s.replay_avg = s.present_avg = 0;
     s.st = Status{};
     s.bias = 0;
     s.last_bottleneck = Bottleneck::None;

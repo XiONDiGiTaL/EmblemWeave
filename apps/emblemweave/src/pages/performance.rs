@@ -167,8 +167,8 @@ fn runtime(
     ui.add_space(theme::SPACE_S);
     ui.horizontal_wrapped(|ui| {
         for (label, value) in [
-            ("CPU", format!("{:.2} ms", s.cpu_ms)),
-            ("GPU", format!("{:.2} ms", s.gpu_ms)),
+            ("Active CPU", format!("{:.2} ms", s.cpu_ms)),
+            ("Total GPU", format!("{:.2} ms", s.gpu_ms)),
             ("Upload", format!("{:.2} ms", s.upload_ms)),
             ("Replay", format!("{:.2} ms", s.replay_ms)),
             (

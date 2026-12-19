@@ -17,6 +17,68 @@ instruction-cache footprint for the same code. It is a small win, measured rathe
 The build also removes the `RCX*.tmp` scratch files lld leaves behind when a link is interrupted. One build folder had
 eight of them, 1.2 GB in total, none of them ever read again.
 
+## This pass: deferred recording wake and frame-time accounting
+
+A warm real-game run on native Linux showed two shared-engine measurement problems rather than a GPU limit:
+
+- The deferred command-recording worker (`runtime/src/gfx/nvn/nvn_cmdq.cpp`) slept with `sleep_for(1 ms)` on Linux
+  while `wake_worker()` notified unconditionally. The render thread waited ~2 ms per frame for the worker (122–132 ms/s
+  waited across ~4,200 waits/10 s; worker busy 36–37 ms/s), even though the GPU work itself was small.
+- The adaptive controller (`runtime/src/gfx/perf.cpp`) received only the present pass's GPU time (~0.03 ms) and
+  treated the wall frame interval, including the 60 fps limiter's sleep, as CPU time. A capped, pacing-waiting frame
+  therefore classified as CPU-bound and the game's own GPU work was invisible to it.
+
+Changes:
+
+- `nvn_cmdq.cpp`: the Linux worker now waits on the queue's C++20 atomic `pub.wait(t)`, guarded by a sequence-consistent
+  `sleeping` flag; `wake_worker()` notifies only when the worker is sleeping; `Scope` uses `wake_worker()` on both
+  platforms. `shutdown()` also changes `pub` to a sentinel and notifies, so a wake racing with wait arming cannot be lost;
+  the worker checks `stop` before reading or processing the sentinel. The Windows `WaitOnAddress`/`WakeByAddressSingle`
+  timeout and wake primitive are kept; the shutdown sentinel and worker stop checks are shared by both platforms.
+- `nvn_gpu.cpp`: the two-timestamp query pool (top/bottom of each submission) is now created whenever the NVN back end
+  is up and the queue family supports timestamps (`Device::timestamps_supported()`, positive `timestampPeriod`), not only
+  for frame trace, `[prof] gpu_stats` or a soak; unsupported devices skip timestamp recording and report 0. When a slot
+  retires, its timestamp delta is added to a controller-owned frame accumulator, separate from the optional `GpuStats`
+  profiler state; the completed frame's sum is published atomically and `nxrt::nvn::game_frame_gpu_ms()`
+  (`nxrt/nvn_backend.h`) exposes it. Because slots retire in queue order, the value lags the newest frame by a few
+  frames. The `[prof] gpu_stats` logging, pass profiler and soak counters keep their existing switches.
+- `perf.h`, `perf.cpp`, `overlay.cpp`: `perf::Sample` and `perf::Status` add `game_gpu_ms`, `present_gpu_ms` and
+  `pacing_wait_ms`. `cpu_ms` is active CPU time (wall interval minus the clamp of the frame limiter's last wait);
+  `gpu_ms` is total GPU time, computed in `perf` as `max(sample.gpu_ms, game_gpu_ms + present_gpu_ms)` so callers may
+  provide either the breakdown or one total. Average FPS, percentiles and `frame_history_ms` stay wall-time intervals.
+  `perf_status.json` gains the three additive fields; the F1 and launcher labels now say active CPU and total GPU, and
+  snapshots that ignore unknown fields still load. `CONFIG.md` documents the field meanings.
+- Tests: `gfx_perf` adds `pacing_wait_is_not_cpu_time` and `total_gpu_time_combines_game_and_present`, plus checks
+  that the new JSON fields are present. `gfx_nvn_deferred` covers deferred recording and clean shutdown and adds
+  `game_frame_gpu_time_is_published_when_slots_retire`, which retires slots over simulated frames and checks the
+  published value and the zero result without a back end.
+
+Measured on the real game with the installed launcher, using the same save (verified byte-identical before and after),
+settings and scene: Arch Linux, kernel 7.3.8-arch1-1, AMD Ryzen 7 5700X3D, AMD Radeon RX 7900 XT (RADV, Mesa
+26.3.1), 1280x720, FIFO vsync, `[perf] target_fps = 60`, scene Crowded. One warm steady run each (~70 s), baseline at
+commit 638f41e1 (`b4909068…`) and after at workspace 2b80e2d4 (`9e9a6a08…`; the final audited build `371e3f35…` keeps
+the same waiting and recording path and adds the timestamp capability guard and split accumulator described above):
+
+| Measurement | Before | After | How it was measured |
+| --- | ---: | ---: | --- |
+| `nvn.cmdq` steady wait for the worker | 122.50–129.87 ms/s (about 2.0–2.16 ms/frame) | 10.59–11.37 ms/s (about 0.18–0.19 ms/frame) | six steady 10 s `nvn.cmdq: deferred recording` windows in `fefw.log` per side (the startup window excluded); about 4,200 waits per 10 s in both |
+| `nvn.cmdq` worker busy | 36.3–37.4 ms/s | 35.0–37.6 ms/s | same lines; the worker's own busy time is unchanged, the render thread's wait moved off its critical path |
+| Replay time per frame | 8.1286 ms | 5.8746 ms | `replay_ms` in `perf_status.json` (render thread recording/submission phase); −2.25 ms (−27.7%); one warm run per side |
+| Active CPU per frame | not split before (wall 16.6666 ms) | 6.9127 ms | wall minus limiter wait; `pacing_wait_ms` 9.7540 ms, and 6.9127 + 9.7540 = 16.6667 ms wall |
+| Total GPU per frame | present pass only: 0.0289 ms | 4.7043 ms = 4.6740 game + 0.0303 present | new `game_gpu_ms` + `present_gpu_ms`; the old controller could not see the game submissions |
+| Average FPS / 1% low | 60.0001 / 59.8291 fps | 59.9999 / 59.9411 fps | capped at 60 fps, so average FPS is not a useful headroom comparison |
+| Frame-time p50 / p95 / p99 | 16.6664 / 16.6990 / 16.7143 ms | 16.6666 / 16.6764 / 16.6830 ms | wall intervals; one run per side, so the small p99/p95 differences are not claimed as a demonstrated win |
+| Bottleneck classification | CPU-bound | No dominant bottleneck | 60 fps frame with 6.91 ms active CPU and 4.70 ms total GPU; before, the limiter sleep was counted and GPU was 0.03 ms |
+
+The average frame rate is limited by the 60 fps cap on both sides, so no average-FPS improvement is claimed. The
+repeated steady-window evidence is the `nvn.cmdq` wait drop (same record and wait counts, about 91% less wait); replay,
+active CPU and GPU accounting come from one warm run per side and should be repeated interleaved on other hardware before
+claiming more than that. The scene label `Crowded` describes the workload shape (replay-heavy) and is independent of the
+bottleneck label; after the fix the scene remains replay-heavy while neither CPU nor GPU is near the 16.67 ms budget.
+`gfx_perf` passes 10/10 and `gfx_nvn_deferred` passes 3/3 (repeated to check the shutdown wake path).
+`gfx_nvn_scene_stress` remains unavailable on this host because the installed game shader corpus lacks the Metroid
+fixture shader blobs; no Windows build/run and no physical handheld run were done, so those paths remain unvalidated here.
+
 ## This pass: submission allocations and a game-sourced frame-time graph
 
 Two render-thread allocations were removed from the present path. `Renderer::end_frame` and

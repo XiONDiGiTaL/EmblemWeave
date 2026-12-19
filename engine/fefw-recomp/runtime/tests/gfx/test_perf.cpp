@@ -38,12 +38,16 @@ void policy(const char* mode = "automatic", bool adaptive_mip = false, const cha
     perf::reload();
 }
 
-void feed(int frames, double cpu_ms, double gpu_ms, int vram = 50, int backlog = 0, double upload_ms = 0.0, bool menu = false) {
+void feed(int frames, double cpu_ms, double gpu_ms, int vram = 50, int backlog = 0, double upload_ms = 0.0, bool menu = false,
+          double pacing_wait_ms = 0.0, double game_gpu_ms = 0.0, double present_gpu_ms = 0.0) {
     double upload_total = 0.0;
     for (int i = 0; i < frames; ++i) {
         perf::Sample s;
         s.cpu_ms = cpu_ms;
         s.gpu_ms = gpu_ms;
+        s.game_gpu_ms = game_gpu_ms;
+        s.present_gpu_ms = present_gpu_ms;
+        s.pacing_wait_ms = pacing_wait_ms;
         s.vram_percent = vram;
         s.shader_backlog = backlog;
         s.menu_open = menu;
@@ -110,6 +114,40 @@ NXTEST(classifies_gpu_cpu_vram_shader_streaming) {
     policy("manual");
     feed(120, 16.0, 18.0, 50, 0, 6.0);
     CHECK(perf::status().bottleneck == perf::Bottleneck::Streaming);
+}
+
+NXTEST(pacing_wait_is_not_cpu_time) {
+    policy("manual");
+    // A 60 fps limiter waiting 8 ms of a 16.67 ms frame leaves under 9 ms of CPU work: not a CPU bottleneck.
+    feed(120, 16.6667, 4.0, 50, 0, 0.0, false, 8.0);
+    perf::Status st = perf::status();
+    CHECK_MSG(std::fabs(st.cpu_ms - 8.6667) < 0.2, "CPU time must subtract the pacing wait");
+    CHECK_MSG(std::fabs(st.pacing_wait_ms - 8.0) < 0.01, "the snapshot must report the pacing wait");
+    CHECK_MSG(st.bottleneck != perf::Bottleneck::Cpu, "a limiter wait must not classify as CPU-bound");
+    CHECK_MSG(std::fabs(st.p50_ms - 16.6667) < 0.05, "frame-interval percentiles stay wall time");
+
+    policy("manual");
+    // Overrun: 25 ms wall with 5 ms of limiter wait still leaves 20 ms of CPU work, over budget.
+    feed(120, 25.0, 4.0, 50, 0, 0.0, false, 5.0);
+    st = perf::status();
+    CHECK_MSG(std::fabs(st.cpu_ms - 20.0) < 0.05, "CPU time after a partial limiter wait");
+    CHECK(st.bottleneck == perf::Bottleneck::Cpu);
+}
+
+NXTEST(total_gpu_time_combines_game_and_present) {
+    policy("manual");
+    // Overlay-style sample: game submissions dominate the frame while the present pass is tiny.
+    feed(120, 16.6667, 0.0, 50, 0, 0.0, false, 0.0, 25.0, 0.03);
+    perf::Status st = perf::status();
+    CHECK_MSG(std::fabs(st.gpu_ms - 25.03) < 0.05, "GPU time must include game submissions and the present pass");
+    CHECK_MSG(std::fabs(st.game_gpu_ms - 25.0) < 0.01, "game GPU breakdown");
+    CHECK_MSG(std::fabs(st.present_gpu_ms - 0.03) < 0.005, "present pass GPU breakdown");
+    CHECK(st.bottleneck == perf::Bottleneck::Gpu);
+
+    policy("manual");
+    // Same total with an explicit gpu_ms (callers that do not provide the breakdown).
+    feed(120, 16.6667, 25.0);
+    CHECK(perf::status().bottleneck == perf::Bottleneck::Gpu);
 }
 
 NXTEST(scene_profiles_and_override) {
@@ -181,6 +219,9 @@ NXTEST(status_json_carries_audio_telemetry) {
     CHECK_MSG(json.find("\"audio_queue_ms\":") != std::string::npos, json.c_str());
     CHECK_MSG(json.find("\"audio_slow_dsp_frames\":1") != std::string::npos, json.c_str());
     CHECK_MSG(json.find("\"audio_longest_dsp_ms\":25.5") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"pacing_wait_ms\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"game_gpu_ms\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"present_gpu_ms\":") != std::string::npos, json.c_str());
 
     // The shutdown flush writes immediately: a slow DSP frame in the final second before exit must reach the snapshot.
     nxrt::audio::note_dsp_frame(31'000'000);
