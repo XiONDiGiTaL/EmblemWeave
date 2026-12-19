@@ -156,11 +156,31 @@ def write_reports(cache, validator, version, target_env, expected, files, checke
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--cache", required=True, type=pathlib.Path, help="cache directory containing results.tsv and *.spv")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-validator", action="store_true", help="check spirv-val before building")
+    mode.add_argument("--cache", type=pathlib.Path, help="cache directory containing results.tsv and *.spv")
     parser.add_argument("--spirv-val", help="spirv-val executable (default: SPIRV_VAL, NXRT_SPIRV_VAL, VULKAN_SDK, PATH)")
     parser.add_argument("--target-env", default="vulkan1.3", help="spirv-val target environment (default: vulkan1.3)")
     parser.add_argument("--jobs", type=int, default=8, help="parallel spirv-val processes (default: 8)")
     args = parser.parse_args(argv)
+
+    validator = resolve_validator(args.spirv_val)
+    if validator is None:
+        print(
+            "ERROR: spirv-val not found. Pass --spirv-val, set SPIRV_VAL or NXRT_SPIRV_VAL, "
+            "set VULKAN_SDK, or install spirv-tools and add spirv-val to PATH.",
+            file=sys.stderr,
+        )
+        return 2
+    version_result = subprocess.run([str(validator), "--version"], capture_output=True, text=True, errors="replace")
+    version = (version_result.stdout or "") + (version_result.stderr or "")
+    if version_result.returncode != 0:
+        print(f"ERROR: cannot run {validator} --version:\n{version}", file=sys.stderr)
+        return 2
+
+    if args.check_validator:
+        print(validator)
+        return 0
 
     cache = args.cache.resolve()
     if not cache.is_dir():
@@ -173,20 +193,6 @@ def main(argv=None):
         return 2
     if not expected:
         print(f"ERROR: {cache / 'results.tsv'} has no supported rows", file=sys.stderr)
-        return 2
-
-    validator = resolve_validator(args.spirv_val)
-    if validator is None:
-        print(
-            "ERROR: spirv-val not found. Pass --spirv-val, set SPIRV_VAL or NXRT_SPIRV_VAL, "
-            "set VULKAN_SDK, or add spirv-val to PATH.",
-            file=sys.stderr,
-        )
-        return 2
-    version_result = subprocess.run([str(validator), "--version"], capture_output=True, text=True, errors="replace")
-    version = (version_result.stdout or "") + (version_result.stderr or "")
-    if version_result.returncode != 0:
-        print(f"ERROR: cannot run {validator} --version:\n{version}", file=sys.stderr)
         return 2
 
     files = sorted(path for path in cache.glob("*.spv") if path.is_file())
