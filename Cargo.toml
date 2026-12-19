@@ -19,7 +19,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.1.47"
+version = "0.1.48-beta.1"
 edition = "2021"
 license = "GPL-3.0-only"
 authors = ["XiØN"]

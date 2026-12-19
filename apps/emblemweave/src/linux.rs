@@ -370,11 +370,31 @@ fn run_logged(ctx: &crate::jobs::Ctx, label: &str, cmd: &mut Command) -> Result<
     }
 }
 
+/// The `{data}` folder RecompLauncher started this copy with, when it did. Launcher caches go under
+/// `{data}/cache` in that mode so they stay with the game's data and never sit in the replaceable install folder.
+fn launcher_data() -> Option<PathBuf> {
+    crate::platform::launcher_data_from(&|k| std::env::var(k).ok())
+}
+
 /// The native build writes the same two shader directories the Windows build
 /// uses: the extracted corpus and the SPIR-V cache the run configuration names.
+/// Under RecompLauncher both live in `{data}/cache/shaders`.
 pub fn shader_paths(root: &Path) -> (PathBuf, PathBuf) {
+    if let Some(data) = launcher_data() {
+        let base = data.join("cache").join("shaders");
+        return (base.join("corpus"), base.join("spirv"));
+    }
     let base = root.join("work").join("shaders");
     (base.join("corpus"), base.join("spirv"))
+}
+
+/// Where the runtime keeps its BC7 texture cache: `{data}/cache/bc7` under RecompLauncher, otherwise the
+/// engine's `work/bc7_cache` folder.
+pub fn bc7_cache_dir(root: &Path) -> PathBuf {
+    if let Some(data) = launcher_data() {
+        return data.join("cache").join("bc7");
+    }
+    root.join("work").join("bc7_cache")
 }
 
 /// The translator the native build runs. A release ships the self-contained
@@ -431,9 +451,53 @@ fn make_executable(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Use the validator's own SDK, environment and PATH lookup for preflight.
+/// Prefer the tools the launcher manages under `{data}/tools` and keep the user's own PATH/LD_LIBRARY_PATH.
+/// Every process that runs `spirv-val`, `validate_cache.py` or the shader translator gets this environment,
+/// so a managed `spirv-val` works without changing the user's shell or touching system folders.
+pub(crate) fn apply_managed_tool_env(cmd: &mut Command) {
+    let Some(data) = crate::config::Config::dir() else {
+        return;
+    };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in [
+        data.join("tools").join("spirv-tools").join("bin"),
+        data.join("tools").join("pyenv").join("bin"),
+    ] {
+        if dir.is_dir() {
+            dirs.push(dir);
+        }
+    }
+    if !dirs.is_empty() {
+        let mut path = std::ffi::OsString::new();
+        for dir in &dirs {
+            path.push(dir.as_os_str());
+            path.push(":");
+        }
+        if let Some(old) = std::env::var_os("PATH") {
+            path.push(old);
+        }
+        cmd.env("PATH", path);
+    }
+    let lib = data.join("tools").join("spirv-tools").join("lib");
+    if lib.is_dir() {
+        let mut value = std::ffi::OsString::from(lib.as_os_str());
+        if let Some(old) = std::env::var_os("LD_LIBRARY_PATH") {
+            if !old.is_empty() {
+                value.push(":");
+                value.push(old);
+            }
+        }
+        cmd.env("LD_LIBRARY_PATH", value);
+    }
+}
+
+/// Use the validator's own SDK, environment and PATH lookup for preflight. The launcher-managed
+/// `spirv-val` and Python environment are put first on PATH, so a verified user-local install is found
+/// without system changes; an explicit `SPIRV_VAL` / `NXRT_SPIRV_VAL` / `VULKAN_SDK` still wins.
 pub(crate) fn check_shader_validator(root: &Path) -> Result<PathBuf, String> {
-    let output = Command::new(python_for(root)?)
+    let mut cmd = Command::new(python_for(root)?);
+    apply_managed_tool_env(&mut cmd);
+    let output = cmd
         .current_dir(root)
         .args([
             "-I",
@@ -776,6 +840,7 @@ fn validate_shader_cache(
         ));
     }
     let mut cmd = Command::new(python);
+    apply_managed_tool_env(&mut cmd);
     cmd.current_dir(root)
         .arg("-I")
         .arg(&validator)
@@ -1368,6 +1433,7 @@ pub fn build_native(
 
     ctx.start(2);
     let mut cmd = Command::new("bash");
+    apply_managed_tool_env(&mut cmd);
     cmd.current_dir(root)
         .arg(&script)
         .arg("fefw")
@@ -1957,7 +2023,7 @@ fn ensure_run_config_with(
         dlc,
         dlc_exclude,
         style(&root.join("work").join("shaders").join("spirv")),
-        style(&root.join("work").join("bc7_cache")),
+        style(&bc7_cache_dir(root)),
         if memory_private { 1 } else { 0 },
         env!("CARGO_PKG_VERSION"),
     );
@@ -2040,12 +2106,7 @@ fn rewrite_ini_paths_with(
         "shader_cache",
         &style(&root.join("work").join("shaders").join("spirv")),
     );
-    text = set_ini_key(
-        &text,
-        "nvn",
-        "bc7_cache",
-        &style(&root.join("work").join("bc7_cache")),
-    );
+    text = set_ini_key(&text, "nvn", "bc7_cache", &style(&bc7_cache_dir(root)));
     // The native engine's heap backing: the launcher owns this key, so a folder whose ini was written by an older
     // build gets the setting the page shows instead of the engine's default.
     text = set_ini_key(

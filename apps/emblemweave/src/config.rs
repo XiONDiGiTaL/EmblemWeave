@@ -1001,6 +1001,9 @@ impl Default for Input {
 pub struct Updates {
     /// Ask GitHub for a newer release when the launcher starts.
     pub check: bool,
+    /// Include prerelease builds (for example `0.1.48-beta.1`) in the update check. Off by default: a stable user
+    /// stays on the stable channel until they turn this on.
+    pub prerelease: bool,
     /// Ask GameBanana for newer uploads of installed mods when the Mods page
     /// opens. Off by default: the page's Check for updates button asks on demand.
     pub mods: bool,
@@ -1018,6 +1021,7 @@ impl Default for Updates {
     fn default() -> Self {
         Updates {
             check: true,
+            prerelease: false,
             mods: false,
             skipped: String::new(),
             trinity_check: true,

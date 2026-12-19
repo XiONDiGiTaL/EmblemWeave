@@ -20,6 +20,8 @@ mod controller;
 mod cpu;
 mod crash;
 mod crash_report;
+#[cfg(target_os = "linux")]
+mod dep_manager;
 mod deps;
 mod desktop_entry;
 mod device;
@@ -1275,10 +1277,11 @@ impl App {
             return;
         }
         self.update.state = UpdateState::Checking;
+        let prerelease = self.config.updates.prerelease;
         let slot: Slot<updater::Release> = std::sync::Arc::new(std::sync::Mutex::new(None));
         let handle = slot.clone();
         std::thread::spawn(move || {
-            *handle.lock().unwrap() = Some(updater::latest());
+            *handle.lock().unwrap() = Some(updater::latest_for_channel(prerelease));
         });
         self.update.slot = Some(slot);
     }
@@ -1343,7 +1346,7 @@ impl App {
             if let Some(r) = done {
                 self.update.slot = None;
                 self.update.state = match r {
-                    Ok(rel) if updater::is_newer(&rel.tag, updater::version_now()) => {
+                    Ok(rel) if updater::is_newer_than(&rel.tag, env!("CARGO_PKG_VERSION")) => {
                         if rel.tag == self.config.updates.skipped {
                             UpdateState::Idle
                         } else {
@@ -3363,6 +3366,10 @@ fn main() -> eframe::Result<()> {
     }
     crash::install();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("EmblemWeave {} (linux-x64)", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--print-storage-paths") {
         print_storage_paths();
     }
@@ -3435,6 +3442,15 @@ fn main() -> eframe::Result<()> {
     }
     // Before anything reads the settings: a fresh copy keeps its data beside the program, so the first run writes its config there.
     platform::adopt_portable_on_first_run();
+    // Linux dependency management from a console: inventory, checks and the same installs the Requirements page runs.
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| {
+        matches!(a.as_str(), "--deps-list" | "--deps-check" | "--deps-json")
+            || a == "--deps-install"
+            || a.starts_with("--deps-install=")
+    }) {
+        std::process::exit(dep_manager::cli(&args));
+    }
     // Prime the tool_path cache with the correct PATH (including portable tools) before any
     // background thread or CLI command calls it. This ensures --check-toolchain and --build-engine
     // see the same CMake discovery as the build (issue #35).

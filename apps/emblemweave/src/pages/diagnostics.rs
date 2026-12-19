@@ -292,8 +292,18 @@ fn live_game_runtime(ui: &mut egui::Ui, p: &crate::theme::Palette) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
             widgets::pill(ui, p, &format!("Frames  {}", s.frames), Tone::Neutral);
-            widgets::pill(ui, p, &format!("Active CPU  {:.2} ms", s.cpu_ms), Tone::Neutral);
-            widgets::pill(ui, p, &format!("Total GPU  {:.2} ms", s.gpu_ms), Tone::Neutral);
+            widgets::pill(
+                ui,
+                p,
+                &format!("Active CPU  {:.2} ms", s.cpu_ms),
+                Tone::Neutral,
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("Total GPU  {:.2} ms", s.gpu_ms),
+                Tone::Neutral,
+            );
             if !s.audio_sink.is_empty() {
                 widgets::pill(
                     ui,

@@ -27,16 +27,25 @@ pub const LINUX_ASSET_SUFFIX: &str = "-linux-x64.tar.gz";
 /// and `tools/verify_archive.py` read the same string, so an archive and an update can both be tied to a commit.
 pub const STAMP: &str = "ew-build-commit:";
 
+/// Whether this copy runs from a mounted AppImage. The mount is read-only and gets a new path every start, so this
+/// copy cannot replace itself: updates come from the release page or from RecompLauncher. An AppImage that was
+/// unpacked (its `AppRun` unsets `APPIMAGE`) is an ordinary writable folder and can update itself.
+pub fn running_appimage() -> bool {
+    std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty())
+}
+
 /// Whether this launcher can install a release itself. Windows downloads a zip and swaps the executable after it exits;
-/// Linux downloads a tar.gz, replaces the launcher by rename and starts it. Other systems get their release page.
+/// Linux downloads a tar.gz, replaces the launcher by rename and starts it. A mounted AppImage and other systems get
+/// their release page.
 pub fn install_supported() -> bool {
-    cfg!(any(windows, target_os = "linux"))
+    cfg!(windows) || (cfg!(target_os = "linux") && !running_appimage())
 }
 
 /// What the card says where [`install_supported`] is false.
 pub const INSTALL_UNAVAILABLE: &str =
-    "This launcher installs updates on Windows and Linux only. Download the new \
-     archive from the releases page and unpack it over this copy; your data and saves are kept.";
+    "This copy cannot replace itself. On Linux, run the unpacked AppImage (extract it with --appimage-extract and \
+     start AppRun), or download the new archive from the releases page and unpack it over this copy; your data and \
+     saves are kept.";
 
 /// One file attached to a release, with the size and SHA-256 GitHub records for it when the response carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +120,104 @@ pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
 /// Whether `tag` names a release newer than `now`.
 pub fn is_newer(tag: &str, now: (u32, u32, u32)) -> bool {
     parse_version(tag).is_some_and(|v| v > now)
+}
+
+/// A release version with its prerelease part, ordered the way semver orders versions: `0.1.48-beta.1` is newer than
+/// `0.1.47` and older than `0.1.48`. Build metadata (`+...`) does not change the order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Semver {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    /// Lowercase prerelease identifiers; empty for a stable release.
+    pub pre: Vec<String>,
+}
+
+impl Semver {
+    pub fn is_prerelease(&self) -> bool {
+        !self.pre.is_empty()
+    }
+}
+
+fn compare_pre_id(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        _ => a.cmp(b),
+    }
+}
+
+impl Ord for Semver {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        self.major
+            .cmp(&other.major)
+            .then(self.minor.cmp(&other.minor))
+            .then(self.patch.cmp(&other.patch))
+            .then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                // A stable release is newer than any prerelease of the same version.
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => {
+                    for (a, b) in self.pre.iter().zip(other.pre.iter()) {
+                        let ord = compare_pre_id(a, b);
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                    self.pre.len().cmp(&other.pre.len())
+                }
+            })
+    }
+}
+
+impl PartialOrd for Semver {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// `v0.1.48-beta.1`, `0.1.48-rc.2` and `0.1.48` parsed with the prerelease part. Anything that is not a
+/// `major.minor.patch[-prerelease]` version gives `None`; a tag like `nightly` never takes part in update checks.
+pub fn parse_semver(text: &str) -> Option<Semver> {
+    let t = text.trim().trim_start_matches(['v', 'V']);
+    let without_build = t.split('+').next().unwrap_or(t);
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = pre
+        .map(|p| {
+            p.split('.')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_ascii_lowercase())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Some(Semver {
+        major,
+        minor,
+        patch,
+        pre,
+    })
+}
+
+/// Whether release `tag` is newer than the version `current` with semver ordering, prereleases included.
+pub fn is_newer_than(tag: &str, current: &str) -> bool {
+    match (parse_semver(tag), parse_semver(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
 }
 
 /// A release tag in the same `major.minor.patch` form as `CARGO_PKG_VERSION`, which is how the carried-build stamp is
@@ -242,7 +349,8 @@ pub fn releases_api() -> String {
         .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"))
 }
 
-/// The newest published release.
+/// The newest published stable release. GitHub's `releases/latest` endpoint leaves out drafts and prereleases, so a
+/// stable user is never moved onto a beta by this call.
 pub fn latest() -> Result<Release, String> {
     let api = releases_api();
     if !api.starts_with("https://") && !loopback_http(&api) {
@@ -250,6 +358,56 @@ pub fn latest() -> Result<Release, String> {
     }
     let body = fetch(&api)?;
     release_from_json(&body)
+}
+
+/// Parse the answer of the releases list endpoint and pick the highest version that is neither a draft nor a tag that
+/// is not a version. The list includes stable releases and prereleases alike.
+pub fn newest_from_list_json(body: &[u8]) -> Result<Release, String> {
+    let list: Vec<serde_json::Value> = serde_json::from_slice(body)
+        .map_err(|e| format!("GitHub answered with something unexpected: {e}"))?;
+    let mut best: Option<(Semver, Release)> = None;
+    for entry in &list {
+        if entry
+            .get("draft")
+            .and_then(|d| d.as_bool())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Ok(bytes) = serde_json::to_vec(entry) else {
+            continue;
+        };
+        let Ok(rel) = release_from_json(&bytes) else {
+            continue;
+        };
+        let Some(version) = parse_semver(&rel.tag) else {
+            continue;
+        };
+        let replace = match &best {
+            Some((known, _)) => version > *known,
+            None => true,
+        };
+        if replace {
+            best = Some((version, rel));
+        }
+    }
+    best.map(|(_, rel)| rel)
+        .ok_or_else(|| "no published release with a version tag was found".to_string())
+}
+
+/// The newest release for the chosen channel. `prerelease == false` asks GitHub for the latest stable release only;
+/// `prerelease == true` (the user turned on prerelease updates) considers every published release, prereleases
+/// included. `EMBLEMWAVE_RELEASES_API` overrides both channels with one recorded release, for mirrors and tests.
+pub fn latest_for_channel(prerelease: bool) -> Result<Release, String> {
+    let overridden = std::env::var("EMBLEMWAVE_RELEASES_API")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty());
+    if !prerelease || overridden {
+        return latest();
+    }
+    let api = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
+    let body = fetch(&api)?;
+    newest_from_list_json(&body)
 }
 
 /// One attached file from a GitHub release object. A missing download URL or name makes it unusable.
@@ -2084,6 +2242,40 @@ mod tests {
         write(&other.join("engine/fefw-recomp/README.md"), "engine");
         assert_eq!(incomplete_release(&cache), None);
         let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn prerelease_versions_compare_like_semver() {
+        assert!(is_newer_than("v0.1.48-beta.1", "0.1.47"));
+        assert!(!is_newer_than("v0.1.47", "0.1.48-beta.1"));
+        assert!(is_newer_than("v0.1.48-beta.2", "0.1.48-beta.1"));
+        assert!(is_newer_than("v0.1.48-beta.10", "0.1.48-beta.2"));
+        assert!(is_newer_than("v0.1.48", "0.1.48-beta.1"));
+        assert!(!is_newer_than("v0.1.48-beta.1", "0.1.48"));
+        assert!(is_newer_than("v0.1.48-rc.1", "0.1.48-beta.9"));
+        assert!(is_newer_than("v0.1.49-beta.1", "0.1.48"));
+        assert!(!is_newer_than("nightly", "0.1.48-beta.1"));
+        let rel = parse_semver("v0.1.48-beta.1").unwrap();
+        assert!(rel.is_prerelease());
+        assert_eq!((rel.major, rel.minor, rel.patch), (0, 1, 48));
+        assert_eq!(rel.pre, vec!["beta", "1"]);
+    }
+
+    #[test]
+    fn the_prerelease_channel_picks_the_highest_version_and_skips_drafts() {
+        let body = br#"[
+            {"tag_name": "v0.1.47", "draft": false, "prerelease": false, "assets": []},
+            {"tag_name": "v0.1.48-beta.1", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.1.48-beta.2", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.1.49-beta.1", "draft": true, "prerelease": true, "assets": []},
+            {"tag_name": "nightly", "draft": false, "prerelease": false, "assets": []}
+        ]"#;
+        let rel = newest_from_list_json(body).unwrap();
+        assert_eq!(rel.tag, "v0.1.48-beta.2");
+        let stable =
+            br#"[{"tag_name": "v0.1.47", "draft": false, "prerelease": false, "assets": []}]"#;
+        assert_eq!(newest_from_list_json(stable).unwrap().tag, "v0.1.47");
+        assert!(newest_from_list_json(b"[]").is_err());
     }
 
     #[test]

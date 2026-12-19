@@ -65,6 +65,15 @@ pub fn ensure_installed() {}
 
 #[cfg(target_os = "linux")]
 fn install() -> Result<(), String> {
+    // A mounted AppImage is read-only and gets a new mount path every run, so an entry pointing at it would break
+    // after the first close. RecompLauncher manages its own shortcuts and updates. The unpacked AppImage folder is
+    // an ordinary writable path and does install the entry, repairing it when the folder moves.
+    if std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()) {
+        return Ok(());
+    }
+    if std::env::var("RECOMPLAUNCHER").is_ok_and(|v| v.trim() == "1") {
+        return Ok(());
+    }
     let exe =
         std::env::current_exe().map_err(|e| format!("finding this copy of the launcher: {e}"))?;
     // A symlink in `~/.local/bin` should point the entry at the real file, so moving the link does
@@ -170,14 +179,29 @@ fn refresh_caches(data: &Path) {
         &[std::ffi::OsStr::new("kbuildsycoca6")],
         &[std::ffi::OsStr::new("kbuildsycoca5")],
     ];
-    for run in runs {
-        let _ = Command::new(run[0])
-            .args(&run[1..])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-    }
+    // Run them on one background thread that waits for each child, so the optional cache helpers never open a
+    // terminal, never hold up the window, and are reaped instead of being left as zombies or orphans.
+    let jobs: Vec<(std::ffi::OsString, Vec<std::ffi::OsString>)> = runs
+        .iter()
+        .map(|run| {
+            (
+                run[0].to_os_string(),
+                run[1..].iter().map(|a| a.to_os_string()).collect(),
+            )
+        })
+        .collect();
+    let _ = std::thread::Builder::new()
+        .name("ew-desktop-cache".into())
+        .spawn(move || {
+            for (program, args) in jobs {
+                let _ = Command::new(&program)
+                    .args(&args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        });
 }
 
 #[cfg(all(test, target_os = "linux"))]

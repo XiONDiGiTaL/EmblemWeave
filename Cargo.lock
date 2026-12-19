@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "emblemweave"
-version = "0.1.47"
+version = "0.1.48-beta.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "ew-boot"
-version = "0.1.47"
+version = "0.1.48-beta.1"
 dependencies = [
  "anyhow",
  "ew-format",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "ew-format"
-version = "0.1.47"
+version = "0.1.48-beta.1"
 dependencies = [
  "anyhow",
  "lz4_flex",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "ew-gfx"
-version = "0.1.47"
+version = "0.1.48-beta.1"
 dependencies = [
  "ash",
  "windows-sys 0.101.0",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "ew-lift"
-version = "0.1.47"
+version = "0.1.48-beta.1"
 dependencies = [
  "anyhow",
  "ew-format",
@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "ew-runtime"
-version = "0.1.47"
+version = "0.1.48-beta.1"
 dependencies = [
  "anyhow",
  "ew-format",

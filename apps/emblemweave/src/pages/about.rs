@@ -565,6 +565,19 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             }
             ui.label(crate::i18n::text("Check for updates when the launcher starts").color(p.body));
         });
+        let mut prerelease = app.config.updates.prerelease;
+        ui.horizontal(|ui| {
+            if widgets::toggle(ui, p, &mut prerelease).changed() {
+                app.config.updates.prerelease = prerelease;
+                app.update.state = UpdateState::Idle;
+            }
+            ui.label(crate::i18n::text("Include beta and prerelease updates").color(p.body));
+        });
+        ui.label(
+            crate::i18n::text("Off by default: the stable channel only ever offers stable releases. Turn this on to be offered prerelease builds such as 0.1.48-beta.1; turning it off keeps this install on the stable channel.")
+                .size(11.0)
+                .color(p.muted),
+        );
         let busy = matches!(
             app.update.state,
             UpdateState::Checking | UpdateState::Downloading
@@ -626,7 +639,7 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     p,
                     Tone::Ok,
                     "You are on the newest release",
-                    &format!("{tag} is the newest published release."),
+                    &format!("No newer release than this build was found (newest checked: {tag})."),
                 );
                 if !updater::install_supported() {
                     ui.label(

@@ -2,7 +2,9 @@
 //! The default view is a plain-language readiness summary. The full dependency
 //! matrix and install commands live in one collapsed technical drawer.
 
+#[cfg(not(target_os = "linux"))]
 use crate::deps::{self, Row, Stage, Status};
+#[cfg(not(target_os = "linux"))]
 use crate::jobs::JobKind;
 use crate::theme;
 use crate::widgets::{self, Tone};
@@ -10,6 +12,7 @@ use crate::App;
 use eframe::egui::{self};
 use std::time::Duration;
 
+#[cfg(not(target_os = "linux"))]
 fn tone(status: &Status) -> Tone {
     match status {
         Status::Ready { .. } => Tone::Ok,
@@ -22,6 +25,7 @@ fn tone(status: &Status) -> Tone {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     widgets::page_header(
@@ -455,6 +459,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
+#[cfg(not(target_os = "linux"))]
 fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
     let status = &row.status;
     let tone = tone(status);
@@ -522,4 +527,502 @@ fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
         egui::Stroke::new(1.0_f32, theme::alpha(p.line, 100)),
     );
     ui.add_space(6.0);
+}
+
+// ---------------------------------------------------------------------------
+// Linux: the dedicated dependency-management page
+// ---------------------------------------------------------------------------
+
+/// The Linux Requirements page. Every dependency has its own row with a purpose, classification, detected version,
+/// minimum, update state, install state and action button. Install, update and repair run asynchronously in the
+/// background with progress, verification, rollback and full logging; no terminal window is opened.
+#[cfg(target_os = "linux")]
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    use crate::dep_manager::{self, Need, Row as DepRow};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
+
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    static LAST_SPEC: OnceLock<Mutex<String>> = OnceLock::new();
+
+    let p = app.config.theme.palette();
+    widgets::page_header(
+        ui,
+        &p,
+        "Requirements",
+        "Linux dependencies: what EmblemWeave needs, what is installed, and install, update or repair without opening a terminal.",
+    );
+
+    // One online update check when the page is first shown; later rechecks are explicit.
+    if !ASKED.swap(true, Ordering::SeqCst) && dep_manager::job().is_none() {
+        dep_manager::start_refresh();
+    }
+
+    let rows: Vec<DepRow> = dep_manager::cached_rows();
+    let job = dep_manager::job();
+    let outcome = dep_manager::outcome();
+    let checking = dep_manager::is_checking();
+    let busy = job.is_some();
+    let blocking: Vec<&DepRow> = rows.iter().filter(|r| r.blocking()).collect();
+    let automatic_blocking: Vec<&DepRow> = blocking
+        .iter()
+        .copied()
+        .filter(|r| r.installable())
+        .collect();
+    let manual_blocking: Vec<&DepRow> = blocking
+        .iter()
+        .copied()
+        .filter(|r| !r.installable())
+        .collect();
+    let optional_missing: Vec<&DepRow> = rows
+        .iter()
+        .filter(|r| r.dep.need == Need::Optional && r.installable() && !r.ok())
+        .collect();
+    let log_file = dep_manager::log_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "{data}/logs/dependencies.log".into());
+    let mut start: Option<String> = None;
+
+    if let Some(job) = &job {
+        widgets::section(ui, &p, "Dependency operation in progress", |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(15.0).color(p.accent));
+                ui.label(
+                    crate::i18n::text(&job.label)
+                        .font(theme::semibold(13.0))
+                        .color(p.ink),
+                );
+                ui.label(
+                    crate::i18n::text(format!("{} s elapsed", job.elapsed.as_secs()))
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            });
+            ui.add_space(4.0);
+            widgets::status_line(ui, &p, Tone::Accent, "Current step", &job.line);
+            ui.add_space(4.0);
+            widgets::progress_bar(ui, &p, job.fraction);
+            ui.add_space(3.0);
+            ui.label(
+                crate::i18n::text(format!(
+                    "You can keep using the other pages while this runs. Every download, command, error and verification step is saved in {log_file}."
+                ))
+                .size(11.0)
+                .color(p.muted),
+            );
+        });
+    } else if let Some(out) = &outcome {
+        widgets::section(
+            ui,
+            &p,
+            if out.ok {
+                "Last dependency operation"
+            } else {
+                "Dependency operation failed"
+            },
+            |ui| {
+                widgets::status_line(
+                    ui,
+                    &p,
+                    if out.ok { Tone::Ok } else { Tone::Bad },
+                    if out.ok {
+                        "Completed and verified"
+                    } else {
+                        "Did not finish"
+                    },
+                    &out.summary,
+                );
+                if !out.ok {
+                    ui.add_space(4.0);
+                    widgets::error_note(
+                        ui,
+                        &p,
+                        &format!(
+                            "No half-installed component was kept: a failed update or repair leaves the previous working copy in place. Full output: {log_file}"
+                        ),
+                    );
+                }
+                if !out.details.is_empty() {
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("dep-outcome-log")
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            for line in &out.details {
+                                ui.label(
+                                    crate::i18n::text(line).size(10.5).monospace().color(p.body),
+                                );
+                            }
+                        });
+                }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if !out.ok && widgets::button(ui, &p, "Retry", true).clicked() {
+                        let last = LAST_SPEC
+                            .get_or_init(|| Mutex::new(String::new()))
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        if !last.is_empty() {
+                            start = Some(last);
+                        }
+                    }
+                    if widgets::button(ui, &p, "Dismiss", true).clicked() {
+                        dep_manager::dismiss_outcome();
+                    }
+                });
+            },
+        );
+    }
+
+    widgets::section(ui, &p, "Readiness", |ui| {
+        ui.horizontal_top(|ui| {
+            widgets::status_dot(
+                ui,
+                &p,
+                if blocking.is_empty() {
+                    Tone::Ok
+                } else {
+                    Tone::Bad
+                },
+            );
+            ui.vertical(|ui| {
+                ui.label(
+                    crate::i18n::text(if blocking.is_empty() {
+                        "Linux dependencies are ready"
+                    } else {
+                        "Some dependencies need attention"
+                    })
+                    .font(theme::display(19.0))
+                    .color(if blocking.is_empty() { p.ok } else { p.warn }),
+                );
+                ui.label(
+                    crate::i18n::text(if blocking.is_empty() {
+                        "Every required dependency is installed and passes its check.".to_string()
+                    } else {
+                        format!(
+                            "{} required {} not ready: {}.",
+                            blocking.len(),
+                            if blocking.len() == 1 {
+                                "dependency is"
+                            } else {
+                                "dependencies are"
+                            },
+                            blocking
+                                .iter()
+                                .map(|r| r.dep.name)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    })
+                    .size(12.5)
+                    .color(p.body),
+                );
+                if checking {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(12.0).color(p.accent));
+                        ui.label(
+                            crate::i18n::text(
+                                "Rechecking installed dependencies and looking for updates…",
+                            )
+                            .size(11.0)
+                            .color(p.muted),
+                        );
+                    });
+                }
+            });
+        });
+        ui.add_space(7.0);
+        ui.horizontal_wrapped(|ui| {
+            let can_all = !busy && !automatic_blocking.is_empty();
+            if widgets::primary_button(ui, &p, "Install All Required", can_all)
+                .on_hover_text(crate::i18n::tr(
+                    "Installs or repairs every missing required dependency the launcher can provide, one after another, with progress, verification and rollback. Optional components and source-build tools are not included.",
+                ))
+                .clicked()
+            {
+                start = Some("required".into());
+            }
+            let can_optional = !busy && !optional_missing.is_empty();
+            if widgets::button(ui, &p, "Install optional components", can_optional)
+                .on_hover_text(crate::i18n::tr(
+                    "Installs the optional diagnostic components that are missing, such as the Vulkan validation layer. Nothing optional is ever downloaded unless you ask.",
+                ))
+                .clicked()
+            {
+                start = Some("optional".into());
+            }
+            if widgets::button(ui, &p, "Recheck installed dependencies", !busy).clicked() {
+                if dep_manager::start_refresh() {
+                    app.notify("Rechecking Linux dependencies and updates in the background…", Tone::Neutral);
+                } else {
+                    app.notify("A dependency check is already running.", Tone::Neutral);
+                }
+            }
+            if busy {
+                ui.label(
+                    crate::i18n::text("A dependency operation is already running; wait for it to finish before starting another.")
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            }
+        });
+        if !manual_blocking.is_empty() {
+            ui.add_space(4.0);
+            for row in &manual_blocking {
+                ui.label(
+                    crate::i18n::text(format!("• {}: {}", row.dep.name, row.status.why))
+                        .size(11.5)
+                        .color(p.body),
+                );
+            }
+        }
+        ui.add_space(3.0);
+        ui.label(
+            crate::i18n::text(format!(
+                "Everything runs inside the launcher without terminal windows. Complete downloads, commands, verification results and errors are logged to {log_file}."
+            ))
+            .size(11.0)
+            .color(p.muted),
+        );
+    });
+
+    for (title, need) in [
+        ("Required dependencies", Need::Required),
+        ("Optional dependencies", Need::Optional),
+        (
+            "Conditional build tools (only for rebuilding the engine from source)",
+            Need::Conditional,
+        ),
+    ] {
+        let group: Vec<&DepRow> = rows.iter().filter(|r| r.dep.need == need).collect();
+        if group.is_empty() {
+            continue;
+        }
+        widgets::section(ui, &p, title, |ui| {
+            for row in group {
+                dep_row(app, ui, &p, row, busy, &mut start);
+            }
+        });
+    }
+
+    // One action per frame, handled after the rows so the UI borrow ends before the job starts.
+    if let Some(spec) = start {
+        match dep_manager::start_install(&spec) {
+            Ok(msg) => {
+                *LAST_SPEC
+                    .get_or_init(|| Mutex::new(String::new()))
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = spec;
+                app.notify(msg, Tone::Accent);
+            }
+            Err(e) => app.notify(e, Tone::Warn),
+        }
+    }
+
+    widgets::section(ui, &p, "Player requirements", |ui| {
+        for (name, detail) in [
+            (
+                "A 64-bit x86-64 Linux system",
+                "with glibc 2.43 or newer for this build",
+            ),
+            (
+                "A Vulkan 1.3 graphics driver",
+                "Mesa RADV, Intel ANV or NVIDIA; your distribution supplies the driver",
+            ),
+            (
+                "Your own game dump",
+                "chosen on Game Setup; it stays where it is",
+            ),
+            (
+                "About 30 GB free",
+                "for the game data, plus space for build output",
+            ),
+            (
+                "Internet for managed downloads",
+                "only when a dependency is missing or an update is requested",
+            ),
+        ] {
+            widgets::status_line(ui, &p, Tone::Neutral, name, detail);
+        }
+        ui.add_space(3.0);
+        ui.label(
+            crate::i18n::text("The packaged AppImage and tarball include the native engine, its Python wheels and the shader translator. clang, CMake, Ninja and bash are only needed if you choose to rebuild the engine from source; they are listed as conditional and are never installed by Install All Required.")
+                .size(11.5)
+                .color(p.muted),
+        );
+    });
+
+    if busy || checking {
+        ui.ctx().request_repaint_after(Duration::from_millis(150));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn dep_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    row: &crate::dep_manager::Row,
+    busy: bool,
+    start: &mut Option<String>,
+) {
+    use crate::dep_manager::{InstallKind, Need};
+
+    let tone = match row.dep.need {
+        Need::Required => {
+            if row.ok() {
+                Tone::Ok
+            } else {
+                Tone::Bad
+            }
+        }
+        _ => {
+            if row.ok() {
+                Tone::Ok
+            } else {
+                Tone::Neutral
+            }
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        widgets::status_dot(ui, p, tone);
+        ui.label(
+            crate::i18n::text(row.dep.name)
+                .font(theme::semibold(12.5))
+                .color(p.ink),
+        );
+        widgets::pill(ui, p, row.status.state.label(), tone);
+        widgets::pill(ui, p, row.dep.need.label(), Tone::Neutral);
+        if let Some(min) = row.dep.min {
+            ui.label(
+                crate::i18n::text(format!("minimum {min}"))
+                    .size(10.5)
+                    .color(p.muted),
+            );
+        }
+    });
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(14.0);
+        ui.label(
+            crate::i18n::text(format!(
+                "Detected: {}",
+                row.status
+                    .version
+                    .clone()
+                    .unwrap_or_else(|| "not found".into())
+            ))
+            .size(11.5)
+            .color(p.ink),
+        );
+        ui.label(crate::i18n::text("•").size(11.0).color(p.muted));
+        ui.label(
+            crate::i18n::text(format!("Update status: {}", row.status.update))
+                .size(11.5)
+                .color(p.ink),
+        );
+        if let Some(meets) = row.status.meets_min {
+            ui.label(crate::i18n::text("•").size(11.0).color(p.muted));
+            ui.label(
+                crate::i18n::text(if meets {
+                    "Meets minimum: yes"
+                } else {
+                    "Meets minimum: no"
+                })
+                .size(11.5)
+                .color(if meets { p.body } else { p.warn }),
+            );
+        }
+    });
+    ui.horizontal_top(|ui| {
+        ui.add_space(14.0);
+        ui.vertical(|ui| {
+            ui.add(
+                egui::Label::new(
+                    crate::i18n::text(format!("Used for: {}", row.dep.purpose))
+                        .size(11.5)
+                        .color(p.body),
+                )
+                .wrap(),
+            );
+            ui.add(
+                egui::Label::new(
+                    crate::i18n::text(row.dep.need_note)
+                        .size(11.0)
+                        .color(p.muted),
+                )
+                .wrap(),
+            );
+            ui.add(
+                egui::Label::new(
+                    crate::i18n::text(format!("Installation status: {}", row.status.detail))
+                        .size(11.5)
+                        .color(p.body),
+                )
+                .wrap(),
+            );
+            if !row.status.why.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        crate::i18n::text(format!("How to resolve: {}", row.status.why))
+                            .size(11.5)
+                            .color(if row.blocking() { p.warn } else { p.body }),
+                    )
+                    .wrap(),
+                );
+            }
+            ui.add_space(3.0);
+            let action = row.action_label();
+            if !action.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    if widgets::button(ui, p, action, !busy)
+                        .on_hover_text(crate::i18n::tr(if row.dep.install == InstallKind::Managed {
+                            "Runs inside the launcher: downloads to a temporary folder, verifies integrity, installs under the launcher's data folder for this user, and rolls back if anything fails."
+                        } else {
+                            "Runs the distribution's package manager with non-interactive arguments. Your desktop's polkit dialog asks for authorization; no terminal window opens. The result is verified before it is reported as installed."
+                        }))
+                        .clicked()
+                    {
+                        *start = Some(row.dep.id.to_string());
+                    }
+                });
+            }
+            let method = match row.dep.install {
+                InstallKind::Managed => "launcher-managed, user-local under {data}/tools (no root)",
+                InstallKind::System => "system package manager, authorized through the desktop polkit prompt",
+                InstallKind::Bundled => "bundled with this release",
+                InstallKind::Manual => "manual step; not installed automatically",
+            };
+            egui::CollapsingHeader::new(crate::i18n::text("View diagnostic details"))
+                .id_salt(("dep-detail", row.dep.id))
+                .show(ui, |ui| {
+                    ui.label(crate::i18n::text(format!("Check result: {}", row.status.detail)).size(11.0).color(p.body));
+                    ui.label(crate::i18n::text(format!("Install method: {method}")).size(11.0).color(p.body));
+                    ui.label(
+                        crate::i18n::text(format!(
+                            "Minimum version: {}",
+                            row.dep.min.unwrap_or("none")
+                        ))
+                        .size(11.0)
+                        .color(p.body),
+                    );
+                    if let Some(path) = &row.status.path {
+                        ui.label(crate::i18n::text(format!("Path: {}", path.display())).size(11.0).monospace().color(p.body));
+                    }
+                    if !row.status.why.is_empty() {
+                        ui.label(crate::i18n::text(format!("Resolution: {}", row.status.why)).size(11.0).color(p.body));
+                    }
+                });
+        });
+    });
+    ui.add_space(7.0);
+    let line = ui.available_rect_before_wrap();
+    ui.painter().hline(
+        line.x_range(),
+        line.top(),
+        egui::Stroke::new(1.0_f32, theme::alpha(p.line, 100)),
+    );
+    ui.add_space(6.0);
+    let _ = app;
 }

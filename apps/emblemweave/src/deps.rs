@@ -1261,17 +1261,36 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
         },
         #[cfg(target_os = "linux")]
         Detect::SpirvVal => {
-            match crate::engine::root().map(|root| crate::linux::check_shader_validator(&root)) {
-                Some(Ok(path)) => Status::Ready {
-                    version: "installed".into(),
-                    path: Some(path),
+            // The Linux dependency manager knows every place a validator may live: SPIRV_VAL / NXRT_SPIRV_VAL,
+            // VULKAN_SDK, the launcher-managed copy under {data}/tools and PATH. The registry reports its verdict.
+            let status = crate::dep_manager::spirv_status();
+            match status.state {
+                crate::dep_manager::State::Ready => Status::Ready {
+                    version: status.version.unwrap_or_else(|| "installed".into()),
+                    path: status.path,
                 },
-                Some(Err(why)) => Status::Incomplete {
+                crate::dep_manager::State::Outdated => Status::TooOld {
+                    found: format!("spirv-val {}", status.version.unwrap_or_default()),
+                    path: status.path,
+                },
+                crate::dep_manager::State::Missing => Status::Incomplete {
                     found: "spirv-val".into(),
                     path: None,
-                    why,
+                    why: if status.why.is_empty() {
+                        status.detail
+                    } else {
+                        status.why
+                    },
                 },
-                None => Status::Missing,
+                crate::dep_manager::State::Incomplete => Status::Incomplete {
+                    found: "spirv-val".into(),
+                    path: status.path,
+                    why: if status.detail.is_empty() {
+                        status.why
+                    } else {
+                        status.detail
+                    },
+                },
             }
         }
         Detect::Bash => status_for(versioned("bash", &["--version"]), dep.min_parts),
