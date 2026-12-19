@@ -5,8 +5,8 @@
 The AppImage carries the same application as the backup tarball: the launcher, the native engine and
 its sources, shader tools, offline wheels, desktop metadata and `recomplauncher.json`. The AppDir
 layout puts the launcher at `usr/bin/emblemweave` and `AppRun` at the root, finds the engine from
-`APPDIR` (never from `APPIMAGE`), keeps every link relative, and bundles only the C++ runtime
-libraries the engine needs beside the host's graphics and audio drivers.
+`APPDIR` (never from `APPIMAGE`), keeps every link relative, and bundles only the X11 keyboard
+runtime libraries beside the host's graphics and audio drivers.
 
   python3 tools/package_linux.py --native --stage-only \\
       --version 0.1.48-beta.1 --launcher target/release/EmblemWeave \\
@@ -43,11 +43,12 @@ RUNTIME_SHA256 = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a
 
 APPIMAGE_SUFFIX = "-x86_64.AppImage"
 ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
-# Only this C++ runtime library travels inside the AppImage. libc, libm, libgcc_s, the Vulkan loader,
-# X11/Wayland and audio libraries stay host-supplied so the AppImage never fights the host's runtime stack.
-# libgcc_s is tied to the host glibc: a newer copy from the build host can need GLIBC_ABI_DT_RELR, which
-# older supported systems such as Ubuntu 22.04 (glibc 2.35) lack.
-BUNDLED_LIBS = ("libstdc++.so.6",)
+# No host runtime library travels inside the AppImage. The launcher does not link libstdc++, and a
+# libstdc++ from the build host needs a newer glibc (GLIBC_2.38), which makes the host's Mesa software
+# driver fail to load on Ubuntu 22.04 (glibc 2.35). The engine itself needs glibc 2.43, so systems that can
+# run it carry a matching libstdc++ on the host. libc, libm, libstdc++, libgcc_s, the Vulkan loader,
+# X11/Wayland and audio libraries stay host-supplied.
+BUNDLED_LIBS = ()
 ALLOWED_BUNDLED = frozenset(BUNDLED_LIBS)
 # winit loads the X11 keyboard libraries with dlopen, so they never appear in a NEEDED list. When
 # --runtime-libs points at soname-named copies (for example from Debian bullseye, built for an older glibc
@@ -209,7 +210,7 @@ def build_appdir(
     apprun.write_text(APPRUN, encoding="utf-8")
     apprun.chmod(0o755)
 
-    # Bundled C++ runtime libraries, resolved to plain files beside the host-supplied drivers.
+    # Bundled X11 keyboard runtime libraries, resolved to plain files beside the host-supplied drivers.
     lib_dir = appdir / "usr" / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
     bundled: dict[str, str] = {}

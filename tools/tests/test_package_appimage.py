@@ -107,9 +107,9 @@ class AppDirTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
 
-    def test_only_the_cpp_runtime_libraries_may_be_bundled(self):
-        self.assertEqual(pai.ALLOWED_BUNDLED, frozenset({"libstdc++.so.6"}))
-        for forbidden in ("libc.so.6", "libm.so.6", "libgcc_s.so.1", "libvulkan.so.1", "libX11.so.6", "libasound.so.2", "libSDL3.so.0"):
+    def test_no_host_runtime_libraries_are_bundled_by_default(self):
+        self.assertEqual(pai.ALLOWED_BUNDLED, frozenset())
+        for forbidden in ("libstdc++.so.6", "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libvulkan.so.1", "libX11.so.6", "libasound.so.2", "libSDL3.so.0"):
             self.assertNotIn(forbidden, pai.ALLOWED_BUNDLED)
 
     def test_runtime_x11_keyboard_libraries_are_bundled_when_given(self):
@@ -128,7 +128,7 @@ class AppDirTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
 
-    def test_bundled_libraries_are_copied_as_plain_files(self):
+    def test_host_libraries_from_ldd_are_not_bundled(self):
         libstdcxx = self.root / "host-libstdc++.so.6"
         libstdcxx.write_bytes(b"\x7fELFruntime")
         libc = self.root / "host-libc.so.6"
@@ -139,12 +139,11 @@ class AppDirTests(unittest.TestCase):
         }
         with mock.patch.object(pai, "ldd_resolved", side_effect=lambda b: fake_maps[b]):
             sources = pai.bundled_library_sources(self.stage)
-            self.assertEqual(set(sources), {"libstdc++.so.6"})
+            self.assertEqual(sources, {})
             info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
-        bundled = self.appdir / "usr" / "lib" / "libstdc++.so.6"
-        self.assertTrue(bundled.is_file())
-        self.assertFalse((self.appdir / "usr" / "lib" / "libc.so.6").exists(), "libc must stay host-supplied")
-        self.assertEqual(set(info["bundled_libraries"]), {"libstdc++.so.6"})
+        for name in ("libstdc++.so.6", "libc.so.6"):
+            self.assertFalse((self.appdir / "usr" / "lib" / name).exists(), f"{name} must stay host-supplied")
+        self.assertEqual(info["bundled_libraries"], {})
 
     def test_an_absolute_link_inside_the_stage_is_refused(self):
         (self.stage / "absolute-link").symlink_to("/etc/passwd")
