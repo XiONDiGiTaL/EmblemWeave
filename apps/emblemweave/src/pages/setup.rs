@@ -868,8 +868,17 @@ pub(crate) const UPDATE_STEP_SUPPORTED: &str =
 pub(crate) const UPDATE_STEP_UNSUPPORTED: &str =
     "1. A mounted AppImage or an unpacked AppDir cannot replace itself. Update the package or use RecompLauncher: download the new AppImage or archive from the releases page, then replace the AppImage file or unpack the archive over this copy. data\\, the built game, the fetched tools and the third-party sources are kept, and portable storage stays as it is.";
 
-fn updating_steps(install_supported: bool) -> [&'static str; 4] {
-    [
+/// Step 1 when RecompLauncher started this copy, whatever its layout. RecompLauncher owns updates, so About
+/// hides the in-place update controls and Game Setup must not point at them.
+pub(crate) const UPDATE_STEP_RECOMPLAUNCHER: &str =
+    "1. RecompLauncher started this copy and installs new releases itself, so EmblemWeave does not check for or install updates here. Update EmblemWeave through RecompLauncher. RecompLauncher keeps your data folder, including saves and settings.";
+
+fn updating_steps(managed_by_recomplauncher: bool, install_supported: bool) -> Vec<&'static str> {
+    if managed_by_recomplauncher {
+        // Steps 2-4 describe manual swaps and the launcher's update log, which do not apply here.
+        return vec![UPDATE_STEP_RECOMPLAUNCHER];
+    }
+    vec![
         if install_supported {
             UPDATE_STEP_SUPPORTED
         } else {
@@ -1194,7 +1203,10 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         "what to keep, and why nothing is rebuilt",
         false,
         |ui| {
-            let steps = updating_steps(crate::updater::install_supported());
+            let steps = updating_steps(
+                crate::updater::managed_by_recomplauncher(),
+                crate::updater::install_supported(),
+            );
             for step in steps {
                 ui.label(crate::i18n::text(step).size(12.5).color(p.body));
                 ui.add_space(3.0);
@@ -1416,7 +1428,7 @@ mod tests {
 
     #[test]
     fn an_unsupported_copy_is_not_told_to_use_in_place_update_controls() {
-        let unsupported = updating_steps(false)[0];
+        let unsupported = updating_steps(false, false)[0];
         assert!(unsupported.contains("mounted AppImage"));
         assert!(unsupported.contains("unpacked AppDir"));
         assert!(unsupported.contains("replace the AppImage file"));
@@ -1424,8 +1436,32 @@ mod tests {
         assert!(!unsupported.contains("Update now"));
         assert!(!unsupported.contains("Download and install"));
 
-        let supported = updating_steps(true)[0];
+        let supported = updating_steps(false, true)[0];
         assert!(supported.contains("Update now"));
         assert!(supported.contains("Download and install"));
+    }
+
+    #[test]
+    fn a_recomplauncher_regular_layout_copy_is_not_sent_to_the_hidden_update_controls() {
+        // A regular install reports install_supported() = true, but About hides Update now and
+        // Download and install for every copy RecompLauncher starts.
+        let env = |key: &str| (key == "RECOMPLAUNCHER").then(|| "1".to_string());
+        let managed = crate::updater::managed_by_recomplauncher_from(&env);
+        let steps = updating_steps(managed, true);
+        assert_eq!(
+            steps.len(),
+            1,
+            "manual swap steps must not appear for a managed copy"
+        );
+        let step = steps[0];
+        assert!(step.starts_with("1. RecompLauncher started this copy"));
+        assert!(step.contains("installs new releases itself"));
+        assert!(step.contains("Update EmblemWeave through RecompLauncher"));
+        assert!(step.contains("RecompLauncher keeps your data folder"));
+        assert!(!step.contains("Update now"));
+        assert!(!step.contains("Download and install"));
+        assert!(!step.contains("A mounted AppImage"));
+        assert!(!step.contains("Unzip the new release"));
+        assert!(!step.contains("logs"));
     }
 }

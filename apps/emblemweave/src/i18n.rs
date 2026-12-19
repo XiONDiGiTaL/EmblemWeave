@@ -313,6 +313,7 @@ mod tests {
                 "Game ready",
                 crate::pages::setup::UPDATE_STEP_SUPPORTED,
                 crate::pages::setup::UPDATE_STEP_UNSUPPORTED,
+                crate::pages::setup::UPDATE_STEP_RECOMPLAUNCHER,
             ] {
                 assert!(
                     catalog.contains_key(key),
