@@ -1736,11 +1736,21 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     }
 }
 
-/// The Settings button of a mod with settings files: one file opens in its
-/// default app; with several, or one with the new version's default beside it
-/// (`<file>.new`), a menu lists them and the folder. The launcher never edits
-/// them itself.
+/// The Settings button of a mod with settings files: Trinity Core opens the
+/// launcher's native settings dialog; every other mod keeps the file menu, so
+/// one file opens in its default app and several list them and the folder.
 fn settings_button(ui: &mut egui::Ui, p: &theme::Palette, m: &Mod, files: &[String]) {
+    if m.is_trinity_core() {
+        if widgets::button(ui, p, "Trinity Settings", true)
+            .on_hover_text(crate::i18n::tr(
+                "Configure Trinity Core in EmblemWeave and inspect its runtime status",
+            ))
+            .clicked()
+        {
+            crate::trinity_settings::open_for(ui.ctx(), m);
+        }
+        return;
+    }
     if let [only] = files {
         if widgets::button(ui, p, "Settings", true)
             .on_hover_text(format!("Opens {only} in its default app"))
@@ -3697,7 +3707,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     if widgets::button(ui, &p, "Folder", true).clicked() {
                         let _ = crate::platform::open_path(&m.path);
                     }
-                    if let Some(files) = settings.get(&m.path) {
+                    if m.is_trinity_core() {
+                        // Trinity Core keeps its two settings in an INI file that might not exist
+                        // yet; the native dialog opens defaults either way.
+                        settings_button(ui, &p, m, &[]);
+                    } else if let Some(files) = settings.get(&m.path) {
                         settings_button(ui, &p, m, files);
                     }
                     if !m.info.source.is_empty() && m.info.source.starts_with("http") {
@@ -4861,6 +4875,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // anchored and drawn in the same frame as the row that opened it, and its
     // 320 ms wait requests the repaint that shows it once the pointer rests.
     draw_hover_card(app, ui.ctx(), &p);
+    crate::trinity_settings::show(app, ui.ctx(), &p);
 
     for (text, tone) in messages {
         app.notify(text, tone);

@@ -62,17 +62,12 @@ the version came from so corruption and mismatch are detectable.
 The bundled payload is pinned to the tested stable release `0.3.0`, NXP ABI
 `1–1`. `assets/trinity/plugin.json` is the version source for the build: it
 generates the launcher's bundled-version constants, so there is no separate
-hardcoded version string to drift. `assets/trinity/libTrinity.so` is built from
-the corresponding Trinity source and carries the version/ABI exports and
-marker. The checked-in Windows `0.3.0` DLL is the original tested release
-binary and predates the new version export; it still exposes
-`trinity_get_interface` and the registry, but it does **not** contain the API 7
-notice changes. No Windows compiler/SDK was available on the audit machine, so
-the DLL must be rebuilt from the updated Trinity source on Windows before it
-matches `libTrinity.so`. The launcher reports its version from the verified
-`plugin.json` metadata with the source labelled, and reloads the binary format
-and checksum, until the DLL is rebuilt on a Windows machine from the updated
-Trinity source.
+hardcoded version string to drift. Both the Windows `Trinity.dll` and the
+Linux `libTrinity.so` are built from the same Trinity source and carry the
+version/ABI exports and the `TRINITY_CORE:version=0.3.0;abi=1;` marker. Both
+provide `trinity.registry`, `trinity.compat`, `nxp.notice` and `nxp.graphics`;
+the launcher reads the marker from the binary and also labels the source in
+the Mods page.
 
 The Linux `libTrinity.so` built for this change supports NxModApi 7 / `nxp.notice`
 on hosts that provide it. The plugin exposes a `Test notice` button on its panel
@@ -276,6 +271,16 @@ start cannot apply that update and undo the restore. Restore is refused while
 the game is running or Trinity is loaded; close the game and restart
 EmblemWeave before restoring.
 
+## Native settings dialog
+
+The Mods page gives Trinity Core a **Trinity Settings** button. It opens a native EmblemWeave dialog instead of the
+INI file: installation status, version and NXP ABI compatibility, mod state, loading state, declared features,
+plugin discovery folder and whether the bundled compatibility analyzer is ready are shown above the actual controls.
+Trinity Core reads two settings, `trinity.enabled` and `trinity.prefix_guard`; both have labelled switches, a safe
+reset restores `1`/`1`, and an optional advanced editor handles other values. Saving validates the keys and values
+first, writes through a temporary file with rollback, keeps comments and unknown keys intact, and takes effect the
+next time the game starts.
+
 ## Settings and user files
 
 `.nxp-settings.ini` is never treated as a release file. Files in the old folder
@@ -352,12 +357,13 @@ full zip run requires Windows PowerShell.
 
 The ignored live test performs an official-release download and install; it is
 opt-in because it uses the network. The packages are built from the checked-in
-tested payload: Trinity `0.3.0` with NXP ABI `1`. The original Windows DLL is
-the tested legacy build; the Linux shared object was rebuilt from the updated
-Trinity source with the version/ABI exports and passed the Trinity version test,
-the full CTest suite, and the launcher's embedded-install verification. Actual
-Windows gameplay, Windows zip execution and gameplay with the updated Linux
-library were not run in this Linux environment.
+payload: Trinity `0.3.0` with NXP ABI `1`. The Windows `Trinity.dll` and Linux
+`libTrinity.so` were built from the updated Trinity source and carry the
+version/ABI marker. The Windows `trinity-compat.exe` and `trinity-modweave.exe`
+were built from the same Trinity source. The compatibility analyzer is
+bundled with the launcher and installed into `<data>/tools/trinity-compat` at
+startup; no separate tool installation is needed. Actual Windows gameplay with
+Trinity loaded was not verified in this environment.
 
 ## Compatibility analysis
 
@@ -423,8 +429,9 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp s
     -o trinity-compat.exe
 ```
 
-Until `assets/compat/trinity-compat.exe` exists, a Windows build still compiles: `build.rs` prints a warning and the
-page says `Trinity: unavailable`. The Windows asset is not in the repository yet.
+The Windows asset is tracked at `assets/compat/trinity-compat.exe`, so a Windows build embeds it with the launcher.
+If the file is missing from a source checkout, the build still compiles: `build.rs` prints a warning and the page says
+`Trinity: unavailable`.
 
 The classes are `direct`, `preparation`, `build-integration`, `runtime-integration`, `native-port-required` and
 `unsupported`. A package takes the class of its most demanding installable part, and a part that cannot be used is

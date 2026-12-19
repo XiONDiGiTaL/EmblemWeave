@@ -84,6 +84,7 @@ mod theme;
 mod toolchain;
 mod toolchain_manager;
 mod trinity_bundle;
+mod trinity_settings;
 mod trinity_update;
 mod updater;
 mod upscalers;

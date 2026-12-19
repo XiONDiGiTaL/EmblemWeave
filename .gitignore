@@ -17,6 +17,8 @@
 /build/
 *.bin
 *.exe
+# The bundled Windows compatibility analyzer (its Linux counterpart is tracked too).
+!assets/compat/trinity-compat.exe
 
 # Python bridge environment
 /.venv/
