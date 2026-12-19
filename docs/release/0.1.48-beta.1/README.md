@@ -21,7 +21,8 @@ publish or draft Windows `0.1.48`.
   runtime library and leaves `libstdc++.so.6` to the host, like `libgcc_s.so.1`. A fourth `/retest` of the
   `a4b5e594...` AppImage passed (run `50540582362`; labels `screenshot-ok` and `auto-discovered`). After an audit
   removed dead host-library bundling code and the unused `usr/lib/x86_64-linux-gnu` AppRun search path, the
-  AppImage was repacked as `d441fee3...`. The tarball, engine and manifest archive pin are unchanged.
+  AppImage was repacked as `d441fee3...`; a fifth `/retest` of this final AppImage passed (run `50541343815`). The
+  tarball, engine and manifest archive pin are unchanged.
 - PR integration in this build: local merge commits `d7932707` (PR #176), `e09113a8` (PR #174) and `479a0299`
   (PR #175) are ancestors of `7dabed7c`; `8dc6e64c` carries the main Linux audit fixes, `14aa02c7` the follow-up
   audit fixes and `7dabed7c` the launcher fixes found by the Linux CI test run, all listed below.
@@ -126,6 +127,7 @@ libraries.
 | appimage.github.io retest of the `55dfaf3b...` rebuild | launcher started under glibc 2.35, then panicked with `Library libxkbcommon-x11.so could not be loaded` because Ubuntu 22.04 has no `libxkbcommon-x11`; fixed by bundling the eight X11 keyboard runtime libraries with `--runtime-libs` |
 | appimage.github.io retest of the `678f025c...` rebuild | launcher started and reached GLX setup, then `libGL error: MESA-LOADER: failed to open swrast` / `Error: Glutin(... GLXBadFBConfig)` because the bundled Arch `libstdc++.so.6` requires `GLIBC_2.38`, which Ubuntu 22.04's glibc 2.35 lacks; fixed by not bundling `libstdc++.so.6` |
 | appimage.github.io retest of the `a4b5e594...` rebuild | run `50540582362` passed; PR labels `screenshot-ok`, `auto-discovered`; bot posted `Test passed` with the screenshot and noted the AppImage uses the system C library (references glibc 2.43); optional suggestions: light default theme, update information |
+| appimage.github.io retest of the final `d441fee3...` rebuild | run `50541343815` passed; PR labels `screenshot-ok`, `auto-discovered` |
 | Direct FUSE AppImage run (`EmblemWeave-...x86_64.AppImage --version`) | exit 0, `EmblemWeave 0.1.48-beta.1 (linux-x64)` (before the rebuild: `EmblemWeave-...Linux-x64.AppImage`, also exit 0) |
 | AppImage extraction and moved folder | AppImage `--appimage-extract` exit 0; extracted folder moved to `/tmp/ew-post-final/moved-appdir`; `AppRun --version` run from `/tmp` with `APPIMAGE` unset printed `EmblemWeave 0.1.48-beta.1 (linux-x64)`; `fefw` and `fefw.sites` present under the AppDir engine release folder |
 | `desktop-file-validate` (0.29 and Ubuntu 22.04's 0.26) on `packaging/linux/emblemweave.desktop` and the extracted AppImage entry | both exit 0 after changing `Version=1.5` to `Version=1.0`; 0.26 had rejected the old file with `value "1.5" for key "Version" ... is not a known version` |
