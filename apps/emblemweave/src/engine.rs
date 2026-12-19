@@ -4324,6 +4324,16 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     // An empty dir is what the engine reads as "no add-on content"; it never falls back to scanning the working folder.
     let dlc = run.dlc.as_ref().map(|p| fwd(p)).unwrap_or_default();
     let dlc_exclude = run.dlc_exclude.join(",");
+    #[cfg(target_os = "linux")]
+    let (shader_cache, bc7_cache) = (
+        crate::linux::shader_paths(root).1,
+        crate::linux::bc7_cache_dir(root),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (shader_cache, bc7_cache) = (
+        root.join("work").join("shaders").join("spirv"),
+        root.join("work").join("bc7_cache"),
+    );
     format!(
         "; Written by EmblemWeave. Every key is described in engine/fefw-recomp/runtime/docs/CONFIG.md.\n\
          [log]\npath = fefw.log\n\
@@ -4342,8 +4352,8 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
         fwd(&run.mods),
         dlc,
         dlc_exclude,
-        fwd(&root.join("work").join("shaders").join("spirv")),
-        fwd(&root.join("work").join("bc7_cache")),
+        fwd(&shader_cache),
+        fwd(&bc7_cache),
         env!("CARGO_PKG_VERSION"),
     )
 }
@@ -4830,33 +4840,51 @@ fn reconcile_run_paths(
         changed |= remove(&mut updated, "fs", "romfs_overlay");
     }
 
-    let root_work = root.join("work");
-    let data_work = run.parent().map(|p| p.join("work")).unwrap_or_default();
-    let cache = |rel: &[&str]| -> PathBuf {
-        let mut engine = root_work.clone();
-        let mut data = data_work.clone();
-        for part in rel {
-            engine.push(part);
-            data.push(part);
-        }
-        if engine.exists() {
-            engine
-        } else if data.exists() {
-            data
-        } else {
-            engine
-        }
-    };
-    let shader_cache = cache(&["shaders", "spirv"]);
-    let bc7_cache = cache(&["bc7_cache"]);
-    changed |= update_path(
-        &mut updated,
-        "nvn",
-        "shader_cache",
-        &style(&shader_cache),
-        false,
-    );
-    changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), false);
+    #[cfg(target_os = "linux")]
+    {
+        // The launcher owns both cache locations: under RecompLauncher they live in `{data}/cache`,
+        // so a game folder that already has an empty cache there is still pointed at the right one.
+        let (_, shader_cache) = crate::linux::shader_paths(root);
+        let bc7_cache = crate::linux::bc7_cache_dir(root);
+        changed |= update(
+            &mut updated,
+            "nvn",
+            "shader_cache",
+            &style(&shader_cache),
+            true,
+        );
+        changed |= update(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let root_work = root.join("work");
+        let data_work = run.parent().map(|p| p.join("work")).unwrap_or_default();
+        let cache = |rel: &[&str]| -> PathBuf {
+            let mut engine = root_work.clone();
+            let mut data = data_work.clone();
+            for part in rel {
+                engine.push(part);
+                data.push(part);
+            }
+            if engine.exists() {
+                engine
+            } else if data.exists() {
+                data
+            } else {
+                engine
+            }
+        };
+        let shader_cache = cache(&["shaders", "spirv"]);
+        let bc7_cache = cache(&["bc7_cache"]);
+        changed |= update_path(
+            &mut updated,
+            "nvn",
+            "shader_cache",
+            &style(&shader_cache),
+            false,
+        );
+        changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), false);
+    }
 
     let mut sdk_dirs: Vec<PathBuf> = Vec::new();
     for dir in [

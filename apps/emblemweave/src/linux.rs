@@ -2001,6 +2001,7 @@ fn ensure_run_config_with(
         .is_dir()
         .then(|| crate::dlc::disabled_ids_any(&dlc_path).join(","))
         .unwrap_or_default();
+    let (_, spirv_cache) = shader_paths(root);
     let text = format!(
         "; Written by EmblemWeave on Linux. {note}\n\
          [log]\npath = fefw.log\n\
@@ -2022,7 +2023,7 @@ fn ensure_run_config_with(
         style(&mods),
         dlc,
         dlc_exclude,
-        style(&root.join("work").join("shaders").join("spirv")),
+        style(&spirv_cache),
         style(&bc7_cache_dir(root)),
         if memory_private { 1 } else { 0 },
         env!("CARGO_PKG_VERSION"),
@@ -2100,12 +2101,7 @@ fn rewrite_ini_paths_with(
     let mods = dir.join("mods");
     std::fs::create_dir_all(&mods).ok();
     text = set_ini_key(&text, "fs", "mods", &style(&mods));
-    text = set_ini_key(
-        &text,
-        "nvn",
-        "shader_cache",
-        &style(&root.join("work").join("shaders").join("spirv")),
-    );
+    text = set_ini_key(&text, "nvn", "shader_cache", &style(&shader_paths(root).1));
     text = set_ini_key(&text, "nvn", "bc7_cache", &style(&bc7_cache_dir(root)));
     // The native engine's heap backing: the launcher owns this key, so a folder whose ini was written by an older
     // build gets the setting the page shows instead of the engine's default.
