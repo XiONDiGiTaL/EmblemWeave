@@ -498,7 +498,7 @@ fn last_line(output: &Output) -> String {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .last()
+        .next_back()
         .unwrap_or("no error text")
         .to_string()
 }

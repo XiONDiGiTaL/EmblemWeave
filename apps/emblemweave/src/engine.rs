@@ -5031,16 +5031,29 @@ fn reconcile_run_paths(
     {
         // The launcher owns both cache locations: under RecompLauncher they live in `{data}/cache`,
         // so a game folder that already has an empty cache there is still pointed at the right one.
+        // Outside RecompLauncher a working custom cache path is kept; only a stale one is repaired.
         let (_, shader_cache) = crate::linux::shader_paths(root);
         let bc7_cache = crate::linux::bc7_cache_dir(root);
-        changed |= update(
-            &mut updated,
-            "nvn",
-            "shader_cache",
-            &style(&shader_cache),
-            true,
-        );
-        changed |= update(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
+        let owned = crate::platform::launcher_data_from(&|k| std::env::var(k).ok()).is_some();
+        if owned {
+            changed |= update(
+                &mut updated,
+                "nvn",
+                "shader_cache",
+                &style(&shader_cache),
+                true,
+            );
+            changed |= update(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
+        } else {
+            changed |= update_path(
+                &mut updated,
+                "nvn",
+                "shader_cache",
+                &style(&shader_cache),
+                true,
+            );
+            changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -15414,8 +15427,16 @@ exit /b 0
         let run = install.join("data").join("play");
         let exefs = root.join("game").join("dump").join("exefs");
         let overlay = root.join("work").join("romfs-overlay");
-        let shader_cache = install.join("data/work/shaders/spirv");
-        let bc7_cache = install.join("data/work/bc7_cache");
+        let shader_cache = if cfg!(target_os = "linux") {
+            root.join("work/shaders/spirv")
+        } else {
+            install.join("data/work/shaders/spirv")
+        };
+        let bc7_cache = if cfg!(target_os = "linux") {
+            root.join("work/bc7_cache")
+        } else {
+            install.join("data/work/bc7_cache")
+        };
         let mods = run.join("mods");
         let saved = install.join("data/save");
         for dir in [
@@ -15494,7 +15515,11 @@ exit /b 0
         let run = install.join("data").join("play");
         let derived_exefs = root.join("game").join("dump").join("exefs");
         let derived_overlay = root.join("work").join("romfs-overlay");
-        let derived_bc7 = install.join("data/work/bc7_cache");
+        let derived_bc7 = if cfg!(target_os = "linux") {
+            root.join("work/bc7_cache")
+        } else {
+            install.join("data/work/bc7_cache")
+        };
         let sdk = root.join("upscalers/fsr");
         for dir in [&run, &derived_exefs, &derived_overlay, &derived_bc7, &sdk] {
             std::fs::create_dir_all(dir).unwrap();

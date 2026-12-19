@@ -16,7 +16,7 @@ type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
 enum Step {
     Done(Installed),
     /// The download offers several variants: the user picks.
-    Choose(Prepared),
+    Choose(Box<Prepared>),
 }
 
 /// A download, install or update running in the background.
@@ -857,7 +857,7 @@ pub(crate) fn install_from_path(app: &mut App, path: PathBuf) {
     // always reviewed before it is copied in (`Ask::Variant`), so a dropped archive is never installed sight unseen.
     let slot = spawn(move || {
         let p = mods::prepare(&path, mods::Info::default())?;
-        Ok(Step::Choose(p))
+        Ok(Step::Choose(Box::new(p)))
     });
     app.mods_ui.jobs.push(Job {
         name,
@@ -2098,7 +2098,7 @@ fn start_install(ui: &mut Ui, name: String, m: GbMod, f: GbFile, dir: PathBuf, t
         // Several choices, or a patch that failed the install-time preflight,
         // open the review so that warning is shown before anything is copied.
         if p.choices.len() > 1 || p.choices.iter().any(|c| !c.patch_issues.is_empty()) {
-            return Ok(Step::Choose(p));
+            return Ok(Step::Choose(Box::new(p)));
         }
         let picks: Vec<usize> = (0..p.choices.len()).collect();
         let r = mods::finish(&p, &picks, &dir);
@@ -2188,7 +2188,7 @@ fn pump_updates(ui: &mut Ui) {
                     p.discard();
                     r.map(Step::Done)
                 }
-                None => Ok(Step::Choose(p)),
+                None => Ok(Step::Choose(Box::new(p))),
             }
         });
         ui.jobs.push(Job {
@@ -3281,7 +3281,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.mods_ui.asks.push_back(Ask::Variant {
                     name,
                     title,
-                    p: prep,
+                    p: *prep,
                     picked,
                     update,
                     then,

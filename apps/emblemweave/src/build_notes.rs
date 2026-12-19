@@ -135,9 +135,12 @@ fn releases_last(changelog: &Path, to: Vec<u32>) -> Option<(Vec<u32>, String, Pa
 }
 
 fn parse_version(text: &str) -> Option<Vec<u32>> {
-    let parts: Vec<u32> = text
+    let core = text
         .trim()
         .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()?;
+    let parts: Vec<u32> = core
         .split('.')
         .map(|part| part.parse::<u32>().ok())
         .collect::<Option<Vec<_>>>()?;
