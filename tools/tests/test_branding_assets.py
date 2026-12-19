@@ -96,11 +96,13 @@ class BrandingAssetTests(unittest.TestCase):
             self.assertEqual([p.name for p in written], [f"logo-{t}.png" for t in THEMES])
             for path in written:
                 expected = branding / path.name
-                self.assertEqual(
-                    path.read_bytes(),
-                    expected.read_bytes(),
-                    f"{path.name} is stale: run python tools/recolor_logo.py",
-                )
+                # PNG encoders can compress identical pixels differently.
+                with Image.open(path) as actual, Image.open(expected) as reference:
+                    self.assertEqual(
+                        actual,
+                        reference,
+                        f"{path.name} is stale: run python tools/recolor_logo.py",
+                    )
 
     def test_emblem_icons_sizes_and_alpha(self):
         icon_png = ROOT / "apps" / "emblemweave" / "assets" / "icon.png"
