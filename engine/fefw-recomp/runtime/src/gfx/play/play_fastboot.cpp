@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cstdlib>
 
+#include "nxrt/language.h"
+
 namespace nxrt::play {
 
 namespace {
@@ -48,7 +50,8 @@ bool fastboot_apply(const std::string& key, const std::string& value, FastbootSe
         return true;
     }
     if (k == "language") {
-        s->language = lower(value) == "auto" ? std::string() : value;
+        if (const auto* lang = services::find_language(value)) s->language = lang->name;
+        else s->language = lower(value) == "auto" ? std::string() : value;
         return true;
     }
     *known = false;

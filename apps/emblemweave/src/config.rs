@@ -32,6 +32,21 @@ pub struct Paths {
     pub decoded: String,
 }
 
+pub(crate) const LANGUAGES: [(&str, &str); 12] = [
+    ("en-US", "English (US)"),
+    ("en-GB", "English (UK)"),
+    ("ja", "日本語"),
+    ("fr", "Français"),
+    ("fr-CA", "Français (Canada)"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("es-419", "Español (Latinoamérica)"),
+    ("it", "Italiano"),
+    ("ko", "한국어"),
+    ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文"),
+];
+
 /// Values the runtime reports to the game as system settings. These are live:
 /// the boot passes them to `nn::oe` and `nn::account`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

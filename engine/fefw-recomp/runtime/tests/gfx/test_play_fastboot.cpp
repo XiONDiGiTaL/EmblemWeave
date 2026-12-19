@@ -37,6 +37,21 @@ NXTEST(read_and_write) {
     CHECK_EQ(back.fastboot.menu_speed, 4);
 }
 
+NXTEST(language_names_and_codes) {
+    Settings s;
+    std::string err;
+    REQUIRE(parse_settings("[tweaks]\nlanguage = zh-Hans\n", &s, &err));
+    CHECK(s.fastboot.language == "SimplifiedChinese");
+    REQUIRE(parse_settings("[tweaks]\nlanguage = BritishEnglish\n", &s, &err));
+    CHECK(s.fastboot.language == "BritishEnglish");
+    REQUIRE(parse_settings("[tweaks]\nlanguage = fr-ca\n", &s, &err));
+    CHECK(s.fastboot.language == "CanadianFrench");
+    REQUIRE(parse_settings("[tweaks]\nlanguage = unknown\n", &s, &err));
+    CHECK(s.fastboot.language == "unknown");
+    REQUIRE(parse_settings("[tweaks]\nlanguage = auto\n", &s, &err));
+    CHECK(s.fastboot.language.empty());
+}
+
 NXTEST(bad_values_and_other_keys) {
     Settings s;
     std::string err;

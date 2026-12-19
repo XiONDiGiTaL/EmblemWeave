@@ -135,32 +135,6 @@ void ServiceSharedMemory::with_host(const std::function<void(uint64_t host)>& fn
 
 namespace {
 
-struct LangName {
-    const char* name;
-    Language lang;
-    const char* code;
-};
-constexpr LangName kLangs[] = {
-    {"Japanese", Language::Japanese, "ja"},
-    {"AmericanEnglish", Language::AmericanEnglish, "en-US"},
-    {"French", Language::French, "fr"},
-    {"German", Language::German, "de"},
-    {"Italian", Language::Italian, "it"},
-    {"Spanish", Language::Spanish, "es"},
-    {"Chinese", Language::Chinese, "zh-CN"},
-    {"Korean", Language::Korean, "ko"},
-    {"Dutch", Language::Dutch, "nl"},
-    {"Portuguese", Language::Portuguese, "pt"},
-    {"Russian", Language::Russian, "ru"},
-    {"Taiwanese", Language::Taiwanese, "zh-TW"},
-    {"BritishEnglish", Language::BritishEnglish, "en-GB"},
-    {"CanadianFrench", Language::CanadianFrench, "fr-CA"},
-    {"LatinAmericanSpanish", Language::LatinAmericanSpanish, "es-419"},
-    {"SimplifiedChinese", Language::SimplifiedChinese, "zh-Hans"},
-    {"TraditionalChinese", Language::TraditionalChinese, "zh-Hant"},
-    {"BrazilianPortuguese", Language::BrazilianPortuguese, "pt-BR"},
-};
-
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -173,13 +147,10 @@ std::string trim(const std::string& s) {
 }
 
 bool parse_language(const std::string& s, Language& out) {
-    const std::string l = lower(trim(s));
-    for (const LangName& n : kLangs)
-        if (lower(n.name) == l || lower(n.code) == l) {
-            out = n.lang;
-            return true;
-        }
-    return false;
+    const LangName* n = find_language(trim(s));
+    if (!n) return false;
+    out = n->lang;
+    return true;
 }
 
 int parse_region(const std::string& s, int def) {

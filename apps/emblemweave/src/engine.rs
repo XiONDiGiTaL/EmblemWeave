@@ -8364,14 +8364,14 @@ pub fn adopt(
     changed
 }
 
-/// Write the Graphics and Audio values the game can act on, but only the ones
+/// Write the settings the game can act on, but only the ones
 /// that changed since the launcher last wrote them.
 ///
 /// The picture size and the upscaler go into `fefw.ini`: play mode merges that
 /// file's `[upscale]` keys over its own, and `[fefw] output` is the game's
 /// picture size. The window mode, aspect, vsync, frame cap, render size and
-/// volume go into `controls.ini`, which holds play mode's `[display]` and
-/// `[audio]` sections. A key the game's own menu has changed since the last
+/// volume go into `controls.ini`, along with the game language under `[tweaks]`.
+/// A key the game's own menu has changed since the last
 /// write is left alone: the player made that choice in the game.
 ///
 /// `proton` marks the Windows engine under a compatibility runner. That run keeps the engine's section heap:
@@ -8383,6 +8383,7 @@ fn write_settings(
     g: &crate::config::Graphics,
     a: &crate::config::Audio,
     p: &crate::config::Performance,
+    language: &str,
     proton: bool,
     applied: &mut Values,
 ) -> Result<bool, String> {
@@ -8417,6 +8418,16 @@ fn write_settings(
     }
     let mut desired = desired_values(g, a);
     desired.extend(crate::performance::values(p));
+    if crate::config::LANGUAGES.iter().any(|(tag, _)| *tag == language) {
+        // Older launchers defaulted to en-US without writing it. On upgrade,
+        // keep an existing F1 choice until the player changes Game Setup.
+        if language == "en-US" {
+            applied
+                .entry("tweaks.language".into())
+                .or_insert_with(|| language.into());
+        }
+        desired.insert("tweaks.language".into(), language.into());
+    }
     // Proton keeps the section heap: `heap_section = auto` already picks private memory under Wine, so the flag
     // would only cost that path the import freeze. The key stays out of a Proton ini, and one an older launcher
     // wrote is removed, so the file agrees with the Engine memory page and the port status page.
@@ -8495,7 +8506,7 @@ fn apply_desired(
         let (section, key) = id.split_once('.').unwrap_or(("", ""));
         let (in_fefw, in_ctl) = match section {
             "fefw" => (true, false),
-            "display" | "audio" => (false, true),
+            "display" | "audio" | "tweaks" => (false, true),
             "nvn" | "dlss" | "gfx" | "media" | "perf" | "memory" => (true, false),
             _ => (true, true),
         };
@@ -9955,7 +9966,15 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     #[cfg(not(target_os = "linux"))]
     let proton = false;
     let mut applied = applied_values();
-    if let Err(e) = write_settings(&dir, &graphics, audio, performance, proton, &mut applied) {
+    if let Err(e) = write_settings(
+        &dir,
+        &graphics,
+        audio,
+        performance,
+        &config.system.language,
+        proton,
+        &mut applied,
+    ) {
         return Err(format!(
             "The graphics settings could not be written, so the game was not started: {e}. This avoids applying the previous, possibly unsafe configuration. Check that the run folder is writable and press Play again."
         ));
@@ -10194,6 +10213,7 @@ mod tests {
                 &crate::config::Graphics::default(),
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                "en-US",
                 proton,
                 &mut applied,
             )
@@ -13981,6 +14001,39 @@ exit /b 0
     }
 
     #[test]
+    fn play_applies_game_setup_language_and_respects_later_f1_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("fefw.ini");
+        let controls = dir.path().join("controls.ini");
+        std::fs::write(&game, "[log]\npath = fefw.log\n").unwrap();
+        let mut applied = Values::new();
+        let mut play = |language: &str| {
+            write_settings(
+                dir.path(),
+                &crate::config::Graphics::default(),
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                language,
+                false,
+                &mut applied,
+            )
+            .unwrap();
+            ini_map(&controls)["tweaks.language"].clone()
+        };
+
+        std::fs::write(&controls, "[tweaks]\nlanguage = French\n").unwrap();
+        assert_eq!(play("en-US"), "French");
+        assert_eq!(play("zh-Hans"), "zh-Hans");
+        assert!(!ini_map(&game).contains_key("tweaks.language"));
+        let text = std::fs::read_to_string(&controls).unwrap();
+        std::fs::write(&controls, text.replace("zh-Hans", "Japanese")).unwrap();
+        assert_eq!(play("zh-Hans"), "Japanese");
+        assert_eq!(play("unknown"), "Japanese");
+        assert_eq!(play("zh-Hant"), "zh-Hant");
+        assert_eq!(play("en-US"), "en-US");
+    }
+
+    #[test]
     fn a_proton_run_keeps_the_section_heap_out_of_its_ini() {
         // The Windows engine under Proton already picks private memory from `heap_section = auto`, so the flag stays
         // out of that ini: the Engine memory page says Proton keeps its section heap. A native Play puts it back.
@@ -13999,6 +14052,7 @@ exit /b 0
                 &g,
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                "en-US",
                 true,
                 &mut applied
             )
@@ -14018,6 +14072,7 @@ exit /b 0
                 &g,
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                "en-US",
                 false,
                 &mut applied
             )
@@ -14051,6 +14106,7 @@ exit /b 0
             &g,
             &crate::config::Audio::default(),
             &crate::config::Performance::default(),
+            "en-US",
             false,
             &mut applied
         )
@@ -14107,6 +14163,7 @@ exit /b 0
             &g,
             &a,
             &crate::config::Performance::default(),
+            "en-US",
             false,
             &mut applied
         )
@@ -14187,6 +14244,7 @@ exit /b 0
                 &g,
                 &a,
                 &crate::config::Performance::default(),
+                "en-US",
                 false,
                 &mut applied
             )
@@ -14257,6 +14315,7 @@ exit /b 0
                 &g,
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                "en-US",
                 false,
                 &mut applied
             )
@@ -14377,6 +14436,7 @@ exit /b 0
                 &g,
                 &crate::config::Audio::default(),
                 &crate::config::Performance::default(),
+                "en-US",
                 false,
                 &mut applied
             )
