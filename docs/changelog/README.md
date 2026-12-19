@@ -13,6 +13,7 @@ The 0.1.43 material, including its issue map and publication checklist, remains 
 
 | Version | Date | In one line |
 | --- | --- | --- |
+| [0.1.48-beta.1](0.1.48-beta.1.md) | 2026-12-19 | Linux x86-64 beta: dependency management inside the launcher without terminal windows, opt-in prerelease updates, and a RecompLauncher-compatible unpacked AppImage with a backup tarball. |
 | [0.1.47](0.1.47.md) | 2026-12-14 | RecompLauncher build output in `{data}`, code mods no longer asked for a rebuild they already had (GameBanana 743476), `nxp.host`, a defined order for two mods at one hook site, and source-independent mod import shared with Trinity. |
 | [0.1.46](0.1.46.md) | 2026-12-03 | RecompLauncher-managed storage in `{data}`, NASM detection for late and PATH-less installs, a readable NASM search diagnostic, and archive-only release-metadata notes. |
 | [0.1.45](0.1.45.md) | 2026-12-02 | Required ASTC transcoder for playable builds, packaged clean-extraction configure check, and a full-engine ASTC release gate. |

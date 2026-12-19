@@ -44,8 +44,16 @@ def cargo_version() -> str:
     return version.group(1)
 
 
+SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?")
+
+
+def base_version(version: str) -> str:
+    """The `major.minor.patch` part of a version, without a prerelease suffix such as `-beta.1`."""
+    return version.split("-", 1)[0]
+
+
 def version_key(version: str) -> tuple[int, int, int]:
-    major, minor, patch = version.split(".")
+    major, minor, patch = base_version(version).split(".")
     return int(major), int(minor), int(patch)
 
 
@@ -70,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
 
     problems: list[str] = []
     packaging = args.version is not None
-    if packaging and not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        print(f"release version {args.version!r} is not major.minor.patch")
+    if packaging and not SEMVER.fullmatch(args.version):
+        print(f"release version {args.version!r} is not major.minor.patch or major.minor.patch-prerelease")
         return 1
     if packaging and args.version != cargo:
         problems.append(f"the caller is packaging {args.version!r}, Cargo.toml says {cargo!r}")

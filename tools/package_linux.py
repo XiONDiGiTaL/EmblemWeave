@@ -123,18 +123,24 @@ each feature and the list of what is still unverified.
 """
 
 
-NATIVE_README = """EmblemWeave {version} for Linux and Steam Deck (native engine)
-=============================================================
+NATIVE_README = """EmblemWeave {version} for Linux (native engine, tarball backup)
+==============================================================
 
-This is the native Linux launcher together with the native Linux engine it
-starts directly, as one application: the engine is an x86-64 ELF executable at
+This tarball is the backup distribution format of the Linux x86-64 beta. It
+carries the same application as the AppImage: the native Linux launcher, the
+native Linux engine it starts directly, the shader translator and tools, the
+native engine sources needed for an in-place rebuild, and the offline Python
+wheels. The engine is an x86-64 ELF executable at
 engine/fefw-recomp/game-build/fefw/build/release/fefw and the launcher spawns it
 with a generated fefw.ini.
 {engine_note}
 Requirements
 ------------
-* x86-64 Linux with a Vulkan 1.3 driver (Mesa RADV, NVIDIA or Intel) and SDL3.
-* Install spirv-tools for shader validation, or point SPIRV_VAL at spirv-val.
+* x86-64 Linux with glibc 2.43 or newer and a Vulkan 1.3 driver
+  (Mesa RADV, Intel ANV or NVIDIA). SDL3 is linked into the engine.
+* Python 3.10 or newer. The launcher's Requirements page creates its own Python
+  package environment when needed, and can install spirv-tools for this user
+  without a root password. You do not need to open a terminal.
 * Your own extracted game data: an ExeFS folder, a RomFS folder and control.nacp.
   The ExeFS `main` must be an uncompressed NSO. A ZBIC-compressed `main` (the
   retail file) is decoded once by the launcher's Decode step, and Play reports
@@ -143,24 +149,31 @@ Requirements
 First run
 ---------
 1. Extract this archive anywhere you can write (for example ~/EmblemWeave).
-2. Run ./EmblemWeave.
-3. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
-4. Press Play. The launcher writes fefw.ini with plain Linux paths and starts
+2. Run ./EmblemWeave. (The AppImage runs by itself, or unpack it and run its
+   AppRun from any writable folder; no path inside the AppImage is assumed.)
+3. Open Requirements. Press "Install All Required" for anything missing. Every
+   download and install runs inside the launcher with progress, verification,
+   rollback and a log; no terminal window opens. Launcher-managed tools are
+   installed for this user and need no password. A system package, when one is
+   genuinely needed, uses your desktop's authorization prompt.
+4. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
+5. Press Play. The launcher writes fefw.ini with plain Linux paths and starts
    the native engine.
 
 Diagnostics
 -----------
 * ~/.config/EmblemWeave/play/fefw.log is the engine log.
+* ~/.config/EmblemWeave/logs/dependencies.log records dependency downloads,
+  commands, verification results and errors.
 * ~/.config/EmblemWeave/play/fefw.ini is the generated run configuration.
 
 Limitations
 -----------
-The engine is a build from the dump on this machine or from the archive's own
-build; it is not an emulator and ships no game data. Steam Deck hardware
-verification is not implied by a working Linux desktop run.
+The engine is a build from the archive's own sources; it is not an emulator and
+ships no game data. Windows code mods (DLLs) do not load in the native engine.
+Steam Deck hardware verification is not implied by a working Linux desktop run.
 
-See docs/LINUX_PORT_STATUS.md in the source repository for the evidence behind
-each feature and the list of what is still unverified.
+See docs/LINUX.md and docs/changelog/0.1.48-beta.1.md for the current status.
 """
 
 
@@ -611,9 +624,17 @@ def main(argv: list[str] | None = None) -> int:
                 # The wheels the first build installs. They are the packages
                 # recomp/requirements-player.txt names, so a clean extraction
                 # builds with no network. The launcher reads this folder when it
-                # is present and asks the package index when it is not.
-                copy_tree(wheels, stage / "engine" / "fefw-recomp" / "wheels")
-                wheel_names = [p.name for p in sorted((stage / "engine" / "fefw-recomp" / "wheels").glob("*.whl"))]
+                # is present and asks the package index when it is not. Each
+                # wheel is pinned in SHA256SUMS beside it so the launcher
+                # verifies every bundled wheel before installing it.
+                wheels_stage = stage / "engine" / "fefw-recomp" / "wheels"
+                copy_tree(wheels, wheels_stage)
+                wheel_files = sorted(wheels_stage.glob("*.whl"))
+                sums = "".join(
+                    f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in wheel_files
+                )
+                (wheels_stage / "SHA256SUMS").write_text(sums, encoding="utf-8")
+                wheel_names = [p.name for p in wheel_files]
 
             # The runtime's CMake compiles tools/tiling and reads the ASTC encoder source in tools/textures, so a
             # build from this folder needs both. The ISPC toolchain (601 MiB) and the encoder's test corpus are not
@@ -699,6 +720,12 @@ def main(argv: list[str] | None = None) -> int:
     license_file = ROOT / "LICENSE"
     if license_file.is_file():
         stage_file(license_file, stage / "LICENSE")
+    # RecompLauncher reads recomplauncher.json from the release root (and the AppImage carries
+    # its own embedded copy); every archive ships the same checked-in file at its top.
+    recomplauncher = ROOT / "recomplauncher.json"
+    if not recomplauncher.is_file():
+        fail(f"{recomplauncher} is missing")
+    stage_file(recomplauncher, stage / "recomplauncher.json")
     if args.native:
         # `engine_note` is empty once the engine is staged: an empty note must stay
         # empty, or the README would say both that the engine is here and that it is not.
@@ -743,7 +770,10 @@ def main(argv: list[str] | None = None) -> int:
         f"{top}/TrinityCore/lib/libTrinity.so",
         f"{top}/TrinityCore/plugin.json",
         f"{top}/TrinityCore/emblemweave.json",
+        f"{top}/recomplauncher.json",
     ]
+    if args.native and wheel_names:
+        required.append(f"{top}/engine/fefw-recomp/wheels/SHA256SUMS")
     if engine is not None:
         required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
         if not args.native:

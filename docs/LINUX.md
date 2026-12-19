@@ -23,6 +23,25 @@ verified updates for the next launcher restart. Mods that use hook sites still r
 Linux release archives remain labeled experimental. The current evidence and exact verification levels are maintained
 in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
 
+## 0.1.48-beta.1 beta package: AppImage, dependency manager and no terminal windows
+
+The 0.1.48-beta.1 Linux x86-64 prerelease ships as `EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage` with a backup
+`.tar.gz`. The AppImage is RecompLauncher-compatible: its root `AppRun` sets `APPDIR`, keeps `OWD` and `ARGV0`,
+unsets `APPIMAGE` and runs from a mounted image or an unpacked, moved folder; `recomplauncher.json` is embedded at
+the AppDir root and at the release top. With `RECOMPLAUNCHER_DATA` set, settings, saves, logs, caches and managed
+tools stay in `{data}` (caches under `{data}/cache`); a mounted AppImage does not self-update and a RecompLauncher
+start leaves updates to RecompLauncher.
+
+The Linux **Requirements** page is now a dependency manager. It lists each dependency's purpose, classification,
+installed and minimum version, update and install status, with per-row Install/Update/Repair buttons,
+**Install All Required**, optional components, **Recheck installed dependencies**, progress and expandable
+diagnostics. User-local installs go to `{data}/tools` (Python environment and signed `spirv-val`) and need no
+password; genuine system packages use the distribution's package manager through the polkit dialog. Nothing opens
+a terminal window, and every step logs to `{data}/logs/dependencies.log`.
+
+See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) for the full inventory, integrity rules, rollback behaviour and
+command-line switches, and [changelog/0.1.48-beta.1.md](changelog/0.1.48-beta.1.md) for the release notes.
+
 ## Handheld launcher and Steam Deck preparation
 
 On Linux the launcher detects desktop versus SteamOS/Gaming Mode/handheld conditions from ordinary

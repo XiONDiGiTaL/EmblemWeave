@@ -48,6 +48,12 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
+> **Linux beta: 0.1.48-beta.1 is in development** as a Linux x86-64 prerelease (not a stable release, and not a Windows
+> release). It adds in-launcher Linux dependency management without terminal windows, opt-in prerelease updates, and
+> a RecompLauncher-compatible unpacked AppImage (`EmblemWeave-v0.1.48-beta.1-Linux-x64.AppImage`) with a backup
+> tarball. Stable 0.1.47 remains the public stable release below; see
+> [docs/LINUX_DEPENDENCIES.md](docs/LINUX_DEPENDENCIES.md) and the [0.1.48-beta.1 changelog](docs/changelog/0.1.48-beta.1.md).
+>
 > **Current release: 0.1.47.** It ships the Windows package and the native Linux package together:
 > [`EmblemWeave-v0.1.47-windows-x64.zip`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-windows-x64.zip) and
 > [`EmblemWeave-v0.1.47-linux-x64.tar.gz`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-linux-x64.tar.gz).
