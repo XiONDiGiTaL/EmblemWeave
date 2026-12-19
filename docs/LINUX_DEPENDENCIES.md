@@ -39,7 +39,9 @@ mkdir -p ~/EmblemWeave && tar -xzf EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz -
 ```
 
 The tarball has the same layout, desktop files, `recomplauncher.json`, offline wheels, shader tools and engine.
-`README-LINUX.txt` inside the archive repeats the short instructions.
+`README-LINUX.txt` inside the archive repeats the short instructions. On first run a fresh tarball copy becomes
+portable (`portable.txt` appears beside the launcher) and keeps settings, logs and managed tools in `data` beside
+the launcher unless a per-user profile already exists; **About → Storage** can switch it.
 
 ### After the first start
 
@@ -48,8 +50,8 @@ state and version; missing, outdated or broken launcher-managed dependencies hav
 or **Repair** button (a working managed dependency offers **Repair**), while satisfied system rows and manual rows
 show no action button. Every row has expandable **View diagnostic details**, and the page has **Recheck installed
 dependencies** and a **Retry** button after a failure. Operations run in the background with progress and an outcome
-panel; full output goes to `{data}/logs/dependencies.log` (`~/.config/EmblemWeave/logs/dependencies.log` for an
-independent install).
+panel; full output goes to `{data}/logs/dependencies.log` (`RECOMPLAUNCHER_DATA` under RecompLauncher, `data/`
+beside the launcher for the portable tarball, or `~/.config/EmblemWeave` otherwise).
 
 No terminal window opens. Launcher-managed tools install for the current user and need no password. A system package
 uses the distribution's package manager with non-interactive arguments and the desktop's polkit authorization
@@ -127,9 +129,10 @@ agent or `pkexec` is available, the launcher prints the exact command to run and
   another window or a CLI run while one is running, and a lock whose owning process is gone is removed automatically.
 - Child processes are waited for; a process that runs past its time limit is killed and its pipes are closed.
 - Logs: `{data}/logs/dependencies.log` (dependency operations), `{data}/logs/update.log` (launcher updates), and the
-  engine log under `{data}/play/fefw.log` for an independent install.
-- For RecompLauncher, `{data}` is the folder passed in `RECOMPLAUNCHER_DATA`; otherwise the launcher uses the usual
-  per-user configuration folder (`~/.config/EmblemWeave`).
+  engine log under `{data}/play/fefw.log`.
+- For RecompLauncher, `{data}` is the folder passed in `RECOMPLAUNCHER_DATA`. A fresh tarball copy becomes portable on
+  first run and keeps `{data}` in `data/` beside the launcher; otherwise the launcher uses the per-user
+  configuration folder (`~/.config/EmblemWeave`).
 
 ## Command-line equivalents
 
@@ -146,4 +149,5 @@ EmblemWeave --version                           # print the launcher version
 
 `--deps-install` accepts `required`, `optional`, `all`, or a comma-separated list of dependency ids
 (`python`, `python-packages`, `spirv-tools`, `vulkan-loader`, `vulkan-validation-layer`, `bash`, `clang`, `cmake`,
-`ninja`). The output is also written to the dependency log.
+`ninja`). The output is also written to the dependency log. Development-only tools (`git`, `rust`, `dotnet`, `unicorn`)
+appear in `--deps-list` for information but are never installed by the launcher.
