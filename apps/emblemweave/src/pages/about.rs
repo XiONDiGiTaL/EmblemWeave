@@ -314,6 +314,7 @@ fn credits(ui: &mut egui::Ui, p: &theme::Palette) {
                 "mmkzer0",
                 "launcher and build fixes, and Vulkan integration",
             ),
+            ("tchaikov", "various PR additions and fixes for Linux"),
         ];
         let mut job = LayoutJob::default();
         job.wrap.max_width = f32::INFINITY;
