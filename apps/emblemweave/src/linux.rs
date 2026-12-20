@@ -460,12 +460,15 @@ fn launcher_data() -> Option<PathBuf> {
 /// uses: the extracted corpus and the SPIR-V cache the run configuration names.
 /// Under RecompLauncher both live in `{data}/cache/shaders`.
 pub fn shader_paths(root: &Path) -> (PathBuf, PathBuf) {
-    if let Some(data) = launcher_data() {
-        let base = data.join("cache").join("shaders");
-        return (base.join("corpus"), base.join("spirv"));
-    }
-    let base = root.join("work").join("shaders");
+    let base = shader_dir(root);
     (base.join("corpus"), base.join("spirv"))
+}
+
+pub(crate) fn shader_dir(root: &Path) -> PathBuf {
+    if let Some(data) = launcher_data() {
+        return data.join("cache/shaders");
+    }
+    crate::engine::output_root(root).join("work/shaders")
 }
 
 /// Where the runtime keeps its BC7 texture cache: `{data}/cache/bc7` under RecompLauncher, otherwise the
@@ -474,7 +477,7 @@ pub fn bc7_cache_dir(root: &Path) -> PathBuf {
     if let Some(data) = launcher_data() {
         return data.join("cache").join("bc7");
     }
-    root.join("work").join("bc7_cache")
+    crate::engine::output_root(root).join("work/bc7_cache")
 }
 
 /// The translator the native build runs. A release ships the self-contained
@@ -745,7 +748,7 @@ fn ensure_shader_corpus(
     let (corpus, _) = shader_paths(root);
     let unique = corpus.join("unique.tsv");
     let stamp = corpus.join(".romfs");
-    let programs = root.join("work").join("shaders").join("programs.bin");
+    let programs = shader_dir(root).join("programs.bin");
     let romfs_id = crate::engine::shader_source_id(romfs);
     let current = unique.is_file()
         && programs.is_file()
@@ -1210,7 +1213,7 @@ fn prepare_exefs(
     exefs: &Path,
     python: &Path,
 ) -> Result<PathBuf, String> {
-    let prepared = root.join("game/dump/exefs");
+    let prepared = crate::engine::prepared_exefs(root);
     let tool = root.join("tools/nso/prepare_exefs.py");
     if !tool.is_file() || (prepared.join("main").is_file() && !stale_exefs(root, exefs)) {
         return Ok(if prepared.join("main").is_file() {
@@ -1242,7 +1245,7 @@ fn prepare_exefs(
 /// preparation tool writes `source.txt` beside it; a package ships the copy without one, and
 /// that copy is used as it is.
 fn stale_exefs(root: &Path, exefs: &Path) -> bool {
-    match std::fs::read_to_string(root.join("game/dump/exefs/source.txt")) {
+    match std::fs::read_to_string(crate::engine::prepared_exefs(root).join("source.txt")) {
         Ok(text) => {
             // prepare_exefs.py writes the source path and the NSO build ID
             // on separate lines. Older stamps contain only the path.
@@ -1262,7 +1265,7 @@ pub fn needs_prepared_main(root: &Path, exefs: &Path) -> bool {
     if !root.join("tools/nso/prepare_exefs.py").is_file() {
         return false;
     }
-    if !root.join("game/dump/exefs/main").is_file() {
+    if !crate::engine::lifted_main(root).is_file() {
         return true;
     }
     stale_exefs(root, exefs)
@@ -1396,7 +1399,7 @@ pub fn build_shaders_only(
     // The extractor reads the whole ExeFS for its compute blocks, and one `main`. The package's
     // prepared copy is already decompressed; the dump's own `main` can be ZBIC-compressed, which
     // the extractor cannot read, so the prepared one is preferred and the dump is the fallback.
-    let prepared = root.join("game/dump/exefs");
+    let prepared = crate::engine::prepared_exefs(root);
     let main_for_corpus = if prepared.join("main").is_file() {
         prepared.join("main")
     } else {
@@ -1487,7 +1490,7 @@ pub fn build_native(
     // The lifter reads the launcher-owned copy at game/dump/exefs. Never write
     // the prepared main over the user's dump: that would replace their NSO with
     // an uncompressed image and make the next prepare fail.
-    let prepared_exefs = root.join("game/dump/exefs");
+    let prepared_exefs = crate::engine::prepared_exefs(root);
     if prepare.is_file() {
         std::fs::create_dir_all(&prepared_exefs)
             .map_err(|e| format!("creating {}: {e}", prepared_exefs.display()))?;
@@ -1511,7 +1514,8 @@ pub fn build_native(
     // plus theirs, exactly as in the Windows build. A mod's .sites files are
     // merged before the build so the native engine gets the same site list.
     let mods_dir = data.join("play").join("mods");
-    let sites = crate::engine::sites_path(root);
+    let output = crate::engine::output_root(root);
+    let sites = crate::engine::sites_path(&output);
     let (site_list, mod_sites) = crate::sites::prepare_at(root, &mods_dir, &sites)?;
     if mod_sites.is_empty() {
         ctx.log("hook sites: main.sites (no installed mod adds any)");
@@ -1544,6 +1548,10 @@ pub fn build_native(
             "FEFW_CPU_VARIANT",
             forced_cpu.map(|c| c.key()).unwrap_or("fma"),
         );
+    if output != root {
+        cmd.env("FEFW_EXEFS", &prepared_exefs)
+            .env("FEFW_GEN", output.join("work/lift/fefw"));
+    }
     run_logged(ctx, "native build", &mut cmd)?;
     if ctx.canceled() {
         return Err("Build canceled.".into());
@@ -2032,7 +2040,7 @@ pub fn ensure_run_config_native(
     // retail dump's `main` is ZBIC-compressed, which its NSO loader refuses. The
     // build's prepare step leaves an uncompressed copy for the lifter at
     // game/dump/exefs/main, so the run configuration points at that copy.
-    let prepared = root.join("game").join("dump").join("exefs").join("main");
+    let prepared = crate::engine::lifted_main(root);
     if prepared.is_file() {
         let ini = dir.join("fefw.ini");
         let text =
@@ -2063,7 +2071,7 @@ fn native_build_inputs_ok(exefs: &Path, romfs: &Path) -> bool {
 }
 
 fn runtime_overlay(root: &Path, romfs: &Path) -> Option<PathBuf> {
-    let overlay = root.join("work/romfs-overlay");
+    let overlay = crate::engine::output_root(root).join("work/romfs-overlay");
     (romfs.is_file() && overlay.is_dir() && crate::gamedata::overlay_is_current(romfs, &overlay))
         .then_some(overlay)
 }
@@ -2185,7 +2193,7 @@ fn rewrite_ini_paths_with(
         } else {
             text = crate::engine::clear_managed_overlay(
                 text,
-                &style(&root.join("work/romfs-overlay")),
+                &style(&crate::engine::output_root(root).join("work/romfs-overlay")),
             );
         }
     }
@@ -3041,6 +3049,44 @@ mod tests {
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::write(&script, b"#!/bin/sh\n").unwrap();
         assert!(recomp_sources(root), "a checkout has the recompiler");
+    }
+
+    #[test]
+    fn mounted_appimage_keeps_preparation_outside_the_engine() {
+        // Use a child so the mount marker and cached data directory cannot affect other tests.
+        const CHILD: &str = "EW_TEST_APPIMAGE_DATA";
+        let Some(dir) = std::env::var_os(CHILD) else {
+            let tmp = tempfile::tempdir().unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .arg("mounted_appimage_keeps_preparation_outside_the_engine")
+                .env(CHILD, tmp.path())
+                .env("APPDIR", tmp.path().join("mount"))
+                .env(crate::updater::APPIMAGE_MOUNT_MARKER, "1")
+                .env_remove("RECOMPLAUNCHER_DATA")
+                .env("XDG_CONFIG_HOME", tmp.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let root = dir.join("mount/engine/fefw-recomp");
+        let data = dir.join("EmblemWeave");
+        let tool = root.join("tools/nso/prepare_exefs.py");
+        std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        std::fs::write(tool, b"").unwrap();
+        let source = dir.join("dump/exefs");
+        assert!(needs_prepared_main(&root, &source));
+        let prepared = crate::engine::prepared_exefs(&root);
+        assert!(prepared.starts_with(&data));
+        std::fs::create_dir_all(&prepared).unwrap();
+        std::fs::write(prepared.join("main"), b"NSO0").unwrap();
+        std::fs::write(prepared.join("source.txt"), source.display().to_string()).unwrap();
+        assert!(!needs_prepared_main(&root, &source));
+        assert!(shader_dir(&root).starts_with(&data));
+        assert!(bc7_cache_dir(&root).starts_with(&data));
+        let external = dir.join("external");
+        assert_eq!(crate::engine::output_root(&external), external);
     }
 
     /// The first start prepares the uncompressed `main` only when it is missing or came from a

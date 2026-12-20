@@ -21,6 +21,7 @@
 #               else the python3 on PATH)
 #   NX_BUILD    build directory (default: <root>/work/build/<game>-linux)
 #   NX_JOBS     compile jobs (default: CPU count, capped at 16)
+#   FEFW_EXEFS  prepared modules (default: <root>/game/dump/exefs)
 #   FEFW_GEN    generated source directory (default: <root>/work/lift/<game>)
 #   FEFW_LIFT_JOBS  lifter processes (default: 4)
 #   CC, CXX     C and C++ compilers (default: clang/clang++)
@@ -117,6 +118,9 @@ set -- -S "$root/recomp/games/$game" -B "$NX_BUILD" -G Ninja \
     -DNX_PYTHON="$NX_PYTHON" \
     -DFEFW_LIFT_JOBS="$FEFW_LIFT_JOBS" \
     -DCMAKE_EXE_LINKER_FLAGS="$linker_flags"
+if [ -n "${FEFW_EXEFS:-}" ]; then
+    set -- "$@" "-DFEFW_EXEFS=$FEFW_EXEFS"
+fi
 if [ -n "${FEFW_GEN:-}" ]; then
     set -- "$@" "-DFEFW_GEN=$FEFW_GEN"
 fi
