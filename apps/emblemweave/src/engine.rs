@@ -4813,13 +4813,7 @@ fn build_is_older_than(dir: &Path, major: u32, minor: u32, patch: u32) -> bool {
     else {
         return true;
     };
-    let mut parts = text.split('.').filter_map(|p| p.trim().parse::<u32>().ok());
-    let found = (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    );
-    found < (major, minor, patch)
+    crate::updater::parse_version(&text).is_none_or(|found| found < (major, minor, patch))
 }
 
 /// The refusal Play gives for `dir` when its package keeps files packed and its engine cannot read them (#34). The build
@@ -11591,16 +11585,18 @@ mod tests {
         // Once Play has written the overlay (what 0.1.20 through 0.1.33 read), that same folder is allowed.
         let overlay = dir.join("romfs-overlay");
         std::fs::create_dir_all(&overlay).unwrap();
-        std::fs::write(
-            dir.join("fefw.ini"),
-            format!(
-                "[engine]\nbuilt_by = 0.1.32\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
-                nup.display(),
-                overlay.display()
-            ),
-        )
-        .unwrap();
-        assert_eq!(play_blocker_in(&dir), None);
+        for version in ["0.1.32", "0.1.48-beta.1"] {
+            std::fs::write(
+                dir.join("fefw.ini"),
+                format!(
+                    "[engine]\nbuilt_by = {version}\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
+                    nup.display(),
+                    overlay.display()
+                ),
+            )
+            .unwrap();
+            assert_eq!(play_blocker_in(&dir), None);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
