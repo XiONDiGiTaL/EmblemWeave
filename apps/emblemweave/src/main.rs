@@ -435,6 +435,9 @@ impl App {
                 config.onboarding.completed = true;
             }
         }
+        if config.theme_follows_system {
+            config.theme = theme::system_scheme();
+        }
         theme::apply(&cc.egui_ctx, config.theme);
         let saved = serde_json::to_string(&config).unwrap_or_default();
         let last_boot = Config::dir()
@@ -1285,9 +1288,18 @@ impl App {
                 5 => self.open(Page::Cheats),
                 6 => self.open(Page::Log),
                 7 => self.open(Page::Appearance),
-                8 => self.config.theme = theme::Scheme::Arcade,
-                9 => self.config.theme = theme::Scheme::Fe,
-                10 => self.config.theme = theme::Scheme::Xion,
+                8 => {
+                    self.config.theme_follows_system = false;
+                    self.config.theme = theme::Scheme::Arcade;
+                }
+                9 => {
+                    self.config.theme_follows_system = false;
+                    self.config.theme = theme::Scheme::Fe;
+                }
+                10 => {
+                    self.config.theme_follows_system = false;
+                    self.config.theme = theme::Scheme::Xion;
+                }
                 11 => self.open(Page::About),
                 _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }

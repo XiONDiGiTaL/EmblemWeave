@@ -1298,6 +1298,11 @@ pub struct Config {
     /// XiØN instead of discarding the rest of the configuration.
     #[serde(deserialize_with = "theme_or_xion")]
     pub theme: Scheme,
+    /// Follow the desktop's light or dark appearance. A config saved before
+    /// this setting existed loads with `false`, preserving its saved theme; a
+    /// fresh installation starts with `true`.
+    #[serde(default)]
+    pub theme_follows_system: bool,
     /// The launcher's own language. The game's text and voice language is
     /// `system.language`, reported to the runtime through nn::oe.
     pub ui_language: Language,
@@ -1381,6 +1386,15 @@ fn apply_saved_mode(text: &str, cfg: &mut Config) {
 }
 
 impl Config {
+    /// A brand-new installation: no saved preferences, so appearance follows
+    /// the desktop until the player chooses a scheme.
+    pub fn fresh() -> Self {
+        Config {
+            theme_follows_system: true,
+            ..Config::default()
+        }
+    }
+
     pub fn dir() -> Option<PathBuf> {
         // %APPDATA%\EmblemWeave on Windows, $XDG_CONFIG_HOME/EmblemWeave (else ~/.config/EmblemWeave)
         // elsewhere: platform.rs is the one place that decides, so a build for another platform reads
@@ -1398,7 +1412,7 @@ impl Config {
     pub fn load() -> (Config, Option<String>) {
         let Some(path) = Self::path() else {
             return (
-                Config::default(),
+                Config::fresh(),
                 Some("the launcher's data folder is not set; settings will not persist".into()),
             );
         };
@@ -1426,13 +1440,13 @@ impl Config {
                     }
                     Err(e) => {
                         let _ = std::fs::rename(&path, path.with_extension("json.bad"));
-                        (Config::default(), Some(format!("config.json could not be read ({e}); it was kept as config.json.bad")))
+                        (Config::fresh(), Some(format!("config.json could not be read ({e}); it was kept as config.json.bad")))
                     }
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::fresh(), None),
             Err(e) => (
-                Config::default(),
+                Config::fresh(),
                 Some(format!("config.json could not be opened: {e}")),
             ),
         }
@@ -1635,6 +1649,27 @@ mod tests {
         assert_eq!(cfg.system.language, "en-US");
         assert_eq!(cfg.ui_language, Language::English);
         assert_eq!(cfg.input.bindings.len(), default_bindings().len());
+    }
+
+    #[test]
+    fn appearance_follows_the_desktop_only_for_a_fresh_install() {
+        assert!(Config::fresh().theme_follows_system);
+        let old: Config = serde_json::from_str(r#"{"theme":"ember"}"#).unwrap();
+        assert_eq!(old.theme, Scheme::Ember);
+        assert!(
+            !old.theme_follows_system,
+            "an existing saved theme stays explicit"
+        );
+        let mut chosen = Config::fresh();
+        chosen.theme = Scheme::Light;
+        chosen.theme_follows_system = false;
+        let back: Config = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+        assert_eq!(back.theme, Scheme::Light);
+        assert!(!back.theme_follows_system);
+        let following = Config::fresh();
+        let back: Config =
+            serde_json::from_str(&serde_json::to_string(&following).unwrap()).unwrap();
+        assert!(back.theme_follows_system);
     }
 
     #[test]

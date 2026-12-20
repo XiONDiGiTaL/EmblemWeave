@@ -610,7 +610,7 @@ pub fn card_frame(p: &Palette, margin: Margin) -> egui::Frame {
             offset: [0, 10],
             blur: 26,
             spread: 0,
-            color: Color32::from_black_alpha(105),
+            color: Color32::from_black_alpha(if p.is_light() { 45 } else { 105 }),
         })
         .inner_margin(margin)
 }

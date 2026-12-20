@@ -365,6 +365,34 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
     });
     ui.add_space(6.0);
+    let mut follow_system = false;
+    widgets::section(ui, &p, "System appearance", |ui| {
+        ui.label(
+            crate::i18n::text(
+                "Follow the desktop's light or dark appearance. When the desktop does not report a preference, the Light scheme is used. Choosing a scheme below keeps that scheme.",
+            )
+            .size(12.0)
+            .color(p.body),
+        );
+        ui.add_space(7.0);
+        ui.horizontal_wrapped(|ui| {
+            if app.config.theme_follows_system {
+                let _ = widgets::primary_button(ui, &p, "Following system appearance", true);
+                widgets::pill(ui, &p, "Active", Tone::Accent);
+            } else if widgets::button(ui, &p, "Follow system appearance", true).clicked() {
+                follow_system = true;
+            }
+        });
+    });
+    if follow_system {
+        follow_system_appearance(&mut app.config, theme::system_scheme());
+        app.note(
+            crate::i18n::tr("Theme set to {}").replace("{}", app.config.theme.label()),
+            Tone::Neutral,
+        );
+        ui.ctx().request_repaint();
+    }
+    ui.add_space(6.0);
     let mut chosen = None;
 
     let available = ui.available_width();
@@ -383,6 +411,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             for scheme in row_schemes {
                 let sp = scheme.palette();
                 let active = app.config.theme == *scheme;
+                let explicit = active && !app.config.theme_follows_system;
                 let mut clicked = false;
                 ui.allocate_ui_with_layout(
                     Vec2::new(cell, 226.0),
@@ -407,7 +436,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                             .color(sp.ink),
                                     );
                                     if active {
-                                        widgets::pill(ui, &sp, "Active", Tone::Accent);
+                                        widgets::pill(
+                                            ui,
+                                            &sp,
+                                            if explicit { "Active" } else { "System" },
+                                            Tone::Accent,
+                                        );
                                     }
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -461,13 +495,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                         ));
                                     }
                                 });
-                                if !active
+                                if !explicit
                                     && widgets::button(ui, &sp, "Use this scheme", true).clicked()
                                 {
                                     chosen = Some(*scheme);
                                 }
                             });
-                        if response.response.interact(egui::Sense::click()).clicked() && !active {
+                        if response.response.interact(egui::Sense::click()).clicked() && !explicit {
                             clicked = true;
                         }
                         if clicked {
@@ -480,12 +514,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(gap);
     }
     if let Some(s) = chosen {
-        app.config.theme = s;
+        select_scheme(&mut app.config, s);
         app.note(
             crate::i18n::tr("Theme set to {}").replace("{}", s.label()),
             Tone::Neutral,
         );
     }
+}
+
+/// Choose a scheme explicitly; the desktop preference no longer overrides it.
+fn select_scheme(config: &mut Config, scheme: Scheme) {
+    config.theme = scheme;
+    config.theme_follows_system = false;
+}
+
+/// Follow the desktop appearance again, showing the resolved scheme now.
+fn follow_system_appearance(config: &mut Config, detected: Scheme) {
+    config.theme_follows_system = true;
+    config.theme = detected;
 }
 
 /// Select an interface mode. The page moves to Overview only when the new mode hides it, and every setting (including
@@ -579,6 +625,24 @@ mod tests {
             config.graphics, graphics,
             "the setting behind the hidden page is kept"
         );
+    }
+
+    #[test]
+    fn choosing_a_scheme_is_an_explicit_choice() {
+        let mut config = Config::fresh();
+        config.theme = Scheme::Light;
+        select_scheme(&mut config, Scheme::Frost);
+        assert_eq!(config.theme, Scheme::Frost);
+        assert!(!config.theme_follows_system);
+    }
+
+    #[test]
+    fn choosing_system_appearance_clears_the_explicit_choice() {
+        let mut config = Config::fresh();
+        select_scheme(&mut config, Scheme::Ember);
+        follow_system_appearance(&mut config, theme::scheme_for_preference(Some(true)));
+        assert!(config.theme_follows_system);
+        assert_eq!(config.theme, Scheme::Xion);
     }
 
     #[test]

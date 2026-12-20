@@ -14,8 +14,12 @@
 //! * **Ember**: forge fire, ember orange and molten gold over oxblood steel.
 //! * **Verdant**: deep forest, emerald and pale gold over moss-black.
 //! * **Frost**: cold steel, glacier blue and ice silver over midnight.
+//! * **Light**: daylight porcelain surfaces, signature blue and an ink wordmark,
+//!   used when the desktop prefers a light appearance or reports none.
 //!
-//! Each scheme carries its own colourway of the logo artwork.
+//! Each scheme carries its own colourway of the logo artwork. A fresh
+//! installation follows the desktop's light/dark preference (see
+//! [`system_scheme`]); an explicit saved scheme is kept.
 
 use eframe::egui::{self, Color32, FontFamily, FontId, TextStyle};
 use serde::{Deserialize, Serialize};
@@ -118,16 +122,18 @@ pub enum Scheme {
     Ember,
     Verdant,
     Frost,
+    Light,
 }
 
 impl Scheme {
-    pub const ALL: [Scheme; 6] = [
+    pub const ALL: [Scheme; 7] = [
         Scheme::Xion,
         Scheme::Arcade,
         Scheme::Fe,
         Scheme::Ember,
         Scheme::Verdant,
         Scheme::Frost,
+        Scheme::Light,
     ];
 
     pub fn label(self) -> &'static str {
@@ -138,6 +144,7 @@ impl Scheme {
             Scheme::Ember => "Ember",
             Scheme::Verdant => "Verdant",
             Scheme::Frost => "Frost",
+            Scheme::Light => "Light",
         }
     }
 
@@ -149,6 +156,7 @@ impl Scheme {
             Scheme::Ember => "Forge fire: ember orange and molten gold over oxblood steel",
             Scheme::Verdant => "Deep forest: emerald and pale gold over moss-black",
             Scheme::Frost => "Cold steel: glacier blue and ice silver over midnight",
+            Scheme::Light => "Daylight: porcelain surfaces, signature blue and an ink wordmark",
         }
     }
 
@@ -317,7 +325,44 @@ impl Scheme {
                 bad: rgb(0xE4, 0x77, 0x7F),
                 grid: false,
             },
+            // Daylight: porcelain surfaces, dark ink text and the same
+            // signature blue as XiØN, tuned darker for contrast on white.
+            Scheme::Light => Palette {
+                bg: rgb(0xF3, 0xF5, 0xF9),
+                bg_deep: rgb(0xE7, 0xEB, 0xF2),
+                panel: rgb(0xED, 0xF0, 0xF6),
+                panel_hi: rgb(0xE1, 0xE7, 0xF0),
+                surface: rgb(0xFF, 0xFF, 0xFF),
+                line: rgb(0xD4, 0xDB, 0xE7),
+                line_strong: rgb(0xB4, 0xC0, 0xD2),
+                ink: rgb(0x0F, 0x17, 0x2A),
+                body: rgb(0x34, 0x40, 0x51),
+                muted: rgb(0x62, 0x6D, 0x80),
+                accent: rgb(0x25, 0x63, 0xEB),
+                accent_hover: rgb(0x1D, 0x4E, 0xD8),
+                accent_hi: rgb(0x1E, 0x40, 0xAF),
+                electric: rgb(0x25, 0x63, 0xEB),
+                accent_deep: rgb(0x1E, 0x40, 0xAF),
+                on_accent: Color32::WHITE,
+                glow: rgba(0x25, 0x63, 0xEB, 24),
+                nav_glow: rgba(0x25, 0x63, 0xEB, 22),
+                gold: rgb(0x33, 0x41, 0x55),
+                logo: crate::logo::LOGO_LIGHT,
+                ok: rgb(0x15, 0x80, 0x3D),
+                warn: rgb(0xB4, 0x53, 0x09),
+                bad: rgb(0xB4, 0x23, 0x18),
+                grid: false,
+            },
         }
+    }
+}
+
+impl Palette {
+    /// Whether this colourway has a light background. The light scheme is the
+    /// only one whose window background is brighter than mid-grey.
+    pub fn is_light(self) -> bool {
+        let [r, g, b, _] = self.bg.to_array();
+        (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000 > 127
     }
 }
 
@@ -420,7 +465,7 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     let p = scheme.palette();
     let mut style = (*ctx.global_style()).clone();
     let v = &mut style.visuals;
-    v.dark_mode = true;
+    v.dark_mode = !p.is_light();
     v.panel_fill = p.bg;
     v.window_fill = p.surface;
     v.window_stroke = egui::Stroke::new(1.0_f32, p.line_strong);
@@ -437,7 +482,7 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
         offset: [0, 12],
         blur: 30,
         spread: 0,
-        color: Color32::from_black_alpha(190),
+        color: Color32::from_black_alpha(if p.is_light() { 60 } else { 190 }),
     };
     v.window_shadow = v.popup_shadow;
 
@@ -447,7 +492,7 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.line);
     w.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, p.body);
     w.inactive.bg_fill = p.panel_hi;
-    w.inactive.weak_bg_fill = alpha(Color32::WHITE, 5);
+    w.inactive.weak_bg_fill = alpha(p.ink, 5);
     w.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.line_strong);
     w.inactive.fg_stroke = egui::Stroke::new(1.0_f32, p.ink);
     w.hovered.bg_fill = alpha(p.accent, 40);
@@ -502,6 +547,567 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     ctx.set_global_style(style);
 }
 
+// ---- desktop appearance ----------------------------------------------------
+
+/// The host desktop's colour preference: `Some(true)` for dark, `Some(false)`
+/// for light, or `None` when it cannot be determined.
+///
+/// On Linux the query follows the freedesktop.org portal setting first, then
+/// the KDE, GNOME-family, Xfce and LXQt configuration, then GTK settings files
+/// and the terminal background as last hints. It never waits on a command for
+/// more than a fraction of a second, and a missing tool or file is ignored.
+pub fn detect_dark_preference() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::detect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// The scheme used when the launcher follows the desktop appearance. A dark
+/// preference uses the default XiØN scheme; a light preference and an unknown
+/// preference both use the Light scheme.
+pub fn system_scheme() -> Scheme {
+    scheme_for_preference(detect_dark_preference())
+}
+
+pub fn scheme_for_preference(dark: Option<bool>) -> Scheme {
+    if dark == Some(true) {
+        Scheme::Xion
+    } else {
+        Scheme::Light
+    }
+}
+
+/// Pick the effective scheme: following the desktop uses the detected
+/// preference, while an explicit saved theme is kept unchanged.
+pub fn resolve_scheme(follows_system: bool, explicit: Scheme, dark: Option<bool>) -> Scheme {
+    if follows_system {
+        scheme_for_preference(dark)
+    } else {
+        explicit
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::io::Read;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const COMMAND_TIMEOUT: Duration = Duration::from_millis(400);
+
+    pub(super) fn detect() -> Option<bool> {
+        if let Ok(value) = std::env::var("GTK_THEME") {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(theme_name_is_dark(value));
+            }
+        }
+        if let Some(dark) = portal_preference() {
+            return Some(dark);
+        }
+        let desktop = desktop_names();
+        let has = |needle: &str| desktop.contains(needle);
+        if has("kde") || has("plasma") {
+            if let Some(dark) = kde_preference() {
+                return Some(dark);
+            }
+        }
+        if has("gnome") || has("unity") || has("budgie") || has("pantheon") {
+            if let Some(dark) = gsettings_color_scheme("org.gnome.desktop.interface") {
+                return Some(dark);
+            }
+            if let Some(dark) = gsettings_theme("org.gnome.desktop.interface", "gtk-theme") {
+                return Some(dark);
+            }
+        }
+        if has("cinnamon") {
+            if let Some(dark) = gsettings_color_scheme("org.cinnamon.desktop.interface") {
+                return Some(dark);
+            }
+            if let Some(dark) = gsettings_theme("org.cinnamon.desktop.interface", "gtk-theme") {
+                return Some(dark);
+            }
+        }
+        if has("mate") {
+            if let Some(dark) = gsettings_theme("org.mate.interface", "gtk-theme") {
+                return Some(dark);
+            }
+        }
+        if has("xfce") {
+            if let Some(out) =
+                command_stdout("xfconf-query", &["-c", "xsettings", "-p", "/Net/ThemeName"])
+            {
+                let name = out.trim();
+                if !name.is_empty() {
+                    return Some(theme_name_is_dark(name));
+                }
+            }
+        }
+        if has("lxqt") {
+            if let Some(dark) = lxqt_preference() {
+                return Some(dark);
+            }
+        }
+        if let Some(dark) = gtk_settings_files_preference() {
+            return Some(dark);
+        }
+        // A GNOME-compatible schema can be present on a desktop whose
+        // environment name is custom; use it only after the specific desktop
+        // probes above have run.
+        if let Some(dark) = gsettings_color_scheme("org.gnome.desktop.interface") {
+            return Some(dark);
+        }
+        if let Ok(value) = std::env::var("COLORFGBG") {
+            if let Some(dark) = parse_colorfgbg(&value) {
+                return Some(dark);
+            }
+        }
+        None
+    }
+
+    fn desktop_names() -> String {
+        let mut names = String::new();
+        for key in [
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_DESKTOP",
+            "DESKTOP_SESSION",
+        ] {
+            if let Ok(value) = std::env::var(key) {
+                let value = value.trim();
+                if !value.is_empty() {
+                    if !names.is_empty() {
+                        names.push(':');
+                    }
+                    names.push_str(&value.to_ascii_lowercase());
+                }
+            }
+        }
+        names
+    }
+
+    fn user_config_dir() -> Option<PathBuf> {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".config"))
+            })
+    }
+
+    fn user_data_dir() -> Option<PathBuf> {
+        std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
+    }
+
+    fn portal_preference() -> Option<bool> {
+        let bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS")?;
+        if bus.is_empty() {
+            return None;
+        }
+        for method in [
+            "org.freedesktop.portal.Settings.ReadOne",
+            "org.freedesktop.portal.Settings.Read",
+        ] {
+            if let Some(out) = command_stdout(
+                "gdbus",
+                &[
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.portal.Desktop",
+                    "--object-path",
+                    "/org/freedesktop/portal/desktop",
+                    "--method",
+                    method,
+                    "org.freedesktop.appearance",
+                    "color-scheme",
+                ],
+            ) {
+                if let Some(dark) = parse_portal_color_scheme(&out) {
+                    return Some(dark);
+                }
+            }
+        }
+        if let Some(out) = command_stdout(
+            "busctl",
+            &[
+                "--user",
+                "call",
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings",
+                "ReadOne",
+                "ss",
+                "org.freedesktop.appearance",
+                "color-scheme",
+            ],
+        ) {
+            if let Some(dark) = parse_portal_color_scheme(&out) {
+                return Some(dark);
+            }
+        }
+        None
+    }
+
+    /// Read the freedesktop.org `color-scheme` value: 1 is prefer dark, 2 is
+    /// prefer light, 0 is no preference. Both gdbus (`(<uint32 1>,)`) and
+    /// busctl (`v v u 1`) print the value as the last token.
+    fn parse_portal_color_scheme(text: &str) -> Option<bool> {
+        let trimmed = text.trim();
+        if trimmed.is_empty()
+            || trimmed.contains("Error:")
+            || trimmed.contains("failed")
+            || trimmed.contains("Unknown")
+        {
+            return None;
+        }
+        let token = trimmed
+            .rsplit(|c: char| {
+                c.is_whitespace() || matches!(c, '(' | ')' | ',' | '<' | '>' | '{' | '}')
+            })
+            .find(|token| !token.is_empty())?;
+        match token.parse::<u32>().ok()? {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    fn gsettings_color_scheme(schema: &str) -> Option<bool> {
+        let out = command_stdout("gsettings", &["get", schema, "color-scheme"])?;
+        parse_gsettings_color_scheme(&out)
+    }
+
+    fn parse_gsettings_color_scheme(text: &str) -> Option<bool> {
+        let value = text.trim().trim_matches(|c| c == '\'' || c == '"');
+        match value {
+            "prefer-dark" => Some(true),
+            "prefer-light" => Some(false),
+            _ => None,
+        }
+    }
+
+    fn gsettings_theme(schema: &str, key: &str) -> Option<bool> {
+        let out = command_stdout("gsettings", &["get", schema, key])?;
+        parse_theme_output(&out)
+    }
+
+    fn parse_theme_output(text: &str) -> Option<bool> {
+        let value = text.trim().trim_matches(|c| c == '\'' || c == '"');
+        if value.is_empty() {
+            None
+        } else {
+            Some(theme_name_is_dark(value))
+        }
+    }
+
+    fn theme_name_is_dark(name: &str) -> bool {
+        let lower = name
+            .trim()
+            .trim_matches(|c| c == '\'' || c == '"')
+            .to_ascii_lowercase();
+        ["dark", "black", "night", "midnight", "inverse"]
+            .iter()
+            .any(|word| lower.contains(word))
+    }
+
+    fn kde_preference() -> Option<bool> {
+        let config = user_config_dir()?;
+        let globals = std::fs::read_to_string(config.join("kdeglobals")).ok()?;
+        if let Some(dark) = parse_kdeglobals(&globals) {
+            return Some(dark);
+        }
+        let name = parse_ini_value(
+            &globals,
+            |s| s.eq_ignore_ascii_case("General"),
+            "ColorScheme",
+        )?;
+        let file_name = format!("{name}.colors");
+        let mut dirs = Vec::new();
+        if let Some(data) = user_data_dir() {
+            dirs.push(data.join("color-schemes"));
+        }
+        dirs.push(PathBuf::from("/usr/share/color-schemes"));
+        for dir in dirs {
+            if let Ok(text) = std::fs::read_to_string(dir.join(&file_name)) {
+                if let Some(dark) = parse_kde_colors(&text) {
+                    return Some(dark);
+                }
+            }
+        }
+        parse_kde_scheme_name(&name)
+    }
+
+    fn parse_ini_value(text: &str, section_ok: impl Fn(&str) -> bool, key: &str) -> Option<String> {
+        let mut section = String::new();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim().to_string();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            if k.trim().eq_ignore_ascii_case(key) && section_ok(&section) {
+                return Some(v.trim().trim_matches(|c| c == '"' || c == '\'').to_string());
+            }
+        }
+        None
+    }
+
+    fn parse_kdeglobals(text: &str) -> Option<bool> {
+        if let Some(rgb) = parse_ini_value(
+            text,
+            |s| s.eq_ignore_ascii_case("Colors:Window"),
+            "BackgroundNormal",
+        ) {
+            if let Some(dark) = parse_rgb_luminance(&rgb) {
+                return Some(dark);
+            }
+        }
+        let scheme = parse_ini_value(text, |s| s.eq_ignore_ascii_case("General"), "ColorScheme")?;
+        parse_kde_scheme_name(&scheme)
+    }
+
+    fn parse_kde_colors(text: &str) -> Option<bool> {
+        let rgb = parse_ini_value(
+            text,
+            |s| s.eq_ignore_ascii_case("Colors:Window"),
+            "BackgroundNormal",
+        )?;
+        parse_rgb_luminance(&rgb)
+    }
+
+    fn parse_kde_scheme_name(name: &str) -> Option<bool> {
+        let lower = name
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .to_ascii_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        if ["dark", "black", "night", "midnight"]
+            .iter()
+            .any(|word| lower.contains(word))
+        {
+            return Some(true);
+        }
+        if ["light", "white", "day", "bright", "breeze", "oxygen"]
+            .iter()
+            .any(|word| lower.contains(word))
+        {
+            return Some(false);
+        }
+        None
+    }
+
+    fn parse_rgb_luminance(value: &str) -> Option<bool> {
+        let parts: Vec<u16> = value
+            .split(',')
+            .map(|part| part.trim().parse::<u16>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        if parts.len() != 3 || parts.iter().any(|c| *c > 255) {
+            return None;
+        }
+        let luma =
+            (299 * u32::from(parts[0]) + 587 * u32::from(parts[1]) + 114 * u32::from(parts[2]))
+                / 1000;
+        Some(luma < 128)
+    }
+
+    fn gtk_settings_files_preference() -> Option<bool> {
+        if let Some(config) = user_config_dir() {
+            for relative in ["gtk-4.0/settings.ini", "gtk-3.0/settings.ini"] {
+                if let Ok(text) = std::fs::read_to_string(config.join(relative)) {
+                    if let Some(dark) = parse_gtk_settings_ini(&text) {
+                        return Some(dark);
+                    }
+                }
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let gtkrc = PathBuf::from(home).join(".gtkrc-2.0");
+            if let Ok(text) = std::fs::read_to_string(gtkrc) {
+                if let Some(dark) = parse_gtk_settings_ini(&text) {
+                    return Some(dark);
+                }
+            }
+        }
+        None
+    }
+
+    fn parse_gtk_settings_ini(text: &str) -> Option<bool> {
+        if let Some(prefer) = parse_ini_value(text, |_| true, "gtk-application-prefer-dark-theme") {
+            if matches!(
+                prefer.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            ) {
+                return Some(true);
+            }
+        }
+        let theme = parse_ini_value(text, |_| true, "gtk-theme-name")?;
+        if theme.trim().is_empty() {
+            None
+        } else {
+            Some(theme_name_is_dark(&theme))
+        }
+    }
+
+    fn lxqt_preference() -> Option<bool> {
+        let config = user_config_dir()?;
+        let text = std::fs::read_to_string(config.join("lxqt").join("lxqt.conf")).ok()?;
+        let theme = parse_ini_value(&text, |s| s.eq_ignore_ascii_case("General"), "theme")?;
+        if theme.trim().is_empty() {
+            None
+        } else {
+            Some(theme_name_is_dark(&theme))
+        }
+    }
+
+    fn parse_colorfgbg(value: &str) -> Option<bool> {
+        let bg = value.split(';').next_back()?.trim().parse::<u32>().ok()?;
+        match bg {
+            0..=6 | 8 => Some(true),
+            7 | 9..=15 => Some(false),
+            _ => None,
+        }
+    }
+
+    fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        return None;
+                    }
+                    let mut output = String::new();
+                    if let Some(pipe) = child.stdout.take() {
+                        let _ = pipe.take(64 * 1024).read_to_string(&mut output);
+                    }
+                    return Some(output);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn portal_values_follow_the_color_scheme_contract() {
+            assert_eq!(parse_portal_color_scheme("(<uint32 1>,)"), Some(true));
+            assert_eq!(parse_portal_color_scheme("(<uint32 2>,)\n"), Some(false));
+            assert_eq!(parse_portal_color_scheme("v v u 1"), Some(true));
+            assert_eq!(parse_portal_color_scheme("(uint32 2,)"), Some(false));
+            assert_eq!(parse_portal_color_scheme("(<uint32 0>,)"), None);
+            assert_eq!(
+                parse_portal_color_scheme("GDBus.Error: org.freedesktop.DBus.Error.ServiceUnknown"),
+                None
+            );
+        }
+
+        #[test]
+        fn gsettings_and_theme_names_map_to_dark_or_light() {
+            assert_eq!(parse_gsettings_color_scheme("'prefer-dark'\n"), Some(true));
+            assert_eq!(
+                parse_gsettings_color_scheme("'prefer-light'\n"),
+                Some(false)
+            );
+            assert_eq!(parse_gsettings_color_scheme("'default'\n"), None);
+            assert_eq!(parse_gsettings_color_scheme("'something-else'\n"), None);
+            assert_eq!(parse_theme_output("'Adwaita-dark'\n"), Some(true));
+            assert_eq!(parse_theme_output("'Yaru'\n"), Some(false));
+            assert!(theme_name_is_dark("Adwaita:dark"));
+            assert!(theme_name_is_dark("BreezeDark"));
+            assert!(!theme_name_is_dark("Adwaita"));
+        }
+
+        #[test]
+        fn kde_schemes_use_colors_before_names() {
+            let light = "[General]\nColorScheme=BreezeDark\n[Colors:Window]\nBackgroundNormal=239,240,241\n";
+            assert_eq!(parse_kdeglobals(light), Some(false));
+            let dark = "[Colors:Window]\nBackgroundNormal=30,30,30\n";
+            assert_eq!(parse_kdeglobals(dark), Some(true));
+            assert_eq!(parse_kde_scheme_name("BreezeDark"), Some(true));
+            assert_eq!(parse_kde_scheme_name("Breeze"), Some(false));
+            assert_eq!(parse_kde_scheme_name("Custom"), None);
+            assert_eq!(
+                parse_kde_colors("[Colors:Window]\nBackgroundNormal=17,17,27\n"),
+                Some(true)
+            );
+        }
+
+        #[test]
+        fn gtk_settings_read_the_dark_flag_then_the_theme_name() {
+            assert_eq!(
+                parse_gtk_settings_ini("[Settings]\ngtk-application-prefer-dark-theme=1\n"),
+                Some(true)
+            );
+            assert_eq!(
+                parse_gtk_settings_ini("[Settings]\ngtk-theme-name=Adwaita-dark\n"),
+                Some(true)
+            );
+            assert_eq!(
+                parse_gtk_settings_ini("[Settings]\ngtk-theme-name=Adwaita\n"),
+                Some(false)
+            );
+            assert_eq!(
+                parse_gtk_settings_ini("gtk-theme-name=\"Yaru\"\n"),
+                Some(false)
+            );
+            assert_eq!(parse_gtk_settings_ini(""), None);
+        }
+
+        #[test]
+        fn terminal_background_is_the_last_hint() {
+            assert_eq!(parse_colorfgbg("15;0"), Some(true));
+            assert_eq!(parse_colorfgbg("0;15"), Some(false));
+            assert_eq!(parse_colorfgbg("7;7"), Some(false));
+            assert_eq!(parse_colorfgbg("not-a-color"), None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,6 +1146,44 @@ mod tests {
     fn an_old_emblem_setting_loads_as_fe() {
         let s: Scheme = serde_json::from_str("\"emblem\"").unwrap();
         assert_eq!(s, Scheme::Fe);
+    }
+
+    #[test]
+    fn a_missing_preference_falls_back_to_light() {
+        assert_eq!(scheme_for_preference(None), Scheme::Light);
+        assert_eq!(scheme_for_preference(Some(false)), Scheme::Light);
+        assert_eq!(scheme_for_preference(Some(true)), Scheme::Xion);
+        assert_eq!(
+            resolve_scheme(true, Scheme::Frost, Some(true)),
+            Scheme::Xion
+        );
+        assert_eq!(resolve_scheme(true, Scheme::Frost, None), Scheme::Light);
+        assert_eq!(
+            resolve_scheme(false, Scheme::Frost, Some(false)),
+            Scheme::Frost
+        );
+    }
+
+    #[test]
+    fn the_light_scheme_is_bright_with_readable_text() {
+        let p = Scheme::Light.palette();
+        assert!(p.is_light());
+        for s in Scheme::ALL.iter().filter(|s| **s != Scheme::Light) {
+            assert!(!s.palette().is_light(), "{} should stay dark", s.label());
+        }
+        let luma = |c: Color32| {
+            (u32::from(c.r()) * 299 + u32::from(c.g()) * 587 + u32::from(c.b()) * 114) / 1000
+        };
+        assert!(
+            luma(p.bg) > 220,
+            "the light page background should be bright"
+        );
+        assert!(luma(p.ink) < 40, "the light scheme needs dark ink");
+        assert!(
+            luma(p.bg) - luma(p.ink) > 180,
+            "text must contrast with the page"
+        );
+        assert_eq!(Scheme::Light.label(), "Light");
     }
 
     #[test]

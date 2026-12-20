@@ -22,7 +22,7 @@ if str(TOOLS) not in sys.path:
 
 import recolor_logo  # noqa: E402
 
-THEMES = ("xion", "fe", "ember", "verdant", "frost", "arcade")
+THEMES = ("xion", "fe", "ember", "verdant", "frost", "arcade", "light")
 WORDMARK_SIZE = (855, 265)
 MASTER_EMBLEM_SHA256 = "834975965df5f1fced070c834928fadada43c2de686bf1fce60be68514db2028"
 MASTER_WORDMARK_SHA256 = "98a1b4d22947a6997fdf7922c39ca94c947ebac95914a63f9f66868e731fb790"
@@ -124,7 +124,7 @@ class BrandingAssetTests(unittest.TestCase):
     def test_theme_recipes_use_theme_palette_tokens(self):
         theme = (ROOT / "apps" / "emblemweave" / "src" / "theme.rs").read_text(encoding="utf-8")
         blocks = {}
-        for name, arm in (("arcade", "Arcade"), ("fe", "Fe"), ("ember", "Ember"), ("verdant", "Verdant"), ("frost", "Frost")):
+        for name, arm in (("arcade", "Arcade"), ("fe", "Fe"), ("ember", "Ember"), ("verdant", "Verdant"), ("frost", "Frost"), ("light", "Light")):
             start = theme.index(f"Scheme::{arm} => Palette {{")
             end = theme.index("logo: crate::logo::", start)
             blocks[name] = theme[start:end]
@@ -138,9 +138,9 @@ class BrandingAssetTests(unittest.TestCase):
             for part, token in tokens.items():
                 value = recipe[part].lstrip("#").upper()
                 if token is None:
-                    expected = re.findall(r"(?:panel|surface): rgb\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\)", block)
+                    expected = re.findall(r"(?:panel|surface|ink): rgb\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\)", block)
                     allowed = {"".join(m) for m in expected}
-                    self.assertIn(value, allowed, f"{name} outline {value} is not a panel/surface token")
+                    self.assertIn(value, allowed, f"{name} outline {value} is not a panel/surface/ink token")
                 else:
                     match = re.search(rf"{token}: rgb\(0x([0-9A-F]{{2}}), 0x([0-9A-F]{{2}}), 0x([0-9A-F]{{2}})\)", block)
                     self.assertIsNotNone(match, f"{name} has no {token} token")

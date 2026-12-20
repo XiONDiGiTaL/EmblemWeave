@@ -6,9 +6,9 @@
 //! `assets/branding/icon-source.png` is the emblem master. `tools/recolor_logo.py`
 //! trims the wordmark master to an 855x265 transparent PNG and builds every
 //! theme derivative from it: `logo-xion.png` keeps the master pixels, and
-//! `logo-fe.png`, `logo-ember.png`, `logo-verdant.png`, `logo-frost.png` and
-//! `logo-arcade.png` recolour the light-metal, accent and outline layers
-//! separately. Each is decoded and uploaded to the GPU once, the first time it
+//! `logo-fe.png`, `logo-ember.png`, `logo-verdant.png`, `logo-frost.png`,
+//! `logo-arcade.png` and `logo-light.png` recolour the light-metal, accent and
+//! outline layers separately. Each is decoded and uploaded to the GPU once, the first time it
 //! is drawn, with trilinear mipmaps so the artwork stays readable when it is
 //! drawn far smaller than its source resolution (the rail wordmark and the
 //! 18 px header emblem), and drawn at its own aspect.
@@ -28,6 +28,7 @@ pub const LOGO_FE: &[u8] = include_bytes!("../../../assets/branding/logo-fe.png"
 pub const LOGO_EMBER: &[u8] = include_bytes!("../../../assets/branding/logo-ember.png");
 pub const LOGO_VERDANT: &[u8] = include_bytes!("../../../assets/branding/logo-verdant.png");
 pub const LOGO_FROST: &[u8] = include_bytes!("../../../assets/branding/logo-frost.png");
+pub const LOGO_LIGHT: &[u8] = include_bytes!("../../../assets/branding/logo-light.png");
 
 /// Height relative to width of the rendered artwork (FE and XiØN); the
 /// fallback when a scheme's texture cannot be loaded.
@@ -169,6 +170,7 @@ mod tests {
             LOGO_VERDANT,
             LOGO_FROST,
             LOGO_ARCADE,
+            LOGO_LIGHT,
         ] {
             let img = image::load_from_memory(png).unwrap();
             assert_eq!((img.width(), img.height()), (855, 265));
@@ -198,6 +200,7 @@ mod tests {
             LOGO_VERDANT,
             LOGO_FROST,
             LOGO_ARCADE,
+            LOGO_LIGHT,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in all.iter().skip(i + 1) {
