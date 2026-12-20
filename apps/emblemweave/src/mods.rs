@@ -3779,9 +3779,8 @@ fn prepare_dir(dir: &Path, stage: Option<PathBuf>, info: Info) -> Result<Prepare
     let (choices, unusable_exefs, patch_only, exefs_only) = analyze(dir)?;
     let clashes = find_clashes(&choices);
     let mut host = crate::modmanifest::Host::current();
-    host.game_build = crate::engine::root().and_then(|root| {
-        crate::patches::main_build_id(&crate::engine::lifted_main(&root))
-    });
+    host.game_build = crate::engine::root()
+        .and_then(|root| crate::patches::main_build_id(&crate::engine::lifted_main(&root)));
     let mut manifests = Vec::with_capacity(choices.len());
     let mut compatibility = Vec::with_capacity(choices.len());
     for choice in &choices {

@@ -513,7 +513,12 @@ fn pending_changes(saved: &Edits, now: &Edits) -> Vec<String> {
                 out.push(format!("{}: {} -> {}", label("Renown"), a.renown, b.renown));
             }
             if a.karma != b.karma {
-                out.push(format!("{}: {} -> {}", label("Karma Shards"), a.karma, b.karma));
+                out.push(format!(
+                    "{}: {} -> {}",
+                    label("Karma Shards"),
+                    a.karma,
+                    b.karma
+                ));
             }
         }
         (None, Some(_)) | (Some(_), None) => out.push(label("Player record")),
@@ -530,16 +535,31 @@ fn pending_changes(saved: &Edits, now: &Edits) -> Vec<String> {
     match (saved.story.as_ref(), now.story.as_ref()) {
         (Some(a), Some(b)) => {
             if a.chapter != b.chapter {
-                out.push(format!("{}: {} -> {}", label("Chapter"), a.chapter, b.chapter));
+                out.push(format!(
+                    "{}: {} -> {}",
+                    label("Chapter"),
+                    a.chapter,
+                    b.chapter
+                ));
             }
             if a.day != b.day {
                 out.push(format!("{}: {} -> {}", label("In-game day"), a.day, b.day));
             }
             if a.month != b.month {
-                out.push(format!("{}: {} -> {}", label("In-game month"), a.month, b.month));
+                out.push(format!(
+                    "{}: {} -> {}",
+                    label("In-game month"),
+                    a.month,
+                    b.month
+                ));
             }
             if a.year != b.year {
-                out.push(format!("{}: {} -> {}", label("In-game year"), a.year, b.year));
+                out.push(format!(
+                    "{}: {} -> {}",
+                    label("In-game year"),
+                    a.year,
+                    b.year
+                ));
             }
         }
         (None, Some(_)) | (Some(_), None) => out.push(label("Story")),
@@ -554,24 +574,43 @@ fn pending_changes(saved: &Edits, now: &Edits) -> Vec<String> {
                     out.push(format!(
                         "{n}: {} {:#x} ({}) -> {:#x} ({})",
                         label("class"),
-                        a.class, a.class_name, b.class, b.class_name
+                        a.class,
+                        a.class_name,
+                        b.class,
+                        b.class_name
                     ));
                 }
                 if a.level != b.level {
-                    out.push(format!("{n}: {} {} -> {}", label("level"), a.level, b.level));
+                    out.push(format!(
+                        "{n}: {} {} -> {}",
+                        label("level"),
+                        a.level,
+                        b.level
+                    ));
                 }
                 if a.exp != b.exp {
-                    out.push(format!("{n}: {} {} -> {}", label("experience"), a.exp, b.exp));
+                    out.push(format!(
+                        "{n}: {} {} -> {}",
+                        label("experience"),
+                        a.exp,
+                        b.exp
+                    ));
                 }
                 if a.max_hp != b.max_hp {
-                    out.push(format!("{n}: {} {} -> {}", label("max HP"), a.max_hp, b.max_hp));
+                    out.push(format!(
+                        "{n}: {} {} -> {}",
+                        label("max HP"),
+                        a.max_hp,
+                        b.max_hp
+                    ));
                 }
                 for k in 0..a.stats.len().min(b.stats.len()) {
                     if a.stats[k] != b.stats[k] {
                         out.push(format!(
                             "{n}: {} {} -> {}",
                             STAT_NAMES.get(k).copied().unwrap_or("stat"),
-                            a.stats[k], b.stats[k]
+                            a.stats[k],
+                            b.stats[k]
                         ));
                     }
                 }
@@ -3643,8 +3682,11 @@ fn editor(
             );
             let pending = pending_changes(&ed.history.saved, &ed.edits());
             if !pending.is_empty() {
-                let heading = crate::i18n::tr("Pending changes ({})")
-                    .replacen("{}", &pending.len().to_string(), 1);
+                let heading = crate::i18n::tr("Pending changes ({})").replacen(
+                    "{}",
+                    &pending.len().to_string(),
+                    1,
+                );
                 egui::CollapsingHeader::new(crate::i18n::text(heading))
                     .id_salt("pending-changes")
                     .default_open(true)
@@ -3867,84 +3909,86 @@ fn editor(
             if shown_units.is_empty() {
                 ui.label(crate::i18n::text("No units match this filter.").color(p.muted));
             } else {
-            egui::ScrollArea::horizontal()
-                .id_salt("units")
-                .show(ui, |ui| {
-                    egui::Grid::new("units")
-                        .num_columns(14)
-                        .spacing([10.0, 6.0])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for h in ["Unit", "Class", "Lv", "Exp", "Max HP"]
-                                .iter()
-                                .chain(STAT_NAMES.iter())
-                            {
-                                ui.label(
-                                    crate::i18n::text(*h)
-                                        .font(theme::semibold(12.0))
-                                        .color(p.muted),
-                                );
-                            }
-                            ui.end_row();
-                            for n in shown_units.iter().copied() {
-                                let u = &mut ed.units[n];
-                                ui.label(crate::i18n::text(&u.name).color(p.ink))
-                                    .on_hover_text(format!("record at {:#x}", u.at));
-                                let before = u.class;
-                                class_picker(ui, ("class", n), &mut u.class, &ids.classes);
-                                if u.class != before {
-                                    u.class_name = ids
-                                        .classes
-                                        .get(&u.class)
-                                        .cloned()
-                                        .unwrap_or_else(|| format!("class {:08x}", u.class));
-                                }
-                                let orig = ed.history.saved.units.get(n);
-                                let lv = ui.add(egui::DragValue::new(&mut u.level).range(1..=99));
-                                cell_revert(
-                                    &lv,
-                                    orig.is_some_and(|s| s.level != u.level),
-                                    Field::UnitLevel(n),
-                                    &format!("{}: {}", u.name, crate::i18n::tr("level")),
-                                    &mut requests,
-                                );
-                                let xp = ui.add(egui::DragValue::new(&mut u.exp).range(0..=99));
-                                cell_revert(
-                                    &xp,
-                                    orig.is_some_and(|s| s.exp != u.exp),
-                                    Field::UnitExp(n),
-                                    &format!("{}: {}", u.name, crate::i18n::tr("experience")),
-                                    &mut requests,
-                                );
-                                let hp = ui.add(
-                                    egui::DragValue::new(&mut u.max_hp)
-                                        .range(5..=if u.hp_width == 1 { 255 } else { 999 }),
-                                );
-                                cell_revert(
-                                    &hp,
-                                    orig.is_some_and(|s| s.max_hp != u.max_hp),
-                                    Field::UnitMaxHp(n),
-                                    &format!("{}: {}", u.name, crate::i18n::tr("max HP")),
-                                    &mut requests,
-                                );
-                                for (k, v) in u.stats.iter_mut().enumerate() {
-                                    let cell = ui.add(egui::DragValue::new(v).range(0..=255));
-                                    cell_revert(
-                                        &cell,
-                                        orig.is_some_and(|s| s.stats.get(k).copied() != Some(*v)),
-                                        Field::UnitStat(n, k),
-                                        &format!(
-                                            "{}: {}",
-                                            u.name,
-                                            STAT_NAMES.get(k).copied().unwrap_or("stat")
-                                        ),
-                                        &mut requests,
+                egui::ScrollArea::horizontal()
+                    .id_salt("units")
+                    .show(ui, |ui| {
+                        egui::Grid::new("units")
+                            .num_columns(14)
+                            .spacing([10.0, 6.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for h in ["Unit", "Class", "Lv", "Exp", "Max HP"]
+                                    .iter()
+                                    .chain(STAT_NAMES.iter())
+                                {
+                                    ui.label(
+                                        crate::i18n::text(*h)
+                                            .font(theme::semibold(12.0))
+                                            .color(p.muted),
                                     );
                                 }
                                 ui.end_row();
-                            }
-                        });
-                });
+                                for n in shown_units.iter().copied() {
+                                    let u = &mut ed.units[n];
+                                    ui.label(crate::i18n::text(&u.name).color(p.ink))
+                                        .on_hover_text(format!("record at {:#x}", u.at));
+                                    let before = u.class;
+                                    class_picker(ui, ("class", n), &mut u.class, &ids.classes);
+                                    if u.class != before {
+                                        u.class_name =
+                                            ids.classes.get(&u.class).cloned().unwrap_or_else(
+                                                || format!("class {:08x}", u.class),
+                                            );
+                                    }
+                                    let orig = ed.history.saved.units.get(n);
+                                    let lv =
+                                        ui.add(egui::DragValue::new(&mut u.level).range(1..=99));
+                                    cell_revert(
+                                        &lv,
+                                        orig.is_some_and(|s| s.level != u.level),
+                                        Field::UnitLevel(n),
+                                        &format!("{}: {}", u.name, crate::i18n::tr("level")),
+                                        &mut requests,
+                                    );
+                                    let xp = ui.add(egui::DragValue::new(&mut u.exp).range(0..=99));
+                                    cell_revert(
+                                        &xp,
+                                        orig.is_some_and(|s| s.exp != u.exp),
+                                        Field::UnitExp(n),
+                                        &format!("{}: {}", u.name, crate::i18n::tr("experience")),
+                                        &mut requests,
+                                    );
+                                    let hp = ui.add(
+                                        egui::DragValue::new(&mut u.max_hp)
+                                            .range(5..=if u.hp_width == 1 { 255 } else { 999 }),
+                                    );
+                                    cell_revert(
+                                        &hp,
+                                        orig.is_some_and(|s| s.max_hp != u.max_hp),
+                                        Field::UnitMaxHp(n),
+                                        &format!("{}: {}", u.name, crate::i18n::tr("max HP")),
+                                        &mut requests,
+                                    );
+                                    for (k, v) in u.stats.iter_mut().enumerate() {
+                                        let cell = ui.add(egui::DragValue::new(v).range(0..=255));
+                                        cell_revert(
+                                            &cell,
+                                            orig.is_some_and(|s| {
+                                                s.stats.get(k).copied() != Some(*v)
+                                            }),
+                                            Field::UnitStat(n, k),
+                                            &format!(
+                                                "{}: {}",
+                                                u.name,
+                                                STAT_NAMES.get(k).copied().unwrap_or("stat")
+                                            ),
+                                            &mut requests,
+                                        );
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
             }
             ui.add_space(6.0);
             for (n, u) in ed.units.iter_mut().enumerate() {
@@ -4004,7 +4048,8 @@ fn editor(
         }
         if let Some(c) = ed.convoy.as_ref() {
             ui.add_space(8.0);
-            let heading = crate::i18n::tr("Convoy ({} slots)").replacen("{}", &c.slots.len().to_string(), 1);
+            let heading =
+                crate::i18n::tr("Convoy ({} slots)").replacen("{}", &c.slots.len().to_string(), 1);
             egui::CollapsingHeader::new(crate::i18n::text(heading))
                 .id_salt("convoy")
                 .show(ui, |ui| {
@@ -4728,7 +4773,10 @@ mod editor_tests {
     fn pending_changes_lists_every_edit_with_both_values() {
         let saved = edits();
         let now = saved.clone();
-        assert!(pending_changes(&saved, &now).is_empty(), "no edit means no preview");
+        assert!(
+            pending_changes(&saved, &now).is_empty(),
+            "no edit means no preview"
+        );
 
         let mut changed = saved.clone();
         changed.player.as_mut().unwrap().gold = 250;
@@ -4751,8 +4799,21 @@ mod editor_tests {
         changed.flags[0].value = 0;
         let lines = pending_changes(&saved, &changed);
         for needle in [
-            "100 -> 250", "Leda", "Chapter", "30", "class", "Lord", "level", "40",
-            "experience", "max HP", "Dex", "Convoy row 2", "7 -> 2", "Flag", "1 -> 0",
+            "100 -> 250",
+            "Leda",
+            "Chapter",
+            "30",
+            "class",
+            "Lord",
+            "level",
+            "40",
+            "experience",
+            "max HP",
+            "Dex",
+            "Convoy row 2",
+            "7 -> 2",
+            "Flag",
+            "1 -> 0",
         ] {
             assert!(
                 lines.iter().any(|l| l.contains(needle)),

@@ -2748,7 +2748,9 @@ fn apply_unit_action_inner(
                     .to_string()
             })?;
             if live.pid != pid {
-                return Err("the record now belongs to a different character; find units again".into());
+                return Err(
+                    "the record now belongs to a different character; find units again".into(),
+                );
             }
             Some(live)
         }
@@ -4092,17 +4094,18 @@ pub mod unit_config {
 
         #[test]
         fn a_saved_switch_round_trips_and_stays_off_when_cleared() {
-            let dir = std::env::temp_dir().join(format!(
-                "emblemweave-unit-config-{}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("emblemweave-unit-config-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let path = dir.join(NAME);
             let map = set_switch(&path, 0xF1CD_D1A8, 0, true).unwrap();
             assert_eq!(map[&0xF1CD_D1A8], [true, false]);
             let map = set_switch(&path, 42, 1, true).unwrap();
             assert_eq!(map.len(), 2, "another person's switch is kept");
-            assert_eq!(parse(&std::fs::read_to_string(&path).unwrap())[&42], [false, true]);
+            assert_eq!(
+                parse(&std::fs::read_to_string(&path).unwrap())[&42],
+                [false, true]
+            );
             let map = set_switch(&path, 42, 1, false).unwrap();
             assert!(!map.contains_key(&42), "off is removed, not stored as on");
             assert_eq!(load(&path)[&0xF1CD_D1A8], [true, false]);
@@ -4460,7 +4463,7 @@ mod tests {
     }
 
     /// A record that passes every check, with the fields a quick-cheat test wants to vary.
-    fn unit_record_with(hp: u32, level: u16) -> [u8; unit::LEN] {
+    pub(super) fn unit_record_with(hp: u32, level: u16) -> [u8; unit::LEN] {
         let mut b = unit_record();
         b[0x00..0x04].copy_from_slice(&hp.to_le_bytes());
         b[0x06..0x08].copy_from_slice(&level.to_le_bytes());
@@ -6161,6 +6164,7 @@ unregistersymbol(diet)
 /// diagnostic, not a product path: `#[ignore]` keeps it out of the normal suite, and it needs a live game.
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod live_probe {
+    use super::tests::unit_record_with;
     use super::*;
     use std::collections::HashMap;
     use std::io::Write;
@@ -6640,8 +6644,14 @@ B1000000 00000020 00000063
 
         // A block whose level no longer fits its EXP total fails the record check before the object is considered.
         m.write(record + unit::LEVEL, &[0]);
-        assert!(matches!(check_live_unit(&m, record), Err(UnitCheckError::Record(_))));
-        assert_eq!(check_live_unit(&m, 0x1234), Err(UnitCheckError::Record(UnitReject::Short)));
+        assert!(matches!(
+            check_live_unit(&m, record),
+            Err(UnitCheckError::Record(_))
+        ));
+        assert_eq!(
+            check_live_unit(&m, 0x1234),
+            Err(UnitCheckError::Record(UnitReject::Short))
+        );
     }
 
     #[test]
@@ -6675,25 +6685,71 @@ B1000000 00000020 00000063
 
     #[test]
     fn state_and_conflict_describe_persistent_switches() {
-        let live = LiveUnit { record: 1, object: 0, pid: 42, hp: 30, level: 5, exp: 442 };
-        let hp_on = UnitCheats { infinite_hp: true, quick_level: false };
-        let exp_on = UnitCheats { infinite_hp: false, quick_level: true };
-        assert_eq!(unit_cheat_state(Some(&live), UnitCheats::default(), false, false), CheatState::Disabled);
-        assert_eq!(unit_cheat_state(Some(&live), hp_on, true, false), CheatState::Suspended);
-        assert_eq!(unit_cheat_state(None, hp_on, false, false), CheatState::TargetUnavailable);
-        assert_eq!(unit_cheat_state(None, hp_on, false, true), CheatState::Failed);
-        assert_eq!(unit_cheat_state(Some(&live), hp_on, false, false), CheatState::Applying);
-        assert_eq!(unit_cheat_state(Some(&live), exp_on, false, false), CheatState::Applying);
-        let held = LiveUnit { hp: unit::MAX_HP, exp: 499, ..live };
-        assert_eq!(unit_cheat_state(Some(&held), hp_on, false, false), CheatState::Enforcing);
-        assert_eq!(unit_cheat_state(Some(&held), exp_on, false, false), CheatState::Enforcing);
-        assert_eq!(unit_cheat_state(Some(&held), hp_on, false, true), CheatState::Failed);
+        let live = LiveUnit {
+            record: 1,
+            object: 0,
+            pid: 42,
+            hp: 30,
+            level: 5,
+            exp: 442,
+        };
+        let hp_on = UnitCheats {
+            infinite_hp: true,
+            quick_level: false,
+        };
+        let exp_on = UnitCheats {
+            infinite_hp: false,
+            quick_level: true,
+        };
+        assert_eq!(
+            unit_cheat_state(Some(&live), UnitCheats::default(), false, false),
+            CheatState::Disabled
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&live), hp_on, true, false),
+            CheatState::Suspended
+        );
+        assert_eq!(
+            unit_cheat_state(None, hp_on, false, false),
+            CheatState::TargetUnavailable
+        );
+        assert_eq!(
+            unit_cheat_state(None, hp_on, false, true),
+            CheatState::Failed
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&live), hp_on, false, false),
+            CheatState::Applying
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&live), exp_on, false, false),
+            CheatState::Applying
+        );
+        let held = LiveUnit {
+            hp: unit::MAX_HP,
+            exp: 499,
+            ..live
+        };
+        assert_eq!(
+            unit_cheat_state(Some(&held), hp_on, false, false),
+            CheatState::Enforcing
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&held), exp_on, false, false),
+            CheatState::Enforcing
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&held), hp_on, false, true),
+            CheatState::Failed
+        );
 
-        let why = action_conflict(hp_on, UnitAction::RestoreHp).expect("infinite HP conflicts with restore");
+        let why = action_conflict(hp_on, UnitAction::RestoreHp)
+            .expect("infinite HP conflicts with restore");
         assert!(why.contains("Infinite HP"), "{why}");
         assert!(action_conflict(hp_on, UnitAction::SetHp(50)).is_some());
         assert!(action_conflict(hp_on, UnitAction::SetExp(5)).is_none());
-        let why = action_conflict(exp_on, UnitAction::SetExp(5)).expect("EXP +99 conflicts with Set EXP");
+        let why =
+            action_conflict(exp_on, UnitAction::SetExp(5)).expect("EXP +99 conflicts with Set EXP");
         assert!(why.contains("EXP +99"), "{why}");
         assert!(action_conflict(exp_on, UnitAction::LevelUp).is_none());
     }

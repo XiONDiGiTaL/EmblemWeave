@@ -9985,7 +9985,10 @@ pub fn play_needs_preparation(config: &crate::config::Config) -> bool {
     if romfs.exists() && !crate::linux::current_romfs(&root, romfs) {
         return true;
     }
-    if !crate::linux::shader_dir(&root).join("programs.bin").is_file() {
+    if !crate::linux::shader_dir(&root)
+        .join("programs.bin")
+        .is_file()
+    {
         return true;
     }
     let (corpus, spirv) = crate::linux::shader_paths(&root);

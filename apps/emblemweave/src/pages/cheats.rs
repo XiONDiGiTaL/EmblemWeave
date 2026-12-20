@@ -1514,15 +1514,15 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                             })
                         });
                     if names_party {
-                                                    let live: Vec<u64> = units
-                                .iter()
-                                .filter(|u| {
-                                    cheats::check_live_unit(g, u.addr)
-                                        .is_ok_and(|live| u.pid == 0 || live.pid == u.pid)
-                                })
-                                .map(|u| u.addr)
-                                .take(UNIT_ROWS)
-                                .collect();
+                        let live: Vec<u64> = units
+                            .iter()
+                            .filter(|u| {
+                                cheats::check_live_unit(g, u.addr)
+                                    .is_ok_and(|live| u.pid == 0 || live.pid == u.pid)
+                            })
+                            .map(|u| u.addr)
+                            .take(UNIT_ROWS)
+                            .collect();
                         app.cheats_ui.found_total = units.len();
                         app.cheats_ui.units = live;
                     }
@@ -1853,14 +1853,19 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::text("Current HP").color(p.body));
-                ui.add(egui::DragValue::new(&mut app.cheats_ui.custom_hp).range(0..=cheats::unit::MAX_HP));
+                ui.add(
+                    egui::DragValue::new(&mut app.cheats_ui.custom_hp)
+                        .range(0..=cheats::unit::MAX_HP),
+                );
                 if widgets::button(ui, &p, "Set HP", true).clicked() {
                     let action = cheats::UnitAction::SetHp(app.cheats_ui.custom_hp);
                     if let Some(why) = cheats::action_conflict(active_cheats, action) {
                         app.notify(why.to_string(), Tone::Warn);
                     } else {
                         match apply_action_to_copies(g, &pairs, selected_pid, action) {
-                            Ok((n, text)) => app.notify(format!("{text} ({n} record(s))"), Tone::Ok),
+                            Ok((n, text)) => {
+                                app.notify(format!("{text} ({n} record(s))"), Tone::Ok)
+                            }
                             Err(text) => app.notify(text, Tone::Bad),
                         }
                     }
@@ -1884,7 +1889,9 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         app.notify(why.to_string(), Tone::Warn);
                     } else {
                         match apply_action_to_copies(g, &pairs, selected_pid, action) {
-                            Ok((n, text)) => app.notify(format!("{text} ({n} record(s))"), Tone::Ok),
+                            Ok((n, text)) => {
+                                app.notify(format!("{text} ({n} record(s))"), Tone::Ok)
+                            }
                             Err(text) => app.notify(text, Tone::Bad),
                         }
                     }
@@ -1905,9 +1912,17 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
         // silently replace a custom configuration.
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            for (i, label) in ["Faster progression", "Player advantage", "Turn off listed unit cheats"].iter().enumerate() {
+            for (i, label) in [
+                "Faster progression",
+                "Player advantage",
+                "Turn off listed unit cheats",
+            ]
+            .iter()
+            .enumerate()
+            {
                 if widgets::button(ui, &p, label, true).clicked() {
-                    app.cheats_ui.pending_preset = if app.cheats_ui.pending_preset == Some(i as u8) {
+                    app.cheats_ui.pending_preset = if app.cheats_ui.pending_preset == Some(i as u8)
+                    {
                         None
                     } else {
                         Some(i as u8)
@@ -1926,10 +1941,16 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 if widgets::button(ui, &p, "Confirm preset", true).clicked() {
                     let mut error = None;
                     for &(addr, pid) in &pairs {
-                        if pid == 0 || !cheats::check_live_unit(g, addr).is_ok_and(|l| l.pid == pid) {
+                        if pid == 0 || !cheats::check_live_unit(g, addr).is_ok_and(|l| l.pid == pid)
+                        {
                             continue;
                         }
-                        let mut flags = app.cheats_ui.unit_cheats.get(&addr).copied().unwrap_or_default();
+                        let mut flags = app
+                            .cheats_ui
+                            .unit_cheats
+                            .get(&addr)
+                            .copied()
+                            .unwrap_or_default();
                         match choice {
                             0 => flags[1] = true,
                             1 => flags[0] = true,
@@ -1941,7 +1962,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                                 let wanted = if choice == 2 { false } else { flags[i] };
                                 match cheats::unit_config::set_switch(&path, pid, i, wanted) {
                                     Ok(map) => app.cheats_ui.unit_config = map,
-                                    Err(e) => error = Some(format!("The saved unit switch could not be written: {e}")),
+                                    Err(e) => {
+                                        error = Some(format!(
+                                            "The saved unit switch could not be written: {e}"
+                                        ))
+                                    }
                                 }
                             }
                         }
@@ -2234,9 +2259,27 @@ mod tests {
     #[test]
     fn unit_filter_matches_name_and_hex_or_decimal_person_id() {
         let labels = vec![
-            UnitLabel { pid: 42, name: "Theodora".into(), copies: 1, copy_no: 1, max_hp: 34 },
-            UnitLabel { pid: 0xF1CD_D1A8, name: "Lilian".into(), copies: 2, copy_no: 1, max_hp: 20 },
-            UnitLabel { pid: 0, name: "Unknown Unit".into(), copies: 0, copy_no: 0, max_hp: 0 },
+            UnitLabel {
+                pid: 42,
+                name: "Theodora".into(),
+                copies: 1,
+                copy_no: 1,
+                max_hp: 34,
+            },
+            UnitLabel {
+                pid: 0xF1CD_D1A8,
+                name: "Lilian".into(),
+                copies: 2,
+                copy_no: 1,
+                max_hp: 20,
+            },
+            UnitLabel {
+                pid: 0,
+                name: "Unknown Unit".into(),
+                copies: 0,
+                copy_no: 0,
+                max_hp: 0,
+            },
         ];
         assert_eq!(visible_units(&labels, ""), vec![0, 1, 2]);
         assert_eq!(visible_units(&labels, "theo"), vec![0]);

@@ -1054,7 +1054,10 @@ impl Slot {
             format!("unit {}", u.name)
         };
         if !(1..=99).contains(&u.level) {
-            return Err(format!("{who}: level {} is outside the valid range 1-99", u.level));
+            return Err(format!(
+                "{who}: level {} is outside the valid range 1-99",
+                u.level
+            ));
         }
         if u.exp > 99 {
             return Err(format!(
@@ -1107,10 +1110,9 @@ impl Slot {
         }
         // Compute and check every target range before the first write, so an offset error in a
         // later field cannot leave the payload partly changed.
-        let class_at = u
-            .at
-            .checked_add(4)
-            .ok_or("the unit's class offset overflows")?;
+        let class_at =
+            u.at.checked_add(4)
+                .ok_or("the unit's class offset overflows")?;
         let exp_at = u
             .level_at
             .checked_add(1)
@@ -3001,7 +3003,10 @@ mod tests {
         later.stats_at = 60; // 20 bytes of stats run past the 64-byte payload
         let err = slot.write_unit(&later).unwrap_err();
         assert!(err.contains("outside the save payload"), "{err}");
-        assert_eq!(slot.payload, before, "a refused unit must not write any field");
+        assert_eq!(
+            slot.payload, before,
+            "a refused unit must not write any field"
+        );
     }
 
     fn writable_unit() -> Unit {
@@ -3039,7 +3044,13 @@ mod tests {
             ("EXP", Box::new(|u| u.exp = 100)),
             ("max HP", Box::new(|u| u.max_hp = 4)),
             ("max HP", Box::new(|u| u.max_hp = 1000)),
-            ("max HP", Box::new(|u| { u.hp_width = 1; u.max_hp = 300; })),
+            (
+                "max HP",
+                Box::new(|u| {
+                    u.hp_width = 1;
+                    u.max_hp = 300;
+                }),
+            ),
             ("HP width", Box::new(|u| u.hp_width = 3)),
             ("class id 0", Box::new(|u| u.class = 0)),
             ("stat", Box::new(|u| u.stats[2] = 256)),
@@ -3051,7 +3062,10 @@ mod tests {
             change(&mut u);
             let err = slot.write_unit(&u).unwrap_err();
             assert!(err.contains(needle), "{needle}: {err}");
-            assert_eq!(slot.payload, before, "{needle}: a refused unit must not write");
+            assert_eq!(
+                slot.payload, before,
+                "{needle}: a refused unit must not write"
+            );
         }
     }
 
@@ -3066,15 +3080,37 @@ mod tests {
         let u = writable_unit();
         slot.write_unit(&u).unwrap();
         assert_eq!(slot.payload[40], 5);
-        assert_eq!(u16::from_le_bytes([slot.payload[41], slot.payload[42]]), 427);
-        assert_eq!(u32::from_le_bytes([slot.payload[45], slot.payload[46], slot.payload[47], slot.payload[48]]), 34);
-        assert_eq!(u32::from_le_bytes([slot.payload[14], slot.payload[15], slot.payload[16], slot.payload[17]]), 0x1111_1111);
+        assert_eq!(
+            u16::from_le_bytes([slot.payload[41], slot.payload[42]]),
+            427
+        );
+        assert_eq!(
+            u32::from_le_bytes([
+                slot.payload[45],
+                slot.payload[46],
+                slot.payload[47],
+                slot.payload[48]
+            ]),
+            34
+        );
+        assert_eq!(
+            u32::from_le_bytes([
+                slot.payload[14],
+                slot.payload[15],
+                slot.payload[16],
+                slot.payload[17]
+            ]),
+            0x1111_1111
+        );
         // Two-byte HP and a byte HP accept the full advertised range.
         let mut u2 = writable_unit();
         u2.hp_width = 2;
         u2.max_hp = 999;
         slot.write_unit(&u2).unwrap();
-        assert_eq!(u16::from_le_bytes([slot.payload[45], slot.payload[46]]), 999);
+        assert_eq!(
+            u16::from_le_bytes([slot.payload[45], slot.payload[46]]),
+            999
+        );
         let mut u3 = writable_unit();
         u3.hp_width = 1;
         u3.max_hp = 255;
@@ -3101,16 +3137,28 @@ mod tests {
         slot.validate_unit_ids(&[u.clone()], &ids).unwrap();
         let mut bad = u.clone();
         bad.class = 0x9999_9999;
-        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("class id"));
+        assert!(slot
+            .validate_unit_ids(&[bad], &ids)
+            .unwrap_err()
+            .contains("class id"));
         let mut bad = u.clone();
         bad.items[0].1 = 0x9999_9999;
-        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("item id"));
+        assert!(slot
+            .validate_unit_ids(&[bad], &ids)
+            .unwrap_err()
+            .contains("item id"));
         let mut bad = u.clone();
         bad.spells[0].1 = 0x9999_9999;
-        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("spell id"));
+        assert!(slot
+            .validate_unit_ids(&[bad], &ids)
+            .unwrap_err()
+            .contains("spell id"));
         let mut bad = u.clone();
         bad.classes.push((0, 0x9999_9999));
-        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("registered class id"));
+        assert!(slot
+            .validate_unit_ids(&[bad], &ids)
+            .unwrap_err()
+            .contains("registered class id"));
         // Empty maps mean game data was not loaded, so this check must not block an edit.
         slot.validate_unit_ids(&[u], &Ids::default()).unwrap();
     }
@@ -3126,12 +3174,29 @@ mod tests {
         let mut slot = slot_with_story(4, 1449, 3, 1);
         let before = slot.payload.clone();
         let good = slot.story().unwrap();
-        let story = Story { month: 2, day: 31, ..good };
+        let story = Story {
+            month: 2,
+            day: 31,
+            ..good
+        };
         let err = slot.set_story(&story).unwrap_err();
         assert!(err.contains("not valid"), "unexpected story error: {err}");
         assert_eq!(slot.payload, before, "a refused date must not write");
-        assert!(slot.set_story(&Story { year: 1449, month: 2, day: 29, ..good }).is_err());
-        slot.set_story(&Story { year: 1448, month: 2, day: 29, ..good }).expect("February 29 in a leap year is valid");
+        assert!(slot
+            .set_story(&Story {
+                year: 1449,
+                month: 2,
+                day: 29,
+                ..good
+            })
+            .is_err());
+        slot.set_story(&Story {
+            year: 1448,
+            month: 2,
+            day: 29,
+            ..good
+        })
+        .expect("February 29 in a leap year is valid");
         assert_eq!(slot.story().unwrap().day, 29);
     }
 
@@ -3396,7 +3461,10 @@ mod edits {
             .canonicalize()
             .expect("resolve the destination folder");
         let dest = dest_parent.join(dest_name);
-        assert_ne!(source, dest, "the test copy must not replace the source slot");
+        assert_ne!(
+            source, dest,
+            "the test copy must not replace the source slot"
+        );
         assert_ne!(
             source.parent(),
             dest.parent(),
@@ -3424,7 +3492,9 @@ mod edits {
         slot.save().expect("the Save Editor writes the test copy");
         let reopened = super::Slot::open(&dest).expect("reopen the test copy");
         assert!(reopened.verify().is_empty(), "{:?}", reopened.verify());
-        reopened.native_check().expect("native zstd accepts the test copy");
+        reopened
+            .native_check()
+            .expect("native zstd accepts the test copy");
         assert!(
             reopened.structure_problems().is_empty(),
             "{:?}",
@@ -3441,7 +3511,11 @@ mod edits {
             before,
             "the .orig backup matches the untouched source"
         );
-        assert_eq!(std::fs::read(&source).unwrap(), before, "the source slot was not modified");
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            before,
+            "the source slot was not modified"
+        );
         println!(
             "test copy: {} (gold {} -> {})",
             dest.display(),

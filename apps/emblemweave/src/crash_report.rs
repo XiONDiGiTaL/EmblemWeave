@@ -1112,7 +1112,10 @@ fn inspect_romfs_path(path: &Path) -> (RomFsState, String) {
         ),
         Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => (
             RomFsState::Invalid,
-            format!("a parent component of {} is not a folder: {e}", path.display()),
+            format!(
+                "a parent component of {} is not a folder: {e}",
+                path.display()
+            ),
         ),
         Err(e) => (
             RomFsState::Inaccessible,
@@ -1237,7 +1240,8 @@ fn romfs_diagnostic(
             fatal_marks_romfs = true;
             if lower.contains("incomplete") {
                 state = RomFsState::Incomplete;
-                detail = "the engine's fresh fatal report says the game's files are incomplete".into();
+                detail =
+                    "the engine's fresh fatal report says the game's files are incomplete".into();
                 engine_status.push(
                     "fresh fefw_fatal.txt from this run reports incomplete game files".into(),
                 );
@@ -1245,7 +1249,8 @@ fn romfs_diagnostic(
                 if !matches!(state, RomFsState::Missing | RomFsState::Inaccessible) {
                     state = RomFsState::Invalid;
                 }
-                detail = "the engine's fresh fatal report says the RomFS cannot be read at startup".into();
+                detail = "the engine's fresh fatal report says the RomFS cannot be read at startup"
+                    .into();
                 engine_status.push(
                     "fresh fefw_fatal.txt from this run reports a RomFS startup failure".into(),
                 );
@@ -1311,7 +1316,8 @@ fn romfs_diagnostic(
             ));
         } else if first_frame_seen {
             engine_status.push(
-                "the game reached gameplay in this run; the log has no RomFS startup failure".into(),
+                "the game reached gameplay in this run; the log has no RomFS startup failure"
+                    .into(),
             );
         } else {
             engine_status.push(
@@ -3640,20 +3646,35 @@ mod tests {
             .unwrap()
             .ends_with("game/dump/romfs"));
         let absent_text = absent.render();
-        assert!(absent_text.contains("engine default game/dump/romfs"), "{absent_text}");
-        assert!(absent_text.contains("filesystem state: missing"), "{absent_text}");
+        assert!(
+            absent_text.contains("engine default game/dump/romfs"),
+            "{absent_text}"
+        );
+        assert!(
+            absent_text.contains("filesystem state: missing"),
+            "{absent_text}"
+        );
 
         // Configured relative path that does not exist resolves against the run folder.
         std::fs::write(run.join("fefw.ini"), "[fs]\nromfs = missing-romfs\n").unwrap();
         let missing = check();
         assert_eq!(missing.state, RomFsState::Missing);
-        assert_eq!(missing.resolved.as_deref(), Some(run.join("missing-romfs").as_path()));
+        assert_eq!(
+            missing.resolved.as_deref(),
+            Some(run.join("missing-romfs").as_path())
+        );
         let missing_text = missing.render();
         assert!(
-            missing_text.contains(&format!("resolved path: {}", run.join("missing-romfs").display())),
+            missing_text.contains(&format!(
+                "resolved path: {}",
+                run.join("missing-romfs").display()
+            )),
             "{missing_text}"
         );
-        assert!(missing_text.contains("filesystem state: missing"), "{missing_text}");
+        assert!(
+            missing_text.contains("filesystem state: missing"),
+            "{missing_text}"
+        );
 
         // Existing but empty folder: incomplete, not missing.
         let empty = run.join("empty-romfs");
@@ -3725,7 +3746,9 @@ mod tests {
             let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755));
             if denied {
                 assert_eq!(inaccessible.state, RomFsState::Inaccessible);
-                assert!(inaccessible.render().contains("filesystem state: inaccessible"));
+                assert!(inaccessible
+                    .render()
+                    .contains("filesystem state: inaccessible"));
             }
         }
     }
@@ -3784,10 +3807,15 @@ mod tests {
         assert!(text.contains("predates this launch"), "{text}");
         assert!(text.contains("filesystem state: readable"), "{text}");
         assert!(
-            text.contains("the game reached gameplay in this run; the log has no RomFS startup failure"),
+            text.contains(
+                "the game reached gameplay in this run; the log has no RomFS startup failure"
+            ),
             "{text}"
         );
-        assert!(!text.contains("fresh fefw_fatal.txt from this run reports a RomFS"), "{text}");
+        assert!(
+            !text.contains("fresh fefw_fatal.txt from this run reports a RomFS"),
+            "{text}"
+        );
 
         // A fatal file written by this run is preserved and its RomFS finding is shown.
         let fresh = run.join("fefw_fatal.txt");
@@ -3799,9 +3827,15 @@ mod tests {
         let fresh_report = report_for(&inc, &verdict);
         assert_eq!(fresh_report.crash_artifact, Some(true));
         let fresh_text = fresh_report.render();
-        assert!(fresh_text.contains("FRESH-INCOMPLETE-MARKER"), "{fresh_text}");
+        assert!(
+            fresh_text.contains("FRESH-INCOMPLETE-MARKER"),
+            "{fresh_text}"
+        );
         assert!(!fresh_text.contains("STALE-ROMFS-ERROR"), "{fresh_text}");
-        assert!(fresh_text.contains("filesystem state: incomplete"), "{fresh_text}");
+        assert!(
+            fresh_text.contains("filesystem state: incomplete"),
+            "{fresh_text}"
+        );
         assert!(
             fresh_text.contains("fresh fefw_fatal.txt from this run reports incomplete game files"),
             "{fresh_text}"
@@ -3823,7 +3857,10 @@ mod tests {
         let check = romfs_diagnostic(&run, Some(log), None, true, false);
         assert_eq!(check.state, RomFsState::Incomplete);
         let rendered = check.render();
-        assert!(rendered.contains("filesystem state: incomplete"), "{rendered}");
+        assert!(
+            rendered.contains("filesystem state: incomplete"),
+            "{rendered}"
+        );
         assert!(
             rendered.contains("the engine mounted the folder before the file-count check"),
             "{rendered}"
