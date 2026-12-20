@@ -334,6 +334,13 @@ All commands were run from the repository root on Linux x86_64 unless noted; `TM
 | Native Linux game rebuild | `ninja -C target/engine-build/game fefw -j2` | PASS (rebuilt `movie_vdec.cpp` with `NXRT_DAV1D_SYSTEM` and relinked `fefw`) |
 | Earlier regression groups from the earlier Issue #177 pass | `posix_crash` (7), `nxrt_platform_selftest`, `svc_fs` (19), `runtime_e2e` (1), `units` (9), `crash_report::tests::` (42), launcher `savefile::tests::` (39) | PASS as recorded in `ISSUE_177_LINUX_OBELISK_CRASH_REPORT.md` |
 
+Traceability re-check on 2026-12-20:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Linux write-watch regression group re-run | `./target/engine-build/nxrt-tests/nxrt_tests write_watch_linux` | PASS: 3 passed, 0 failed, 0 skipped |
+| Launcher Cargo test re-run | `TMPDIR=$PWD/target/tmp cargo test -p emblemweave --bin EmblemWeave deps::tests:: -- --test-threads=4` | Not completed: the build did not finish within the 295 s command limit on the loaded host; earlier recorded Cargo results above remain the validation evidence |
+
 Limitations of the automated coverage:
 
 - `test_movie_vdec.cpp` is excluded from the Linux `nxrt_tests` build by `CMakeLists.txt` as a
@@ -386,26 +393,116 @@ Limitations of the automated coverage:
 
 ## 13. All commit hashes and messages referencing `#177`
 
-The earlier Issue #177 local commits from prior passes are retained as-is (they did not include the
-literal `#177` token in their subject/body; history was not rewritten):
+All commits listed below are on local branch `main`, authored and committed as
+`XiONDiGiTaL <53795273+XiONDiGiTaL@users.noreply.github.com>`. The repository has no Git signing
+configuration (`commit.gpgsign`, `tag.gpgsign` and `gpg.format` are unset), so the existing unsigned
+configuration was left unchanged. Nothing was pushed, and Issue #177 was not modified remotely.
 
-- `762b4fda8b7bc74c9dbcf50ecb63bfa52b2a2e5d` — `fix(linux): restore host stack provisioning and crash reports`
-- `d085161a2a7ba2c6173d0a505b155406ea5ba749` — `fix(launcher): report real RomFS state in crash diagnostics`
-- `917c2ea378ae01cd36383292b9021f9ac5c7b8ca` — `fix: refine RomFS status and honor thread stack override`
-- `ba634bdacfbf5cd159ffbff0eb31016dc934b634` — `docs: add issue 177 Linux obelisk crash report`
+### Earlier Issue #177 commits from prior passes (preserved as-is)
 
-New local commits from this pass, each referencing `#177`:
+These earlier local commits were made before the explicit `#177` token requirement. They are retained
+unchanged, without rewriting historical authorship or messages:
 
-- `b24a9de58d338404eb138f2281f023aa56815301` — `fix(linux): repair page-fault write-watch and PageProtect parsing (#177)`
-- `f61355294a30400c63318ef94c7a5682cdc2c43f` — `fix(linux): enable system dav1d and accurate movie priority diagnostics (#177)`
-- `ecf9c13e4f8f19463f77643956dfeb320339d39d` — `test(save-editor): add isolated test copy generation path (#177)`
-- `6bc95233b56e8c2c3f19b515fe7f8dc1c0edb6f3` — `docs: add Issue 177 validation report and playback docs (#177)`
-- Audit follow-up commit: `fix(linux): declare system dav1d dependency and align Issue 177 docs (#177)` — this
-  commit adds the launcher `dav1d` dependency row, system-library banner split (`NXRT_DAV1D_SYSTEM`),
-  Save Editor test destination guard, documentation updates and report corrections. Its own hash cannot
-  be stored inside the file it updates; the hash is reported in the final task response.
+- `762b4fda8b7bc74c9dbcf50ecb63bfa52b2a2e5d`
+  ```text
+  fix(linux): restore host stack provisioning and crash reports
 
-All commits are on local branch `main`; nothing was pushed and Issue #177 was not modified remotely.
+  Request the Windows-equivalent host stacks on POSIX (128 MiB main, 64 MiB per guest worker by default) so deep lifted event and cinematic nesting no longer overflows an 8 MiB stack. Run the POSIX crash handler on per-thread alternate signal stacks, write the basic report before backtrace, chain unhandled write-watch faults to it, and remove stale fatal files at startup.
+  ```
+- `d085161a2a7ba2c6173d0a505b155406ea5ba749`
+  ```text
+  fix(launcher): report real RomFS state in crash diagnostics
+
+  Add a RomFS diagnostic section that reads [fs] romfs from fefw.ini, resolves it against the run folder, and reports missing, inaccessible, invalid, incomplete, readable, and successfully mounted states without blaming an unrelated crash. Ignore stale fatal files, preserve fresh warnings, and stop treating zero failure counts or Vulkan log lines as game errors.
+  ```
+- `917c2ea378ae01cd36383292b9021f9ac5c7b8ca`
+  ```text
+  fix: refine RomFS status and honor thread stack override
+
+  Report a readable RomFS folder or package without claiming its contents are valid before the engine checks them, and honor NXRT_FS_ROMSF ahead of fefw.ini as the runtime does. Store the requested host stack size on each guest thread and use the ThreadParams override when present.
+  ```
+- `ba634bdacfbf5cd159ffbff0eb31016dc934b634`
+  ```text
+  docs: add issue 177 Linux obelisk crash report
+
+  Record the crash log findings, confirmed Linux stack and crash-reporting defects, probable unverified gameplay cause, RomFS diagnostic correction, tests, validation limits and blockers for issue 177.
+  ```
+
+### Issue #177 commits created in the main pass (all contain literal `#177`)
+
+1. `b24a9de58d338404eb138f2281f023aa56815301`
+   ```text
+   fix(linux): repair page-fault write-watch and PageProtect parsing (#177)
+
+   Use the runtime's real 12 GiB heap bounds and POSIX PROT_* masks in the Linux write-watch, drop UFFD_FEATURE_EVENT_FORK which unprivileged userfaultfd rejects, and make page_query return one canonical PageProtect value. Add high-heap, late-write and import-freeze regression tests.
+   ```
+2. `f61355294a30400c63318ef94c7a5682cdc2c43f`
+   ```text
+   fix(linux): enable system dav1d and accurate movie priority diagnostics (#177)
+
+   Link the distribution libdav1d for the native Linux game build instead of the Windows-configured vendored dav1d, report the POSIX priority behavior accurately in the movie decoder banner, and log once when setpriority cannot raise the decode worker. Keep the Windows banner and vendored path unchanged.
+   ```
+3. `ecf9c13e4f8f19463f77643956dfeb320339d39d`
+   ```text
+   test(save-editor): add isolated test copy generation path (#177)
+
+   Add an ignored test that copies a source slot to an explicit destination, applies one benign in-place player edit through the Save Editor save path, reopens it, and verifies checksums, native zstd decoding, structure, payload length and block table while leaving the source untouched. Document that completed-route synthesis is not supported without a verified progression mapping.
+   ```
+4. `6bc95233b56e8c2c3f19b515fe7f8dc1c0edb6f3`
+   ```text
+   docs: add Issue 177 validation report and playback docs (#177)
+
+   Record the obelisk crash investigation limits, Save Editor test copy validation, historical Windows video findings, Linux playback measurements, diagnostics changes and remaining blockers. Update cinematic playback and Linux documentation to describe the system libdav1d path and best-effort POSIX priority accurately.
+   ```
+5. `fa83dbaa96c8f7862f0cfa00ad2698a26801bb20`
+   ```text
+   fix(linux): declare system dav1d dependency and align Issue 177 docs (#177)
+
+   Add a dav1d build dependency row to the Linux launcher registry and
+   document the required system development package. Split the POSIX
+   system-library banner macro from the Windows NASM macro, harden the
+   isolated Save Editor copy destination guard, and correct the Issue 177
+   report and playback documentation details found in review.
+   ```
+
+### Traceability follow-up commit
+
+- Subject: `docs: record complete Issue 177 commit traceability (#177)`
+- Changes only `ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md`: it records the full hashes and
+  complete messages above, the preserved earlier commits, the pre-existing unrelated commits that
+  also contain `#177`, the traceability re-check results, and the final working-tree and push state.
+- A file cannot contain the SHA of the commit that creates it without rewriting history. This
+  follow-up commit's exact SHA and complete message are reported in the task response and are visible
+  as the current `HEAD` commit in `git log`.
+
+### Other pre-existing repository commits that contain `#177`
+
+These predate the Obelisk/video investigation and are not part of this task; they were preserved
+untouched:
+
+- `89d7e690e13761dca264d14ae7e7d24640155fb3` (2026-11-27, ancestor of this branch and release tags)
+  — `nvn: remake BC5 image when rewritten with uncached ASTC content (#177)`
+- `1c2e1aa976fe7f4997338360ee98120e8430a08e` and `0a216d46a5b7f2eb671c88223dfc1fa25ce0a72d`
+  (reachable from older release tags, not from this branch) — `nvn: remake BC5 image when rewritten
+  with uncached ASTC content (#177)`
+
+### Working tree and push status after the traceability commit
+
+- All completed Issue #177 implementation, regression-test, Save Editor and documentation changes are
+  committed; no Issue #177 work remains uncommitted.
+- Pre-existing unrelated local work was deliberately left uncommitted and untouched. It predates the
+  Issue #177 commits and belongs to separate tasks:
+  - Modified: `.github/workflows/engine-windows.yml`, `apps/emblemweave/src/main.rs`,
+    `engine/fefw-recomp/game-build/fefw/src/fefw_main.cpp`,
+    `engine/fefw-recomp/runtime/tests/test_units.cpp` (shared-cheats cross-process probe and Windows
+    unit-test CI work).
+  - Untracked: `apps/emblemweave/tests/shared_cheats_processes.rs` (same shared-cheats work).
+  - Untracked: `EmblemWeave_AppImage_Catalog_PR13993_Resolution_Report.txt` (earlier AppImage report).
+  - Untracked: `EMBLEMWEAVE_CANONICAL_DOCS_CORRECTION.patch` and
+    `EMBLEMWEAVE_MIRROR_SYNCHRONIZATION_REPORT.md` (separate mirror synchronization work).
+- No push was run. Local `main` remains local; the commits are ready for review and a later authorized
+  push.
+
 
 ## 14. Remaining limitations and unresolved risks
 
