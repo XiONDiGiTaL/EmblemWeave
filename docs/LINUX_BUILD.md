@@ -19,7 +19,7 @@ below on a fresh Arch system; nothing here needs the AUR.
 
 ```bash
 sudo pacman -S --needed clang lld cmake ninja pkg-config vulkan-icd-loader vulkan-headers \
-                   vulkan-radeon spirv-tools sdl3 libpipewire alsa-lib python python-pip \
+                   vulkan-radeon spirv-tools sdl3 libpipewire alsa-lib python python-pip dav1d \
                    git tar zip unzip glibc zlib
 # the launcher links X11, Wayland and the GL stack:
 sudo pacman -S --needed libxkbcommon wayland libx11 libxcursor libxi libxrandr mesa
@@ -51,6 +51,7 @@ and SDL3 3.4.22: the runtime builds and passes 66/66 CTest groups, the launcher 
 | `pkg-config` | library discovery for SDL3 and friends | GPL-2.0-or-later (pkgconf: ISC) |
 | `libvulkan-dev` | Vulkan headers and loader soname | Apache-2.0 / MIT |
 | `libzstd-dev`, `zlib1g-dev` | shader pack and RomFS compression | BSD-3-Clause / Zlib |
+| `dav1d` (`libdav1d-dev` on Debian/Ubuntu) | system AV1 decoder linked by the native Linux game build | BSD-2-Clause |
 | `libsdl3-dev` (optional; CMake can fetch) | window, gamepad, Vulkan surface | Zlib |
 | `libpipewire-0.3-dev`, `libasound2-dev` | audio backend (P4) | MIT / LGPL-2.1 |
 | `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswresample-dev` | video/audio decode path (P4) | LGPL-2.1-or-later |
@@ -71,7 +72,7 @@ Install:
 ```bash
 sudo apt update
 sudo apt install -y clang lld cmake ninja-build pkg-config \
-                    libvulkan-dev libzstd-dev zlib1g-dev spirv-tools \
+                    libvulkan-dev libzstd-dev zlib1g-dev spirv-tools dav1d \
                     libsdl3-dev libpipewire-0.3-dev libasound2-dev
 # desktop link only:
 sudo apt install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
@@ -398,6 +399,7 @@ Notes:
 | `no Vulkan loader found` | `ldconfig -p \| grep libvulkan.so.1`; install `libvulkan1` |
 | Loader present, no device | `vulkaninfo --summary`; install the Mesa/NVIDIA ICD for the GPU |
 | Probe reports llvmpipe only | The host has no GPU driver; software Vulkan is not a gameplay target |
+| Native game configure stops for missing system dav1d | Install the dav1d development package (`dav1d` on Arch, `libdav1d-dev` on Debian/Ubuntu); check `pkg-config --modversion dav1d` |
 | `cargo check` fails on a system library | Install the desktop `-dev` packages above; check `pkg-config --modversion xkbcommon` |
 | Proton prefix hangs | Expected outside Steam; use a real Steam installation |
 | CMake reports Windows-only flags | Use `recomp/scripts/build_game.sh` or the launcher's native build; the game CMake selects ELF archives and Linux link flags when `WIN32` is false |

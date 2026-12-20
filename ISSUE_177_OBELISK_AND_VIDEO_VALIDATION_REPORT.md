@@ -84,10 +84,11 @@ completed safely.
 | POSIX page query | `runtime/src/platform/posix/platform_posix.cpp` | `parse_maps_query` now maps `rwx` permissions to one canonical `PageProtect` value (`ExecuteReadWrite`, `ExecuteRead`, `ReadWrite`, `ReadOnly`, `Execute`, `NoAccess`). |
 | Write-watch test seam | `runtime/include/nxrt/write_watch.h` | Declared `late_write_retry_for_test(uint64_t)`. |
 | Write-watch regression tests | `runtime/tests/test_write_watch_linux.cpp` | Added three Linux tests: high-heap pages above 4 GiB are tracked and retired, late-write retry covers high-heap pages after read-only/read-write transitions, and import freeze covers high-heap pages with and without the freeze table. |
-| Linux AV1 movie decoder | `recomp/scripts/build_game.sh`, `runtime/cmake/media_deps.cmake`, `runtime/src/media/movie_absent_posix.cpp` | Native game build now configures `-DNXRT_DAV1D=ON`; on POSIX the runtime links the distribution's `libdav1d` (system package provides x86-64 assembly) instead of trying to build the Windows-configured vendored copy. The POSIX stub comment now describes only the FFmpeg/Media Foundation/fence stubs. |
-| Movie diagnostics | `runtime/src/media/movie_vdec.cpp` | POSIX banner now states the thread count, that the decode worker requests its priority on a best-effort basis, and that system libdav1d task threads keep their default priority. A failed `setpriority` logs one warning instead of silently pretending the request succeeded. The Windows banner and priority path are unchanged. |
-| Save Editor test path | `apps/emblemweave/src/savefile.rs` | Added the ignored `savefile::edits::make_isolated_editor_test_copy` test: explicit source/destination paths, one benign in-place gold edit through `Slot::open`/`set_player`/`save`, reopen and verify checksums, native zstd, structure, payload size and block table, `.orig` matches source, source unchanged. No save format or editing semantics changed. |
-| Documentation | `docs/CINEMATIC_PLAYBACK.md`, `docs/LINUX.md`, `docs/SAVE_EDITOR.md`, `runtime/docs/LINUX.md`, `runtime/docs/CONFIG.md` | Documented confirmed defects, Linux dav1d path, measured playback results and limitations, Save Editor progression limits and test-copy procedure, and the corrected POSIX priority behavior. |
+| Linux AV1 movie decoder | `recomp/scripts/build_game.sh`, `runtime/cmake/media_deps.cmake`, `runtime/src/media/movie_absent_posix.cpp` | Native game build now configures `-DNXRT_DAV1D=ON`; on POSIX the runtime links the distribution's `libdav1d` and defines `NXRT_DAV1D_SYSTEM` (the distribution package provides x86-64 assembly) instead of trying to build the Windows-configured vendored copy. The POSIX stub comment now describes only the FFmpeg/Media Foundation/fence stubs. |
+| Movie diagnostics | `runtime/src/media/movie_vdec.cpp` | POSIX banner now labels the decoder `(system library, ...)` and states the thread count, that the decode worker requests its priority on a best-effort basis, and that system libdav1d task threads keep their default priority. A failed `setpriority` logs one warning instead of silently pretending the request succeeded. The Windows banner and priority path are unchanged. |
+| Save Editor test path | `apps/emblemweave/src/savefile.rs` | Added the ignored `savefile::edits::make_isolated_editor_test_copy` test: explicit source/destination paths canonically resolved, destination refused when equal to the source, in the source slot folder, or under the configured active save directory; one benign in-place gold edit through `Slot::open`/`set_player`/`save`, reopen and verify checksums, native zstd, structure, payload size and block table, `.orig` matches source, source unchanged. No save format or editing semantics changed. |
+| Linux dav1d dependency declaration | `apps/emblemweave/src/deps.rs`, `docs/LINUX_BUILD.md`, `docs/LINUX.md`, `docs/LINUX_DEPENDENCIES.md` | Added a `dav1d` row to the launcher's Linux dependency registry (detected through `pkg-config --modversion dav1d` or `/usr/include/dav1d/dav1d.h`, manual install hint extended with `dav1d`/`libdav1d-dev`/`dav1d-devel`) and documented the required system development package and troubleshooting step. |
+| Documentation | `docs/CINEMATIC_PLAYBACK.md`, `docs/LINUX.md`, `docs/LINUX_BUILD.md`, `docs/LINUX_DEPENDENCIES.md`, `docs/SAVE_EDITOR.md`, `runtime/docs/LINUX.md`, `runtime/docs/CONFIG.md` | Documented confirmed defects, Linux dav1d dependency and path, measured playback results (with histogram bounds) and limitations, Save Editor progression limits and test-copy procedure, and the corrected POSIX priority behavior. |
 
 No changes were made to save serialization, save layout, progression flag mappings, route/part writing, or
 game progression logic.
@@ -146,6 +147,10 @@ existing `set_player` / `save` path, reopened the destination from disk, and req
   `3ce5a707cb2b9a53d19f89f3c0dcc90d04a5b83918f9aed68af305a70c14d467`.
 - Copies of `Auto`, `Global`, and the account `.meta` kept their original hashes
   (`Auto`: `9a4c8631...`, `Global`: `966a4d2b...`, `.meta`: `520ad387...`).
+- The test now canonicalizes the source and destination folder before copying and refuses a destination in
+  the source slot folder or under `Config::save_dir()`. A fresh guarded run passed at
+  `target/perf/issue177_save_editor_guard/save/account/0100000000000000706d635257464546/000/Chapter_Ism_0_2`
+  (`gold 0 -> 1`); the earlier copy remains untouched.
 - A manifest recording these values is kept at `target/perf/issue177_save_editor/MANIFEST.txt` (ignored build
   artifact tree).
 - A short live launch (run7) with `NXRT_FS_SAVE_DIR` pointing to the isolated tree reached the title screen
@@ -252,8 +257,8 @@ completed-route save without a crash — is **not met and not claimed**.
 - **0 late pictures skipped** in every 5 s stats window and in the end-of-run summary; queue stayed
   bounded at 64 packets; the feed thread blocked as designed to provide backpressure (no packet drops).
 - Decode time across 22 five-second windows: **4.65-12.34 ms/packet, mean 7.28 ms/packet**; slowest packet
-  in a window was 50.6 ms (run5 similarly showed 5.3-12.1 ms/packet, slowest up to 53.1 ms). Decode was
-  faster than the 33.3 ms frame interval on average and did not starve the player.
+  in a window was 50.6 ms (run5 similarly showed 4.09-12.21 ms/packet, mean 7.27 ms/packet, slowest up to
+  53.1 ms). Decode was faster than the 33.3 ms frame interval on average and did not starve the player.
 - Acquire cadence from verbose timestamps: mean **33.31 ms** over 3,301 intervals, with a repeating
   4-frame pattern of roughly 16.7 / 33.3 / 33.3 / 50.0 ms. Runtime histogram at the last 5 s window
   (125.2 s): p95 <= 50.0 ms, p99 <= 66.7 ms, max 92.3 ms, **129 of 3,164 gaps over 50 ms (4.1%)**. Direct
@@ -280,29 +285,33 @@ completed-route save without a crash — is **not met and not claimed**.
 
 ### Diagnostics verification on the rebuilt binary
 
-- Runs 7, 8 and 9 launched the rebuilt executable with the isolated save tree. The corrected startup
-  banner was logged each time:
+- Runs 7, 8 and 9 (pre-audit binary) launched the rebuilt executable with the isolated save tree and
+  logged the earlier `with x86-64 assembly` wording. Run10 (final rebuilt binary, fresh run-local save
+  directory) logged the system-library label:
 
-  `movie::VideoDecoder on the host: AV1 through dav1d 1.5.5 with x86-64 assembly (8 threads; decode worker requests above normal priority (best effort), system dav1d task threads keep their default priority, 30 pictures ahead), 24 imports routed`
+  `movie::VideoDecoder on the host: AV1 through dav1d 1.5.5 (system library, 8 threads; decode worker requests above normal priority (best effort), system dav1d task threads keep their default priority, 30 pictures ahead), 24 imports routed`
 
 - Run7 also logged the 128 MiB main-stack limit and the isolated account open (`4 files in 000, meta
-  present`), then presented its first frame at 3.56 s with no fatal/SIGSEGV/crash output.
+  present`), then presented its first frame at 3.56 s with no fatal/SIGSEGV/crash output. Run10 logged the
+  same 128 MiB main-stack limit, reached its 10 s boot deadline, and was ended by the outer timeout
+  (exit 124, no fatal/SIGSEGV/crash output).
 - The one-time `video_decoder_priority` failure warning was compiled into the rebuilt binary but was not
   captured in a live log: the short verification launches did not reach movie playback before being ended
-  (run7 reached its boot deadline and was ended during teardown by the outer timeout; runs 8 and 9 were
-  stopped after sampling the title screen). The failure itself was measured earlier in run6 thread samples
-  (all movie threads at nice 0). The full movie measurement was taken in run6, whose binary had the same
-  dav1d path but the older banner text.
+  (run7/run10 reached their boot deadline and were ended by the outer timeout; runs 8 and 9 were stopped
+  after sampling the title screen). The failure itself was measured earlier in run6 thread samples (all
+  movie threads at nice 0). The full movie measurement was taken in run6, whose binary had the same dav1d
+  path but the older banner text.
 
 ## 9. Any video playback fixes implemented
 
 - **Linux decoder enablement:** `recomp/scripts/build_game.sh` now passes `-DNXRT_DAV1D=ON`, and
-  `runtime/cmake/media_deps.cmake` links system `libdav1d` on POSIX (asserting `libdav1d` headers and
-  library at configure time) while keeping the vendored dav1d build unchanged on Windows. This fixed
-  native Linux movies being skipped with `built without dav1d`.
-- **Accurate POSIX diagnostics:** `movie_vdec.cpp` no longer claims system libdav1d task threads run at
-  above-normal priority; it reports the real best-effort worker request, logs one warning when
-  `setpriority` fails, and keeps the Windows banner unchanged.
+  `runtime/cmake/media_deps.cmake` links system `libdav1d` on POSIX, defining `NXRT_DAV1D_SYSTEM`
+  (asserting `libdav1d` headers and library at configure time) while keeping the vendored dav1d build
+  unchanged on Windows. This fixed native Linux movies being skipped with `built without dav1d`.
+- **Accurate POSIX diagnostics:** `movie_vdec.cpp` labels the POSIX decoder `(system library, ...)` and
+  no longer claims system libdav1d task threads run at above-normal priority; it reports the real
+  best-effort worker request, logs one warning when `setpriority` fails, and keeps the Windows banner
+  unchanged.
 - **Not changed:** decode timing, frame skipping policy, `movie_clock` default (`true` on this branch),
   `max_frame_delay` (`1`), video resolution/quality, and the picture-ahead cushion. No frame dropping or
   quality reduction was introduced to hide a problem; no Linux decoder-starvation defect was reproduced to
@@ -318,10 +327,11 @@ All commands were run from the repository root on Linux x86_64 unless noted; `TM
 | --- | --- | --- |
 | Runtime test build | `ninja -C target/engine-build/nxrt-tests nxrt_tests -j2` | PASS (built `nxrt_tests`, including new `test_write_watch_linux.cpp`) |
 | Linux write-watch group | `target/engine-build/nxrt-tests/nxrt_tests write_watch_linux` | PASS: 3 passed, 0 failed, 0 skipped |
-| New Save Editor copy test | `EMBLEMWEAVE_TEST_SOURCE=... EMBLEMWEAVE_TEST_DEST=... cargo test -p emblemweave --bin EmblemWeave savefile::edits::make_isolated_editor_test_copy -- --ignored --nocapture` | PASS: 1 passed, 0 failed (`gold 0 -> 1`) |
+| Launcher dependency registry tests | `cargo test -p emblemweave --bin EmblemWeave deps::tests:: -- --test-threads=4` | PASS: 21 passed, 0 failed (including native-tool-only and docs-table checks with the `dav1d` row) |
+| New Save Editor copy test | `EMBLEMWEAVE_TEST_SOURCE=... EMBLEMWEAVE_TEST_DEST=... cargo test -p emblemweave --bin EmblemWeave savefile::edits::make_isolated_editor_test_copy -- --ignored --nocapture` | PASS: 1 passed, 0 failed (`gold 0 -> 1`, both before and after the destination guard) |
 | Save Editor core tests | `cargo test -p emblemweave --bin EmblemWeave savefile::tests:: -- --test-threads=4` | PASS: 39 passed, 0 failed |
 | Synthetic edit round trip | `cargo test -p emblemweave --bin EmblemWeave savefile::edits::synthetic_edits_survive_a_save` | PASS: 1 passed, 0 failed |
-| Native Linux game rebuild | `ninja -C target/engine-build/game fefw -j2` | PASS (rebuilt `movie_vdec.cpp` and relinked `fefw`) |
+| Native Linux game rebuild | `ninja -C target/engine-build/game fefw -j2` | PASS (rebuilt `movie_vdec.cpp` with `NXRT_DAV1D_SYSTEM` and relinked `fefw`) |
 | Earlier regression groups from the earlier Issue #177 pass | `posix_crash` (7), `nxrt_platform_selftest`, `svc_fs` (19), `runtime_e2e` (1), `units` (9), `crash_report::tests::` (42), launcher `savefile::tests::` (39) | PASS as recorded in `ISSUE_177_LINUX_OBELISK_CRASH_REPORT.md` |
 
 Limitations of the automated coverage:
@@ -337,16 +347,21 @@ Limitations of the automated coverage:
 ## 11. Native Linux build and live gameplay results
 
 - `target/engine-build/game/fefw` rebuilt successfully with system dav1d; `ldd` resolves
-  `libdav1d.so.7`, and the startup log reports `dav1d 1.5.5 with x86-64 assembly`.
+  `libdav1d.so.7`, and the final startup log reports
+  `dav1d 1.5.5 (system library, 8 threads; ...)`.
 - Earlier Issue #177 live runs on the native game: run4 exercised menu navigation; run5 navigated to the
-  movie and confirmed the opening 1440p movie plays with no `built without dav1d` line, no userfaultfd
-  errors, and `nvnp pool import` at its own address. Run5/run6 logs show the movie playing and ending, with
-  screenshots at `target/perf/issue177_live/run5/shots/03_movie_late.png`,
+  movie and confirmed the opening 1440p movie plays with no `built without dav1d` line and no userfaultfd
+  errors. The pool-import diagnostics reported no stale/foreclosed alias: `mem: heap: private memory of
+  12288 MiB at 7800000000, no section ([memory] heap_import_private): no alias views, pools import at
+  their own address`, followed by `nvn.pool: slow pool import: 0x7a4cd03000, 496 MiB (flags 0x22, whole
+  0 of 1, at its own address): 41.4 ms ... on the import worker`. Run5/run6 logs show the movie playing
+  and ending, with screenshots at `target/perf/issue177_live/run5/shots/03_movie_late.png`,
   `run5/shots/04_after_wait.png`, `run6/shots/01_title.png`, and `run6/shots/02_movie.png` (the last shows
   the `5/1/1450` date card during the title sequence).
 - Run7 (this pass, rebuilt binary): launched against the isolated Save Editor copy tree, presented the
   title screen at 3.56 s, opened the isolated account with 4 files, logged the corrected movie banner,
-  and wrote no fatal or crash output. It did not select a save slot or enter gameplay.
+  and wrote no fatal or crash output. It did not select a save slot or enter gameplay. Run10 (final binary
+  with system-library label) reached its 10 s boot deadline and logged no fatal or crash output.
 - **Live gameplay result for the original Issue #177 behavior: not validated.** No completed-route save
   existed, no obelisk interaction was reproduced, no route selection was exercised, and no gameplay
   save/reload after obelisk interaction was tested. The crash fixes are supported by source inspection and
@@ -358,10 +373,11 @@ Limitations of the automated coverage:
 - **Windows runtime/gameplay: not run.** No Windows gameplay, obelisk interaction, or Windows movie
   playback was performed.
 - Source compatibility checked by inspection:
-  - `media_deps.cmake` keeps the existing `WIN32` branch (vendored dav1d + `NXRT_DAV1D_ASM`); only the
-    `else()` POSIX branch is new.
+  - `media_deps.cmake` keeps the existing `WIN32` branch (vendored dav1d + `NXRT_DAV1D_ASM`); the
+    `else()` POSIX branch defines `NXRT_DAV1D_SYSTEM` instead.
   - `movie_vdec.cpp` keeps the Windows `SetThreadPriority` / power-throttling path and produces the same
-    Windows banner text through `thread_note`; the POSIX warning is compiled only outside `_WIN32`.
+    Windows banner text (`#elif NXRT_DAV1D_ASM`) through `thread_note`; the POSIX warning is compiled
+    only outside `_WIN32`.
   - `write_watch_linux.cpp` is POSIX-only; `platform_posix.cpp` changes are POSIX-only.
   - The Save Editor test is Rust and platform-neutral; it is ignored unless both environment variables
     are set.
@@ -383,9 +399,11 @@ New local commits from this pass, each referencing `#177`:
 - `b24a9de58d338404eb138f2281f023aa56815301` — `fix(linux): repair page-fault write-watch and PageProtect parsing (#177)`
 - `f61355294a30400c63318ef94c7a5682cdc2c43f` — `fix(linux): enable system dav1d and accurate movie priority diagnostics (#177)`
 - `ecf9c13e4f8f19463f77643956dfeb320339d39d` — `test(save-editor): add isolated test copy generation path (#177)`
-- Final documentation/report commit: `docs: add Issue 177 validation report and playback docs (#177)` — this
-  commit adds this file along with the updated playback and Linux documentation. Its own hash cannot be
-  stored inside the file it creates; the hash is reported in the final task response.
+- `6bc95233b56e8c2c3f19b515fe7f8dc1c0edb6f3` — `docs: add Issue 177 validation report and playback docs (#177)`
+- Audit follow-up commit: `fix(linux): declare system dav1d dependency and align Issue 177 docs (#177)` — this
+  commit adds the launcher `dav1d` dependency row, system-library banner split (`NXRT_DAV1D_SYSTEM`),
+  Save Editor test destination guard, documentation updates and report corrections. Its own hash cannot
+  be stored inside the file it updates; the hash is reported in the final task response.
 
 All commits are on local branch `main`; nothing was pushed and Issue #177 was not modified remotely.
 
@@ -406,7 +424,12 @@ All commits are on local branch `main`; nothing was pushed and Issue #177 was no
   and audible sound was not verified. No in-game story cutscene triggered by an obelisk was tested.
 - **Linux priority is best-effort only.** System libdav1d task threads stayed at nice 0, and `movie-vdec`
   could not raise above nice 0 without `CAP_SYS_NICE`; this was measured in run6 and is now stated in the
-  banner and documentation. A scheduler under heavier host load could behave differently.
+  banner and documentation. The one-time warning emitted when `setpriority` fails is compiled in but was
+  not captured live in a movie run; only the resulting nice 0 values were observed in run6 thread samples.
+  A scheduler under heavier host load could behave differently.
+- **System dav1d development package is a manual build prerequisite.** The launcher reports it and gives
+  the package hint, but does not install it automatically; native Linux game builds require it
+  (`-DNXRT_DAV1D=ON` fails at configure time without headers and `libdav1d`).
 - **Branch/version divergence from Windows `#40`.** The current `main` runtime does not contain
   `a2026395`/`1fe710e6`/`ef65814e` (they are not ancestors of HEAD). This pass did not port them; the
   Linux measurements showed no late-skip defect, but a future merge or port should revisit `movie_clock`

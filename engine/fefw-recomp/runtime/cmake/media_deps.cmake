@@ -34,8 +34,8 @@ else()
     target_compile_definitions(nxrt PRIVATE NXRT_HAVE_LIBVPX=0)
 endif()
 
-# dav1d (BSD-2-Clause, third_party/dav1d) for the Switch 2 movie player's AV1 decoder (src/media/movie_vdec.cpp): built from source, with
-# its x86-64 assembly when NASM is found (NXRT_DAV1D_ASM; the runtime logs which one it has).
+# dav1d (BSD-2-Clause) for the Switch 2 movie player's AV1 decoder (src/media/movie_vdec.cpp). Windows builds the vendored copy with its
+# x86-64 assembly when NASM is found (NXRT_DAV1D_ASM); POSIX links the distribution's libdav1d (NXRT_DAV1D_SYSTEM).
 # Controlled by NXRT_DAV1D (boolean) from the main CMakeLists.txt.
 if(NXRT_DAV1D)
     if(WIN32)
@@ -56,10 +56,7 @@ if(NXRT_DAV1D)
         message(STATUS "nxrt: dav1d ${NXRT_DAV1D_LIBRARY} (host AV1 movies)")
         target_include_directories(nxrt SYSTEM PRIVATE "${NXRT_DAV1D_INCLUDE_DIR}")
         target_link_libraries(nxrt PUBLIC "${NXRT_DAV1D_LIBRARY}")
-        target_compile_definitions(nxrt PRIVATE NXRT_HAVE_DAV1D=1)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-            target_compile_definitions(nxrt PRIVATE NXRT_DAV1D_ASM=1)
-        endif()
+        target_compile_definitions(nxrt PRIVATE NXRT_HAVE_DAV1D=1 NXRT_DAV1D_SYSTEM=1)
     endif()
 else()
     target_compile_definitions(nxrt PRIVATE NXRT_HAVE_DAV1D=0)

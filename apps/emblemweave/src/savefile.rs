@@ -3386,13 +3386,34 @@ mod edits {
         };
         let source = Path::new(&source);
         let dest = Path::new(&dest);
+        let source = source.canonicalize().expect("resolve the source slot");
+        let dest_name = dest
+            .file_name()
+            .expect("the destination must name a slot file");
+        let dest_parent = dest.parent().expect("the destination must have a folder");
+        std::fs::create_dir_all(dest_parent).expect("create the destination folder");
+        let dest_parent = dest_parent
+            .canonicalize()
+            .expect("resolve the destination folder");
+        let dest = dest_parent.join(dest_name);
         assert_ne!(source, dest, "the test copy must not replace the source slot");
-        let before = std::fs::read(source).expect("read the source slot");
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).expect("create the destination folder");
+        assert_ne!(
+            source.parent(),
+            dest.parent(),
+            "the test copy must not be written into the source slot folder"
+        );
+        if let Some(save_dir) = crate::config::Config::save_dir() {
+            if let Ok(active) = save_dir.canonicalize() {
+                assert!(
+                    !dest.starts_with(&active),
+                    "the test copy must not be written into the configured active save folder {}",
+                    active.display()
+                );
+            }
         }
-        std::fs::copy(source, dest).expect("copy the source slot");
-        let original = super::Slot::open(dest).expect("open the copied slot");
+        let before = std::fs::read(&source).expect("read the source slot");
+        std::fs::copy(&source, &dest).expect("copy the source slot");
+        let original = super::Slot::open(&dest).expect("open the copied slot");
         let blocks = original.blocks();
         let payload_len = original.payload.len();
         let before_gold = original.player().expect("a player record").gold;
@@ -3401,7 +3422,7 @@ mod edits {
         player.gold = before_gold.wrapping_add(1);
         assert!(slot.set_player(&player));
         slot.save().expect("the Save Editor writes the test copy");
-        let reopened = super::Slot::open(dest).expect("reopen the test copy");
+        let reopened = super::Slot::open(&dest).expect("reopen the test copy");
         assert!(reopened.verify().is_empty(), "{:?}", reopened.verify());
         reopened.native_check().expect("native zstd accepts the test copy");
         assert!(
@@ -3412,7 +3433,7 @@ mod edits {
         assert_eq!(reopened.payload.len(), payload_len);
         assert_eq!(reopened.blocks(), blocks);
         assert_eq!(reopened.player().unwrap().gold, before_gold.wrapping_add(1));
-        assert_ne!(std::fs::read(dest).unwrap(), before);
+        assert_ne!(std::fs::read(&dest).unwrap(), before);
         let mut orig = dest.as_os_str().to_owned();
         orig.push(".orig");
         assert_eq!(
@@ -3420,7 +3441,7 @@ mod edits {
             before,
             "the .orig backup matches the untouched source"
         );
-        assert_eq!(std::fs::read(source).unwrap(), before, "the source slot was not modified");
+        assert_eq!(std::fs::read(&source).unwrap(), before, "the source slot was not modified");
         println!(
             "test copy: {} (gold {} -> {})",
             dest.display(),

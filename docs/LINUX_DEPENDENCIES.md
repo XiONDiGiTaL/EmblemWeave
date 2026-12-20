@@ -77,6 +77,7 @@ dialog.
 | Vulkan loader (`libvulkan.so.1`) | Required | Finding the GPU driver | Detected in the standard library folders. Install uses the distribution's package manager (for example `vulkan-icd-loader`, `libvulkan1`). |
 | Vulkan 1.3 graphics driver (Mesa RADV, Intel ANV, NVIDIA) | Required | Rendering | **Manual.** Follows the Vulkan loader search order: `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`, the XDG configuration and data folders, `/usr/local/etc/vulkan/icd.d`, `/etc/vulkan/icd.d`, `/usr/local/share/vulkan/icd.d` and `/usr/share/vulkan/icd.d`. Each manifest's `library_path` is checked, and broken manifests are listed with the reason. A manifest path is attached only when one manifest has the unique highest API version, so a tie across drivers does not imply which GPU is active. The launcher reports the driver's API version and explains what to install; it never installs or replaces GPU drivers. |
 | Khronos Vulkan validation layer | Optional | Diagnosing rendering problems | Installed only on request: the launcher downloads the distribution package without root, checks Arch packages against the pacman keyring, and extracts only the layer manifest and library into the current user's Vulkan layer folder. Existing system files are never changed. Not part of Install All Required. |
+| `dav1d` development files (`dav1d/dav1d.h`, `libdav1d`) | Conditional | Rebuilding the native game from source (AV1 movie decoding) | Detected through `pkg-config --modversion dav1d`, with `/usr/include/dav1d/dav1d.h` as a fallback. Listed with the native build tools; install it with the distribution package manager (`dav1d` on Arch, `libdav1d-dev` on Debian/Ubuntu, `dav1d-devel` on Fedora). The launcher does not install it automatically. |
 | bash 4+, clang/clang++ 16+, CMake 3.20+, Ninja 1.10+ | Conditional | Rebuilding the native engine from source | Listed separately and never installed by Install All Required. Install uses the system package manager with polkit authorization. The packaged engine runs without them. |
 | glibc 2.35+ (Ubuntu 22.04 or newer), `libstdc++.so.6` with `GLIBCXX_3.4.30`, SDL3, X11/Wayland, audio stack (PipeWire/PulseAudio/ALSA), fontconfig | Host runtime | Running the launcher and engine | Supplied by the host. The engine is built in Ubuntu 22.04 (glibc 2.35) with libstdc++ 12.3 (`GLIBCXX_3.4.30`); the launcher needs at most `GLIBC_2.30` and Trinity Core at most `GLIBC_2.34`. SDL3 is linked into the engine; `libstdc++.so.6`, `libgcc_s.so.1` and the other runtime libraries come from the host. The AppImage bundles only the X11/XKB keyboard runtime libraries (`libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, `libxcb-xkb.so.1`, the general XCB client library `libxcb.so.1` they depend on, `libXau.so.6`, `libXdmcp.so.6`, `libbsd.so.0`, `libmd.so.0`). No GPU, audio, C++ runtime or libc libraries are bundled. |
 | Git | Development only | Source checkouts, packaging and release tools | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. Not needed to run EmblemWeave. |
@@ -118,12 +119,12 @@ dialog.
 
 | Distribution family | Package manager command (non-interactive) | Examples |
 | --- | --- | --- |
-| Arch and derivatives | `pacman -S --needed --noconfirm` | python, vulkan-icd-loader, spirv-tools, clang, cmake, ninja, bash |
-| Debian/Ubuntu and derivatives | `env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends` | python3 + python3-venv, libvulkan1, spirv-tools, clang, cmake, ninja-build, bash |
-| Fedora and derivatives | `dnf install -y` | python3, vulkan-loader, spirv-tools, clang, cmake, ninja-build, bash |
-| openSUSE | `zypper --non-interactive install` | python3, libvulkan1, spirv-tools, clang, cmake, ninja, bash |
-| Void Linux | `xbps-install -Sy` | python3, vulkan-loader, SPIRV-Tools, clang, cmake, ninja, bash |
-| Alpine | `apk add` | python3, vulkan-loader, spirv-tools, clang, cmake, ninja, bash |
+| Arch and derivatives | `pacman -S --needed --noconfirm` | python, vulkan-icd-loader, spirv-tools, clang, cmake, ninja, bash, dav1d |
+| Debian/Ubuntu and derivatives | `env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends` | python3 + python3-venv, libvulkan1, spirv-tools, clang, cmake, ninja-build, bash, libdav1d-dev |
+| Fedora and derivatives | `dnf install -y` | python3, vulkan-loader, spirv-tools, clang, cmake, ninja-build, bash, dav1d-devel |
+| openSUSE | `zypper --non-interactive install` | python3, libvulkan1, spirv-tools, clang, cmake, ninja, bash, libdav1d-devel |
+| Void Linux | `xbps-install -Sy` | python3, vulkan-loader, SPIRV-Tools, clang, cmake, ninja, bash, dav1d-devel |
+| Alpine | `apk add` | python3, vulkan-loader, spirv-tools, clang, cmake, ninja, bash, dav1d-dev |
 
 When the user is not root, the package manager is started through polkit's `pkexec`, which opens the desktop's own
 authorization dialog. If authorization is canceled, the launcher reports that nothing was installed. If no polkit
@@ -158,5 +159,5 @@ EmblemWeave --version                           # print the launcher version
 
 `--deps-install` accepts `required`, `optional`, `all`, or a comma-separated list of dependency ids
 (`python`, `python-packages`, `spirv-tools`, `vulkan-loader`, `vulkan-validation-layer`, `bash`, `clang`, `cmake`,
-`ninja`). The output is also written to the dependency log. Development-only tools (`git`, `rust`, `dotnet`, `unicorn`)
+`ninja`, `dav1d`). The native-build `dav1d` row has no automatic installer; it reports the manual package hint. The output is also written to the dependency log. Development-only tools (`git`, `rust`, `dotnet`, `unicorn`)
 appear in `--deps-list` for information but are never installed by the launcher.

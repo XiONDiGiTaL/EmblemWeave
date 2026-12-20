@@ -13,7 +13,8 @@
 // worker copies them into free frames. The game's player waits for a late picture and its sound drops out meanwhile; once the pictures catch
 // up with the clock the sound stays behind (Fortune's Weave: 0.9 s late pictures at 43-51 s of a 1440p movie, two dropouts, then the sound out
 // of step to the end). The cushion of decoded pictures rides over a stretch the decoder takes longer for than the movie's frame rate allows;
-// dav1d's x86-64 assembly (NXRT_DAV1D_ASM, needs NASM at build time) makes every picture faster. The input and output events are host
+// on Windows the vendored dav1d's x86-64 assembly (NXRT_DAV1D_ASM, needs NASM at build time) makes every picture faster; on POSIX the
+// distribution's libdav1d is linked (NXRT_DAV1D_SYSTEM) and its build options belong to that package. The input and output events are host
 // kernel events attached to the guest's SystemEventTypes (as vi's vsync), so the worker can wake the player.
 //
 // Layouts (SDK 22.2): VideoFrame +0x08 buffer, +0x28 / +0x30 bytes of luma / chroma written, +0x48 buffer size, +0x78 time, +0x88 end of
@@ -1111,11 +1112,7 @@ bool install_movie_decoder_hle() {
                 g_priority = platform::ThreadPriority::AboveNormal;
             }
         }
-#ifdef _WIN32
-        dav1d_nxrt_thread_hook = dav1d_thread_hook;   // the vendored Windows dav1d calls it on each task thread
-#else
-        dav1d_nxrt_thread_hook = dav1d_thread_hook;   // no effect with the system libdav1d on POSIX (see docs/LINUX.md)
-#endif
+        dav1d_nxrt_thread_hook = dav1d_thread_hook;   // called by the vendored Windows dav1d; system libdav1d on POSIX ignores it
         for (const Import& im : kImports) {
             hle_register(im.name, im.fn);
             module_override_symbol(im.name);
@@ -1137,7 +1134,10 @@ bool install_movie_decoder_hle() {
                     ffmpeg::version(), g_hwaccel ? "D3D11VA requested" : "software", thread_note.c_str(), g_ahead,
                     sizeof kImports / sizeof kImports[0]);
         } else {
-#if NXRT_DAV1D_ASM
+#if defined(NXRT_DAV1D_SYSTEM)
+            NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through dav1d %s (system library, %s, %zu pictures ahead), %zu imports routed",
+                    dav1d_version(), thread_note.c_str(), g_ahead, sizeof kImports / sizeof kImports[0]);
+#elif NXRT_DAV1D_ASM
             NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through dav1d %s with x86-64 assembly (%s, %zu pictures ahead), %zu imports routed",
                     dav1d_version(), thread_note.c_str(), g_ahead, sizeof kImports / sizeof kImports[0]);
 #else

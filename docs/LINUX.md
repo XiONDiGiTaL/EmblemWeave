@@ -246,6 +246,7 @@ Verified on the machine this page was written on, where marked:
 | Vulkan loader | `libvulkan.so.1` (`libvulkan1` / `vulkan-loader`) | present in the image (9 `ldconfig` entries) |
 | Vulkan driver | Mesa RADV or `nvidia` | present in the image; not exercised by the engine |
 | SDL3 | fetched by the engine's CMake (`cmake/gfx_deps.cmake`) | not yet |
+| dav1d | 1.5.5 (`dav1d` / `libdav1d-dev`) | yes: native game built with `-DNXRT_DAV1D=ON` linked system `libdav1d` and played the opening movie |
 | Python | 3.13 or newer with `lz4`, `zstandard`; `tools/.venv` is created with `uv` | not yet on Linux |
 
 The engine's CMake asks for the Windows SDK and MSVC-specific flags today; the port's first commit has to teach
@@ -256,7 +257,7 @@ What to install in a WSL Ubuntu (or any Ubuntu 26.04) to build and test the plat
 ```bash
 sudo apt update
 sudo apt install -y clang lld cmake ninja-build pkg-config \
-                    libvulkan-dev libzstd-dev zlib1g-dev \
+                    libvulkan-dev libzstd-dev zlib1g-dev libdav1d-dev \
                     python3 python3-venv python3-pip
 # only if the distribution has no SDL3 package yet; the engine's cmake/gfx_deps.cmake can also fetch it
 sudo apt install -y libsdl3-dev || true

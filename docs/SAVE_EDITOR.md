@@ -81,11 +81,12 @@ added. The route and part remain read-only in the Story row.
 A safe, isolated test copy can still be produced for file-level validation:
 
 - `savefile::edits::make_isolated_editor_test_copy` is an ignored test that requires both
-  `EMBLEMWEAVE_TEST_SOURCE` and `EMBLEMWEAVE_TEST_DEST`. It copies the source slot to the
-  destination folder, changes the player's gold by +1 through `set_player`/`save`, reopens
-  the copy, and requires valid checksums, native zstd decoding, a clean structure check, an
-  unchanged payload length and block table, and an untouched source slot. `save` keeps the
-  untouched prefixed copy as `<slot>.orig`.
+  `EMBLEMWEAVE_TEST_SOURCE` and `EMBLEMWEAVE_TEST_DEST`. It resolves both paths, refuses a
+  destination in the source slot folder or under the launcher's configured active save folder,
+  copies the source slot to the destination folder, changes the player's gold by +1 through
+  `set_player`/`save`, reopens the copy, and requires valid checksums, native zstd decoding, a
+  clean structure check, an unchanged payload length and block table, and an untouched source
+  slot. `save` keeps the untouched prefixed copy as `<slot>.orig`.
 - The Issue #177 validation used this path on an isolated copy of the real
   `Chapter_Ism_0_2` slot at `target/perf/issue177_save_editor/` while leaving
   `target/perf/base/run/save/` unchanged. The copy passed the file-level checks above; it was

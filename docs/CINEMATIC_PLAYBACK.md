@@ -129,10 +129,10 @@ Opus packet: [TOC][frame(s)...]
 
 ### Linux playback path (Issue #177)
 
-- `recomp/scripts/build_game.sh` configures the native game with `-DNXRT_DAV1D=ON`; `runtime/cmake/media_deps.cmake` links the system `libdav1d` (and defines `NXRT_DAV1D_ASM` on x86-64) instead of the Windows-configured vendored copy.
+- `recomp/scripts/build_game.sh` configures the native game with `-DNXRT_DAV1D=ON`; `runtime/cmake/media_deps.cmake` links the system `libdav1d` and defines `NXRT_DAV1D_SYSTEM` (the distribution package decides whether x86-64 assembly is present) instead of the Windows-configured vendored copy.
 - FFmpeg DLL loading and Media Foundation remain Windows-only (`movie_absent_posix.cpp` answers unavailable on POSIX).
-- The Linux banner reports the thread priority accurately: the decode worker requests the configured nice value on a best-effort basis, while the system libdav1d task threads keep their default priority because system libdav1d does not call `dav1d_nxrt_thread_hook`. Raising above nice 0 needs `CAP_SYS_NICE` or a negative `RLIMIT_NICE`; a refusal is logged once. On the validation host every `movie-vdec` and `dav1d-worker` thread stayed at nice 0.
-- Live validation of the 1440p opening movie on 2026-12-20 held 30 fps with 0 late pictures skipped and 0 audio underruns/dropped. Residual acquire cadence was 16.7/33.3/33.3/50.0 ms repeating across four frames, 129/3164 gaps (4.1%) over 50 ms, p95 50.0 ms, p99 66.7 ms, max 92.3 ms. The historical Windows assembly benchmark had 9.2-11.1% gaps over 50 ms with the same 30 fps and 0 skips, so this run shows no Linux decoder-starvation defect; it is not a claim of perfectly uniform cadence or verified A/V sync. See [ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md](../ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md).
+- The Linux banner labels the decoder as `(system library, ...)` and reports the thread priority accurately: the decode worker requests the configured nice value on a best-effort basis, while the system libdav1d task threads keep their default priority because system libdav1d does not call `dav1d_nxrt_thread_hook`. Raising above nice 0 needs `CAP_SYS_NICE` or a negative `RLIMIT_NICE`; a refusal is logged once. On the validation host every `movie-vdec` and `dav1d-worker` thread stayed at nice 0.
+- Live validation of the 1440p opening movie on 2026-12-20 held 30 fps with 0 late pictures skipped and 0 audio underruns/dropped. Residual acquire cadence was 16.7/33.3/33.3/50.0 ms repeating across four frames, 129/3164 gaps (4.1%) over 50 ms, histogram bounds p95 <= 50.0 ms and p99 <= 66.7 ms, max 92.3 ms (direct host-clock parsing: p95 49.9 ms, p99 52.3 ms). The historical Windows assembly benchmark had 9.2-11.1% gaps over 50 ms with the same 30 fps and 0 skips, so this run shows no Linux decoder-starvation defect; it is not a claim of perfectly uniform cadence or verified A/V sync. See [ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md](../ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md).
 
 ## Configuration
 
@@ -184,7 +184,7 @@ video_decoder_log = 1
 
 **Key log messages**:
 ```
-movie::VideoDecoder on the host: AV1 through dav1d 1.5.5 with x86-64 assembly (8 threads; decode worker requests above normal priority (best effort), system dav1d task threads keep their default priority, 30 pictures ahead), 24 imports routed
+movie::VideoDecoder on the host: AV1 through dav1d 1.5.5 (system library, 8 threads; decode worker requests above normal priority (best effort), system dav1d task threads keep their default priority, 30 pictures ahead), 24 imports routed
 movie: AV1 config: 17 bytes of configOBUs
 movie: movie clock: timestamps in ns (picture spacing 34000000)
 movie: stats: packets 3258, pictures 3193, frames acquired 3164, released 3160, queue 64 packets (0.4 MiB, max 64), feed waits 3190 (104702.3 ms); decode 4.65 ms per packet (slowest 20.6) over 150, 0 late pictures skipped; frame gaps 33.3 ms mean (p95 <= 50.0, p99 <= 66.7, max 92.3), 129 over 50 ms
@@ -199,9 +199,9 @@ movie: stats: packets 3258, pictures 3193, frames acquired 3164, released 3160, 
 ## Performance
 
 **Measured on the Linux validation host** (2560x1440 opening movie, dav1d 1.5.5 system library, 8 threads, 30 pictures ahead):
-- Decode: about 4.7-12 ms/packet in 5 s windows (mean 6-8 ms/packet), window slowest up to ~53 ms
-- Process CPU: mean 64.9%, p95 91.1%; GPU busy: mean 21.0%, p95 40.0%
-- Movie presentation: 30 fps, 0 late pictures skipped; acquire cadence p95 50.0 ms, p99 66.7 ms
+- Decode: about 4.7-12.3 ms/packet in 5 s windows (mean 7.3 ms/packet), window slowest up to 50.6 ms
+- Process CPU during the movie: mean 63.5%, p95 87.2%; GPU busy during the movie: mean 14.9%, p95 19.0% (overall run including post-movie samples: GPU busy mean 21.0%, max 59.0%)
+- Movie presentation: 30 fps, 0 late pictures skipped; acquire cadence histogram bounds p95 <= 50.0 ms, p99 <= 66.7 ms (max 92.3 ms)
 - Frame budget at 30 fps: 33.3 ms; the picture-ahead queue absorbs decode jitter
 
 **Bottlenecks**:
