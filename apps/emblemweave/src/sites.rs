@@ -75,7 +75,7 @@ pub fn stamp(root: &Path, list: &Path) -> Result<(), String> {
 /// reading the whole ~35 MB file each time made the rescan hitch.
 fn main_header(root: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
-    let f = std::fs::File::open(root.join("game").join("dump").join("exefs").join("main")).ok()?;
+    let f = std::fs::File::open(crate::engine::lifted_main(root)).ok()?;
     let mut data = Vec::with_capacity(0x100);
     f.take(0x100).read_to_end(&mut data).ok()?;
     Some(data)
