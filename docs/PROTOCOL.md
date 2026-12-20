@@ -57,7 +57,6 @@ Add any needed provider key as a repository or organization secret in GitHub Act
 
 - `OPENROUTER_API_KEY`: OpenRouter free models.
 - `GROQ_API_KEY`: Groq free-tier models.
-- `NVIDIA_API_KEY`: optional NVIDIA provider key referenced by the push workflow.
 - `PROTOCOL_AI_API_KEY`: optional custom-provider key.
 - `AI_API_KEY`: optional first-provider key passed to the action input.
 

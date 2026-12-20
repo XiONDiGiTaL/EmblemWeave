@@ -292,7 +292,7 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertIn("github_token: ${{ github.token }}", self.push_workflow_text)
         for name in ("AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "PROTOCOL_AI_API_KEY"):
             self.assertIn(f"secrets.{name}", self.workflow_text)
-        for name in ("AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "PROTOCOL_AI_API_KEY"):
+        for name in ("AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "PROTOCOL_AI_API_KEY"):
             self.assertIn(f"secrets.{name}", self.push_workflow_text)
             self.assertIn(name, self.doc_text)
         combined = self.workflow_text + self.push_workflow_text + self.config_text
