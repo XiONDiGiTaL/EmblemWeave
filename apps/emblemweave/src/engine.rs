@@ -84,6 +84,25 @@ fn root_cache() -> &'static std::sync::Mutex<(bool, Option<PathBuf>)> {
     CACHE.get_or_init(|| std::sync::Mutex::new((false, None)))
 }
 
+/// AppRun points EW_ENGINE into a read-only mount that changes on every start.
+/// Keep generated files in the player's data folder, but read tools from the mount.
+/// An external engine checkout still owns its own outputs.
+pub(crate) fn output_root(root: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if crate::updater::running_appimage()
+        && std::env::var_os("APPDIR").is_some_and(|dir| !dir.is_empty() && root.starts_with(dir))
+    {
+        if let Some(data) = Config::dir() {
+            return data.join("cache/appimage");
+        }
+    }
+    root.to_path_buf()
+}
+
+pub(crate) fn prepared_exefs(root: &Path) -> PathBuf {
+    output_root(root).join("game").join("dump").join("exefs")
+}
+
 /// Clear the remembered engine checkout, after the chosen one changed, the settings folder it is remembered in
 /// moved (a portable-storage switch), or the install was rewritten (an update).
 pub(crate) fn forget_root() {
@@ -4084,7 +4103,7 @@ pub(crate) fn romfs_folder_for_play(
     if crate::gamedata::packed_romfs(romfs).is_none() {
         return Ok(None);
     }
-    let dest = root.join("work").join("romfs-overlay");
+    let dest = output_root(root).join("work").join("romfs-overlay");
     // The identity of the package decides reuse, resume or a clean rebuild, and orphan paths from an older package are cleared with it.
     crate::gamedata::write_romfs_overlay(romfs, &dest, &mut |m| {
         ctx.log(format!("game files: {m}"))
@@ -4158,7 +4177,7 @@ pub(crate) fn shader_romfs(
             romfs.display()
         ));
     };
-    let out = root.join("work").join("shaders").join("romfs");
+    let out = output_root(root).join("work").join("shaders").join("romfs");
     let stamp = out.join(".source");
     let want = format!(
         "{}|{} files|v{}",
@@ -4229,7 +4248,7 @@ fn shader_romfs_nx(root: &Path, romfs: &Path) -> Result<(PathBuf, Option<(usize,
         .ok_or_else(|| format!("{} holds no snapshot for this game", romfs.display()))?;
     let version = nx.snapshots()[snap].version;
     let tree = nx.tree(snap).map_err(|e| format!("{e:#}"))?;
-    let out = root.join("work").join("shaders").join("romfs");
+    let out = output_root(root).join("work").join("shaders").join("romfs");
     let stamp = out.join(".source");
     let want = format!(
         "{}|{} files|v{version}",
@@ -4964,7 +4983,7 @@ fn reconcile_run_paths(
             update(updated, section, key, value, add)
         };
 
-    let engine_exefs = root.join("game").join("dump").join("exefs");
+    let engine_exefs = prepared_exefs(root);
     let configured_exefs = PathBuf::from(config.paths.exefs.trim());
     #[cfg(target_os = "linux")]
     let exefs = [configured_exefs, engine_exefs]
@@ -5017,7 +5036,7 @@ fn reconcile_run_paths(
         }
     }
 
-    let overlay = root.join("work").join("romfs-overlay");
+    let overlay = output_root(root).join("work").join("romfs-overlay");
     if overlay.is_dir() {
         changed |= update_path(&mut updated, "fs", "romfs_overlay", &style(&overlay), false);
     } else if current
@@ -5163,7 +5182,7 @@ pub fn repair(ctx: &Ctx, romfs: PathBuf) -> Result<JobResult, String> {
     );
 
     ctx.start(1);
-    let dest = root.join("work").join("romfs-overlay");
+    let dest = output_root(&root).join("work").join("romfs-overlay");
     let write = crate::gamedata::write_romfs_overlay(&romfs, &dest, &mut |m| {
         ctx.log(format!("game files: {m}"))
     })?;
@@ -5342,8 +5361,8 @@ pub(crate) enum PatchStop {
 }
 
 /// The uncompressed `main` the lifter reads: `prepare_exefs.py` writes it from the user's dump.
-fn lifted_main(root: &Path) -> PathBuf {
-    root.join("game").join("dump").join("exefs").join("main")
+pub(crate) fn lifted_main(root: &Path) -> PathBuf {
+    prepared_exefs(root).join("main")
 }
 
 /// Apply the active IPS/IPS32/pchtxt patches to the launcher-owned copy in `game/dump/exefs`. The user's dump
@@ -9920,7 +9939,7 @@ pub fn play_needs_preparation(config: &crate::config::Config) -> bool {
     if romfs.exists() && !crate::linux::current_romfs(&root, romfs) {
         return true;
     }
-    if !root.join("work/shaders/programs.bin").is_file() {
+    if !crate::linux::shader_dir(&root).join("programs.bin").is_file() {
         return true;
     }
     let (corpus, spirv) = crate::linux::shader_paths(&root);
