@@ -830,13 +830,15 @@ bool parse_maps_query(uint64_t addr, PageState* state, PageProtect* protect, uin
         if (addr >= start && addr < end) {
             if (state) *state = PageState::Commit;
             if (protect) {
-                uint32_t p = 0;
-                if (perms[0] == 'r') p |= static_cast<uint32_t>(PageProtect::ReadOnly);
-                if (perms[1] == 'w') p |= static_cast<uint32_t>(PageProtect::ReadWrite);
-                if (perms[2] == 'x') p |= static_cast<uint32_t>(PageProtect::Execute);
-                if (perms[3] == 's') p |= static_cast<uint32_t>(PageProtect::WriteCopy);
-                if (p == 0) p = static_cast<uint32_t>(PageProtect::NoAccess);
-                *protect = static_cast<PageProtect>(p);
+                const bool r = perms[0] == 'r', w = perms[1] == 'w', x = perms[2] == 'x';
+                // The Windows page_query contract returns one PAGE_* value, not a mask of overlapping ones.
+                PageProtect p = PageProtect::NoAccess;
+                if (r && w && x) p = PageProtect::ExecuteReadWrite;
+                else if (r && x) p = PageProtect::ExecuteRead;
+                else if (r && w) p = PageProtect::ReadWrite;
+                else if (r) p = PageProtect::ReadOnly;
+                else if (x) p = PageProtect::Execute;
+                *protect = p;
             }
             if (region_base) *region_base = start;
             if (region_size) *region_size = end - start;
