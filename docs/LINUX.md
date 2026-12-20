@@ -152,6 +152,14 @@ can be repeated.
    under WSL2 Ubuntu 26.04. The graphics shell (`NXRT_BUILD_GFX=OFF`) and lifted game executable are not part of this
    build; the SDL3 audio sink is, and its no-server fallback is one of the tested groups. Real playback was not run
    because this host has no audio server.
+7. **The native game target links and plays the AV1 movies (Issue #177).** `recomp/scripts/build_game.sh` sets
+   `-DNXRT_DAV1D=ON`; the runtime links the system `libdav1d` (1.5.5 on the validation host, with x86-64 assembly)
+   instead of the vendored Windows dav1d. Live runs on 2026-12-20 played the 1440p opening movie at 30 fps with
+   0 late pictures skipped and 0 audio underruns/dropped. The decode worker's requested above-normal nice value
+   cannot be applied without `CAP_SYS_NICE` or a negative `RLIMIT_NICE`, and system libdav1d's task threads keep
+   their default priority; the runtime banner and one-time warning state this. Residual acquire-gap cadence and
+   the lack of A/V lip-sync verification are recorded in
+   [ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md](../ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md).
 
 One path is deliberately absent from that list: pressing **Play** and getting the game up through Proton. It needs
 Steam, a Proton prefix and a GPU driver, none of which the machine that built this port has. The test for it is
@@ -164,7 +172,7 @@ stays unproven. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the checklist.
 1. **The remaining Win32-only runtime sources.** The platform layer itself is native POSIX (memory, threads,
    synchronisation, clocks, files, page protection). `CMakeLists.txt` names 19 sources still built only on
    Windows: the Win32 diagnostics (crash handler, watchdog, symbols, sampler, stack walk, memguard, registry,
-   ftrace, cpu/gauge), the Media Foundation and FFmpeg movies, the album, Windows audio-device/XAudio2 sinks and the Windows-only test tools. The code-mod loader now has a POSIX
+   ftrace, cpu/gauge), the Media Foundation and FFmpeg movie backends, the album, Windows audio-device/XAudio2 sinks and the Windows-only test tools. The Switch 2 AV1 movie decoder does build and run on Linux with the system `libdav1d`. The code-mod loader now has a POSIX
    `dlopen` path for ELF `.so` files, preferring them over Windows `.dll` files in a multi-platform package; `.dll`-only
    mods remain unsupported by the native runtime, while dual-platform archives, compatibility classification and
    eight Linux source ports are now provided through Trinity. The portable
@@ -316,7 +324,10 @@ Each phase ends with something that was built and run, not something that was de
      map loader and the sampling profiler are absent.
    * `src/diag/memguard_posix.cpp`: absent, because Linux has no per-process commit figure to compare with the limit.
    * `src/media/movie_absent_posix.cpp`: FFmpeg answers unavailable, `install_movie_hle()` false, the NVN fence reports
-     `serial_done()` true (nothing to wait for), and the dav1d thread hook is a null pointer.
+     `serial_done()` true (nothing to wait for), and the dav1d thread hook is a null pointer. The native game build enables
+     `NXRT_DAV1D=ON`, which links the system `libdav1d` for `src/media/movie_vdec.cpp`; because that library does not call
+     `dav1d_nxrt_thread_hook`, its task threads stay at default priority and only the decode worker requests the configured
+     nice value (best effort).
    * `src/services/services_posix.cpp`: mod file edits and the XAudio2 sink are absent. `src/services/album.cpp` (the
      `caps:su` screenshot app) builds everywhere: WIC encodes the PNG on Windows and an internal stored-deflate encoder does
      it elsewhere. logfault is not a fallback: `src/services/logfault.cpp` builds on every platform now (module path through `platform::module_path`, exit
