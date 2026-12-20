@@ -9225,6 +9225,7 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
     let child_pid = child.id();
     let mut current = Some(child);
     let mut exit_code = None;
+    let mut exit_signal = None;
     let mut adopted_pid = None;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -9232,6 +9233,11 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
             match child.try_wait() {
                 Ok(Some(status)) => {
                     exit_code = status.code();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::process::ExitStatusExt;
+                        exit_signal = status.signal();
+                    }
                     // A launcher or compatibility wrapper can create the game and exit first.
                     // Follow a fefw.exe that started after this launch, never an older instance.
                     let adopted = if input.follow_game {
@@ -9248,6 +9254,7 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
                         // The wrapper's status describes the wrapper, not the game
                         // that outlived it: the adopted process has no readable code.
                         exit_code = None;
+                        exit_signal = None;
                         current = None;
                         continue;
                     }
@@ -9324,6 +9331,7 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
     };
     let evidence = crate::crash_report::Evidence {
         exit_code,
+        exit_signal,
         adopted: adopted_pid.is_some(),
         user_stopped: crate::crash_report::was_user_stopped(adopted_pid.or(Some(child_pid))),
         launcher_closing: crate::crash_report::launcher_closing(),
@@ -9341,6 +9349,7 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
         root: Some(input.root.as_path()),
         launched: input.launched,
         exit_code,
+        exit_signal,
         adopted: adopted_pid.is_some(),
         first_frame_seen,
         ran_for,

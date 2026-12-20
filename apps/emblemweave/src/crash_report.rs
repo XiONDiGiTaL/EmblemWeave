@@ -144,6 +144,8 @@ impl Verdict {
 #[derive(Debug, Clone, Default)]
 pub struct Evidence {
     pub exit_code: Option<i32>,
+    /// Unix signal that ended the process, when it did not exit normally.
+    pub exit_signal: Option<i32>,
     /// The child exited but a `fefw.exe` process it started kept running, so the
     /// launcher followed that process instead of treating the wrapper's exit as
     /// the game's.
@@ -389,6 +391,29 @@ pub fn classify(e: &Evidence) -> Verdict {
             reason: "the game was stopped from EmblemWeave's in-game menu".into(),
         };
     }
+    if let Some(sig) = e.exit_signal {
+        let name = signal_name(sig);
+        let crash_signal = matches!(sig, 4 | 5 | 6 | 7 | 8 | 11 | 31);
+        let confidence = if e.crash_artifact || crash_signal {
+            Confidence::High
+        } else if e.error_line || e.adopted {
+            Confidence::Medium
+        } else {
+            Confidence::Low
+        };
+        let note = if crash_signal {
+            "the operating system ended the process after a fault"
+        } else {
+            "the operating system ended the process with this signal"
+        };
+        return unexpected(
+            confidence,
+            phase,
+            format!(
+                "terminated by signal {sig} ({name}): {note}; the logs and engine reports below show where it stopped"
+            ),
+        );
+    }
     if let Some(code) = e.exit_code {
         let raw = code as u32;
         if let Some((name, note)) = exception(raw) {
@@ -524,6 +549,7 @@ pub struct Report {
     pub ended: Option<String>,
     pub ran_for: Option<String>,
     pub exit_code: Option<i32>,
+    pub exit_signal: Option<i32>,
     pub first_frame: Option<bool>,
     pub last_stage: Option<String>,
     pub event_fault: Option<String>,
@@ -617,6 +643,10 @@ impl Report {
                 .map(|c| format!("{c} ({})", hex_code(c)))
                 .as_deref(),
         );
+        if let Some(sig) = self.exit_signal {
+            let text = format!("{sig} ({})", signal_name(sig));
+            field(&mut o, "termination signal", Some(&text));
+        }
         field(
             &mut o,
             "first frame presented",
@@ -629,7 +659,9 @@ impl Report {
             "last completed startup stage",
             self.last_stage.as_deref(),
         );
-        field(&mut o, "Windows event fault", self.event_fault.as_deref());
+        if cfg!(windows) || self.event_fault.is_some() {
+            field(&mut o, "Windows event fault", self.event_fault.as_deref());
+        }
         field(
             &mut o,
             "crash file written by this run",
@@ -682,7 +714,9 @@ impl Report {
             "GPU and driver evidence from the game log",
             self.gpu.as_deref(),
         );
-        field(&mut o, "Windows version", self.windows.as_deref());
+        if cfg!(windows) || self.windows.is_some() {
+            field(&mut o, "Windows version", self.windows.as_deref());
+        }
         field(&mut o, "processor", self.cpu.as_deref());
         field(&mut o, "ReShade", self.reshade.as_deref());
         o.push_str("\nshader and pipeline caches:\n");
@@ -909,19 +943,36 @@ fn log_section(title: &str, path: &Path, from: u64, max_lines: usize) -> Section
     }
 }
 
-fn first_file(paths: &[PathBuf]) -> Option<PathBuf> {
-    paths.iter().find(|p| p.is_file()).cloned()
+fn newest_file(paths: &[PathBuf]) -> Option<PathBuf> {
+    let mut best: Option<(PathBuf, SystemTime)> = None;
+    for path in paths {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        if best
+            .as_ref()
+            .map_or(true, |(_, previous)| modified > *previous)
+        {
+            best = Some((path.clone(), modified));
+        }
+    }
+    best.map(|(path, _)| path)
 }
 
 /// The engine writes these beside `fefw.exe`; older layouts and hand-made folders
-/// have put them in the run folder, so both are checked.
+/// have put them in the run folder, so both are checked. If both exist, the newest
+/// file is the one this run most likely wrote.
 fn game_artifact(run: &Path, exe: &Path, name: &str) -> Option<PathBuf> {
     let mut paths = Vec::new();
     if let Some(dir) = exe.parent() {
         paths.push(dir.join(name));
     }
     paths.push(run.join(name));
-    first_file(&paths)
+    newest_file(&paths)
 }
 
 /// The incident and Windows event fault block of a saved crash report, for a
@@ -1009,6 +1060,30 @@ pub fn windows_version() -> Option<String> {
     None
 }
 
+/// Name of a Unix signal that ended a game process. The numeric values match
+/// Linux; unknown values are still reported by number.
+pub fn signal_name(signal: i32) -> &'static str {
+    match signal {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        7 => "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => "SIGUSR1",
+        11 => "SIGSEGV",
+        12 => "SIGUSR2",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        31 => "SIGSYS",
+        _ => "SIGUNKNOWN",
+    }
+}
+
 fn cpu_text() -> String {
     let f = crate::cpu::probe();
     let build = match crate::cpu::choose(&f) {
@@ -1087,6 +1162,7 @@ pub struct Incident<'a> {
     pub root: Option<&'a Path>,
     pub launched: SystemTime,
     pub exit_code: Option<i32>,
+    pub exit_signal: Option<i32>,
     pub adopted: bool,
     pub first_frame_seen: bool,
     pub ran_for: Duration,
@@ -1102,19 +1178,19 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     r.ended = Some(fmt_time(inc.launched + inc.ran_for));
     r.ran_for = Some(fmt_duration(inc.ran_for));
     r.exit_code = inc.exit_code;
+    r.exit_signal = inc.exit_signal;
     r.first_frame = Some(inc.first_frame_seen);
     r.adopted = Some(inc.adopted);
 
     let crash_file = game_artifact(inc.run_dir, inc.exe, "fefw_crash.txt");
     let fatal_file = game_artifact(inc.run_dir, inc.exe, "fefw_fatal.txt");
-    r.crash_artifact = Some(
-        crash_file
-            .as_deref()
-            .is_some_and(|p| file_is_new(p, inc.launched))
-            || fatal_file
-                .as_deref()
-                .is_some_and(|p| file_is_new(p, inc.launched)),
-    );
+    let crash_fresh = crash_file
+        .as_deref()
+        .is_some_and(|p| file_is_new(p, inc.launched));
+    let fatal_fresh = fatal_file
+        .as_deref()
+        .is_some_and(|p| file_is_new(p, inc.launched));
+    r.crash_artifact = Some(crash_fresh || fatal_fresh);
 
     r.game_exe = Some(inc.exe.display().to_string());
     if let Ok(meta) = std::fs::metadata(inc.exe) {
@@ -1312,30 +1388,51 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             200,
         ));
     }
+    let crash_exists = crash_file.is_some();
     let crash_path = crash_file.unwrap_or_else(|| inc.run_dir.join("fefw_crash.txt"));
     r.logs.push(Section {
         title: "engine crash report: fefw_crash.txt".into(),
         source: Some(crash_path.display().to_string()),
         meta: file_meta(&crash_path),
-        note: None,
-        text: read_text_capped(&crash_path, 128 * 1024),
+        note: (crash_exists && !crash_fresh).then(|| {
+            "this file predates this launch and is not from this run, so its content is left out"
+                .into()
+        }),
+        text: if crash_fresh {
+            read_text_capped(&crash_path, 128 * 1024)
+        } else {
+            None
+        },
     });
+    let fatal_exists = fatal_file.is_some();
     let fatal_path = fatal_file.unwrap_or_else(|| inc.run_dir.join("fefw_fatal.txt"));
     r.logs.push(Section {
         title: "engine fatal report: fefw_fatal.txt".into(),
         source: Some(fatal_path.display().to_string()),
         meta: file_meta(&fatal_path),
-        note: None,
-        text: read_text_capped(&fatal_path, 128 * 1024),
+        note: (fatal_exists && !fatal_fresh).then(|| {
+            "this file predates this launch and is not from this run, so its content is left out"
+                .into()
+        }),
+        text: if fatal_fresh {
+            read_text_capped(&fatal_path, 128 * 1024)
+        } else {
+            None
+        },
     });
-    let freeze_path = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt")
-        .unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
+    let freeze_file = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt");
+    let freeze_exists = freeze_file.is_some();
+    let freeze_path = freeze_file.unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
+    let freeze_fresh = file_is_new(&freeze_path, inc.launched);
     r.logs.push(Section {
         title: "freeze watchdog: fefw_freeze.txt".into(),
         source: Some(freeze_path.display().to_string()),
         meta: file_meta(&freeze_path),
-        note: None,
-        text: if file_is_new(&freeze_path, inc.launched) {
+        note: (freeze_exists && !freeze_fresh).then(|| {
+            "this file predates this launch and is not from this run, so its content is left out"
+                .into()
+        }),
+        text: if freeze_fresh {
             read_text_capped(&freeze_path, 128 * 1024)
         } else {
             None
@@ -2618,6 +2715,7 @@ mod tests {
             root: None,
             launched,
             exit_code: Some(0xC000_0005u32 as i32),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(3),
@@ -2671,6 +2769,7 @@ mod tests {
             root: None,
             launched,
             exit_code: Some(0xC000_0005u32 as i32),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(2),
@@ -2716,6 +2815,7 @@ mod tests {
             root: None,
             launched: SystemTime::now(),
             exit_code: Some(2),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(4),
@@ -2767,6 +2867,7 @@ mod tests {
             root: None,
             launched: SystemTime::now(),
             exit_code: Some(2),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(4),
@@ -2811,6 +2912,7 @@ mod tests {
             root: None,
             launched: SystemTime::now(),
             exit_code: Some(2),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(4),
@@ -2972,6 +3074,112 @@ mod tests {
             "fefw",
         );
         assert_eq!(found.unwrap().file_name().unwrap(), "fefw.exe.1234.dmp");
+    }
+
+    #[test]
+    fn a_unix_signal_exit_is_classified_and_rendered() {
+        let verdict = classify(&Evidence {
+            exit_signal: Some(11),
+            ..Evidence::default()
+        });
+        assert_eq!(verdict.outcome, Outcome::Unexpected);
+        assert_eq!(verdict.confidence, Confidence::High);
+        assert!(
+            verdict.reason.contains("signal 11 (SIGSEGV)"),
+            "{}",
+            verdict.reason
+        );
+        let mut report = Report::new();
+        report.verdict = Some(verdict);
+        report.exit_signal = Some(11);
+        let text = report.render();
+        assert!(text.contains("termination signal: 11 (SIGSEGV)"), "{text}");
+    }
+
+    #[test]
+    fn a_stale_fatal_file_is_left_out_of_the_report() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        std::fs::write(
+            dir.path().join("fefw_fatal.txt"),
+            "old fatal: game/dump/romfs cannot be read\n",
+        )
+        .unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(7),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() + Duration::from_secs(30),
+            exit_code: Some(7),
+            exit_signal: None,
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(10),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let report = report_for(&inc, &verdict);
+        assert_eq!(report.crash_artifact, Some(false));
+        let text = report.render();
+        assert!(
+            !text.contains("old fatal:"),
+            "stale fatal was quoted: {text}"
+        );
+        assert!(text.contains("predates this launch"), "{text}");
+    }
+
+    #[test]
+    fn a_fresh_run_dir_artifact_wins_over_a_stale_one_beside_the_exe() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let stale = dir.path().join("fefw_fatal.txt");
+        std::fs::write(&stale, "stale fatal beside exe\n").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        let fresh = run.join("fefw_fatal.txt");
+        std::fs::write(&fresh, "fresh fatal from this run\n").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(7),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() - Duration::from_secs(5),
+            exit_code: Some(7),
+            exit_signal: None,
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(5),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let report = report_for(&inc, &verdict);
+        assert_eq!(report.crash_artifact, Some(true));
+        let text = report.render();
+        assert!(text.contains("fresh fatal from this run"), "{text}");
+        assert!(!text.contains("stale fatal beside exe"), "{text}");
     }
 
     #[cfg(windows)]
