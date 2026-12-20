@@ -31,6 +31,13 @@ A mounted AppImage and an unpacked AppDir do not self-update and do not install 
 shows the releases page instead, because the in-place updater expects the tarball layout. Update them by replacing
 the package (or through RecompLauncher). The tarball and an ordinary independent install keep the in-place updater.
 
+The AppImage also carries AppImageUpdate update information
+(`gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync`), and the build writes
+the matching `.zsync` sidecar beside it. Upload that sidecar with the AppImage on the GitHub release. The embedded
+update information and sidecar follow the AppImageUpdate `gh-releases-zsync` format; the launcher's own in-place
+updater does not replace a mounted AppImage or unpacked AppDir. Close the launcher before updating the file with an
+external tool.
+
 ### Tarball (backup format)
 
 ```sh
@@ -44,6 +51,8 @@ portable (`portable.txt` appears beside the launcher) and keeps settings, logs a
 the launcher unless a per-user profile already exists; **About → Storage** can switch it.
 
 ### After the first start
+
+On a fresh configuration EmblemWeave follows the desktop's light or dark appearance (freedesktop.org portal, KDE, GNOME/GTK, Xfce or LXQt). When no preference can be determined it uses the Light scheme. Choosing a scheme in **Appearance** keeps that explicit choice.
 
 Open **Requirements** in the launcher. Press **Install All Required** for anything missing. Each row shows its
 state and version; missing, outdated or broken launcher-managed dependencies have their own **Install**, **Update**
@@ -69,7 +78,7 @@ dialog.
 | Vulkan 1.3 graphics driver (Mesa RADV, Intel ANV, NVIDIA) | Required | Rendering | **Manual.** Detected from `/usr/share/vulkan/icd.d`, `/etc/vulkan/icd.d` and the user ICD folder. The launcher reports the driver's API version and explains what to install; it never installs or replaces GPU drivers. |
 | Khronos Vulkan validation layer | Optional | Diagnosing rendering problems | Installed only on request: the launcher downloads the distribution package without root, checks Arch packages against the pacman keyring, and extracts only the layer manifest and library into the current user's Vulkan layer folder. Existing system files are never changed. Not part of Install All Required. |
 | bash 4+, clang/clang++ 16+, CMake 3.20+, Ninja 1.10+ | Conditional | Rebuilding the native engine from source | Listed separately and never installed by Install All Required. Install uses the system package manager with polkit authorization. The packaged engine runs without them. |
-| glibc 2.43+, SDL3, X11/Wayland, audio stack (PipeWire/PulseAudio/ALSA), fontconfig | Host runtime | Running the launcher and engine | Supplied by the host. SDL3 is linked into the engine; `libstdc++.so.6`, `libgcc_s.so.1` and the other runtime libraries come from the host. The AppImage bundles only the X11 keyboard runtime libraries (`libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, `libxcb-xkb.so.1`, `libxcb.so.1`, `libXau.so.6`, `libXdmcp.so.6`, `libbsd.so.0`, `libmd.so.0`). No GPU, audio, C++ runtime or libc libraries are bundled. |
+| glibc 2.35+ (Ubuntu 22.04 or newer), `libstdc++.so.6` with `GLIBCXX_3.4.30`, SDL3, X11/Wayland, audio stack (PipeWire/PulseAudio/ALSA), fontconfig | Host runtime | Running the launcher and engine | Supplied by the host. The engine is built in Ubuntu 22.04 (glibc 2.35) with libstdc++ 12.3 (`GLIBCXX_3.4.30`); the launcher needs at most `GLIBC_2.30` and Trinity Core at most `GLIBC_2.34`. SDL3 is linked into the engine; `libstdc++.so.6`, `libgcc_s.so.1` and the other runtime libraries come from the host. The AppImage bundles only the X11 keyboard runtime libraries (`libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, `libxcb-xkb.so.1`, `libxcb.so.1`, `libXau.so.6`, `libXdmcp.so.6`, `libbsd.so.0`, `libmd.so.0`). No GPU, audio, C++ runtime or libc libraries are bundled. |
 | Git | Development only | Source checkouts, packaging and release tools | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. Not needed to run EmblemWeave. |
 | Rust toolchain (cargo, rustc) | Development only | Building the launcher from source | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. |
 | .NET SDK 10 | Development only | Rebuilding the shader translator from source | Shown under Development-only tools; detected on PATH, never installed or updated by the launcher. The release carries the prebuilt translator. |

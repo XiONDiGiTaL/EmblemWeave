@@ -19,6 +19,11 @@ SHA-256 digests are pinned below and checked before either file runs. Pass `--ap
 `--runtime` to use copies you already verified yourself. Pass `--runtime-libs DIR` to bundle the X11
 keyboard libraries that winit loads with dlopen (soname-named files in DIR, for example Debian bullseye
 copies built for an older glibc than the build host).
+
+By default the AppImage embeds AppImageUpdate update information for the GitHub release feed and
+appimagetool writes the matching `.zsync` file beside it. Upload that `.zsync` file next to the
+AppImage on the GitHub release. Pass `--update-information ""` to build without update information;
+pass another string to use a different feed (for example a fixed release tag).
 """
 
 from __future__ import annotations
@@ -42,12 +47,20 @@ RUNTIME_URL = "https://github.com/AppImage/type2-runtime/releases/download/conti
 RUNTIME_SHA256 = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
 
 APPIMAGE_SUFFIX = "-x86_64.AppImage"
+ZSYNC_SUFFIX = ".zsync"
+# AppImageUpdate reads this string from the ELF `.upd_info` section. `latest-all` lets this beta
+# copy find newer betas and the stable release when it replaces the beta; the filename is the
+# `.zsync` asset published beside the AppImage. AppImageUpdate matches it against GitHub assets.
+UPDATE_INFORMATION = (
+    "gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|"
+    "EmblemWeave-*-x86_64.AppImage.zsync"
+)
 ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
 # No host runtime library travels inside the AppImage. The launcher does not link libstdc++, and a
 # libstdc++ from the build host needs a newer glibc (GLIBC_2.38), which makes the host's Mesa software
-# driver fail to load on Ubuntu 22.04 (glibc 2.35). The engine itself needs glibc 2.43, so systems that can
-# run it carry a matching libstdc++ on the host. libc, libm, libstdc++, libgcc_s, the Vulkan loader,
-# X11/Wayland and audio libraries stay host-supplied.
+# driver fail to load on Ubuntu 22.04 (glibc 2.35). The engine is built for Ubuntu 22.04 and needs at most
+# GLIBC_2.35 and GLIBCXX_3.4.30, which the host's libstdc++ 12.3 provides. libc, libm, libstdc++,
+# libgcc_s, the Vulkan loader, X11/Wayland and audio libraries stay host-supplied.
 # winit loads the X11 keyboard libraries with dlopen, so they never appear in a NEEDED list. When
 # --runtime-libs points at soname-named copies (for example from Debian bullseye, built for an older glibc
 # than the Arch build host), all of them are bundled. The list includes their own dependencies.
@@ -236,19 +249,99 @@ def fetch_verified(url: str, dest: Path, expected_sha256: str, label: str) -> Pa
     return dest
 
 
-def run_appimagetool(tool: Path, runtime: Path, appdir: Path, out: Path, log_path: Path | None) -> None:
+def run_appimagetool(
+    tool: Path,
+    runtime: Path,
+    appdir: Path,
+    out: Path,
+    log_path: Path | None,
+    update_information: str = UPDATE_INFORMATION,
+) -> Path | None:
     env = os.environ.copy()
     env["ARCH"] = "x86_64"
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
     env.setdefault("SOURCE_DATE_EPOCH", "1704067200")
-    command = [str(tool), "--no-appstream", "--runtime-file", str(runtime), str(appdir), str(out)]
-    done = subprocess.run(command, env=env, text=True, capture_output=True, check=False)
+    zsync = out.with_name(out.name + ZSYNC_SUFFIX)
+    zsync.unlink(missing_ok=True)
+    command = [str(tool), "--no-appstream", "--runtime-file", str(runtime)]
+    if update_information:
+        command += ["-u", update_information]
+    command += [str(appdir), str(out)]
+    # appimagetool writes the .zsync file in its current folder, not beside an absolute output path.
+    # Run it in the output folder so the sidecar always lands next to the AppImage.
+    done = subprocess.run(command, cwd=str(out.parent), env=env, text=True, capture_output=True, check=False)
     output = (done.stdout or "") + (done.stderr or "")
     if log_path is not None:
         log_path.write_text(output, encoding="utf-8")
     if done.returncode != 0 or not out.is_file():
         fail(f"appimagetool failed (exit {done.returncode}):\n{output[-3000:]}")
     out.chmod(0o755)
+    if update_information and not zsync.is_file():
+        fail(f"appimagetool did not write {zsync.name} beside {out.name}; update information needs the zsync asset")
+    return zsync if update_information else None
+
+
+def elf_section(image: Path, wanted: str) -> bytes | None:
+    """Read one ELF64 little-endian section from an AppImage, or None when it is absent."""
+    with image.open("rb") as handle:
+        header = handle.read(64)
+        if len(header) < 64 or header[:4] != b"\x7fELF" or header[4] != 2 or header[5] != 1:
+            return None
+        shoff = int.from_bytes(header[0x28:0x30], "little")
+        shentsize = int.from_bytes(header[0x3A:0x3C], "little")
+        shnum = int.from_bytes(header[0x3C:0x3E], "little")
+        shstrndx = int.from_bytes(header[0x3E:0x40], "little")
+        if shentsize < 64 or shnum == 0 or shstrndx >= shnum:
+            return None
+        handle.seek(shoff + shstrndx * shentsize)
+        strings_header = handle.read(shentsize)
+        strings_off = int.from_bytes(strings_header[0x18:0x20], "little")
+        strings_size = int.from_bytes(strings_header[0x20:0x28], "little")
+        handle.seek(strings_off)
+        names = handle.read(strings_size)
+        for index in range(shnum):
+            handle.seek(shoff + index * shentsize)
+            entry = handle.read(shentsize)
+            name_off = int.from_bytes(entry[0:4], "little")
+            end = names.find(b"\0", name_off)
+            name = names[name_off:end if end != -1 else None]
+            if name == wanted.encode("utf-8"):
+                offset = int.from_bytes(entry[0x18:0x20], "little")
+                size = int.from_bytes(entry[0x20:0x28], "little")
+                handle.seek(offset)
+                return handle.read(size)
+    return None
+
+
+def verify_update_information(image: Path, expected: str) -> None:
+    data = elf_section(image, ".upd_info")
+    actual = (data.split(b"\0", 1)[0].decode("utf-8", "replace") if data is not None else "")
+    if actual != expected:
+        fail(f"{image.name} carries update information {actual!r}, not {expected!r}")
+
+
+def verify_zsync(image: Path, zsync: Path) -> None:
+    if zsync is None or not zsync.is_file():
+        fail(f"the zsync file for {image.name} is missing")
+    header = zsync.read_bytes().split(b"\n\n", 1)[0].decode("utf-8", "replace").splitlines()
+    fields = {}
+    for line in header[1:]:
+        key, separator, value = line.partition(": ")
+        if separator:
+            fields[key] = value
+    if fields.get("Filename") != image.name:
+        fail(f"{zsync.name} names {fields.get('Filename')!r}, not {image.name!r}")
+    if fields.get("URL") not in (None, image.name):
+        fail(f"{zsync.name} points at {fields.get('URL')!r}, not {image.name!r}")
+    size = image.stat().st_size
+    if fields.get("Length") != str(size):
+        fail(f"{zsync.name} records length {fields.get('Length')!r}, not {size}")
+    digest = hashlib.sha1()
+    with image.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    if fields.get("SHA-1", "").lower() != digest.hexdigest():
+        fail(f"{zsync.name} SHA-1 does not match {image.name}")
 
 
 def verify_appimage(image: Path, version: str, expected_recomplauncher: Path | None = None) -> dict:
@@ -317,15 +410,30 @@ def verify_appimage(image: Path, version: str, expected_recomplauncher: Path | N
     }
 
 
-def update_manifest(manifest_path: Path, info: dict, image: Path) -> None:
+def update_manifest(
+    manifest_path: Path,
+    info: dict,
+    image: Path,
+    update_information: str = "",
+    zsync: Path | None = None,
+) -> None:
     doc = json.loads(manifest_path.read_text(encoding="utf-8"))
-    doc["appimage"] = {
+    appimage = {
         "name": image.name,
         "sha256": sha256_file(image),
         "size": image.stat().st_size,
         "recomplauncher": "recomplauncher.json",
         "bundled_libraries": info.get("bundled_libraries", {}),
     }
+    if update_information:
+        appimage["update_information"] = update_information
+    if zsync is not None:
+        appimage["zsync"] = {
+            "name": zsync.name,
+            "sha256": sha256_file(zsync),
+            "size": zsync.stat().st_size,
+        }
+    doc["appimage"] = appimage
     manifest_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 
 
@@ -346,6 +454,11 @@ def main(argv: list[str] | None = None) -> int:
         "their libxcb/libXau/libXdmcp/libbsd/libmd dependencies) built for the oldest target glibc; bundles them",
     )
     parser.add_argument("--no-verify", action="store_true", help="skip the extraction and unpacked-run check")
+    parser.add_argument(
+        "--update-information",
+        default=UPDATE_INFORMATION,
+        help="AppImageUpdate update information embedded with -u (default: %(default)s); pass an empty string to omit it",
+    )
     parser.add_argument("--manifest", type=Path, help="update this release-manifest-linux.json with the AppImage entry")
     args = parser.parse_args(argv)
 
@@ -377,16 +490,24 @@ def main(argv: list[str] | None = None) -> int:
     image = out_dir / append_tag(args.version, APPIMAGE_SUFFIX)
     if image.exists():
         image.unlink()
-    run_appimagetool(tool, runtime, appdir, image, out_dir / "appimagetool.log")
+    zsync = run_appimagetool(
+        tool, runtime, appdir, image, out_dir / "appimagetool.log", args.update_information
+    )
     if image.stat().st_size < 1_000_000:
         fail(f"the generated AppImage {image} is unexpectedly small ({image.stat().st_size} bytes)")
+    if args.update_information:
+        verify_update_information(image, args.update_information)
+        verify_zsync(image, zsync)
     digest = sha256_file(image)
     print(f"package_appimage: {image}")
     print(f"package_appimage: sha256 {digest}")
+    if args.update_information:
+        print(f"package_appimage: update information {args.update_information}")
+        print(f"package_appimage: zsync {zsync}")
 
     release_json = ROOT / "recomplauncher.json"
     if args.manifest is not None:
-        update_manifest(args.manifest, info, image)
+        update_manifest(args.manifest, info, image, args.update_information, zsync)
 
     if not args.no_verify:
         result = verify_appimage(image, args.version, release_json)
