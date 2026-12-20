@@ -45,6 +45,8 @@ pull_requests:
         enabled: true
       intelligence:
         enabled: true
+      push:
+        enabled: true
 
 issues:
   enabled: true
@@ -114,3 +116,18 @@ security:
   least_privilege: true
   validate_inputs: true
   protect_secrets: true
+
+push_analysis:
+  enabled: true
+  repositories: [XiONDiGiTaL/EmblemWeave]
+  branches: [main]
+  minimum_severity: low
+  fail_check_on: high
+  ai:
+    enabled: true
+  max_changed_files: 300
+  max_retrieved_content: 2000000
+  max_commit_range: 250
+  duplicate_suppression: true
+  check_annotation_limit: 50
+  reanalysis: version_change

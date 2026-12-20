@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490"
+PINNED_SHA = "050fe5ccf6497a195560b876d85d6e31921522c8"
 EXPECTED_LABELS = {
     "crash",
     "bug",
@@ -113,7 +113,7 @@ class ProtocolIntegrationTests(unittest.TestCase):
     def test_action_references_are_immutable_commit_pins(self) -> None:
         uses = re.findall(r"^\s*uses:\s*(\S+)", self.workflow_text, flags=re.M)
         protocol_uses = [item for item in uses if item.startswith("XiONDiGiTaL/protocol@")]
-        self.assertEqual(len(protocol_uses), 3, uses)
+        self.assertEqual(len(protocol_uses), 4, uses)
         for item in protocol_uses:
             self.assertEqual(item, f"XiONDiGiTaL/protocol@{PINNED_SHA}")
         self.assertNotIn("@v1", self.workflow_text)
@@ -123,6 +123,7 @@ class ProtocolIntegrationTests(unittest.TestCase):
 
     def test_workflow_triggers_cover_required_events_only(self) -> None:
         triggers = self.workflow["on"]
+        self.assertEqual(triggers["push"]["branches"], ["main"])
         self.assertEqual(
             triggers["pull_request"]["types"],
             ["opened", "reopened", "synchronize", "ready_for_review"],
@@ -135,13 +136,14 @@ class ProtocolIntegrationTests(unittest.TestCase):
 
     def test_workflow_has_review_issues_and_intelligence_jobs(self) -> None:
         jobs = self.workflow["jobs"]
-        self.assertEqual(set(jobs), {"review", "issues", "intelligence"})
+        self.assertEqual(set(jobs), {"review", "issues", "intelligence", "push"})
         self.assertNotIn("pull_request_target", self.workflow_text)
         self.assertNotIn("actions/checkout", self.workflow_text)
         self.assertEqual(
             jobs["issues"]["if"],
             "github.event_name == 'issues' && github.event.action == 'opened'",
         )
+        self.assertEqual(jobs["push"]["if"], "github.event_name == 'push'")
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", self.workflow_text)
         self.assertIn("github.event.inputs.pr_number != ''", self.workflow_text)
         self.assertIn("github.event.inputs.mode == 'intelligence'", self.workflow_text)
@@ -166,8 +168,29 @@ class ProtocolIntegrationTests(unittest.TestCase):
             jobs["intelligence"]["permissions"],
             {"contents": "read", "pull-requests": "read", "issues": "read"},
         )
+        self.assertEqual(
+            jobs["push"]["permissions"],
+            {"contents": "read", "checks": "write"},
+        )
         for permission in ("contents: write", "actions: write", "id-token: write", "packages: write"):
             self.assertNotIn(permission, self.workflow_text)
+
+    def test_push_analysis_configuration_and_concurrency(self) -> None:
+        push_config = self.config["push_analysis"]
+        self.assertIs(push_config["enabled"], True)
+        self.assertEqual(push_config["repositories"], ["XiONDiGiTaL/EmblemWeave"])
+        self.assertEqual(push_config["branches"], ["main"])
+        self.assertEqual(push_config["minimum_severity"], "low")
+        self.assertEqual(push_config["fail_check_on"], "high")
+        self.assertIs(push_config["ai"]["enabled"], True)
+        self.assertIs(push_config["duplicate_suppression"], True)
+        self.assertEqual(push_config["reanalysis"], "version_change")
+        self.assertIs(self.config["pull_requests"]["ai"]["operations"]["push"]["enabled"], True)
+        push_job = self.workflow["jobs"]["push"]
+        self.assertEqual(push_job["concurrency"]["group"], "protocol-push-${{ github.ref }}")
+        self.assertIs(push_job["concurrency"]["cancel-in-progress"], False)
+        self.assertEqual(push_job["permissions"], {"contents": "read", "checks": "write"})
+        self.assertIn("XiONDiGiTaL/protocol@" + PINNED_SHA, self.workflow_text)
 
     def test_issue_configuration_never_comments_closes_or_edits_issues(self) -> None:
         issues = self.config["issues"]
@@ -253,6 +276,9 @@ class ProtocolIntegrationTests(unittest.TestCase):
             "publish_report",
             "python -m unittest tools.test_protocol_integration -v",
             "does not edit, comment on, or close issues",
+            "PRØTOCOL / Push Analysis",
+            "protocol-push-${{ github.ref }}",
+            "checks: write",
         ):
             self.assertIn(phrase, self.doc_text)
 
