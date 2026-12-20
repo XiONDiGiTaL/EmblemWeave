@@ -134,6 +134,7 @@ uint32_t thread_create(const ThreadParams& p) {
     const int top = app_core_count() - 1;
     t->ideal_core = core > top ? top : core;             // Switch 1: the fourth (system) core maps onto core 2
     t->core_mask = 1ull << (t->ideal_core < 0 ? 0 : t->ideal_core);
+    t->host_stack_bytes = p.host_stack_bytes != 0 ? p.host_stack_bytes : thread_detail::host_stack_bytes();
 
     // TLS region (read through TPIDRRO_EL0) and the static TLS block (TPIDR_EL0). The nn::os convention keeps the thread pointer at
     // TLS +0x1F0. The block holds the 16-byte TCB, then the initial TLS image of the first module that has a PT_TLS segment.
@@ -182,7 +183,8 @@ uint32_t thread_start(uint32_t handle) {
         if (already) return kInvalidState;
     }
     auto* box = new std::shared_ptr<KThread>(t);
-    t->host_thread = nxrt::platform::thread_start(t->name.c_str(), host_thread_main, box, thread_detail::host_stack_bytes());
+    const std::size_t stack_bytes = t->host_stack_bytes != 0 ? static_cast<std::size_t>(t->host_stack_bytes) : thread_detail::host_stack_bytes();
+    t->host_thread = nxrt::platform::thread_start(t->name.c_str(), host_thread_main, box, stack_bytes);
     if (!t->host_thread) {
         NXLOG_E("thread", "thread_start failed for %s", t->name.c_str());
         delete box;

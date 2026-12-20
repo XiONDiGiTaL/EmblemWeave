@@ -977,7 +977,7 @@ fn game_artifact(run: &Path, exe: &Path, name: &str) -> Option<PathBuf> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RomFsState {
-    Valid,
+    Readable,
     Missing,
     Inaccessible,
     Invalid,
@@ -987,7 +987,7 @@ enum RomFsState {
 impl RomFsState {
     fn label(self) -> &'static str {
         match self {
-            RomFsState::Valid => "valid and readable",
+            RomFsState::Readable => "readable",
             RomFsState::Missing => "missing",
             RomFsState::Inaccessible => "inaccessible",
             RomFsState::Invalid => "invalid",
@@ -1003,6 +1003,7 @@ impl RomFsState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RomFsCheck {
     configured: Option<String>,
+    configured_from: &'static str,
     resolved: Option<PathBuf>,
     state: RomFsState,
     detail: String,
@@ -1012,14 +1013,17 @@ struct RomFsCheck {
 impl RomFsCheck {
     fn render(&self) -> String {
         let mut o = String::new();
+        let source = self.configured_from;
         match self.configured.as_deref() {
             Some(v) if v.trim().is_empty() => {
-                o.push_str("configured [fs] romfs (fefw.ini): \"\" (empty value)\n");
+                o.push_str(&format!(
+                    "configured [fs] romfs ({source}): \"\" (empty value)\n"
+                ));
             }
-            Some(v) => o.push_str(&format!("configured [fs] romfs (fefw.ini): {v}\n")),
-            None => o.push_str(
-                "configured [fs] romfs (fefw.ini): (not set; engine default game/dump/romfs)\n",
-            ),
+            Some(v) => o.push_str(&format!("configured [fs] romfs ({source}): {v}\n")),
+            None => o.push_str(&format!(
+                "configured [fs] romfs ({source}): (not set; engine default game/dump/romfs)\n"
+            )),
         }
         match &self.resolved {
             Some(p) => o.push_str(&format!("resolved path: {}\n", p.display())),
@@ -1143,8 +1147,8 @@ fn inspect_romfs_path(path: &Path) -> (RomFsState, String) {
                     )
                 } else {
                     (
-                        RomFsState::Valid,
-                        format!("readable folder with {count} top-level entries"),
+                        RomFsState::Readable,
+                        format!("readable folder with {count} top-level entries; the engine's file-count check decides completeness"),
                     )
                 }
             }
@@ -1158,8 +1162,8 @@ fn inspect_romfs_path(path: &Path) -> (RomFsState, String) {
                 let mut magic = [0u8; 4];
                 match f.read_exact(&mut magic) {
                     Ok(()) if magic == *b"NUP\x01" => (
-                        RomFsState::Valid,
-                        "readable .nup package (NUP\\x01 header)".into(),
+                        RomFsState::Readable,
+                        "readable .nup package (NUP\\x01 header); the engine validates its contents".into(),
                     ),
                     Ok(()) => (
                         RomFsState::Invalid,
@@ -1192,13 +1196,18 @@ fn romfs_diagnostic(
     first_frame_seen: bool,
     stale_fatal: bool,
 ) -> RomFsCheck {
-    let configured = fefw_ini_romfs(&run_dir.join("fefw.ini"));
+    // The runtime resolves configuration as environment > ini, so NXRT_FS_ROMSF wins when present.
+    const ROMFS_ENV: &str = "NXRT_FS_ROMSF";
+    let (configured, configured_from) = match std::env::var(ROMFS_ENV) {
+        Ok(v) => (Some(v), ROMFS_ENV),
+        Err(_) => (fefw_ini_romfs(&run_dir.join("fefw.ini")), "fefw.ini"),
+    };
     let default_path = "game/dump/romfs";
     let mut resolved = None;
     let (mut state, mut detail) = match configured.as_deref() {
         Some(v) if v.trim().is_empty() => (
             RomFsState::Invalid,
-            "the [fs] romfs value is empty; the engine has no path to open".to_string(),
+            "the configured RomFS value is empty; the engine has no path to open".to_string(),
         ),
         Some(v) => {
             let raw = Path::new(v);
@@ -1319,6 +1328,7 @@ fn romfs_diagnostic(
 
     RomFsCheck {
         configured,
+        configured_from,
         resolved,
         state,
         detail,
@@ -3605,7 +3615,7 @@ mod tests {
         let expected_resolved = redact(&format!("resolved path: {external}"));
         assert!(text.contains(&expected_configured), "{text}");
         assert!(text.contains(&expected_resolved), "{text}");
-        assert!(text.contains("filesystem state: valid and readable"), "{text}");
+        assert!(text.contains("filesystem state: readable"), "{text}");
         assert!(
             text.contains("RomFS successfully mounted by the engine in this run"),
             "{text}"
@@ -3678,7 +3688,7 @@ mod tests {
         )
         .unwrap();
         let package = check();
-        assert_eq!(package.state, RomFsState::Valid);
+        assert_eq!(package.state, RomFsState::Readable);
         assert!(package.render().contains("readable .nup package"));
 
         // A fresh fatal report about an unrelated startup failure must not turn into a RomFS failure.
@@ -3689,7 +3699,7 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(unrelated.state, RomFsState::Valid);
+        assert_eq!(unrelated.state, RomFsState::Readable);
         assert!(
             unrelated
                 .render()
@@ -3772,7 +3782,7 @@ mod tests {
         let text = stale_report.render();
         assert!(!text.contains("STALE-ROMFS-ERROR"), "{text}");
         assert!(text.contains("predates this launch"), "{text}");
-        assert!(text.contains("filesystem state: valid and readable"), "{text}");
+        assert!(text.contains("filesystem state: readable"), "{text}");
         assert!(
             text.contains("the game reached gameplay in this run; the log has no RomFS startup failure"),
             "{text}"
