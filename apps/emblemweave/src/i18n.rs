@@ -314,6 +314,8 @@ mod tests {
                 crate::pages::setup::UPDATE_STEP_SUPPORTED,
                 crate::pages::setup::UPDATE_STEP_UNSUPPORTED,
                 crate::pages::setup::UPDATE_STEP_RECOMPLAUNCHER,
+                crate::pages::about::READY_UPDATE_UNSUPPORTED,
+                crate::shell::READY_UPDATE_TIP,
             ] {
                 assert!(
                     catalog.contains_key(key),

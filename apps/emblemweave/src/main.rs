@@ -100,7 +100,7 @@ use config::Config;
 use eframe::egui::{self};
 use gamedata::GameData;
 use jobs::{Job, JobKind, JobResult};
-use pages::Page;
+use pages::{Page, PageLink, PageSection};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use widgets::Tone;
@@ -245,6 +245,8 @@ pub struct App {
     /// Bumped whenever navigation lands on a different page. Per-visit drawers
     /// use it so they open collapsed each time their page is entered.
     pub page_epoch: u32,
+    /// A section on the current page to bring into view on its next draw.
+    pub page_section: Option<PageSection>,
     /// The page the central scroll area was last laid out for, so a page opens
     /// at the top instead of inheriting the scroll position of the last one.
     page_seen: Option<Page>,
@@ -519,6 +521,7 @@ impl App {
             page: Page::Overview,
             page_epoch: 0,
             page_seen: None,
+            page_section: None,
             game: GameData::default(),
             jobs: Vec::new(),
             last_boot: None,
@@ -1971,6 +1974,7 @@ mod tests {
         audio_boost_master, capture_unit, game_arg, parse_capture_devices, ready_update_toast, App,
         ReadyUpdateToast, ToastAction,
     };
+    use crate::pages::{Page, PageLink, PageSection};
     use crate::updater::{Asset, Release};
     use crate::widgets::Tone;
 
@@ -1990,6 +1994,18 @@ mod tests {
             linux: with_asset.then_some(asset),
             manifest: None,
         }
+    }
+
+    #[test]
+    fn opening_a_page_link_sets_and_clears_its_section() {
+        let mut app = App::minimal();
+        app.open_page_link(PageLink::section(Page::About, PageSection::AboutUpdates));
+        assert_eq!(app.page, Page::About);
+        assert_eq!(app.page_section, Some(PageSection::AboutUpdates));
+
+        app.open(Page::Overview);
+        assert_eq!(app.page, Page::Overview);
+        assert_eq!(app.page_section, None);
     }
 
     #[test]
@@ -2230,12 +2246,14 @@ impl App {
             {
                 self.page_epoch = self.page_epoch.wrapping_add(1);
                 self.page = previous;
+                self.page_section = None;
                 return true;
             }
         }
         if self.page != Page::Overview {
             self.page_epoch = self.page_epoch.wrapping_add(1);
             self.page = Page::Overview;
+            self.page_section = None;
             return true;
         }
         false
@@ -2324,6 +2342,13 @@ impl App {
     /// Show `page`. An advanced page is an explicit request for Advanced mode, so the rail reveals its siblings instead
     /// of leaving the player on a page Standard does not list. Nothing else changes.
     pub fn open(&mut self, page: Page) {
+        self.open_page_link(PageLink::page(page));
+    }
+
+    /// Show a page and remember its named section so the page scrolls there on
+    /// its next draw. Opening a plain page clears any pending section.
+    pub fn open_page_link(&mut self, link: PageLink) {
+        let page = link.page;
         if self.page != page {
             self.nav_history.push(self.page);
             if self.nav_history.len() > 24 {
@@ -2332,6 +2357,7 @@ impl App {
             self.page_epoch = self.page_epoch.wrapping_add(1);
         }
         self.page = page;
+        self.page_section = link.section;
         // Direct links reveal Advanced on the desktop rail as before. In the
         // handheld layout every page is reachable from the Handheld page grid
         // without changing the saved interface mode.
@@ -2426,6 +2452,7 @@ impl App {
             page: Page::Overview,
             page_epoch: 0,
             page_seen: None,
+            page_section: None,
             game: GameData::default(),
             jobs: Vec::new(),
             last_boot: None,
@@ -2719,6 +2746,7 @@ impl eframe::App for App {
                                     .collect();
                                 if !dropped.is_empty() {
                                     self.page = Page::Mods;
+                                    self.page_section = None;
                                     self.mods_ui.pending_drop.extend(dropped);
                                 }
                             }

@@ -2659,5 +2659,9 @@
   "All Vulkan layer libraries are already present.": "Tüm Vulkan katman kitaplıkları zaten mevcut.",
   "Downloaded {count} Vulkan layer(s).": "{count} Vulkan katmanı indirildi.",
   "Could not download {layer}: {error}": "{layer} indirilemedi: {error}",
-  "Vulkan layer download failed: {error}": "Vulkan katmanı indirilemedi: {error}"
+  "Vulkan layer download failed: {error}": "Vulkan katmanı indirilemedi: {error}",
+  "Replace the package to update this copy.": "Bu kopyayı güncellemek için paketi değiştirin.",
+  "Open About at the Updates card": "Hakkında sayfasını Güncellemeler kartında aç",
+  "The stable channel only offers stable releases. Turn this on to include beta and prerelease builds such as 0.1.48-beta.1; turn it off to stay on the stable channel.": "Kararlı kanal yalnızca kararlı sürümler sunar. 0.1.48-beta.1 gibi beta ve ön sürümleri dahil etmek için bunu açın; kararlı kanalda kalmak için kapatın.",
+  "Include beta and prerelease updates": "Beta ve ön sürümleri dahil et"
 }

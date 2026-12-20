@@ -3,7 +3,7 @@
 //! own chrome.
 
 use crate::pages::overview::Popup;
-use crate::pages::{NavGroup, Page};
+use crate::pages::{NavGroup, Page, PageLink, PageSection};
 use crate::widgets::{self, Tone};
 use crate::{logo, theme, App};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -146,21 +146,23 @@ fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Re
         }))
 }
 
+pub(crate) const READY_UPDATE_TIP: &str = "Open About at the Updates card";
+
 struct UpdateChip {
     value: String,
     tip: &'static str,
-    target: Option<Page>,
+    target: Option<PageLink>,
     tone: Tone,
 }
 
 /// The header update chip: what it says, its tooltip, and where a click goes. A ready update
-/// opens its card on About; every other state checks GitHub again.
+/// opens About at its Updates card; every other state checks GitHub again.
 fn update_chip(state: &crate::UpdateState) -> UpdateChip {
     match state {
         crate::UpdateState::Ready(rel) => UpdateChip {
             value: rel.tag.clone(),
-            tip: "Open the update card on About",
-            target: Some(Page::About),
+            tip: READY_UPDATE_TIP,
+            target: Some(PageLink::section(Page::About, PageSection::AboutUpdates)),
             tone: Tone::Accent,
         },
         crate::UpdateState::Checking => UpdateChip {
@@ -282,7 +284,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
             // slide. Controls, chips and window buttons stay outside that
             // native region and keep their normal pointer handling.
 
-            let mut goto = None;
+            let mut goto: Option<PageLink> = None;
             let tools = tools_state();
             let (data_text, data_tone) = data_state(app);
             let (build_text, build_tone) = build_state(app);
@@ -328,14 +330,14 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                         .on_hover_text(crate::i18n::tr("Game data status · open Game Setup"))
                         .clicked()
                 {
-                    goto = Some(Page::Setup);
+                    goto = Some(PageLink::page(Page::Setup));
                 }
                 if width >= 1080.0
                     && widgets::header_chip(ui, &p, "Build", build_text, build_tone)
                         .on_hover_text(crate::i18n::tr("Compiled game status · open Recompilation"))
                         .clicked()
                 {
-                    goto = Some(Page::Recompile);
+                    goto = Some(PageLink::page(Page::Recompile));
                 }
                 if !handheld
                     && width >= 1250.0
@@ -345,7 +347,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                         ))
                         .clicked()
                 {
-                    goto = Some(Page::Requirements);
+                    goto = Some(PageLink::page(Page::Requirements));
                 }
 
                 let left_inset = ui.min_rect().right() + 8.0;
@@ -400,7 +402,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                                 .clicked()
                             {
                                 match chip.target {
-                                    Some(page) => goto = Some(page),
+                                    Some(link) => goto = Some(link),
                                     None => app.check_updates(),
                                 }
                             }
@@ -411,7 +413,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                             && header_action(ui, &p, "SETTINGS", "Appearance and interface options")
                                 .clicked()
                         {
-                            goto = Some(Page::Appearance);
+                            goto = Some(PageLink::page(Page::Appearance));
                         }
                         if !handheld
                             && width >= 950.0
@@ -445,7 +447,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                             )
                             .clicked()
                         {
-                            goto = Some(Page::Requirements);
+                            goto = Some(PageLink::page(Page::Requirements));
                         }
                     });
                 // The native caption is the brand strip and the empty strip
@@ -457,8 +459,8 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 crate::platform::set_brand_caption_bounds(brand_left, brand_right);
                 crate::platform::set_caption_bounds(left_inset, right_inset);
             });
-            if let Some(page) = goto {
-                app.open(page);
+            if let Some(link) = goto {
+                app.open_page_link(link);
             }
         });
 }
@@ -1312,8 +1314,8 @@ pub fn activity_window(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::update_chip;
-    use crate::pages::Page;
+    use super::{update_chip, READY_UPDATE_TIP};
+    use crate::pages::{Page, PageLink, PageSection};
     use crate::widgets::Tone;
 
     fn ready_update(tag: &str) -> crate::UpdateState {
@@ -1332,8 +1334,12 @@ mod tests {
     fn a_ready_update_chip_opens_the_about_update_card() {
         let chip = update_chip(&ready_update("v0.1.49"));
         assert_eq!(chip.value, "v0.1.49");
-        assert_eq!(chip.tip, "Open the update card on About");
-        assert_eq!(chip.target, Some(Page::About));
+        assert_eq!(chip.tip, READY_UPDATE_TIP);
+        assert_eq!(chip.tip, "Open About at the Updates card");
+        assert_eq!(
+            chip.target,
+            Some(PageLink::section(Page::About, PageSection::AboutUpdates))
+        );
         assert_eq!(chip.tone, Tone::Accent);
     }
 

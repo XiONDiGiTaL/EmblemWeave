@@ -48,6 +48,35 @@ pub enum Page {
     Handheld,
 }
 
+/// A named section inside a page that a link can bring into view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageSection {
+    AboutUpdates,
+}
+
+/// A page to open, optionally at one of its named sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageLink {
+    pub page: Page,
+    pub section: Option<PageSection>,
+}
+
+impl PageLink {
+    pub const fn page(page: Page) -> Self {
+        Self {
+            page,
+            section: None,
+        }
+    }
+
+    pub const fn section(page: Page, section: PageSection) -> Self {
+        Self {
+            page,
+            section: Some(section),
+        }
+    }
+}
+
 impl Page {
     /// Shortcut order. Kept stable so Ctrl+1..9 keep opening the same pages
     /// even though the sidebar now groups them differently.
