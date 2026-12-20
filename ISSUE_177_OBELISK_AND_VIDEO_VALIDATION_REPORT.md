@@ -393,10 +393,13 @@ Limitations of the automated coverage:
 
 ## 13. All commit hashes and messages referencing `#177`
 
-All commits listed below are on local branch `main`, authored and committed as
+All Issue #177 task commits in this section are on local branch `main`, authored and committed as
 `XiONDiGiTaL <53795273+XiONDiGiTaL@users.noreply.github.com>`. The repository has no Git signing
 configuration (`commit.gpgsign`, `tag.gpgsign` and `gpg.format` are unset), so the existing unsigned
 configuration was left unchanged. Nothing was pushed, and Issue #177 was not modified remotely.
+The unrelated tag-only NVN commits listed at the end of this section have different authorship and
+are not on this branch; see that subsection for their verified metadata. Git history remains the
+authoritative record.
 
 ### Earlier Issue #177 commits from prior passes (preserved as-is)
 
@@ -464,29 +467,42 @@ unchanged, without rewriting historical authorship or messages:
    isolated Save Editor copy destination guard, and correct the Issue 177
    report and playback documentation details found in review.
    ```
+6. `f3dd697c80c0d4037e2d162dfe3ccae34e8ff1d6`
+   ```text
+   docs: record complete Issue 177 commit traceability (#177)
 
-### Traceability follow-up commit
+   Record the full SHA and complete commit message of every Issue #177 commit
+   in the validation report, list the preserved earlier commits and unrelated
+   pre-existing #177 references, note that the write-watch regression group
+   passed on re-check while the launcher Cargo re-run timed out, and record the
+   remaining uncommitted unrelated work and no-push state.
+   ```
 
-- Subject: `docs: record complete Issue 177 commit traceability (#177)`
-- Changes only `ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md`: it records the full hashes and
-  complete messages above, the preserved earlier commits, the pre-existing unrelated commits that
-  also contain `#177`, the traceability re-check results, and the final working-tree and push state.
-- A file cannot contain the SHA of the commit that creates it without rewriting history. This
-  follow-up commit's exact SHA and complete message are reported in the task response and are visible
-  as the current `HEAD` commit in `git log`.
+### Final traceability correction commit
+
+- Subject: `docs: correct Issue 177 traceability scope (#177)`
+- Changes only `ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md`: it corrects the section's
+  scope/authorship statement, records the verified third-party authorship of the two tag-only NVN
+  commits, and adds `f3dd697c80c0d4037e2d162dfe3ccae34e8ff1d6` with its complete message above.
+- A file cannot contain the SHA of the commit that creates it without rewriting history. The exact
+  SHA and complete message of this final correction commit are reported in the task response and are
+  visible as `HEAD` in `git log`.
 
 ### Other pre-existing repository commits that contain `#177`
 
 These predate the Obelisk/video investigation and are not part of this task; they were preserved
 untouched:
 
-- `89d7e690e13761dca264d14ae7e7d24640155fb3` (2026-11-27, ancestor of this branch and release tags)
-  — `nvn: remake BC5 image when rewritten with uncached ASTC content (#177)`
+- `89d7e690e13761dca264d14ae7e7d24640155fb3` (2026-11-27; authored and committed by
+  `XiONDiGiTaL <53795273+XiONDiGiTaL@users.noreply.github.com>`; ancestor of this branch and release
+  tags) — `nvn: remake BC5 image when rewritten with uncached ASTC content (#177)`, body
+  `(cherry picked from commit 1e0c4c00509620e18275f26a59cbd069382e0552)`.
 - `1c2e1aa976fe7f4997338360ee98120e8430a08e` and `0a216d46a5b7f2eb671c88223dfc1fa25ce0a72d`
-  (reachable from older release tags, not from this branch) — `nvn: remake BC5 image when rewritten
-  with uncached ASTC content (#177)`
+  (2026-11-26; authored and committed by `metrist38 <github.com.lullaby986@passmail.com>`;
+  reachable only from older release tags such as `v0.4.0`, `v0.4.1`, `v0.5.0` and `v0.5.1`, not from
+  this branch) — `nvn: remake BC5 image when rewritten with uncached ASTC content (#177)`.
 
-### Working tree and push status after the traceability commit
+### Working tree and push status after the traceability commits
 
 - All completed Issue #177 implementation, regression-test, Save Editor and documentation changes are
   committed; no Issue #177 work remains uncommitted.
