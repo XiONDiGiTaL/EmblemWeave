@@ -219,10 +219,19 @@ Commit `ebc07b0b` added cross-process sidecar locks, atomic replacement and newe
   midpoint handshake. The test verifies both processes exit 0, 202 shared rows and 202 saved switch
   entries survive, the engine pid is preserved, no `.tmp` file remains, all three sidecar locks exist,
   and `suspend.txt` is complete and belongs to the engine process.
-- `.github/workflows/engine-windows.yml` now has a `units` job that builds `nxrt_tests` with pinned
-  `clang-cl` 23.1.5 and runs the Windows `units` group. This covers the `LockFileEx` / `MoveFileExW`
-  branch that the Linux build cannot compile or run. **Windows CI execution is not yet validated at
-  the time of writing; it is reported separately in `AUTONOMOUS_DEVELOPMENT_PROGRESS.md`.**
+- `.github/workflows/engine-windows.yml` has a `units` job that builds `nxrt_tests` with pinned
+  `clang-cl` 23.1.5 and runs the Windows `units` group. It passed **12/12** on 2026-12-20 (commit
+  `db1def31`, run `50693893316`), covering the Windows `LockFileEx` / `MoveFileExW` branch that
+  Linux cannot compile or run. That Windows run also caught and drove the fix for an open-reader
+  handle held across `MoveFileExW` in `shared_push()`, plus a test reader held open across a config
+  replace.
+- The Rust integration test now runs with `EW_REQUIRE_FEFW=1` in the Linux `contention` CI job using
+  the `linux-native-game` stub `fefw` artifact; it passed on commit `db1def31`. On Windows,
+  `cargo test -p emblemweave` compiles and runs the Rust suite, but `shared_cheats_processes`
+  self-skips unless a `fefw` binary is supplied; do not treat that green run alone as Rust↔C++
+  contention coverage.
+- Windows atomic replaces now retry transient sharing violations for a bounded time in both the C++
+  runtime and Rust launcher writers; failed shared pushes are logged instead of silently returning.
 - The manual Python contention harness was also run against the built binaries and matched every Rust
   test assertion; it is a temporary validation aid and is not part of the repository.
 
