@@ -1123,7 +1123,7 @@ mod tests {
         let data_home = tmp.path().join("data");
         install_staged(&staged, &data_home).unwrap();
 
-        let layer_dir = data_home.join("vulkan/explicit_layer.d");
+        let layer_dir = data_home.join("vulkan").join("explicit_layer.d");
         let manifest_path = layer_dir.join("VkLayer_EW_synthetic.json");
         let value: Value =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
@@ -1162,7 +1162,7 @@ mod tests {
         let staged = stage_layer_from_tree(&tree, "VK_LAYER_EW_keep").unwrap();
 
         let data_home = tmp.path().join("data");
-        let layer_dir = data_home.join("vulkan/implicit_layer.d");
+        let layer_dir = data_home.join("vulkan").join("implicit_layer.d");
         fs::create_dir_all(&layer_dir).unwrap();
         fs::write(
             layer_dir.join("libVkLayer_EW_keep.so"),
