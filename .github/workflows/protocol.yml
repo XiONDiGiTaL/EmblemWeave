@@ -1,9 +1,13 @@
 name: PRØTOCOL
 
-# Protocol is pinned to a commit on its main branch because that commit has
-# the reaction and free-provider support this repository configures.
-# See docs/PROTOCOL.md before changing the pin or the workflow permissions.
+# Protocol is pinned to a validated commit from the feature/push-analysis
+# branch because it adds native push analysis plus the reaction and
+# free-provider support this repository configures. Replace the pin with the
+# merge commit when push analysis lands on main. See docs/PROTOCOL.md before
+# changing the pin or the workflow permissions.
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
   issues:
@@ -47,7 +51,7 @@ jobs:
       checks: write
     steps:
       - name: PRØTOCOL review
-        uses: XiONDiGiTaL/protocol@8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490
+        uses: XiONDiGiTaL/protocol@050fe5ccf6497a195560b876d85d6e31921522c8
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
@@ -68,7 +72,7 @@ jobs:
       issues: write
     steps:
       - name: PRØTOCOL issue classification
-        uses: XiONDiGiTaL/protocol@8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490
+        uses: XiONDiGiTaL/protocol@050fe5ccf6497a195560b876d85d6e31921522c8
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
@@ -89,7 +93,7 @@ jobs:
       issues: read
     steps:
       - name: PRØTOCOL repository intelligence
-        uses: XiONDiGiTaL/protocol@8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490
+        uses: XiONDiGiTaL/protocol@050fe5ccf6497a195560b876d85d6e31921522c8
         with:
           github_token: ${{ github.token }}
           mode: intelligence
@@ -101,3 +105,24 @@ jobs:
           name: protocol-intelligence-report
           path: .protocol-state/protocol-report.md
           if-no-files-found: warn
+
+  push:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: protocol-push-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: PRØTOCOL push analysis
+        uses: XiONDiGiTaL/protocol@050fe5ccf6497a195560b876d85d6e31921522c8
+        with:
+          github_token: ${{ github.token }}
+          ai_api_key: ${{ secrets.AI_API_KEY }}
+          mode: push
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PROTOCOL_AI_API_KEY: ${{ secrets.PROTOCOL_AI_API_KEY }}

@@ -2,7 +2,6 @@ import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const PINNED_SHA = '050fe5ccf6497a195560b876d85d6e31921522c8';
-const OLD_SHA = '8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490';
 
 function replaceOnce(text, search, replacement, label) {
   const first = text.indexOf(search);
@@ -11,50 +10,11 @@ function replaceOnce(text, search, replacement, label) {
   return text.slice(0, first) + replacement + text.slice(first + search.length);
 }
 
-let workflow = readFileSync('.github/workflows/protocol.yml', 'utf8');
-const shaCount = workflow.split(OLD_SHA).length - 1;
-if (shaCount !== 3) throw new Error(`Expected 3 old pin references, found ${shaCount}`);
-workflow = workflow.replaceAll(OLD_SHA, PINNED_SHA);
-
-const oldComment = /# Protocol is pinned to a commit on its main branch[^\n]*\n# the reaction and free-provider support this repository configures\.\n# See docs\/PROTOCOL\.md before changing the pin or the workflow permissions\./;
-if (!oldComment.test(workflow)) throw new Error('Missing workflow header comment target');
-workflow = workflow.replace(oldComment, [
-  '# Protocol is pinned to a validated commit from the feature/push-analysis',
-  '# branch because it adds native push analysis plus the reaction and',
-  '# free-provider support this repository configures. Replace the pin with the',
-  '# merge commit when push analysis lands on main. See docs/PROTOCOL.md before',
-  '# changing the pin or the workflow permissions.'
-].join('\n'));
-
-workflow = replaceOnce(workflow, 'on:\n  pull_request:\n', 'on:\n  push:\n    branches: [main]\n  pull_request:\n', 'push trigger');
-if (workflow.includes('PRØTOCOL push analysis')) throw new Error('push job already present');
-const pushJob = [
-  '',
-  '  push:',
-  "    if: github.event_name == 'push'",
-  '    runs-on: ubuntu-latest',
-  '    concurrency:',
-  '      group: protocol-push-${{ github.ref }}',
-  '      cancel-in-progress: false',
-  '    permissions:',
-  '      contents: read',
-  '      checks: write',
-  '    steps:',
-  '      - name: PRØTOCOL push analysis',
-  '        uses: XiONDiGiTaL/protocol@' + PINNED_SHA,
-  '        with:',
-  '          github_token: ${{ github.token }}',
-  '          ai_api_key: ${{ secrets.AI_API_KEY }}',
-  '          mode: push',
-  '        env:',
-  '          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}',
-  '          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}',
-  '          PROTOCOL_AI_API_KEY: ${{ secrets.PROTOCOL_AI_API_KEY }}',
-  ''
-].join('\n');
-if (!workflow.endsWith('\n')) workflow += '\n';
-workflow += pushJob;
-writeFileSync('.github/workflows/protocol.yml', workflow);
+const workflow = readFileSync('.github/workflows/protocol.yml', 'utf8');
+if ((workflow.split('XiONDiGiTaL/protocol@' + PINNED_SHA).length - 1) !== 4) {
+  throw new Error('Workflow does not contain the four pinned Protocol references');
+}
+if (!workflow.includes('protocol-push-${{ github.ref }}')) throw new Error('Missing push concurrency group');
 
 let config = readFileSync('.github/protocol.yml', 'utf8');
 const opsOld = [
@@ -106,7 +66,7 @@ if (!existsSync('.workspace/protocol.md')) throw new Error('Missing .workspace/p
 writeFileSync('docs/PROTOCOL.md', readFileSync('.workspace/protocol.md', 'utf8'));
 
 let test = readFileSync('tools/test_protocol_integration.py', 'utf8');
-test = replaceOnce(test, 'PINNED_SHA = "' + OLD_SHA + '"', 'PINNED_SHA = "' + PINNED_SHA + '"', 'test pinned sha');
+test = replaceOnce(test, 'PINNED_SHA = "8c66bbe710fdebe9fd4a0f0b3154b93ca2ff2490"', 'PINNED_SHA = "' + PINNED_SHA + '"', 'test pinned sha');
 test = replaceOnce(test, 'self.assertEqual(len(protocol_uses), 3, uses)', 'self.assertEqual(len(protocol_uses), 4, uses)', 'protocol uses count');
 test = replaceOnce(test,
   '        triggers = self.workflow["on"]\n',
@@ -161,7 +121,7 @@ execFileSync('python3', ['-m', 'unittest', 'tools.test_protocol_integration', '-
 const git = (args) => execFileSync('git', args, { stdio: 'inherit' });
 git(['config', 'user.name', 'XiONDiGiTaL']);
 git(['config', 'user.email', '53795273+XiONDiGiTaL@users.noreply.github.com']);
-git(['add', '.github/workflows/protocol.yml', '.github/protocol.yml', 'docs/PROTOCOL.md', 'tools/test_protocol_integration.py']);
+git(['add', '.github/protocol.yml', 'docs/PROTOCOL.md', 'tools/test_protocol_integration.py']);
 git(['commit', '-m', 'feat(protocol): add push analysis integration']);
 git(['push', 'origin', 'HEAD:feature/protocol-push-analysis']);
 console.log('Committed and pushed EmblemWeave Protocol push analysis integration.');
