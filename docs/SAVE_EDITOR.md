@@ -68,6 +68,29 @@ The previous build read bytes 12-15 of the payload as "playthrough, mode and
 difficulty". Every real save carries `0f 02 00 00` there, so those three values
 were the same on every slot and the reading is gone.
 
+## Completed-route test saves and progression limits
+
+The editor cannot synthesize a completed Dietrich route save. It can only change the values
+of fields and existing flags that are already present and mapped; it cannot add or remove
+flags, write the route or part bytes, or change the block list in `GameUserData`. No verified
+mapping from the save's flag hashes to route-completion progression is available, and the
+checkout used for Issue #177 has no legitimate completed-route save to copy. Exposing guessed
+route flags as editable options would risk fabricating invalid progression, so none were
+added. The route and part remain read-only in the Story row.
+
+A safe, isolated test copy can still be produced for file-level validation:
+
+- `savefile::edits::make_isolated_editor_test_copy` is an ignored test that requires both
+  `EMBLEMWEAVE_TEST_SOURCE` and `EMBLEMWEAVE_TEST_DEST`. It copies the source slot to the
+  destination folder, changes the player's gold by +1 through `set_player`/`save`, reopens
+  the copy, and requires valid checksums, native zstd decoding, a clean structure check, an
+  unchanged payload length and block table, and an untouched source slot. `save` keeps the
+  untouched prefixed copy as `<slot>.orig`.
+- The Issue #177 validation used this path on an isolated copy of the real
+  `Chapter_Ism_0_2` slot at `target/perf/issue177_save_editor/` while leaving
+  `target/perf/base/run/save/` unchanged. The copy passed the file-level checks above; it was
+  not loaded in the running game, so an in-game load of an edited slot remains unverified.
+
 ## Validation and dependent values
 
 The editor validates every field before the first byte changes. A rejected edit leaves the slot payload and the
@@ -194,7 +217,8 @@ redo steps, and a single-field revert leaving every other field alone.
 `savefile::tests` covers checksums, frame decoding, names, convoy quantities,
 class-id placement, fixed-size class-history parsing and writes, flag scanning
 and in-place flag writes, support pair hashing, dense support-table scanning
-and point writes, and malformed-name rejection. `savefile::edits` copies a real Auto slot to a temporary folder,
+and point writes, and malformed-name rejection. `savefile::edits` has the
+ignored `make_isolated_editor_test_copy` path described above, and copies a real Auto slot to a temporary folder,
 edits gold, Karma Shards, a mastery, an item, an existing class-history entry,
 a convoy quantity, an existing flag and an existing support row, saves,
 reopens, rechecks every value and rechecks the original via

@@ -3370,6 +3370,65 @@ mod edits {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Creates an isolated, clearly named Save Editor test copy without touching the source. The copy receives one benign
+    /// in-place player edit (gold + 1) through `set_player`/`save`, then is reopened and checked for checksums, native zstd
+    /// decoding, structure and unchanged payload size/block table. It does not add, remove or synthesize route progression:
+    /// the editor can only change existing flags in place and has no verified completed-route mapping.
+    /// `EMBLEMWEAVE_TEST_SOURCE` and `EMBLEMWEAVE_TEST_DEST` must both be set, so a normal test run never writes a slot.
+    #[test]
+    #[ignore]
+    fn make_isolated_editor_test_copy() {
+        let Ok(source) = std::env::var("EMBLEMWEAVE_TEST_SOURCE") else {
+            return;
+        };
+        let Ok(dest) = std::env::var("EMBLEMWEAVE_TEST_DEST") else {
+            return;
+        };
+        let source = Path::new(&source);
+        let dest = Path::new(&dest);
+        assert_ne!(source, dest, "the test copy must not replace the source slot");
+        let before = std::fs::read(source).expect("read the source slot");
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).expect("create the destination folder");
+        }
+        std::fs::copy(source, dest).expect("copy the source slot");
+        let original = super::Slot::open(dest).expect("open the copied slot");
+        let blocks = original.blocks();
+        let payload_len = original.payload.len();
+        let before_gold = original.player().expect("a player record").gold;
+        let mut slot = original;
+        let mut player = slot.player().expect("a player record");
+        player.gold = before_gold.wrapping_add(1);
+        assert!(slot.set_player(&player));
+        slot.save().expect("the Save Editor writes the test copy");
+        let reopened = super::Slot::open(dest).expect("reopen the test copy");
+        assert!(reopened.verify().is_empty(), "{:?}", reopened.verify());
+        reopened.native_check().expect("native zstd accepts the test copy");
+        assert!(
+            reopened.structure_problems().is_empty(),
+            "{:?}",
+            reopened.structure_problems()
+        );
+        assert_eq!(reopened.payload.len(), payload_len);
+        assert_eq!(reopened.blocks(), blocks);
+        assert_eq!(reopened.player().unwrap().gold, before_gold.wrapping_add(1));
+        assert_ne!(std::fs::read(dest).unwrap(), before);
+        let mut orig = dest.as_os_str().to_owned();
+        orig.push(".orig");
+        assert_eq!(
+            std::fs::read(std::path::PathBuf::from(orig)).unwrap(),
+            before,
+            "the .orig backup matches the untouched source"
+        );
+        assert_eq!(std::fs::read(source).unwrap(), before, "the source slot was not modified");
+        println!(
+            "test copy: {} (gold {} -> {})",
+            dest.display(),
+            before_gold,
+            before_gold.wrapping_add(1)
+        );
+    }
+
     /// The same round trip on the synthetic fixture, so CI runs the flag,
     /// convoy and support edits without the player's save or romfs.
     #[test]
