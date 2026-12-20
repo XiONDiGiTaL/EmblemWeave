@@ -60,8 +60,11 @@ audio sink and the game entry/module link.
 Linux has POSIX implementations for the diagnostics and services that the game calls: the gauge ring and frame
 summaries, `diag_progress`/watchdog parsing, `/proc` memory guard and RSS, `/proc` CPU/load information, mod-API
 stubs, the SDL3 audio sink and device enumeration, and the test-tool stubs. Still Windows-only or absent on Linux: the
-crash/minidump writer's full fidelity, symbol stack walks, Media Foundation movies, COM album encoding, mod DLL
-loading, guest SEH protection, and the typewriter probe. `CMakeLists.txt` lists each exclusion in
+crash/minidump writer's full fidelity, symbol stack walks, the Media Foundation and FFmpeg movie backends, COM album
+encoding, mod DLL loading, guest SEH protection, and the typewriter probe. The Switch 2 AV1 movie decoder itself runs
+on Linux with the system `libdav1d` (`build_game.sh` passes `-DNXRT_DAV1D=ON`); its task threads stay at default
+priority because system libdav1d does not call the dav1d thread hook, while the decode worker requests the configured
+nice value on a best-effort basis. `CMakeLists.txt` lists each exclusion in
 `_nxrt_windows_only_sources`; `docs` and the list must stay in sync. The audio sink is implemented and fallback-tested,
 but a real PipeWire/PulseAudio/ALSA playback run is still needed before a Linux run can be called playable.
 
@@ -106,7 +109,11 @@ the main thread and at the start of every worker). It writes the crash file head
 thread id, host stack pointer, guest registers, hints including a host stack-exhaustion classification) before it
 calls `backtrace`, so a damaged or exhausted stack can still leave a report. When the write-watch page-fault handler
 is active it chains an unhandled fault to the previous crash handler with the original `siginfo` and `ucontext`
-instead of resetting to SIG_DFL; this keeps fault addresses and crash files working during gameplay.
+instead of resetting to SIG_DFL; this keeps fault addresses and crash files working during gameplay. The Linux
+write-watch uses the runtime's real heap bounds (`kHeapBase`/`kHeapMax`, 12 GiB) instead of stale 4 GiB constants,
+POSIX `PROT_*` checks instead of Windows `PAGE_*` values, and no longer requests `UFFD_FEATURE_EVENT_FORK`, which
+unprivileged userfaultfd rejects with `EPERM`; `tests/test_write_watch_linux.cpp` covers the high-heap pages, late
+writes and import freeze.
 
 ## Building
 

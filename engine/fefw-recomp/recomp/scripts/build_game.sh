@@ -162,7 +162,7 @@ if [ "$build_game" -eq 1 ]; then
         -DNXRT_UPSCALER_XESS=OFF \
         -DNXRT_UPSCALER_NIS=OFF \
         -DNXRT_UPSCALER_MAKO=OFF \
-        -DNXRT_DAV1D=OFF \
+        -DNXRT_DAV1D=ON \
         -DNXRT_LIBVPX=OFF \
         -DNXRT_DEPS_DIR="$deps" \
         -DSDL_X11_XSCRNSAVER=OFF

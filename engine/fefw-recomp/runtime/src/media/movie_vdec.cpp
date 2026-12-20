@@ -26,10 +26,13 @@
 //   [media] movie_hwaccel = 1             FFmpeg only: 1 asks for D3D11VA and copies NV12 frames back; 0 uses its libdav1d decoder.
 //   [media] video_decoder_threads = 0     dav1d worker threads per decoder; 0 (default): half the logical processors, 4 to 8
 //   [media] video_decode_ahead = 30       decoded pictures held ahead of the player (4 to 120; 30 is about 1 s, 165 MiB at 2560x1440)
-//   [media] video_decoder_priority = above  Windows priority of the decode worker and dav1d's task threads: above (default), highest or
-//                                         normal (as before). The process runs in the high class and the guest threads sit at above normal
-//                                         and higher (kernel/sched.cpp), so at normal dav1d got only the CPU the game left: on a CPU with
-//                                         few cores the 1440p movies fell behind (#40). Power throttling is off for them unless normal.
+//   [media] video_decoder_priority = above  Priority of the decode worker and dav1d's task threads: above (default), highest or
+//                                         normal (as before). On Windows the process runs in the high class and the guest threads sit at
+//                                         above normal and higher (kernel/sched.cpp), so at normal dav1d got only the CPU the game left: on a
+//                                         CPU with few cores the 1440p movies fell behind (#40). Power throttling is off for them unless normal.
+//                                         On POSIX the worker requests the matching nice value (needs CAP_SYS_NICE or a negative
+//                                         RLIMIT_NICE to go above normal), while the system libdav1d task threads keep their default
+//                                         priority because it does not call dav1d_nxrt_thread_hook.
 //   [media] video_decoder_log = 1         one log line per decoder call (verbose)
 #include <algorithm>
 #include <chrono>
@@ -150,6 +153,9 @@ bool g_hwaccel = true;                      // FFmpeg's D3D11VA path ([media] mo
 enum class Av1Backend { Dav1d, Ffmpeg };
 Av1Backend g_backend = Av1Backend::Dav1d;   // [media] movie_decoder
 std::atomic<int> g_dav1d_threads{0};        // dav1d task threads alive (numbers their names)
+#ifndef _WIN32
+std::atomic<bool> g_priority_warned{false};  // one warning if the platform refused the requested nice value
+#endif
 
 // The calling thread as a movie decoder thread: its priority, no power throttling (EcoQoS would clock it down on a hybrid or a laptop CPU),
 // and a diag registration, so place_log, the sampling profiler and the freeze watchdog see it.
@@ -164,8 +170,13 @@ void decoder_thread_begin(const char* name) {
     st.StateMask = 0;   // explicitly not throttled
     SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &st, sizeof st);
 #else
-    // No power throttling knob; the priority is the platform's (see docs/LINUX.md).
-    platform::thread_set_priority(platform::thread_self(), g_priority);
+    // No power throttling knob; the priority is the platform's (see docs/LINUX.md). Going above nice 0 needs privilege, so a
+    // refusal is reported once and the thread keeps running at its current nice value.
+    if (!platform::thread_set_priority(platform::thread_self(), g_priority) &&
+        !g_priority_warned.exchange(true, std::memory_order_relaxed)) {
+        NXLOG_W(kTag, "[media] video_decoder_priority could not raise a movie decoder thread above normal priority (setpriority needs "
+                "CAP_SYS_NICE or a negative RLIMIT_NICE); the thread keeps its current nice value");
+    }
 #endif
 }
 
@@ -1100,7 +1111,11 @@ bool install_movie_decoder_hle() {
                 g_priority = platform::ThreadPriority::AboveNormal;
             }
         }
-        dav1d_nxrt_thread_hook = dav1d_thread_hook;
+#ifdef _WIN32
+        dav1d_nxrt_thread_hook = dav1d_thread_hook;   // the vendored Windows dav1d calls it on each task thread
+#else
+        dav1d_nxrt_thread_hook = dav1d_thread_hook;   // no effect with the system libdav1d on POSIX (see docs/LINUX.md)
+#endif
         for (const Import& im : kImports) {
             hle_register(im.name, im.fn);
             module_override_symbol(im.name);
@@ -1109,18 +1124,26 @@ bool install_movie_decoder_hle() {
         const char* prio_name = g_priority == platform::ThreadPriority::Normal    ? "normal"
                                 : g_priority == platform::ThreadPriority::Highest ? "highest"
                                                                                   : "above normal";
+#ifdef _WIN32
+        const std::string thread_note = std::to_string(g_threads) + " threads at " + prio_name + " priority";
+#else
+        // POSIX links the distribution's dav1d, which does not call dav1d_nxrt_thread_hook: only the decode worker asks the
+        // platform for the requested nice value, on a best-effort basis, and the task threads stay at the default priority.
+        const std::string thread_note = std::to_string(g_threads) + " threads; decode worker requests " + prio_name +
+                                        " priority (best effort), system dav1d task threads keep their default priority";
+#endif
         if (g_backend == Av1Backend::Ffmpeg) {
-            NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through FFmpeg %s (%s, %d threads at %s priority, %zu pictures ahead), %zu imports routed",
-                    ffmpeg::version(), g_hwaccel ? "D3D11VA requested" : "software", g_threads, prio_name, g_ahead,
+            NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through FFmpeg %s (%s, %s, %zu pictures ahead), %zu imports routed",
+                    ffmpeg::version(), g_hwaccel ? "D3D11VA requested" : "software", thread_note.c_str(), g_ahead,
                     sizeof kImports / sizeof kImports[0]);
         } else {
 #if NXRT_DAV1D_ASM
-            NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through dav1d %s with x86-64 assembly (%d threads at %s priority, %zu pictures ahead), %zu imports routed",
-                    dav1d_version(), g_threads, prio_name, g_ahead, sizeof kImports / sizeof kImports[0]);
+            NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through dav1d %s with x86-64 assembly (%s, %zu pictures ahead), %zu imports routed",
+                    dav1d_version(), thread_note.c_str(), g_ahead, sizeof kImports / sizeof kImports[0]);
 #else
             // A runtime built without NASM: 1440p pictures take 30-50 ms instead of 10-15, so the movies play below 30 fps (choppy cutscenes).
             NXLOG_W(kTag, "movie::VideoDecoder on the host: AV1 through dav1d %s, C only: built without NASM, movies decode several times slower "
-                    "and may play below their frame rate (%d threads at %s priority, %zu pictures ahead), %zu imports routed", dav1d_version(), g_threads, prio_name, g_ahead, sizeof kImports / sizeof kImports[0]);
+                    "and may play below their frame rate (%s, %zu pictures ahead), %zu imports routed", dav1d_version(), thread_note.c_str(), g_ahead, sizeof kImports / sizeof kImports[0]);
 #endif
         }
     });
