@@ -1570,13 +1570,16 @@ bool shared_push() {
             NXLOG_W(kTag, "could not lock the shared unit switches at %s", path.string().c_str());
             return false;
         }
-        std::error_code ec;
-        std::ifstream f(path, std::ios::binary);
-        std::string latest_text;
-        if (f) latest_text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        else if (fs::exists(path, ec)) return false;
         std::vector<Entry> latest;
-        if (!latest_text.empty() && !decode_shared(latest_text, self, &latest)) latest.clear();
+        {
+            // Close the reader before replacing the file: Windows cannot replace a file that still has an open handle.
+            std::error_code ec;
+            std::ifstream f(path, std::ios::binary);
+            std::string latest_text;
+            if (f) latest_text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            else if (fs::exists(path, ec)) return false;
+            if (!latest_text.empty() && !decode_shared(latest_text, self, &latest)) latest.clear();
+        }
         std::unordered_map<uint32_t, uint8_t> config;
         if (!read_unit_config(config_path(), &config)) {
             NXLOG_W(kTag, "could not read the saved unit switches while saving the shared state");

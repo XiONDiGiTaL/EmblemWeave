@@ -442,8 +442,12 @@ NXTEST(a_relocated_person_rebinds_without_losing_switches_or_max_hp) {
     units::tick_switches();
     CHECK_EQ(get_u32(relocated + units::kRecord + units::kHp), units::kInfiniteHp);
 
-    std::ifstream cf(dir / "cheats" / "unit-config.txt");
-    const std::string config((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+    std::string config;
+    {
+        // Close the reader before the switch write: Windows cannot replace a file that still has an open handle.
+        std::ifstream cf(dir / "cheats" / "unit-config.txt");
+        config.assign((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+    }
     CHECK(config.find("0x0000002a 1 0") != std::string::npos);
 
     // Switching off restores the real maximum on the new record and removes the saved switch.
