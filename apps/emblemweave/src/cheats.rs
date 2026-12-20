@@ -3575,6 +3575,25 @@ mod shared_io {
         }
     }
 
+    fn replace_with_retry(tmp: &Path, path: &Path) -> std::io::Result<()> {
+        let mut attempts = 0;
+        loop {
+            match std::fs::rename(tmp, path) {
+                Ok(()) => return Ok(()),
+                // A reader may hold the target open briefly on Windows. Retry sharing violations for a bounded time.
+                Err(e)
+                    if attempts < 20
+                        && cfg!(windows)
+                        && matches!(e.raw_os_error(), Some(5) | Some(32)) =>
+                {
+                    attempts += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -3584,7 +3603,7 @@ mod shared_io {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
-        if let Err(e) = std::fs::rename(&tmp, path) {
+        if let Err(e) = replace_with_retry(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }

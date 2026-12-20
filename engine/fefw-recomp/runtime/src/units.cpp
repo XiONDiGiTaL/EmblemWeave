@@ -155,10 +155,16 @@ bool write_text_atomic(const fs::path& path, const std::string& text) {
         }
     }
 #ifdef _WIN32
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        fs::remove(tmp, ec);
-        return false;
+    // A reader may hold the target open briefly (antivirus, the launcher, or the other process). Windows refuses
+    // to replace an open file, so retry transient sharing violations for a bounded time before giving up.
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        const DWORD err = GetLastError();
+        if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    fs::remove(tmp, ec);
+    return false;
 #else
     fs::rename(tmp, path, ec);
     if (ec) {
@@ -1587,7 +1593,10 @@ bool shared_push() {
         }
         const std::vector<Entry> merged = merge_entries(baseline, local, latest, config);
         out_text = encode_entries(self, merged);
-        if (!write_text_atomic(path, out_text)) return false;
+        if (!write_text_atomic(path, out_text)) {
+            NXLOG_W(kTag, "could not replace the shared unit switches at %s", path.string().c_str());
+            return false;
+        }
     }
     {
         std::lock_guard<std::mutex> lk(st().mu);
