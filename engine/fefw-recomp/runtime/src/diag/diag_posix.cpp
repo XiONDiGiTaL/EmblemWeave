@@ -13,12 +13,13 @@
 //     portable unwind here (no frame pointers are guaranteed).
 //
 // Explicitly absent, each with the reason:
-//   * crash_install: no vectored/SEH chain exists. A POSIX signal handler (SEGV/BUS/ILL/FPE/ABRT) is installed instead; it writes
-//     "HOST EXCEPTION (signal N)", the hint, the recent files and the host frames to the report path and exits with the configured
-//     code. The default report path matches Windows (<exe>_crash.txt next to the executable), falling back to fefw_crash.txt in
-//     the working folder when the executable's folder is read-only. The report names the faulting host address and fault address,
-//     prints the guest registers when a Ctx is registered, and appends host frames as addresses plus module offsets (execinfo);
-//     symbolize them with addr2line. It has no symbol table of its own.
+//   * crash_install: no vectored/SEH chain exists. A POSIX signal handler (SEGV/BUS/ILL/FPE/ABRT/TRAP/SYS) is installed instead on a
+//     per-thread alternate signal stack (platform::install_signal_stack), so host stack exhaustion can still run it. It writes the
+//     "HOST EXCEPTION (signal N)" header, hint, host thread id, stack pointer and guest registers to the report file before host
+//     frames are collected, then exits with the configured code. The default report path matches Windows (<exe>_crash.txt next to
+//     the executable), falling back to fefw_crash.txt in the working folder when the executable's folder is read-only. The report
+//     names the faulting host address and fault address, names host stack exhaustion when the fault is next to the stack pointer,
+//     and appends host frames as addresses plus module offsets (execinfo); symbolize them with addr2line. It has no map file.
 //   * symbols_load_map / symbols_map_path: the input is link.exe's /MAP format. Nothing produces it on Linux, so no map is loaded
 //     (0 symbols) and the path is "".
 //   * prof_sampler_*: the `[prof] sample_hz` profiler needs a stack walker; it does nothing, and prof_sampler_running stays false.
@@ -142,52 +143,86 @@ void write_host_frames(int fd) {
 #endif
 }
 
+void append_line(char* dst, size_t cap, size_t* at, const char* line) {
+    if (line == nullptr || *line == '\0' || *at >= cap - 1) return;
+    size_t len = std::strlen(line);
+    if (len > cap - 1 - *at) len = cap - 1 - *at;
+    std::memcpy(dst + *at, line, len);
+    *at += len;
+    dst[*at] = '\0';
+}
+
 void on_signal(int sig, siginfo_t* info, void* context) {
     unsigned long long rip = 0;
+    unsigned long long rsp = 0;
     unsigned long long fault = info != nullptr ? reinterpret_cast<unsigned long long>(info->si_addr) : 0;
 #if defined(__x86_64__)
-    if (context != nullptr) rip = static_cast<unsigned long long>(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
-#elif defined(__aarch64__)
-    if (context != nullptr) rip = static_cast<unsigned long long>(static_cast<ucontext_t*>(context)->uc_mcontext.pc);
-#endif
-    char causes[768];
-    if (g_mem_hint[0] != '\0' && g_hint[0] != '\0') {
-        std::snprintf(causes, sizeof causes, "LIKELY CAUSE: %s\nLIKELY CAUSE: %s", g_mem_hint, g_hint);
-    } else if (g_mem_hint[0] != '\0') {
-        std::snprintf(causes, sizeof causes, "LIKELY CAUSE: %s", g_mem_hint);
-    } else if (g_hint[0] != '\0') {
-        std::snprintf(causes, sizeof causes, "LIKELY CAUSE: %s", g_hint);
-    } else {
-        std::snprintf(causes, sizeof causes, "LIKELY CAUSE: (none)");
+    if (context != nullptr) {
+        const ucontext_t* uc = static_cast<const ucontext_t*>(context);
+        rip = static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RIP]);
+        rsp = static_cast<unsigned long long>(uc->uc_mcontext.gregs[REG_RSP]);
     }
-    char buf[2048];
+#elif defined(__aarch64__)
+    if (context != nullptr) {
+        const ucontext_t* uc = static_cast<const ucontext_t*>(context);
+        rip = static_cast<unsigned long long>(uc->uc_mcontext.pc);
+        rsp = static_cast<unsigned long long>(uc->uc_mcontext.sp);
+    }
+#endif
+    // A stack overflow faults on the guard page just below the stack pointer (or at a short distance below it
+    // for a large frame). That shape is recognizable without reading /proc or the stack limits from the handler.
+    const bool near_rsp = fault != 0 && rsp != 0 &&
+                          ((fault >= rsp && fault - rsp <= 4096) || (fault < rsp && rsp - fault <= (1ull << 20)));
+    char causes[1536] = {};
+    size_t causes_len = 0;
+    char line[512];
+    if (near_rsp) {
+        std::snprintf(line, sizeof line,
+                      "LIKELY CAUSE: host stack exhaustion (fault 0x%llx is next to host rsp 0x%llx; the thread ran out of stack)\n",
+                      fault, rsp);
+        append_line(causes, sizeof causes, &causes_len, line);
+    }
+    if (g_mem_hint[0] != '\0') {
+        std::snprintf(line, sizeof line, "LIKELY CAUSE: %s\n", g_mem_hint);
+        append_line(causes, sizeof causes, &causes_len, line);
+    }
+    if (g_hint[0] != '\0') {
+        std::snprintf(line, sizeof line, "LIKELY CAUSE: %s\n", g_hint);
+        append_line(causes, sizeof causes, &causes_len, line);
+    }
+    if (causes_len == 0) append_line(causes, sizeof causes, &causes_len, "LIKELY CAUSE: (none)\n");
+    char guest[640] = {};
+    if (::Ctx* c = diag_thread_ctx()) {
+        std::snprintf(guest, sizeof guest,
+                      "guest pc 0x%llx lr 0x%llx sp 0x%llx x0 0x%llx x1 0x%llx x2 0x%llx x3 0x%llx "
+                      "x8 0x%llx x19 0x%llx x20 0x%llx x21 0x%llx x29 0x%llx\n",
+                      U(c->fn), U(c->x[30]), U(c->x[31]), U(c->x[0]), U(c->x[1]), U(c->x[2]), U(c->x[3]),
+                      U(c->x[8]), U(c->x[19]), U(c->x[20]), U(c->x[21]), U(c->x[29]));
+    }
+    char buf[3072];
     const int n = std::snprintf(buf, sizeof buf,
-                                "HOST EXCEPTION (POSIX signal %d) at host address 0x%llx (fault 0x%llx)\n%s\n",
-                                sig, rip, fault, causes);
+                                "HOST EXCEPTION (POSIX signal %d) at host address 0x%llx (fault 0x%llx)\n"
+                                "%s"
+                                "host thread id %u, host stack pointer 0x%llx\n"
+                                "%s",
+                                sig, rip, fault, causes, host_tid(), rsp, guest);
     if (n > 0) {
         const size_t len = static_cast<size_t>(n < static_cast<int>(sizeof buf) ? n : sizeof buf - 1);
+        // Write the self-contained basic report (signal, fault, causes, thread, guest registers) to the file
+        // before backtrace(): if unwinding fails on a damaged or exhausted stack, the file already exists.
+        if (g_report_path[0] != '\0') {
+            int fd = ::open(g_report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+            if (fd < 0 && g_report_fallback) {
+                fd = ::open("fefw_crash.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+            }
+            if (fd >= 0) {
+                write_all(fd, buf, len);
+                write_host_frames(fd);
+                ::close(fd);
+            }
+        }
         write_all(STDERR_FILENO, buf, len);
-        if (::Ctx* c = diag_thread_ctx()) {
-            char regs[512];
-            const int rn = std::snprintf(regs, sizeof regs,
-                                         "guest pc 0x%llx lr 0x%llx sp 0x%llx x0 0x%llx x1 0x%llx x2 0x%llx x3 0x%llx "
-                                         "x8 0x%llx x19 0x%llx x20 0x%llx x21 0x%llx x29 0x%llx\n",
-                                         U(c->fn), U(c->x[30]), U(c->x[31]), U(c->x[0]), U(c->x[1]), U(c->x[2]), U(c->x[3]),
-                                         U(c->x[8]), U(c->x[19]), U(c->x[20]), U(c->x[21]), U(c->x[29]));
-            if (rn > 0) write_all(STDERR_FILENO, regs, static_cast<size_t>(rn < static_cast<int>(sizeof regs) ? rn : sizeof regs - 1));
-        }
         write_host_frames(STDERR_FILENO);
-    }
-    if (g_report_path[0] != '\0' && n > 0) {
-        int fd = ::open(g_report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (fd < 0 && g_report_fallback) {
-            fd = ::open("fefw_crash.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        }
-        if (fd >= 0) {
-            write_all(fd, buf, static_cast<size_t>(n < static_cast<int>(sizeof buf) ? n : sizeof buf - 1));
-            write_host_frames(fd);
-            ::close(fd);
-        }
     }
     g_reports.fetch_add(1, std::memory_order_relaxed);
     if (g_terminate) _exit(g_exit_code);
@@ -341,14 +376,18 @@ void crash_install(const CrashOptions& opt) {
     } else if (opt.report_path[0] != '\0') {
         std::snprintf(g_report_path, sizeof g_report_path, "%s", opt.report_path);
     }
+    platform::install_signal_stack();
     static bool installed = false;
     if (installed) return;
     installed = true;
     struct sigaction sa {};
     sa.sa_sigaction = on_signal;
-    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;  // a fault inside the handler dies instead of looping
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;  // alt stack for overflow; a fault inside the handler dies
     sigemptyset(&sa.sa_mask);
-    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) ::sigaction(sig, &sa, nullptr);
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP}) ::sigaction(sig, &sa, nullptr);
+#ifdef SIGSYS
+    ::sigaction(SIGSYS, &sa, nullptr);
+#endif
 }
 
 void crash_uninstall() {}

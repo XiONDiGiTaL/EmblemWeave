@@ -121,7 +121,19 @@ using ThreadFn = void (*)(void*);
 
 struct Thread;
 // Starts a thread that runs `fn(arg)` and exits. The handle is freed by `thread_join` or `thread_detach`.
-Thread* thread_start(const char* name, ThreadFn fn, void* arg);
+// `stack_bytes` reserves the host stack for lifted code (0 keeps the backend default). On POSIX this is
+// pthread_attr_setstacksize; on Windows it is the _beginthreadex stack reserve.
+Thread* thread_start(const char* name, ThreadFn fn, void* arg, std::size_t stack_bytes = 0);
+
+// Raises the main-thread stack soft limit to at least `bytes` so lifted code can nest as deeply as on the
+// Windows build, whose linker reserves the main stack (/STACK). POSIX uses setrlimit(RLIMIT_STACK); the call
+// cannot exceed the system hard limit. `actual` receives the resulting limit in bytes (0 when not queried on
+// Windows, where the stack is fixed by the linker). Returns false when the request was not met.
+bool ensure_main_stack_limit(std::size_t bytes, std::size_t* actual = nullptr);
+
+// Installs an alternate signal stack for the calling thread so the POSIX crash handler can still run after
+// host stack exhaustion. Idempotent per thread. No-op on Windows (SEH has its own stack reserve).
+void install_signal_stack();
 void thread_join(Thread* t);
 void thread_detach(Thread* t);
 Thread* thread_self();    // returns the handle for the calling thread

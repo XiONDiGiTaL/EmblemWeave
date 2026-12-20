@@ -145,12 +145,29 @@ bool dir_exists(const std::string& p) {
 #endif
 }
 
+std::filesystem::path path_from_utf8(const std::string& text) {
+#if defined(__cpp_char8_t)
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+#else
+    return std::filesystem::u8path(text);
+#endif
+}
+
 // The game's own files cannot be read: says so (message box, stderr, the log and fefw_fatal.txt, which the launcher shows) and ends with
 // code 1, before the game's first fs call turns it into a guest abort and a bare "code 4" crash report (issue 142). Under Wine / Proton
 // the usual cause is Steam's container (the Steam Linux Runtime), which sees only the home folder, /mnt, /media, /run/media and the
 // Steam libraries: a dump elsewhere does not exist inside it.
 [[noreturn]] void die_romfs(const std::string& romfs) {
     std::string shown = romfs, top;
+    std::string resolved;
+    {
+        std::error_code ec;
+        const auto absolute = std::filesystem::absolute(path_from_utf8(romfs), ec);
+        if (!ec) {
+            const auto utf8 = absolute.lexically_normal().u8string();
+            resolved.assign(utf8.begin(), utf8.end());
+        }
+    }
 #ifdef _WIN32
     const bool wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
     if (wine && shown.size() > 2 && (shown[0] == 'Z' || shown[0] == 'z') && shown[1] == ':') {
@@ -161,9 +178,10 @@ bool dir_exists(const std::string& p) {
 #else
     const bool wine = false;   // a native Linux process is not running under Wine
 #endif
-    std::string msg = "The game's files (the RomFS folder of your dump) cannot be read:\n  " + shown +
-                      "\n\nfefw.ini ([fs] romfs) points there. If the dump was moved or deleted, run Set up again in the launcher with "
-                      "its new place, or set [fs] romfs to the dump's romfs folder.";
+    std::string msg = "The game's files (the RomFS folder of your dump) cannot be read:\n  " + shown;
+    if (!resolved.empty() && resolved != shown) msg += "\nresolved against the working folder:\n  " + resolved;
+    msg += "\n\nfefw.ini ([fs] romfs) points there. If the dump was moved or deleted, run Set up again in the launcher with "
+           "its new place, or set [fs] romfs to the dump's romfs folder.";
     if (wine)
         msg += "\n\nOn Linux, Steam runs the game in a container (the Steam Linux Runtime) that sees only your home folder, /mnt, "
                "/media, /run/media and Steam's library folders. A dump anywhere else is invisible to the game. Move the dump under "
@@ -461,8 +479,22 @@ int run_prepare(bool if_needed, bool force) {
     return code;
 }
 
+// A fatal report from an earlier run (missing RomFS, unsupported CPU) must not survive into a new run: the
+// launcher checks the file's timestamp, and removing it here also keeps manual launches from seeing a stale
+// message. Both the working folder and the executable's folder are checked, since older layouts wrote there.
+void clear_stale_fatal() {
+    std::error_code ec;
+    std::filesystem::remove("fefw_fatal.txt", ec);
+    const std::string module = nxrt::platform::module_path();
+    if (!module.empty()) {
+        const std::filesystem::path exe = path_from_utf8(module);
+        if (exe.has_parent_path()) std::filesystem::remove(exe.parent_path() / "fefw_fatal.txt", ec);
+    }
+}
+
 int fefw_run(int argc, char** argv) {
     nxrt_register_game_fefw();           // before anything reads it (nxrt::init, the services): docs/GAME_BOUNDARY.md
+    clear_stale_fatal();
     std::string exefs_arg, main_arg, romfs_arg;
     const char* ini = nullptr;
     const char* logp = nullptr;

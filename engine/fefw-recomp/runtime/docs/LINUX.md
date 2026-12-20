@@ -94,6 +94,20 @@ process exit. `src/platform/win32` answers with VirtualAlloc/pthread-equivalents
 mmap/pthreads/clock_gettime/file descriptors. Nothing above that header includes `windows.h` by design; a Windows call
 in a portable file is a bug.
 
+Host stack provisioning matches the Windows build at run time: Linux starts with the shell's soft `RLIMIT_STACK`
+(often 8 MiB), so `nxrt::init` raises it for the main thread from `[threads] main_stack_mb` (default 128 MiB, the
+same reserve as `/STACK:134217728`) and each guest worker thread gets `[threads] host_stack_mb` (default 64 MiB) via
+`pthread_attr_setstacksize`. The runtime logs the resulting main-stack limit; if the system hard limit is lower, the
+soft limit stays at that hard limit and the log says so. A higher hard limit is set by the environment, for example
+`ulimit -Hs unlimited` in the shell that starts the game.
+
+The POSIX crash handler runs on a per-thread alternate signal stack (`sigaltstack`, 512 KiB, installed lazily for
+the main thread and at the start of every worker). It writes the crash file header (signal, fault address, host
+thread id, host stack pointer, guest registers, hints including a host stack-exhaustion classification) before it
+calls `backtrace`, so a damaged or exhausted stack can still leave a report. When the write-watch page-fault handler
+is active it chains an unhandled fault to the previous crash handler with the original `siginfo` and `ucontext`
+instead of resetting to SIG_DFL; this keeps fault addresses and crash files working during gameplay.
+
 ## Building
 
 Windows (the reference configuration, unchanged):

@@ -22,6 +22,7 @@
 #include "nxrt/movie_vdec.h"
 #include "nxrt/video_codec.h"
 #include "nxrt/nxmodule.h"
+#include "nxrt/platform.h"
 #include "nxrt/services.h"
 #include "nxrt/svc.h"
 #include "nxrt/symbols.h"
@@ -50,6 +51,23 @@ bool init(const InitOptions& opt) {
     diag_session_begin();
     NXLOG_I("runtime", "nxrt starting (ABI %s, session %s)", abi_source(), diag_session_id());
     diag_note_event("runtime", "initialisation started");
+    {
+        // The Windows build links with a 128 MiB main stack (/STACK:134217728). Linux starts with the shell's
+        // soft RLIMIT_STACK (often 8 MiB), so lifted event/cinematic nesting can exhaust it. Raise the soft limit
+        // before any guest code runs; the hard limit, when lower, is left untouched and logged.
+        int64_t mb = config_get_int("threads", "main_stack_mb", 128);
+        if (mb < 1) mb = 128;
+        if (mb > 4096) mb = 4096;
+        const std::size_t want = static_cast<std::size_t>(mb) << 20;
+        std::size_t actual = 0;
+        if (!platform::ensure_main_stack_limit(want, &actual)) {
+            NXLOG_W("runtime", "host main-thread stack: requested %lld MiB, but the system limit is %zu MiB ([threads] main_stack_mb); raise the hard stack limit if deep events fail",
+                    static_cast<long long>(mb), actual == ~std::size_t{0} ? 0 : actual >> 20);
+        } else if (actual != 0) {
+            if (actual == ~std::size_t{0}) NXLOG_I("runtime", "host main-thread stack limit: unlimited");
+            else NXLOG_I("runtime", "host main-thread stack limit: %zu MiB", actual >> 20);
+        }
+    }
     if (opt.load_symbols) {
         size_t n = symbols_load_map();
         NXLOG_I("runtime", "host symbols: %zu from the linker map%s%s", n, n ? " " : " (no map next to the exe or in its PDB's folder: host frames show module+offset only)", n ? symbols_map_path().c_str() : "");

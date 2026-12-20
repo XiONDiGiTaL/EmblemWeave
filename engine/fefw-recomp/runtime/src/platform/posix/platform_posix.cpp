@@ -75,6 +75,28 @@ std::size_t page_size() {
     return p > 0 ? static_cast<std::size_t>(p) : 4096;
 }
 
+bool ensure_main_stack_limit(std::size_t bytes, std::size_t* actual) {
+    if (bytes == 0) bytes = 128ull << 20;
+    rlimit lim{};
+    if (getrlimit(RLIMIT_STACK, &lim) != 0) {
+        if (actual) *actual = 0;
+        return false;
+    }
+    const rlim_t want = static_cast<rlim_t>(bytes);
+    if (lim.rlim_cur != RLIM_INFINITY && lim.rlim_cur < want) {
+        rlimit next = lim;
+        if (lim.rlim_max != RLIM_INFINITY && want > lim.rlim_max) next.rlim_cur = lim.rlim_max;
+        else next.rlim_cur = want;
+        if (setrlimit(RLIMIT_STACK, &next) == 0) {
+            lim.rlim_cur = next.rlim_cur;
+        } else if (getrlimit(RLIMIT_STACK, &lim) != 0) {
+            lim.rlim_cur = 0;
+        }
+    }
+    if (actual) *actual = lim.rlim_cur == RLIM_INFINITY ? ~std::size_t{0} : static_cast<std::size_t>(lim.rlim_cur);
+    return lim.rlim_cur == RLIM_INFINITY || lim.rlim_cur >= want;
+}
+
 // --- threads ----------------------------------------------------------------------------------------------------------
 
 struct Thread {
@@ -87,24 +109,79 @@ struct Thread {
 
 namespace {
 
+constexpr std::size_t kSignalStackBytes = 512 * 1024;
+thread_local void* t_signal_stack_mem = nullptr;
+thread_local bool t_signal_stack_ready = false;
+
+void release_signal_stack() {
+    if (!t_signal_stack_ready) return;
+    if (t_signal_stack_mem != nullptr) {
+        stack_t off{};
+        off.ss_flags = SS_DISABLE;
+        sigaltstack(&off, nullptr);
+        munmap(t_signal_stack_mem, kSignalStackBytes);
+    }
+    t_signal_stack_mem = nullptr;
+    t_signal_stack_ready = false;
+}
+
 void* thread_main(void* p) {
     auto* t = static_cast<Thread*>(p);
 #if defined(__linux__)
     t->tid.store(static_cast<pid_t>(syscall(SYS_gettid)), std::memory_order_release);
     if (t->name) pthread_setname_np(pthread_self(), t->name);
 #endif
+    nxrt::platform::install_signal_stack();
     t->fn(t->arg);
+    release_signal_stack();
     return nullptr;
 }
 
 }  // namespace
 
-Thread* thread_start(const char* name, ThreadFn fn, void* arg) {
+void install_signal_stack() {
+    if (t_signal_stack_ready) return;
+    stack_t current{};
+    if (sigaltstack(nullptr, &current) == 0 && current.ss_sp != nullptr && (current.ss_flags & SS_DISABLE) == 0) {
+        // Another layer already owns this thread's alternate stack; do not replace or free it.
+        t_signal_stack_ready = true;
+        return;
+    }
+    void* mem = mmap(nullptr, kSignalStackBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) return;
+    stack_t ss{};
+    ss.ss_sp = mem;
+    ss.ss_size = kSignalStackBytes;
+    ss.ss_flags = 0;
+    if (sigaltstack(&ss, nullptr) != 0) {
+        munmap(mem, kSignalStackBytes);
+        return;
+    }
+    t_signal_stack_mem = mem;
+    t_signal_stack_ready = true;
+}
+
+Thread* thread_start(const char* name, ThreadFn fn, void* arg, std::size_t stack_bytes) {
     auto* t = new Thread;
     t->name = name;
     t->fn = fn;
     t->arg = arg;
-    if (pthread_create(&t->thread, nullptr, &thread_main, t) != 0) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    if (stack_bytes > 0) {
+        std::size_t size = stack_bytes;
+#if defined(PTHREAD_STACK_MIN)
+        if (size < static_cast<std::size_t>(PTHREAD_STACK_MIN)) size = static_cast<std::size_t>(PTHREAD_STACK_MIN);
+#endif
+        if (pthread_attr_setstacksize(&attr, size) != 0) {
+            pthread_attr_destroy(&attr);
+            delete t;
+            return nullptr;
+        }
+    }
+    const int rc = pthread_create(&t->thread, &attr, &thread_main, t);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
         delete t;
         return nullptr;
     }
@@ -787,8 +864,18 @@ void sigsegv_handler(int sig, siginfo_t* info, void* uc) {
     (void)uc;
 #endif
     if (g_page_fault_handler && g_page_fault_handler(addr, kind)) return;   // the handler made the page accessible
-    // Nothing made the page accessible. Returning would re-execute the faulting instruction forever, so restore the
-    // default action and take the fault again: the process dies with a real SIGSEGV and a crash report.
+    // Nothing made the page accessible. Chain to the handler that was installed before the page-fault handler
+    // (normally the runtime crash reporter in diag_posix) with the original siginfo and context, so it still sees
+    // the fault address, instruction pointer and guest registers. Calling it directly avoids losing the fault
+    // address through raise(SIGSEGV). If it returns (a plain user handler), restore the default action and take
+    // the fault again so the process still ends with a real SIGSEGV.
+    const struct sigaction prev = g_old_sigsegv;
+    const bool custom = (prev.sa_flags & SA_SIGINFO) ? prev.sa_sigaction != nullptr
+                                                     : (prev.sa_handler != SIG_DFL && prev.sa_handler != SIG_IGN);
+    if (custom) {
+        if (prev.sa_flags & SA_SIGINFO) prev.sa_sigaction(sig, info, uc);
+        else prev.sa_handler(sig);
+    }
     struct sigaction dfl{};
     dfl.sa_handler = SIG_DFL;
     sigemptyset(&dfl.sa_mask);

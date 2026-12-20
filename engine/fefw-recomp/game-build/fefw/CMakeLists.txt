@@ -138,7 +138,9 @@ if(MSVC)
     target_link_options(fefw PRIVATE /MAP /STACK:134217728 /HIGHENTROPYVA:NO /DEBUG /MANIFEST:NO /OPT:REF /OPT:ICF)
 elseif(UNIX)
     # The lift reserves fixed guest ranges; keep all host pages executable-free and make the binary relocatable without a
-    # prelink step. The 128 MiB guest main stack is created by the runtime at run time, not by the ELF loader.
+    # prelink step. The guest main stack is a guest-memory region; the host main stack limit is raised at runtime from
+    # [threads] main_stack_mb (default 128 MiB, matching the Windows /STACK reserve), and worker stacks come from
+    # [threads] host_stack_mb.
     target_link_options(fefw PRIVATE "-Wl,-z,noexecstack")
 endif()
 

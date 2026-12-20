@@ -61,6 +61,15 @@ void ensure_thread_list_lock() {
 
 uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
+// Host stack reservation for a guest thread. Lifted code nests deeply during events and cinematics; the
+// Windows build always reserved 64 MiB per guest thread, and the POSIX backend must ask for the same.
+std::size_t host_stack_bytes() {
+    int64_t mb = config_get_int("threads", "host_stack_mb", 64);
+    if (mb < 1) mb = 64;
+    if (mb > 2048) mb = 2048;
+    return static_cast<std::size_t>(mb) << 20;
+}
+
 }  // namespace thread_detail
 
 // Public API
@@ -173,7 +182,7 @@ uint32_t thread_start(uint32_t handle) {
         if (already) return kInvalidState;
     }
     auto* box = new std::shared_ptr<KThread>(t);
-    t->host_thread = nxrt::platform::thread_start(t->name.c_str(), host_thread_main, box);
+    t->host_thread = nxrt::platform::thread_start(t->name.c_str(), host_thread_main, box, thread_detail::host_stack_bytes());
     if (!t->host_thread) {
         NXLOG_E("thread", "thread_start failed for %s", t->name.c_str());
         delete box;

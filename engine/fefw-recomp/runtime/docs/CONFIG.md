@@ -111,7 +111,8 @@ Rules:
 | `process` | `system_resource_size` | `0` | `NXRT_PROCESS_SYSTEM_RESOURCE_SIZE` | `src/kernel/svc_info.cpp` | Value returned by GetInfo SystemResourceSize. |
 | `process` | `program_id` | `0` | `NXRT_PROCESS_PROGRAM_ID` | `src/kernel/svc_info.cpp` | Value returned by GetInfo ProgramId. |
 | `process` | `pid` | `0x51` | `NXRT_PROCESS_PID` | `src/kernel/svc_info.cpp` | Process id returned by GetProcessId. The InitialProcessIdRange query uses the built-in `0x51` and ignores this key. |
-| `threads` | `host_stack_mb` | `64` | `NXRT_THREADS_HOST_STACK_MB` | `src/kernel/thread.cpp` | Host stack reservation per guest thread, in MiB. Values below 1: 64. |
+| `threads` | `host_stack_mb` | `64` | `NXRT_THREADS_HOST_STACK_MB` | `src/kernel/thread.cpp` | Host stack reservation per guest thread, in MiB. Values below 1: 64; values above 2048 are clamped to 2048. On POSIX this is the pthread stack size for each guest thread; on Windows it is the `_beginthreadex` stack reserve. |
+| `threads` | `main_stack_mb` | `128` | `NXRT_THREADS_MAIN_STACK_MB` | `src/core/runtime.cpp` | Host main-thread stack limit requested at runtime, in MiB. Values below 1: 128; values above 4096 are clamped to 4096. On POSIX the runtime raises the soft `RLIMIT_STACK` up to this value (the hard limit cannot be exceeded; a lower hard limit is logged and left unchanged). On Windows the stack reserve is fixed at link time (`/STACK:134217728` for fefw) and this runtime call is a no-op. |
 | `eh` | `call_what` | `true` | `NXRT_EH_CALL_WHAT` | `src/eh/unwind.cpp` | The uncaught-exception report calls `what()` of exception types derived from `std::exception` (a guest call). `false` prints the type only. |
 | `gfx` | `gpu` | empty | `NXRT_GFX_GPU` | `src/gfx/vk_device.cpp` | Vulkan device override: `discrete`, `integrated`, an index from the logged GPU list, or part of the device name. The launcher writes the full name of the adapter chosen in **Graphics > GPU**, which the engine matches case-insensitively, so the choice is independent of enumeration order. Empty: the discrete GPU with the most video memory, else integrated. A value that matches nothing is logged and the default is used. |
 | `gfx` | `validation` | `true` in debug builds, `false` otherwise | `NXRT_GFX_VALIDATION` | `src/gfx/vk_device.cpp` | Load VK_LAYER_KHRONOS_validation (with synchronization validation) and count what it reports. Needs the Vulkan SDK; without the layer a warning is logged and the run goes on. |
@@ -748,6 +749,7 @@ program_id = 0
 
 [threads]
 host_stack_mb = 64
+main_stack_mb = 128
 [am]
 ; resolution =  (empty: the default for the operation mode, see CONFIG.md)
 operation_mode = docked
