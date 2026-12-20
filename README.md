@@ -167,6 +167,7 @@ EmblemWeave contains no game code, no game assets, no firmware and no keys, and 
 | [zbic](https://github.com/kinnay/zbic) | ZBIC decoding. |
 | [RenHDrum](https://github.com/trzz1214/RenHDrum) | HD Rumble by trzz1214 (Three-Dola). |
 | [ReShade](https://github.com/crosire/reshade) | Post-processing injector. |
+| [MAKO](https://github.com/eugeniosegala/MAKO) | Spatial upscaling algorithm by Eugenio Segala and contributors, adapted as EmblemWeave’s Vulkan compute upscaler. |
 | [GameBanana](https://gamebanana.com/mods/games/26274) | Mod discovery and hosting. |
 
 
