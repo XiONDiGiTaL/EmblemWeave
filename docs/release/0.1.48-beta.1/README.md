@@ -5,51 +5,51 @@ publish or draft Windows `0.1.48`.
 
 - Tag: `v0.1.48-beta.1` -> `7995180dc331718bf22084011ccebf0c21f3648a` (initial release record; the tag is not moved)
 - Current asset build, launcher and release-manifest source commit:
-  `7dabed7c45c7d595aec5867e032e21ea762c8f11` (`main`; clean working tree for the launcher's sources when packaged).
-  The assets were rebuilt and re-uploaded with the same version; the tag stays on the earlier commit because
-  published tags are not force-pushed. On 2026-12-19 after the appimage.github.io catalog test (PR #13993), the
-  AppImage was rebuilt and re-uploaded as `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` (the old `-Linux-x64` asset
-  was removed): the desktop entry now uses `Version=1.0` (`desktop-file-validate` 0.26 rejected `Version=1.5`), the
-  launcher was relinked against a glibc 2.31 sysroot so it needs only `GLIBC_2.30` instead of `GLIBC_2.43`, and
-  `recomplauncher.json` names the new AppImage. A first retest then failed at startup because the bundled Arch
-  `libgcc_s.so.1` required `GLIBC_ABI_DT_RELR` (glibc 2.36+), which Ubuntu 22.04's glibc 2.35 lacks; the AppImage
-  was repacked again without bundling `libgcc_s.so.1`. A second retest then failed because Ubuntu 22.04 has no
-  `libxkbcommon-x11`; `tools/package_appimage.py` now accepts `--runtime-libs DIR`, and the rebuild bundles Debian
-  bullseye copies of `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, `libxcb-xkb.so.1`, `libxcb.so.1`, `libXau.so.6`,
-  `libXdmcp.so.6`, `libbsd.so.0` and `libmd.so.0`. A third retest reached OpenGL setup but Mesa's software driver
-  could not load because the bundled Arch `libstdc++.so.6` requires `GLIBC_2.38`; the final rebuild bundles no host
-  runtime library and leaves `libstdc++.so.6` to the host, like `libgcc_s.so.1`. A fourth `/retest` of the
-  `a4b5e594...` AppImage passed (run `50540582362`; labels `screenshot-ok` and `auto-discovered`). After an audit
-  removed dead host-library bundling code and the unused `usr/lib/x86_64-linux-gnu` AppRun search path, the
-  AppImage was repacked as `d441fee3...`; a fifth `/retest` of this final AppImage passed (run `50541343815`). The
-  tarball, engine and manifest archive pin are unchanged.
+  `a27486f77fd337e46e66900f461f1365ece7b9ce` (`main`; parent `47dc008b`; clean working tree for the launcher's
+  sources when packaged). This update-channel rebuild adds the `a27486f7` beta feed and saved-channel migration fix
+  (`fix(updates): follow the GitHub releases feed on beta builds`), rebuilds both launchers, the staged folder,
+  tarball, unpacked AppDir and AppImage, and refreshes `release-manifest-linux.json`, this report and
+  `SHA256SUMS` under the same version and with the same engine. The tag stays on its earlier commit because
+  published tags are not force-pushed. Earlier on 2026-12-19 the catalog rebuild (PR #13993) renamed the AppImage
+  to `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`, fixed the desktop entry, relinked the AppImage launcher for glibc
+  2.30+, and passed the fifth appimage.github.io `/retest` (run `50541343815`) as `d441fee3...`; those packaging
+  settings (pinned `appimagetool` and type-2 runtime, `Version=1.0`, glibc 2.30 launcher and the eight bundled X11
+  keyboard libraries) are retained in this rebuild. The earlier update-guidance rebuild (`9cf67256`) repackaged the
+  AppImage with updated `tools/package_appimage.py` (working-tree change) to embed AppImageUpdate update information
+  and produce the `.zsync` sidecar; this rebuild keeps that metadata. The current AppImage is the `d66e...` file
+  below.
 - PR integration in this build: local merge commits `d7932707` (PR #176), `e09113a8` (PR #174) and `479a0299`
-  (PR #175) are ancestors of `7dabed7c`; `8dc6e64c` carries the main Linux audit fixes, `14aa02c7` the follow-up
-  audit fixes and `7dabed7c` the launcher fixes found by the Linux CI test run, all listed below.
-- Native engine: rebuilt from the current `engine/fefw-recomp` sources (including PR #174, PR #175, the POSIX
-  crash-report change and the Vulkan device-lost fallback), 194,556,192 bytes, ELF x86-64 PIE, BuildID
-  `07d21d1e846ed801b1c85c8ab71595513cb69005`, SHA-256
+  (PR #175) are ancestors of `9cf67256` and `a27486f7`; `8dc6e64c` carries the main Linux audit fixes, `14aa02c7`
+  the follow-up audit fixes, `7dabed7c` the launcher fixes found by the Linux CI test run, `9cf67256` the
+  AppImage/AppDir update-guidance fixes, and `a27486f7` the beta releases-feed and saved-channel migration fix, all
+  listed below.
+- Native engine: unchanged from the prior rebuild, built from the current `engine/fefw-recomp` sources (including
+  PR #174, PR #175, the POSIX crash-report change and the Vulkan device-lost fallback), 194,556,192 bytes, ELF
+  x86-64 PIE, BuildID `07d21d1e846ed801b1c85c8ab71595513cb69005`, SHA-256
   `f54ea36ea5167dff9547aa4a5091c43c9a8cf2934dc27cad6a2d3a61e5c9c4d6`. `fefw.sites` (11,690 bytes, SHA-256
   `cd0c899d427be5ce60554e19f6be078ed015a29aedf20b8ffe71617ca40fb6ac`) ships beside it.
-- Release launcher (tarball): built from `7dabed7c`, 68,371,608 bytes, SHA-256
-  `2568dbc215c42bf700a18e8853519a66917dbdfa2cc16b5ad881f025a65affb1`.
-- AppImage launcher (relinked for the catalog test, same `7dabed7c` commit stamp): 68,372,416 bytes, SHA-256
-  `b0a30387efbf170f214187e3e859e92aac7b352ed584fc032027813bfcc59f81`, maximum required glibc symbol
+- Release launcher (staged folder and tarball): built normally from `a27486f7`, 68,393,240 bytes, SHA-256
+  `f4610812cc4ac0febfe5efaa1aabdcbfb80e98c0fcde311b5d642bcda2b98892`.
+- AppImage and AppDir launcher (relinked for glibc 2.30 compatibility, same `a27486f7` commit stamp): 68,399,712
+  bytes, SHA-256 `5f6ede4dcb921ad90a47b5f3332fbb49458211e103bd66bf1cfa01896a20632c`, maximum required glibc symbol
   `GLIBC_2.30`.
 
 ## Assets
 
 | Asset | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | 207,231,480 | `d441fee3895c16cb4983e680a9429871d508b4462ee976c649161fe4c31bc441` |
-| `EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz` | 218,336,374 | `3319ed5fae724ac49b1af831e1f3526c5bdf6090c7063c64366402b48e0feda5` |
-| `release-manifest-linux.json` | 2,012 | `7bf0f9fe521beee4b04b5715824150aec45bdd6476131bd4361011af63851ae9` |
+| `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` | 207,247,864 | `d66e27fee99c5bc2ca6f5919d0021de749f0e4531d5b3a98f975288e21c9fc39` |
+| `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage.zsync` | 354,442 | `3bde7b2f215fb0fc4df75920db3b2ef21d81d18118c936a733b89bca3cfe882d` |
+| `EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz` | 218,348,229 | `3c205324f5ccca0b42bd9bc49b1cf298b7bca86afa93ad7ed5a9b0681aa16861` |
+| `release-manifest-linux.json` | 2,323 | `04a697b05e7717fd4a3f17726db2cbe94f30b9993aeb53508a08295ef8661c04` |
 | `recomplauncher.json` | 3,889 | `711832653f0c345c1bf896100b5ac69c673643f00d2d2602f7446d1f2b7dd363` |
 
-`SHA256SUMS` lists every uploaded asset except itself, including the dependency documentation and this verification
-report. `release-manifest-linux.json` pins both the tarball (`archive`) and AppImage (`appimage`), with the launcher
-commit `7dabed7c45c7d595aec5867e032e21ea762c8f11` and the hashes of the eight bundled X11 keyboard runtime
-libraries.
+`SHA256SUMS` lists every uploaded asset except itself, including the AppImage `.zsync` sidecar, the dependency
+documentation and this verification report. `release-manifest-linux.json` pins both the tarball (`archive`) and
+AppImage (`appimage`), with the launcher commit `a27486f77fd337e46e66900f461f1365ece7b9ce`, the hashes of the eight
+bundled X11 keyboard runtime libraries, the embedded `update_information`, and the `.zsync` name, size and SHA-256.
+The `.zsync` file is generated locally beside the AppImage and must be uploaded to the GitHub release with it for
+AppImageUpdate to find the update; no upload was done in this pass.
 
 ## Packaging and environment
 
@@ -59,7 +59,7 @@ libraries.
   at the lifted libraries in `/home/xiondigital/ew-0147/nx2`, `-DFEFW_CPU_VARIANT=fma`, `NXRT_BUILD_GFX=ON`,
   `NXRT_ASTC2BC7=ON`, NIS/MAKO/FSR2/DLSS/XeSS off, `NXRT_DAV1D=OFF`, `NXRT_LIBVPX=OFF`, ccache wrappers. Ninja
   finished the 673-step runtime/library build, exit 0, plus a 4-step incremental rebuild of `vk_renderer.cpp` for
-  commit `14aa02c7` (unchanged by the launcher-only `7dabed7c`). Engine `NEEDED`: `libm.so.6`, `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so.6`. The engine source
+  commit `14aa02c7` (unchanged by the later launcher-only work in `7dabed7c`, `9cf67256` and `a27486f7`). Engine `NEEDED`: `libm.so.6`, `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so.6`. The engine source
   includes the merged PR #174 and #175 runtime changes, the POSIX crash-report default and the device-lost fallback.
 - Runtime test build: fresh CMake/Ninja build in `/tmp/ew-rt-tests` with clang, ccache, `NXRT_BUILD_TESTS=ON`,
   `NXRT_BUILD_GFX=ON`, `NXRT_GAMES=fefw`, ASTC2BC7 on and the four optional upscalers/dav1d/libvpx off; exit 0.
@@ -75,7 +75,7 @@ libraries.
   `usr/share/icons/hicolor/256x256/apps/emblemweave.png`. Only the X11 keyboard runtime libraries are bundled;
   `libstdc++.so.6`, `libgcc_s.so.1` and the other runtime libraries come from the host. A scan refuses any absolute
   or escaping symlink in the AppDir. The engine tree in the AppDir includes `fefw.sites` next to `fefw`.
-- AppImage catalog rebuild (PR #13993): the AppDir was rebuilt from the existing staged release with the fixed
+- Earlier AppImage catalog rebuild (PR #13993, commit `7dabed7c`): the AppDir was rebuilt from the existing staged release with the fixed
   desktop entry and the relinked launcher, the AppImage was repacked with the same pinned `appimagetool` and
   type-2 runtime, and `recomplauncher.json` was updated to `EmblemWeave-x86_64.AppImage`. The AppImage is now
   named `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` per the catalog naming rule (no `Linux` in the AppImage file
@@ -95,12 +95,35 @@ libraries.
   host-library code, the `ldd`-based helper and two tautological tests, and dropped the unused
   `usr/lib/x86_64-linux-gnu` entry from AppRun's `LD_LIBRARY_PATH`; the AppImage was repacked with the same size
   and SHA-256 `d441fee3...`. The tarball and engine were not rebuilt.
+- Update-channel rebuild (`a27486f7`): the normal release launcher and the glibc-2.30 AppImage/AppDir launcher
+  were built from the clean committed source and packaged with `package_linux.py` and `package_appimage.py` using
+  the same engine, pinned `appimagetool`/type-2 runtime and `--runtime-libs /tmp/ew-extralibs/lib`. The refreshed
+  `release-manifest-linux.json` names commit `a27486f7...` (`dirty: false`) with tarball SHA-256 `3c205324...` and
+  AppImage SHA-256 `d66e27fe...`; the bundled library hashes are unchanged. The AppImage embeds
+  `gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync` and its `.zsync`
+  sidecar is 354,442 bytes, SHA-256 `3bde7b2f...`, with `Length` 207,247,864 and matching SHA-1
+  `877a745f4de2a82fffc211559d873e1a99c0d477`. The manifest's `dirty: false` records the clean launcher source check;
+  the AppImageUpdate work in `tools/package_appimage.py` and `tools/tests/test_package_appimage.py` remains an
+  uncommitted working-tree change outside the launcher sources. The engine binary and `fefw.sites` are unchanged.
+- Earlier update-guidance rebuild (`9cf67256`): the normal release launcher was built from the clean committed source and
+  packaged with `package_linux.py` for the staged folder and tarball. The AppImage/AppDir launcher was built from
+  the same commit with the existing Debian bullseye glibc 2.31 sysroot and packaged with `package_appimage.py`
+  using the same pinned `appimagetool`, type-2 runtime and `--runtime-libs /tmp/ew-extralibs/lib`. The refreshed
+  `release-manifest-linux.json` names commit `9cf67256...` (`dirty: false`) and the new tarball and AppImage hashes;
+  the bundled library hashes are unchanged. The engine binary and `fefw.sites` are unchanged.
+- Earlier update-guidance rebuild (`9cf67256`) AppImageUpdate metadata: `tools/package_appimage.py` now embeds
+  `gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync` with `appimagetool -u`,
+  runs the tool from the output folder so appimagetool writes the `.zsync` sidecar beside the AppImage, and verifies
+  the ELF `.upd_info` string plus the `.zsync` filename, length, URL and SHA-1. The manifest records the update
+  information and sidecar hash. The AppImage was rebuilt from the same staged launcher and engine: 207,211,000 bytes,
+  SHA-256 `c510c557...`; the `.zsync` is 354,379 bytes, SHA-256 `63e4c2a9...`. `latest-all` lets this beta copy find
+  newer betas and the stable release that replaces them. `--update-information ""` omits the feed.
 - Tarball: 1,818 files, 222 directories inside the prefix; carries `recomplauncher.json`,
   `engine/fefw-recomp/wheels` with `SHA256SUMS` for capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1, zstandard 0.26.0
   (cp314), desktop files, `README-LINUX.txt` (diagnostics paths corrected for `RECOMPLAUNCHER_DATA` / `data/` /
   `~/.config/EmblemWeave`), `fefw.sites` beside the engine, the engine sources (including
   `runtime/tests/test_posix_crash.cpp`) and the build trees under `engine/fefw-recomp`. `tools/verify_archive.py`
-  passed against the launcher stamp `7dabed7c45c7d595aec5867e032e21ea762c8f11`, and packaging refuses a native package
+  passed against the launcher stamp `a27486f77fd337e46e66900f461f1365ece7b9ce`, and packaging refuses a native package
   without the hook-site list.
   A fresh extracted copy becomes portable on first run (`portable.txt` and `data/` beside the launcher).
 
@@ -108,8 +131,26 @@ libraries.
 
 | Check | Result |
 | --- | --- |
-| `cargo fmt --all -- --check` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 (rechecked on `a27486f7`) |
+| Update-channel rebuild (`a27486f7`): normal launcher build | `cargo build -p emblemweave --release --bin EmblemWeave` exit 0; pre-existing warnings only; binary stamp `ew-build-commit:a27486f77fd337e46e66900f461f1365ece7b9ce`, 68,393,240 bytes, SHA-256 `f4610812cc4ac0febfe5efaa1aabdcbfb80e98c0fcde311b5d642bcda2b98892`; staged in the tarball and unpacked staged folder |
+| Update-channel rebuild (`a27486f7`): AppImage/AppDir launcher build | `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/tmp/ew-link-oldglibc.sh cargo build -p emblemweave --release --bin EmblemWeave --target x86_64-unknown-linux-gnu` exit 0; binary stamp `a27486f7...`, 68,399,712 bytes, SHA-256 `5f6ede4dcb921ad90a47b5f3332fbb49458211e103bd66bf1cfa01896a20632c`, maximum undefined `GLIBC_2.30`; used in the AppDir and AppImage |
+| Update-channel rebuild (`a27486f7`): focused launcher tests | `cargo test -p emblemweave --release --bin EmblemWeave update` 99 passed, 0 failed, 3 ignored (includes `config::tests::update_channel_defaults_to_the_build_channel_and_keeps_a_saved_choice` and `updater::tests::the_release_feed_respects_the_stable_and_beta_channels`); `config::tests::an_old_beta_config_moves_to_the_beta_channel_but_a_chosen_opt_out_is_kept` 1 passed; the release-feed channel test reran 1 passed |
+| Update-channel rebuild (`a27486f7`): staged folder, tarball and manifest | `python3 tools/package_linux.py --version 0.1.48-beta.1 --launcher target/release/EmblemWeave --engine engine/fefw-recomp --native --lifter-wheels /home/xiondigital/ew-0147/wheels --out-dir target/pkg-linux --manifest target/pkg-linux/release-manifest-linux.json` exit 0; archive verified with 1,818 files; manifest written with commit `a27486f7...` (dirty false) and tarball SHA-256 `3c205324...`; `verify_archive.py --expect-commit a27486f7...` ok, 1,818 files in 223 folders, launcher built from `a27486f7...` |
+| Update-channel rebuild (`a27486f7`): AppDir and AppImage | `python3 tools/package_linux.py --stage-only --version 0.1.48-beta.1 --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave --engine engine/fefw-recomp --native --lifter-wheels /home/xiondigital/ew-0147/wheels --out-dir target/ew-appimage-stage-a27486f7` exit 0, then `python3 tools/package_appimage.py --stage target/ew-appimage-stage-a27486f7/EmblemWeave-v0.1.48-beta.1-linux-x64 --version 0.1.48-beta.1 --out-dir target/pkg-linux --runtime-libs /tmp/ew-extralibs/lib --manifest target/pkg-linux/release-manifest-linux.json --appimagetool target/appimage-tools/appimagetool-x86_64.AppImage --runtime target/appimage-tools/runtime-x86_64` exit 0; internal check `{"extracted_runs": true, "version": "0.1.48-beta.1", "appimage_unset": true, "moved_folder_runs": true}`; final AppImage SHA-256 `d66e27fe...`, 207,247,864 bytes |
+| Update-channel rebuild (`a27486f7`): release checks and metadata | `tools/check_linux_release.py --manifest target/pkg-linux/release-manifest-linux.json --archive EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz --sha256 3c205324... --commit a27486f7...` exit 0; `desktop-file-validate target/pkg-linux/EmblemWeave-v0.1.48-beta.1.AppDir/emblemweave.desktop` exit 0; AppDir and tarball `--version` printed `EmblemWeave 0.1.48-beta.1 (linux-x64)`, AppImage direct `--version` printed the same, AppDir launcher SHA-256 `5f6ede4d...`; engine `fefw` SHA-256 `f54ea36e...` and `fefw.sites` unchanged; `readelf -p .upd_info` shows `gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync`; `.zsync` is 354,442 bytes, SHA-256 `3bde7b2f...`, with `Filename` matching the AppImage, `Length` 207,247,864 and matching SHA-1; `python3 -m unittest tools.tests.test_package_appimage` 12/12 passed; `release_sums.py verify` passed after refresh |
+| Update-channel rebuild (`a27486f7`): live GitHub feed and saved-channel migration GUI check | Packaged AppDir, AppImage and tarball launcher ran on local X11 with fresh XDG directories and `EMBLEMWAVE_RELEASES_API` unset (live GitHub releases API: `v0.1.48-beta.1` prerelease, `v0.1.47` stable, no `0.2.0`). Screenshots of About > Updates showed header `UPDATE latest`, `You are on the newest release`, `No newer release than this build was found (newest checked: v0.1.48-beta.1)`, no `0.2.0` update, and `Include beta and prerelease updates` on. A beta config saved with `"prerelease": false` and no `prerelease_chosen` marker (copied fixture, AppDir run) opened with the same result and toggle on, so it moved to the beta channel. Screenshot mode skips config writes and the exit save, so the copied fixture file still shows `"prerelease": false` and no marker afterward; persistence is covered by unit tests, not a normal GUI save/reload. Screenshots are under `/tmp/ew-live-a27486f7/`; the run did not click through other controls. |
+| **Earlier update-guidance rebuild (`9cf67256`; kept as history)** | **The rows below record the earlier `9cf67256` update-guidance rebuild; current-artifact results are in the rows above.** |
+| `cargo fmt --all -- --check` | exit 0 (rechecked on `9cf67256`) |
+| Update-guidance rebuild (`9cf67256`): normal launcher build | `cargo build -p emblemweave --release --bin EmblemWeave` exit 0; pre-existing warnings only; binary stamp `ew-build-commit:9cf67256f8ab2b9e70fc6512074c774655fb114f`, 68,380,376 bytes, SHA-256 `7115dba5d7163889a010f2bc6fb763f57373015131a9681d38a599774a3f2c41`; staged in the tarball and unpacked staged folder |
+| Update-guidance rebuild (`9cf67256`): AppImage/AppDir launcher build | `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/tmp/ew-link-oldglibc.sh cargo build -p emblemweave --release --bin EmblemWeave --target x86_64-unknown-linux-gnu` exit 0; binary stamp `9cf67256...`, 68,386,848 bytes, SHA-256 `6d496b91a37295aede9ff6eca0f20599c3a908725801f0fd7db61d4507df4324`, maximum undefined `GLIBC_2.30`; used in the AppDir and AppImage |
+| Update-guidance rebuild (`9cf67256`): focused launcher tests | `cargo test -p emblemweave --release --bin EmblemWeave update` 94 passed, 0 failed, 3 ignored (includes `pages::setup::tests::an_unsupported_copy_is_not_told_to_use_in_place_update_controls`, `shell::tests::a_ready_update_chip_opens_the_about_update_card`, `tests::an_unsupported_copy_gets_a_plain_update_toast_without_the_install_action` and `tests::a_ready_update_toast_offers_install_only_with_an_asset_and_supported_install`); `every_shipped_catalog_covers_the_shared_ui` 1 passed |
+| Update-guidance rebuild (`9cf67256`): staged folder, tarball and manifest | `python3 tools/package_linux.py --version 0.1.48-beta.1 --launcher target/release/EmblemWeave --engine engine/fefw-recomp --native --lifter-wheels /home/xiondigital/ew-0147/wheels --out-dir target/pkg-linux` exit 0; archive verified with 1,818 files; manifest written with commit `9cf67256...` (dirty false) and tarball SHA-256 `463d4af5...`; `verify_archive.py --expect-commit 9cf67256...` ok, 1,818 files in 223 folders, launcher built from `9cf67256...` |
+| Update-guidance rebuild (`9cf67256`): AppDir and AppImage | `python3 tools/package_appimage.py --stage target/ew-appimage-stage-9cf67256 --version 0.1.48-beta.1 --out-dir target/pkg-linux --runtime-libs /tmp/ew-extralibs/lib --manifest target/pkg-linux/release-manifest-linux.json --appimagetool target/appimage-tools/appimagetool-x86_64.AppImage --runtime target/appimage-tools/runtime-x86_64` exit 0; internal check `{"extracted_runs": true, "version": "0.1.48-beta.1", "appimage_unset": true, "moved_folder_runs": true}`; final AppImage SHA-256 `88f432f6...`, 207,211,000 bytes |
+| Update-guidance rebuild (`9cf67256`): release checks and metadata | `tools/check_linux_release.py --manifest target/pkg-linux/release-manifest-linux.json --archive EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz --sha256 463d4af5... --commit 9cf67256...` exit 0; `desktop-file-validate target/pkg-linux/EmblemWeave-v0.1.48-beta.1.AppDir/emblemweave.desktop` exit 0; extracted AppImage moved folder `AppRun --version` printed `EmblemWeave 0.1.48-beta.1 (linux-x64)`, launcher SHA-256 `6d496b91...`, engine `fefw` SHA-256 `f54ea36e...` and `fefw.sites` present; `release_sums.py verify` passed after refresh |
+| AppImageUpdate metadata rebuild (`9cf67256` launcher): package, ELF and sidecar | `python3 tools/package_appimage.py --stage ... --version 0.1.48-beta.1 --out-dir target/pkg-linux --runtime-libs /tmp/ew-extralibs/lib --manifest target/pkg-linux/release-manifest-linux.json --appimagetool ... --runtime ...` exit 0; internal check `{"extracted_runs": true, "version": "0.1.48-beta.1", "appimage_unset": true, "moved_folder_runs": true}`; `readelf -p .upd_info` shows `gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync`; `.zsync` is 354,379 bytes, SHA-256 `63e4c2a9...`, with `Filename` matching the AppImage, `Length` 207,211,000 and matching SHA-1; `python3 -m unittest tools.tests.test_package_appimage` 12/12 passed (includes update-information, ELF reader, zsync sidecar and manifest tests); `release_sums.py verify` passed with 7 entries |
+| Update-guidance rebuild (`9cf67256`): live GUI check on mounted AppImage and unpacked AppDir | Both launched on local X11 with fresh XDG directories and a local mock release API (`EMBLEMWAVE_RELEASES_API`, fake test tag `v0.2.0`, not a real release; recognized `-linux-x64.tar.gz` asset). Overview showed the ready `UPDATE v0.2.0` chip; the 5-second toast read `EmblemWeave v0.2.0 is available; open About > Updates to update this copy` with no `Update now` action. A synthetic X11 click on the UPDATE chip opened About (ABOUT highlighted) on both copies. The click opened About at its top; the Updates card below was not scrolled into view. This was a mock feed, not the live GitHub API; screenshots are under `/tmp/ew-verify-9cf/` |
 | `cargo clippy -p emblemweave --all-targets --locked -- -D clippy::suspicious -D clippy::perf` | exit 0 after fixing the two clippy errors (`large_enum_variant` on the mods `Step` payload, `double_ended_iterator_last` in `vk_layer_download`) |
+| **Earlier build checks (before the `9cf67256` update-guidance rebuild; kept as history)** | **The rows below record the earlier `7dabed7c` rebuild and checks; current-artifact results are in the rows above.** |
 | `cargo build -p emblemweave --release --bin EmblemWeave` | exit 0; pre-existing warnings only; binary stamp `ew-build-commit:7dabed7c45c7d595aec5867e032e21ea762c8f11`, 68,371,608 bytes, SHA-256 `2568dbc215c42bf700a18e8853519a66917dbdfa2cc16b5ad881f025a65affb1` |
 | Full `cargo test -p emblemweave --release --bin EmblemWeave` | 1,380+ passed; the Linux CI failures were fixed and rerun with the focused tests below. In this local checkout the two `pages::trinity` tests fail only because the separate Trinity checkout is absent; the earlier CI run showed those two passing. |
 | Focused launcher tests (`build_notes::tests::the_running_launcher_finds_its_own_shipped_notes`, `engine::tests::stale_paths_from_a_moved_install_are_repaired_before_play`, `engine::tests::valid_custom_paths_are_preserved_while_stale_paths_are_repaired`) | 1/1, 1/1 and 1/1 passed after `7dabed7c` |
@@ -145,7 +186,24 @@ libraries.
 | Terminal windows | No terminal emulator command exists in `apps/emblemweave/src` (no `xterm`/`gnome-terminal`/`konsole`); packaged desktop entry has `Terminal=false`; dependency, update and build child processes run directly with captured output |
 | Earlier checks on unchanged paths (launcher commits `84c7f583`, `da6e3a91`, before this build) | Tampered bundled wheel refused with no staging left; offline install with dead proxies left `{data}/tools` empty; failed repair kept the previous `pyenv`; AppImage mounted/unpacked self-update guard covered by unit and shell tests; install lock refusal verified live; no package was installed as root |
 
-### Defects found and fixed in this build (`8dc6e64c`, `14aa02c7` and `7dabed7c`)
+### Defects found and fixed in this build (`8dc6e64c`, `14aa02c7`, `7dabed7c`, `9cf67256` and `a27486f7`)
+
+- **Beta builds stayed on the stable release and kept an old stable-looking saved setting (`a27486f7`).** A
+  prerelease build now follows the GitHub releases list by default: it can see newer betas and the stable release
+  that replaces them, while stable builds request only the latest stable release. A stable-only release list is
+  filtered out for beta builds, and a saved config from an earlier beta with `prerelease: false` and no
+  `prerelease_chosen` marker is migrated once to the beta channel; a saved toggle choice after that is kept.
+  Covered by `config::tests::update_channel_defaults_to_the_build_channel_and_keeps_a_saved_choice`,
+  `config::tests::an_old_beta_config_moves_to_the_beta_channel_but_a_chosen_opt_out_is_kept`,
+  `updater::tests::the_release_feed_respects_the_stable_and_beta_channels`, and the live packaged GUI check above.
+
+- **Update guidance on AppImage and AppDir copies (`9cf67256`).** On a mounted AppImage or unpacked AppDir, the
+  in-place updater cannot replace the running copy. The ready-update toast now reads `EmblemWeave <version> is
+  available; open About > Updates to update this copy` and has no `Update now` action for these copies; the UPDATE
+  chip opens About; and Game Setup explains that this copy cannot update itself in place and points to
+  About > Updates for the manual download. The same guidance applies to installs without a matching release asset.
+  Unit tests cover the chip target, toast policy, Game Setup guidance and all nine locale catalogs; live X11 checks
+  on the rebuilt AppImage and unpacked AppDir confirmed the toast and About navigation.
 
 - **Missing `fefw.sites` in the package.** The previous engine rebuild left `fefw.sites` out of the release folder,
   so the packaged engine logged `mods: no fefw.sites next to the exe: hooks of code mods are not checked against this
@@ -204,10 +262,19 @@ rows and install lock).
   benchmark was run. The measurable fixes in this build are correctness/robustness (missing hook-site validation,
   cancellation, crash-report destination, valid custom Linux cache preservation, prerelease changelog lookup) and
   a small package-size change from the updated launcher and engine.
-- **GUI pages were not visually inspected this round** and no interactive build was started to click Cancel. The
-  build-cancellation fix is verified by unit tests at the process/runner level; the GUI Cancel button wiring was not
-  exercised end-to-end. The Requirements/update cards remain compiled and covered by unit and packaging tests, not
-  by screenshots or click-through.
+- **Light mode default was not added.** The appimage.github.io bot suggested a light default when the system is not
+  dark. All six schemes in `theme.rs` are dark palettes (`apply()` always sets `dark_mode = true`) and there is no
+  light palette or logo colourway. Adding one needs a new design, not a packaging change; the launcher keeps XiØN as
+  its default. AppImageUpdate metadata was added instead; it needs the `.zsync` asset uploaded with the GitHub
+  release, and no live AppImageUpdate request against GitHub was run in this pass.
+- **GUI click-through was limited to the update views.** On 2026-12-20 the packaged `a27486f7` AppDir, AppImage and
+  tarball launcher were run on local X11 against the live GitHub releases API with fresh XDG directories, and
+  screenshots of About > Updates confirmed no `0.2.0` update and newest checked `v0.1.48-beta.1`; the AppDir run
+  with an old beta config confirmed the one-time move to the beta channel (beta toggle on). On 2026-12-19 the
+  rebuilt mounted AppImage and unpacked AppDir were also run with a mock release feed (fake test tag `v0.2.0`, not a
+  real release) where Overview showed the ready UPDATE chip and toast and a synthetic X11 click on the chip opened
+  About on both. Other GUI pages, the Cancel button wiring and full interactive gameplay were not exercised
+  end-to-end; those remain covered by unit and packaging tests where noted.
 - **Crash and fatal report files were not induced in a full game run.** The default path, explicit path, empty-path
   disable, run-folder `report_path` and the device-lost fallback compile are covered by tests and the engine build,
   but no deliberate engine crash or Vulkan device loss was triggered in the packaged AppImage to observe a written
@@ -226,11 +293,17 @@ rows and install lock).
   by running the AppImage, its unpacked `AppRun`, and a moved extracted folder with `RECOMPLAUNCHER=1` and
   `RECOMPLAUNCHER_DATA`. `recomplauncher.json` is validated by `check_release.py` tests and included at the AppDir
   root, release top and tarball root.
-- **Prerelease update channel selection** is covered by unit tests and live metadata is untouched; the GitHub API was
-  not mocked end-to-end in a running GUI this round. `v0.1.47` remains the latest stable release and the draft
-  `v0.1.48` was not modified.
+- **Prerelease update channel selection and live feed:** unit tests cover channel defaults, stable-only
+  filtering, prerelease ordering and the one-time old-beta migration. The packaged `a27486f7` AppDir, AppImage and
+  tarball launcher were run against the live GitHub releases API with `EMBLEMWAVE_RELEASES_API` unset and fresh XDG
+  directories; About > Updates reported newest checked `v0.1.48-beta.1` and no `0.2.0` update. Screenshot mode
+  writes no config and skips the exit save, so the migrated fixture (`"prerelease": false`, no marker) was observed
+  in memory only; a normal-run save/reload through the packaged GUI was not exercised. Live release metadata was not
+  modified. `v0.1.47` remains the latest stable release and the draft `v0.1.48` was not modified.
 - **Tag vs assets:** the published tag `v0.1.48-beta.1` points to `7995180d` (initial release record) while the
-  rebuilt assets and manifest name `7dabed7c`; the tag was left in place because published tags are not force-pushed.
+  rebuilt assets and manifest name `a27486f7`; the tag was left in place because published tags are not force-pushed.
+  The `a27486f7` rebuild commit is local in this checkout and was not pushed; CI was not run on it, so the checks
+  listed for this rebuild were run locally.
 - **PRs on GitHub:** the three PRs are merged on GitHub with merge commits `d7932707`, `e09113a8` and `479a0299`
   after `main` was pushed (the PR branches had no CI checks).
 - **CI on the pushed commits:** on `7dabed7c`, `Linux native build checks` passed (including the full
