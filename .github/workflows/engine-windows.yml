@@ -4,9 +4,10 @@ name: Engine Windows (ASTC2BC7)
 # launcher tests: launcher-tests.yml configures NXRT_ASTC2BC7=OFF and builds mpr_launcher_tests, so it cannot catch a broken
 # ASTC configure, a runtime object that no longer compiles, or a fefw.exe link regression such as PR #146.
 #
-# The real fefw_*.lib lifted modules come from a game dump and are not in the repository. The job links an executable against
-# CI-only placeholder libraries instead, which compiles every runtime object and proves the fefw.exe link; the uploaded exe is
-# a link-check artifact, not a playable game build.
+# The real fefw_*.lib lifted modules come from a game dump and are not in the repository. The build job links an executable
+# against CI-only placeholder libraries instead, which compiles every runtime object and proves the fefw.exe link; the uploaded
+# exe is a link-check artifact, not a playable game build. The units job builds nxrt_tests with the same pinned clang-cl and runs
+# only the units group, covering the Windows LockFileEx/MoveFileExW branch that the Linux build cannot compile or run.
 on:
   push:
     branches: [main]
@@ -162,3 +163,75 @@ jobs:
             engine/fefw-recomp/game-build/fefw/build/engine-ci/CMakeCache.txt
             engine/fefw-recomp/game-build/fefw/build/engine-ci/build.log
             engine/fefw-recomp/game-build/fefw/build/engine-ci/README-link-check.txt
+
+  units:
+    name: Run Windows units tests
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Same pinned toolchain as the engine build job: the Windows runtime tests use Clang builtins and GNU-style inline asm
+      # that MSVC cl rejects, so they need clang-cl 23 rather than the launcher tests' cl configuration.
+      - name: Restore pinned LLVM 23.1.5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm23
+          key: llvm-23.1.5-win64-v4
+
+      - name: Install pinned LLVM 23.1.5
+        shell: pwsh
+        run: |
+          $expected = 'b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7'
+          $archive = Join-Path $env:RUNNER_TEMP 'llvm23.tar.zst'
+          $tarFile = Join-Path $env:RUNNER_TEMP 'llvm23.tar'
+          $dest = Join-Path $env:RUNNER_TEMP 'llvm23'
+          $bin = Join-Path $dest 'clang+llvm-23.1.5-x86_64-pc-windows-msvc\bin'
+          $marker = Join-Path $dest '.llvm-23.1.5-complete'
+
+          if (-not (Test-Path $marker) -or -not (Test-Path (Join-Path $bin 'clang-cl.exe'))) {
+            $url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang%2Bllvm-23.1.5-x86_64-pc-windows-msvc.tar.zst'
+            & "$env:SystemRoot\System32\curl.exe" -L --fail --retry 3 --retry-delay 5 -o $archive $url
+            if ($LASTEXITCODE -ne 0) { throw "downloading LLVM failed ($LASTEXITCODE)" }
+
+            $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "LLVM archive hash mismatch: expected $expected, got $actual"
+            }
+
+            # Windows' tar on the 2022 image cannot decompress zstd (and its xz path is extremely slow here).
+            # 7-Zip on the image decodes zstd; unpack the tar.zst to a tar and then unpack that.
+            $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+            if (-not (Test-Path $sevenZip)) { throw "7-Zip not found at $sevenZip; it is needed to unpack LLVM" }
+            if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+            if (Test-Path $tarFile) { Remove-Item -LiteralPath $tarFile -Force }
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            & $sevenZip x $archive "-o$env:RUNNER_TEMP" -y
+            if ($LASTEXITCODE -ne 0) { throw "unpacking the LLVM zstd archive failed ($LASTEXITCODE)" }
+            & $sevenZip x $tarFile "-o$dest" -y
+            if ($LASTEXITCODE -ne 0) { throw "unpacking the LLVM tar archive failed ($LASTEXITCODE)" }
+            Remove-Item -LiteralPath $archive, $tarFile -Force
+            Set-Content -LiteralPath $marker -Value 'LLVM 23.1.5 extracted from the pinned archive' -Encoding ascii
+          }
+
+          if (-not (Test-Path (Join-Path $bin 'clang-cl.exe'))) { throw "clang-cl.exe not found in $bin" }
+          "NX_LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Build nxrt_tests with clang-cl
+        shell: pwsh
+        run: |
+          cmd /c "call engine\fefw-recomp\runtime\scripts\env.cmd && cmake -S engine\fefw-recomp\runtime -B build\engine-units-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNXRT_BUILD_TESTS=ON -DNXRT_ASTC2BC7=OFF -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF -DNXRT_BUILD_LIFT_TESTS=OFF && cmake --build build\engine-units-ci --target nxrt_tests --parallel 4"
+          if ($LASTEXITCODE -ne 0) { throw "building nxrt_tests failed ($LASTEXITCODE)" }
+
+      - name: Run the units group
+        shell: pwsh
+        run: |
+          Push-Location build\engine-units-ci
+          try {
+            .\nxrt_tests.exe units
+            $code = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          if ($code -ne 0) { throw "nxrt_tests units failed ($code)" }

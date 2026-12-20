@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +47,7 @@
 #include "nxrt/platform.h"
 #include "nxrt/play.h"
 #include "nxrt/runtime.h"
+#include "nxrt/units.h"
 
 #include "fefw/fefw_game.h"   // the Fortune's Weave game module (runtime/games/fefw)
 #include "fefw_cpu.h"         // the CPU features the lifted code needs (per build: AVX2 + BMI2 + FMA3, FMA3 + AVX, or SSE4.2 + POPCNT; CX16), checked first
@@ -479,6 +481,117 @@ int run_prepare(bool if_needed, bool force) {
     return code;
 }
 
+// Cross-process contention probe used by the launcher's tests/shared_cheats_processes.rs.
+// Exercises units.cpp's real shared-file locks, merges and atomic writes from a
+// real fefw process against a launcher process on the same cheats folder.
+int run_shared_cheats_probe(const char* ini_path, int rounds, const std::string& gate) {
+    // Keep in sync with the launcher probe and tests/shared_cheats_processes.rs.
+    constexpr uint64_t kObjectBase = 0x1000;
+    constexpr uint64_t kObjectStride = 0x300;
+    constexpr uint64_t kGroupBase = 0x20000;
+    constexpr uint64_t kIdentityBase = 0x30000;
+    constexpr uint64_t kIdentityStride = 0x40;
+    constexpr uint32_t kPersonBase = 0x1000;
+    if (!ini_path || !*ini_path || !nxrt::config_load_file(ini_path)) {
+        std::fprintf(stderr, "fefw: --shared-cheats-probe needs a readable --ini file\n");
+        return 1;
+    }
+    if (rounds <= 0 || static_cast<size_t>(rounds) > nxrt::units::kMax) {
+        std::fprintf(stderr, "fefw: --shared-cheats-probe round count is out of range\n");
+        return 1;
+    }
+    nxrt::mem::shutdown();
+    if (!nxrt::mem::init() || !nxrt::mem::heap_create(16ull << 20) || !nxrt::mem::heap_commit(0, 0x40000)) {
+        std::fprintf(stderr, "fefw: shared-cheats-probe could not create its test heap\n");
+        return 1;
+    }
+    auto put_u16 = [](uint64_t addr, uint16_t v) { std::memcpy(reinterpret_cast<void*>(addr), &v, sizeof v); };
+    auto put_u32 = [](uint64_t addr, uint32_t v) { std::memcpy(reinterpret_cast<void*>(addr), &v, sizeof v); };
+    auto put_u64 = [](uint64_t addr, uint64_t v) { std::memcpy(reinterpret_cast<void*>(addr), &v, sizeof v); };
+    // One valid unit object and identity record per round, each with a fresh
+    // person id, matching runtime/tests/test_units.cpp's record shape.
+    nxrt::units::clear();
+    for (int i = 0; i < rounds; ++i) {
+        const uint64_t object = nxrt::mem::kHeapBase + kObjectBase + static_cast<uint64_t>(i) * kObjectStride;
+        const uint64_t group = nxrt::mem::kHeapBase + kGroupBase + static_cast<uint64_t>(i) * 0x10;
+        const uint64_t identity = nxrt::mem::kHeapBase + kIdentityBase + static_cast<uint64_t>(i) * kIdentityStride;
+        const uint64_t text = identity + 0x18;
+        std::memset(reinterpret_cast<void*>(object), 0, 0x220);
+        put_u64(group, object);
+        put_u64(group + 8, object);
+        put_u64(object, nxrt::mem::kMainBase);
+        put_u64(object + 8, object);
+        put_u64(object + nxrt::units::kIdentity, identity);
+        put_u64(object + nxrt::units::kGroup, group);
+        put_u64(object + nxrt::units::kNext, 0);
+        const uint64_t record = object + nxrt::units::kRecord;
+        put_u32(record + nxrt::units::kHp, 30);
+        put_u32(record + nxrt::units::kExp, 527);
+        put_u16(record + nxrt::units::kLevel, 6);
+        put_u32(identity, kPersonBase + static_cast<uint32_t>(i));
+        put_u64(identity + 8, text);
+        put_u16(identity + 0x10, static_cast<uint16_t>(i + 1));
+        std::memcpy(reinterpret_cast<void*>(text), "PID_probe", sizeof "PID_probe");
+        nxrt::units::note_unit(object, 0x1213ab8);
+    }
+    if (nxrt::units::count() != static_cast<size_t>(rounds)) {
+        std::fprintf(stderr, "fefw: shared-cheats-probe did not keep all %d test units\n", rounds);
+        return 1;
+    }
+
+    auto write_marker = [](const std::filesystem::path& path, const char* what) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "ready\n";
+        if (!out) {
+            std::fprintf(stderr, "fefw: cannot write %s file %s\n", what, path.string().c_str());
+            return false;
+        }
+        return true;
+    };
+    auto wait_marker = [](const std::filesystem::path& path, const char* what) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        std::error_code ec;
+        while (!std::filesystem::exists(path, ec)) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                std::fprintf(stderr, "fefw: timed out waiting for %s %s\n", what, path.string().c_str());
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    };
+    const std::filesystem::path gate_path = path_from_utf8(gate);
+    std::filesystem::path ready_path = gate_path;
+    ready_path += ".engine.ready";
+    if (!write_marker(ready_path, "ready") || !wait_marker(gate_path, "start gate")) return 1;
+    std::filesystem::path mid_path = gate_path;
+    mid_path += ".engine.mid";
+    std::filesystem::path other_mid = gate_path;
+    other_mid += ".launcher.mid";
+    for (int round = 0; round < rounds; ++round) {
+        // Each round turns on quick-EXP for a fresh person id. The launcher
+        // sets infinite-HP for the same person and adds its own fresh person in
+        // parallel; neither side ever rewrites an older id, so a lost update
+        // stays lost and the test can detect it.
+        const uint64_t object = nxrt::mem::kHeapBase + kObjectBase + static_cast<uint64_t>(round) * kObjectStride;
+        const uint64_t record = object + nxrt::units::kRecord;
+        if (!nxrt::units::set_switch(record, nxrt::units::Switch::QuickLevel, true)) {
+            std::fprintf(stderr, "fefw: shared-cheats-probe switch save failed at round %d\n", round);
+            return 1;
+        }
+        nxrt::units::set_suspended((round % 2) == 1);
+        // Meet the launcher halfway so the second half starts together and the
+        // test can prove both write loops were active concurrently.
+        if (round + 1 == rounds / 2) {
+            if (!write_marker(mid_path, "midpoint") || !wait_marker(other_mid, "launcher midpoint")) return 1;
+        }
+    }
+    nxrt::units::clear();
+    nxrt::config_clear();
+    nxrt::mem::shutdown();
+    return 0;
+}
+
 // A fatal report from an earlier run (missing RomFS, unsupported CPU) must not survive into a new run: the
 // launcher checks the file's timestamp, and removing it here also keeps manual launches from seeing a stale
 // message. Both the working folder and the executable's folder are checked, since older layouts wrote there.
@@ -499,6 +612,8 @@ int fefw_run(int argc, char** argv) {
     const char* ini = nullptr;
     const char* logp = nullptr;
     bool prepare_mode = false, prepare_if_needed = false, prepare_force = false, list_gpus = false;
+    int shared_probe_rounds = 0;
+    std::string shared_probe_gate;
     std::vector<std::pair<std::string, std::string>> boot_opts;   // [boot] keys from the command line, applied after nxrt::init() loads the ini
     for (int i = 1; i < argc; i++) {
         auto arg = [&](const char* n) { return !std::strcmp(argv[i], n) && i + 1 < argc; };
@@ -516,8 +631,21 @@ int fefw_run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-nvn")) boot_opts.emplace_back("nvn", "0");
         else if (!std::strcmp(argv[i], "--headless")) boot_opts.emplace_back("gfx", "headless");
         else if (!std::strcmp(argv[i], "--window")) boot_opts.emplace_back("gfx", "window");
+        else if (arg("--shared-cheats-probe")) {
+            ++i;
+            char* end = nullptr;
+            const long n = std::strtol(argv[i], &end, 10);
+            if (n <= 0 || n > 100000 || (end && *end) || i + 1 >= argc) {
+                std::fprintf(stderr, "fefw: --shared-cheats-probe needs a positive round count and a gate file\n");
+                return 2;
+            }
+            shared_probe_rounds = static_cast<int>(n);
+            shared_probe_gate = argv[++i];
+        }
         else { std::fprintf(stderr, "fefw: unknown argument %s\n", argv[i]); return 2; }
     }
+    if (shared_probe_rounds > 0)
+        return run_shared_cheats_probe(ini ? ini : std::getenv("NXRT_INI"), shared_probe_rounds, shared_probe_gate);
     // The launcher's GPU picker: print the devices and leave before the runtime starts. The numbers are the ones [gfx] gpu takes.
     if (list_gpus) {
         std::vector<nxrt::gfx::GpuProbe> gpus;

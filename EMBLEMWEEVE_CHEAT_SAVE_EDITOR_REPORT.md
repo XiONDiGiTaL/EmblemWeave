@@ -205,6 +205,27 @@ Focused suites (each run with `-- --test-threads=1`):
 The 3 ignored `cheats::tests` remain environment-dependent live-process tests that need a running game and are not
 reported as passed.
 
+### Shared-state contention follow-up (2026-12-20)
+
+Commit `ebc07b0b` added cross-process sidecar locks, atomic replacement and newest-state merging for
+`units.txt`, `unit-config.txt` and `suspend.txt`. This follow-up adds and runs contention validation:
+
+- `target/engine-build/nxrt-tests/nxrt_tests units`: **12 passed, 0 failed, 0 skipped** (previously 9).
+  The cross-process test now uses `fork`/`execv` on POSIX and `CreateProcessA` on Windows, and checks
+  that no temporary file remains, that the sidecar lock files exist and that every switch and person
+  survives.
+- `cargo test -p emblemweave --test shared_cheats_processes`: **1 passed, 0 failed** (0.21 s). A real
+  `EmblemWeave` process and a real `fefw` process run 101 rounds of concurrent shared writes with a
+  midpoint handshake. The test verifies both processes exit 0, 202 shared rows and 202 saved switch
+  entries survive, the engine pid is preserved, no `.tmp` file remains, all three sidecar locks exist,
+  and `suspend.txt` is complete and belongs to the engine process.
+- `.github/workflows/engine-windows.yml` now has a `units` job that builds `nxrt_tests` with pinned
+  `clang-cl` 23.1.5 and runs the Windows `units` group. This covers the `LockFileEx` / `MoveFileExW`
+  branch that the Linux build cannot compile or run. **Windows CI execution is not yet validated at
+  the time of writing; it is reported separately in `AUTONOMOUS_DEVELOPMENT_PROGRESS.md`.**
+- The manual Python contention harness was also run against the built binaries and matched every Rust
+  test assertion; it is a temporary validation aid and is not part of the repository.
+
 ### Test matrix
 
 | Feature | Build | Automated tests | In-game validation | Turn transition | Save/reload |
@@ -241,7 +262,9 @@ No benchmark was run, so no speedup is claimed. Code-level controls put in place
 - A single enforcement pass touches only the kept rows (at most 128) and writes only values that differ from the
   enforced target.
 - Config and shared state writes use a temporary file and rename; a malformed config line is skipped without
-  discarding the rest of the file.
+  discarding the rest of the file. Follow-up commit `ebc07b0b` added sidecar lock files and newest-state
+  merging so the launcher and engine do not drop each other's concurrent switch changes; the contention
+  tests above now cover that path.
 
 ## 10. Outstanding limitations
 
@@ -258,7 +281,8 @@ No benchmark was run, so no speedup is claimed. Code-level controls put in place
   application are not implemented.
 - Some detailed save validation messages remain English only.
 - A pre-existing untracked file `EmblemWeave_AppImage_Catalog_PR13993_Resolution_Report.txt` was left untouched.
-- Changes are local only. Nothing was pushed, merged, released, closed or deleted.
+- At the time of the original pass, changes were local only. Follow-up contention validation and the
+  commit/push state are tracked in `AUTONOMOUS_DEVELOPMENT_PROGRESS.md`.
 
 ## 11. Recommended next steps
 

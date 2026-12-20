@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "test_framework.h"
+#include "test_win32.h"
 
 #include "nxrt/config.h"
 #include "nxrt/memory.h"
@@ -16,8 +17,10 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifndef _WIN32
+#include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -93,6 +96,84 @@ void make_unit(uint64_t object, uint64_t group, uint64_t next, uint64_t identity
     put_u64(identity + 8, text);
     put_u16(identity + 0x10, person);
     std::memcpy(reinterpret_cast<void*>(text), "PID_theodora", 13);
+}
+
+// A child process spawned for a focused test; POSIX uses fork/execv, Windows CreateProcessA so the test runs on both.
+struct ChildProcess {
+#ifdef _WIN32
+    PROCESS_INFORMATION pi{};
+    bool started = false;
+#else
+    pid_t pid = -1;
+#endif
+};
+
+bool start_child_process(const char* mode, ChildProcess* out) {
+    char exe[MAX_PATH * 4] = {};
+    if (GetModuleFileNameA(nullptr, exe, sizeof exe) == 0) return false;
+#ifdef _WIN32
+    const std::string cmd = std::string("\"") + exe + "\" --child " + mode;
+    std::vector<char> cmdline(cmd.begin(), cmd.end());
+    cmdline.push_back('\0');
+    STARTUPINFOA si{};
+    si.cb = sizeof si;
+    out->started = CreateProcessA(exe, cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &out->pi) != 0;
+    return out->started;
+#else
+    const pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        char* const argv[] = {exe, const_cast<char*>("--child"), const_cast<char*>(mode), nullptr};
+        execv(exe, argv);
+        _exit(127);
+    }
+    out->pid = pid;
+    return true;
+#endif
+}
+
+int wait_child_process(ChildProcess* child) {
+#ifdef _WIN32
+    if (!child->started) return -1;
+    const DWORD waited = WaitForSingleObject(child->pi.hProcess, 60000);
+    DWORD code = 1;
+    if (waited == WAIT_OBJECT_0) GetExitCodeProcess(child->pi.hProcess, &code);
+    else TerminateProcess(child->pi.hProcess, 1);
+    CloseHandle(child->pi.hThread);
+    CloseHandle(child->pi.hProcess);
+    child->started = false;
+    return waited == WAIT_OBJECT_0 ? static_cast<int>(code) : -1;
+#else
+    if (child->pid <= 0) return -1;
+    int status = 0;
+    for (int waited_ms = 0; waited_ms < 60000; waited_ms += 100) {
+        const pid_t done = waitpid(child->pid, &status, WNOHANG);
+        if (done == child->pid) {
+            child->pid = -1;
+            return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    kill(child->pid, SIGKILL);
+    waitpid(child->pid, &status, 0);
+    child->pid = -1;
+    return -1;
+#endif
+}
+
+constexpr const char* kProcessMergeEnv = "NXRT_UNITS_PROC_CHILD_INI";
+
+void setup_process_merge_units() {
+    const uint64_t group = object_at(0x8c00);
+    const uint64_t a_obj = object_at(0x1800);
+    const uint64_t b_obj = object_at(0x2800);
+    put_u64(group, a_obj);
+    put_u64(group + 8, b_obj);
+    make_unit(a_obj, group, b_obj, object_at(0x9c00), object_at(0x9d00), 52, 30, 6, 527, 1);
+    make_unit(b_obj, group, 0, object_at(0x9e00), object_at(0x9f00), 53, 25, 5, 415, 2);
+    units::clear();
+    units::note_unit(a_obj, 0x1213ab8);
+    units::note_unit(b_obj, 0x1213ab8);
 }
 
 }  // namespace
@@ -702,53 +783,79 @@ NXTEST(shared_push_keeps_the_launcher_row_and_saved_switch) {
     mem::shutdown();
 }
 
-#ifndef _WIN32
+// Child of concurrent_switches_across_processes_keep_every_person_and_switch: rebuilds the same fake units, waits for the
+// parent's go marker, then toggles its own switches while the parent toggles others. On Windows this runs the LockFileEx
+// and MoveFileExW branch; on POSIX it runs the flock and rename branch.
+NXTEST_CHILD(units_process_merge_child) {
+    const char* ini = std::getenv(kProcessMergeEnv);
+    if (!ini || !*ini) return 2;
+    const fs::path dir = fs::path(ini).parent_path();
+    mem::shutdown();
+    if (!mem::init() || !mem::heap_create(kHeapReserve) || !mem::heap_commit(0, kCommit)) return 3;
+    if (!nxrt::config_load_file(ini)) return 4;
+    setup_process_merge_units();
+    {
+        std::ofstream ready(dir / "child.ready", std::ios::binary | std::ios::trunc);
+        ready << "ready";
+        ready.close();
+        if (!ready) return 5;
+    }
+    const fs::path go = dir / "child.go";
+    for (int waited = 0; waited < 10000 && !fs::exists(go); ++waited)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (!fs::exists(go)) return 6;
+    const uint64_t a_record = object_at(0x1800) + units::kRecord;
+    const uint64_t b_record = object_at(0x2800) + units::kRecord;
+    for (int i = 0; i < 31; ++i) {   // odd count: ends on the alternating true state checked below
+        const bool on = (i & 1) == 0;
+        if (!units::set_switch(a_record, units::QuickLevel, on)) return 7;
+        if (!units::set_switch(b_record, units::InfiniteHp, on)) return 8;
+    }
+    return 0;
+}
+
 NXTEST(concurrent_switches_across_processes_keep_every_person_and_switch) {
     mem::shutdown();
     CHECK(mem::init());
     CHECK(mem::heap_create(kHeapReserve));
     CHECK(mem::heap_commit(0, kCommit));
     const fs::path dir = make_dir("procmerge");
-    const uint64_t group = object_at(0x8c00);
-    const uint64_t a_obj = object_at(0x1800);
-    const uint64_t b_obj = object_at(0x2800);
-    put_u64(group, a_obj);
-    put_u64(group + 8, b_obj);
-    make_unit(a_obj, group, b_obj, object_at(0x9c00), object_at(0x9d00), 52, 30, 6, 527, 1);
-    make_unit(b_obj, group, 0, object_at(0x9e00), object_at(0x9f00), 53, 25, 5, 415, 2);
-    units::clear();
-    units::note_unit(a_obj, 0x1213ab8);
-    units::note_unit(b_obj, 0x1213ab8);
-    const uint64_t a_record = a_obj + units::kRecord;
-    const uint64_t b_record = b_obj + units::kRecord;
+    setup_process_merge_units();
+    const uint64_t a_record = object_at(0x1800) + units::kRecord;
+    const fs::path ini = dir / "fefw.ini";
 
-    int fds[2] = {-1, -1};
-    CHECK(pipe(fds) == 0);
-    const pid_t child = fork();
-    CHECK(child >= 0);
-    if (child == 0) {
-        ::close(fds[1]);
-        char go = 0;
-        if (::read(fds[0], &go, 1) != 1) _exit(2);
-        ::close(fds[0]);
-        for (int i = 0; i < 30; ++i) {
-            if (!units::set_switch(a_record, units::QuickLevel, true)) _exit(3);
-            if (!units::set_switch(b_record, units::InfiniteHp, true)) _exit(4);
+    CHECK(SetEnvironmentVariableA(kProcessMergeEnv, ini.string().c_str()));
+    ChildProcess child{};
+    const bool spawned = start_child_process("units_process_merge_child", &child);
+    CHECK(spawned);
+    SetEnvironmentVariableA(kProcessMergeEnv, nullptr);
+    bool child_ready = false;
+    if (spawned) {
+        for (int waited = 0; waited < 10000; ++waited) {
+            if (fs::exists(dir / "child.ready")) {
+                child_ready = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        _exit(0);
+        CHECK(child_ready);
+        std::ofstream go(dir / "child.go", std::ios::binary | std::ios::trunc);
+        go << "go";
+        go.close();
+        CHECK(go.good());
     }
-    ::close(fds[0]);
-    const char go = 1;
-    CHECK(::write(fds[1], &go, 1) == 1);
-    ::close(fds[1]);
-    bool parent_ok = true;
-    for (int i = 0; i < 30; ++i)
-        if (!units::set_switch(a_record, units::InfiniteHp, true)) parent_ok = false;
-    int status = 0;
-    CHECK(waitpid(child, &status, 0) == child);
+    bool parent_ok = false;
+    int child_code = -1;
+    if (spawned) {
+        parent_ok = true;
+        for (int i = 0; i < 31; ++i) {
+            const bool on = (i & 1) == 0;
+            if (!units::set_switch(a_record, units::InfiniteHp, on)) parent_ok = false;
+        }
+        child_code = wait_child_process(&child);
+    }
     CHECK(parent_ok);
-    CHECK(WIFEXITED(status));
-    CHECK_EQ(WEXITSTATUS(status), 0);
+    CHECK_EQ(child_code, 0);
 
     std::ifstream cf(dir / "cheats" / "unit-config.txt");
     const std::string config((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
@@ -758,10 +865,13 @@ NXTEST(concurrent_switches_across_processes_keep_every_person_and_switch) {
     const std::string shared((std::istreambuf_iterator<char>(uf)), std::istreambuf_iterator<char>());
     CHECK(shared.find(" 1 1 52") != std::string::npos);
     CHECK(shared.find(" 1 0 53") != std::string::npos);
+    CHECK(!fs::exists(dir / "cheats" / "unit-config.tmp"));
+    CHECK(!fs::exists(dir / "cheats" / "units.tmp"));
+    CHECK(fs::exists(dir / "cheats" / "unit-config.txt.lock"));
+    CHECK(fs::exists(dir / "cheats" / "units.txt.lock"));
     units::clear();
     nxrt::config_clear();
     std::error_code ec;
     fs::remove_all(dir, ec);
     mem::shutdown();
 }
-#endif
