@@ -614,25 +614,31 @@ void ini_check_row(Menu& m, const IniKey& k, const char* label, const char* help
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
     bool on = normalized(k, ini_now(k)) == "1";
+    ImGui::PushID(k.key);
     if (check(m, "##v", &on)) ini_put(m, k, on ? "1" : "0");
+    ImGui::PopID();
 }
 
 void ini_int_row(Menu& m, const IniKey& k, const char* label, const char* help, int lo, int hi, int step, const char* fmt) {
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
     int v = std::atoi(ini_now(k).c_str());
+    ImGui::PushID(k.key);
     if (islider(m, "##v", &v, lo, hi, step, fmt)) ini_put(m, k, std::to_string(v));
+    ImGui::PopID();
 }
 
 void ini_float_row(Menu& m, const IniKey& k, const char* label, const char* help, double lo, double hi, double step, const char* fmt) {
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
     double v = std::atof(ini_now(k).c_str());
+    ImGui::PushID(k.key);
     if (slider(m, "##v", &v, lo, hi, step, fmt)) {
         char buf[32];
         std::snprintf(buf, sizeof buf, "%.2f", v);
         ini_put(m, k, buf);
     }
+    ImGui::PopID();
 }
 
 // ---- Display ----------------------------------------------------------------------------------------------------------------------------
