@@ -1504,7 +1504,7 @@ VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range) {
     if (it == g_const_bufs.end()) {
         const VkDeviceSize size = std::max<VkDeviceSize>(256, (s->constants.size() + 15) & ~15ull);
         gfx::Buffer b;
-        if (device().create_buffer(size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gfx::MemoryUse::Upload, &b, "nvn c1") != VK_SUCCESS) {
+        if (device().create_buffer(size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gfx::MemoryUse::UploadStatic, &b, "nvn c1") != VK_SUCCESS) {
             *range = 0;
             return VK_NULL_HANDLE;
         }
@@ -1521,7 +1521,7 @@ VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range) {
 VkBuffer driver_constants_buffer(VkDeviceSize* range) {
     if (!g_driver_const_made) {
         g_driver_const_made = true;
-        if (device().create_buffer(65536, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gfx::MemoryUse::Upload, &g_driver_const, "nvn c0") == VK_SUCCESS) {
+        if (device().create_buffer(65536, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gfx::MemoryUse::UploadStatic, &g_driver_const, "nvn c0") == VK_SUCCESS) {
             std::memset(g_driver_const.mapped, 0, 65536);
             // c[0]+0x610: maximum point size read by the agl vertex shaders (gl_PointSize = min(size, c0[0x610]))
             const float max_point = 64.0f;

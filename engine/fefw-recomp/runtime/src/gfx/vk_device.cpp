@@ -20,6 +20,7 @@
 #endif
 
 #include "nxrt/aether.h"
+#include "nxrt/aether_bar.h"
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
 #include "nxrt/memguard.h"
@@ -107,6 +108,67 @@ VKAPI_ATTR void VKAPI_CALL counted_free_memory(VkDevice d, VkDeviceMemory memory
         }
     }
     driver_free_memory(d, memory, cb);
+}
+
+// Vulkan property discovery for AETHER BAR Intelligence. Memory type flags can
+// prove that CPU-visible device-local memory exists, but cannot prove that
+// Resizable BAR is configured; rebar_claimed stays false.
+aether::BarCapabilities query_bar_capabilities(VkPhysicalDevice pd, const VkPhysicalDeviceProperties& props, bool memory_budget_ext,
+                                              bool pci_bus_info_ext, bool memory_priority, bool pageable_device_local,
+                                              bool buffer_device_address) {
+    aether::BarCapabilities caps;
+    VkPhysicalDeviceMemoryProperties2 mp2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    if (memory_budget_ext) mp2.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(pd, &mp2);
+    const VkPhysicalDeviceMemoryProperties& mp = mp2.memoryProperties;
+    caps.detected = true;
+    std::snprintf(caps.source, sizeof caps.source, "vulkan-memory-properties2");
+    caps.non_coherent_atom_bytes = props.limits.nonCoherentAtomSize;
+    caps.memory_priority_available = memory_priority;
+    caps.pageable_device_local_available = pageable_device_local;
+    caps.buffer_device_address_available = buffer_device_address;
+    caps.heap_count = std::min<uint32_t>(mp.memoryHeapCount, aether::kBarMaxMemoryHeaps);
+    for (uint32_t i = 0; i < caps.heap_count; ++i) {
+        const VkMemoryHeap& h = mp.memoryHeaps[i];
+        aether::BarHeapInfo& out = caps.heaps[i];
+        out.size_bytes = h.size;
+        out.device_local = (h.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+        if (memory_budget_ext && i < VK_MAX_MEMORY_HEAPS) {
+            out.budget_bytes = budget.heapBudget[i];
+            out.usage_bytes = budget.heapUsage[i];
+            if (out.budget_bytes > 0) caps.memory_budget_available = true;
+        }
+    }
+    caps.memory_type_count = std::min<uint32_t>(mp.memoryTypeCount, aether::kBarMaxMemoryTypes);
+    for (uint32_t i = 0; i < caps.memory_type_count; ++i) {
+        const VkMemoryType& t = mp.memoryTypes[i];
+        aether::BarMemoryTypeInfo& out = caps.memory_types[i];
+        out.heap_index = t.heapIndex;
+        uint32_t flags = 0;
+        if (t.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) flags |= aether::kBarHostVisible;
+        if (t.propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) flags |= aether::kBarHostCoherent;
+        if (t.propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) flags |= aether::kBarHostCached;
+        if (t.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) flags |= aether::kBarDeviceLocal;
+        if (t.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) flags |= aether::kBarDeviceCoherent;
+        if (t.propertyFlags & VK_MEMORY_PROPERTY_PROTECTED_BIT) flags |= aether::kBarProtected;
+        out.flags = flags;
+    }
+    // Capability normalization (memory type selection, coherence and unified
+    // classification) is owned by bar.cpp; only device type facts are passed.
+    caps.unified_memory = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    if (pci_bus_info_ext) {
+        VkPhysicalDevicePCIBusInfoPropertiesEXT pci = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &pci};
+        vkGetPhysicalDeviceProperties2(pd, &p2);
+        caps.pci_bus_info_available = true;
+        caps.pci_domain = pci.pciDomain;
+        caps.pci_bus = pci.pciBus;
+        caps.pci_device = pci.pciDevice;
+        caps.pci_function = pci.pciFunction;
+    }
+    caps.rebar_claimed = false;
+    return caps;
 }
 }
 
@@ -899,6 +961,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     // reads: without the extension VMA only estimates them (80% of the heap as the budget, its own blocks as the usage)
     const bool x_membudget = has_dext(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (x_membudget) dev_exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    const bool x_pcibus = has_dext(VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
+    if (x_pcibus) dev_exts.push_back(VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
     // Over the budget, the OS may move this process' device-local allocations to host memory instead of the driver refusing new ones
     // (VK_EXT_pageable_device_local_memory), and the priority of an allocation says which stay (VK_EXT_memory_priority; create_image and
     // create_buffer set it). [gfx] pageable_memory = false: neither is enabled.
@@ -1132,6 +1196,12 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         }
         for (uint32_t i = 0; i < mp.memoryHeapCount; ++i)
             if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) impl_->video_heap_bytes = std::max<uint64_t>(impl_->video_heap_bytes, mp.memoryHeaps[i].size);
+    }
+    {
+        const aether::BarCapabilities bar = query_bar_capabilities(
+            physical_, props_, x_membudget, x_pcibus, x_mpri && ampri.memoryPriority, x_page && apage.pageableDeviceLocalMemory,
+            a12.bufferDeviceAddress == VK_TRUE);
+        aether::register_bar_capabilities(bar);
     }
     {
         aether::GpuInfo gpu;
@@ -1488,37 +1558,97 @@ VkResult Device::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, Memo
     bi.size = size;
     bi.usage = usage;
     bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VmaAllocationCreateInfo ai = {};
-    ai.usage = VMA_MEMORY_USAGE_AUTO;
-    ai.priority = 1.0f;   // VK_EXT_memory_priority, a dedicated allocation: buffers are what draws read (pool copies among them), and small next to the images
-    if (use == MemoryUse::Upload) ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationCreateInfo normal = {};
+    normal.usage = VMA_MEMORY_USAGE_AUTO;
+    normal.priority = 1.0f;   // VK_EXT_memory_priority, a dedicated allocation: buffers are what draws read (pool copies among them), and small next to the images
+    if (use == MemoryUse::Upload || use == MemoryUse::UploadStatic)
+        normal.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     if (use == MemoryUse::Staging) {   // system memory whatever the usage: a load holds gigabytes of these at once, and video memory is for what stays
-        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-        ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        normal.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        normal.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     }
-    if (use == MemoryUse::Readback) ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    if (use == MemoryUse::Readback) normal.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+    const bool host_visible_use = use == MemoryUse::Upload || use == MemoryUse::UploadStatic || use == MemoryUse::Staging || use == MemoryUse::Readback;
+    aether::MemoryStrategy strategy = aether::MemoryStrategy::Fallback;
+    bool bar_planned = false;
+    VmaAllocationCreateInfo ai = normal;
+    if (host_visible_use && aether::bar_active()) {
+        bar_planned = true;
+        aether::BarRequest req;
+        req.size_bytes = size;
+        req.host_write = use == MemoryUse::Upload || use == MemoryUse::UploadStatic || use == MemoryUse::Staging;
+        req.host_read = use == MemoryUse::Readback;
+        req.gpu_read = use != MemoryUse::Readback;
+        req.gpu_write = use == MemoryUse::Readback;
+        req.persistent_cpu_access = true;   // this layer keeps host-visible buffers mapped
+        req.staging = use == MemoryUse::Staging;
+        req.dynamic = use == MemoryUse::Upload;
+        const aether::BarDecision decision = aether::bar_choose(req);
+        strategy = decision.strategy;
+        VmaAllocationCreateInfo cand = normal;
+        bool force_type = false;
+        if (decision.strategy == aether::MemoryStrategy::DirectBar) {
+            cand.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            cand.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            cand.memoryTypeBits = 1u << decision.memory_type;
+            force_type = true;
+        } else if (decision.strategy == aether::MemoryStrategy::HostSystem || decision.strategy == aether::MemoryStrategy::Staging) {
+            cand.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+            cand.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            cand.memoryTypeBits = 1u << decision.memory_type;
+            force_type = true;
+        } else if (decision.strategy == aether::MemoryStrategy::ReadbackHost) {
+            cand.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+            cand.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            cand.memoryTypeBits = 1u << decision.memory_type;
+            force_type = true;
+        }
+        if (force_type) {
+            uint32_t found = 0;
+            if (vmaFindMemoryTypeIndexForBufferInfo(vma_, &bi, &cand, &found) == VK_SUCCESS) ai = cand;
+            else strategy = aether::MemoryStrategy::Fallback;
+        }
+    }
     VmaAllocationInfo info = {};
     Buffer b;
     VkResult r = vmaCreateBuffer(vma_, &bi, &ai, &b.buffer, &b.allocation, &info);
+    if (r != VK_SUCCESS && bar_planned && strategy != aether::MemoryStrategy::Fallback) {
+        NXLOG_W(kTag, "AETHER BAR allocation for '%s' (%llu bytes, %s) failed (%d); using the existing allocator path",
+                name ? name : "?", static_cast<unsigned long long>(size), aether::memory_strategy_name(strategy), static_cast<int>(r));
+        ai = normal;
+        strategy = aether::MemoryStrategy::Fallback;
+        r = vmaCreateBuffer(vma_, &bi, &ai, &b.buffer, &b.allocation, &info);
+    }
     if (r != VK_SUCCESS) return r;
     vk_gauge_buffers().add(1);
-    {
-        VkMemoryPropertyFlags mp = 0;
-        vmaGetAllocationMemoryProperties(vma_, b.allocation, &mp);
-        if (mp & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) vk_gauge_buffer_bytes().add(static_cast<int64_t>(info.size));
-    }
-    if (use == MemoryUse::Upload || use == MemoryUse::Staging || use == MemoryUse::Readback) {      // S34: where host-visible buffers live (device-local host-visible = resizable BAR, else system memory)
+    VkMemoryPropertyFlags mp = 0;
+    vmaGetAllocationMemoryProperties(vma_, b.allocation, &mp);
+    const bool device_local = (mp & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+    const bool host_coherent = (mp & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+    if (device_local) vk_gauge_buffer_bytes().add(static_cast<int64_t>(info.size));
+    if (strategy == aether::MemoryStrategy::DirectBar &&
+        !(device_local && (mp & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && host_coherent))
+        strategy = aether::MemoryStrategy::Fallback;
+    else if ((strategy == aether::MemoryStrategy::HostSystem || strategy == aether::MemoryStrategy::Staging) &&
+             !((mp & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && host_coherent))
+        strategy = aether::MemoryStrategy::Fallback;
+    else if (strategy == aether::MemoryStrategy::ReadbackHost && !(mp & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+        strategy = aether::MemoryStrategy::Fallback;
+    b.aether_strategy = strategy;
+    b.host_coherent = host_coherent;
+    b.needs_flush = (use == MemoryUse::Upload || use == MemoryUse::UploadStatic || use == MemoryUse::Staging) && !b.host_coherent;
+    if (bar_planned) aether::bar_record_allocation(strategy, size);
+    if (host_visible_use) {      // S34: where host-visible buffers live; CPU-visible device-local is a capability, not proof of ReBAR configuration
         static std::atomic<int> logged{0};
-        VkMemoryPropertyFlags mp = 0;
-        vmaGetAllocationMemoryProperties(vma_, b.allocation, &mp);
-        const bool dl = (mp & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
         static std::atomic<uint64_t> n_dl{0}, n_sys{0}, b_dl{0}, b_sys{0};
-        (dl ? n_dl : n_sys).fetch_add(1);
-        (dl ? b_dl : b_sys).fetch_add(size);
+        (device_local ? n_dl : n_sys).fetch_add(1);
+        (device_local ? b_dl : b_sys).fetch_add(size);
         if (logged.load() < 6 || (size >= (8u << 20) && logged.load() < 40)) {
             logged.fetch_add(1);
-            NXLOG_D("vk", "host-visible buffer %s: %llu KiB in %s memory (flags 0x%x); so far %llu in device-local (%llu MiB), %llu in system memory (%llu MiB)", name ? name : "?",
-                    static_cast<unsigned long long>(size >> 10), dl ? "device-local" : "system", static_cast<unsigned>(mp), static_cast<unsigned long long>(n_dl.load()),
+            NXLOG_D("vk", "host-visible buffer %s: %llu KiB in %s memory (flags 0x%x, AETHER %s); so far %llu in device-local (%llu MiB), %llu in system memory (%llu MiB)",
+                    name ? name : "?", static_cast<unsigned long long>(size >> 10), device_local ? "device-local" : "system", static_cast<unsigned>(mp),
+                    aether::memory_strategy_name(strategy), static_cast<unsigned long long>(n_dl.load()),
                     static_cast<unsigned long long>(b_dl.load() >> 20), static_cast<unsigned long long>(n_sys.load()), static_cast<unsigned long long>(b_sys.load() >> 20));
         }
     }
@@ -1540,6 +1670,7 @@ void Device::destroy_buffer(Buffer& b) {
                 vk_gauge_buffer_bytes().sub(static_cast<int64_t>(inf.size));
             }
         }
+        if (b.aether_strategy != aether::MemoryStrategy::Fallback) aether::bar_record_release(b.aether_strategy, b.size);
         vmaDestroyBuffer(vma_, b.buffer, b.allocation);
         vk_gauge_buffers().sub(1);
     }
@@ -1547,11 +1678,15 @@ void Device::destroy_buffer(Buffer& b) {
 }
 
 void Device::flush_buffer(const Buffer& b) {
-    if (b.allocation) vmaFlushAllocation(vma_, b.allocation, 0, VK_WHOLE_SIZE);
+    // Coherent host memory needs no flush; non-coherent upload/staging buffers
+    // and buffers without recorded coherence facts keep the existing VMA flush.
+    if (b.allocation && (b.needs_flush || !b.host_coherent)) vmaFlushAllocation(vma_, b.allocation, 0, VK_WHOLE_SIZE);
+    if (b.mapped && b.aether_strategy != aether::MemoryStrategy::Fallback) aether::bar_record_flush(b.size);
 }
 
 void Device::invalidate_buffer(const Buffer& b) {
     if (b.allocation) vmaInvalidateAllocation(vma_, b.allocation, 0, VK_WHOLE_SIZE);
+    if (b.mapped && b.aether_strategy != aether::MemoryStrategy::Fallback) aether::bar_record_invalidate(b.size);
 }
 
 // ---- one-shot submit, idle, stats -------------------------------------------------------------------------------------

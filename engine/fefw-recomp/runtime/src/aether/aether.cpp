@@ -194,6 +194,7 @@ void evaluate(State& s) {
     const bool frame_pressure = s.stats.p95_ms > target_ms * 1.15 && s.stats.late_ratio >= 0.25;
     const bool pressure = frame_pressure || memory_pressure;
     const bool calm = !memory_pressure && s.stats.p95_ms < target_ms * 1.08 && s.stats.late_ratio < 0.08;
+    detail::bar_oracle_observe(memory_pressure, calm);
     if (pressure) {
         ++s.bad_windows;
         s.good_windows = 0;
@@ -225,19 +226,19 @@ void evaluate(State& s) {
 
 const SubsystemInfo kSubsystems[] = {
     {"Equilibrium", TechnologyStatus::Implemented,
-     "runtime CPU, memory, power and GPU capability detection with automatic tier and budget selection"},
+     "runtime CPU, memory, power, GPU and BAR memory capability detection with automatic tier and budget selection"},
     {"GuestCore", TechnologyStatus::Implemented,
      "four-way per-thread indirect dispatch cache with epoch invalidation; 1,024 entries per thread, benchmarked against the legacy direct-mapped cache"},
     {"Adaptive CPU Scheduler", TechnologyStatus::Partial,
      "keeps the console-core scheduler unchanged; supplies hardware-derived background worker and queue limits"},
     {"GPU Intelligence", TechnologyStatus::Partial,
-     "collects frame GPU time and bottleneck state; no asynchronous compute path is introduced without measurements"},
+     "collects frame GPU time, bottleneck state and BAR placement and transfer telemetry; no asynchronous compute path is introduced without measurements"},
     {"Forge", TechnologyStatus::Implemented,
      "integrates the existing persistent pipeline cache and predictive key prewarm with AETHER worker limits, queue limits and Oracle throttling"},
     {"Vault", TechnologyStatus::Partial,
-     "computes memory budgets and monitors RAM and live VRAM pressure; VMA and NVN pools still own allocation"},
+     "computes memory budgets, monitors RAM and live VRAM pressure, and applies BAR-aware placement through the existing VMA allocator"},
     {"Stream", TechnologyStatus::Partial,
-     "reuses asynchronous texture preparation and packed RomFS caches; applies AETHER memory budget defaults; predictive asset prefetch is not added"},
+     "reuses asynchronous texture preparation and packed RomFS caches; applies AETHER memory budgets and BAR staging policy; predictive asset prefetch is not added"},
     {"Vision", TechnologyStatus::Partial,
      "monitors GPU workload and leaves existing TAAU, FSR, NIS, MAKO and adaptive mip controls in place; automatic resolution scaling is off"},
     {"DrawStream", TechnologyStatus::Planned,
@@ -245,11 +246,11 @@ const SubsystemInfo kSubsystems[] = {
     {"Horizon", TechnologyStatus::Planned,
      "the NVN replay layer does not expose reliable scene visibility, so culling is not implemented"},
     {"TextureCore", TechnologyStatus::Partial,
-     "reuses the GPU texture pool, upload preparation and ASTC conversion; applies AETHER budgets; no new asynchronous upload path"},
+     "reuses the GPU texture pool, upload preparation and ASTC conversion; keeps tiled textures GPU-local and applies BAR staging policy"},
     {"Pulse", TechnologyStatus::Partial,
      "combines the existing FrameLimiter with AETHER frame deadline statistics, bottleneck telemetry and background-work throttling"},
     {"Oracle", TechnologyStatus::Implemented,
-     "deterministic frame and memory policy with hysteresis, rollback and action history"},
+     "deterministic frame, memory and BAR policy with hysteresis, measured rollback and action history"},
 };
 
 constexpr std::size_t kSubsystemCount = sizeof(kSubsystems) / sizeof(kSubsystems[0]);
@@ -304,6 +305,7 @@ void register_gauges() {
             return static_cast<int64_t>(s.policy.background_workers);
         });
         gauge_register("aether.guest_cache_ways", [] { return 4; });
+        detail::bar_register_gauges();
     });
 }
 
@@ -356,6 +358,8 @@ void init() {
     register_gauges();
     s.enabled = config_get_bool("aether", "enabled", true);
     s.log = config_get_bool("aether", "log", true);
+    detail::bar_reset();
+    detail::bar_configure(s.enabled, s.log);
     s.caps = detail::detect_capabilities();
     s.caps.tier = classify_tier(s.caps);
     s.policy = compute_policy(s.caps);
@@ -381,6 +385,7 @@ void shutdown() {
     std::lock_guard<std::mutex> lk(s.mu);
     if (!s.initialized) return;
     if (s.log && s.enabled) NXLOG_I(kTag, "%s", summary_locked(s).c_str());
+    detail::bar_configure(false, s.log);
     g_enabled.store(false, std::memory_order_relaxed);
     g_throttle_ms.store(0, std::memory_order_relaxed);
     s.throttle_ms = 0;
@@ -517,13 +522,16 @@ std::string summary_locked(const State& s) {
     char line[512];
     std::snprintf(line, sizeof line,
                   "aether: %s, tier %s, frames %llu, %.1f fps, p50 %.2f ms, p95 %.2f ms, p99 %.2f ms, late %.1f%%, gpu %.2f ms, "
-                  "pacing wait %.2f ms, throttle %u ms, decisions %llu, rollbacks %llu, bottleneck %s: %s\n",
+                  "pacing wait %.2f ms, throttle %u ms, decisions %llu, rollbacks %llu, bottleneck %s: %s",
                   !s.initialized ? "stopped" : (s.enabled ? "active" : "disabled"), tier_name(s.caps.tier),
                   static_cast<unsigned long long>(s.stats.frames), s.stats.avg_fps, s.stats.p50_ms, s.stats.p95_ms, s.stats.p99_ms,
                   s.stats.late_ratio * 100.0, s.stats.gpu_ms, s.stats.pacing_wait_ms, s.throttle_ms,
                   static_cast<unsigned long long>(s.decisions), static_cast<unsigned long long>(s.rollbacks),
                   bottleneck_name(s.stats.bottleneck), s.stats.action);
-    return line;
+    std::string out = line;
+    out += detail::bar_summary();
+    out += '\n';
+    return out;
 }
 
 std::string snapshot_json() {
@@ -542,6 +550,7 @@ std::string snapshot_json() {
     o << ",\"policy\":{\"background_workers\":" << s.policy.background_workers << ",\"prewarm_queue_limit\":" << s.policy.prewarm_queue_limit
       << ",\"texture_prep_budget_mb\":" << s.policy.texture_prep_budget_mb << ",\"shader_backlog_limit\":" << s.policy.shader_backlog_limit
       << ",\"memory_budget_bytes\":" << s.policy.memory_budget_bytes << ",\"vram_budget_bytes\":" << s.policy.vram_budget_bytes << "}";
+    o << ",\"bar\":" << detail::bar_json();
     o << ",\"telemetry\":{\"frames\":" << s.stats.frames << ",\"avg_fps\":" << s.stats.avg_fps << ",\"target_ms\":" << s.stats.target_ms
       << ",\"p50_ms\":" << s.stats.p50_ms << ",\"p95_ms\":" << s.stats.p95_ms << ",\"p99_ms\":" << s.stats.p99_ms
       << ",\"late_ratio\":" << s.stats.late_ratio << ",\"late_frames\":" << s.stats.late_frames << ",\"gpu_ms\":" << s.stats.gpu_ms
@@ -582,6 +591,8 @@ void reset(const Capabilities& caps) {
     s.last_mem = std::chrono::steady_clock::now();
     g_enabled.store(true, std::memory_order_relaxed);
     g_throttle_ms.store(0, std::memory_order_relaxed);
+    detail::bar_reset();
+    detail::bar_configure(true, false);
     publish_action(s, "AETHER test state");
 }
 

@@ -8,6 +8,7 @@
 // the dispatch epoch and clear every thread's cache before its next lookup.
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -22,11 +23,6 @@ class BasicGuestFnCache {
     static_assert(Sets > 0 && (Sets & (Sets - 1)) == 0, "Sets must be a power of two");
 
 public:
-    struct Entry {
-        uint64_t addr;
-        GuestFn fn;
-    };
-
     BasicGuestFnCache() { clear(); }
 
     void clear() {
@@ -34,49 +30,60 @@ public:
         std::memset(cursor_, 0, sizeof(cursor_));
     }
 
+    // Tags and functions are separate arrays in each set. The 4-way lookup
+    // computes the matching way index from four tag compares and loads one
+    // function pointer from the set. In the measured Linux Release build this
+    // compiles to conditional moves without per-way scan branches; other
+    // compilers may choose a different branch layout. Address zero is never
+    // inserted, and empty entries have tag zero and a null function, so a
+    // lookup of address zero or an absent address misses without a separate
+    // address test.
     GuestFn lookup(uint64_t addr) {
-        // Address zero is rejected, and empty entries also store address zero, so
-        // a matching address always has a non-null function: one compare per way.
-        if (!addr) return nullptr;
-        const Entry* ways = sets_[set_index(addr)];
+        const Set& set = sets_[set_index(addr)];
         if constexpr (Ways == 1) {
-            return ways[0].addr == addr ? ways[0].fn : nullptr;
+            return set.tags[0] == addr ? set.fns[0] : nullptr;
         } else if constexpr (Ways == 2) {
-            if (ways[0].addr == addr) return ways[0].fn;
-            return ways[1].addr == addr ? ways[1].fn : nullptr;
+            const uint32_t mask = static_cast<uint32_t>(set.tags[0] == addr) |
+                                  (static_cast<uint32_t>(set.tags[1] == addr) << 1);
+            return mask ? set.fns[std::countr_zero(mask)] : nullptr;
         } else if constexpr (Ways == 4) {
-            if (ways[0].addr == addr) return ways[0].fn;
-            if (ways[1].addr == addr) return ways[1].fn;
-            if (ways[2].addr == addr) return ways[2].fn;
-            return ways[3].addr == addr ? ways[3].fn : nullptr;
+            unsigned index = 0;
+            if (set.tags[1] == addr) index = 1;
+            if (set.tags[2] == addr) index = 2;
+            if (set.tags[3] == addr) index = 3;
+            if (!(index | static_cast<unsigned>(set.tags[0] == addr))) return nullptr;
+            return set.fns[index];
         } else {
             for (std::size_t w = 0; w < Ways; ++w) {
-                if (ways[w].addr == addr) return ways[w].fn;
+                if (set.tags[w] == addr) return set.fns[w];
             }
             return nullptr;
         }
     }
 
     // Returns true when the address was already present (and refreshes its function pointer).
+    // Only nonzero addresses and non-null functions are stored, which keeps the
+    // empty-tag and null-function invariant used by lookup() and replacement.
     bool insert(uint64_t addr, GuestFn fn) {
         if (!addr || !fn) return false;
-        Entry* ways = sets_[set_index(addr)];
+        const std::size_t index = set_index(addr);
+        Set& set = sets_[index];
         for (std::size_t w = 0; w < Ways; ++w) {
-            if (ways[w].fn && ways[w].addr == addr) {
-                ways[w].fn = fn;
+            if (set.tags[w] == addr) {
+                set.fns[w] = fn;
                 return true;
             }
         }
         for (std::size_t w = 0; w < Ways; ++w) {
-            if (!ways[w].fn) {
-                ways[w].addr = addr;
-                ways[w].fn = fn;
+            if (!set.fns[w]) {
+                set.tags[w] = addr;
+                set.fns[w] = fn;
                 return false;
             }
         }
-        const std::size_t victim = cursor_[set_index(addr)]++ & (Ways - 1);
-        ways[victim].addr = addr;
-        ways[victim].fn = fn;
+        const std::size_t victim = cursor_[index]++ & (Ways - 1);
+        set.tags[victim] = addr;
+        set.fns[victim] = fn;
         return false;
     }
 
@@ -84,11 +91,16 @@ public:
     static constexpr std::size_t ways() { return Ways; }
 
 private:
+    struct Set {
+        uint64_t tags[Ways];
+        GuestFn fns[Ways];
+    };
+
     static std::size_t set_index(uint64_t addr) {
         return static_cast<std::size_t>(((addr >> 2) ^ (addr >> 12)) & (Sets - 1));
     }
 
-    Entry sets_[Sets][Ways]{};
+    alignas(64) Set sets_[Sets]{};
     uint8_t cursor_[Sets]{};
 };
 

@@ -4,7 +4,7 @@
 
 | Platform | Shared AETHER core | OS backend | Build status here | Runtime status here |
 | --- | --- | --- | --- | --- |
-| Linux x86_64 | Yes | POSIX memory and power files, `host_is_handheld()` | Built `nxrt_tests` and full `fefw` Release | Unit, integration, startup, GPU registration verified; no gameplay |
+| Linux x86_64 | Yes | POSIX memory and power files, `host_is_handheld()` | Built `nxrt_tests` and full `fefw` Release | Unit, integration, startup, GPU registration, BAR capability detection and one fixed-save idle gameplay scene benchmark verified; broader gameplay unverified |
 | Windows x86_64 | Yes | `GlobalMemoryStatusEx`, `GetSystemPowerStatus` | Not compiled here (no Windows compiler or host) | Not run |
 | Windows ARM64 | Shared code has ARM detection | Same Win32 APIs | Not compiled | Not run |
 
@@ -37,6 +37,15 @@ compatibility translation layer. No Wine, Proton, external runtime, or installed
 - GPU vendor databases and model-name allow lists are not used for policy. A GPU name is logged and reported for
   diagnostics only.
 - Current AETHER work does not force asynchronous compute, replace VMA, or change TAAU/FSR/NIS/MAKO settings.
+- BAR Intelligence reads memory types and heaps from Vulkan `vkGetPhysicalDeviceMemoryProperties2`. Optional
+  `VK_EXT_memory_budget` and `VK_EXT_pci_bus_info` data is used when the device exposes it; missing extensions
+  leave zero values and false flags without blocking startup. CPU-visible device-local memory is a capability
+  only; the engine does not claim that Resizable BAR is enabled. Neither GPU names nor PCI bus numbers are used
+  to infer firmware or BAR aperture configuration.
+- BAR placement falls back to host memory or the existing VMA path on non-coherent VRAM, unified/integrated
+  memory, memory pressure, measured regression, unsupported memory types, or allocation failure. Direct
+  placement is limited to small persistent host-written buffers; textures and tiled images remain GPU-local.
+- Headless software Vulkan devices and systems without CPU-visible VRAM keep the existing allocation behavior.
 
 ## Handheld devices
 
@@ -56,7 +65,12 @@ normal and never blocks AETHER. No thermal sensor or fan control API is accessed
 - AETHER uses the Vulkan device selected by the existing renderer. It does not add a graphics API or driver
   dependency.
 - Vulkan startup was verified on one Linux host with Mesa RADV and an AMD Radeon RX 7900 XT (discrete,
-  21,458,059,264-byte device-local heap). The policy classified Enthusiast and logged 2 background workers.
+  21,458,059,264-byte device-local heap). The policy classified Enthusiast and logged 2 background workers. A
+  single fixed-save Chapter 2 idle-scene A/B benchmark ran on this host; see `AETHER_PERFORMANCE.md`. A later
+  headless startup probe logged BAR capability detection: coherent CPU-visible VRAM type 3, memory budget and
+  PCI bus info available, unified memory false, direct limit 16 MiB, ReBAR configuration not claimed. The probe
+  created the device, renderer, and NVN back end, then stopped at the expected missing `rtld` module. No BAR
+  performance gain was measured in gameplay.
 - NVIDIA, Intel, other AMD driver stacks, software Vulkan devices, and multi-GPU selection were not tested.
 - Headless/no-GPU processes are supported: GPU registration is skipped and AETHER keeps its CPU/RAM based
   provisional policy. Unit tests use this path.
@@ -78,6 +92,23 @@ adaptive work.
   owners of their respective behaviour.
 - No save format, mod layout, game data, or security check is changed.
 
+## BAR Intelligence compatibility
+
+BAR Intelligence uses standard Vulkan 1.3 memory property queries plus optional device extensions already
+enabled by the renderer. Linux and Windows share the same source and policy; no OS-specific API is used. The
+following cases are explicitly supported by policy and unit tests:
+
+- no CPU-visible device-local memory or no coherent fallback: use existing VMA path;
+- non-coherent CPU-visible VRAM: never selected for mapped uploads, use coherent host memory;
+- unified/integrated GPU: direct placement disabled;
+- missing `VK_EXT_memory_budget` or `VK_EXT_pci_bus_info`: startup continues with false flags and zero data;
+- memory pressure, 4 GiB-class small heaps, large buffers, textures, staging, and readback: safe policy paths;
+- disabled AETHER or shutdown: BAR returns fallback and records no allocations.
+
+Native Windows compilation and Windows Vulkan driver behavior remain unverified. Other GPU vendors and
+software Vulkan implementations were not exercised for BAR placement, and no ReBAR-enabled vs ReBAR-disabled
+performance comparison has been made.
+
 ## Still requires validation
 
 - Native Windows build and test run, including Win32 memory and power queries.
@@ -85,4 +116,5 @@ adaptive work.
 - Handheld devices on Windows and Linux.
 - Low-memory and 4-core systems.
 - NVIDIA and Intel Vulkan drivers.
-- Gameplay on all platforms, including Windows/Linux render comparisons and performance measurement.
+- Gameplay beyond the single Linux Chapter 2 idle-scene benchmark, including Windows gameplay, render
+  comparisons, active combat and traversal scenes, and performance measurement on other hardware.

@@ -666,6 +666,7 @@ UploadAlloc Frame::upload(VkDeviceSize size, VkDeviceSize align) {
         a.offset = off;
         a.ptr = static_cast<uint8_t*>(s.upload.mapped) + off;
         a.size = size;
+        a.aether_strategy = static_cast<uint8_t>(s.upload.aether_strategy);
         return a;
     }
     return staging(size + align);
@@ -725,6 +726,7 @@ UploadAlloc ring_alloc(VkDeviceSize size, uint64_t serial) {
         a.offset = off;
         a.ptr = static_cast<uint8_t*>(r.buf.mapped) + off;
         a.size = size;
+        a.aether_strategy = static_cast<uint8_t>(r.buf.aether_strategy);
         g_ring_bytes.fetch_add(size, std::memory_order_relaxed);
         return a;
     }
@@ -747,6 +749,7 @@ UploadAlloc Frame::staging(VkDeviceSize size) {
     a.offset = 0;
     a.ptr = static_cast<uint8_t*>(b.mapped);
     a.size = size;
+    a.aether_strategy = static_cast<uint8_t>(b.aether_strategy);
     s.extra.push_back(b);
     return a;
 }
@@ -758,6 +761,7 @@ UploadAlloc Frame::adopt_staging(gfx::Buffer b) {
     a.offset = 0;
     a.ptr = static_cast<uint8_t*>(b.mapped);
     a.size = b.size;
+    a.aether_strategy = static_cast<uint8_t>(b.aether_strategy);
     s.extra.push_back(b);
     return a;
 }

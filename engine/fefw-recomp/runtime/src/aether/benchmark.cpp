@@ -23,7 +23,7 @@ namespace {
 constexpr std::uint64_t kConflictFunctions = 768;
 constexpr std::uint64_t kSpreadFunctions = 1500;
 constexpr std::size_t kWarmup = 50000;
-constexpr std::size_t kMeasure = 200000;
+constexpr std::size_t kMeasure = 1000000;
 
 void dummy_a(::Ctx*) {}
 void dummy_b(::Ctx*) {}
@@ -135,9 +135,21 @@ CacheResult measure(const char* layout, const std::vector<Target>& targets, cons
     result.layout = layout;
     Cache cache;
     bool correct = true;
-    // Warm up, then measure the steady trace. Every hit must return the exact
-    // function pointer; every miss finds it in the shared backing table.
-    for (std::size_t i = 0; i < sequence.size(); ++i) {
+    // Untimed warm-up fills the cache before the measured segment.
+    for (std::size_t i = 0; i < kWarmup; ++i) {
+        const Target& t = targets[sequence[i]];
+        GuestFn fn = cache.lookup(t.addr);
+        if (!fn) {
+            fn = table.find(t.addr);
+            if (fn) cache.insert(t.addr, fn);
+        }
+    }
+    // Timed measured segment: every request is counted and every returned
+    // function pointer is verified. Misses include the modeled backing-table
+    // lookup and insert, so ns_per_lookup is the full cost of this layout.
+    const auto t0 = std::chrono::steady_clock::now();
+    std::uint64_t hits = 0;
+    for (std::size_t i = kWarmup; i < sequence.size(); ++i) {
         const Target& t = targets[sequence[i]];
         GuestFn fn = cache.lookup(t.addr);
         const bool cache_hit = fn != nullptr;
@@ -145,25 +157,16 @@ CacheResult measure(const char* layout, const std::vector<Target>& targets, cons
             fn = table.find(t.addr);
             if (fn) cache.insert(t.addr, fn);
         }
-        if (i >= kWarmup) {
-            ++result.lookups;
-            if (cache_hit) ++result.hits;
-            if (fn != t.fn) correct = false;
-        }
-    }
-    const auto t0 = std::chrono::steady_clock::now();
-    for (std::size_t i = 0; i < sequence.size(); ++i) {
-        const Target& t = targets[sequence[i]];
-        GuestFn fn = cache.lookup(t.addr);
-        if (!fn) {
-            fn = table.find(t.addr);
-            if (fn) cache.insert(t.addr, fn);
-        }
+        if (cache_hit) ++hits;
+        if (fn != t.fn) correct = false;
     }
     const auto t1 = std::chrono::steady_clock::now();
-    const double ns = std::chrono::duration<double, std::nano>(t1 - t0).count();
-    result.ns_per_lookup = result.lookups ? ns / static_cast<double>(result.lookups) : 0.0;
+    const double full_ns = std::chrono::duration<double, std::nano>(t1 - t0).count();
+    result.lookups = sequence.size() > kWarmup ? static_cast<std::uint64_t>(sequence.size() - kWarmup) : 0;
+    result.hits = hits;
+    result.misses = result.lookups - hits;
     result.hit_rate = result.lookups ? static_cast<double>(result.hits) / static_cast<double>(result.lookups) : 0.0;
+    result.ns_per_lookup = result.lookups ? full_ns / static_cast<double>(result.lookups) : 0.0;
     result.correct = correct;
     return result;
 }
@@ -231,9 +234,9 @@ std::string report_json(const Report& r) {
     char buf[4096];
     auto write_result = [&](const char* name, const CacheResult& c) {
         std::snprintf(buf, sizeof buf,
-                      "\"%s\":{\"layout\":\"%s\",\"lookups\":%llu,\"hits\":%llu,\"hit_rate\":%.6f,\"ns_per_lookup\":%.4f,\"correct\":%s}",
-                      name, c.layout, static_cast<unsigned long long>(c.lookups), static_cast<unsigned long long>(c.hits), c.hit_rate,
-                      c.ns_per_lookup, c.correct ? "true" : "false");
+                      "\"%s\":{\"layout\":\"%s\",\"lookups\":%llu,\"hits\":%llu,\"misses\":%llu,\"hit_rate\":%.6f,\"ns_per_lookup\":%.4f,\"correct\":%s}",
+                      name, c.layout, static_cast<unsigned long long>(c.lookups), static_cast<unsigned long long>(c.hits),
+                      static_cast<unsigned long long>(c.misses), c.hit_rate, c.ns_per_lookup, c.correct ? "true" : "false");
         return std::string(buf);
     };
     std::string o = "{";

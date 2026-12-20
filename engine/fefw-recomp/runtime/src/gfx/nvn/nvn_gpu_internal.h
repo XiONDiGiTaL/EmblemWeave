@@ -92,8 +92,21 @@ struct UploadAlloc {
     VkDeviceSize offset = 0;
     uint8_t* ptr = nullptr;       // host pointer to the allocation (host visible, coherent)
     VkDeviceSize size = 0;
+    uint8_t aether_strategy = 0;  // nxrt::aether::MemoryStrategy applied to the backing buffer
     explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
 };
+
+// Records a measured host write into an upload allocation for AETHER BAR
+// dynamic-buffer feedback. The timer covers only the caller's memory write.
+inline void record_upload_write(const UploadAlloc& u, uint64_t bytes, uint64_t cpu_ns) {
+    if (!u || bytes == 0) return;
+    nxrt::aether::BarTransferSample sample;
+    sample.category = nxrt::aether::TransferCategory::DynamicBuffer;
+    sample.strategy = static_cast<nxrt::aether::MemoryStrategy>(u.aether_strategy);
+    sample.bytes = bytes;
+    sample.cpu_ns = cpu_ns;
+    nxrt::aether::bar_record_transfer(sample);
+}
 
 struct Frame {
     VkCommandBuffer cb = VK_NULL_HANDLE;

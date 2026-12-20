@@ -164,8 +164,9 @@ struct CacheResult {
     const char* layout = "";
     std::uint64_t lookups = 0;
     std::uint64_t hits = 0;
+    std::uint64_t misses = 0;
     double hit_rate = 0.0;
-    double ns_per_lookup = 0.0;
+    double ns_per_lookup = 0.0;   // full cost including backing lookup and insert on miss
     bool correct = false;
 };
 

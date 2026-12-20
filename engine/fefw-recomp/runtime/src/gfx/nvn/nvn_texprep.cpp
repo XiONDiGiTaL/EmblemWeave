@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "nxrt/aether.h"
+#include "nxrt/aether_bar.h"
 #include "nxrt/config.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
@@ -384,10 +385,18 @@ void worker_main() {
             ok = ok && hash_guarded(*t, h1) && h0 == h1;     // the storage must not have changed while the job read it
             // A big result is copied into the upload buffer here: allocating it and touching its pages costs as much as the preparation itself
             if (ok && s.stage_bytes && res->data.size() >= s.stage_bytes && !s.verify) {
-                if (!s.quiesced.load() && gpu::device().create_buffer(res->data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, gfx::MemoryUse::Upload, &stage, "nvn staging (prepared)") == VK_SUCCESS &&
+                if (!s.quiesced.load() && gpu::device().create_buffer(res->data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, gfx::MemoryUse::Staging, &stage, "nvn staging (prepared)") == VK_SUCCESS &&
                     stage.mapped) {
+                    const uint64_t write0 = now_ns();
                     std::memcpy(stage.mapped, res->data.data(), res->data.size());
                     gpu::device().flush_buffer(stage);
+                    const uint64_t write1 = now_ns();
+                    nxrt::aether::BarTransferSample sample;
+                    sample.category = nxrt::aether::TransferCategory::TextureUpload;
+                    sample.strategy = nxrt::aether::MemoryStrategy::Staging;
+                    sample.bytes = res->data.size();
+                    sample.cpu_ns = write1 > write0 ? write1 - write0 : 0;
+                    nxrt::aether::bar_record_transfer(sample);
                     staged_size = res->data.size();
                     g_staged_bytes_total.add(static_cast<int64_t>(staged_size));
                     std::vector<uint8_t>().swap(res->data);

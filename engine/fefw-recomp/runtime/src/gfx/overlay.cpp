@@ -1725,7 +1725,7 @@ unsigned long long ui_image_rgba(const unsigned char* rgba, int w, int h) {
     }
     Buffer staging;
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4;
-    if (device->create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Upload, &staging, "menu picture staging") != VK_SUCCESS) {
+    if (device->create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Staging, &staging, "menu picture staging") != VK_SUCCESS) {
         device->destroy_image(made.image);
         return 0;
     }

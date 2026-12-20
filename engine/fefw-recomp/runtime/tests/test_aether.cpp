@@ -165,6 +165,19 @@ NXTEST(guest_cache_associativity_and_capacity) {
         }
     }
     CHECK_EQ(present, 4);
+    // Negative lookups on a populated set, including address zero, miss cleanly.
+    const std::uint64_t absent = (100000ull << 2) + (100000ull << 12);
+    CHECK(cache.lookup(absent) == nullptr);
+    CHECK(cache.lookup(0) == nullptr);
+
+    // The two-way layout keeps both colliding entries and misses cleanly.
+    BasicGuestFnCache<2, 512> pair;
+    pair.insert(b[0], &f_one);
+    pair.insert(b[1], &f_two);
+    CHECK(pair.lookup(b[0]) == &f_one);
+    CHECK(pair.lookup(b[1]) == &f_two);
+    CHECK(pair.lookup(absent) == nullptr);
+    CHECK(pair.lookup(0) == nullptr);
 
     // Full capacity: 1,024 distinct addresses spread across all 256 sets.
     cache.clear();
