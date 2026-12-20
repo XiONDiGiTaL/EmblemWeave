@@ -139,7 +139,7 @@ with a generated fefw.ini.
 {engine_note}
 Requirements
 ------------
-* x86-64 Linux with glibc 2.43 or newer and a Vulkan 1.3 driver
+* x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04 and later) and a Vulkan 1.3 driver
   (Mesa RADV, Intel ANV or NVIDIA). SDL3 is linked into the engine.
 * Python 3.10 or newer. The launcher's Requirements page creates its own Python
   package environment when needed, and can install spirv-tools for this user

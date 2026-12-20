@@ -19,7 +19,7 @@
   },
   "system": {
     "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
-    "linux": { "glibc": "2.43", "graphics": { "vulkan": "1.3" } }
+    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } }
   },
   "config": [
     {

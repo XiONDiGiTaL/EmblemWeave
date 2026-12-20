@@ -22,7 +22,7 @@ If the build stops, read the failed stage and the command output on **Recompilat
 
 ## The rail
 
-A new installation starts in **Standard** mode. **Appearance > Interface > Advanced** adds the engineering pages without moving files or changing settings.
+A new installation starts in **Standard** mode and follows the desktop's light or dark appearance (falling back to Light when no preference is reported); choosing a scheme in **Appearance** keeps that choice. **Appearance > Interface > Advanced** adds the engineering pages without moving files or changing settings.
 
 | Group | Pages | What they are for |
 | --- | --- | --- |

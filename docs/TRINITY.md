@@ -107,7 +107,10 @@ Mods page and compared separately.
 ### Rebuilding the bundled payload
 
 Use a Trinity checkout of the tested release and build both targets from that
-source, then copy the results into `assets/trinity/`:
+source, then copy the results into `assets/trinity/`. Build the Linux payload in
+Ubuntu 22.04 (glibc 2.35) so it needs at most `GLIBC_2.34` and runs on the same
+baseline as the EmblemWeave engine; the tracked Linux payload uses Trinity
+`b717aa5` (version 0.3.0, NXP ABI 1):
 
 ```bash
 # Native Linux

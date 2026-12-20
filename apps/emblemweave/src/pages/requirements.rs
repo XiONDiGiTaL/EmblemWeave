@@ -829,7 +829,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         for (name, detail) in [
             (
                 "A 64-bit x86-64 Linux system",
-                "with glibc 2.43 or newer for this build",
+                "with glibc 2.35 or newer (Ubuntu 22.04 and later) for this build",
             ),
             (
                 "A Vulkan 1.3 graphics driver",
