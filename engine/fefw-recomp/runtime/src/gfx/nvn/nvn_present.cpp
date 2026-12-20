@@ -140,6 +140,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
     extras::pace_note_present();
     uint64_t frame_wait = 0;
     double frame_rate = 0;
+    double aether_target_fps = 0;
     if (FrameLimiter* lim = limiter()) {
         frame_rate = game_rate(w);
         if (extras::framegen_requested()) {   // with vsync, frame generation's two presents per frame must fit the display (framegen.h)
@@ -155,6 +156,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
             frame_rate = extras::framegen_pace(frame_rate, rend->present_mode() == gfx::PresentMode::Fifo, hz);
         }
         lim->set_game_fps(frame_rate);
+        aether_target_fps = lim->effective_fps();   // lower of cap and game rate; 0 means uncapped
         // the pre-frame hook (present mode changes) always runs here; the wait runs here only when no frame boundary has paced this present (S18)
         { NXFT("present.hook"); lim->run_pre_frame_hook(); }
         if (!(extras::pace_in_main() && extras::pace_boundary_consume())) {
@@ -286,7 +288,7 @@ audio plays. The cache is %s: translate it with Build the game (the shader step 
         as.gpu_ms = nxrt::nvn::game_frame_gpu_ms() + rend->stats().gpu_ms_last;
         as.pacing_wait_ms = static_cast<double>(frame_wait) / 1e6;
         as.present_ms = static_cast<double>(call_ns) / 1e6;
-        as.target_fps = frame_rate;
+        as.target_fps = aether_target_fps;
         as.vram_percent = nxrt::gfx::video_live_percent();
         as.shader_backlog = nxrt::gfx::shader_backlog();
         nxrt::aether::observe_frame(as);

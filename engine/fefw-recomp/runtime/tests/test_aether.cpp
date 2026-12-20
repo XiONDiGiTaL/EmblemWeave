@@ -220,6 +220,23 @@ NXTEST(oracle_requires_sustained_pressure_and_rolls_back) {
     CHECK(snapshot_json().find("\"rollbacks\"") != std::string::npos);
 }
 
+NXTEST(oracle_uses_configured_frame_cap) {
+    test::reset(make_caps(8, 4, 16 * kGiB, true, false, 8 * kGiB));
+    // A game running at 60 fps with a 30 fps cap presents about every 33.3 ms. That is on time, not late.
+    feed(300, 1000.0 / 30.0, 30.0);
+    Stats st = stats();
+    CHECK(st.target_ms > 33.0 && st.target_ms < 33.5);
+    CHECK_EQ(st.throttle_ms, 0u);
+    CHECK(st.late_ratio < 0.05);
+    feed(90, 40.0, 30.0);   // 40 ms is over 1.15 times 33.3 ms: sustained pressure raises throttle
+    st = stats();
+    CHECK(st.throttle_ms > 0);
+    feed(240, 1000.0 / 30.0, 30.0);
+    st = stats();
+    CHECK_EQ(st.throttle_ms, 0u);
+    CHECK(st.rollbacks >= 1);
+}
+
 NXTEST(oracle_memory_pressure_triggers_and_recovers) {
     test::reset(make_caps(8, 4, 16 * kGiB, true, false, 8 * kGiB));
     feed(90, 1000.0 / 60.0, 60.0, 95);
@@ -235,6 +252,17 @@ NXTEST(oracle_memory_pressure_triggers_and_recovers) {
 
     feed(240, 1000.0 / 60.0, 60.0, 50);   // memory pressure clears, then clean windows roll back
     st = stats();
+    CHECK_EQ(st.throttle_ms, 0u);
+    CHECK_EQ(speculative_work_delay_ms(), 0u);
+    CHECK(st.rollbacks >= 1);
+
+    // If the live VRAM sampler becomes unavailable (-1), stale high pressure must not persist.
+    test::reset(make_caps(8, 4, 16 * kGiB, true, false, 8 * kGiB));
+    feed(90, 1000.0 / 60.0, 60.0, 95);
+    CHECK(stats().throttle_ms > 0);
+    feed(240, 1000.0 / 60.0, 60.0, -1);
+    st = stats();
+    CHECK_EQ(st.vram_percent, -1);
     CHECK_EQ(st.throttle_ms, 0u);
     CHECK_EQ(speculative_work_delay_ms(), 0u);
     CHECK(st.rollbacks >= 1);
@@ -258,16 +286,23 @@ NXTEST(invalid_samples_and_disabled_fallbacks) {
     observe_frame(bad);
     CHECK_EQ(stats().frames, static_cast<std::uint64_t>(0));
 
+    feed(90, 25.0);   // raise a throttle before shutdown
+    const std::uint64_t frames_before_shutdown = stats().frames;
+    CHECK(stats().throttle_ms > 0);
     shutdown();
     CHECK(!initialized());
     CHECK(!enabled());
+    CHECK_EQ(stats().throttle_ms, 0u);
     CHECK_EQ(default_background_workers(7), 7);
     CHECK_EQ(default_prewarm_queue_limit(123), 123);
     CHECK_EQ(default_texture_prep_budget_mb(999), 999);
     CHECK_EQ(speculative_work_delay_ms(), 0u);
     observe_frame(frame(16.67));
-    CHECK_EQ(stats().frames, static_cast<std::uint64_t>(0));
-    CHECK(snapshot_json().find("\"initialized\":false") != std::string::npos);
+    CHECK_EQ(stats().frames, frames_before_shutdown);
+    const std::string stopped = snapshot_json();
+    CHECK(stopped.find("\"initialized\":false") != std::string::npos);
+    CHECK(stopped.find("\"throttle_ms\":0") != std::string::npos);
+    CHECK(stopped.find("AETHER stopped") != std::string::npos);
     test::reset();
 }
 
@@ -304,6 +339,18 @@ NXTEST(gpu_registration_updates_tier_and_escapes_json) {
     CHECK_EQ(policy().background_workers, 2u);
     CHECK(!capabilities().gpu_integrated);
     CHECK(snapshot_json().find("Discrete Test GPU") != std::string::npos);
+
+    // A device reported without a device-local heap has no dedicated VRAM and gets unified-memory policy.
+    GpuInfo no_heap;
+    no_heap.name = "No Heap GPU";
+    no_heap.type = 2;
+    no_heap.vram_bytes = 0;
+    register_gpu(no_heap);
+    CHECK(capabilities().gpu_unified_memory);
+    CHECK(!capabilities().gpu_integrated);
+    CHECK_EQ(capabilities().tier, Tier::Integrated);
+    CHECK_EQ(policy().background_workers, 1u);
+    CHECK(snapshot_json().find("No Heap GPU") != std::string::npos);
 }
 
 NXTEST(zero_configuration_defaults_and_summary) {

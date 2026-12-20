@@ -134,7 +134,7 @@ bool enabled();
 void register_gpu(const GpuInfo& gpu);
 void observe_frame(const FrameSample& sample);
 
-const Capabilities& capabilities();
+Capabilities capabilities();   // returns a locked copy; GPU registration can update the stored state
 Policy policy();
 Stats stats();
 

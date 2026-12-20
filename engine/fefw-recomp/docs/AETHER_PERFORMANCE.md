@@ -19,12 +19,13 @@ FPS number.
 Run from the engine directory (`engine/fefw-recomp`) after building `nxrt_tests`:
 
 ```bash
-NXRT_AETHER_BENCH_JSON=../target/tmp/aether_bench_report.json \
-  ../target/engine-build/nxrt-tests/nxrt_tests aether_bench
+NXRT_AETHER_BENCH_JSON=../../target/tmp/aether_bench_report.json \
+  ../../target/engine-build/nxrt-tests/nxrt_tests aether_bench
 ```
 
 The test validates every result for exact returned function pointers, prints the JSON report, and optionally
-writes it to the path in `NXRT_AETHER_BENCH_JSON`. The report records:
+writes it to the path in `NXRT_AETHER_BENCH_JSON`. The benchmark source is built only into `nxrt_tests`; the
+production `fefw` executable does not link it. The report records:
 
 - hardware probe values used by the benchmark process,
 - per-layout lookup count, cache hits, hit rate, nanoseconds per lookup, and correctness,
@@ -48,16 +49,16 @@ Method notes:
 
 ## Measured component results
 
-Run date: 2026-12-20. Command and JSON path above. Values are from the saved report
-`target/tmp/aether_bench_report.json`; timings vary with host load and are not a gameplay measurement.
+Run date: 2026-12-20. Command above; JSON path is repository-root relative `target/tmp/aether_bench_report.json`.
+Values are from that saved report; timings vary with host load and are not a gameplay measurement.
 
 ### Guest dispatch cache: conflict trace
 
 | Layout | Cache hits | Hit rate | ns per lookup |
 | --- | ---: | ---: | ---: |
-| Direct-mapped 1,024 (legacy) | 66,756 | 0.333780 | 6.8012 |
-| 2-way, 512 sets | 133,180 | 0.665900 | 9.8809 |
-| 4-way, 256 sets (AETHER) | 200,000 | 1.000000 | 8.5640 |
+| Direct-mapped 1,024 (legacy) | 66,756 | 0.333780 | 6.8131 |
+| 2-way, 512 sets | 133,180 | 0.665900 | 9.9487 |
+| 4-way, 256 sets (AETHER) | 200,000 | 1.000000 | 8.5096 |
 
 The 4-way layout removes all modeled backing-table lookups on this conflict trace after warm-up. Its hit rate is
 three times the direct-mapped hit rate. Its per-hit scan is slower than a single direct-mapped compare in this
@@ -70,9 +71,9 @@ unavailable gameplay benchmark must measure.
 
 | Layout | Cache hits | Hit rate | ns per lookup |
 | --- | ---: | ---: | ---: |
-| Direct-mapped 1,024 (legacy) | 170,669 | 0.853345 | 3.4004 |
-| 2-way, 512 sets | 190,165 | 0.950825 | 4.9955 |
-| 4-way, 256 sets (AETHER) | 198,880 | 0.994400 | 7.9580 |
+| Direct-mapped 1,024 (legacy) | 170,669 | 0.853345 | 3.3947 |
+| 2-way, 512 sets | 190,165 | 0.950825 | 4.9918 |
+| 4-way, 256 sets (AETHER) | 198,880 | 0.994400 | 7.8872 |
 
 AETHER raises the hit rate from 85.3 percent to 99.4 percent on the spread hot set. The extra compares cost more
 nanoseconds in this warm synthetic loop than the avoided backing lookups save there. Real gameplay measurement is
@@ -85,7 +86,7 @@ required before claiming an end-to-end speedup.
 | Frames observed | 3,600 |
 | Decisions | 2 |
 | Rollbacks | 1 |
-| Average cost per `observe_frame()` | 36.1806 ns |
+| Average cost per `observe_frame()` | 34.7333 ns |
 
 This is about 0.000036 ms per frame on the test host, excluding lock contention from other threads. The
 concurrent test with four writer threads and a reader thread completed 6,000 frames without deadlock or
@@ -119,7 +120,7 @@ as rendering performance.
 
 ## Validation performed in this workspace
 
-- `nxrt_tests aether`: 9 passed, 0 failed, 0 skipped.
+- `nxrt_tests aether`: 10 passed, 0 failed, 0 skipped.
 - `nxrt_tests aether_bench`: 1 passed, 0 failed, 0 skipped.
 - `nxrt_tests runtime_e2e`: 1 passed, 0 failed.
 - `nxrt_tests svc_fs`: 19 passed, 0 failed.

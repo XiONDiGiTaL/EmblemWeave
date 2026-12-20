@@ -13,8 +13,10 @@
 | `runtime/tests/test_aether.cpp` | Group `aether`: deterministic unit, fallback, and concurrency tests. |
 | `runtime/tests/test_aether_bench.cpp` | Group `aether_bench`: benchmark correctness test and JSON output. |
 
-`runtime/CMakeLists.txt` discovers `src/**/*.cpp` and `tests/*.cpp` through its existing glob rules. No separate
-library, package, public build target, or feature flag is required.
+`runtime/CMakeLists.txt` discovers core sources through its existing glob rules and compiles them into `libnxrt`.
+It excludes `src/aether/benchmark.cpp` from production `nxrt` and adds that file to `nxrt_tests` only, so the
+game executable does not carry benchmark infrastructure. No separate library, package, or feature flag is
+required.
 
 ## Build
 
@@ -78,8 +80,9 @@ What the tests cover:
 - Gauges: `aether.frames`, `aether.frame_ms_p95_x100`, `aether.late_ratio_ppm`, `aether.throttle_ms`,
   `aether.decisions`, `aether.rollbacks`, `aether.sysram_percent`, `aether.vram_percent`, `aether.tier`,
   `aether.background_workers`, `aether.guest_cache_ways`.
-- Developer configuration: `[aether] enabled=false` disables hooks; `[aether] log=false` silences info logs.
-  Environment equivalents are `NXRT_AETHER_ENABLED` and `NXRT_AETHER_LOG`.
+- Developer configuration: `[aether] enabled=false` disables hooks; `[aether] log=false` silences AETHER info
+  logs including Oracle decisions and rollbacks. Environment equivalents are `NXRT_AETHER_ENABLED` and
+  `NXRT_AETHER_LOG`.
 
 ## Adding or extending a subsystem
 

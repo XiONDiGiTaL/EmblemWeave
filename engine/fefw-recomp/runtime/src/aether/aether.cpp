@@ -33,10 +33,7 @@ struct WindowSample {
     double frame_ms = 0.0;
     double gpu_ms = 0.0;
     double pacing_ms = 0.0;
-    double target_ms = 0.0;
-    int vram = -1;
     int shader_backlog = 0;
-    bool loading = false;
 };
 
 struct State {
@@ -54,7 +51,6 @@ struct State {
     int bad_windows = 0;
     int good_windows = 0;
     std::uint32_t throttle_ms = 0;
-    std::uint64_t throttle_changes = 0;
     double target_fps = 0.0;
     int sysram_percent = -1;
     std::chrono::steady_clock::time_point last_mem{};
@@ -100,7 +96,6 @@ void reset_state(State& s) {
     s.bad_windows = 0;
     s.good_windows = 0;
     s.throttle_ms = 0;
-    s.throttle_changes = 0;
     s.target_fps = 0.0;
     s.sysram_percent = -1;
     s.last_mem = std::chrono::steady_clock::now();
@@ -116,7 +111,6 @@ void apply_throttle(State& s, std::uint32_t wanted_ms, const char* why) {
     s.throttle_ms = wanted_ms;
     g_throttle_ms.store(wanted_ms, std::memory_order_relaxed);
     ++s.decisions;
-    ++s.throttle_changes;
     char line[192];
     if (wanted_ms == 0 && old > 0) {
         ++s.rollbacks;
@@ -127,7 +121,7 @@ void apply_throttle(State& s, std::uint32_t wanted_ms, const char* why) {
         std::snprintf(line, sizeof line, "Oracle: background delay cleared");
     }
     publish_action(s, line);
-    NXLOG_I(kTag, "%s", line);
+    if (s.log) NXLOG_I(kTag, "%s", line);
 }
 
 double percentile(const double* sorted, std::size_t n, double q) {
@@ -241,7 +235,7 @@ const SubsystemInfo kSubsystems[] = {
     {"Forge", TechnologyStatus::Implemented,
      "integrates the existing persistent pipeline cache and predictive key prewarm with AETHER worker limits, queue limits and Oracle throttling"},
     {"Vault", TechnologyStatus::Partial,
-     "adaptive memory budgets and pressure monitoring built on VMA, the NVN texture pool and texture residency"},
+     "computes memory budgets and monitors RAM and live VRAM pressure; VMA and NVN pools still own allocation"},
     {"Stream", TechnologyStatus::Partial,
      "reuses asynchronous texture preparation and packed RomFS caches; applies AETHER memory budget defaults; predictive asset prefetch is not added"},
     {"Vision", TechnologyStatus::Partial,
@@ -389,10 +383,13 @@ void shutdown() {
     if (s.log && s.enabled) NXLOG_I(kTag, "%s", summary_locked(s).c_str());
     g_enabled.store(false, std::memory_order_relaxed);
     g_throttle_ms.store(0, std::memory_order_relaxed);
-    s.initialized = false;
-    s.enabled = false;
+    s.throttle_ms = 0;
+    s.stats.throttle_ms = 0;
     s.stats.initialized = false;
     s.stats.enabled = false;
+    copy_text(s.stats.action, sizeof s.stats.action, "AETHER stopped");
+    s.initialized = false;
+    s.enabled = false;
 }
 
 bool initialized() {
@@ -413,7 +410,8 @@ void register_gpu(const GpuInfo& gpu) {
     if (!s.initialized) return;
     s.caps.gpu_known = true;
     s.caps.gpu_integrated = gpu.type == 1 || gpu.type == 4;   // integrated or CPU device: no dedicated VRAM assumption
-    s.caps.gpu_unified_memory = s.caps.gpu_integrated;
+    // No device-local heap also means there is no dedicated VRAM to assume, even for an other/discrete type report.
+    s.caps.gpu_unified_memory = s.caps.gpu_integrated || gpu.vram_bytes == 0;
     s.caps.gpu_vendor_id = gpu.vendor_id;
     s.caps.gpu_device_id = gpu.device_id;
     s.caps.gpu_vulkan_api = gpu.api_version;
@@ -437,18 +435,16 @@ void observe_frame(const FrameSample& sample) {
     if (!s.initialized || !s.enabled) return;
     if (!(sample.frame_ms > 0.0) || !(sample.frame_ms < 10000.0)) return;
     ++s.stats.frames;
-    if (sample.target_fps > 0.0) s.target_fps = sample.target_fps;
-    if (sample.vram_percent >= 0) s.stats.vram_percent = sample.vram_percent;
+    s.target_fps = sample.target_fps > 0.0 ? sample.target_fps : 0.0;
+    // A negative value means the live VRAM sampler is unavailable: clear stale pressure instead of reusing it.
+    s.stats.vram_percent = sample.vram_percent >= 0 ? sample.vram_percent : -1;
     s.stats.shader_backlog = sample.shader_backlog;
     s.stats.last_frame_ms = sample.frame_ms;
     WindowSample w;
     w.frame_ms = sample.frame_ms;
     w.gpu_ms = sample.gpu_ms;
     w.pacing_ms = sample.pacing_wait_ms;
-    w.target_ms = sample.target_fps > 0.0 ? 1000.0 / sample.target_fps : 0.0;
-    w.vram = sample.vram_percent;
     w.shader_backlog = sample.shader_backlog;
-    w.loading = sample.loading;
     s.ring[s.head] = w;
     s.head = (s.head + 1) % kWindow;
     if (s.count < kWindow) ++s.count;
@@ -460,7 +456,7 @@ void observe_frame(const FrameSample& sample) {
     }
 }
 
-const Capabilities& capabilities() {
+Capabilities capabilities() {
     State& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
     return s.caps;

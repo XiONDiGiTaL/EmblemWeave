@@ -121,7 +121,7 @@ Integration points:
 | `src/core/runtime.cpp` | Calls `aether::init()` after config, log, stack, and crash setup, before memory and services. Adds `aether::summary()` to runtime summary. Calls `aether::shutdown()` before the shutdown completion event. |
 | `src/core/dispatch.cpp` | Replaced direct-mapped `FnCacheEntry t_fn_cache[1024]` with `thread_local aether::GuestFnCache`. Epoch change calls `clear()`. Hit calls cached function; miss resolves through `fn_lookup()`, inserts, and calls. |
 | `src/gfx/vk_device.cpp` | After physical device selection and memory heap walk, registers GPU name, vendor/device IDs, device type, device-local heap bytes, and API version with AETHER. |
-| `src/gfx/nvn/nvn_present.cpp` | On each non-repeated present after `end_frame()`, sends wall interval, render span, game GPU time plus present GPU time, limiter wait, present call time, game frame rate, live video memory percent, and shader backlog. |
+| `src/gfx/nvn/nvn_present.cpp` | On each non-repeated present after `end_frame()`, sends wall interval, render span, game GPU time plus present GPU time, limiter wait, present call time, the FrameLimiter effective rate (lower of cap and game rate, including frame generation pacing), live video memory percent, and shader backlog. |
 | `src/gfx/nvn/nvn_prewarm.cpp` | Uses AETHER defaults for queue limit and worker threads; explicit `[nvn] prewarm_max_queue` and `prewarm_threads` still win. |
 | `src/gfx/nvn/nvn_gpl.cpp` | Uses AETHER default for `gpl_threads`; `pace_shader_work()` adds Oracle speculative delay bounded by `[nvn] compile_pace_ms`, with urgent draw-blocking jobs still bypassing sleep. |
 | `src/gfx/nvn/nvn_texprep.cpp` | Uses AETHER default for `[nvn] tex_prep_mb`. |
@@ -141,7 +141,7 @@ without taking the AETHER mutex. No per-frame heap allocation occurs in the AETH
   rate from 85.3 percent to 99.4 percent. It does not claim gameplay FPS.
 - **Oracle**: Implemented. Deterministic pressure and recovery windows, hysteresis, bounded 0/1/2 ms speculation
   delay, rollback counting, event history, memory pressure handling, invalid sample filtering, concurrent
-  reader/writer tests. Average observed overhead in the synthetic trace was 36.18 ns per frame on this host.
+  reader/writer tests. Average observed overhead in the synthetic trace was 34.73 ns per frame on this host.
 - **Forge**: Implemented through existing engine systems. Existing persistent pipeline cache, predictive key
   prewarm, and pipeline-library workers remain the implementation; AETHER supplies hardware-derived worker and
   queue defaults and Oracle throttles speculative shader work under sustained pressure while urgent work keeps
@@ -237,7 +237,7 @@ Compilation validation:
 
 Unit and integration test validation:
 
-- `nxrt_tests aether`: 9 passed, 0 failed, 0 skipped.
+- `nxrt_tests aether`: 10 passed, 0 failed, 0 skipped.
 - `nxrt_tests aether_bench`: 1 passed, 0 failed, 0 skipped, benchmark JSON written.
 - `nxrt_tests runtime_e2e`: 1 passed, 0 failed, 0 skipped.
 - `nxrt_tests svc_fs`: 19 passed, 0 failed, 0 skipped.
@@ -276,7 +276,8 @@ NXRT_AETHER_BENCH_JSON="$PWD/target/tmp/aether_bench_report.json" \
   target/engine-build/nxrt-tests/nxrt_tests aether_bench
 ```
 
-Scope statement recorded in the JSON report: `synthetic component microbenchmark; not gameplay FPS`.
+Scope statement recorded in the JSON report: `synthetic component microbenchmark; not gameplay FPS`. The
+benchmark source is built into `nxrt_tests` only; the production `fefw` executable does not link it.
 
 - Build and host: Release, Linux, 16 logical CPUs, 8 physical cores, 33,565,380,608 bytes RAM.
 - The benchmark process has no Vulkan device, so its hardware `vram_bytes` is 0 and no GPU is registered.
@@ -304,15 +305,15 @@ against `[aether] enabled=true` with repeated runs and variance checks. No frame
 
 | Layout | Cache hits | Hit rate | ns per lookup |
 | --- | ---: | ---: | ---: |
-| Before: direct-mapped 1,024 | 66,756 | 0.333780 | 6.8012 |
-| After: 4-way AETHER | 200,000 | 1.000000 | 8.5640 |
+| Before: direct-mapped 1,024 | 66,756 | 0.333780 | 6.8131 |
+| After: 4-way AETHER | 200,000 | 1.000000 | 8.5096 |
 
 ### Guest dispatch cache: spread trace
 
 | Layout | Cache hits | Hit rate | ns per lookup |
 | --- | ---: | ---: | ---: |
-| Before: direct-mapped 1,024 | 170,669 | 0.853345 | 3.4004 |
-| After: 4-way AETHER | 198,880 | 0.994400 | 7.9580 |
+| Before: direct-mapped 1,024 | 170,669 | 0.853345 | 3.3947 |
+| After: 4-way AETHER | 198,880 | 0.994400 | 7.8872 |
 
 Measured benefit: the AETHER cache removes modeled backing-table lookups on colliding and spread hot targets,
 raising hit rates to 100 percent and 99.4 percent. Measured tradeoff: the synthetic per-hit scan is slower in
@@ -326,7 +327,7 @@ speedup cannot be claimed without gameplay measurement against the real function
 | Frames observed | 3,600 |
 | Decisions | 2 |
 | Rollbacks | 1 |
-| Average cost per frame sample | 36.1806 ns |
+| Average cost per frame sample | 34.7333 ns |
 
 Policy comparison before and after on this host:
 
@@ -392,6 +393,9 @@ added. No push, merge, pull request, or GitHub issue modification was performed.
 | `e03bf756c9ad7ffecad38cf5954a32652938e1e8` | perf(aether): add core runtime, equilibrium, oracle and guest cache |
 | `e6ba7856a1adc84fd70d2e800905e1e96a8fd228` | perf(aether): wire runtime, dispatch and NVN graphics hooks |
 | `0795c53ee6b8ecc7d0a1c75f789a0ac288d68951` | docs(aether): document architecture, performance, compatibility and development |
+| `1f1ab26c` | docs(aether): add engine integration report |
 
-This report is committed after the three commits above. Earlier issue 177 commits (`762b4fda`, `d085161a`,
-`917c2ea3`, `ba634bda`) remain intact and were not modified.
+This report was committed after the three implementation and documentation commits above. A follow-up review fix
+commit corrects the capped-FPS Oracle target, unavailable VRAM handling, shutdown throttle state, unified-memory
+zero-heap handling, log suppression, benchmark build separation, and documentation paths. Earlier issue 177
+commits (`762b4fda`, `d085161a`, `917c2ea3`, `ba634bda`) remain intact and were not modified.

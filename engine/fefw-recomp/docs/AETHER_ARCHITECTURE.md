@@ -23,8 +23,10 @@ EmblemWeave runs recompiled AArch64 guest modules (`rtld`, `main`, and SDK libra
 - Existing TAAU, FSR, NIS, and MAKO code in `runtime/src/gfx/extras`: unchanged by AETHER.
 
 AETHER adds a shared core in `runtime/include/nxrt/aether.h`, `runtime/include/nxrt/aether_guest_cache.h`,
-and `runtime/src/aether/`. Its source files are compiled directly into `libnxrt` and the native game executable.
-There is no shared-library loading, plugin interface, background process, or launcher call.
+and `runtime/src/aether/`. Its core source files are compiled directly into `libnxrt` and the native game
+executable. `src/aether/benchmark.cpp` is test infrastructure: CMake excludes it from production `nxrt` and
+builds it into `nxrt_tests` only. There is no shared-library loading, plugin interface, background process, or
+launcher call.
 
 ## Modules
 
@@ -135,7 +137,9 @@ Oracle: pressure and recovery windows with hysteresis
 ## Oracle policy
 
 A sample is late when its frame time is over 1.15 times the target interval. The target interval comes from the
-most recent FrameLimiter game frame rate; when no rate is known it is the window p50.
+FrameLimiter effective rate, which is the lower of the configured frame cap and the game rate (including frame
+generation pacing); when no rate is known it is the window p50. This keeps a 30 fps cap on a 60 fps game from
+being classified as late every frame.
 
 - A **pressure** window has memory pressure (live video memory at least 92 percent or system RAM at least
   95 percent) or late-frame pressure (p95 over 1.15 times target and late ratio at least 0.25).
