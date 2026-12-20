@@ -31,6 +31,12 @@ class FrameLimiter;
 namespace nxrt::nvn::be::gpu {
 
 bool on_render_thread();
+// [nvn] submit_batch = auto: one submission per frame (the present's) on native Linux and under Wine for non-NVIDIA
+// GPUs, where a kernel submission walks the imported host-memory pools (about 2 ms each on RADV/ANV).
+// Windows vendor drivers keep one submission per recorded batch.
+inline bool submit_batch_auto_frame(bool is_wine, bool is_native_linux, bool is_nvidia) {
+    return !is_nvidia && (is_wine || is_native_linux);
+}
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
 VkDevice vkdev();

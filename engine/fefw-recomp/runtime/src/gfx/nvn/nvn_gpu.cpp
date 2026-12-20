@@ -1458,18 +1458,29 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
     gp->rend = rend;
     gp->limiter = limiter;
     gp->keep_aspect = keep_aspect;
-    {   // [nvn] submit_batch: auto = frame under Wine on non-NVIDIA GPUs (RADV/ANV kernel submission walks imported pools), 1 elsewhere.
-        // frame: one kernel submission per frame, the present's; N: flush every N submissions and whenever the render thread idles.
+    {   // [nvn] submit_batch: auto = frame on native Linux and under Wine on non-NVIDIA GPUs (the kernel submission walks the
+        // imported host pools there), 1 on other Windows GPUs. frame: one kernel submission per frame, the present's; N: flush
+        // every N submissions and whenever the render thread idles.
         std::string b = nxrt::config_get_str("nvn", "submit_batch", "auto");
 #ifdef _WIN32
         HMODULE nt = GetModuleHandleW(L"ntdll.dll");
         const bool wine = nt && GetProcAddress(nt, "wine_get_version");
+        const bool native_linux = false;
 #else
-        const bool wine = false;   // a native Linux build does not run under Wine
+        const bool wine = false;   // a native build does not run under Wine
+#if defined(__linux__)
+        const bool native_linux = true;
+#else
+        const bool native_linux = false;
+#endif
 #endif
         const bool nvidia = dev.properties().vendorID == 0x10de;
-        const std::string how = b == "auto" ? (wine ? (nvidia ? "auto, Wine+NVIDIA" : "auto, Wine") : "auto, not Wine") : b;
-        if (b == "auto") b = (wine && !nvidia) ? "frame" : "1";
+        const std::string how = b == "auto"
+                                    ? (wine ? (nvidia ? "auto, Wine+NVIDIA" : "auto, Wine")
+                                            : native_linux ? (nvidia ? "auto, Linux+NVIDIA" : "auto, Linux")
+                                                           : "auto, not Wine")
+                                    : b;
+        if (b == "auto") b = submit_batch_auto_frame(wine, native_linux, nvidia) ? "frame" : "1";
         gp->frame_batch = b == "frame";
         gp->batch_max = gp->frame_batch ? kSlots / 2 : static_cast<uint32_t>(std::clamp<int64_t>(std::atoll(b.c_str()), 1, kSlots / 2));
         NXLOG_I(kTag, "submit_batch %s (%s)", gp->frame_batch ? "frame" : std::to_string(gp->batch_max).c_str(), how.c_str());
