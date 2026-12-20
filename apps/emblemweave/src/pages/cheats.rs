@@ -2010,10 +2010,17 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         pid: live.pid,
                     });
                 }
-                match cheats::shared::save(path, pid, &list) {
-                    Ok(()) => {
-                        app.cheats_ui.shared_text = cheats::shared::encode(pid, &list);
-                        app.cheats_ui.shared_units = list;
+                match cheats::shared::save_merged(path, pid, &app.cheats_ui.shared_units, &list) {
+                    Ok(saved) => {
+                        app.cheats_ui.shared_text = cheats::shared::encode(pid, &saved);
+                        for u in &saved {
+                            if app.cheats_ui.units.contains(&u.addr) {
+                                app.cheats_ui
+                                    .unit_cheats
+                                    .insert(u.addr, [u.infinite_hp, u.quick_level]);
+                            }
+                        }
+                        app.cheats_ui.shared_units = saved;
                         app.cheats_ui.shared_dirty = false;
                         app.cheats_ui.shared_error = None;
                     }

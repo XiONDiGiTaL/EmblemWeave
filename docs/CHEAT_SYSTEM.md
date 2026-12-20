@@ -28,6 +28,12 @@ The folder is `cheats` beside the game's `fefw.ini` (normally the game run folde
 | `units-scan.txt` | Launcher request, engine consumes | Writing it asks the engine to walk the heap once. The engine polls it twice a second and removes it after starting the scan. |
 | `units-meta.txt`, `unit-config.txt`, `suspend.txt`, `units.txt` case-insensitive names | Launcher file loader | These state files are skipped when loading Atmosphere code files, so they are never shown as broken cheat codes. |
 
+While a save is in progress, the writer holds an empty sidecar lock file (`units.txt.lock`, `unit-config.txt.lock`, or
+`suspend.txt.lock`). The operating system releases the lock if the process exits. Each target file is replaced in one step
+through a temp file. `unit-config.txt` and `units.txt` are read and merged before the new text is written; `suspend.txt`
+and `units-meta.txt` are single-writer state files replaced in one step. Named switches in `units.txt` are reconciled
+from `unit-config.txt`, so a toggle saved on one side cannot be overwritten by a stale save from the other side.
+
 Configuration is deliberately separate from runtime state. A saved switch in `unit-config.txt` says what should be
 enforced when that person is found; it does not mean the target is currently acquired, and the UI shows the actual state.
 
@@ -197,7 +203,8 @@ custom values.
   at most 128.
 - All memory access goes through the existing heap page table checks and the runtime's guarded read/write path. No
   arbitrary memory scanning is used as a substitute for the record layout and identity checks.
-- Config and shared writes use a temporary file and rename. Reading a malformed line costs only that line.
+- Config, shared-state and suspension writes take a sidecar file lock, read and merge the newest file, and replace it in
+  one step through a temporary file. Reading a malformed line costs only that line.
 
 ## Known limitations
 
@@ -219,12 +226,16 @@ custom values.
 
 Run from the repository root:
 
-- `target/engine-build/nxrt-tests/nxrt_tests units` (9 tests): rescan maximum persistence, defeated and level-one units,
+- `target/engine-build/nxrt-tests/nxrt_tests units` (12 tests): rescan maximum persistence, defeated and level-one units,
   held 999 never treated as maximum, relocation rebind with switch and max preservation, address reuse with saved-config
   reload, custom HP/level/EXP bounds and multi-copy writes, dropped-row rescan with saved switch reapplication, suspension
-  file parsing for own and other processes, recent-offer cache.
+  file parsing for own and other processes, recent-offer cache, concurrent config-save merge, shared-push merge with a
+  launcher row and saved switch, and concurrent switches across processes.
 - `target/engine-build/nxrt-tests/nxrt_tests cheats` (1 test): state files are not loaded as cheat codes.
-- `cargo test -p emblemweave --bin EmblemWeave cheats::tests -- --test-threads=1`
+- `cargo test -p emblemweave --bin EmblemWeave cheats::unit_config::tests -- --test-threads=1` (includes concurrent
+  switch saves across threads and processes).
+- `cargo test -p emblemweave --bin EmblemWeave cheats::shared::tests -- --test-threads=1` (includes concurrent saves
+  from both sides and removal of off rows).
 - `cargo test -p emblemweave --bin EmblemWeave pages::cheats::tests`
 - `cargo test -p emblemweave --bin EmblemWeave savefile::tests`
 - `cargo test -p emblemweave --bin EmblemWeave pages::saves::editor_tests`

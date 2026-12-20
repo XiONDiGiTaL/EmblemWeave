@@ -155,9 +155,9 @@ The F1 tab and the launcher's Cheats page used to keep their own unit lists and
 their own switches, so a cheat switched on in one showed off in the other. They
 now share one file, `cheats/units.txt` beside `fefw.ini`. Its first data line is
 the game's process id; then one line per unit: address, HP, max HP, level, EXP
-and the two switches. Each side writes it when a person changes a switch on its
-own page, and reads it four times a second, so a switch set in one shows in the
-other within a quarter of a second. A file written for another run of the game
+and the two switches. Each side writes it when a person changes a switch on its own page, and reads it four times a second, so a switch set in one shows in the
+other within a quarter of a second. Saves take a sidecar lock and merge with the newest file, and named switches are reconciled
+from `unit-config.txt`, so simultaneous toggles on both sides do not drop each other. A file written for another run of the game
 is ignored, because its addresses belong to another process.
 
 The F1 tab lists its own records and, in a second table, the units only the

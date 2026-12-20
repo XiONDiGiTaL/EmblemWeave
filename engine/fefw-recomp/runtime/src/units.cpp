@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,20 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 #include "nxrt/config.h"
 #include "nxrt/log.h"
@@ -39,6 +54,120 @@ constexpr size_t kRecent = 16;      // pointers remembered without the lock; the
 constexpr size_t kSites = 8;        // call sites tracked
 constexpr size_t kDumpPerSite = 2;  // offers dumped byte for byte at each site
 namespace fs = std::filesystem;
+
+/// Locks the sidecar `<file>.lock` for a whole read-merge-write step, across threads and processes. The OS releases the lock
+/// when the process exits, so a crash cannot leave the other side blocked.
+class SharedFileLock {
+    std::unique_lock<std::mutex> local_;
+#ifdef _WIN32
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+    int fd_ = -1;
+#endif
+
+    static std::mutex& local_mutex() {
+        static std::mutex m;
+        return m;
+    }
+
+    bool acquired() const {
+#ifdef _WIN32
+        return handle_ != INVALID_HANDLE_VALUE;
+#else
+        return fd_ >= 0;
+#endif
+    }
+
+public:
+    SharedFileLock() : local_(local_mutex()) {}
+    SharedFileLock(const SharedFileLock&) = delete;
+    SharedFileLock& operator=(const SharedFileLock&) = delete;
+    ~SharedFileLock() { release(); }
+
+    bool acquire(const fs::path& target) {
+        if (acquired()) return true;
+        fs::path lock = target;
+        lock += ".lock";
+        std::error_code ec;
+        if (!lock.parent_path().empty()) fs::create_directories(lock.parent_path(), ec);
+#ifdef _WIN32
+        handle_ = CreateFileW(lock.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle_ == INVALID_HANDLE_VALUE) return false;
+        OVERLAPPED ov{};
+        while (!LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ov)) {
+            if (GetLastError() != ERROR_LOCK_VIOLATION) {
+                CloseHandle(handle_);
+                handle_ = INVALID_HANDLE_VALUE;
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            ov = OVERLAPPED{};
+        }
+        return true;
+#else
+        fd_ = ::open(lock.c_str(), O_CREAT | O_RDWR, 0666);
+        if (fd_ < 0) return false;
+        while (::flock(fd_, LOCK_EX) != 0) {
+            if (errno != EINTR) {
+                ::close(fd_);
+                fd_ = -1;
+                return false;
+            }
+        }
+        return true;
+#endif
+    }
+
+    void release() {
+#ifdef _WIN32
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            OVERLAPPED ov{};
+            UnlockFileEx(handle_, 0, MAXDWORD, MAXDWORD, &ov);
+            CloseHandle(handle_);
+            handle_ = INVALID_HANDLE_VALUE;
+        }
+#else
+        if (fd_ >= 0) {
+            ::close(fd_);
+            fd_ = -1;
+        }
+#endif
+    }
+};
+
+/// Writes the text to a temp file in the same folder and replaces the target in one step. Callers hold the file lock.
+bool write_text_atomic(const fs::path& path, const std::string& text) {
+    std::error_code ec;
+    if (!path.parent_path().empty()) fs::create_directories(path.parent_path(), ec);
+    fs::path tmp = path;
+    tmp.replace_extension("tmp");
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) return false;
+        o.write(text.data(), static_cast<std::streamsize>(text.size()));
+        o.flush();
+        if (!o) {
+            o.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+#else
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+#endif
+    return true;
+}
 
 struct SiteStat {
     uint64_t site = 0;
@@ -182,17 +311,11 @@ void config_sync_path_locked() {
     }
 }
 
-void config_refresh_locked(int64_t now) {
-    config_sync_path_locked();
-    if (now - st().persisted_ms < 1000) return;
-    st().persisted_ms = now;
-    st().persisted.clear();
-    const fs::path p = config_path();
-    if (p.empty()) return;
-    std::ifstream f(p);
-    if (!f) return;
+std::unordered_map<uint32_t, uint8_t> parse_unit_config(const std::string& text) {
+    std::unordered_map<uint32_t, uint8_t> out;
+    std::istringstream in(text);
     std::string line;
-    while (std::getline(f, line)) {
+    while (std::getline(in, line)) {
         const size_t b = line.find_first_not_of(" \t\r");
         if (b == std::string::npos || line[b] == '#') continue;
         std::istringstream ls(line.substr(b));
@@ -203,8 +326,49 @@ void config_refresh_locked(int64_t now) {
         const unsigned long pid = std::strtoul(id_text.c_str(), &end, 16);
         if (!pid || pid > 0xFFFFFFFFul || (end && *end)) continue;
         const uint8_t flags = static_cast<uint8_t>((inf ? 1u : 0u) | (quick ? 2u : 0u));
-        if (flags) st().persisted[static_cast<uint32_t>(pid)] = flags;
+        if (flags) out[static_cast<uint32_t>(pid)] = flags;
     }
+    return out;
+}
+
+/// Reads the newest saved-switch table. A missing file is an empty table; an unreadable file or folder is an error so a
+/// writer does not replace it with a partial table.
+bool read_unit_config(const fs::path& p, std::unordered_map<uint32_t, uint8_t>* out) {
+    out->clear();
+    if (p.empty()) return true;
+    std::ifstream f(p, std::ios::binary);
+    if (!f) {
+        std::error_code ec;
+        return !fs::exists(p, ec);
+    }
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    *out = parse_unit_config(text);
+    return true;
+}
+
+bool write_unit_config(const fs::path& p, const std::unordered_map<uint32_t, uint8_t>& map) {
+    std::vector<std::pair<uint32_t, uint8_t>> rows;
+    rows.reserve(map.size());
+    for (const auto& [pid, flags] : map)
+        if (flags) rows.push_back({pid, flags});
+    std::sort(rows.begin(), rows.end());
+    std::ostringstream out;
+    out << "# EmblemWeave saved unit switches, keyed by the game's person id.\n# person-id infinite-hp quick-exp\n";
+    char line[64];
+    for (const auto& [pid, flags] : rows) {
+        std::snprintf(line, sizeof line, "0x%08x %d %d\n", pid, (flags & 1) ? 1 : 0, (flags & 2) ? 1 : 0);
+        out << line;
+    }
+    return write_text_atomic(p, out.str());
+}
+
+void config_refresh_locked(int64_t now) {
+    config_sync_path_locked();
+    if (now - st().persisted_ms < 1000) return;
+    st().persisted_ms = now;
+    std::unordered_map<uint32_t, uint8_t> map;
+    if (read_unit_config(config_path(), &map)) st().persisted = std::move(map);
+    else st().persisted.clear();
 }
 
 /// Applies the saved switches to named rows, and leaves an unnamed row's flags from the shared file alone until its
@@ -226,52 +390,48 @@ bool has_persisted_locked() {
     return !st().persisted.empty();
 }
 
-/// Writes the persistent table under the lock. A person with both switches off is removed, so turning a cheat off
-/// stays off after the next launch.
-void config_write_locked() {
+/// Merges one switch for `pid` into the newest saved table under its lock. Other people's entries and the other switch
+/// are kept, so a concurrent save on the launcher side cannot be overwritten. A person with both switches off is removed,
+/// so turning a cheat off stays off after the next launch. Called with the row lock held.
+void config_set_switch_locked(uint32_t pid, Switch which, bool on) {
+    if (!pid) return;
     config_sync_path_locked();
     const fs::path p = config_path();
     if (p.empty()) return;
-    std::error_code ec;
-    fs::create_directories(p.parent_path(), ec);
-    std::vector<std::pair<uint32_t, uint8_t>> rows(st().persisted.begin(), st().persisted.end());
-    std::sort(rows.begin(), rows.end());
-    std::ostringstream out;
-    out << "# EmblemWeave saved unit switches, keyed by the game's person id.\n# person-id infinite-hp quick-exp\n";
-    char line[64];
-    for (const auto& [pid, flags] : rows) {
-        if (!flags) continue;
-        std::snprintf(line, sizeof line, "0x%08x %d %d\n", pid, (flags & 1) ? 1 : 0, (flags & 2) ? 1 : 0);
-        out << line;
+    SharedFileLock lock;
+    if (!lock.acquire(p)) {
+        NXLOG_W(kTag, "could not lock the saved unit switches at %s", p.string().c_str());
+        return;
     }
-    fs::path tmp = p;
-    tmp += ".tmp";
-    {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        if (!o) {
-            NXLOG_W(kTag, "could not write the saved unit switches at %s", p.string().c_str());
-            return;
-        }
-        o << out.str();
-        if (!o) return;
+    std::unordered_map<uint32_t, uint8_t> map;
+    if (!read_unit_config(p, &map)) {
+        NXLOG_W(kTag, "could not read the saved unit switches at %s", p.string().c_str());
+        return;
     }
-    fs::remove(p, ec);
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        NXLOG_W(kTag, "could not replace the saved unit switches at %s", p.string().c_str());
+    uint8_t flags = 0;
+    const auto it = map.find(pid);
+    if (it != map.end()) flags = it->second;
+    if (which == Switch::InfiniteHp) {
+        if (on)
+            flags |= 1u;
+        else
+            flags &= static_cast<uint8_t>(~1u);
+    } else {
+        if (on)
+            flags |= 2u;
+        else
+            flags &= static_cast<uint8_t>(~2u);
     }
-}
-
-void config_set_locked(uint32_t pid, bool infinite_hp, bool quick_level) {
-    if (!pid) return;
-    config_sync_path_locked();
-    const uint8_t flags = static_cast<uint8_t>((infinite_hp ? 1u : 0u) | (quick_level ? 2u : 0u));
     if (flags)
-        st().persisted[pid] = flags;
+        map[pid] = flags;
     else
-        st().persisted.erase(pid);
-    config_write_locked();
+        map.erase(pid);
+    if (!write_unit_config(p, map)) {
+        NXLOG_W(kTag, "could not replace the saved unit switches at %s", p.string().c_str());
+        return;
+    }
+    st().persisted = std::move(map);
+    st().persisted_ms = steady_ms();
 }
 
 /// Re-reads the launcher's table at most once a second. Called with the row lock held; the file is small, and a missing file simply
@@ -1158,6 +1318,19 @@ std::string encode_shared(uint32_t pid, const Row* rows, size_t n, const SharedR
     return o.str();
 }
 
+std::string encode_entries(uint32_t pid, const std::vector<Entry>& entries) {
+    std::ostringstream o;
+    o << "# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n";
+    o << "pid " << pid << "\n";
+    char line[192];
+    for (const Entry& e : entries) {
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(e.record), e.hp, e.max_hp, e.level,
+                      e.exp, e.infinite_hp ? 1 : 0, e.quick_level ? 1 : 0, e.pid);
+        o << line;
+    }
+    return o.str();
+}
+
 /// False when the text carries no pid line, or one for another run of the game (its addresses mean nothing here).
 bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* out) {
     out->clear();
@@ -1194,6 +1367,87 @@ bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* ou
         out->push_back(e);
     }
     return have_pid;
+}
+
+const Entry* find_entry(const std::vector<Entry>& entries, uint64_t record) {
+    for (const Entry& e : entries)
+        if (e.record == record) return &e;
+    return nullptr;
+}
+
+bool same_entry_fields(const Entry& a, const Entry& b) {
+    return a.record == b.record && a.hp == b.hp && a.max_hp == b.max_hp && a.level == b.level && a.exp == b.exp &&
+           a.infinite_hp == b.infinite_hp && a.quick_level == b.quick_level && a.pid == b.pid;
+}
+
+void merge_entry_fields(Entry& out, const Entry& base, const Entry& local) {
+    if (local.hp != base.hp) out.hp = local.hp;
+    if (local.max_hp != base.max_hp) out.max_hp = local.max_hp;
+    if (local.level != base.level) out.level = local.level;
+    if (local.exp != base.exp) out.exp = local.exp;
+    if (local.pid != base.pid) out.pid = local.pid;
+    if (local.infinite_hp != base.infinite_hp) out.infinite_hp = local.infinite_hp;
+    if (local.quick_level != base.quick_level) out.quick_level = local.quick_level;
+}
+
+/// Three-way merge of the shared row list: local changes from `baseline` are applied to the newest file, rows only the
+/// other side knows are kept, and saved switches by person id are reconciled from `unit-config.txt` so a concurrent
+/// toggle cannot be reverted.
+std::vector<Entry> merge_entries(const std::vector<Entry>& baseline, const std::vector<Entry>& local,
+                                 const std::vector<Entry>& latest, const std::unordered_map<uint32_t, uint8_t>& config) {
+    std::vector<Entry> out = latest;
+    for (const Entry& l : local) {
+        Entry* slot = nullptr;
+        for (Entry& o : out) {
+            if (o.record == l.record) {
+                slot = &o;
+                break;
+            }
+        }
+        const Entry* b = find_entry(baseline, l.record);
+        if (slot) {
+            if (!b)
+                *slot = l;
+            else
+                merge_entry_fields(*slot, *b, l);
+        } else if (!b || !same_entry_fields(*b, l)) {
+            out.push_back(l);
+        }
+    }
+    std::vector<uint64_t> omitted;
+    for (const Entry& b : baseline) {
+        bool in_local = false;
+        for (const Entry& l : local)
+            if (l.record == b.record) {
+                in_local = true;
+                break;
+            }
+        if (in_local) continue;
+        for (Entry& o : out)
+            if (o.record == b.record) {
+                if (b.infinite_hp) o.infinite_hp = false;
+                if (b.quick_level) o.quick_level = false;
+                omitted.push_back(b.record);
+                break;
+            }
+    }
+    for (Entry& o : out) {
+        if (!o.pid) continue;
+        const auto it = config.find(o.pid);
+        const uint8_t flags = it == config.end() ? 0 : it->second;
+        o.infinite_hp = (flags & 1) != 0;
+        o.quick_level = (flags & 2) != 0;
+    }
+    // A row this side omitted because both switches are off is dropped, unless the other side or saved config kept it on.
+    if (!omitted.empty()) {
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [&](const Entry& e) {
+                                     return !e.infinite_hp && !e.quick_level &&
+                                            std::find(omitted.begin(), omitted.end(), e.record) != omitted.end();
+                                 }),
+                  out.end());
+    }
+    return out;
 }
 
 /// Adds 99 EXP, up to the end of the current level. The level is never written: the game moves it. The cap keeps the level/EXP
@@ -1297,30 +1551,45 @@ void shared_pull() {
 bool shared_push() {
     const fs::path path = shared_path();
     if (path.empty()) return false;
-    std::string text;
+    const uint32_t self = platform::process_id();
+    std::string local_text;
+    std::vector<Entry> baseline;
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        text = encode_shared(platform::process_id(), st().rows, st().n, st().extra, st().nx);
-        if (text == st().shared_text) return true;
+        local_text = encode_shared(self, st().rows, st().n, st().extra, st().nx);
+        if (local_text == st().shared_text) return true;
+        std::vector<Entry> old;
+        if (decode_shared(st().shared_text, self, &old)) baseline = std::move(old);
     }
-    std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    fs::path tmp = path;
-    tmp += ".tmp";
+    std::vector<Entry> local;
+    if (!decode_shared(local_text, self, &local)) return false;
+    std::string out_text;
     {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        if (!o) return false;
-        o << text;
-        if (!o) return false;
+        SharedFileLock lock;
+        if (!lock.acquire(path)) {
+            NXLOG_W(kTag, "could not lock the shared unit switches at %s", path.string().c_str());
+            return false;
+        }
+        std::error_code ec;
+        std::ifstream f(path, std::ios::binary);
+        std::string latest_text;
+        if (f) latest_text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        else if (fs::exists(path, ec)) return false;
+        std::vector<Entry> latest;
+        if (!latest_text.empty() && !decode_shared(latest_text, self, &latest)) latest.clear();
+        std::unordered_map<uint32_t, uint8_t> config;
+        if (!read_unit_config(config_path(), &config)) {
+            NXLOG_W(kTag, "could not read the saved unit switches while saving the shared state");
+            return false;
+        }
+        const std::vector<Entry> merged = merge_entries(baseline, local, latest, config);
+        out_text = encode_entries(self, merged);
+        if (!write_text_atomic(path, out_text)) return false;
     }
-    fs::remove(path, ec);
-    fs::rename(tmp, path, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return false;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().shared_text = out_text;
     }
-    std::lock_guard<std::mutex> lk(st().mu);
-    st().shared_text = text;
     return true;
 }
 
@@ -1397,21 +1666,7 @@ bool set_switch(uint64_t record, Switch which, bool on) {
         }
         if (!found) return false;
         if (pid) {
-            bool inf = false, quick = false;
-            bool have = false;
-            for (size_t i = 0; i < st().n; ++i)
-                if (st().rows[i].pid == pid || st().rows[i].record == record) {
-                    inf = st().rows[i].infinite_hp;
-                    quick = st().rows[i].quick_level;
-                    have = true;
-                }
-            for (size_t i = 0; i < st().nx && !have; ++i)
-                if (st().extra[i].pid == pid || st().extra[i].record == record) {
-                    inf = st().extra[i].infinite_hp;
-                    quick = st().extra[i].quick_level;
-                    have = true;
-                }
-            config_set_locked(pid, inf, quick);
+            config_set_switch_locked(pid, which, on);
             persisted_named = true;
         }
         // Turning the hold off gives the character its real maximum back; leaving 999 in place would keep the extra HP for the
@@ -1826,17 +2081,11 @@ void set_suspended(bool on) {
     g_suspended.store(on ? 1 : 0, std::memory_order_relaxed);
     const fs::path p = suspend_path();
     if (p.empty()) return;
-    std::error_code ec;
-    fs::create_directories(p.parent_path(), ec);
-    fs::path tmp = p;
-    tmp += ".tmp";
-    {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        if (!o) return;
-        o << "pid " << platform::process_id() << "\nsuspended " << (on ? 1 : 0) << "\n";
-    }
-    fs::remove(p, ec);
-    fs::rename(tmp, p, ec);
+    SharedFileLock lock;
+    if (!lock.acquire(p)) return;
+    std::ostringstream out;
+    out << "pid " << platform::process_id() << "\nsuspended " << (on ? 1 : 0) << "\n";
+    write_text_atomic(p, out.str());
 }
 
 void clear() {

@@ -17,6 +17,11 @@
 #include <string>
 #include <thread>
 
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 NXTEST_GROUP(units)
 
 namespace {
@@ -608,3 +613,155 @@ NXTEST(a_repeated_hook_offer_is_answered_from_the_recent_cache) {
     units::clear();
     mem::shutdown();
 }
+
+NXTEST(concurrent_config_saves_keep_the_launcher_entry) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+    const fs::path dir = make_dir("cfgmerge");
+    const uint64_t group = object_at(0x8400);
+    const uint64_t object = object_at(0x1000);
+    put_u64(group, object);
+    put_u64(group + 8, object);
+    make_unit(object, group, 0, object_at(0x9400), object_at(0x9500), 42, 30, 6, 527, 1);
+    units::clear();
+    units::note_unit(object, 0x1213ab8);
+    const uint64_t record = object + units::kRecord;
+
+    CHECK(units::set_switch(record, units::InfiniteHp, true));
+    // The launcher saves another person while this engine still has the old table in memory.
+    {
+        std::ofstream cf(dir / "cheats" / "unit-config.txt", std::ios::binary | std::ios::trunc);
+        cf << "# EmblemWeave saved unit switches, keyed by the game's person id.\n# person-id infinite-hp quick-exp\n";
+        cf << "0x0000002a 1 0\n0x0000002b 0 1\n";
+    }
+    // The engine turns its own switch off: the newest file is merged, so the launcher's entry is kept.
+    CHECK(units::set_switch(record, units::InfiniteHp, false));
+    std::ifstream cf(dir / "cheats" / "unit-config.txt");
+    const std::string text((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+    CHECK(text.find("0x0000002b 0 1") != std::string::npos);
+    CHECK(text.find("0x0000002a") == std::string::npos);
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
+NXTEST(shared_push_keeps_the_launcher_row_and_saved_switch) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+    const fs::path dir = make_dir("pushmerge");
+    const uint64_t group = object_at(0x8800);
+    const uint64_t object = object_at(0x3400);
+    put_u64(group, object);
+    put_u64(group + 8, object);
+    make_unit(object, group, 0, object_at(0x9800), object_at(0x9900), 44, 30, 6, 527, 1);
+    units::clear();
+    units::note_unit(object, 0x1213ab8);
+    const uint64_t record = object + units::kRecord;
+
+    CHECK(units::set_switch(record, units::InfiniteHp, true));
+    const uint64_t other_record = object_at(0x4400) + units::kRecord;
+    const uint32_t self = nxrt::platform::process_id();
+    // The launcher adds another person's row and saved switch while the engine baseline holds only its own unit.
+    {
+        std::ofstream cf(dir / "cheats" / "unit-config.txt", std::ios::binary | std::ios::trunc);
+        cf << "# EmblemWeave saved unit switches, keyed by the game's person id.\n# person-id infinite-hp quick-exp\n";
+        cf << "0x0000002c 1 0\n0x0000002d 0 1\n";
+    }
+    {
+        std::ofstream uf(dir / "cheats" / "units.txt", std::ios::binary | std::ios::trunc);
+        uf << "# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n";
+        uf << "pid " << self << "\n";
+        char line[192] = {};
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(record), 30u, 34u, 6u,
+                      527u, 1, 0, 44u);
+        uf << line;
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(other_record), 25u, 30u,
+                      5u, 415u, 0, 1, 45u);
+        uf << line;
+    }
+    // Turning on the engine unit's other switch writes the shared file. The launcher row and switch must survive.
+    CHECK(units::set_switch(record, units::QuickLevel, true));
+    std::ifstream uf(dir / "cheats" / "units.txt");
+    const std::string shared((std::istreambuf_iterator<char>(uf)), std::istreambuf_iterator<char>());
+    CHECK(shared.find(" 1 1 44") != std::string::npos);
+    CHECK(shared.find(" 0 1 45") != std::string::npos);
+    std::ifstream cf(dir / "cheats" / "unit-config.txt");
+    const std::string config((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+    CHECK(config.find("0x0000002c 1 1") != std::string::npos);
+    CHECK(config.find("0x0000002d 0 1") != std::string::npos);
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
+#ifndef _WIN32
+NXTEST(concurrent_switches_across_processes_keep_every_person_and_switch) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+    const fs::path dir = make_dir("procmerge");
+    const uint64_t group = object_at(0x8c00);
+    const uint64_t a_obj = object_at(0x1800);
+    const uint64_t b_obj = object_at(0x2800);
+    put_u64(group, a_obj);
+    put_u64(group + 8, b_obj);
+    make_unit(a_obj, group, b_obj, object_at(0x9c00), object_at(0x9d00), 52, 30, 6, 527, 1);
+    make_unit(b_obj, group, 0, object_at(0x9e00), object_at(0x9f00), 53, 25, 5, 415, 2);
+    units::clear();
+    units::note_unit(a_obj, 0x1213ab8);
+    units::note_unit(b_obj, 0x1213ab8);
+    const uint64_t a_record = a_obj + units::kRecord;
+    const uint64_t b_record = b_obj + units::kRecord;
+
+    int fds[2] = {-1, -1};
+    CHECK(pipe(fds) == 0);
+    const pid_t child = fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        ::close(fds[1]);
+        char go = 0;
+        if (::read(fds[0], &go, 1) != 1) _exit(2);
+        ::close(fds[0]);
+        for (int i = 0; i < 30; ++i) {
+            if (!units::set_switch(a_record, units::QuickLevel, true)) _exit(3);
+            if (!units::set_switch(b_record, units::InfiniteHp, true)) _exit(4);
+        }
+        _exit(0);
+    }
+    ::close(fds[0]);
+    const char go = 1;
+    CHECK(::write(fds[1], &go, 1) == 1);
+    ::close(fds[1]);
+    bool parent_ok = true;
+    for (int i = 0; i < 30; ++i)
+        if (!units::set_switch(a_record, units::InfiniteHp, true)) parent_ok = false;
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(parent_ok);
+    CHECK(WIFEXITED(status));
+    CHECK_EQ(WEXITSTATUS(status), 0);
+
+    std::ifstream cf(dir / "cheats" / "unit-config.txt");
+    const std::string config((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+    CHECK(config.find("0x00000034 1 1") != std::string::npos);
+    CHECK(config.find("0x00000035 1 0") != std::string::npos);
+    std::ifstream uf(dir / "cheats" / "units.txt");
+    const std::string shared((std::istreambuf_iterator<char>(uf)), std::istreambuf_iterator<char>());
+    CHECK(shared.find(" 1 1 52") != std::string::npos);
+    CHECK(shared.find(" 1 0 53") != std::string::npos);
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+#endif

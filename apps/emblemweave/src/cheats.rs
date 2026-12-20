@@ -3524,6 +3524,71 @@ pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
     Some(pid)
 }
 
+/// Safe shared-file helpers for the files the launcher and engine both write. A separate `.lock` file is locked for the
+/// whole read-merge-write step, and the target is replaced in one step through a temp file. The OS releases the lock when
+/// the process exits, so a crash cannot leave another writer blocked.
+mod shared_io {
+    use std::fs::{File, OpenOptions};
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard};
+
+    static LOCAL_LOCK: Mutex<()> = Mutex::new(());
+
+    pub struct FileLock {
+        _local: MutexGuard<'static, ()>,
+        file: File,
+    }
+
+    fn lock_path(path: &Path) -> PathBuf {
+        match path.file_name() {
+            Some(name) => path.with_file_name(format!("{}.lock", name.to_string_lossy())),
+            None => path.with_extension("lock"),
+        }
+    }
+
+    impl FileLock {
+        pub fn acquire(path: &Path) -> std::io::Result<FileLock> {
+            let local = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let lock_path = lock_path(path);
+            if let Some(dir) = lock_path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let file = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .open(&lock_path)?;
+            file.lock()?;
+            Ok(FileLock {
+                _local: local,
+                file,
+            })
+        }
+    }
+
+    impl Drop for FileLock {
+        fn drop(&mut self) {
+            let _ = self.file.unlock();
+        }
+    }
+
+    pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        if let Err(e) = std::fs::write(&tmp, text) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
 /// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.
 ///
 /// One small text file in the cheats folder beside `fefw.ini` holds every unit either side found, its HP, level and EXP, and
@@ -3531,6 +3596,7 @@ pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
 /// switch set in the launcher shows on the F1 tab and the other way round. The first data line is the game's pid: addresses
 /// from another run of the game mean nothing, so a file written for another pid is ignored.
 pub mod shared {
+    use std::collections::{BTreeMap, HashMap, HashSet};
     use std::path::{Path, PathBuf};
 
     /// One unit as the shared file holds it.
@@ -3633,15 +3699,112 @@ pub mod shared {
             .unwrap_or_default()
     }
 
-    /// Writes the file, replacing it in one step so a reader never sees half of it (a temp file in the same folder, then a
-    /// rename). The folder is made when it does not exist yet.
-    pub fn save(path: &Path, pid: u32, units: &[Unit]) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    fn merge_existing(latest: Unit, base: Unit, local: Unit) -> Unit {
+        let mut out = latest;
+        if local.hp != base.hp {
+            out.hp = local.hp;
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, encode(pid, units))?;
-        std::fs::rename(&tmp, path)
+        if local.max_hp != base.max_hp {
+            out.max_hp = local.max_hp;
+        }
+        if local.level != base.level {
+            out.level = local.level;
+        }
+        if local.exp != base.exp {
+            out.exp = local.exp;
+        }
+        if local.pid != base.pid {
+            out.pid = local.pid;
+        }
+        if local.infinite_hp != base.infinite_hp {
+            out.infinite_hp = local.infinite_hp;
+        }
+        if local.quick_level != base.quick_level {
+            out.quick_level = local.quick_level;
+        }
+        out
+    }
+
+    fn merge_units(
+        baseline: &[Unit],
+        local: &[Unit],
+        latest: &[Unit],
+        config: &BTreeMap<u32, [bool; 2]>,
+    ) -> Vec<Unit> {
+        let mut merged = latest.to_vec();
+        let mut index: HashMap<u64, usize> = merged
+            .iter()
+            .enumerate()
+            .map(|(i, u)| (u.addr, i))
+            .collect();
+        let base_by_addr: HashMap<u64, Unit> = baseline.iter().map(|u| (u.addr, *u)).collect();
+        for &l in local {
+            if let Some(&i) = index.get(&l.addr) {
+                merged[i] = match base_by_addr.get(&l.addr) {
+                    Some(&b) => merge_existing(merged[i], b, l),
+                    None => l,
+                };
+            } else if base_by_addr.get(&l.addr).is_none_or(|b| *b != l) {
+                index.insert(l.addr, merged.len());
+                merged.push(l);
+            }
+        }
+        let local_addrs: HashSet<u64> = local.iter().map(|u| u.addr).collect();
+        let mut omitted: HashSet<u64> = HashSet::new();
+        for (addr, base) in &base_by_addr {
+            if local_addrs.contains(addr) {
+                continue;
+            }
+            if let Some(&i) = index.get(addr) {
+                if base.infinite_hp {
+                    merged[i].infinite_hp = false;
+                }
+                if base.quick_level {
+                    merged[i].quick_level = false;
+                }
+                omitted.insert(*addr);
+            }
+        }
+        // Saved switches by person id are the persistent truth for named rows; unnamed rows keep the merged switches.
+        for u in &mut merged {
+            if u.pid != 0 {
+                let on = config.get(&u.pid).copied().unwrap_or([false, false]);
+                u.infinite_hp = on[0];
+                u.quick_level = on[1];
+            }
+        }
+        // A row this side omitted because both switches are off is dropped, unless the other side or saved config kept it on.
+        if !omitted.is_empty() {
+            merged.retain(|u| !(omitted.contains(&u.addr) && !u.infinite_hp && !u.quick_level));
+        }
+        merged
+    }
+
+    /// Writes the file under its lock, replacing it in one step so a reader never sees half of it. Rows only the other
+    /// side knows are kept, local field and switch changes are merged over the newest file, and saved switches by person
+    /// id are reconciled from `unit-config.txt` so a concurrent toggle cannot be reverted.
+    pub fn save_merged(
+        path: &Path,
+        pid: u32,
+        baseline: &[Unit],
+        units: &[Unit],
+    ) -> std::io::Result<Vec<Unit>> {
+        let _lock = super::shared_io::FileLock::acquire(path)?;
+        let latest = match std::fs::read_to_string(path) {
+            Ok(text) => parse(&text, pid),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let config = super::unit_config::read_map(&path.with_file_name(super::unit_config::NAME))
+            .map_err(std::io::Error::other)?;
+        let merged = merge_units(baseline, units, &latest, &config);
+        super::shared_io::write_atomic(path, &encode(pid, &merged))?;
+        Ok(merged)
+    }
+
+    /// Writes the file under its lock. The newest file is read and merged so two writers cannot drop each other's rows.
+    pub fn save(path: &Path, pid: u32, units: &[Unit]) -> std::io::Result<()> {
+        save_merged(path, pid, &[], units).map(|_| ())
     }
 
     #[cfg(test)]
@@ -3709,10 +3872,108 @@ pub mod shared {
             let _ = std::fs::remove_dir_all(&dir);
             let path = dir.join("cheats").join(NAME);
             save(&path, 9, &[unit(0x100, false, false)]).unwrap();
+            std::fs::write(
+                dir.join("cheats").join(crate::cheats::unit_config::NAME),
+                "0x0000002a 1 1\n",
+            )
+            .unwrap();
             save(&path, 9, &[unit(0x100, true, true)]).unwrap();
             let rows = load(&path, 9);
             assert_eq!(rows, vec![unit(0x100, true, true)]);
             assert!(!path.with_extension("tmp").exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn concurrent_saves_from_both_sides_keep_both_switches() {
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-shared-concurrent-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let units_path = dir.join("cheats").join(NAME);
+            let config_path = units_path.with_file_name(crate::cheats::unit_config::NAME);
+            save(&units_path, 9, &[]).unwrap();
+            let baseline: Vec<Unit> = Vec::new();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let mut joins = Vec::new();
+            for (addr, pid, which) in [(0x100u64, 0xA1u32, 0usize), (0x200u64, 0xB2u32, 1usize)] {
+                let units_path = units_path.clone();
+                let config_path = config_path.clone();
+                let baseline = baseline.clone();
+                let barrier = barrier.clone();
+                joins.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    for _ in 0..4 {
+                        crate::cheats::unit_config::set_switch(&config_path, pid, which, true)
+                            .unwrap();
+                        let on = if which == 0 {
+                            [true, false]
+                        } else {
+                            [false, true]
+                        };
+                        let row = Unit {
+                            addr,
+                            hp: 30,
+                            max_hp: 34,
+                            level: 6,
+                            exp: 543,
+                            infinite_hp: on[0],
+                            quick_level: on[1],
+                            pid,
+                        };
+                        save_merged(&units_path, 9, &baseline, &[row]).unwrap();
+                    }
+                }));
+            }
+            for join in joins {
+                join.join().unwrap();
+            }
+            let rows = load(&units_path, 9);
+            assert_eq!(rows.len(), 2, "both sides' rows are kept: {rows:?}");
+            let a = rows.iter().find(|u| u.pid == 0xA1).expect("row A");
+            let b = rows.iter().find(|u| u.pid == 0xB2).expect("row B");
+            assert!(a.infinite_hp && !a.quick_level);
+            assert!(!b.infinite_hp && b.quick_level);
+            let config = crate::cheats::unit_config::load(&config_path);
+            assert_eq!(config.get(&0xA1), Some(&[true, false]));
+            assert_eq!(config.get(&0xB2), Some(&[false, true]));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn omitting_an_off_row_removes_it_from_the_shared_file() {
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-shared-omitted-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let units_path = dir.join("cheats").join(NAME);
+            let config_path = units_path.with_file_name(crate::cheats::unit_config::NAME);
+            crate::cheats::unit_config::set_switch(&config_path, 0xA1, 0, true).unwrap();
+            let on = Unit {
+                addr: 0x100,
+                hp: 30,
+                max_hp: 34,
+                level: 6,
+                exp: 543,
+                infinite_hp: true,
+                quick_level: false,
+                pid: 0xA1,
+            };
+            save_merged(&units_path, 9, &[], &[on]).unwrap();
+            crate::cheats::unit_config::set_switch(&config_path, 0xA1, 0, false).unwrap();
+            let saved = save_merged(&units_path, 9, &[on], &[]).unwrap();
+            assert!(saved.is_empty(), "off row removed: {saved:?}");
+            assert!(load(&units_path, 9).is_empty());
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -3784,23 +4045,34 @@ pub mod unit_config {
             .unwrap_or_default()
     }
 
-    fn write(path: &Path, map: &BTreeMap<u32, [bool; 2]>) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    pub(super) fn read_map(path: &Path) -> Result<BTreeMap<u32, [bool; 2]>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(parse(&text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(e.to_string()),
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, encode(map)).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    fn write_locked(path: &Path, map: &BTreeMap<u32, [bool; 2]>) -> Result<(), String> {
+        super::shared_io::write_atomic(path, &encode(map)).map_err(|e| e.to_string())
     }
 
     pub fn save(path: &Path, map: &BTreeMap<u32, [bool; 2]>) -> Result<(), String> {
-        write(path, map)
+        let _lock = super::shared_io::FileLock::acquire(path).map_err(|e| e.to_string())?;
+        write_locked(path, map)
     }
 
-    /// Merges one switch into the file. Other people's entries are kept unchanged. A person with both switches off is
-    /// removed from the file, so a completed off action is not restored on the next launch.
-    pub fn set_switch(path: &Path, pid: u32, which: usize, on: bool) -> Result<BTreeMap<u32, [bool; 2]>, String> {
-        let mut map = load(path);
+    /// Merges one switch into the newest file under its lock. Other people's entries are kept unchanged, so a concurrent
+    /// save on the other side cannot be overwritten. A person with both switches off is removed from the file, so a
+    /// completed off action is not restored on the next launch.
+    pub fn set_switch(
+        path: &Path,
+        pid: u32,
+        which: usize,
+        on: bool,
+    ) -> Result<BTreeMap<u32, [bool; 2]>, String> {
+        let _lock = super::shared_io::FileLock::acquire(path).map_err(|e| e.to_string())?;
+        let mut map = read_map(path)?;
         if pid != 0 {
             let entry = map.entry(pid).or_insert([false, false]);
             if which < 2 {
@@ -3809,7 +4081,7 @@ pub mod unit_config {
             if !entry[0] && !entry[1] {
                 map.remove(&pid);
             }
-            write(path, &map)?;
+            write_locked(path, &map)?;
         }
         Ok(map)
     }
@@ -3842,6 +4114,100 @@ pub mod unit_config {
             let map = parse("# c\n0xzz 1 0\n0x0000002a 1 0\n0x00000000 1 1\n");
             assert_eq!(map.len(), 1);
             assert_eq!(map[&42], [true, false]);
+        }
+
+        fn switch_child() -> Option<()> {
+            let path = std::env::var_os("EW_UNIT_CONFIG_CHILD_PATH")?;
+            let pid: u32 = std::env::var("EW_UNIT_CONFIG_CHILD_PID")
+                .ok()?
+                .parse()
+                .ok()?;
+            let which: usize = std::env::var("EW_UNIT_CONFIG_CHILD_WHICH")
+                .ok()?
+                .parse()
+                .ok()?;
+            let path = PathBuf::from(path);
+            for _ in 0..30 {
+                set_switch(&path, pid, which, true).unwrap();
+            }
+            Some(())
+        }
+
+        #[test]
+        fn concurrent_saves_across_processes_keep_every_switch() {
+            if std::env::var_os("EW_UNIT_CONFIG_CHILD_PATH").is_some() {
+                switch_child().expect("valid child switch spec");
+                return;
+            }
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-unit-config-process-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let path = dir.join(NAME);
+            let exe = std::env::current_exe().unwrap();
+            let mut children = Vec::new();
+            for (pid, which) in [(0xA1u32, 0usize), (0xA1, 1), (0xB2, 0), (0xB2, 1)] {
+                let child = std::process::Command::new(&exe)
+                    .arg("concurrent_saves_across_processes_keep_every_switch")
+                    .arg("--test-threads=1")
+                    .env("EW_UNIT_CONFIG_CHILD_PATH", &path)
+                    .env("EW_UNIT_CONFIG_CHILD_PID", pid.to_string())
+                    .env("EW_UNIT_CONFIG_CHILD_WHICH", which.to_string())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap();
+                children.push(child);
+            }
+            for mut child in children {
+                assert!(child.wait().unwrap().success(), "child save failed");
+            }
+            let map = load(&path);
+            assert_eq!(map.get(&0xA1), Some(&[true, true]));
+            assert_eq!(map.get(&0xB2), Some(&[true, true]));
+            assert_eq!(map.len(), 2);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn concurrent_switches_are_all_kept() {
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-unit-config-concurrent-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let path = dir.join(NAME);
+            let workers = 16u32;
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(workers as usize));
+            let mut joins = Vec::new();
+            for i in 0..workers {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                joins.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    let pid = 0x1000 + i;
+                    set_switch(&path, pid, 0, true).unwrap();
+                    set_switch(&path, pid, 1, true).unwrap();
+                }));
+            }
+            for join in joins {
+                join.join().unwrap();
+            }
+            let map = load(&path);
+            assert_eq!(map.len(), workers as usize, "no toggle is lost: {map:?}");
+            for i in 0..workers {
+                assert_eq!(map.get(&(0x1000 + i)), Some(&[true, true]));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }
@@ -3884,12 +4250,8 @@ pub mod suspend {
     }
 
     pub fn save(path: &Path, pid: u32, suspended: bool) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, encode(pid, suspended)).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        let _lock = super::shared_io::FileLock::acquire(path).map_err(|e| e.to_string())?;
+        super::shared_io::write_atomic(path, &encode(pid, suspended)).map_err(|e| e.to_string())
     }
 
     #[cfg(test)]
