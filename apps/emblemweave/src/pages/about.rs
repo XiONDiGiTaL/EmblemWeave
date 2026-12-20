@@ -612,6 +612,7 @@ fn updates(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         ui.horizontal(|ui| {
             if widgets::toggle(ui, p, &mut prerelease).changed() {
                 app.config.updates.prerelease = prerelease;
+                app.config.updates.prerelease_chosen = true;
                 app.update.state = UpdateState::Idle;
             }
             ui.label(crate::i18n::text("Include beta and prerelease updates").color(p.body));

@@ -1016,9 +1016,14 @@ impl Default for Input {
 pub struct Updates {
     /// Ask GitHub for a newer release when the launcher starts.
     pub check: bool,
-    /// Include prerelease builds (for example `0.1.48-beta.1`) in the update check. Off by default: a stable user
-    /// stays on the stable channel until they turn this on.
+    /// Include prerelease builds (for example `0.1.48-beta.1`) in the update check. A beta build defaults to true
+    /// so it follows the releases feed it was published on; a stable build defaults to false so it stays on the
+    /// stable channel until the user turns this on.
+    #[serde(default = "default_include_prerelease")]
     pub prerelease: bool,
+    /// Set when the user changes the update channel in About. Configs written before this marker exist get the
+    /// build's default channel once; after that a saved false is a real opt-out and is kept.
+    pub prerelease_chosen: bool,
     /// Ask GameBanana for newer uploads of installed mods when the Mods page
     /// opens. Off by default: the page's Check for updates button asks on demand.
     pub mods: bool,
@@ -1032,11 +1037,26 @@ pub struct Updates {
     pub trinity_check_interval_hours: u32,
 }
 
+/// Missing prerelease settings follow the running build: beta builds check the beta channel by default, while
+/// stable builds check stable releases only.
+fn default_include_prerelease() -> bool {
+    crate::updater::is_prerelease_build()
+}
+
+/// Move a config written by an older beta build from the old stable default onto the beta channel. A saved true
+/// (a stable user who opted in) stays true, and a channel the user chose with the marker stays as chosen.
+fn migrate_update_channel(updates: &mut Updates, beta_build: bool) {
+    if beta_build && !updates.prerelease_chosen && !updates.prerelease {
+        updates.prerelease = true;
+    }
+}
+
 impl Default for Updates {
     fn default() -> Self {
         Updates {
             check: true,
-            prerelease: false,
+            prerelease: default_include_prerelease(),
+            prerelease_chosen: false,
             mods: false,
             skipped: String::new(),
             trinity_check: true,
@@ -1387,6 +1407,10 @@ impl Config {
                 match serde_json::from_str::<Config>(&text) {
                     Ok(mut cfg) => {
                         apply_saved_mode(&text, &mut cfg);
+                        migrate_update_channel(
+                            &mut cfg.updates,
+                            crate::updater::is_prerelease_build(),
+                        );
                         cfg.audio.normalize();
                         cfg.fonts.normalize();
                         cfg.performance.normalize();
@@ -1642,6 +1666,60 @@ mod tests {
         a.normalize();
         assert_eq!(a.eq_preset, "custom");
         assert!(a.eq_bands.iter().all(|db| *db == 12.0));
+    }
+
+    #[test]
+    fn update_channel_defaults_to_the_build_channel_and_keeps_a_saved_choice() {
+        let beta = crate::updater::is_prerelease_build();
+        assert_eq!(Updates::default().prerelease, beta);
+
+        // A config written before the prerelease setting existed follows the build channel, and an explicit
+        // save of the other channel is kept after a reload.
+        let old: Config = serde_json::from_str(r#"{"updates":{"check":true}}"#).unwrap();
+        assert_eq!(old.updates.prerelease, beta);
+        let mut chosen = Updates::default();
+        chosen.prerelease = !beta;
+        chosen.prerelease_chosen = true;
+        let back: Updates = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+        assert_eq!(back.prerelease, !beta);
+        assert!(back.prerelease_chosen);
+    }
+
+    #[test]
+    fn an_old_beta_config_moves_to_the_beta_channel_but_a_chosen_opt_out_is_kept() {
+        // Older beta builds saved prerelease false without a choice marker. That old default moves to the beta
+        // channel; a user who turned the channel off with the marker keeps false.
+        let mut old_beta = Updates {
+            prerelease: false,
+            prerelease_chosen: false,
+            ..Updates::default()
+        };
+        migrate_update_channel(&mut old_beta, true);
+        assert!(old_beta.prerelease);
+
+        let mut chosen_off = Updates {
+            prerelease: false,
+            prerelease_chosen: true,
+            ..Updates::default()
+        };
+        migrate_update_channel(&mut chosen_off, true);
+        assert!(!chosen_off.prerelease);
+
+        // Stable builds keep false by default, and an old stable opt-in stays on the beta channel.
+        let mut stable = Updates {
+            prerelease: false,
+            prerelease_chosen: false,
+            ..Updates::default()
+        };
+        migrate_update_channel(&mut stable, false);
+        assert!(!stable.prerelease);
+        let mut opted_in = Updates {
+            prerelease: true,
+            prerelease_chosen: false,
+            ..Updates::default()
+        };
+        migrate_update_channel(&mut opted_in, false);
+        assert!(opted_in.prerelease);
     }
 
     #[test]

@@ -255,6 +255,13 @@ pub fn is_newer_than(tag: &str, current: &str) -> bool {
     }
 }
 
+/// Whether this launcher is itself a prerelease build, for example `0.1.48-beta.1`.
+/// Beta builds follow the beta channel by default so they can find newer betas and the stable release that
+/// replaces them.
+pub fn is_prerelease_build() -> bool {
+    parse_semver(env!("CARGO_PKG_VERSION")).is_some_and(|v| v.is_prerelease())
+}
+
 /// A release tag in the same `major.minor.patch` form as `CARGO_PKG_VERSION`, which is how the carried-build stamp is
 /// compared. A tag that is not a version is kept as written.
 fn version_text(tag: &str) -> String {
@@ -395,9 +402,13 @@ pub fn latest() -> Result<Release, String> {
     release_from_json(&body)
 }
 
-/// Parse the answer of the releases list endpoint and pick the highest version that is neither a draft nor a tag that
-/// is not a version. The list includes stable releases and prereleases alike.
-pub fn newest_from_list_json(body: &[u8]) -> Result<Release, String> {
+/// Parse the releases list endpoint for one channel. `include_prerelease == false` skips entries GitHub marks as
+/// prereleases and tags with a prerelease suffix, so the stable channel never offers a beta. `include_prerelease ==
+/// true` keeps both, so a beta build can move to the next beta or to the stable release that replaces it.
+pub fn newest_for_channel_from_list_json(
+    body: &[u8],
+    include_prerelease: bool,
+) -> Result<Release, String> {
     let list: Vec<serde_json::Value> = serde_json::from_slice(body)
         .map_err(|e| format!("GitHub answered with something unexpected: {e}"))?;
     let mut best: Option<(Semver, Release)> = None;
@@ -409,6 +420,10 @@ pub fn newest_from_list_json(body: &[u8]) -> Result<Release, String> {
         {
             continue;
         }
+        let marked_prerelease = entry
+            .get("prerelease")
+            .and_then(|p| p.as_bool())
+            .unwrap_or(false);
         let Ok(bytes) = serde_json::to_vec(entry) else {
             continue;
         };
@@ -418,6 +433,9 @@ pub fn newest_from_list_json(body: &[u8]) -> Result<Release, String> {
         let Some(version) = parse_semver(&rel.tag) else {
             continue;
         };
+        if !include_prerelease && (marked_prerelease || version.is_prerelease()) {
+            continue;
+        }
         let replace = match &best {
             Some((known, _)) => version > *known,
             None => true,
@@ -430,19 +448,20 @@ pub fn newest_from_list_json(body: &[u8]) -> Result<Release, String> {
         .ok_or_else(|| "no published release with a version tag was found".to_string())
 }
 
-/// The newest release for the chosen channel. `prerelease == false` asks GitHub for the latest stable release only;
-/// `prerelease == true` (the user turned on prerelease updates) considers every published release, prereleases
-/// included. `EMBLEMWAVE_RELEASES_API` overrides both channels with one recorded release, for mirrors and tests.
+/// The newest release for the chosen channel from the GitHub releases feed. `prerelease == false` keeps stable
+/// releases only; `prerelease == true` also considers prereleases, so a beta build finds a newer beta or the
+/// stable release that replaces it. `EMBLEMWAVE_RELEASES_API` overrides both channels with one recorded release,
+/// for mirrors and tests; normal runs always read the GitHub releases feed for `REPO`.
 pub fn latest_for_channel(prerelease: bool) -> Result<Release, String> {
     let overridden = std::env::var("EMBLEMWAVE_RELEASES_API")
         .ok()
         .is_some_and(|v| !v.trim().is_empty());
-    if !prerelease || overridden {
+    if overridden {
         return latest();
     }
-    let api = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
+    let api = format!("https://api.github.com/repos/{REPO}/releases?per_page=100");
     let body = fetch(&api)?;
-    newest_from_list_json(&body)
+    newest_for_channel_from_list_json(&body, prerelease)
 }
 
 /// One attached file from a GitHub release object. A missing download URL or name makes it unusable.
@@ -2347,12 +2366,74 @@ mod tests {
             {"tag_name": "v0.1.49-beta.1", "draft": true, "prerelease": true, "assets": []},
             {"tag_name": "nightly", "draft": false, "prerelease": false, "assets": []}
         ]"#;
-        let rel = newest_from_list_json(body).unwrap();
+        let rel = newest_for_channel_from_list_json(body, true).unwrap();
         assert_eq!(rel.tag, "v0.1.48-beta.2");
         let stable =
             br#"[{"tag_name": "v0.1.47", "draft": false, "prerelease": false, "assets": []}]"#;
-        assert_eq!(newest_from_list_json(stable).unwrap().tag, "v0.1.47");
-        assert!(newest_from_list_json(b"[]").is_err());
+        assert_eq!(
+            newest_for_channel_from_list_json(stable, true).unwrap().tag,
+            "v0.1.47"
+        );
+        assert!(newest_for_channel_from_list_json(b"[]", true).is_err());
+        assert!(newest_for_channel_from_list_json(b"[]", false).is_err());
+    }
+
+    #[test]
+    fn the_release_feed_respects_the_stable_and_beta_channels() {
+        // The live feed shape on 2026-12-19: the beta release is the newest published release, and the newest
+        // stable release is older than this beta build. There is no 0.2.0. Higher draft and malformed tags are
+        // ignored. Stable-only selection skips both the GitHub prerelease flag and a prerelease tag.
+        let body = br#"[
+            {"tag_name": "v0.1.49-beta.2", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.1.49-beta.1", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.1.48", "draft": false, "prerelease": false, "assets": []},
+            {"tag_name": "v0.1.48-rc.1", "draft": false, "prerelease": false, "assets": []},
+            {"tag_name": "v0.1.47", "draft": false, "prerelease": false, "assets": []},
+            {"tag_name": "v0.2.0", "draft": true, "prerelease": false, "assets": []},
+            {"tag_name": "nightly", "draft": false, "prerelease": false, "assets": []}
+        ]"#;
+        assert_eq!(
+            newest_for_channel_from_list_json(body, true).unwrap().tag,
+            "v0.1.49-beta.2"
+        );
+        assert_eq!(
+            newest_for_channel_from_list_json(body, false).unwrap().tag,
+            "v0.1.48"
+        );
+
+        let current_feed = br#"[
+            {"tag_name": "v0.1.48-beta.1", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.1.47", "draft": false, "prerelease": false, "assets": []}
+        ]"#;
+        assert_eq!(
+            newest_for_channel_from_list_json(current_feed, true)
+                .unwrap()
+                .tag,
+            "v0.1.48-beta.1"
+        );
+        assert_eq!(
+            newest_for_channel_from_list_json(current_feed, false)
+                .unwrap()
+                .tag,
+            "v0.1.47"
+        );
+        assert!(!is_newer_than("v0.1.48-beta.1", "0.1.48-beta.1"));
+
+        // Once the regular release arrives, the beta channel is offered it because stable sorts after its beta.
+        let stable_arrives = br#"[
+            {"tag_name": "v0.1.48-beta.1", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.1.48", "draft": false, "prerelease": false, "assets": []},
+            {"tag_name": "v0.1.47", "draft": false, "prerelease": false, "assets": []}
+        ]"#;
+        let next = newest_for_channel_from_list_json(stable_arrives, true).unwrap();
+        assert_eq!(next.tag, "v0.1.48");
+        assert!(is_newer_than(&next.tag, "0.1.48-beta.1"));
+        assert_eq!(
+            newest_for_channel_from_list_json(stable_arrives, false)
+                .unwrap()
+                .tag,
+            "v0.1.48"
+        );
     }
 
     #[test]
