@@ -48,6 +48,7 @@
 #include <windows.h>
 #endif
 
+#include "nxrt/aether.h"
 #include "nxrt/config.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
@@ -644,7 +645,8 @@ void init_once() {
     g_rasters.assign(1, RasterKey{});
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     // Two part-compile workers by default, not four on a 24-thread laptop; the launcher writes this from Graphics. They run below normal priority.
-    const int64_t want = config_get_int("nvn", "gpl_threads", std::clamp<int64_t>(hw / 8, 1, 2));
+    const int64_t fallback_threads = std::clamp<int64_t>(hw / 8, 1, 2);
+    const int64_t want = config_get_int("nvn", "gpl_threads", nxrt::aether::default_background_workers(static_cast<int>(fallback_threads)));
     for (int64_t i = 0; i < want; ++i) g_workers.emplace_back(worker_main, false);
     // [nvn] gpl_burst_threads (default 2): extra threads for the urgent jobs only (see worker_main); idle otherwise
     const int64_t burst = std::clamp<int64_t>(config_get_int("nvn", "gpl_burst_threads", 2), 0, 8);
@@ -734,12 +736,17 @@ void pace_shader_work() {
     float last = 0;
     if (frame_times_recent(&last, 1) != 1) return;
     const double late = std::max<double>(last, age_ms) - after;      // the last frame, or the one in progress when it is overdue already
-    if (late <= 0) return;
+    // AETHER Oracle: sustained late frames or memory pressure raise a small bounded delay for speculative shader work even
+    // when this frame is on time. A job that a draw waits for still runs first.
+    const int64_t aether_delay = static_cast<int64_t>(nxrt::aether::speculative_work_delay_ms());
+    if (late <= 0 && aether_delay <= 0) return;
     if (urgent_shader_work_queued()) {                               // the next job is one a draw is waiting for: no sleep
         g_paced_skipped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    const int64_t ms = std::min<int64_t>(cap, 1 + static_cast<int64_t>(late / 2));
+    int64_t ms = late > 0 ? std::min<int64_t>(cap, 1 + static_cast<int64_t>(late / 2)) : 0;
+    if (aether_delay > 0) ms = std::max<int64_t>(ms, std::min<int64_t>(cap, aether_delay));
+    if (ms <= 0) return;
 #ifdef _WIN32
     Sleep(static_cast<DWORD>(ms));
 #else

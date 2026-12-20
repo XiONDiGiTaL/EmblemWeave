@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <mutex>
 
+#include "nxrt/aether.h"
 #include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
@@ -73,6 +74,7 @@ bool init(const InitOptions& opt) {
         NXLOG_I("runtime", "host symbols: %zu from the linker map%s%s", n, n ? " " : " (no map next to the exe or in its PDB's folder: host frames show module+offset only)", n ? symbols_map_path().c_str() : "");
     }
     if (opt.crash_handler) crash_install();
+    aether::init();             // AETHER: automatic hardware detection, policy and telemetry (src/aether)
     bool ok = true;
     if (opt.memory_init && !mem::init()) {
         NXLOG_E("runtime", "address-space layout could not be reserved");
@@ -136,6 +138,7 @@ std::string summary() {
     }
     s += "lifted functions: " + std::to_string(fn_count()) + ", modules: " + std::to_string(modules().size()) + ", live threads: " +
          std::to_string(kernel::thread_count_running()) + ", handles open: " + std::to_string(kernel::handle_count()) + "\n";
+    s += aether::summary();
     return s;
 }
 
@@ -162,6 +165,7 @@ void shutdown() {
         g_services_registered = false;
     }
     audio::stop_periodic_stats();
+    aether::shutdown();
     diag_note_event("runtime", "shutdown complete");
     log_flush();
     g_up = false;

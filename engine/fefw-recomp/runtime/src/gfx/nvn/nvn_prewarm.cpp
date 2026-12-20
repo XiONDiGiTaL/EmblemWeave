@@ -33,6 +33,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "nxrt/aether.h"
 #include "nxrt/config.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
@@ -345,7 +346,7 @@ void prewarm_init() {
             return;
         }
         // Read bounded queue configuration
-        g_queue_config.max_queue_size = static_cast<size_t>(config_get_int("nvn", "prewarm_max_queue", 5000));
+        g_queue_config.max_queue_size = static_cast<size_t>(config_get_int("nvn", "prewarm_max_queue", nxrt::aether::default_prewarm_queue_limit(5000)));
         g_queue_config.max_workers = static_cast<size_t>(config_get_int("nvn", "prewarm_max_workers", 2));
         g_queue_config.metadata_priority = config_get_bool("nvn", "prewarm_metadata_priority", true);
         g_queue_config.recency_decay = static_cast<float>(config_get_double("nvn", "prewarm_recency_decay", 0.99));
@@ -376,7 +377,9 @@ void prewarm_init() {
         const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
         // Two workers by default: a 24-thread laptop used to start four, all at full clock, beside the game's own threads. A
         // recorded pipeline that is not prewarmed yet is built at its first draw, which is the cost this trades against (#10).
-        const int64_t want = std::min<int64_t>(config_get_int("nvn", "prewarm_threads", std::clamp<int64_t>(hw / 8, 1, 2)), g_queue_config.max_workers);
+        const int64_t fallback_threads = std::clamp<int64_t>(hw / 8, 1, 2);
+        const int64_t want = std::min<int64_t>(config_get_int("nvn", "prewarm_threads", nxrt::aether::default_background_workers(static_cast<int>(fallback_threads))),
+                                               g_queue_config.max_workers);
         for (int64_t i = 0; i < want; ++i) g_workers.emplace_back(worker_main);
         g_saver = std::thread(saver_main);
         NXLOG_I(kTag, "prewarm: %zu recorded pipelines from %s, %zu worker threads (max %zu), queue bound %zu, metadata priority %s; %s",

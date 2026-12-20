@@ -20,6 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "nxrt/aether_guest_cache.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/config.h"
 #include "nxrt/log.h"
@@ -55,17 +56,14 @@ struct Table {
 std::mutex g_write;
 std::atomic<Table*> g_table{nullptr};
 
-// Per-thread direct-mapped cache in front of the function hash (S34). Indirect calls (virtual calls, function pointers) are the most
-// frequent thing the guest does, and the hash table of 138,000 functions is 4 MiB: a lookup is a cache miss. The same few hundred
-// targets repeat, so a 1,024-entry table per thread (16 KiB) answers most of them. A cache holds only functions that were found; a
-// registration that replaces a function, and fn_clear, bump the epoch and every thread drops its cache before the next lookup.
+// Per-thread function cache in front of the function hash (S34, extended by AETHER GuestCore). Indirect calls (virtual calls,
+// function pointers) are the most frequent thing the guest does, and the hash table of 138,000 functions is 4 MiB: a lookup is a
+// cache miss. The same few hundred targets repeat, so the 1,024-entry table per thread (16 KiB) answers most of them. AETHER uses
+// 4-way set associativity in the same 16 KiB footprint so common call sites that collide in one direct-mapped slot can coexist.
+// A cache holds only functions that were found; a registration that replaces a function, and fn_clear, bump the epoch and every
+// thread drops its cache before the next lookup.
 std::atomic<uint32_t> g_fn_epoch{0};
-struct FnCacheEntry {
-    uint64_t addr;
-    GuestFn fn;
-};
-constexpr size_t kFnCache = 1024;
-thread_local FnCacheEntry t_fn_cache[kFnCache];
+thread_local aether::GuestFnCache t_fn_cache;
 thread_local uint32_t t_fn_epoch = 0;
 
 // Flat table (above): 64 MiB of guest addresses, 64 MiB reserved and committed once; a page stays untouched until an entry is written.
@@ -348,18 +346,15 @@ void dispatch_call(::Ctx* c, uint64_t addr) {
         }
         const uint32_t ep = g_fn_epoch.load(std::memory_order_acquire);
         if (t_fn_epoch != ep) {
-            std::memset(t_fn_cache, 0, sizeof t_fn_cache);
+            t_fn_cache.clear();
             t_fn_epoch = ep;
         }
-        FnCacheEntry& e = t_fn_cache[((addr >> 2) ^ (addr >> 12)) & (kFnCache - 1)];
-        // An empty entry is {0, nullptr}: without the fn test a guest call to address 0 would "hit" it and jump to host address 0.
-        if (e.fn && e.addr == addr) {
-            e.fn(c);
+        if (GuestFn fn = t_fn_cache.lookup(addr)) {
+            fn(c);
             return;
         }
         if (GuestFn fn = fn_lookup(addr)) {
-            e.addr = addr;
-            e.fn = fn;
+            t_fn_cache.insert(addr, fn);
             fn(c);
             return;
         }

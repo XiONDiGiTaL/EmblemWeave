@@ -19,6 +19,7 @@
 #include <fstream>
 #endif
 
+#include "nxrt/aether.h"
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
 #include "nxrt/memguard.h"
@@ -1131,6 +1132,16 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         }
         for (uint32_t i = 0; i < mp.memoryHeapCount; ++i)
             if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) impl_->video_heap_bytes = std::max<uint64_t>(impl_->video_heap_bytes, mp.memoryHeaps[i].size);
+    }
+    {
+        aether::GpuInfo gpu;
+        gpu.name = props_.deviceName;
+        gpu.vendor_id = props_.vendorID;
+        gpu.device_id = props_.deviceID;
+        gpu.type = static_cast<int>(props_.deviceType);
+        gpu.vram_bytes = impl_->video_heap_bytes;
+        gpu.api_version = props_.apiVersion;
+        aether::register_gpu(gpu);   // AETHER Equilibrium: tier and budgets from the selected device
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues);

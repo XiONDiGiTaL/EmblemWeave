@@ -8,9 +8,13 @@
 #include <mutex>
 #include <vector>
 
+#include "nxrt/aether.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/extras.h"
+#include "nxrt/gfx.h"
+#include "nxrt/nvn_backend.h"
+#include "nxrt/overlay.h"
 #include "nxrt/game.h"
 #include "nxrt/lowlat.h"
 #include "nxrt/renderer_profiling.h"
@@ -271,6 +275,21 @@ audio plays. The cache is %s: translate it with Build the game (the shader step 
         }
         frame_csv_line(static_cast<int64_t>(counters().presents.load()), frame_start, rp_now, frame_wait, frame_rate, call_ns,
                        extras::framegen_take_sleep_ns());
+        // AETHER Pulse/Oracle telemetry: one sample per real game frame, no allocation on this path.
+        static thread_local uint64_t aether_last_present_ns = 0;
+        const uint64_t wall_ns = (aether_last_present_ns && rp_now > aether_last_present_ns) ? rp_now - aether_last_present_ns : 0;
+        aether_last_present_ns = rp_now;
+        nxrt::aether::FrameSample as;
+        as.frame = static_cast<uint64_t>(counters().presents.load());
+        as.frame_ms = static_cast<double>(wall_ns) / 1e6;
+        as.render_ms = static_cast<double>(rp_now - frame_start) / 1e6;
+        as.gpu_ms = nxrt::nvn::game_frame_gpu_ms() + rend->stats().gpu_ms_last;
+        as.pacing_wait_ms = static_cast<double>(frame_wait) / 1e6;
+        as.present_ms = static_cast<double>(call_ns) / 1e6;
+        as.target_fps = frame_rate;
+        as.vram_percent = nxrt::gfx::video_live_percent();
+        as.shader_backlog = nxrt::gfx::shader_backlog();
+        nxrt::aether::observe_frame(as);
     }
 }
 
