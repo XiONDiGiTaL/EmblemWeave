@@ -1323,4 +1323,55 @@ bool process_name(uint32_t pid, std::string* name) {
     return true;
 }
 
+bool host_memory_info(HostMemoryInfo* out) {
+    if (!out) return false;
+    *out = HostMemoryInfo{};
+    uint64_t total = 0, available = 0;
+    std::ifstream in("/proc/meminfo");
+    std::string key, unit;
+    uint64_t value = 0;
+    while (in >> key >> value >> unit) {
+        if (key == "MemTotal:") total = value * 1024ull;
+        else if (key == "MemAvailable:") available = value * 1024ull;
+    }
+    if (total == 0) {
+        const long pages = ::sysconf(_SC_PHYS_PAGES);
+        const long page = ::sysconf(_SC_PAGESIZE);
+        if (pages > 0 && page > 0) total = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page);
+    }
+    if (available == 0) {
+        const long pages = ::sysconf(_SC_AVPHYS_PAGES);
+        const long page = ::sysconf(_SC_PAGESIZE);
+        if (pages > 0 && page > 0) available = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page);
+    }
+    out->total_bytes = total;
+    out->available_bytes = available;
+    return total > 0;
+}
+
+bool host_power_info(HostPowerInfo* out) {
+    if (!out) return false;
+    *out = HostPowerInfo{};
+    for (int i = 0; i < 4; ++i) {
+        const std::string base = "/sys/class/power_supply/BAT" + std::to_string(i);
+        std::ifstream cap(base + "/capacity");
+        if (!cap) continue;
+        int percent = -1;
+        std::string line;
+        if (std::getline(cap, line)) {
+            try {
+                percent = std::stoi(line);
+            } catch (...) {
+                percent = -1;
+            }
+        }
+        out->present = true;
+        out->battery_percent = percent >= 0 && percent <= 100 ? percent : -1;
+        std::ifstream status(base + "/status");
+        if (std::getline(status, line)) out->charging = line.rfind("Charging", 0) == 0 || line.rfind("Full", 0) == 0;
+        return true;
+    }
+    return false;
+}
+
 }  // namespace nxrt::platform

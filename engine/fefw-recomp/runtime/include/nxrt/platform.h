@@ -187,6 +187,22 @@ bool file_mkdirs(const char* path_utf8);   // every missing component, like mkdi
 // Number of physical CPU cores (SMT siblings counted once). Used for auto-tuning spin waits.
 int physical_core_count();
 
+// Host memory and power information for AETHER Equilibrium (src/aether/equilibrium.cpp).
+// Memory totals are physical RAM in bytes; available is an estimate of memory the OS can hand out
+// (0 when the host cannot tell). Power returns false when no battery is exposed; percent is -1
+// when the battery level itself is unavailable.
+struct HostMemoryInfo {
+    uint64_t total_bytes = 0;
+    uint64_t available_bytes = 0;
+};
+bool host_memory_info(HostMemoryInfo* out);
+struct HostPowerInfo {
+    bool present = false;
+    bool charging = false;
+    int battery_percent = -1;
+};
+bool host_power_info(HostPowerInfo* out);
+
 // One SMBIOS string, for the handheld check (src/host_device.cpp): `registry_value` is the name under
 // HKLM\HARDWARE\DESCRIPTION\System\BIOS, `dmi_file` the file under /sys/class/dmi/id. Each backend reads the one its host
 // has -- Windows the registry, POSIX the DMI file -- and returns an empty string when the machine does not report it.

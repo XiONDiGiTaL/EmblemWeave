@@ -1001,4 +1001,27 @@ bool process_name(uint32_t pid, std::string* name) {
     return true;
 }
 
+bool host_memory_info(HostMemoryInfo* out) {
+    if (!out) return false;
+    *out = HostMemoryInfo{};
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    if (!GlobalMemoryStatusEx(&ms)) return false;
+    out->total_bytes = ms.ullTotalPhys;
+    out->available_bytes = ms.ullAvailPhys;
+    return out->total_bytes > 0;
+}
+
+bool host_power_info(HostPowerInfo* out) {
+    if (!out) return false;
+    *out = HostPowerInfo{};
+    SYSTEM_POWER_STATUS ps{};
+    if (!GetSystemPowerStatus(&ps)) return false;
+    if (ps.BatteryFlag == 128 || ps.BatteryFlag == 255) return false;
+    out->present = true;
+    out->charging = ps.ACLineStatus == 1 || (ps.BatteryFlag & 8) != 0;
+    out->battery_percent = ps.BatteryLifePercent == 255 ? -1 : static_cast<int>(ps.BatteryLifePercent);
+    return true;
+}
+
 }  // namespace nxrt::platform
