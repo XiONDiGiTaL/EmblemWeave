@@ -804,7 +804,8 @@ impl Slot {
             && (1..=99).contains(&s.chapter)
             && (1000..=3000).contains(&s.year)
             && (1..=12).contains(&s.month)
-            && (1..=31).contains(&s.day))
+            && s.day >= 1
+            && s.day <= days_in_month(s.year, s.month))
         .then_some(s)
     }
 
@@ -830,8 +831,12 @@ impl Slot {
         if !(1..=12).contains(&s.month) {
             return Err("the month must be between 1 and 12".into());
         }
-        if !(1..=31).contains(&s.day) {
-            return Err("the day must be between 1 and 31".into());
+        let last_day = days_in_month(s.year, s.month);
+        if s.day < 1 || s.day > last_day {
+            return Err(format!(
+                "day {} is not valid for {}/{}; that month has {} day(s)",
+                s.day, s.month, s.year, last_day
+            ));
         }
         if s.route != self.payload[at + 0x0C] || s.part != self.payload[at + 0x0D] {
             return Err("the route and the part are shown but not written".into());
@@ -1040,14 +1045,124 @@ impl Slot {
     /// an offset that no longer fits the payload is refused instead of
     /// panicking, so a stale editor state cannot take the launcher down.
     pub fn write_unit(&mut self, u: &Unit) -> Result<usize, String> {
+        // Validate every field before the first byte changes. A rejected edit leaves the slot payload
+        // exactly as it was, and no input is silently clamped: the old code capped EXP at 99 and HP at
+        // 255, which wrote a different value from the one the person entered.
+        let who = if u.name.is_empty() {
+            format!("unit record at {:#x}", u.at)
+        } else {
+            format!("unit {}", u.name)
+        };
+        if !(1..=99).contains(&u.level) {
+            return Err(format!("{who}: level {} is outside the valid range 1-99", u.level));
+        }
+        if u.exp > 99 {
+            return Err(format!(
+                "{who}: EXP into the level {} is outside the valid range 0-99",
+                u.exp
+            ));
+        }
+        let (hp_min, hp_max) = match u.hp_width {
+            4 | 2 => (5u16, 999u16),
+            1 => (5u16, 255u16),
+            other => {
+                return Err(format!(
+                    "{who}: HP width {other} is not a save format this editor writes"
+                ))
+            }
+        };
+        if u.max_hp < hp_min || u.max_hp > hp_max {
+            return Err(format!(
+                "{who}: max HP {} must be between {hp_min} and {hp_max} for HP width {}",
+                u.max_hp, u.hp_width
+            ));
+        }
+        if u.class == 0 {
+            return Err(format!("{who}: class id 0 is not a valid class"));
+        }
+        for (i, v) in u.stats.iter().enumerate() {
+            if *v > 255 {
+                return Err(format!(
+                    "{who}: stat {} value {} is outside the valid range 0-255",
+                    STAT_NAMES.get(i).copied().unwrap_or("stat"),
+                    v
+                ));
+            }
+        }
+        for &(_, k, v) in &u.masteries {
+            if v > 9999 {
+                return Err(format!(
+                    "{who}: mastery {} experience {} is outside the valid range 0-9999",
+                    MASTERY_NAMES.get(k as usize).copied().unwrap_or("mastery"),
+                    v
+                ));
+            }
+        }
+        for &(o, id) in u.classes.iter().chain(&u.items).chain(&u.spells) {
+            if id == 0 {
+                return Err(format!(
+                    "{who}: the id at offset {o} is 0, not a valid class, item or spell id"
+                ));
+            }
+        }
+        // Compute and check every target range before the first write, so an offset error in a
+        // later field cannot leave the payload partly changed.
+        let class_at = u
+            .at
+            .checked_add(4)
+            .ok_or("the unit's class offset overflows")?;
+        let exp_at = u
+            .level_at
+            .checked_add(1)
+            .ok_or("the unit's experience offset overflows")?;
+        let hp_at = u
+            .level_at
+            .checked_add(5)
+            .ok_or("the unit's HP offset overflows")?;
+        let hp_len = match u.hp_width {
+            4 | 2 => u.hp_width as usize,
+            1 => 1,
+            other => {
+                return Err(format!(
+                    "{who}: HP width {other} is not a save format this editor writes"
+                ))
+            }
+        };
+        let mut spans: Vec<(usize, usize, &str)> = vec![
+            (class_at, 4, "the unit's class"),
+            (u.level_at, 1, "the unit's level"),
+            (exp_at, 2, "the unit's experience"),
+            (hp_at, hp_len, "the unit's max HP"),
+        ];
+        for i in 0..u.stats.len() {
+            let at = u
+                .stats_at
+                .checked_add(2 * i)
+                .ok_or("a stat offset overflows")?;
+            spans.push((at, 2, "a unit stat"));
+        }
+        for &(o, _, _) in &u.masteries {
+            spans.push((o, 2, "a mastery"));
+        }
+        for &(o, _) in u.classes.iter().chain(&u.items).chain(&u.spells) {
+            spans.push((o, 4, "an item, spell or class id"));
+        }
+        let payload_len = self.payload.len();
+        for (at, len, what) in spans {
+            let end = at
+                .checked_add(len)
+                .ok_or_else(|| format!("{what}: the offset overflows"))?;
+            if at > payload_len || end > payload_len {
+                return Err(format!(
+                    "{what}: the offset {at} is outside the save payload ({payload_len} bytes)"
+                ));
+            }
+        }
         let p = &mut self.payload;
         let mut written = 0usize;
         // The person id at `at` is never changed; the class id directly after
         // it is. Learned classes are a separate list and are deliberately not
         // rewritten: changing one does not rebuild the class history.
-        let class_at =
-            u.at.checked_add(4)
-                .ok_or("the unit's class offset overflows")?;
         written += put(p, class_at, &u.class.to_le_bytes(), "the unit's class")?;
         for (i, v) in u.stats.iter().enumerate() {
             let at = u
@@ -1063,16 +1178,8 @@ impl Slot {
         for &(o, id) in u.classes.iter().chain(&u.items).chain(&u.spells) {
             written += put(p, o, &id.to_le_bytes(), "an item, spell or class id")?;
         }
-        let total = (u.level.max(1) as u16 - 1) * 100 + u.exp.min(99) as u16;
-        let exp_at = u
-            .level_at
-            .checked_add(1)
-            .ok_or("the unit's experience offset overflows")?;
+        let total = (u.level as u16 - 1) * 100 + u.exp as u16;
         written += put(p, exp_at, &total.to_le_bytes(), "the unit's experience")?;
-        let hp_at = u
-            .level_at
-            .checked_add(5)
-            .ok_or("the unit's HP offset overflows")?;
         match u.hp_width {
             4 => {
                 written += put(
@@ -1083,9 +1190,65 @@ impl Slot {
                 )?
             }
             2 => written += put(p, hp_at, &u.max_hp.to_le_bytes(), "the unit's max HP")?,
-            _ => written += put(p, hp_at, &[u.max_hp.min(255) as u8], "the unit's max HP")?,
+            1 => written += put(p, hp_at, &[u.max_hp as u8], "the unit's max HP")?,
+            other => {
+                return Err(format!(
+                    "{who}: HP width {other} is not a save format this editor writes"
+                ))
+            }
         }
         Ok(written)
+    }
+
+    /// Checks every class, item and spell id in `units` against the game data that was loaded. A save from a
+    /// different game version, or a row edited to an unknown id, is refused before anything is staged. The
+    /// check is skipped for a table the game data did not provide (empty map), so a missing RomFS never
+    /// blocks an unrelated edit; the page already tells the person when the ids are unavailable.
+    pub fn validate_unit_ids(&self, units: &[Unit], ids: &Ids) -> Result<(), String> {
+        for u in units {
+            let who = if u.name.is_empty() {
+                format!("unit record at {:#x}", u.at)
+            } else {
+                format!("unit {}", u.name)
+            };
+            if !ids.classes.is_empty() && !ids.classes.contains_key(&u.class) {
+                return Err(format!(
+                    "{who}: class id {:#x} is not in the loaded game data",
+                    u.class
+                ));
+            }
+            if !ids.classes.is_empty() {
+                for &(o, id) in &u.classes {
+                    if !ids.classes.contains_key(&id) {
+                        return Err(format!(
+                            "{who}: registered class id {:#x} at offset {o} is not in the loaded game data",
+                            id
+                        ));
+                    }
+                }
+            }
+            if !ids.items.is_empty() {
+                for &(o, id) in &u.items {
+                    if !ids.items.contains_key(&id) {
+                        return Err(format!(
+                            "{who}: item id {:#x} at offset {o} is not in the loaded game data",
+                            id
+                        ));
+                    }
+                }
+                // Spells are parsed from and shown with the item-id map (see Slot::units and the
+                // editor picker), so they are validated against that same namespace.
+                for &(o, id) in &u.spells {
+                    if !ids.items.contains_key(&id) {
+                        return Err(format!(
+                            "{who}: spell id {:#x} at offset {o} is not in the loaded game data",
+                            id
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1206,6 +1369,27 @@ pub struct Story {
     pub year: u16,
     pub month: u8,
     pub day: u8,
+}
+
+/// True for a Gregorian leap year (the calendar the game's in-game dates use).
+pub fn is_leap_year(year: u16) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// The number of days in an in-game month. Returns 0 for a month outside 1-12.
+pub fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
 }
 
 /// The word the game's own chapter file names use for a route id, from the saves
@@ -2801,7 +2985,7 @@ mod tests {
             level_at: 0,
             level: 1,
             exp: 0,
-            max_hp: 1,
+            max_hp: 10,
             hp_width: 1,
             masteries: Vec::new(),
             classes: Vec::new(),
@@ -2811,6 +2995,144 @@ mod tests {
         let err = slot.write_unit(&unit).unwrap_err();
         assert!(err.contains("outside the save payload"), "{err}");
         assert_eq!(slot.payload, before, "a refused unit must not write");
+
+        // A later field's offset error must also refuse before the class write lands.
+        let mut later = writable_unit();
+        later.stats_at = 60; // 20 bytes of stats run past the 64-byte payload
+        let err = slot.write_unit(&later).unwrap_err();
+        assert!(err.contains("outside the save payload"), "{err}");
+        assert_eq!(slot.payload, before, "a refused unit must not write any field");
+    }
+
+    fn writable_unit() -> Unit {
+        Unit {
+            at: 10,
+            name: "Unit".into(),
+            class: 0x1111_1111,
+            class_name: "Class".into(),
+            stats_at: 20,
+            stats: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            level_at: 40,
+            level: 5,
+            exp: 27,
+            max_hp: 34,
+            hp_width: 4,
+            masteries: Vec::new(),
+            classes: Vec::new(),
+            items: Vec::new(),
+            spells: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn write_unit_refuses_invalid_values_and_keeps_the_payload() {
+        let mut slot = super::Slot {
+            path: std::path::PathBuf::from("Auto"),
+            raw: Vec::new(),
+            zstd_at: 0,
+            payload: vec![0u8; 64],
+        };
+        let before = slot.payload.clone();
+        let cases: Vec<(&str, Box<dyn Fn(&mut Unit)>)> = vec![
+            ("level", Box::new(|u| u.level = 0)),
+            ("level", Box::new(|u| u.level = 100)),
+            ("EXP", Box::new(|u| u.exp = 100)),
+            ("max HP", Box::new(|u| u.max_hp = 4)),
+            ("max HP", Box::new(|u| u.max_hp = 1000)),
+            ("max HP", Box::new(|u| { u.hp_width = 1; u.max_hp = 300; })),
+            ("HP width", Box::new(|u| u.hp_width = 3)),
+            ("class id 0", Box::new(|u| u.class = 0)),
+            ("stat", Box::new(|u| u.stats[2] = 256)),
+            ("mastery", Box::new(|u| u.masteries.push((0, 0, 10000)))),
+            ("id at offset", Box::new(|u| u.items.push((0, 0)))),
+        ];
+        for (needle, change) in cases {
+            let mut u = writable_unit();
+            change(&mut u);
+            let err = slot.write_unit(&u).unwrap_err();
+            assert!(err.contains(needle), "{needle}: {err}");
+            assert_eq!(slot.payload, before, "{needle}: a refused unit must not write");
+        }
+    }
+
+    #[test]
+    fn write_unit_writes_level_exp_and_wide_hp_without_clamping() {
+        let mut slot = super::Slot {
+            path: std::path::PathBuf::from("Auto"),
+            raw: Vec::new(),
+            zstd_at: 0,
+            payload: vec![0u8; 64],
+        };
+        let u = writable_unit();
+        slot.write_unit(&u).unwrap();
+        assert_eq!(slot.payload[40], 5);
+        assert_eq!(u16::from_le_bytes([slot.payload[41], slot.payload[42]]), 427);
+        assert_eq!(u32::from_le_bytes([slot.payload[45], slot.payload[46], slot.payload[47], slot.payload[48]]), 34);
+        assert_eq!(u32::from_le_bytes([slot.payload[14], slot.payload[15], slot.payload[16], slot.payload[17]]), 0x1111_1111);
+        // Two-byte HP and a byte HP accept the full advertised range.
+        let mut u2 = writable_unit();
+        u2.hp_width = 2;
+        u2.max_hp = 999;
+        slot.write_unit(&u2).unwrap();
+        assert_eq!(u16::from_le_bytes([slot.payload[45], slot.payload[46]]), 999);
+        let mut u3 = writable_unit();
+        u3.hp_width = 1;
+        u3.max_hp = 255;
+        slot.write_unit(&u3).unwrap();
+        assert_eq!(slot.payload[45], 255);
+    }
+
+    #[test]
+    fn validate_unit_ids_refuses_ids_missing_from_game_data() {
+        let slot = super::Slot {
+            path: std::path::PathBuf::from("Auto"),
+            raw: Vec::new(),
+            zstd_at: 0,
+            payload: vec![0u8; 64],
+        };
+        let mut ids = Ids::default();
+        ids.classes.insert(0x1111_1111, "Lord".into());
+        ids.items.insert(0x2222_2222, "Sword".into());
+        // Spells use the item-id namespace in the parser and picker.
+        ids.items.insert(0x3333_3333, "Spell".into());
+        let mut u = writable_unit();
+        u.items.push((0, 0x2222_2222));
+        u.spells.push((0, 0x3333_3333));
+        slot.validate_unit_ids(&[u.clone()], &ids).unwrap();
+        let mut bad = u.clone();
+        bad.class = 0x9999_9999;
+        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("class id"));
+        let mut bad = u.clone();
+        bad.items[0].1 = 0x9999_9999;
+        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("item id"));
+        let mut bad = u.clone();
+        bad.spells[0].1 = 0x9999_9999;
+        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("spell id"));
+        let mut bad = u.clone();
+        bad.classes.push((0, 0x9999_9999));
+        assert!(slot.validate_unit_ids(&[bad], &ids).unwrap_err().contains("registered class id"));
+        // Empty maps mean game data was not loaded, so this check must not block an edit.
+        slot.validate_unit_ids(&[u], &Ids::default()).unwrap();
+    }
+
+    #[test]
+    fn impossible_calendar_dates_are_refused() {
+        assert_eq!(super::days_in_month(1449, 2), 28);
+        assert_eq!(super::days_in_month(1448, 2), 29);
+        assert_eq!(super::days_in_month(1900, 2), 28);
+        assert_eq!(super::days_in_month(2000, 2), 29);
+        assert_eq!(super::days_in_month(1449, 4), 30);
+        assert_eq!(super::days_in_month(1449, 13), 0);
+        let mut slot = slot_with_story(4, 1449, 3, 1);
+        let before = slot.payload.clone();
+        let good = slot.story().unwrap();
+        let story = Story { month: 2, day: 31, ..good };
+        let err = slot.set_story(&story).unwrap_err();
+        assert!(err.contains("not valid"), "unexpected story error: {err}");
+        assert_eq!(slot.payload, before, "a refused date must not write");
+        assert!(slot.set_story(&Story { year: 1449, month: 2, day: 29, ..good }).is_err());
+        slot.set_story(&Story { year: 1448, month: 2, day: 29, ..good }).expect("February 29 in a leap year is valid");
+        assert_eq!(slot.story().unwrap().day, 29);
     }
 
     #[test]

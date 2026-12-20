@@ -341,8 +341,10 @@ void tick() {
     // is [cheats] infinite_hp; the writes are guarded like the code runner's. The per-unit switches come from the state file the
     // launcher's Cheats page shares (cheats\units.txt), so a switch set there runs here too.
     units::shared_pull();
-    if (units::infinite_hp()) units::fill_hp();
-    units::tick_switches();
+    if (!units::suspended()) {
+        if (units::infinite_hp()) units::fill_hp();
+        units::tick_switches();
+    }
     // Test aid ([test] units_scan = 1): keep a heap walk going even when the F1 page is closed, so a scripted run can check the
     // records. A normal run scans only from the F1 page, where a battle is on screen.
     if (config_get_bool("test", "units_scan", false)) units::tick();

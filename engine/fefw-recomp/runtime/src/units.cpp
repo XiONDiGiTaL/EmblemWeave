@@ -7,6 +7,7 @@
 // battle map it matched exactly two addresses in the whole heap, and both were the same unit's block.
 #include "nxrt/units.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -65,7 +66,15 @@ struct State {
     // row and its name always come from one consistent read of the table; the file is tiny and read at most once a second.
     std::unordered_map<uint32_t, std::pair<std::string, uint32_t>> meta;
     int64_t meta_ms = 0;
+    std::string meta_path;
+    // Saved switches keyed by person id (bit 0 Infinite HP, bit 1 EXP +99). Kept in cheats/unit-config.txt so a
+    // named person's switches return in a later session, when the game has allocated that person at a new address.
+    std::unordered_map<uint32_t, uint8_t> persisted;
+    int64_t persisted_ms = 0;
+    std::string persisted_path;
 };
+
+std::atomic<int> g_suspended{0};
 
 State& st() {
     static State s;
@@ -154,13 +163,130 @@ fs::path meta_path() {
     return fs::path(ini).parent_path() / "cheats" / "units-meta.txt";
 }
 
+/// `cheats/unit-config.txt`: one line per person with a switch on, keyed by the game's person id. This is the persistent
+/// configuration; `units.txt` is only the per-process view of addresses and live values.
+fs::path config_path() {
+    const std::string ini = config_file_path();
+    if (ini.empty()) return {};
+    return fs::path(ini).parent_path() / "cheats" / "unit-config.txt";
+}
+
+/// Clears the in-memory table when the game's ini moved to another folder (a test or a second profile), so switches
+/// saved for one run folder can never leak into another.
+void config_sync_path_locked() {
+    const std::string ps = config_path().string();
+    if (ps != st().persisted_path) {
+        st().persisted_path = ps;
+        st().persisted.clear();
+        st().persisted_ms = 0;
+    }
+}
+
+void config_refresh_locked(int64_t now) {
+    config_sync_path_locked();
+    if (now - st().persisted_ms < 1000) return;
+    st().persisted_ms = now;
+    st().persisted.clear();
+    const fs::path p = config_path();
+    if (p.empty()) return;
+    std::ifstream f(p);
+    if (!f) return;
+    std::string line;
+    while (std::getline(f, line)) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        if (b == std::string::npos || line[b] == '#') continue;
+        std::istringstream ls(line.substr(b));
+        std::string id_text;
+        unsigned inf = 0, quick = 0;
+        if (!(ls >> id_text >> inf >> quick)) continue;
+        char* end = nullptr;
+        const unsigned long pid = std::strtoul(id_text.c_str(), &end, 16);
+        if (!pid || pid > 0xFFFFFFFFul || (end && *end)) continue;
+        const uint8_t flags = static_cast<uint8_t>((inf ? 1u : 0u) | (quick ? 2u : 0u));
+        if (flags) st().persisted[static_cast<uint32_t>(pid)] = flags;
+    }
+}
+
+/// Applies the saved switches to named rows, and leaves an unnamed row's flags from the shared file alone until its
+/// identity is readable. Called with the row lock held.
+template <class R>
+void apply_config_locked(R* rows, size_t n) {
+    config_refresh_locked(steady_ms());
+    for (size_t i = 0; i < n; ++i) {
+        if (!rows[i].pid) continue;
+        const auto it = st().persisted.find(rows[i].pid);
+        const uint8_t flags = it == st().persisted.end() ? 0 : it->second;
+        rows[i].infinite_hp = (flags & 1) != 0;
+        rows[i].quick_level = (flags & 2) != 0;
+    }
+}
+
+bool has_persisted_locked() {
+    config_refresh_locked(steady_ms());
+    return !st().persisted.empty();
+}
+
+/// Writes the persistent table under the lock. A person with both switches off is removed, so turning a cheat off
+/// stays off after the next launch.
+void config_write_locked() {
+    config_sync_path_locked();
+    const fs::path p = config_path();
+    if (p.empty()) return;
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    std::vector<std::pair<uint32_t, uint8_t>> rows(st().persisted.begin(), st().persisted.end());
+    std::sort(rows.begin(), rows.end());
+    std::ostringstream out;
+    out << "# EmblemWeave saved unit switches, keyed by the game's person id.\n# person-id infinite-hp quick-exp\n";
+    char line[64];
+    for (const auto& [pid, flags] : rows) {
+        if (!flags) continue;
+        std::snprintf(line, sizeof line, "0x%08x %d %d\n", pid, (flags & 1) ? 1 : 0, (flags & 2) ? 1 : 0);
+        out << line;
+    }
+    fs::path tmp = p;
+    tmp += ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) {
+            NXLOG_W(kTag, "could not write the saved unit switches at %s", p.string().c_str());
+            return;
+        }
+        o << out.str();
+        if (!o) return;
+    }
+    fs::remove(p, ec);
+    fs::rename(tmp, p, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        NXLOG_W(kTag, "could not replace the saved unit switches at %s", p.string().c_str());
+    }
+}
+
+void config_set_locked(uint32_t pid, bool infinite_hp, bool quick_level) {
+    if (!pid) return;
+    config_sync_path_locked();
+    const uint8_t flags = static_cast<uint8_t>((infinite_hp ? 1u : 0u) | (quick_level ? 2u : 0u));
+    if (flags)
+        st().persisted[pid] = flags;
+    else
+        st().persisted.erase(pid);
+    config_write_locked();
+}
+
 /// Re-reads the launcher's table at most once a second. Called with the row lock held; the file is small, and a missing file simply
 /// leaves every row as `Unknown Unit` (an explicit fallback, never a guess).
 void meta_refresh_locked(int64_t now) {
+    const fs::path p = meta_path();
+    const std::string ps = p.string();
+    if (ps != st().meta_path) {
+        st().meta_path = ps;
+        st().meta.clear();
+        st().meta_ms = 0;
+    }
     if (now - st().meta_ms < 1000) return;
     st().meta_ms = now;
     st().meta.clear();
-    const fs::path p = meta_path();
     if (p.empty()) return;
     std::ifstream f(p);
     if (!f) return;
@@ -200,6 +326,7 @@ void apply_names_locked(Row* rows, size_t n) {
         r.save_max_hp = it->second.second;
         if (it->second.second < kInfiniteHp && it->second.second > r.max_hp) r.max_hp = it->second.second;
     }
+    apply_config_locked(rows, n);
 }
 
 void dump_hex(const char* what, uint64_t addr) {
@@ -315,9 +442,15 @@ bool refresh_rows() {
         old.level = r.level;
         old.pid = r.pid;
         old.person = r.person;
-        // A held 999 is not a maximum, and a maximum seen under another person id belongs to nobody.
-        if (!same_person) old.max_hp = r.hp < kInfiniteHp ? r.hp : 0;
-        else if (r.hp < kInfiniteHp && r.hp > old.max_hp) old.max_hp = r.hp;
+        // A held 999 is not a maximum, and a maximum seen under another person id belongs to nobody. Switches belong to the
+        // person too: an address reused by another character must not inherit the previous character's cheats.
+        if (!same_person) {
+            old.max_hp = r.hp < kInfiniteHp ? r.hp : 0;
+            old.infinite_hp = false;
+            old.quick_level = false;
+        } else if (r.hp < kInfiniteHp && r.hp > old.max_hp) {
+            old.max_hp = r.hp;
+        }
         apply_names_locked(&old, 1);
         if (old.save_max_hp) ++named;
         st().rows[w++] = old;
@@ -439,22 +572,30 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
         }
     }
     if (r.group) {
+        bool stale_relocation = false;
         if (known_group && r.group != known_group) {
             // A character the table already keeps arrives in another list: the game rebuilt its deployment. Enemies are never a kept
-            // character, so an enemy list does not raise this.
+            // character, so an enemy list does not raise this. If the table's old record for that same person no longer checks (the
+            // game freed it), this is a relocation: fall through and let the person-id rebind below move the row and its switches.
             bool party_pid = false;
             {
                 std::lock_guard<std::mutex> lk(st().mu);
                 for (size_t i = 0; i < st().n; ++i)
-                    if (r.pid && st().rows[i].pid == r.pid) party_pid = true;
+                    if (r.pid && st().rows[i].pid == r.pid) {
+                        party_pid = true;
+                        Row old_cur;
+                        if (!read_block(st().rows[i].record, &old_cur) || old_cur.pid != r.pid) stale_relocation = true;
+                    }
             }
-            if (party_pid && !table_in_party_list() && !g_map_changed.exchange(1, std::memory_order_relaxed))
-                NXLOG_I(kTag, "map change: party unit 0x%llx arrived in list 0x%llx, not 0x%llx",
-                        static_cast<unsigned long long>(offered), static_cast<unsigned long long>(r.group),
-                        static_cast<unsigned long long>(known_group));
-            return;
+            if (party_pid && !stale_relocation) {
+                if (!table_in_party_list() && !g_map_changed.exchange(1, std::memory_order_relaxed))
+                    NXLOG_I(kTag, "map change: party unit 0x%llx arrived in list 0x%llx, not 0x%llx",
+                            static_cast<unsigned long long>(offered), static_cast<unsigned long long>(r.group),
+                            static_cast<unsigned long long>(known_group));
+                return;
+            }
         }
-        if (!known_group) g_player_group.store(r.group, std::memory_order_relaxed);
+        if (!known_group || stale_relocation) g_player_group.store(r.group, std::memory_order_relaxed);
         uint64_t head = 0, tail = 0;
         if (raw_read(r.group, &head, 8) && raw_read(r.group + 8, &tail, 8)) {
             const uint64_t ph = g_party_head.load(std::memory_order_relaxed);
@@ -466,22 +607,44 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
             g_party_tail.store(tail, std::memory_order_relaxed);
         }
     }
-    // A person the table already keeps arriving at a new address means the game rebuilt the units (a new map, or a class change).
-    // This does not depend on the list address: a map can reuse the list and even the records.
+    // A person the table already keeps arriving at a new address means the game rebuilt or relocated the unit (a new map,
+    // a turn transition or a class change). If the old object still checks and is still in the party list, this offer is
+    // only a temporary copy (the level-up screen makes one), so the table stays on the live object. If the old object no
+    // longer checks or left the party list, rebind the row to the new object here, carrying its saved maximum and its
+    // switches by person id. That keeps enforcement on the unit without waiting for a full heap walk.
     if (r.pid) {
         std::lock_guard<std::mutex> lk(st().mu);
         for (size_t i = 0; i < st().n; ++i) {
             if (st().rows[i].pid != r.pid || st().rows[i].record == r.record) continue;
-            // A new object for a kept person is a map change only when the party list no longer holds the rows this table was built from.
-            // The level-up screen copies the unit but leaves the list alone, so it asks for nothing here.
-            if (!table_in_party_list_locked()) {
-                if (!g_map_changed.exchange(1, std::memory_order_relaxed))
-                    NXLOG_I(kTag, "map change: unit 0x%llx is a new object for pid 0x%x (was 0x%llx); the party list moved",
-                            static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(st().rows[i].record));
-            } else {
+            Row old_cur;
+            const bool old_live = read_block(st().rows[i].record, &old_cur) && old_cur.pid == r.pid;
+            const bool in_party = table_in_party_list_locked();
+            if (old_live && in_party) {
                 NXLOG_I(kTag, "unit 0x%llx is a copy for pid 0x%x (was 0x%llx); the party list still holds the table, no scan",
                         static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(st().rows[i].record));
+                return;
             }
+            Row rebound = r;
+            const uint32_t seen = r.hp < kInfiniteHp ? r.hp : 0;
+            rebound.max_hp = std::max(st().rows[i].max_hp, seen);
+            rebound.save_max_hp = st().rows[i].save_max_hp;
+            rebound.infinite_hp = st().rows[i].infinite_hp;
+            rebound.quick_level = st().rows[i].quick_level;
+            rebound.source = 1;
+            const uint64_t previous = st().rows[i].record;
+            st().rows[i] = rebound;
+            apply_names_locked(st().rows + i, 1);
+            if (r.group && (!g_player_group.load(std::memory_order_relaxed) || !in_party)) {
+                g_player_group.store(r.group, std::memory_order_relaxed);
+                uint64_t head = 0, tail = 0;
+                if (raw_read(r.group, &head, 8) && raw_read(r.group + 8, &tail, 8)) {
+                    g_party_head.store(head, std::memory_order_relaxed);
+                    g_party_tail.store(tail, std::memory_order_relaxed);
+                }
+            }
+            remember(r.record);
+            NXLOG_I(kTag, "re-bound pid 0x%x: record 0x%llx -> 0x%llx (HP %u, level %u, switches kept)", r.pid,
+                    static_cast<unsigned long long>(previous), static_cast<unsigned long long>(r.record), r.hp, r.level);
             return;
         }
     }
@@ -497,13 +660,19 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
             // person is not this person's maximum. Only the same person id may raise the stored maximum, and a held 999 is not
             // a maximum: the hook can offer a copy while the switch holds the unit there.
             const uint32_t seen = r.hp < kInfiniteHp ? r.hp : 0;
-            if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = seen;
+            const bool new_person = st().rows[i].pid != r.pid && r.pid != 0;
+            if (new_person) {
+                st().rows[i].max_hp = seen;
+                st().rows[i].infinite_hp = false;
+                st().rows[i].quick_level = false;
+            }
             if (seen > st().rows[i].max_hp) st().rows[i].max_hp = seen;
             st().rows[i].hp = r.hp;
             st().rows[i].level = r.level;
             st().rows[i].pid = r.pid;
             st().rows[i].person = r.person;
             st().rows[i].source = 1;
+            apply_names_locked(st().rows + i, 1);
             return;
         }
         if (st().n == kMax) return;
@@ -666,6 +835,127 @@ size_t fill_hp() {
     return written;
 }
 
+namespace {
+
+/// Writes one level and its EXP-into-level value to every kept copy of the same character, after checking each copy's
+/// own block and identity. A copy whose address no longer matches the character is skipped, never written under
+/// another person's identity.
+bool write_level_and_exp(uint64_t record, uint32_t level, uint32_t exp_into, std::string* err) {
+    if (level < 1 || level > 99 || exp_into > 99) {
+        if (err) *err = "level must be between 1 and 99 and EXP into the level between 0 and 99";
+        return false;
+    }
+    Row cur;
+    if (!read_block(record, &cur)) {
+        if (err) *err = "the record is no longer a unit; look for units again";
+        return false;
+    }
+    if (!cur.pid) {
+        if (err) *err = "the unit has no verified person identity; find units again";
+        return false;
+    }
+    uint64_t targets[kMax];
+    size_t nt = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n && nt < kMax; ++i) {
+            const Row& r = st().rows[i];
+            if (r.record == record || r.pid == cur.pid) targets[nt++] = r.record;
+        }
+    }
+    if (!nt) targets[nt++] = record;
+    const uint8_t lv = static_cast<uint8_t>(level);
+    const uint32_t total = (level - 1u) * 100u + exp_into;
+    size_t done = 0;
+    for (size_t k = 0; k < nt; ++k) {
+        Row t;
+        if (!read_block(targets[k], &t)) continue;
+        // A known source person id requires every target copy to read back the same nonzero id; an unreadable or
+        // zero identity is never written under this person's action.
+        if (t.pid != cur.pid) continue;
+        if (!poke(targets[k] + kLevel, &lv, 1) || !poke(targets[k] + kExp, &total, 4)) continue;
+        ++done;
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i) {
+            if (st().rows[i].record != targets[k]) continue;
+            st().rows[i].level = level;
+            break;
+        }
+    }
+    if (!done) {
+        if (err) *err = "the write was refused: the block is outside the heap's writable pages";
+        return false;
+    }
+    NXLOG_I(kTag, "pid 0x%x: level %u, EXP total %u on %zu record(s)", cur.pid, level, total, done);
+    return true;
+}
+
+}  // namespace
+
+bool set_hp(uint64_t record, uint32_t hp, std::string* err) {
+    if (hp > 999) {
+        if (err) *err = "current HP must be between 0 and 999";
+        return false;
+    }
+    Row cur;
+    if (!read_block(record, &cur)) {
+        if (err) *err = "the record is no longer a unit; look for units again";
+        return false;
+    }
+    if (!cur.pid) {
+        if (err) *err = "the unit has no verified person identity; find units again";
+        return false;
+    }
+    uint64_t targets[kMax];
+    size_t nt = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n && nt < kMax; ++i) {
+            const Row& r = st().rows[i];
+            if (r.record == record || r.pid == cur.pid) targets[nt++] = r.record;
+        }
+    }
+    if (!nt) targets[nt++] = record;
+    size_t done = 0;
+    for (size_t k = 0; k < nt; ++k) {
+        Row t;
+        if (!read_block(targets[k], &t)) continue;
+        if (t.pid != cur.pid) continue;
+        if (!poke(targets[k] + kHp, &hp, 4)) continue;
+        ++done;
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i) {
+            if (st().rows[i].record == targets[k]) {
+                st().rows[i].hp = hp;
+                break;
+            }
+        }
+    }
+    if (!done) {
+        if (err) *err = "the write was refused: the block is outside the heap's writable pages";
+        return false;
+    }
+    NXLOG_I(kTag, "pid 0x%x: current HP set to %u on %zu record(s)", cur.pid, hp, done);
+    return true;
+}
+
+bool set_level(uint64_t record, uint32_t level, uint32_t exp_into_level, std::string* err) {
+    return write_level_and_exp(record, level, exp_into_level, err);
+}
+
+bool set_exp(uint64_t record, uint32_t exp_into_level, std::string* err) {
+    if (exp_into_level > 99) {
+        if (err) *err = "EXP into the current level must be between 0 and 99";
+        return false;
+    }
+    Row cur;
+    if (!read_block(record, &cur)) {
+        if (err) *err = "the record is no longer a unit; look for units again";
+        return false;
+    }
+    return write_level_and_exp(record, cur.level, exp_into_level, err);
+}
+
 bool apply(size_t index, UnitAction what, std::string* err) {
     Row row;
     {
@@ -682,8 +972,6 @@ bool apply(size_t index, UnitAction what, std::string* err) {
         return false;
     }
     unsigned level = cur.level;
-    uint32_t hp = cur.hp;
-    bool write_exp = true;
     switch (what) {
         case UnitAction::RestoreHp:
             // Restore HP is identity-based: it writes every kept copy of this character, never a look-alike.
@@ -702,27 +990,7 @@ bool apply(size_t index, UnitAction what, std::string* err) {
             level = 1;
             break;
     }
-    const uint8_t lv = static_cast<uint8_t>(level);
-    const uint32_t exp = (level - 1u) * 100u;
-    bool ok = poke(cur.record + kHp, &hp, 4);
-    if (ok && write_exp) ok = poke(cur.record + kLevel, &lv, 1) && poke(cur.record + kExp, &exp, 4);
-    if (!ok) {
-        if (err) *err = "the write was refused: the block is outside the heap's writable pages";
-        return false;
-    }
-    {
-        std::lock_guard<std::mutex> lk(st().mu);
-        for (size_t i = 0; i < st().n; ++i) {
-            if (st().rows[i].record != row.record) continue;
-            st().rows[i].hp = hp;
-            st().rows[i].level = level;
-            if (hp < kInfiniteHp && hp > st().rows[i].max_hp) st().rows[i].max_hp = hp;
-            break;
-        }
-    }
-    NXLOG_I(kTag, "record 0x%llx: level %u, HP %u%s", static_cast<unsigned long long>(cur.record), level, hp,
-            write_exp ? ", EXP total set" : "");
-    return true;
+    return write_level_and_exp(row.record, level, 0, err);
 }
 
 size_t restore_hp(uint64_t record, std::string* err) {
@@ -814,6 +1082,46 @@ fs::path shared_path() {
     return fs::path(ini).parent_path() / "cheats" / "units.txt";
 }
 
+fs::path suspend_path() {
+    const std::string ini = config_file_path();
+    if (ini.empty()) return {};
+    return fs::path(ini).parent_path() / "cheats" / "suspend.txt";
+}
+
+/// Reads `cheats/suspend.txt`: `pid <run pid>` then `suspended <0|1>`. A file for another run, or a missing file,
+/// means not suspended. The launcher writes it when Suspend is pressed, and the same file survives a restart.
+void poll_suspend() {
+    const fs::path p = suspend_path();
+    if (p.empty()) {
+        g_suspended.store(0, std::memory_order_relaxed);
+        return;
+    }
+    std::ifstream f(p);
+    if (!f) {
+        g_suspended.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const uint32_t own = platform::process_id();
+    bool mine = false, suspended = false, have_value = false;
+    std::string line;
+    while (std::getline(f, line)) {
+        std::istringstream ls(line);
+        std::string head;
+        if (!(ls >> head)) continue;
+        if (head == "pid") {
+            uint32_t p = 0;
+            if (ls >> p) mine = p == own;
+        } else if (head == "suspended") {
+            int v = 0;
+            if (ls >> v) {
+                suspended = v != 0;
+                have_value = true;
+            }
+        }
+    }
+    g_suspended.store(mine && have_value && suspended ? 1 : 0, std::memory_order_relaxed);
+}
+
 uint32_t exp_of(uint64_t record) {
     uint8_t b[kSpan] = {};
     if (!peek(record, b, sizeof b)) return 0;
@@ -826,6 +1134,7 @@ struct Entry {
     uint64_t record = 0;
     uint32_t hp = 0, max_hp = 0, level = 0, exp = 0;
     bool infinite_hp = false, quick_level = false;
+    uint32_t pid = 0;   // optional eighth column; 0 when an older launcher wrote the row
 };
 
 /// The file's text. A row this engine keeps has no EXP field of its own (the scan reads it from the block), so it is read here.
@@ -833,16 +1142,17 @@ std::string encode_shared(uint32_t pid, const Row* rows, size_t n, const SharedR
     std::ostringstream o;
     o << "# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n";
     o << "pid " << pid << "\n";
-    char line[160];
+    char line[192];
     for (size_t i = 0; i < n; ++i) {
-        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d\n", static_cast<unsigned long long>(rows[i].record), rows[i].hp,
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(rows[i].record), rows[i].hp,
                       rows[i].max_hp < kInfiniteHp ? rows[i].max_hp : 0, rows[i].level, exp_of(rows[i].record), rows[i].infinite_hp ? 1 : 0,
-                      rows[i].quick_level ? 1 : 0);
+                      rows[i].quick_level ? 1 : 0, rows[i].pid);
         o << line;
     }
     for (size_t i = 0; i < nx; ++i) {
-        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d\n", static_cast<unsigned long long>(extra[i].record), extra[i].hp,
-                      extra[i].max_hp < kInfiniteHp ? extra[i].max_hp : 0, extra[i].level, extra[i].exp, extra[i].infinite_hp ? 1 : 0, extra[i].quick_level ? 1 : 0);
+        std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(extra[i].record), extra[i].hp,
+                      extra[i].max_hp < kInfiniteHp ? extra[i].max_hp : 0, extra[i].level, extra[i].exp, extra[i].infinite_hp ? 1 : 0,
+                      extra[i].quick_level ? 1 : 0, extra[i].pid);
         o << line;
     }
     return o.str();
@@ -870,9 +1180,11 @@ bool decode_shared(const std::string& text, uint32_t pid, std::vector<Entry>* ou
         if (head.rfind("0x", 0) != 0) continue;
         Entry e;
         e.record = std::strtoull(head.c_str() + 2, nullptr, 16);
-        unsigned hp = 0, mx = 0, lv = 0, ex = 0, inf = 0, qk = 0;
+        unsigned hp = 0, mx = 0, lv = 0, ex = 0, inf = 0, qk = 0, pid_col = 0;
         if (!(ls >> hp >> mx >> lv >> ex >> inf >> qk)) continue;
+        if (!(ls >> pid_col)) pid_col = 0;
         if (!e.record || (e.record & 3) || lv < 1 || lv > 99 || hp > 999 || mx > 999) continue;
+        e.pid = pid_col;
         e.hp = hp;
         e.max_hp = mx < kInfiniteHp ? mx : 0;   // 999 is the hold value, never a maximum
         e.level = lv;
@@ -911,6 +1223,7 @@ void shared_pull() {
     const int64_t now = steady_ms();
     if (now - last_read < 250) return;
     last_read = now;
+    poll_suspend();
     std::ifstream f(path);
     if (!f) return;
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -927,14 +1240,16 @@ void shared_pull() {
             if (e.record == a) return &e;
         return nullptr;
     };
-    // The file is the truth for its own units; a record the file does not list has both switches off.
+    // The file gives live HP, level and EXP for its own addresses. An entry that names a person id must match the live
+    // identity: a stale address that now holds another character is ignored rather than trusted for its switches.
+    bool was_held[kMax] = {};
     for (size_t i = 0; i < st().n; ++i) {
+        was_held[i] = st().rows[i].infinite_hp;
         const Entry* e = find(st().rows[i].record);
-        const bool was_held = st().rows[i].infinite_hp;
+        if (e && e->pid && st().rows[i].pid && e->pid != st().rows[i].pid) e = nullptr;
         st().rows[i].infinite_hp = e && e->infinite_hp;
         st().rows[i].quick_level = e && e->quick_level;
-        // The switch can be turned off from the launcher; the engine must give the HP back here, not wait for a click in its own menu.
-        if (was_held && !st().rows[i].infinite_hp) release_hold_locked(st().rows[i].record, st().rows[i].pid);
+        if (e && e->pid && !st().rows[i].pid) st().rows[i].pid = e->pid;
     }
     st().nx = 0;
     for (const Entry& e : ents) {
@@ -944,6 +1259,7 @@ void shared_pull() {
         if (local) continue;
         Row r;
         if (read_block(e.record, &r)) {
+            if (e.pid && r.pid && e.pid != r.pid) continue;   // stale address, another character now
             // A record this engine had not seen: its HP now is the highest HP seen, or infinite HP would have nothing to hold. A held
             // 999 is not a maximum.
             r.max_hp = r.hp < kInfiniteHp ? r.hp : 0;
@@ -966,9 +1282,16 @@ void shared_pull() {
             s.exp = e.exp;
             s.infinite_hp = e.infinite_hp;
             s.quick_level = e.quick_level;
+            s.pid = e.pid;
             st().extra[st().nx++] = s;
         }
     }
+    // Saved switches by person id are the persistent truth for named rows; the units file is only this run's view.
+    apply_config_locked(st().rows, st().n);
+    apply_config_locked(st().extra, st().nx);
+    // The switch can be turned off from the launcher or the saved configuration; give the HP back here, not on a button press.
+    for (size_t i = 0; i < st().n; ++i)
+        if (was_held[i] && !st().rows[i].infinite_hp) release_hold_locked(st().rows[i].record, st().rows[i].pid);
 }
 
 bool shared_push() {
@@ -1050,29 +1373,54 @@ bool poll_scan_request() {
 }
 
 bool set_switch(uint64_t record, Switch which, bool on) {
+    bool persisted_named = false;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         bool found = false;
         uint32_t pid = 0;
+        for (size_t i = 0; i < st().n; ++i)
+            if (st().rows[i].record == record && st().rows[i].pid) pid = st().rows[i].pid;
+        if (!pid) {
+            for (size_t i = 0; i < st().nx; ++i)
+                if (st().extra[i].record == record && st().extra[i].pid) pid = st().extra[i].pid;
+        }
+        // Every kept copy of the same person carries the same switch, and the switch is saved by person id, not address.
         for (size_t i = 0; i < st().n; ++i) {
-            if (st().rows[i].record != record) continue;
-            pid = st().rows[i].pid;
+            if (st().rows[i].record != record && !(pid && st().rows[i].pid == pid)) continue;
             (which == Switch::InfiniteHp ? st().rows[i].infinite_hp : st().rows[i].quick_level) = on;
             found = true;
         }
         for (size_t i = 0; i < st().nx; ++i) {
-            if (st().extra[i].record != record) continue;
+            if (st().extra[i].record != record && !(pid && st().extra[i].pid == pid)) continue;
             (which == Switch::InfiniteHp ? st().extra[i].infinite_hp : st().extra[i].quick_level) = on;
             found = true;
         }
         if (!found) return false;
+        if (pid) {
+            bool inf = false, quick = false;
+            bool have = false;
+            for (size_t i = 0; i < st().n; ++i)
+                if (st().rows[i].pid == pid || st().rows[i].record == record) {
+                    inf = st().rows[i].infinite_hp;
+                    quick = st().rows[i].quick_level;
+                    have = true;
+                }
+            for (size_t i = 0; i < st().nx && !have; ++i)
+                if (st().extra[i].pid == pid || st().extra[i].record == record) {
+                    inf = st().extra[i].infinite_hp;
+                    quick = st().extra[i].quick_level;
+                    have = true;
+                }
+            config_set_locked(pid, inf, quick);
+            persisted_named = true;
+        }
         // Turning the hold off gives the character its real maximum back; leaving 999 in place would keep the extra HP for the
         // rest of the battle while the switch says off. The save's maximum is the authority when it is known.
         if (which == Switch::InfiniteHp && !on) release_hold_locked(record, pid);
     }
     shared_push();
-    NXLOG_I(kTag, "record 0x%llx: %s %s", static_cast<unsigned long long>(record),
-            which == Switch::InfiniteHp ? "infinite HP" : "quick EXP", on ? "on" : "off");
+    NXLOG_I(kTag, "record 0x%llx: %s %s%s", static_cast<unsigned long long>(record),
+            which == Switch::InfiniteHp ? "infinite HP" : "quick EXP", on ? "on" : "off", persisted_named ? " (saved by person id)" : "");
     return true;
 }
 
@@ -1130,6 +1478,22 @@ void tick_switches() {
     if (now - last_poll >= 500) {
         last_poll = now;
         poll_scan_request();
+    }
+    // A row that stopped validating asks for a fresh walk even when the launcher page and the F1 page are closed. Without this
+    // an active switch stayed on the old address after a map change until somebody opened a menu. Empty tables with saved
+    // switches also get a walk, at most every 20 seconds, so loading a save restores named cheats without any page open.
+    const bool dropped = g_dropped.exchange(0, std::memory_order_relaxed) != 0;
+    static int64_t last_empty_scan = 0;
+    bool have_saved = false;
+    if (n == 0) {
+        std::lock_guard<std::mutex> lk(st().mu);
+        have_saved = has_persisted_locked();
+    }
+    if (!scanning() && (dropped || (n == 0 && have_saved && now - last_empty_scan >= 20000))) {
+        if (!dropped) last_empty_scan = now;
+        NXLOG_I(kTag, "heap scan: %s", dropped ? "a kept unit record stopped validating; looking again"
+                                                    : "no rows yet but saved unit switches exist; looking for their units");
+        rescan();
     }
     // A real map change asks for a fresh walk even with the page closed: the launcher lists units from the shared file, so the
     // file has to name the party on this map before anyone opens the page. `rescan` returns at once while a walk is running, and
@@ -1229,7 +1593,11 @@ void insert(const Row& r) {
     if (st().n == kMax) return;
     for (size_t i = 0; i < st().n; ++i) {
         if (st().rows[i].record != r.record) continue;
-        if (st().rows[i].pid != r.pid && r.pid != 0) st().rows[i].max_hp = r.hp < kInfiniteHp ? r.hp : 0;   // a reused address is a new character
+        if (st().rows[i].pid != r.pid && r.pid != 0) {   // a reused address is a new character
+            st().rows[i].max_hp = r.hp < kInfiniteHp ? r.hp : 0;
+            st().rows[i].infinite_hp = false;
+            st().rows[i].quick_level = false;
+        }
         st().rows[i].hp = r.hp;
         // 999 is the held value of the infinite HP switch, not the unit's maximum: the same rule refresh_rows keeps.
         if (r.hp < kInfiniteHp && r.hp > st().rows[i].max_hp) st().rows[i].max_hp = r.hp;
@@ -1448,6 +1816,27 @@ bool rescan_if_stale() {
 uint64_t notes() {
     std::lock_guard<std::mutex> lk(st().mu);
     return st().seen;
+}
+
+bool suspended() {
+    return g_suspended.load(std::memory_order_relaxed) != 0;
+}
+
+void set_suspended(bool on) {
+    g_suspended.store(on ? 1 : 0, std::memory_order_relaxed);
+    const fs::path p = suspend_path();
+    if (p.empty()) return;
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    fs::path tmp = p;
+    tmp += ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) return;
+        o << "pid " << platform::process_id() << "\nsuspended " << (on ? 1 : 0) << "\n";
+    }
+    fs::remove(p, ec);
+    fs::rename(tmp, p, ec);
 }
 
 void clear() {

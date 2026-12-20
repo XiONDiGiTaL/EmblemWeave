@@ -452,6 +452,187 @@ fn field_name(now: &Edits, f: Field) -> String {
     }
 }
 
+/// Rows of the unit roster that match `filter`: unit name, class name, class id in hex, or record offset.
+fn unit_filter_indices(units: &[Unit], ids: &crate::savefile::Ids, filter: &str) -> Vec<usize> {
+    let f = filter.trim().to_ascii_lowercase();
+    if f.is_empty() {
+        return (0..units.len()).collect();
+    }
+    units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| {
+            u.name.to_ascii_lowercase().contains(&f)
+                || u.class_name.to_ascii_lowercase().contains(&f)
+                || format!("{:08x}", u.class).contains(&f)
+                || format!("{:#x}", u.at).contains(&f)
+                || ids
+                    .classes
+                    .get(&u.class)
+                    .is_some_and(|n| n.to_ascii_lowercase().contains(&f))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Rows of the convoy that match `filter`: item name, item id in hex, or row number. Empty slots are shown only
+/// when the filter is empty.
+fn convoy_filter_indices(
+    rows: &[Option<u32>],
+    ids: &crate::savefile::Ids,
+    filter: &str,
+) -> Vec<usize> {
+    let f = filter.trim().to_ascii_lowercase();
+    if f.is_empty() {
+        return (0..rows.len()).collect();
+    }
+    rows.iter()
+        .enumerate()
+        .filter(|(i, item)| {
+            let Some(id) = item else { return false };
+            let name = ids.items.get(id).cloned().unwrap_or_default();
+            name.to_ascii_lowercase().contains(&f)
+                || format!("{id:08x}").contains(&f)
+                || (i + 1).to_string() == f
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// A plain-language list of every pending difference between the saved state and the editor state, shown
+/// before Save changes. Each line names the field and both values so the preview is a real review, not a count.
+fn pending_changes(saved: &Edits, now: &Edits) -> Vec<String> {
+    let mut out = Vec::new();
+    let label = |key: &str| crate::i18n::tr(key);
+    match (saved.player.as_ref(), now.player.as_ref()) {
+        (Some(a), Some(b)) => {
+            if a.gold != b.gold {
+                out.push(format!("{}: {} -> {}", label("Gold"), a.gold, b.gold));
+            }
+            if a.renown != b.renown {
+                out.push(format!("{}: {} -> {}", label("Renown"), a.renown, b.renown));
+            }
+            if a.karma != b.karma {
+                out.push(format!("{}: {} -> {}", label("Karma Shards"), a.karma, b.karma));
+            }
+        }
+        (None, Some(_)) | (Some(_), None) => out.push(label("Player record")),
+        (None, None) => {}
+    }
+    if saved.name != now.name {
+        out.push(format!(
+            "{}: {:?} -> {:?}",
+            label("Main character name"),
+            saved.name.clone().unwrap_or_default(),
+            now.name.clone().unwrap_or_default()
+        ));
+    }
+    match (saved.story.as_ref(), now.story.as_ref()) {
+        (Some(a), Some(b)) => {
+            if a.chapter != b.chapter {
+                out.push(format!("{}: {} -> {}", label("Chapter"), a.chapter, b.chapter));
+            }
+            if a.day != b.day {
+                out.push(format!("{}: {} -> {}", label("In-game day"), a.day, b.day));
+            }
+            if a.month != b.month {
+                out.push(format!("{}: {} -> {}", label("In-game month"), a.month, b.month));
+            }
+            if a.year != b.year {
+                out.push(format!("{}: {} -> {}", label("In-game year"), a.year, b.year));
+            }
+        }
+        (None, Some(_)) | (Some(_), None) => out.push(label("Story")),
+        (None, None) => {}
+    }
+    let unit_count = saved.units.len().max(now.units.len());
+    for i in 0..unit_count {
+        match (saved.units.get(i), now.units.get(i)) {
+            (Some(a), Some(b)) => {
+                let n = &b.name;
+                if a.class != b.class {
+                    out.push(format!(
+                        "{n}: {} {:#x} ({}) -> {:#x} ({})",
+                        label("class"),
+                        a.class, a.class_name, b.class, b.class_name
+                    ));
+                }
+                if a.level != b.level {
+                    out.push(format!("{n}: {} {} -> {}", label("level"), a.level, b.level));
+                }
+                if a.exp != b.exp {
+                    out.push(format!("{n}: {} {} -> {}", label("experience"), a.exp, b.exp));
+                }
+                if a.max_hp != b.max_hp {
+                    out.push(format!("{n}: {} {} -> {}", label("max HP"), a.max_hp, b.max_hp));
+                }
+                for k in 0..a.stats.len().min(b.stats.len()) {
+                    if a.stats[k] != b.stats[k] {
+                        out.push(format!(
+                            "{n}: {} {} -> {}",
+                            STAT_NAMES.get(k).copied().unwrap_or("stat"),
+                            a.stats[k], b.stats[k]
+                        ));
+                    }
+                }
+            }
+            (Some(a), None) => out.push(format!("{}: {} removed", label("Unit"), a.name)),
+            (None, Some(b)) => out.push(format!("{}: {} added", label("Unit"), b.name)),
+            (None, None) => {}
+        }
+    }
+    for i in 0..saved.convoy_qty.len().max(now.convoy_qty.len()) {
+        let a = saved.convoy_qty.get(i).copied();
+        let b = now.convoy_qty.get(i).copied();
+        if a != b {
+            out.push(format!(
+                "{} {}: {:?} -> {:?}",
+                label("Convoy row"),
+                i + 1,
+                a.unwrap_or(0),
+                b.unwrap_or(0)
+            ));
+        }
+    }
+    if saved.convoy != now.convoy {
+        out.push(label("Convoy layout"));
+    }
+    for i in 0..saved.flags.len().max(now.flags.len()) {
+        match (saved.flags.get(i), now.flags.get(i)) {
+            (Some(a), Some(b)) if a.value != b.value => out.push(format!(
+                "{} #{:08x}: {} -> {}",
+                label("Flag"),
+                b.hash,
+                a.value,
+                b.value
+            )),
+            (Some(a), None) => out.push(format!("{} #{:08x} removed", label("Flag"), a.hash)),
+            (None, Some(b)) => out.push(format!("{} #{:08x} added", label("Flag"), b.hash)),
+            _ => {}
+        }
+    }
+    match (saved.support.as_ref(), now.support.as_ref()) {
+        (Some(a), Some(b)) => {
+            for i in 0..a.points.len().min(b.points.len()) {
+                if a.points[i].points != b.points[i].points {
+                    let p = &b.points[i];
+                    out.push(format!(
+                        "{} {} / {}: {} -> {}",
+                        label("Support pair"),
+                        p.a,
+                        p.b,
+                        a.points[i].points,
+                        p.points
+                    ));
+                }
+            }
+        }
+        (None, Some(_)) | (Some(_), None) => out.push(label("Supports")),
+        (None, None) => {}
+    }
+    out
+}
+
 /// A small Revert that puts the saved value of one field back. `changed` is
 /// false when the field already holds that value, which disables the control.
 fn revert_button(
@@ -495,6 +676,10 @@ pub struct Editor {
     slot: Slot,
     player: Option<Player>,
     units: Vec<Unit>,
+    /// Search field for the roster table; matches unit name, class name or class id.
+    unit_filter: String,
+    /// Search field for the convoy table; matches item name, item id or row number.
+    convoy_filter: String,
     name: Option<String>,
     /// The chapter and in-game date from the header, when this build can read them.
     story: Option<Story>,
@@ -841,6 +1026,8 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         slot,
         player,
         units,
+        unit_filter: String::new(),
+        convoy_filter: String::new(),
         name,
         story,
         convoy,
@@ -3454,6 +3641,29 @@ fn editor(
                 "Unsaved changes",
                 "The slot file is not touched until you press Save changes. Undo, redo and each field's Revert work on this session only.",
             );
+            let pending = pending_changes(&ed.history.saved, &ed.edits());
+            if !pending.is_empty() {
+                let heading = crate::i18n::tr("Pending changes ({})")
+                    .replacen("{}", &pending.len().to_string(), 1);
+                egui::CollapsingHeader::new(crate::i18n::text(heading))
+                    .id_salt("pending-changes")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        ui.label(
+                            crate::i18n::text("Review before saving. Nothing on disk changes until Save changes runs the full validation.")
+                                .size(12.0)
+                                .color(p.muted),
+                        );
+                        for line in pending.iter().take(200) {
+                            ui.label(crate::i18n::text(format!("• {line}")).size(12.5).color(p.ink));
+                        }
+                        if pending.len() > 200 {
+                            let more = crate::i18n::tr("... and {} more changes")
+                                .replacen("{}", &(pending.len() - 200).to_string(), 1);
+                            ui.label(crate::i18n::text(more).size(12.0).color(p.muted));
+                        }
+                    });
+            }
         }
         if let Some(pl) = ed.player.as_mut() {
             ui.horizontal(|ui| {
@@ -3636,6 +3846,27 @@ fn editor(
                     .size(12.5)
                     .color(p.muted),
             );
+            ui.label(
+                crate::i18n::text("Changes here modify the saved file, not a running battle: max HP is the save's maximum HP, not current HP. Load the save again for them to take effect.")
+                    .size(12.0)
+                    .color(p.muted),
+            );
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::text("Filter").color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.unit_filter)
+                        .desired_width(220.0)
+                        .hint_text(crate::i18n::text("unit name, class or class id")),
+                );
+            });
+            let shown_units = unit_filter_indices(&ed.units, &ids, &ed.unit_filter);
+            let count_text = crate::i18n::tr("{} of {} units shown")
+                .replacen("{}", &shown_units.len().to_string(), 1)
+                .replacen("{}", &ed.units.len().to_string(), 1);
+            ui.label(crate::i18n::text(count_text).size(12.0).color(p.muted));
+            if shown_units.is_empty() {
+                ui.label(crate::i18n::text("No units match this filter.").color(p.muted));
+            } else {
             egui::ScrollArea::horizontal()
                 .id_salt("units")
                 .show(ui, |ui| {
@@ -3655,7 +3886,8 @@ fn editor(
                                 );
                             }
                             ui.end_row();
-                            for (n, u) in ed.units.iter_mut().enumerate() {
+                            for n in shown_units.iter().copied() {
+                                let u = &mut ed.units[n];
                                 ui.label(crate::i18n::text(&u.name).color(p.ink))
                                     .on_hover_text(format!("record at {:#x}", u.at));
                                 let before = u.class;
@@ -3686,7 +3918,7 @@ fn editor(
                                 );
                                 let hp = ui.add(
                                     egui::DragValue::new(&mut u.max_hp)
-                                        .range(1..=if u.hp_width == 1 { 255 } else { 999 }),
+                                        .range(5..=if u.hp_width == 1 { 255 } else { 999 }),
                                 );
                                 cell_revert(
                                     &hp,
@@ -3713,6 +3945,7 @@ fn editor(
                             }
                         });
                 });
+            }
             ui.add_space(6.0);
             for (n, u) in ed.units.iter_mut().enumerate() {
                 if u.classes.is_empty()
@@ -3771,7 +4004,8 @@ fn editor(
         }
         if let Some(c) = ed.convoy.as_ref() {
             ui.add_space(8.0);
-            egui::CollapsingHeader::new(format!("Convoy ({} slots)", c.slots.len()))
+            let heading = crate::i18n::tr("Convoy ({} slots)").replacen("{}", &c.slots.len().to_string(), 1);
+            egui::CollapsingHeader::new(crate::i18n::text(heading))
                 .id_salt("convoy")
                 .show(ui, |ui| {
                     ui.label(
@@ -3779,14 +4013,31 @@ fn editor(
                             .size(12.0)
                             .color(p.muted),
                     );
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::text("Filter").color(p.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ed.convoy_filter)
+                                .desired_width(220.0)
+                                .hint_text(crate::i18n::text("item name, item id or row number")),
+                        );
+                    });
+                    let shown_convoy = convoy_filter_indices(&convoy_rows, &ids, &ed.convoy_filter);
+                    let count_text = crate::i18n::tr("{} of {} convoy rows shown")
+                        .replacen("{}", &shown_convoy.len().to_string(), 1)
+                        .replacen("{}", &convoy_rows.len().to_string(), 1);
+                    ui.label(crate::i18n::text(count_text).size(12.0).color(p.muted));
+                    if shown_convoy.is_empty() {
+                        ui.label(crate::i18n::text("No convoy items match this filter.").color(p.muted));
+                    } else {
                     egui::ScrollArea::vertical().max_height(260.0).id_salt("convoy-scroll").show(ui, |ui| {
                         egui::Grid::new("convoy-grid").num_columns(4).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
-                            for (i, item) in convoy_rows.iter().enumerate() {
+                            for i in shown_convoy.iter().copied() {
+                                let item = convoy_rows.get(i).copied().flatten();
                                 let name = item
                                     .and_then(|id| ids.items.get(&id))
                                     .cloned()
                                     .or_else(|| item.map(|id| format!("item {id:08x}")))
-                                    .unwrap_or_else(|| "—".to_string());
+                                    .unwrap_or_else(|| crate::i18n::tr("empty"));
                                 ui.label(crate::i18n::text(format!("{:>4}", i + 1)).color(p.muted));
                                 ui.label(crate::i18n::text(name).color(p.ink));
                                 if item.is_some() {
@@ -3808,6 +4059,7 @@ fn editor(
                             }
                         });
                     });
+                    }
                 });
         }
         if let Some(table) = ed.support.as_mut() {
@@ -4014,11 +4266,17 @@ fn editor(
                     (Some(story), _) => staged.set_story(story),
                     (None, _) => Ok(()),
                 };
+                let ids_result = if ed.units.is_empty() {
+                    Ok(())
+                } else {
+                    staged.validate_unit_ids(&ed.units, &ids)
+                };
                 message = Some(match name_result
                     .and(convoy_result)
                     .and(flag_result)
                     .and(support_result)
                     .and(story_result)
+                    .and(ids_result)
                 {
                     Err(e) => (format!("Could not save the edit: {e}"), Tone::Bad),
                     Ok(_) => {
@@ -4464,6 +4722,75 @@ mod editor_tests {
         let now = edits();
         assert_eq!(field_name(&now, Field::UnitStat(1, 3)), "Theodora: Dex");
         assert!(field_name(&now, Field::Gold).contains("Gold"));
+    }
+
+    #[test]
+    fn pending_changes_lists_every_edit_with_both_values() {
+        let saved = edits();
+        let now = saved.clone();
+        assert!(pending_changes(&saved, &now).is_empty(), "no edit means no preview");
+
+        let mut changed = saved.clone();
+        changed.player.as_mut().unwrap().gold = 250;
+        let lines = pending_changes(&saved, &changed);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("100 -> 250"), "{}", lines[0]);
+
+        let mut changed = saved.clone();
+        changed.player.as_mut().unwrap().gold = 250;
+        changed.name = Some("Leda".into());
+        changed.story.as_mut().unwrap().chapter = 6;
+        changed.story.as_mut().unwrap().day = 30;
+        changed.units[0].class = 0x1234;
+        changed.units[0].class_name = "Lord".into();
+        changed.units[0].level = 8;
+        changed.units[0].exp = 40;
+        changed.units[0].max_hp = 40;
+        changed.units[0].stats[3] = 12;
+        changed.convoy_qty[1] = 2;
+        changed.flags[0].value = 0;
+        let lines = pending_changes(&saved, &changed);
+        for needle in [
+            "100 -> 250", "Leda", "Chapter", "30", "class", "Lord", "level", "40",
+            "experience", "max HP", "Dex", "Convoy row 2", "7 -> 2", "Flag", "1 -> 0",
+        ] {
+            assert!(
+                lines.iter().any(|l| l.contains(needle)),
+                "missing {needle:?} in {lines:?}"
+            );
+        }
+        // Reverting every field clears the preview again.
+        assert!(pending_changes(&saved, &saved).is_empty());
+    }
+
+    #[test]
+    fn unit_and_convoy_filters_search_names_and_ids_but_keep_original_indices() {
+        let mut ids = crate::savefile::Ids::default();
+        ids.classes.insert(0x1111_0001, "Cavalier".into());
+        ids.items.insert(0x2222_0001, "Iron Sword".into());
+        ids.items.insert(0x2222_0002, "Fire Tome".into());
+        let mut a = unit(6, 27, 34);
+        a.name = "Theodora".into();
+        a.class = 0x1111_0001;
+        a.class_name = "Cavalier".into();
+        let mut b = unit(5, 10, 30);
+        b.name = "Lilian".into();
+        b.class = 0x3333_0002;
+        b.class_name = "Mage".into();
+        let units = vec![a, b];
+        assert_eq!(unit_filter_indices(&units, &ids, ""), vec![0, 1]);
+        assert_eq!(unit_filter_indices(&units, &ids, "theo"), vec![0]);
+        assert_eq!(unit_filter_indices(&units, &ids, "MAGE"), vec![1]);
+        assert_eq!(unit_filter_indices(&units, &ids, "11110001"), vec![0]);
+        assert_eq!(unit_filter_indices(&units, &ids, "3333"), vec![1]);
+        assert!(unit_filter_indices(&units, &ids, "nobody").is_empty());
+
+        let rows = vec![Some(0x2222_0001), None, Some(0x2222_0002)];
+        assert_eq!(convoy_filter_indices(&rows, &ids, ""), vec![0, 1, 2]);
+        assert_eq!(convoy_filter_indices(&rows, &ids, "sword"), vec![0]);
+        assert_eq!(convoy_filter_indices(&rows, &ids, "22220002"), vec![2]);
+        assert_eq!(convoy_filter_indices(&rows, &ids, "3"), vec![2]);
+        assert!(convoy_filter_indices(&rows, &ids, "missing").is_empty());
     }
 }
 

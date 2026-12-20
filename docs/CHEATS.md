@@ -1,5 +1,9 @@
 # Cheats
 
+See [CHEAT_SYSTEM.md](CHEAT_SYSTEM.md) for the current architecture, unit identification rules, persistent enforcement,
+configuration files, cheat states, conflicts, supported cheats and verified limitations. This page keeps the historical
+inventory and verification record.
+
 The launcher's **Cheats** page and the in-game **F10 → Quick** tab call the same
 `pages::cheats::quick` function. They therefore show the same unit list,
 selection and toggle state; there is no second implementation behind F10.

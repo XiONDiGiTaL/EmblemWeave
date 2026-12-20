@@ -68,6 +68,69 @@ The previous build read bytes 12-15 of the payload as "playthrough, mode and
 difficulty". Every real save carries `0f 02 00 00` there, so those three values
 were the same on every slot and the reading is gone.
 
+## Validation and dependent values
+
+The editor validates every field before the first byte changes. A rejected edit leaves the slot payload and the
+file untouched, and no value is silently clamped to fit.
+
+- Unit level is 1 to 99. Experience into the level is 0 to 99. The stored experience total is computed as
+  `(level - 1) * 100 + exp`, so the level and experience stay a valid pair after a write and the record still
+  passes the reader's layout check.
+- Max HP accepts 5 to 999 for 4-byte and 2-byte HP fields, and 5 to 255 for a 1-byte HP field. The minimum is the
+  reader's proven unit signature range; an unsupported HP width is refused with a clear error instead of being
+  written as a truncated byte. The save's Max HP field is the unit's maximum HP, not current HP.
+- Stats accept 0 to 255. Mastery experience accepts 0 to 9999. A class id, item id, spell id or registered class
+  id of 0 is refused.
+- When the game data maps were loaded, every class id, registered class id, item id and spell id in a unit is checked
+  against the loaded game data before staging. Spells are checked against the item-id map, the same namespace the
+  save parser reads and the editor picker uses. An id from a different game version or a hand-edited unknown id is
+  refused. When the game data maps are empty because a RomFS was not available, this cross-check is skipped so an
+  unrelated edit is not blocked; the page already reports that the names are unavailable.
+- Story chapter is 1 to 99, year 1000 to 3000, month 1 to 12. Day is checked against the real length of that month
+  and year, including leap years: February 29 is valid in a leap year and refused in a common year; February 31,
+  April 31 and day 0 are refused. The header reader also treats an impossible calendar date as unknown. The two
+  stored copies of the date must agree before either is written, and both are written.
+- Unit stat selection and class selection are in-place changes. Adding or removing slots, class-history entries,
+  convoy rows, flags or support rows is not supported because those operations would resize a list and move stored
+  pointers.
+
+## Pending changes, filters and save versus runtime
+
+While the session has unsaved edits, a collapsible **Pending changes** list shows each edit with the saved value and
+proposed value (player fields, name, story chapter and date, every unit field, convoy quantities, flags and support
+points). The preview updates as fields change and is recomputed from the session baseline. **Save changes** then runs
+the full validation and writes the slot; **Restore original** asks first and preserves the edited file as
+`.pre-restore`. **Undo**, **Redo** and per-field **Revert** apply to the preview as well as to the fields.
+
+The unit roster has a filter matching unit name, localized class name, class id in hex and record offset. The convoy
+has a filter matching localized item name, item id in hex and row number. Filtering only hides rows; edits and reverts
+still use the original unit, convoy, flag and support indices, so a filtered edit cannot land on the wrong record.
+
+Save-file edits and runtime cheats are deliberately separate:
+
+1. **Save-file modifications** change the slot on disk. Nothing in a running battle changes until the game loads that
+   save again.
+2. **Active runtime memory modifications** are one-shot writes to a live unit record through the Cheats page. They are
+   not stored in the save unless the game writes its own save afterwards.
+3. **Persistent runtime enforcement** holds Infinite HP or adds EXP +99 while switched on and suspended at will. It is
+   configuration keyed by person id, not a save edit.
+4. **Values recalculated by the game** can overwrite a save or runtime value, for example stat gains on level-up, max
+   HP from class and growth, or chapter state checks. The editor validates what it can verify, not the game's own
+   recalculation rules.
+
+Saving a cheat configuration directly into a save, exporting or importing unit configurations, and comparing saved
+values against live runtime values are not implemented. The two systems share person identity and unit knowledge, but a
+save edit is never silently applied to memory and a runtime cheat is never silently written into a save.
+
+## Localization sources
+
+Names for characters, classes, items, skills and supports come from the player's game data and message files, with the
+raw game id as fallback when a name is missing. The editor's own labels, headers, hints, counts, pending preview
+headings, status states and new cheat controls use the existing EmblemWeave catalogs for German, Spanish, French,
+Italian, Japanese, Portuguese, Russian, Turkish and Chinese. Missing keys fall back to the English source string rather
+than an empty label or a raw internal key. Internal ids and save offsets stay untranslated and separate from display
+names. Some deeply formatted save validation detail messages remain English source text with English fallback.
+
 ## Write safety
 
 `Slot::save` performs these steps in order:
