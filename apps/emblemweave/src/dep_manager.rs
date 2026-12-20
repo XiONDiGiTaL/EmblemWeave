@@ -2105,6 +2105,7 @@ struct IcdScan {
     manifests: Vec<IcdInfo>,
     ignored: Vec<String>,
     searched: Vec<PathBuf>,
+    override_var: Option<&'static str>,
 }
 
 fn env_nonempty(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<OsString> {
@@ -2124,9 +2125,7 @@ fn icd_env_dirs(
     suffix: &str,
     out: &mut Vec<PathBuf>,
 ) {
-    let raw = env_nonempty(env, key)
-        .map(OsString::from)
-        .unwrap_or_else(|| OsString::from(fallback));
+    let raw = env_nonempty(env, key).unwrap_or_else(|| OsString::from(fallback));
     for base in std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()) {
         push_icd_path(out, base.join(suffix));
     }
@@ -2262,8 +2261,11 @@ fn vulkan_icd_scan_with(env: &dyn Fn(&str) -> Option<OsString>, system_dirs: &[&
     // VK_DRIVER_FILES replaces the default driver search. VK_ICD_FILENAMES is the older
     // spelling and is ignored when VK_DRIVER_FILES is present. With either set, the loader
     // also ignores VK_ADD_DRIVER_FILES.
-    let override_files = env("VK_DRIVER_FILES").or_else(|| env("VK_ICD_FILENAMES"));
-    if let Some(raw) = override_files {
+    let override_pair = env("VK_DRIVER_FILES")
+        .map(|raw| ("VK_DRIVER_FILES", raw))
+        .or_else(|| env("VK_ICD_FILENAMES").map(|raw| ("VK_ICD_FILENAMES", raw)));
+    let override_var = override_pair.as_ref().map(|(name, _)| *name);
+    if let Some((_, raw)) = override_pair {
         for entry in std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()) {
             push_icd_path(&mut searched, entry.clone());
             add_icd_entry(&entry, &mut candidates, &mut ignored);
@@ -2296,6 +2298,7 @@ fn vulkan_icd_scan_with(env: &dyn Fn(&str) -> Option<OsString>, system_dirs: &[&
         manifests,
         ignored,
         searched,
+        override_var,
     }
 }
 
@@ -2336,6 +2339,22 @@ fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
                 path: None,
             };
         }
+        if let Some(var) = scan.override_var.filter(|_| scan.searched.is_empty()) {
+            return Status {
+                state: State::Incomplete,
+                installed: false,
+                version: None,
+                meets_min: Some(false),
+                update: "System managed".into(),
+                detail: format!(
+                    "{var} is set to an empty list, so the Vulkan loader will not search for any driver manifests."
+                ),
+                why: format!(
+                    "Unset {var} or set it to a Vulkan driver manifest file or directory, then recheck."
+                ),
+                path: None,
+            };
+        }
         return Status {
             state: State::Missing,
             installed: false,
@@ -2348,7 +2367,9 @@ fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
         };
     }
     let mut names = Vec::new();
-    let mut best: Option<(String, (u32, u32, u32), PathBuf)> = None;
+    let mut best: Option<(String, (u32, u32, u32))> = None;
+    let mut best_path: Option<PathBuf> = None;
+    let mut best_ties = 0usize;
     for icd in &scan.manifests {
         let version = icd.api_version.as_deref().and_then(parse_version_tuple);
         names.push(match &icd.api_version {
@@ -2356,18 +2377,28 @@ fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
             None => icd.file.clone(),
         });
         if let Some(v) = version {
-            if best.as_ref().is_none_or(|(_, known, _)| v > *known) {
-                best = Some((
-                    icd.api_version.clone().unwrap_or_default(),
-                    v,
-                    icd.path.clone(),
-                ));
+            match best.as_ref().map(|(_, known)| *known) {
+                Some(known) if v > known => {
+                    best = Some((icd.api_version.clone().unwrap_or_default(), v));
+                    best_path = Some(icd.path.clone());
+                    best_ties = 1;
+                }
+                Some(known) if v == known => best_ties += 1,
+                None => {
+                    best = Some((icd.api_version.clone().unwrap_or_default(), v));
+                    best_path = Some(icd.path.clone());
+                    best_ties = 1;
+                }
+                _ => {}
             }
         }
     }
+    // A path is only attached when one manifest has the highest version; otherwise
+    // the status is about the set of manifests, not an active driver.
+    let selected_path = if best_ties == 1 { best_path } else { None };
     let detail = format!("Driver manifests: {}{}", names.join(", "), ignored_note);
     match best {
-        Some((display, version, path)) if version >= (1, 3, 0) => Status {
+        Some((display, version)) if version >= (1, 3, 0) => Status {
             state: State::Ready,
             installed: true,
             version: Some(display),
@@ -2375,9 +2406,9 @@ fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
             update: "System managed".into(),
             detail,
             why: String::new(),
-            path: Some(path),
+            path: selected_path,
         },
-        Some((display, _, path)) => Status {
+        Some((display, _)) => Status {
             state: State::Outdated,
             installed: true,
             version: Some(display.clone()),
@@ -2385,7 +2416,7 @@ fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
             update: "Driver update required".into(),
             detail: format!("{detail}. The driver reports Vulkan {display}, older than 1.3."),
             why: "Update your GPU driver with your distribution's package manager. EmblemWeave does not replace graphics drivers.".into(),
-            path: Some(path),
+            path: selected_path,
         },
         None => Status {
             state: State::Incomplete,
@@ -2395,7 +2426,7 @@ fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
             update: "System managed".into(),
             detail: format!("{detail}, but none reports a readable api_version."),
             why: "Update your GPU driver so it reports Vulkan 1.3 or newer.".into(),
-            path: scan.manifests.first().map(|icd| icd.path.clone()),
+            path: None,
         },
     }
 }
@@ -4369,5 +4400,62 @@ mod tests {
         assert!(status
             .detail
             .contains("none reports a readable api_version"));
+    }
+
+    #[test]
+    fn vulkan_icd_empty_override_reports_why_no_driver_is_loaded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let xdg = root.join("xdg");
+        write_icd(
+            &xdg.join("vulkan/icd.d"),
+            "default_icd.json",
+            Some("1.4.0"),
+            &lib.display().to_string(),
+        );
+        let xdg_s = xdg.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", ""), ("XDG_DATA_HOME", xdg_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        assert!(scan.manifests.is_empty());
+        assert!(scan.ignored.is_empty());
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Incomplete);
+        assert_eq!(status.installed, false);
+        assert!(status
+            .detail
+            .contains("VK_DRIVER_FILES is set to an empty list"));
+        assert!(!status.detail.contains("default_icd.json"));
+        assert!(status.why.contains("Unset VK_DRIVER_FILES"));
+    }
+
+    #[test]
+    fn vulkan_icd_path_is_only_set_for_a_unique_best_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let lib_s = lib.display().to_string();
+        let dir = root.join("icds.d");
+        write_icd(&dir, "a.json", Some("1.4.363"), &lib_s);
+        let b = write_icd(&dir, "b.json", Some("1.4.363"), &lib_s);
+        let dir_s = dir.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", dir_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        assert_eq!(scan.manifests.len(), 2);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Ready);
+        assert_eq!(status.path, None);
+        // With one older manifest and one unique best, the best path is reported.
+        let unique_dir = root.join("unique.d");
+        write_icd(&unique_dir, "old.json", Some("1.3.280"), &lib_s);
+        let best = write_icd(&unique_dir, "best.json", Some("1.4.363"), &lib_s);
+        let unique_s = unique_dir.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", unique_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.path.as_deref(), Some(best.as_path()));
+        assert_ne!(status.path.as_deref(), Some(b.as_path()));
     }
 }
