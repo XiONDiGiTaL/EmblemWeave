@@ -5901,6 +5901,12 @@ fn build_steps(
             return Err(why);
         }
     };
+    for p in patch_plan.skipped() {
+        ctx.log(format!(
+            "exefs patches: {} skipped, it is for another game build",
+            p.label()
+        ));
+    }
     if patch_applied.count > 0 {
         ctx.log(format!(
             "exefs patches: {} active file(s), {} record(s), main {} -> {}",

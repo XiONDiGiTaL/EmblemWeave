@@ -60,6 +60,9 @@ pub struct Patch {
     pub records: Vec<Record>,
     pub error: Option<String>,
     pub disabled: bool,
+    /// Set when the patch is well formed but made for another game build. On
+    /// its own that is an error; beside a patch for this build it is skipped.
+    pub other_build: bool,
 }
 
 impl Patch {
@@ -166,6 +169,14 @@ impl Inspection {
         ew_format::hex(h.finalize())
     }
 
+    /// Patches left out because the same mod also has one for this game build.
+    pub fn skipped(&self) -> Vec<&Patch> {
+        self.patches
+            .iter()
+            .filter(|p| p.other_build && p.error.is_none())
+            .collect()
+    }
+
     pub fn for_mod(&self, name: &str) -> Vec<&Patch> {
         self.patches
             .iter()
@@ -212,6 +223,39 @@ fn build_matches(declared: &str, current: &str) -> bool {
 fn parse_hex_byte(token: &str) -> Result<u8, String> {
     u8::from_str_radix(token, 16)
         .map_err(|_| format!("'{token}' is not a two-digit hexadecimal byte"))
+}
+
+/// The bytes of one token: `A8`, or several bytes written together (`A8124079`).
+fn parse_hex_bytes(token: &str) -> Result<Vec<u8>, String> {
+    if !token.len().is_multiple_of(2) || !hex_digits(token) {
+        return Err(format!("'{token}' is not two-digit hexadecimal bytes"));
+    }
+    (0..token.len())
+        .step_by(2)
+        .map(|i| parse_hex_byte(&token[i..i + 2]))
+        .collect()
+}
+
+/// An `@nsobid` value in upper case. The NSO header field is 32 bytes, so some
+/// tools write all 64 digits; the zero padding after the 20-byte ID is dropped.
+fn normalize_build_id(text: &str) -> String {
+    let id = text.trim().to_ascii_uppercase();
+    match id.split_at_checked(40) {
+        Some((build, padding)) if padding.len() == 24 && padding.bytes().all(|b| b == b'0') => {
+            build.to_string()
+        }
+        _ => id,
+    }
+}
+
+/// The build a `.pchtxt` declares, or None when it has no usable `@nsobid`.
+fn declared_build(data: &[u8]) -> Option<String> {
+    let id = std::str::from_utf8(data)
+        .ok()?
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("@nsobid-"))
+        .map(normalize_build_id)?;
+    ((id.len() == 32 || id.len() == 40) && hex_digits(&id)).then_some(id)
 }
 
 /// C-style string escapes from the IPSwitch format. Anything not a byte escape
@@ -412,10 +456,10 @@ pub fn parse_pchtxt(
                     n + 1
                 ));
             }
-            let id = rest.trim().to_ascii_uppercase();
+            let id = normalize_build_id(rest);
             if !(id.len() == 32 || id.len() == 40) || !hex_digits(&id) {
                 return Err(format!(
-                    "line {}: @nsobid needs 32 or 40 hexadecimal digits",
+                    "line {}: @nsobid needs 32 or 40 hexadecimal digits, or 64 with zero padding",
                     n + 1
                 ));
             }
@@ -508,13 +552,7 @@ pub fn parse_pchtxt(
         } else {
             let mut out = Vec::new();
             for token in rest.split_whitespace() {
-                if token.len() != 2 || !hex_digits(token) {
-                    return Err(format!(
-                        "line {}: '{token}' is not a two-digit hexadecimal byte",
-                        n + 1
-                    ));
-                }
-                out.push(parse_hex_byte(token).map_err(|e| format!("line {}: {e}", n + 1))?);
+                out.extend(parse_hex_bytes(token).map_err(|e| format!("line {}: {e}", n + 1))?);
             }
             out
         };
@@ -653,6 +691,7 @@ fn inspect_file(
         records: Vec::new(),
         error: None,
         disabled: false,
+        other_build: false,
     };
     let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
@@ -683,6 +722,11 @@ fn inspect_file(
     let module = match target_module(&stem, format, current) {
         Ok(m) => m,
         Err(e) => {
+            let named = stem.trim().to_ascii_uppercase();
+            patch.other_build = (named.len() == 32 || named.len() == 40)
+                && hex_digits(&named)
+                && current.is_some()
+                && parse_ips(&data, None).is_ok();
             patch.error = Some(e);
             return patch;
         }
@@ -732,7 +776,15 @@ fn inspect_file(
                 patch.records = records;
                 patch.disabled = !enabled;
             }
-            Err(e) => patch.error = Some(e),
+            Err(e) => {
+                // Checked against its own build and without this main's size, so
+                // only a well-formed patch for another build counts as one.
+                patch.other_build = declared_build(&data).is_some_and(|id| {
+                    current.is_some_and(|c| !build_matches(&id, c))
+                        && parse_pchtxt(&data, Some(&id), None).is_ok()
+                });
+                patch.error = Some(e);
+            }
         },
     }
     patch
@@ -755,6 +807,7 @@ pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) 
             walk_files(&dir, &dir, &mut files);
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
+        let first = out.patches.len();
         for (rel, path) in files {
             if !matches!(
                 extension(&path).as_deref(),
@@ -769,6 +822,15 @@ pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) 
                 out.main_build.as_deref(),
                 out.main_size,
             ));
+        }
+        // A mod that supports several game versions ships one patch per build.
+        // With one for this build present, the others are skipped, as
+        // `sites::collect_from` does. A mod with none for it is still refused.
+        let of_mod = &mut out.patches[first..];
+        if of_mod.iter().any(|p| p.error.is_none()) {
+            for p in of_mod.iter_mut().filter(|p| p.other_build) {
+                p.error = None;
+            }
         }
     }
     out.patches.sort_by(|a, b| {
@@ -834,10 +896,10 @@ pub fn validate_patch_file(path: &Path) -> Result<Format, String> {
         "pchtxt" => {
             let text = std::str::from_utf8(&data)
                 .map_err(|_| "the pchtxt is not UTF-8 text".to_string())?;
-            let declared = text.lines().map(str::trim).find_map(|line| {
-                line.strip_prefix("@nsobid-")
-                    .map(|r| r.trim().to_ascii_uppercase())
-            });
+            let declared = text
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("@nsobid-"))
+                .map(normalize_build_id);
             let _ = parse_pchtxt(&data, declared.as_deref(), None)?;
             Ok(Format::Pchtxt)
         }
@@ -902,7 +964,9 @@ fn audit_for(ins: &Inspection, original: &str, patched: &str) -> Audit {
                 build_id: p.build_id.clone(),
                 sha256: p.sha256.clone(),
                 ranges: p.ranges(),
-                status: if p.records.is_empty() {
+                status: if p.other_build {
+                    "skipped: for another game build"
+                } else if p.records.is_empty() {
                     "disabled or empty"
                 } else {
                     "applied"
@@ -1243,6 +1307,71 @@ mod tests {
         .unwrap();
         assert!(on);
         assert_eq!(r[0].offset, 0x1000);
+    }
+
+    #[test]
+    fn pchtxt_reads_joined_bytes_and_a_padded_build_id() {
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let pad = "0".repeat(24);
+        let text = format!("@nsobid-{id}{pad}\n1000 A8124079\n1010 A812 40 79\n");
+        let (declared, r, on) = parse_pchtxt(text.as_bytes(), Some(id), None).unwrap();
+        assert_eq!(declared, id);
+        assert!(on);
+        assert_eq!(r[0].bytes, vec![0xA8, 0x12, 0x40, 0x79]);
+        assert_eq!(r[1].bytes, r[0].bytes);
+        for bad in ["A81", "A8 1", "A8124G"] {
+            let text = format!("@nsobid-{id}\n1000 {bad}\n");
+            assert!(parse_pchtxt(text.as_bytes(), Some(id), None).is_err());
+        }
+        let not_padding = format!("@nsobid-{id}{}\n1000 00\n", "1".repeat(24));
+        assert!(parse_pchtxt(not_padding.as_bytes(), Some(id), None).is_err());
+    }
+
+    #[test]
+    fn a_mod_with_a_patch_per_game_build_uses_only_the_matching_one() {
+        let d = temp("builds");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let other = "FEDCBA9876543210FEDCBA9876543210FEDCBA98";
+        let mods = d.join("mods");
+        let ex = mods.join("Multi/exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        let look = || inspect(&mods, Some(id.into()), Some(0x2000));
+        // Past the end of this main, which says nothing about the other build's.
+        let wrong = ex.join("b.pchtxt");
+        std::fs::write(&wrong, format!("@nsobid-{other}\n9000 AA BB\n")).unwrap();
+        std::fs::write(
+            ex.join(format!("{other}.ips")),
+            ips(0x120, &[1, 2, 3], false),
+        )
+        .unwrap();
+        assert!(
+            !look().can_build(),
+            "only patches for another build: refused"
+        );
+
+        std::fs::write(ex.join("a.pchtxt"), format!("@nsobid-{id}\n1000 CC DD\n")).unwrap();
+        let i = look();
+        assert!(i.can_build(), "{}", i.refusal());
+        assert_eq!(i.skipped().len(), 2);
+        let main = d.join("main");
+        let mut bytes = vec![0u8; 0x2000];
+        bytes[..4].copy_from_slice(b"NSO0");
+        std::fs::write(&main, &bytes).unwrap();
+        assert_eq!(apply(&i, &main).unwrap().count, 1);
+        bytes[0x1000..0x1002].copy_from_slice(&[0xCC, 0xDD]);
+        assert_eq!(std::fs::read(&main).unwrap(), bytes);
+
+        // Another mod's matching patch does not excuse a mod that has none.
+        let lone = mods.join("Lone/exefs");
+        std::fs::create_dir_all(&lone).unwrap();
+        std::fs::copy(&wrong, lone.join("b.pchtxt")).unwrap();
+        assert_eq!(look().errors().len(), 1);
+        std::fs::remove_dir_all(mods.join("Lone")).unwrap();
+
+        // A malformed file still stops the build, whatever build it names.
+        std::fs::write(&wrong, format!("@nsobid-{other}\n1000 GG\n")).unwrap();
+        assert!(!look().can_build());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
