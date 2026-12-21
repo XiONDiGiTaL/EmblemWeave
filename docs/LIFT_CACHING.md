@@ -3,7 +3,7 @@
 The lift (`recomp/scripts/build_game.cmd fefw` → `python -m nxrecomp lift`) is the first stage of a game build and the
 expensive one: it reads the module, finds every function, translates it to C++ and writes the shards that CMake then compiles.
 The lifter now keeps its results in a content-addressed cache, so an unchanged half of a lift is restored instead of recomputed.
-This document records the design, the invalidation rules and the measurements taken on the reference machine.
+This document records the cache design and invalidation rules. The measurements below are a historical Windows 11 reference snapshot, not a current performance baseline; see [Performance](PERFORMANCE.md) for maintained cross-platform measurements.
 
 ## What was there before
 
@@ -78,8 +78,8 @@ A cached lift must write exactly what a clean lift writes. Checked with `diff -r
 
 `recomp/tests/test_liftcache.py` pins the key discipline (what a key covers, and that an entryhook does not invalidate discovery)
 and the failure handling (truncated, edited and foreign entries are dropped; an unwritable cache disables itself; concurrent
-writers and readers do not corrupt or lose an entry). The measurements below cover the per-input invalidation matrix
-and build costs.
+writers and readers do not corrupt or lose an entry). The former clean-room build report has been retired; this page keeps
+the cache-specific invalidation matrix, while [Performance](PERFORMANCE.md) carries the maintained performance evidence.
 
 ## Measurements
 
