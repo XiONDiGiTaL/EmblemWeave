@@ -160,6 +160,14 @@ other within a quarter of a second. Saves take a sidecar lock and merge with the
 from `unit-config.txt`, so simultaneous toggles on both sides do not drop each other. A file written for another run of the game
 is ignored, because its addresses belong to another process.
 
+Both sides read and write these shared files (`units.txt`, `units-meta.txt`, `unit-config.txt`,
+`suspend.txt` and `units-scan.txt`) through one owner per language: `crates/ew-cheats-shared` for
+the Rust launcher and `runtime/src/cheat_files.{h,cpp}` for the C++ runtime. Every read, merge and
+write holds the same `<file>.lock` sidecar, and replacement goes through `<file>.tmp` with a bounded
+Windows retry, so neither side observes a partial file. The contention probes are separate
+test-support executables, `ew_shared_cheats_probe` and `fefw_shared_cheats_probe`, not part of
+`EmblemWeave` or `fefw`.
+
 The F1 tab lists its own records and, in a second table, the units only the
 launcher found. The engine cannot check those records (its check needs the unit
 object's header), so it shows their switches and leaves the writes to the

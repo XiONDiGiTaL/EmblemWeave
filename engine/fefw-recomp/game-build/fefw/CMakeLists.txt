@@ -144,6 +144,17 @@ elseif(UNIX)
     target_link_options(fefw PRIVATE "-Wl,-z,noexecstack")
 endif()
 
+# Test-support executable for apps/emblemweave/tests/shared_cheats_processes.rs. It links the runtime's production
+# shared-file owner (units.cpp/cheat_files.cpp) but is not part of fefw or fefw_rt.dll and is not built by the product
+# target. The contention CI job uploads it beside fefw and runs the launcher probe against it on one sandboxed folder.
+add_executable(fefw_shared_cheats_probe EXCLUDE_FROM_ALL tests/shared_cheats_probe.cpp)
+target_link_libraries(fefw_shared_cheats_probe PRIVATE nxrt)
+if(MSVC)
+    target_link_options(fefw_shared_cheats_probe PRIVATE /HIGHENTROPYVA:NO)
+elseif(UNIX)
+    target_link_options(fefw_shared_cheats_probe PRIVATE "-Wl,-z,noexecstack")
+endif()
+
 # The shared-font fallback (runtime src/services/pl.cpp looks in fonts\ next to the exe) and the ASTC decoder DLLs when the transcoder is in.
 # These two files are copied when the build is configured, not in a POST_BUILD step: CMake wraps that step in cmd.exe's
 # `cd /D "<build dir>"`, and an `&` in the path splits the command (issue #38).

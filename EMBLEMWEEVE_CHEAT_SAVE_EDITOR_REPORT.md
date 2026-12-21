@@ -235,6 +235,37 @@ Commit `ebc07b0b` added cross-process sidecar locks, atomic replacement and newe
 - The manual Python contention harness was also run against the built binaries and matched every Rust
   test assertion; it is a temporary validation aid and is not part of the repository.
 
+### Shared-file ownership and test-support probes (2026-12-21)
+
+Shared cheat-file ownership is consolidated without changing the on-disk contract:
+
+- The workspace crate `crates/ew-cheats-shared` now owns the shared file formats, per-path
+  in-process mutexes, sidecar `<file>.lock`, `<file>.tmp` atomic replacement with the 20 × 5 ms
+  Windows sharing-violation retry, read/merge/write transactions, `units-meta.txt` and the scan
+  request. The launcher modules in `apps/emblemweave/src/cheats.rs` are thin wrappers that keep
+  their existing unit tests; direct page, playtest and suspend/meta callers use the crate.
+- The native runtime's `runtime/src/cheat_files.{h,cpp}` is the single owner for the C++ side.
+  `units.cpp` no longer defines its own lock/replacement helpers and no longer opens the shared
+  files directly; `shared_pull`, `shared_push`, `poll_suspend`, `meta_refresh_locked`,
+  `read_unit_config`, `config_set_switch_locked`, `poll_scan_request` and `set_suspended` all go
+  through `cheat_files`. Both languages use `<file>.lock`, `<file>.tmp`, the same retry policy and
+  per-path in-process locking, so a `units.txt` transaction that reads `unit-config.txt` cannot
+  self-deadlock.
+- Contention probe scaffolding is removed from `EmblemWeave` (`main.rs`) and `fefw`
+  (`fefw_main.cpp`). The probes are separate test-support executables: `ew_shared_cheats_probe`
+  (package binary using `ew-cheats-shared`) and `fefw_shared_cheats_probe` (CMake target with
+  `EXCLUDE_FROM_ALL`, using the runtime's production `units.cpp`/`cheat_files.cpp`). They take
+  `--cheats-dir` / `--ini`, `--rounds` and `--gate` arguments. The integration test uses
+  `EW_FEFW_PROBE_BIN` and `EW_REQUIRE_FEFW_PROBE`; the Linux `contention` CI job builds and uploads
+  both binaries and runs the test against the probe.
+- Checks: `cmake --build ... --target fefw fefw_shared_cheats_probe` and `nxrt_tests units`
+  (**12 passed, 0 failed, 0 skipped**); the contention test **1 passed, 0 failed**; the retained
+  launcher `cheats::` unit tests and `cargo fmt --check`/`cargo check --locked --bins --tests`/
+  `cargo clippy -p emblemweave -p ew-cheats-shared --bins --tests --locked -- -D clippy::suspicious
+  -D clippy::perf` are recorded in `AUTONOMOUS_DEVELOPMENT_PROGRESS.md`. Windows runtime compile
+  coverage comes from the existing `nxrt_tests` CI job; the Windows `fefw_shared_cheats_probe`
+  executable itself was not built or run in this environment.
+
 ### Test matrix
 
 | Feature | Build | Automated tests | In-game validation | Turn transition | Save/reload |

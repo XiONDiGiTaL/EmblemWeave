@@ -3294,100 +3294,20 @@ pub fn dir() -> Option<std::path::PathBuf> {
 /// itself wrote) and writes both here. The engine never guesses a name from HP, level, an address or scan order: an entry missing here
 /// is shown as `Unknown Unit`.
 pub mod meta {
-    use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Entry {
-        pub name: String,
-        pub max_hp: u16,
-    }
-
-    pub const NAME: &str = "units-meta.txt";
+    #[cfg(test)]
+    pub use ew_cheats_shared::meta::{encode, parse};
+    pub use ew_cheats_shared::meta::{Entry, NAME};
 
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
     }
 
-    /// One line per person: the id in hex, the save's maximum HP, then the display name (which may hold spaces). Copies of a person
-    /// collapse to one line with the highest maximum, so a duplicate record cannot change the name a player sees.
-    pub fn encode(units: &[(u32, u16, String)]) -> String {
-        let mut by_pid: HashMap<u32, (u16, String)> = HashMap::new();
-        for (pid, max, name) in units {
-            if *pid == 0 || *max == 0 || name.trim().is_empty() {
-                continue;
-            }
-            let e = by_pid
-                .entry(*pid)
-                .or_insert((*max, name.trim().to_string()));
-            if *max > e.0 {
-                e.0 = *max;
-            }
-        }
-        let mut rows: Vec<_> = by_pid.into_iter().collect();
-        rows.sort_by_key(|(pid, _)| *pid);
-        let mut out = String::from("# EmblemWeave unit names and maximum HP, written from the save and the game data.\n# person-id max-hp name\n");
-        for (pid, (max, name)) in rows {
-            out.push_str(&format!("0x{pid:08x} {max} {name}\n"));
-        }
-        out
-    }
-
-    /// Reads the table. A malformed line costs one entry, never the file; an unknown id is absent, not guessed.
-    pub fn parse(text: &str) -> HashMap<u32, Entry> {
-        let mut out = HashMap::new();
-        for line in text.lines() {
-            let line = line.trim_start();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut parts = line.splitn(3, char::is_whitespace);
-            let Some(id_text) = parts.next() else {
-                continue;
-            };
-            let Some(max_text) = parts.next() else {
-                continue;
-            };
-            let Some(name) = parts.next() else { continue };
-            let id_text = id_text.trim_start_matches("0x");
-            let Ok(pid) = u32::from_str_radix(id_text, 16) else {
-                continue;
-            };
-            let Ok(max_hp) = max_text.parse::<u16>() else {
-                continue;
-            };
-            let name = name.trim();
-            if pid == 0 || max_hp == 0 || max_hp > 999 || name.is_empty() {
-                continue;
-            }
-            out.insert(
-                pid,
-                Entry {
-                    name: name.to_string(),
-                    max_hp,
-                },
-            );
-        }
-        out
-    }
-
-    pub fn load(path: &Path) -> HashMap<u32, Entry> {
-        std::fs::read_to_string(path)
-            .map(|t| parse(&t))
-            .unwrap_or_default()
-    }
-
-    /// Writes the table in one step (temp file, then rename) and returns how many people it holds.
+    /// Writes the table through the shared-file owner (sidecar lock and atomic replacement).
     pub fn write(units: &[(u32, u16, String)]) -> Result<usize, String> {
         let path = path().ok_or("the game's run folder is not known")?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-        }
-        let text = encode(units);
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
-        Ok(parse(&text).len())
+        ew_cheats_shared::meta::write_to(&path, units)
     }
 
     #[cfg(test)]
@@ -3526,91 +3446,6 @@ pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
     Some(pid)
 }
 
-/// Safe shared-file helpers for the files the launcher and engine both write. A separate `.lock` file is locked for the
-/// whole read-merge-write step, and the target is replaced in one step through a temp file. The OS releases the lock when
-/// the process exits, so a crash cannot leave another writer blocked.
-mod shared_io {
-    use std::fs::{File, OpenOptions};
-    use std::path::{Path, PathBuf};
-    use std::sync::{Mutex, MutexGuard};
-
-    static LOCAL_LOCK: Mutex<()> = Mutex::new(());
-
-    pub struct FileLock {
-        _local: MutexGuard<'static, ()>,
-        file: File,
-    }
-
-    fn lock_path(path: &Path) -> PathBuf {
-        match path.file_name() {
-            Some(name) => path.with_file_name(format!("{}.lock", name.to_string_lossy())),
-            None => path.with_extension("lock"),
-        }
-    }
-
-    impl FileLock {
-        pub fn acquire(path: &Path) -> std::io::Result<FileLock> {
-            let local = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let lock_path = lock_path(path);
-            if let Some(dir) = lock_path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let file = OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .read(true)
-                .write(true)
-                .open(&lock_path)?;
-            file.lock()?;
-            Ok(FileLock {
-                _local: local,
-                file,
-            })
-        }
-    }
-
-    impl Drop for FileLock {
-        fn drop(&mut self) {
-            let _ = self.file.unlock();
-        }
-    }
-
-    fn replace_with_retry(tmp: &Path, path: &Path) -> std::io::Result<()> {
-        let mut attempts = 0;
-        loop {
-            match std::fs::rename(tmp, path) {
-                Ok(()) => return Ok(()),
-                // A reader may hold the target open briefly on Windows. Retry sharing violations for a bounded time.
-                Err(e)
-                    if attempts < 20
-                        && cfg!(windows)
-                        && matches!(e.raw_os_error(), Some(5) | Some(32)) =>
-                {
-                    attempts += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                Err(e) => return Err(e),
-            }
-        }
-    }
-
-    pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("tmp");
-        if let Err(e) = std::fs::write(&tmp, text) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = replace_with_retry(&tmp, path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        Ok(())
-    }
-}
-
 /// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.
 ///
 /// One small text file in the cheats folder beside `fefw.ini` holds every unit either side found, its HP, level and EXP, and
@@ -3618,215 +3453,16 @@ mod shared_io {
 /// switch set in the launcher shows on the F1 tab and the other way round. The first data line is the game's pid: addresses
 /// from another run of the game mean nothing, so a file written for another pid is ignored.
 pub mod shared {
-    use std::collections::{BTreeMap, HashMap, HashSet};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    /// One unit as the shared file holds it.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Unit {
-        pub addr: u64,
-        pub hp: u32,
-        pub max_hp: u32,
-        pub level: u16,
-        pub exp: u32,
-        pub infinite_hp: bool,
-        pub quick_level: bool,
-        /// The game's person id, when the launcher knows it. The engine still checks the identity live, and a file
-        /// written by an older build has 0 here.
-        pub pid: u32,
-    }
-
-    /// The file's name inside the cheats folder.
-    pub const NAME: &str = "units.txt";
+    #[cfg(test)]
+    pub use ew_cheats_shared::shared::save;
+    pub use ew_cheats_shared::shared::{encode, load, parse, read_text, save_merged, Unit, NAME};
 
     /// Where the file lives: the cheats folder of the game's run directory, beside `fefw.ini`. The engine builds the same
     /// path from its own ini, so both sides open one file.
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
-    }
-
-    /// The file's text: a comment, the game's pid, then one unit per line.
-    pub fn encode(pid: u32, units: &[Unit]) -> String {
-        let mut out = String::from("# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n");
-        out.push_str(&format!("pid {pid}\n"));
-        for u in units {
-            out.push_str(&format!(
-                "0x{:x} {} {} {} {} {} {} {}\n",
-                u.addr,
-                u.hp,
-                u.max_hp,
-                u.level,
-                u.exp,
-                u8::from(u.infinite_hp),
-                u8::from(u.quick_level),
-                u.pid
-            ));
-        }
-        out
-    }
-
-    /// The units the text holds, when it was written for `pid`. A line that does not parse is skipped, so a half-written or
-    /// hand-edited file costs one row, not the list. A file with no pid line is not trusted: its addresses could be any run.
-    pub fn parse(text: &str, pid: u32) -> Vec<Unit> {
-        let mut units = Vec::new();
-        let mut seen_pid: Option<u32> = None;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut f = line.split_whitespace();
-            let Some(head) = f.next() else { continue };
-            if head == "pid" {
-                seen_pid = f.next().and_then(|v| v.parse().ok());
-                continue;
-            }
-            let Some(addr) = head
-                .strip_prefix("0x")
-                .and_then(|h| u64::from_str_radix(h, 16).ok())
-            else {
-                continue;
-            };
-            let n = |i: usize| f.clone().nth(i).and_then(|v| v.parse::<u64>().ok());
-            let (Some(hp), Some(max_hp), Some(level), Some(exp), Some(inf), Some(quick)) =
-                (n(0), n(1), n(2), n(3), n(4), n(5))
-            else {
-                continue;
-            };
-            if !(1..=99).contains(&level) || hp > 999 || max_hp > 999 {
-                continue;
-            }
-            let pid = n(6).unwrap_or(0).min(u64::from(u32::MAX)) as u32;
-            units.push(Unit {
-                addr,
-                hp: hp as u32,
-                max_hp: max_hp as u32,
-                level: level as u16,
-                exp: exp as u32,
-                infinite_hp: inf != 0,
-                quick_level: quick != 0,
-                pid,
-            });
-        }
-        if seen_pid != Some(pid) {
-            return Vec::new();
-        }
-        units
-    }
-
-    /// Reads the file. A missing file is an empty list: the other side may never have run.
-    pub fn load(path: &Path, pid: u32) -> Vec<Unit> {
-        std::fs::read_to_string(path)
-            .map(|t| parse(&t, pid))
-            .unwrap_or_default()
-    }
-
-    fn merge_existing(latest: Unit, base: Unit, local: Unit) -> Unit {
-        let mut out = latest;
-        if local.hp != base.hp {
-            out.hp = local.hp;
-        }
-        if local.max_hp != base.max_hp {
-            out.max_hp = local.max_hp;
-        }
-        if local.level != base.level {
-            out.level = local.level;
-        }
-        if local.exp != base.exp {
-            out.exp = local.exp;
-        }
-        if local.pid != base.pid {
-            out.pid = local.pid;
-        }
-        if local.infinite_hp != base.infinite_hp {
-            out.infinite_hp = local.infinite_hp;
-        }
-        if local.quick_level != base.quick_level {
-            out.quick_level = local.quick_level;
-        }
-        out
-    }
-
-    fn merge_units(
-        baseline: &[Unit],
-        local: &[Unit],
-        latest: &[Unit],
-        config: &BTreeMap<u32, [bool; 2]>,
-    ) -> Vec<Unit> {
-        let mut merged = latest.to_vec();
-        let mut index: HashMap<u64, usize> = merged
-            .iter()
-            .enumerate()
-            .map(|(i, u)| (u.addr, i))
-            .collect();
-        let base_by_addr: HashMap<u64, Unit> = baseline.iter().map(|u| (u.addr, *u)).collect();
-        for &l in local {
-            if let Some(&i) = index.get(&l.addr) {
-                merged[i] = match base_by_addr.get(&l.addr) {
-                    Some(&b) => merge_existing(merged[i], b, l),
-                    None => l,
-                };
-            } else if base_by_addr.get(&l.addr).is_none_or(|b| *b != l) {
-                index.insert(l.addr, merged.len());
-                merged.push(l);
-            }
-        }
-        let local_addrs: HashSet<u64> = local.iter().map(|u| u.addr).collect();
-        let mut omitted: HashSet<u64> = HashSet::new();
-        for (addr, base) in &base_by_addr {
-            if local_addrs.contains(addr) {
-                continue;
-            }
-            if let Some(&i) = index.get(addr) {
-                if base.infinite_hp {
-                    merged[i].infinite_hp = false;
-                }
-                if base.quick_level {
-                    merged[i].quick_level = false;
-                }
-                omitted.insert(*addr);
-            }
-        }
-        // Saved switches by person id are the persistent truth for named rows; unnamed rows keep the merged switches.
-        for u in &mut merged {
-            if u.pid != 0 {
-                let on = config.get(&u.pid).copied().unwrap_or([false, false]);
-                u.infinite_hp = on[0];
-                u.quick_level = on[1];
-            }
-        }
-        // A row this side omitted because both switches are off is dropped, unless the other side or saved config kept it on.
-        if !omitted.is_empty() {
-            merged.retain(|u| !(omitted.contains(&u.addr) && !u.infinite_hp && !u.quick_level));
-        }
-        merged
-    }
-
-    /// Writes the file under its lock, replacing it in one step so a reader never sees half of it. Rows only the other
-    /// side knows are kept, local field and switch changes are merged over the newest file, and saved switches by person
-    /// id are reconciled from `unit-config.txt` so a concurrent toggle cannot be reverted.
-    pub fn save_merged(
-        path: &Path,
-        pid: u32,
-        baseline: &[Unit],
-        units: &[Unit],
-    ) -> std::io::Result<Vec<Unit>> {
-        let _lock = super::shared_io::FileLock::acquire(path)?;
-        let latest = match std::fs::read_to_string(path) {
-            Ok(text) => parse(&text, pid),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        let config = super::unit_config::read_map(&path.with_file_name(super::unit_config::NAME))
-            .map_err(std::io::Error::other)?;
-        let merged = merge_units(baseline, units, &latest, &config);
-        super::shared_io::write_atomic(path, &encode(pid, &merged))?;
-        Ok(merged)
-    }
-
-    /// Writes the file under its lock. The newest file is read and merged so two writers cannot drop each other's rows.
-    pub fn save(path: &Path, pid: u32, units: &[Unit]) -> std::io::Result<()> {
-        save_merged(path, pid, &[], units).map(|_| ())
     }
 
     #[cfg(test)]
@@ -4007,105 +3643,14 @@ pub mod shared {
 /// is keyed by the game's own person id instead, so a switch set on a named unit is restored when that person is found
 /// again in a later session. A person with both switches off is removed, so turning a cheat off stays off.
 pub mod unit_config {
-    use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    pub const NAME: &str = "unit-config.txt";
+    #[cfg(test)]
+    pub use ew_cheats_shared::unit_config::{encode, parse, save};
+    pub use ew_cheats_shared::unit_config::{load, set_switch, NAME};
 
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
-    }
-
-    pub fn encode(map: &BTreeMap<u32, [bool; 2]>) -> String {
-        let mut out = String::from(
-            "# EmblemWeave saved unit switches, keyed by the game's person id.\n# person-id infinite-hp quick-exp\n",
-        );
-        for (pid, on) in map {
-            if *pid == 0 || (!on[0] && !on[1]) {
-                continue;
-            }
-            out.push_str(&format!(
-                "0x{pid:08x} {} {}\n",
-                u8::from(on[0]),
-                u8::from(on[1])
-            ));
-        }
-        out
-    }
-
-    pub fn parse(text: &str) -> BTreeMap<u32, [bool; 2]> {
-        let mut out = BTreeMap::new();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut f = line.split_whitespace();
-            let (Some(id), Some(inf), Some(quick)) = (f.next(), f.next(), f.next()) else {
-                continue;
-            };
-            let Ok(pid) = u32::from_str_radix(id.trim_start_matches("0x"), 16) else {
-                continue;
-            };
-            let (Ok(inf), Ok(quick)) = (inf.parse::<u8>(), quick.parse::<u8>()) else {
-                continue;
-            };
-            if pid == 0 {
-                continue;
-            }
-            let on = [inf != 0, quick != 0];
-            if on[0] || on[1] {
-                out.insert(pid, on);
-            }
-        }
-        out
-    }
-
-    pub fn load(path: &Path) -> BTreeMap<u32, [bool; 2]> {
-        std::fs::read_to_string(path)
-            .map(|t| parse(&t))
-            .unwrap_or_default()
-    }
-
-    pub(super) fn read_map(path: &Path) -> Result<BTreeMap<u32, [bool; 2]>, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Ok(parse(&text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn write_locked(path: &Path, map: &BTreeMap<u32, [bool; 2]>) -> Result<(), String> {
-        super::shared_io::write_atomic(path, &encode(map)).map_err(|e| e.to_string())
-    }
-
-    pub fn save(path: &Path, map: &BTreeMap<u32, [bool; 2]>) -> Result<(), String> {
-        let _lock = super::shared_io::FileLock::acquire(path).map_err(|e| e.to_string())?;
-        write_locked(path, map)
-    }
-
-    /// Merges one switch into the newest file under its lock. Other people's entries are kept unchanged, so a concurrent
-    /// save on the other side cannot be overwritten. A person with both switches off is removed from the file, so a
-    /// completed off action is not restored on the next launch.
-    pub fn set_switch(
-        path: &Path,
-        pid: u32,
-        which: usize,
-        on: bool,
-    ) -> Result<BTreeMap<u32, [bool; 2]>, String> {
-        let _lock = super::shared_io::FileLock::acquire(path).map_err(|e| e.to_string())?;
-        let mut map = read_map(path)?;
-        if pid != 0 {
-            let entry = map.entry(pid).or_insert([false, false]);
-            if which < 2 {
-                entry[which] = on;
-            }
-            if !entry[0] && !entry[1] {
-                map.remove(&pid);
-            }
-            write_locked(path, &map)?;
-        }
-        Ok(map)
     }
 
     #[cfg(test)]
@@ -4238,43 +3783,14 @@ pub mod unit_config {
 /// A process-scoped global suspension shared by both cheat interfaces. It is stored with the game's process id, so a
 /// file left by an earlier run does not suspend a new game, and turning suspension off keeps every saved switch.
 pub mod suspend {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    pub const NAME: &str = "suspend.txt";
+    #[cfg(test)]
+    pub use ew_cheats_shared::suspend::{encode, parse};
+    pub use ew_cheats_shared::suspend::{load, save, NAME};
 
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
-    }
-
-    pub fn encode(pid: u32, suspended: bool) -> String {
-        format!("pid {pid}\nsuspended {}\n", u8::from(suspended))
-    }
-
-    /// `None` when the file belongs to another run or has no suspension line.
-    pub fn parse(text: &str, pid: u32) -> Option<bool> {
-        let mut seen = None;
-        let mut suspended = None;
-        for line in text.lines() {
-            let mut f = line.split_whitespace();
-            match (f.next(), f.next()) {
-                (Some("pid"), Some(v)) => seen = v.parse::<u32>().ok(),
-                (Some("suspended"), Some(v)) => suspended = Some(v != "0"),
-                _ => {}
-            }
-        }
-        (seen == Some(pid)).then_some(suspended?).or(None)
-    }
-
-    pub fn load(path: &Path, pid: u32) -> bool {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| parse(&t, pid))
-            .unwrap_or(false)
-    }
-
-    pub fn save(path: &Path, pid: u32, suspended: bool) -> Result<(), String> {
-        let _lock = super::shared_io::FileLock::acquire(path).map_err(|e| e.to_string())?;
-        super::shared_io::write_atomic(path, &encode(pid, suspended)).map_err(|e| e.to_string())
     }
 
     #[cfg(test)]
@@ -4288,6 +3804,17 @@ pub mod suspend {
             assert_eq!(parse(&text, 78), None);
             assert_eq!(parse("pid 77\nsuspended 0\n", 77), Some(false));
         }
+    }
+}
+
+/// `cheats/units-scan.txt`: one-shot request asking the engine to walk the unit list.
+pub mod scan_request {
+    use std::path::PathBuf;
+
+    pub use ew_cheats_shared::scan_request::{request, NAME};
+
+    pub fn path() -> Option<PathBuf> {
+        super::dir().map(|d| d.join(NAME))
     }
 }
 

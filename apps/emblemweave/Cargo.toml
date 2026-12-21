@@ -17,11 +17,19 @@ path = "src/bin/ew_storage.rs"
 # console front end does not need a second test harness.
 test = false
 
+[[bin]]
+name = "ew_shared_cheats_probe"
+path = "src/bin/ew_shared_cheats_probe.rs"
+# Test-support probe for tests/shared_cheats_processes.rs; not part of the
+# EmblemWeave product binary.
+test = false
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ew-format.workspace = true
+ew-cheats-shared.workspace = true
 ew-lift.workspace = true
 ew-runtime.workspace = true
 ew-boot.workspace = true

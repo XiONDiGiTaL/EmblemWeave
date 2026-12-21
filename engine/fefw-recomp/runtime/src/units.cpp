@@ -9,14 +9,11 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -24,20 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
-#endif
-
+#include "cheat_files.h"
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -54,126 +38,6 @@ constexpr size_t kRecent = 16;      // pointers remembered without the lock; the
 constexpr size_t kSites = 8;        // call sites tracked
 constexpr size_t kDumpPerSite = 2;  // offers dumped byte for byte at each site
 namespace fs = std::filesystem;
-
-/// Locks the sidecar `<file>.lock` for a whole read-merge-write step, across threads and processes. The OS releases the lock
-/// when the process exits, so a crash cannot leave the other side blocked.
-class SharedFileLock {
-    std::unique_lock<std::mutex> local_;
-#ifdef _WIN32
-    HANDLE handle_ = INVALID_HANDLE_VALUE;
-#else
-    int fd_ = -1;
-#endif
-
-    static std::mutex& local_mutex() {
-        static std::mutex m;
-        return m;
-    }
-
-    bool acquired() const {
-#ifdef _WIN32
-        return handle_ != INVALID_HANDLE_VALUE;
-#else
-        return fd_ >= 0;
-#endif
-    }
-
-public:
-    SharedFileLock() : local_(local_mutex()) {}
-    SharedFileLock(const SharedFileLock&) = delete;
-    SharedFileLock& operator=(const SharedFileLock&) = delete;
-    ~SharedFileLock() { release(); }
-
-    bool acquire(const fs::path& target) {
-        if (acquired()) return true;
-        fs::path lock = target;
-        lock += ".lock";
-        std::error_code ec;
-        if (!lock.parent_path().empty()) fs::create_directories(lock.parent_path(), ec);
-#ifdef _WIN32
-        handle_ = CreateFileW(lock.c_str(), GENERIC_READ | GENERIC_WRITE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle_ == INVALID_HANDLE_VALUE) return false;
-        OVERLAPPED ov{};
-        while (!LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ov)) {
-            if (GetLastError() != ERROR_LOCK_VIOLATION) {
-                CloseHandle(handle_);
-                handle_ = INVALID_HANDLE_VALUE;
-                return false;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            ov = OVERLAPPED{};
-        }
-        return true;
-#else
-        fd_ = ::open(lock.c_str(), O_CREAT | O_RDWR, 0666);
-        if (fd_ < 0) return false;
-        while (::flock(fd_, LOCK_EX) != 0) {
-            if (errno != EINTR) {
-                ::close(fd_);
-                fd_ = -1;
-                return false;
-            }
-        }
-        return true;
-#endif
-    }
-
-    void release() {
-#ifdef _WIN32
-        if (handle_ != INVALID_HANDLE_VALUE) {
-            OVERLAPPED ov{};
-            UnlockFileEx(handle_, 0, MAXDWORD, MAXDWORD, &ov);
-            CloseHandle(handle_);
-            handle_ = INVALID_HANDLE_VALUE;
-        }
-#else
-        if (fd_ >= 0) {
-            ::close(fd_);
-            fd_ = -1;
-        }
-#endif
-    }
-};
-
-/// Writes the text to a temp file in the same folder and replaces the target in one step. Callers hold the file lock.
-bool write_text_atomic(const fs::path& path, const std::string& text) {
-    std::error_code ec;
-    if (!path.parent_path().empty()) fs::create_directories(path.parent_path(), ec);
-    fs::path tmp = path;
-    tmp.replace_extension("tmp");
-    {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        if (!o) return false;
-        o.write(text.data(), static_cast<std::streamsize>(text.size()));
-        o.flush();
-        if (!o) {
-            o.close();
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-#ifdef _WIN32
-    // A reader may hold the target open briefly (antivirus, the launcher, or the other process). Windows refuses
-    // to replace an open file, so retry transient sharing violations for a bounded time before giving up.
-    for (int attempt = 0; attempt < 20; ++attempt) {
-        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-        const DWORD err = GetLastError();
-        if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    fs::remove(tmp, ec);
-    return false;
-#else
-    fs::rename(tmp, path, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return false;
-    }
-#endif
-    return true;
-}
 
 struct SiteStat {
     uint64_t site = 0;
@@ -342,17 +206,15 @@ std::unordered_map<uint32_t, uint8_t> parse_unit_config(const std::string& text)
 bool read_unit_config(const fs::path& p, std::unordered_map<uint32_t, uint8_t>* out) {
     out->clear();
     if (p.empty()) return true;
-    std::ifstream f(p, std::ios::binary);
-    if (!f) {
-        std::error_code ec;
-        return !fs::exists(p, ec);
-    }
-    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string text;
+    const auto status = cheat_files::read(p, &text);
+    if (status == cheat_files::ReadStatus::Missing) return true;
+    if (status != cheat_files::ReadStatus::Ok) return false;
     *out = parse_unit_config(text);
     return true;
 }
 
-bool write_unit_config(const fs::path& p, const std::unordered_map<uint32_t, uint8_t>& map) {
+std::string encode_unit_config(const std::unordered_map<uint32_t, uint8_t>& map) {
     std::vector<std::pair<uint32_t, uint8_t>> rows;
     rows.reserve(map.size());
     for (const auto& [pid, flags] : map)
@@ -365,7 +227,7 @@ bool write_unit_config(const fs::path& p, const std::unordered_map<uint32_t, uin
         std::snprintf(line, sizeof line, "0x%08x %d %d\n", pid, (flags & 1) ? 1 : 0, (flags & 2) ? 1 : 0);
         out << line;
     }
-    return write_text_atomic(p, out.str());
+    return out.str();
 }
 
 void config_refresh_locked(int64_t now) {
@@ -404,39 +266,39 @@ void config_set_switch_locked(uint32_t pid, Switch which, bool on) {
     config_sync_path_locked();
     const fs::path p = config_path();
     if (p.empty()) return;
-    SharedFileLock lock;
-    if (!lock.acquire(p)) {
-        NXLOG_W(kTag, "could not lock the saved unit switches at %s", p.string().c_str());
+    std::unordered_map<uint32_t, uint8_t> updated;
+    const bool saved = cheat_files::update(
+        p,
+        [&](const std::string& current, std::string* next) {
+            std::unordered_map<uint32_t, uint8_t> map = parse_unit_config(current);
+            uint8_t flags = 0;
+            const auto it = map.find(pid);
+            if (it != map.end()) flags = it->second;
+            if (which == Switch::InfiniteHp) {
+                if (on)
+                    flags |= 1u;
+                else
+                    flags &= static_cast<uint8_t>(~1u);
+            } else {
+                if (on)
+                    flags |= 2u;
+                else
+                    flags &= static_cast<uint8_t>(~2u);
+            }
+            if (flags)
+                map[pid] = flags;
+            else
+                map.erase(pid);
+            *next = encode_unit_config(map);
+            updated = std::move(map);
+            return cheat_files::UpdateAction::Write;
+        },
+        nullptr);
+    if (!saved) {
+        NXLOG_W(kTag, "could not update the saved unit switches at %s", p.string().c_str());
         return;
     }
-    std::unordered_map<uint32_t, uint8_t> map;
-    if (!read_unit_config(p, &map)) {
-        NXLOG_W(kTag, "could not read the saved unit switches at %s", p.string().c_str());
-        return;
-    }
-    uint8_t flags = 0;
-    const auto it = map.find(pid);
-    if (it != map.end()) flags = it->second;
-    if (which == Switch::InfiniteHp) {
-        if (on)
-            flags |= 1u;
-        else
-            flags &= static_cast<uint8_t>(~1u);
-    } else {
-        if (on)
-            flags |= 2u;
-        else
-            flags &= static_cast<uint8_t>(~2u);
-    }
-    if (flags)
-        map[pid] = flags;
-    else
-        map.erase(pid);
-    if (!write_unit_config(p, map)) {
-        NXLOG_W(kTag, "could not replace the saved unit switches at %s", p.string().c_str());
-        return;
-    }
-    st().persisted = std::move(map);
+    st().persisted = std::move(updated);
     st().persisted_ms = steady_ms();
 }
 
@@ -454,8 +316,9 @@ void meta_refresh_locked(int64_t now) {
     st().meta_ms = now;
     st().meta.clear();
     if (p.empty()) return;
-    std::ifstream f(p);
-    if (!f) return;
+    std::string text;
+    if (cheat_files::read(p, &text) != cheat_files::ReadStatus::Ok) return;
+    std::istringstream f(text);
     std::string line;
     while (std::getline(f, line)) {
         const size_t b = line.find_first_not_of(" \t\r");
@@ -1262,13 +1125,14 @@ void poll_suspend() {
         g_suspended.store(0, std::memory_order_relaxed);
         return;
     }
-    std::ifstream f(p);
-    if (!f) {
+    std::string text;
+    if (cheat_files::read(p, &text) != cheat_files::ReadStatus::Ok) {
         g_suspended.store(0, std::memory_order_relaxed);
         return;
     }
     const uint32_t own = platform::process_id();
     bool mine = false, suspended = false, have_value = false;
+    std::istringstream f(text);
     std::string line;
     while (std::getline(f, line)) {
         std::istringstream ls(line);
@@ -1484,9 +1348,8 @@ void shared_pull() {
     if (now - last_read < 250) return;
     last_read = now;
     poll_suspend();
-    std::ifstream f(path);
-    if (!f) return;
-    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string text;
+    if (cheat_files::read(path, &text) != cheat_files::ReadStatus::Ok) return;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         st().shared_text = text;
@@ -1570,33 +1433,25 @@ bool shared_push() {
     std::vector<Entry> local;
     if (!decode_shared(local_text, self, &local)) return false;
     std::string out_text;
-    {
-        SharedFileLock lock;
-        if (!lock.acquire(path)) {
-            NXLOG_W(kTag, "could not lock the shared unit switches at %s", path.string().c_str());
-            return false;
-        }
-        std::vector<Entry> latest;
-        {
-            // Close the reader before replacing the file: Windows cannot replace a file that still has an open handle.
-            std::error_code ec;
-            std::ifstream f(path, std::ios::binary);
-            std::string latest_text;
-            if (f) latest_text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            else if (fs::exists(path, ec)) return false;
+    const bool saved = cheat_files::update(
+        path,
+        [&](const std::string& latest_text, std::string* next) {
+            std::vector<Entry> latest;
             if (!latest_text.empty() && !decode_shared(latest_text, self, &latest)) latest.clear();
-        }
-        std::unordered_map<uint32_t, uint8_t> config;
-        if (!read_unit_config(config_path(), &config)) {
-            NXLOG_W(kTag, "could not read the saved unit switches while saving the shared state");
-            return false;
-        }
-        const std::vector<Entry> merged = merge_entries(baseline, local, latest, config);
-        out_text = encode_entries(self, merged);
-        if (!write_text_atomic(path, out_text)) {
-            NXLOG_W(kTag, "could not replace the shared unit switches at %s", path.string().c_str());
-            return false;
-        }
+            std::unordered_map<uint32_t, uint8_t> config;
+            if (!read_unit_config(config_path(), &config)) {
+                NXLOG_W(kTag, "could not read the saved unit switches while saving the shared state");
+                return cheat_files::UpdateAction::Error;
+            }
+            const std::vector<Entry> merged = merge_entries(baseline, local, latest, config);
+            out_text = encode_entries(self, merged);
+            *next = out_text;
+            return cheat_files::UpdateAction::Write;
+        },
+        nullptr);
+    if (!saved) {
+        NXLOG_W(kTag, "could not replace the shared unit switches at %s", path.string().c_str());
+        return false;
     }
     {
         std::lock_guard<std::mutex> lk(st().mu);
@@ -1641,12 +1496,10 @@ fs::path scan_request_path() {
 bool poll_scan_request() {
     const fs::path p = scan_request_path();
     if (p.empty()) return false;
-    std::error_code ec;
-    if (!fs::exists(p, ec) || ec) return false;
     // A walk already in progress may be reading the map the request is about to replace. Leave the file for the next poll so the
     // request starts a fresh walk after it finishes instead of being consumed with no effect.
     if (scanning()) return false;
-    if (!fs::remove(p, ec) || ec) return false;
+    if (!cheat_files::remove(p)) return false;
     NXLOG_I(kTag, "scan request: the launcher asked for a walk of the heap");
     g_unnamed_tries.store(0, std::memory_order_relaxed);
     rescan();
@@ -2093,11 +1946,9 @@ void set_suspended(bool on) {
     g_suspended.store(on ? 1 : 0, std::memory_order_relaxed);
     const fs::path p = suspend_path();
     if (p.empty()) return;
-    SharedFileLock lock;
-    if (!lock.acquire(p)) return;
     std::ostringstream out;
     out << "pid " << platform::process_id() << "\nsuspended " << (on ? 1 : 0) << "\n";
-    write_text_atomic(p, out.str());
+    cheat_files::write(p, out.str());
 }
 
 void clear() {

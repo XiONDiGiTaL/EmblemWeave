@@ -3502,115 +3502,6 @@ fn write_storage_probe() -> ! {
     }
 }
 
-/// Cross-process contention probe used by `tests/shared_cheats_processes.rs`.
-/// Uses the launcher's real shared-file writers against the run folder that
-/// `RECOMPLAUNCHER_DATA` resolves, alongside a real engine process doing the same.
-/// Waits for the test's gate file so both processes start together, and both
-/// processes add fresh person ids and rows every round so a lost update cannot
-/// be healed by a later write.
-fn shared_cheats_probe(args: &[String]) -> ! {
-    // Keep in sync with fefw_main.cpp and tests/shared_cheats_processes.rs.
-    const ROUNDS_MAX: usize = 128;
-    const ENGINE_PERSON_BASE: u32 = 0x1000;
-    const LAUNCHER_PERSON_BASE: u32 = 0x2000;
-    const LAUNCHER_RECORD_BASE: u64 = 0x78_0008_0000;
-    const LAUNCHER_RECORD_STRIDE: u64 = 0x10;
-    let probe = (|| -> Result<(), String> {
-        let engine_pid: u32 = args
-            .first()
-            .ok_or("missing engine pid")?
-            .parse()
-            .map_err(|e| format!("engine pid: {e}"))?;
-        let rounds: usize = args
-            .get(1)
-            .ok_or("missing round count")?
-            .parse()
-            .map_err(|e| format!("round count: {e}"))?;
-        if rounds == 0 || rounds > ROUNDS_MAX {
-            return Err(format!("round count must be 1..={ROUNDS_MAX}"));
-        }
-        let gate = std::path::PathBuf::from(args.get(2).ok_or("missing gate file")?);
-        let units_path = cheats::shared::path().ok_or(crate::platform::NO_DATA_DIR)?;
-        let config_path = cheats::unit_config::path().ok_or(crate::platform::NO_DATA_DIR)?;
-        let suspend_path = cheats::suspend::path().ok_or(crate::platform::NO_DATA_DIR)?;
-        let dir = units_path
-            .parent()
-            .ok_or("shared units file has no folder")?;
-        std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-
-        // The page loads the current shared rows before applying its local changes.
-        let baseline = cheats::shared::load(&units_path, engine_pid);
-        let mut ready = gate.as_os_str().to_os_string();
-        ready.push(".launcher.ready");
-        std::fs::write(&ready, b"ready\n")
-            .map_err(|e| format!("writing {}: {e}", std::path::Path::new(&ready).display()))?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !gate.exists() {
-            if std::time::Instant::now() >= deadline {
-                return Err(format!("timed out waiting for {}", gate.display()));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        let mid_path = {
-            let mut path = gate.as_os_str().to_os_string();
-            path.push(".launcher.mid");
-            std::path::PathBuf::from(path)
-        };
-        let other_mid = {
-            let mut path = gate.as_os_str().to_os_string();
-            path.push(".engine.mid");
-            std::path::PathBuf::from(path)
-        };
-        for round in 0..rounds {
-            let engine_person = ENGINE_PERSON_BASE + round as u32;
-            let launcher_person = LAUNCHER_PERSON_BASE + round as u32;
-            let launcher_row = cheats::shared::Unit {
-                addr: LAUNCHER_RECORD_BASE + round as u64 * LAUNCHER_RECORD_STRIDE,
-                hp: 25,
-                max_hp: 30,
-                level: 5,
-                exp: 415,
-                infinite_hp: true,
-                quick_level: false,
-                pid: launcher_person,
-            };
-            // Fresh person ids each round: a lost read-merge-write can never be
-            // repaired by a later launcher save, because old ids are not rewritten.
-            cheats::unit_config::set_switch(&config_path, launcher_person, 0, true)?;
-            cheats::unit_config::set_switch(&config_path, engine_person, 0, true)?;
-            cheats::shared::save_merged(
-                &units_path,
-                engine_pid,
-                &baseline,
-                std::slice::from_ref(&launcher_row),
-            )
-            .map_err(|e| format!("saving {}: {e}", units_path.display()))?;
-            cheats::suspend::save(&suspend_path, engine_pid, round % 2 == 1)?;
-            // Meet the engine halfway so the second half starts together and
-            // the test can prove both write loops were active concurrently.
-            if round + 1 == rounds / 2 {
-                std::fs::write(&mid_path, b"mid\n")
-                    .map_err(|e| format!("writing {}: {e}", mid_path.display()))?;
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                while !other_mid.exists() {
-                    if std::time::Instant::now() >= deadline {
-                        return Err(format!("timed out waiting for {}", other_mid.display()));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        }
-        Ok(())
-    })();
-    match probe {
-        Ok(()) => std::process::exit(0),
-        Err(error) => {
-            eprintln!("shared-cheats-probe: {error}");
-            std::process::exit(1);
-        }
-    }
-}
-
 fn main() -> eframe::Result<()> {
     if std::env::args_os().len() > 1 {
         attach_parent_console();
@@ -3626,9 +3517,6 @@ fn main() -> eframe::Result<()> {
     }
     if args.iter().any(|a| a == "--write-storage-probe") {
         write_storage_probe();
-    }
-    if let Some(i) = args.iter().position(|a| a == "--shared-cheats-probe") {
-        shared_cheats_probe(&args[i + 1..]);
     }
     // The commit this binary was built from, for the deploy guard (tools/check_exe_revision.ps1). A rebuilt tree can
     // still yield an old executable when `target/` is reused; this line lets a script compare the artifact with HEAD.

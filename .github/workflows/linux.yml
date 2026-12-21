@@ -208,7 +208,7 @@ jobs:
             -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF \
             -DNXRT_DEPS_DIR="$RUNNER_TEMP/nxrt-deps" \
             -DSDL_X11_XSCRNSAVER=OFF
-          cmake --build "$RUNNER_TEMP/fefw-game" --target fefw -j 4
+          cmake --build "$RUNNER_TEMP/fefw-game" --target fefw fefw_shared_cheats_probe -j 4
       - name: Confirm MAKO and NIS spatial sources compiled (compile-only coverage)
         run: |
           set -euo pipefail
@@ -237,7 +237,9 @@ jobs:
         with:
           name: linux-native-game
           if-no-files-found: error
-          path: ${{ runner.temp }}/fefw-game/fefw
+          path: |
+            ${{ runner.temp }}/fefw-game/fefw
+            ${{ runner.temp }}/fefw-game/fefw_shared_cheats_probe
 
   contention:
     name: Launcher and engine shared-cheats contention
@@ -260,12 +262,12 @@ jobs:
           path: ${{ runner.temp }}/fefw
       - name: Run real launcher and engine contention test
         env:
-          EW_FEFW_BIN: ${{ runner.temp }}/fefw/fefw
-          EW_REQUIRE_FEFW: "1"
+          EW_FEFW_PROBE_BIN: ${{ runner.temp }}/fefw/fefw_shared_cheats_probe
+          EW_REQUIRE_FEFW_PROBE: "1"
           RUST_BACKTRACE: 1
         run: |
           set -euo pipefail
-          chmod +x "$EW_FEFW_BIN"
+          chmod +x "$EW_FEFW_PROBE_BIN"
           cargo test -p emblemweave --locked --test shared_cheats_processes -- --nocapture
 
   packaging:

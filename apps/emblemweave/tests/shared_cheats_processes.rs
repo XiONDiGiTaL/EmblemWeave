@@ -1,7 +1,8 @@
 //! Cross-process contention for the unit cheat state files.
 //!
-//! These tests start the real `EmblemWeave` executable and the real native
-//! `fefw` engine executable. Both use their production shared-file writers
+//! These tests start the test-support `ew_shared_cheats_probe` executable and
+//! the test-support native `fefw_shared_cheats_probe` executable. Both use the
+//! production shared-file modules (`ew-cheats-shared` and `cheat_files.cpp`)
 //! against one sandboxed run folder, so the Rust/C++ sidecar-lock handoff,
 //! read-merge-write steps and atomic replacements are exercised together.
 //!
@@ -14,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// Keep in sync with apps/emblemweave/src/main.rs and
-/// engine/fefw-recomp/game-build/fefw/src/fefw_main.cpp.
+/// Keep in sync with apps/emblemweave/src/bin/ew_shared_cheats_probe.rs and
+/// engine/fefw-recomp/game-build/fefw/tests/shared_cheats_probe.cpp.
 const ROUNDS: usize = 101;
 const ENGINE_PERSON_BASE: u32 = 0x1000;
 const LAUNCHER_PERSON_BASE: u32 = 0x2000;
@@ -33,23 +34,29 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The real engine executable: `EW_FEFW_BIN` when set, otherwise the usual
-/// local build folders. The launcher test suite can run without a full engine
-/// build, so a missing binary skips this test unless `EW_REQUIRE_FEFW` is set.
-fn engine_binary() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("EW_FEFW_BIN") {
+/// The test-support engine probe executable: `EW_FEFW_PROBE_BIN` when set,
+/// otherwise the usual local build folders. The launcher test suite can run
+/// without an engine build, so a missing probe skips this test unless
+/// `EW_REQUIRE_FEFW_PROBE` is set.
+fn engine_probe_binary() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("EW_FEFW_PROBE_BIN") {
         let path = PathBuf::from(path);
         assert!(
             path.is_file(),
-            "EW_FEFW_BIN points to {}, which is not a file",
+            "EW_FEFW_PROBE_BIN points to {}, which is not a file",
             path.display()
         );
         return Some(path);
     }
-    let exe = if cfg!(windows) { "fefw.exe" } else { "fefw" };
+    let exe = if cfg!(windows) {
+        "fefw_shared_cheats_probe.exe"
+    } else {
+        "fefw_shared_cheats_probe"
+    };
     let root = repo_root();
     let roots = [
         root.join("target/engine-build/game"),
+        root.join("engine/fefw-recomp/game-build/fefw/build"),
         root.join("engine/fefw-recomp/game-build/fefw/build/release"),
         root.join("engine/fefw-recomp/game-build/fefw/build/engine-ci"),
         root.join("engine/fefw-recomp/game-build/fefw/build/debug"),
@@ -124,29 +131,29 @@ impl Sandbox {
     }
 
     fn launcher(&self, engine_pid: u32) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_EmblemWeave"));
-        cmd.arg("--shared-cheats-probe")
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ew_shared_cheats_probe"));
+        cmd.arg("--cheats-dir")
+            .arg(self.cheats_dir())
+            .arg("--engine-pid")
             .arg(engine_pid.to_string())
+            .arg("--rounds")
             .arg(ROUNDS.to_string())
+            .arg("--gate")
             .arg(&self.gate)
             .current_dir(self.play_dir().parent().unwrap())
-            .env("RECOMPLAUNCHER_DATA", &self.data)
-            .env("RECOMPLAUNCHER", "1")
-            .env("APPDATA", &self.profile)
-            .env("XDG_CONFIG_HOME", &self.profile)
-            .env("HOME", &self.home)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
     }
 
-    fn engine(&self, fefw: &Path) -> Command {
-        let mut cmd = Command::new(fefw);
+    fn engine(&self, probe: &Path) -> Command {
+        let mut cmd = Command::new(probe);
         cmd.arg("--ini")
             .arg(self.play_dir().join("fefw.ini"))
-            .arg("--shared-cheats-probe")
+            .arg("--rounds")
             .arg(ROUNDS.to_string())
+            .arg("--gate")
             .arg(&self.gate)
             .current_dir(self.play_dir())
             .env("HOME", &self.home)
@@ -199,10 +206,10 @@ fn wait_for_both(
     let ready_deadline = Instant::now() + Duration::from_secs(30);
     while !(launcher_ready.exists() && engine_ready.exists()) {
         if launcher_status.is_none() {
-            launcher_status = launcher.try_wait().expect("poll EmblemWeave");
+            launcher_status = launcher.try_wait().expect("poll launcher probe");
         }
         if engine_status.is_none() {
-            engine_status = engine.try_wait().expect("poll fefw");
+            engine_status = engine.try_wait().expect("poll engine probe");
         }
         if launcher_status.is_some() || engine_status.is_some() {
             kill_and_wait(launcher, &mut launcher_status);
@@ -210,8 +217,8 @@ fn wait_for_both(
             let (lo, le) = read_pipes(launcher);
             let (eo, ee) = read_pipes(engine);
             panic!(
-                "a process exited before the start gate\nEmblemWeave status: {:?}\nstdout:\n{lo}\nstderr:\n{le}\n\
-                 fefw status: {:?}\nstdout:\n{eo}\nstderr:\n{ee}",
+                "a process exited before the start gate\nlauncher probe status: {:?}\nstdout:\n{lo}\nstderr:\n{le}\n\
+                 engine probe status: {:?}\nstdout:\n{eo}\nstderr:\n{ee}",
                 launcher_status, engine_status
             );
         }
@@ -221,8 +228,8 @@ fn wait_for_both(
             let (lo, le) = read_pipes(launcher);
             let (eo, ee) = read_pipes(engine);
             panic!(
-                "timed out waiting for both processes to become ready\nEmblemWeave stdout:\n{lo}\nstderr:\n{le}\n\
-                 fefw stdout:\n{eo}\nstderr:\n{ee}"
+                "timed out waiting for both processes to become ready\nlauncher probe stdout:\n{lo}\nstderr:\n{le}\n\
+                 engine probe stdout:\n{eo}\nstderr:\n{ee}"
             );
         }
         std::thread::sleep(Duration::from_millis(2));
@@ -234,10 +241,10 @@ fn wait_for_both(
     let run_deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if launcher_status.is_none() {
-            launcher_status = launcher.try_wait().expect("poll EmblemWeave");
+            launcher_status = launcher.try_wait().expect("poll launcher probe");
         }
         if engine_status.is_none() {
-            engine_status = engine.try_wait().expect("poll fefw");
+            engine_status = engine.try_wait().expect("poll engine probe");
         }
         if launcher_status.is_some() && engine_status.is_some() {
             break;
@@ -248,8 +255,8 @@ fn wait_for_both(
             let (lo, le) = read_pipes(launcher);
             let (eo, ee) = read_pipes(engine);
             panic!(
-                "timed out after the start gate\nEmblemWeave stdout:\n{lo}\nstderr:\n{le}\n\
-                 fefw stdout:\n{eo}\nstderr:\n{ee}"
+                "timed out after the start gate\nlauncher probe stdout:\n{lo}\nstderr:\n{le}\n\
+                 engine probe stdout:\n{eo}\nstderr:\n{ee}"
             );
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -348,13 +355,13 @@ fn parse_config(text: &str) -> BTreeMap<u32, [bool; 2]> {
 
 #[test]
 fn real_launcher_and_engine_contend_on_shared_cheats() {
-    let Some(fefw) = engine_binary() else {
+    let Some(probe) = engine_probe_binary() else {
         assert!(
-            std::env::var_os("EW_REQUIRE_FEFW").is_none(),
-            "EW_REQUIRE_FEFW is set, but no fefw binary was found; build fefw or set EW_FEFW_BIN"
+            std::env::var_os("EW_REQUIRE_FEFW_PROBE").is_none(),
+            "EW_REQUIRE_FEFW_PROBE is set, but no fefw_shared_cheats_probe binary was found; build the probe or set EW_FEFW_PROBE_BIN"
         );
         eprintln!(
-            "skipping real launcher/engine shared-cheats test: build fefw or set EW_FEFW_BIN"
+            "skipping real launcher/engine shared-cheats test: build fefw_shared_cheats_probe or set EW_FEFW_PROBE_BIN"
         );
         return;
     };
@@ -362,27 +369,27 @@ fn real_launcher_and_engine_contend_on_shared_cheats() {
 
     let mut engine = ChildGuard::new(
         sandbox
-            .engine(&fefw)
+            .engine(&probe)
             .spawn()
-            .unwrap_or_else(|e| panic!("start {}: {e}", fefw.display())),
+            .unwrap_or_else(|e| panic!("start {}: {e}", probe.display())),
     );
     let engine_pid = u32::try_from(engine.as_mut().id()).expect("engine pid fits u32");
     let mut launcher = ChildGuard::new(
         sandbox
             .launcher(engine_pid)
             .spawn()
-            .expect("start EmblemWeave"),
+            .expect("start launcher probe"),
     );
 
     let (launcher_status, engine_status, lo, le, eo, ee) =
         wait_for_both(launcher.as_mut(), engine.as_mut(), &sandbox.gate);
     assert!(
         launcher_status.success(),
-        "EmblemWeave probe failed with {launcher_status}\nstdout:\n{lo}\nstderr:\n{le}"
+        "launcher probe failed with {launcher_status}\nstdout:\n{lo}\nstderr:\n{le}"
     );
     assert!(
         engine_status.success(),
-        "fefw probe failed with {engine_status}\nstdout:\n{eo}\nstderr:\n{ee}"
+        "engine probe failed with {engine_status}\nstdout:\n{eo}\nstderr:\n{ee}"
     );
 
     for marker in [

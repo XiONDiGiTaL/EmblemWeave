@@ -1349,11 +1349,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         }
                         let n = app.cheats_ui.units.len();
                         app.notify(format!("Found {n} unit(s) from the game's own unit list; no memory scan was needed"), Tone::Ok);
-                    } else if let Some(path) = cheats::shared::path() {
+                    } else if let Some(path) = cheats::scan_request::path() {
                         // No party in the file: the game's own scanner is cheaper than this process reading 11 GB, and it runs
                         // inside the game, where the pages are already mapped. Its result lands in the same file.
-                        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-                        let _ = std::fs::write(path.with_file_name("units-scan.txt"), b"scan\n");
+                        let _ = cheats::scan_request::request(&path);
                         app.notify(
                             "Asked the game's own scanner for the units on this map; the list fills in about ten seconds",
                             Tone::Ok,
@@ -1500,7 +1499,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .is_none_or(|t: Instant| t.elapsed().as_millis() >= 250)
             {
                 app.cheats_ui.shared_at = Some(Instant::now());
-                let text = std::fs::read_to_string(path).unwrap_or_default();
+                let text = cheats::shared::read_text(path).unwrap_or_default();
                 if !text.is_empty() && text != app.cheats_ui.shared_text {
                     let pid = g.pid;
                     let units = cheats::shared::parse(&text, pid);
