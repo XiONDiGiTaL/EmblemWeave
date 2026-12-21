@@ -215,6 +215,9 @@ custom values.
   [release verification](evidence/0.1.47/RELEASE_VERIFICATION.md)). Those checks do not establish complete behavior
   across turns, combat, animations, class changes, map and chapter transitions, save reload or every current code path.
   The latest shared-file refactor is covered by automated tests; it has not been represented as a full live gameplay pass.
+- **Linux process access is implemented, but Linux cheat gameplay is not yet validated.** The launcher uses
+  `/proc/<pid>/mem` and `/proc/<pid>/maps` on native Linux, subject to ptrace permissions. The supervised scanner helper
+  is Windows-specific; do not assume its cancellation and timeout guarantees apply to Linux.
 - **Runtime stat fields are not verified** in the unit record, so custom stats and most of the proposed categories are
   intentionally absent.
 - **The engine hook keeps one row per person while the original remains live**; duplicate copies come from heap walks.
