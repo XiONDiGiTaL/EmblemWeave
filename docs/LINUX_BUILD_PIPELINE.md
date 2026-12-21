@@ -40,11 +40,10 @@ fefw executable  <------------------+
 launcher (Rust/egui) builds, configures and launches it
 ```
 
-The native Linux path now reaches native lifting, ELF compilation, the `nxrt`
-link/start smoke test, the graphics shell, a native `fefw` executable and a
-fresh shader cache. The SDL3 audio sink is built into the runtime and its
-no-server fallback is tested; real playback still needs a host with an audio
-server. A RomFS is still needed for gameplay.
+The native Linux path reaches native lifting, ELF compilation, the graphics shell, a native `fefw` executable and a
+validated shader cache. Arch Linux desktop gameplay has been exercised with user-supplied RomFS data, including
+opening cutscenes, character creator and tutorial battle. SDL3 audio playback was verified at 48 kHz with zero
+dropped voices in the recorded session. The no-server fallback remains covered separately by automated tests.
 
 ## 2. Stage-by-stage dependency map
 
