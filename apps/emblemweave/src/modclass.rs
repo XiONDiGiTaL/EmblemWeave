@@ -137,6 +137,16 @@ pub fn build_from_pchtxt(bytes: &[u8]) -> Option<String> {
                 .next()
                 .unwrap_or("")
                 .to_ascii_uppercase();
+            // The NSO header field is 32 bytes, so a 64-digit ID may carry zero
+            // padding after the 20-byte build ID; that padding is not part of it.
+            let id = match id.split_at_checked(40) {
+                Some((build, padding))
+                    if padding.len() == 24 && padding.bytes().all(|b| b == b'0') =>
+                {
+                    build.to_string()
+                }
+                _ => id,
+            };
             if (id.len() == 32 || id.len() == 40) && id.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Some(id);
             }
@@ -380,6 +390,14 @@ mod tests {
         let bytes = b"@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77\n@flag offset_shift 0x100\n";
         assert_eq!(
             build_from_pchtxt(bytes).as_deref(),
+            Some("DB93B0125F4850601D61C3EDDE012F8EB2ECFE77")
+        );
+        let padded = format!(
+            "@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77{}\n",
+            "0".repeat(24)
+        );
+        assert_eq!(
+            build_from_pchtxt(padded.as_bytes()).as_deref(),
             Some("DB93B0125F4850601D61C3EDDE012F8EB2ECFE77")
         );
         assert_eq!(build_from_pchtxt(b"@nsobid-xyz\n"), None);

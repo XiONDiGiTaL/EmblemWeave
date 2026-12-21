@@ -1922,6 +1922,48 @@ fn patch_file_issues(exefs: &Path) -> Vec<String> {
     issues
 }
 
+/// `modclass::classify` names a patch's game build from its file name. A `.pchtxt`
+/// can declare it in its `@nsobid-…` header instead, so fold those declarations in:
+/// a patch for another game build is then installed switched off, and a mod with
+/// patches for several builds stays on because its build cannot be told apart.
+fn apply_pchtxt_builds(
+    report: &mut crate::modclass::Report,
+    paths: &[String],
+    exefs_sources: &[&Path],
+) {
+    let mut builds: Vec<String> = report.build.iter().cloned().collect();
+    for path in paths {
+        let lower = path.to_ascii_lowercase();
+        let Some(rel) = lower.strip_prefix("exefs/") else {
+            continue;
+        };
+        if !rel.ends_with(".pchtxt") {
+            continue;
+        }
+        let Some(id) = exefs_sources.iter().find_map(|dir| {
+            find_file_ci(dir, rel)
+                .and_then(|file| std::fs::read(file).ok())
+                .and_then(|bytes| crate::modclass::build_from_pchtxt(&bytes))
+        }) else {
+            continue;
+        };
+        builds.push(id);
+    }
+    builds.sort();
+    builds.dedup();
+    match builds.len() {
+        0 => {}
+        1 => report.build = builds.pop(),
+        _ => {
+            report.build = None;
+            let note = format!("the patches name several builds: {}", builds.join(", "));
+            if !report.notes.iter().any(|n| n == &note) {
+                report.notes.push(note);
+            }
+        }
+    }
+}
+
 pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String> {
     let mut romfs = Vec::new();
     find_named(staged, "romfs", 4, &[], &mut romfs);
@@ -2125,7 +2167,7 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
                     .chain(extra_exefs.iter())
                     .map(PathBuf::as_path)
                     .collect();
-                let report = crate::modclass::classify(&paths, &|p| {
+                let mut report = crate::modclass::classify(&paths, &|p| {
                     let rel = p.strip_prefix("exefs/").unwrap_or(p);
                     exefs_sources.iter().any(|dir| {
                         find_file_ci(dir, rel)
@@ -2133,6 +2175,7 @@ pub fn analyze(staged: &Path) -> Result<(Vec<Choice>, bool, bool, bool), String>
                             .is_some_and(|b| crate::modclass::dll_has_entry(&b))
                     })
                 });
+                apply_pchtxt_builds(&mut report, &paths, &exefs_sources);
                 let code_platforms = detected_code_platforms(&paths, &report);
                 let mut patch_issues = Vec::new();
                 for d in &exefs_sources {
@@ -8700,6 +8743,47 @@ mod tests {
         let ins = crate::patches::inspect(&mods, Some(id.into()), Some(0x1000));
         assert!(ins.errors().is_empty(), "{:?}", ins.errors());
         assert_eq!(ins.patches.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A `.pchtxt` header names the build the patch targets, so a patch whose file
+    /// name does not carry the build ID still installs switched off on another build.
+    #[test]
+    fn a_pchtxt_header_names_its_patch_mod_build() {
+        let root = temp("pchtxt-build");
+        let staged = root.join("staged");
+        let exefs = staged.join("Patch/exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let other = "1111222233334444555566667777888899990000";
+        std::fs::write(
+            exefs.join("other.pchtxt"),
+            format!("@nsobid-{other}\n@flag offset_shift 0x100\n1000 90\n"),
+        )
+        .unwrap();
+        let (choices, _, _, _) = analyze(&staged).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].report.build.as_deref(), Some(other));
+
+        std::fs::write(
+            exefs.join("current.pchtxt"),
+            "@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77\n@flag offset_shift 0x100\n1000 90\n",
+        )
+        .unwrap();
+        let (choices, _, _, _) = analyze(&staged).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(
+            choices[0].report.build, None,
+            "two builds leave the choice on for the build check"
+        );
+        assert!(
+            choices[0]
+                .report
+                .notes
+                .iter()
+                .any(|n| n.contains("several builds")),
+            "{:?}",
+            choices[0].report.notes
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
