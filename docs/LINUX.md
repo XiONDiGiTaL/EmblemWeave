@@ -152,14 +152,13 @@ can be repeated.
    under WSL2 Ubuntu 26.04. The graphics shell (`NXRT_BUILD_GFX=OFF`) and lifted game executable are not part of this
    build; the SDL3 audio sink is, and its no-server fallback is one of the tested groups. Real playback was not run
    because this host has no audio server.
-7. **The native game target links and plays the AV1 movies (Issue #177).** `recomp/scripts/build_game.sh` sets
-   `-DNXRT_DAV1D=ON`; the runtime links the system `libdav1d` (1.5.5 on the validation host, with x86-64 assembly)
-   instead of the vendored Windows dav1d. Live runs on 2026-12-20 played the 1440p opening movie at 30 fps with
-   0 late pictures skipped and 0 audio underruns/dropped. The decode worker's requested above-normal nice value
-   cannot be applied without `CAP_SYS_NICE` or a negative `RLIMIT_NICE`, and system libdav1d's task threads keep
-   their default priority; the runtime banner and one-time warning state this. Residual acquire-gap cadence and
-   the lack of A/V lip-sync verification are recorded in
-   [ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md](../ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md).
+7. **The native Linux game target supports AV1 movie decoding.** `recomp/scripts/build_game.sh`
+   configures the native game with `-DNXRT_DAV1D=ON`; the runtime links the distribution's system
+   `libdav1d` rather than using the Windows-configured vendored build. The decode worker requests its configured
+   priority on a best-effort basis. Raising priority above the normal user limit may require
+   `CAP_SYS_NICE` or an appropriate `RLIMIT_NICE`; a refused request is logged rather than treated as success.
+   System libdav1d task threads retain their library-managed priority. Video playback and audio synchronization
+   must be validated separately on each target environment.
 
 One path is deliberately absent from that list: pressing **Play** and getting the game up through Proton. It needs
 Steam, a Proton prefix and a GPU driver, none of which the machine that built this port has. The test for it is

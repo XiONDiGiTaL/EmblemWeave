@@ -143,5 +143,5 @@ target/engine-build/game/fefw --headless --romfs /tmp/bar_romfs --exefs /tmp/bar
 
 The probe is a capability and startup integration check, not a gameplay or performance measurement. Windows
 build/run, other GPU vendors, and ReBAR-enabled versus ReBAR-disabled performance comparisons remain
-unverified. See `AETHER_BAR_INTELLIGENCE_REPORT.md` at the repository root for inspection findings, checks,
-and remaining work.
+unverified. See the AETHER architecture, compatibility, development, and performance documents in
+this directory for the maintained design and validation guidance.

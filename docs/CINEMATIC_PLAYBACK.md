@@ -125,14 +125,21 @@ Opus packet: [TOC][frame(s)...]
 **Audio Clock** (AudioRenderer):
 - Pushes decoded PCM through the host audio sink.
 - Video and audio run as separate pipelines; there is no shared host master clock or explicit cross-clock correction.
-- No A/V lip-sync or drift measurement has been performed in this investigation on Linux or Windows. Earlier text calling drift a proven known issue overstated the evidence; the residual video-acquire cadence is documented below and in the Issue #177 validation report.
+- No general A/V lip-sync or drift guarantee is made. Cross-clock synchronization must be measured on the target platform and audio backend before making such a claim.
 
-### Linux playback path (Issue #177)
+### Linux playback path
 
-- `recomp/scripts/build_game.sh` configures the native game with `-DNXRT_DAV1D=ON`; `runtime/cmake/media_deps.cmake` links the system `libdav1d` and defines `NXRT_DAV1D_SYSTEM` (the distribution package decides whether x86-64 assembly is present) instead of the Windows-configured vendored copy.
-- FFmpeg DLL loading and Media Foundation remain Windows-only (`movie_absent_posix.cpp` answers unavailable on POSIX).
-- The Linux banner labels the decoder as `(system library, ...)` and reports the thread priority accurately: the decode worker requests the configured nice value on a best-effort basis, while the system libdav1d task threads keep their default priority because system libdav1d does not call `dav1d_nxrt_thread_hook`. Raising above nice 0 needs `CAP_SYS_NICE` or a negative `RLIMIT_NICE`; a refusal is logged once. On the validation host every `movie-vdec` and `dav1d-worker` thread stayed at nice 0.
-- Live validation of the 1440p opening movie on 2026-12-20 held 30 fps with 0 late pictures skipped and 0 audio underruns/dropped. Residual acquire cadence was 16.7/33.3/33.3/50.0 ms repeating across four frames, 129/3164 gaps (4.1%) over 50 ms, histogram bounds p95 <= 50.0 ms and p99 <= 66.7 ms, max 92.3 ms (direct host-clock parsing: p95 49.9 ms, p99 52.3 ms). The historical Windows assembly benchmark had 9.2-11.1% gaps over 50 ms with the same 30 fps and 0 skips, so this run shows no Linux decoder-starvation defect; it is not a claim of perfectly uniform cadence or verified A/V sync. See [ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md](../ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md).
+- `recomp/scripts/build_game.sh` configures the native game with `-DNXRT_DAV1D=ON`; the runtime links the
+  system `libdav1d` and defines `NXRT_DAV1D_SYSTEM`.
+- FFmpeg DLL loading and Media Foundation remain Windows-only. The POSIX movie backend does not claim those
+  Windows facilities are available.
+- The Linux decoder banner identifies the system-library backend and reports decode-worker priority requests
+  accurately. Raising priority above the normal user limit may require `CAP_SYS_NICE` or an appropriate
+  `RLIMIT_NICE`. System libdav1d task threads retain their library-managed priority.
+- The video decoder and audio renderer use separate pipelines. Smooth video playback alone does not establish
+  A/V lip-sync or drift accuracy. Validate frame pacing, dropped/late pictures, audio underruns, and cross-clock
+  synchronization on each target platform and audio backend.
+
 
 ## Configuration
 
