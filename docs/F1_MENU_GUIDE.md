@@ -54,7 +54,7 @@ The tab set is the one added in 0.1.41. The page is themed with the XiØN palett
 
 1. Open **F1 > Upscaling** (or **Graphics** for sharpening).
 2. Choose the upscaler the engine and your GPU support. FSR 4.1.2/3.1, DLSS/DLAA and XeSS need their vendor DLLs in the folders named on the launcher's Graphics page.
-3. Check **Files found**. If a required DLL is missing, the launcher's **Upscaler files** card and **Look for the files** action are the supported way to place it.
+3. Check **Files found**. If a required DLL is missing, use the launcher's **Upscaler files** card, **Download**, or **Look for the files** to place it.
 4. Some changes take effect when the overlay closes; a resolution or display-mode change may need a restart. The exact behavior is shown by the control and the launcher's **What the game will start with** panel.
 
 ### Rebind controls

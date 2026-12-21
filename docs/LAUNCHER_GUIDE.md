@@ -79,7 +79,7 @@ The same quick switches appear in EmblemWeave's in-game menu on **F10**; the eng
 ## Graphics and audio
 
 1. On **Graphics**, choose a preset (Performance, Balanced or Quality) or set resolution, display mode, VSync, frame cap, render scale, upscaling and sharpening yourself.
-2. Vendor upscalers (FSR 4.1.2/3.1, DLSS/DLAA, XeSS) are not shipped. Put their DLLs in the folders the page names, or use **Look for the files**; the page lists exactly what is found and what is missing.
+2. Vendor upscalers (FSR 4.1.2/3.1, DLSS/DLAA, XeSS) are not shipped. Use **Download** on the **Upscaler files** card to fetch and verify the official files, or put them in the folders the page names or use **Look for the files**; the page lists exactly what is found and what is missing.
 3. On **Audio**, set the master volume (up to 200%) and the ten-band equalizer. The full F1 Audio panel applies the same master gain, presets and band sliders live.
 4. Both pages read the files back. **What the game will start with** names the values that will be in force on the next start and those still waiting for it.
 

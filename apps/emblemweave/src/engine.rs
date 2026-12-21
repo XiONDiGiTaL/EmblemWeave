@@ -7061,7 +7061,7 @@ pub fn sdk() -> Sdk {
 
 /// Forget the SDK scan after files were installed, so the next page frame
 /// sees them immediately instead of waiting for the cache to expire.
-fn forget_sdk() {
+pub(crate) fn forget_sdk() {
     let mut cache = SDK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.sdk = None;
     cache.last_scan = None;

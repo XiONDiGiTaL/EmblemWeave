@@ -2617,6 +2617,13 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
     let dlss_missing = sdk.dlss.is_none();
     let dlss_framegen_missing = !sdk.dlss_framegen();
     let xess_missing = sdk.xess.is_none();
+    let files = crate::upscalers::statuses();
+    let fsr_repair = files.fsr.any_present() && !files.fsr.ready();
+    let dlss_repair = files.dlss_fg.any_present() && !files.dlss_fg.ready();
+    let xess_repair = files.xess.any_present() && !files.xess.ready();
+    let fsr_auto = fsr_missing || fsr_framegen_missing || fsr_repair;
+    let dlss_auto = dlss_missing || dlss_framegen_missing || dlss_repair;
+    let xess_auto = xess_missing || xess_repair;
     let fsr = match &sdk.fsr3 {
         Some(d) if sdk.fsr4() && !fsr_framegen_missing => {
             format!("FSR 4.1.2 available in {}, with frame generation", d.display())
@@ -2686,6 +2693,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     None
                 },
+                fsr_auto.then_some((crate::upscalers::Vendor::Fsr, fsr_repair)),
             );
             upscaler_line(
                 app,
@@ -2707,6 +2715,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     None
                 },
+                dlss_auto.then_some((crate::upscalers::Vendor::DlssFg, dlss_repair)),
             );
             upscaler_line(
                 app,
@@ -2716,6 +2725,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 "XeSS",
                 &xess,
                 xess_missing.then_some(("Get XeSS SDK", XESS_URL)),
+                xess_auto.then_some((crate::upscalers::Vendor::Xess, xess_repair)),
             );
             ui.add_space(theme::SPACE_S);
             ui.label(
@@ -2765,7 +2775,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
             700.0,
             |ui| {
                 ui.label(
-                        crate::i18n::text("Vendor DLLs are not shipped with EmblemWeave because their licenses do not allow it. Copy the files into the folders below, then press Look for the files. The engine reads them at the next start.")
+                        crate::i18n::text("Vendor DLLs are not shipped with EmblemWeave because their licenses do not allow it. Use the Download buttons on the Upscaler files panel to fetch and verify them automatically, or copy the files into the folders below and press Look for the files. The engine reads them at the next start.")
                             .size(12.5)
                             .color(p.body),
                     );
@@ -2836,12 +2846,22 @@ fn upscaler_line(
     label: &str,
     detail: &str,
     download: Option<(&str, &str)>,
+    auto: Option<(crate::upscalers::Vendor, bool)>,
 ) {
+    let job = auto.and_then(|(vendor, _)| {
+        app.running(crate::jobs::JobKind::Upscalers(vendor))
+            .map(|job| job.snapshot(|pr| (pr.fraction, pr.message.clone())))
+    });
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
         ui.painter().circle_filled(dot.center(), 4.0, tone.color(p));
         ui.vertical(|ui| {
-            let reserve = if download.is_some() { 148.0 } else { 0.0 };
+            let reserve = match (download.is_some(), auto.is_some()) {
+                (true, true) => 250.0,
+                (true, false) => 148.0,
+                (false, true) => 105.0,
+                (false, false) => 0.0,
+            };
             ui.set_max_width((ui.available_width() - reserve).max(120.0));
             ui.label(
                 crate::i18n::text(label)
@@ -2850,6 +2870,16 @@ fn upscaler_line(
             );
             ui.add(egui::Label::new(crate::i18n::text(detail).size(12.5).color(p.body)).wrap());
         });
+        if let Some((vendor, _)) = auto {
+            if widgets::button(ui, p, "Download", job.is_none())
+                .on_hover_text(crate::i18n::tr(
+                    "Download and install (official vendor source over HTTPS, pinned SHA-256 verified):",
+                ))
+                .clicked()
+            {
+                app.start(crate::jobs::JobKind::Upscalers(vendor));
+            }
+        }
         if let Some((text, url)) = download {
             if widgets::button(ui, p, text, true)
                 .on_hover_text(crate::i18n::tr(
@@ -2861,6 +2891,10 @@ fn upscaler_line(
             }
         }
     });
+    if let Some((fraction, message)) = job {
+        ui.label(crate::i18n::text(message).size(11.5).color(p.muted));
+        widgets::progress_bar(ui, p, Some(fraction));
+    }
     ui.add_space(4.0);
 }
 

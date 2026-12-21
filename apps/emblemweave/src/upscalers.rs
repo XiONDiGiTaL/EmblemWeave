@@ -180,6 +180,17 @@ const STREAMLINE_SOURCE: SourceSpec = SourceSpec::Zip {
     archive_name: "streamline-sdk-v2.14.16.zip",
 };
 
+/// The vendor name accepted by `--install-upscalers`.
+pub fn vendor_from_cli(text: &str) -> Option<Vendor> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "fsr" | "fidelityfx" => Some(Vendor::Fsr),
+        "dlss" | "streamline" => Some(Vendor::Dlss),
+        "dlss-fg" | "dlss_fg" | "dlss-framegen" | "dlss-frame-generation" => Some(Vendor::DlssFg),
+        "xess" => Some(Vendor::Xess),
+        _ => None,
+    }
+}
+
 impl Vendor {
     pub fn label(self) -> &'static str {
         match self {
@@ -398,6 +409,14 @@ pub struct Outcome {
     pub installed: usize,
 }
 
+fn curl_program() -> std::path::PathBuf {
+    if cfg!(windows) {
+        crate::process::system_tool("curl.exe")
+    } else {
+        std::path::PathBuf::from("curl")
+    }
+}
+
 fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file =
         std::fs::File::open(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
@@ -447,26 +466,25 @@ fn curl_download(
         dest.extension().and_then(|e| e.to_str()).unwrap_or("bin")
     ));
     let _ = std::fs::remove_file(&part);
-    let mut child =
-        crate::process::hidden(&mut Command::new(crate::process::system_tool("curl.exe")))
-            .args([
-                "-sSfL",
-                "--proto-redir",
-                "=https",
-                "--retry",
-                "2",
-                "--max-time",
-                "1800",
-                "-A",
-                concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
-                "-o",
-            ])
-            .arg(&part)
-            .arg(url)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("running curl: {e}"))?;
+    let mut child = crate::process::hidden(&mut Command::new(curl_program()))
+        .args([
+            "-sSfL",
+            "--proto-redir",
+            "=https",
+            "--retry",
+            "2",
+            "--max-time",
+            "1800",
+            "-A",
+            concat!("EmblemWeave/", env!("CARGO_PKG_VERSION")),
+            "-o",
+        ])
+        .arg(&part)
+        .arg(url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("running curl: {e}"))?;
     let mut seen = 0u64;
     loop {
         if cancel() {
@@ -831,6 +849,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cli_names_select_a_vendor() {
+        assert_eq!(vendor_from_cli("fsr"), Some(Vendor::Fsr));
+        assert_eq!(vendor_from_cli(" DLSS "), Some(Vendor::Dlss));
+        assert_eq!(vendor_from_cli("dlss-fg"), Some(Vendor::DlssFg));
+        assert_eq!(
+            vendor_from_cli("dlss-frame-generation"),
+            Some(Vendor::DlssFg)
+        );
+        assert_eq!(vendor_from_cli("xess"), Some(Vendor::Xess));
+        assert_eq!(vendor_from_cli("other"), None);
     }
 
     #[test]

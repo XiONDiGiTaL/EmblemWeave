@@ -1037,6 +1037,7 @@ impl App {
                 }
             },
             JobKind::VideoRuntime => jobs::video_runtime(),
+            JobKind::Upscalers(vendor) => jobs::upscalers(vendor),
             JobKind::Toolchain => jobs::toolchain(),
         };
         if kind != JobKind::Detect {
@@ -1308,6 +1309,27 @@ impl App {
                         format!("D3D11VA runtime installed in {}. Enable it on Graphics when you want it.", dir.display()),
                         Tone::Ok,
                     );
+                }
+                Some(JobResult::Upscalers {
+                    vendor,
+                    dir,
+                    installed,
+                }) => {
+                    drop(p);
+                    let text = if installed == 0 {
+                        format!(
+                            "{} files were already installed and verified in {}",
+                            vendor.label(),
+                            dir.display()
+                        )
+                    } else {
+                        format!(
+                            "{} files installed in {}. The next start uses them.",
+                            vendor.label(),
+                            dir.display()
+                        )
+                    };
+                    self.notify(text, Tone::Ok);
                 }
                 None => {}
             }
@@ -3839,6 +3861,56 @@ fn main() -> eframe::Result<()> {
             }
             Err(e) => {
                 eprintln!("portable: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // Download and verify one vendor's upscaler or frame-generation files without the window.
+    if let Some(i) = args.iter().position(|a| a == "--install-upscalers") {
+        let choice = args.get(i + 1).map(String::as_str).unwrap_or("");
+        let Some(vendor) = upscalers::vendor_from_cli(choice) else {
+            eprintln!("--install-upscalers: choose fsr, dlss, dlss-fg or xess");
+            std::process::exit(2);
+        };
+        let mut reported = 0u64;
+        let prepared = match upscalers::prepare(
+            vendor,
+            &mut |done, total| {
+                if done > reported && (done - reported >= (8 << 20) || done == total) {
+                    eprintln!("{}: {} of {} bytes", vendor.label(), done, total);
+                    reported = done;
+                }
+            },
+            &|| false,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("--install-upscalers: {e}");
+                std::process::exit(1);
+            }
+        };
+        if prepared.already {
+            println!(
+                "{} files are already installed and verified in {}",
+                vendor.label(),
+                prepared.dir.display()
+            );
+            std::process::exit(0);
+        }
+        match upscalers::install(&prepared) {
+            Ok(outcome) => {
+                upscalers::forget_statuses();
+                engine::forget_sdk();
+                println!(
+                    "{} files installed in {} ({} files)",
+                    vendor.label(),
+                    outcome.dir.display(),
+                    outcome.installed
+                );
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("--install-upscalers: {e}");
                 std::process::exit(1);
             }
         }

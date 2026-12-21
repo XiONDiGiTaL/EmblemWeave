@@ -63,6 +63,12 @@ pub enum JobResult {
     },
     /// The optional D3D11VA movie runtime was downloaded and installed.
     VideoRuntime(PathBuf),
+    /// Official vendor upscaler and frame-generation files were installed.
+    Upscalers {
+        vendor: crate::upscalers::Vendor,
+        dir: PathBuf,
+        installed: usize,
+    },
     /// The carried build toolchain's damaged pieces were fetched again.
     Toolchain,
 }
@@ -102,6 +108,8 @@ pub enum JobKind {
     ShaderRepair,
     /// Downloads and verifies the optional FFmpeg/D3D11VA movie runtime.
     VideoRuntime,
+    /// Downloads and verifies one vendor's upscaler or frame-generation DLLs.
+    Upscalers(crate::upscalers::Vendor),
     /// Re-fetches the carried build-tool pieces an antivirus quarantine partly removed.
     Toolchain,
 }
@@ -118,6 +126,13 @@ impl JobKind {
             JobKind::Shaders => "Preparing the game for its first start",
             JobKind::ShaderRepair => "Translating the missing shaders",
             JobKind::VideoRuntime => "Installing the D3D11VA runtime",
+            JobKind::Upscalers(vendor) => match vendor {
+                crate::upscalers::Vendor::Fsr => "Installing FSR files",
+                crate::upscalers::Vendor::Dlss | crate::upscalers::Vendor::DlssFg => {
+                    "Installing DLSS files"
+                }
+                crate::upscalers::Vendor::Xess => "Installing XeSS files",
+            },
             JobKind::Toolchain => "Repairing the build tools",
         }
     }
@@ -133,6 +148,13 @@ impl JobKind {
             JobKind::Shaders => "shaders",
             JobKind::ShaderRepair => "shader-repair",
             JobKind::VideoRuntime => "video-runtime",
+            JobKind::Upscalers(vendor) => match vendor {
+                crate::upscalers::Vendor::Fsr => "upscaler-fsr",
+                crate::upscalers::Vendor::Dlss | crate::upscalers::Vendor::DlssFg => {
+                    "upscaler-streamline"
+                }
+                crate::upscalers::Vendor::Xess => "upscaler-xess",
+            },
             JobKind::Toolchain => "toolchain",
         }
     }
@@ -396,6 +418,11 @@ impl Ctx {
     /// Download progress uses the same byte counters, but says what is arriving
     /// instead of pretending the package is being unpacked.
     pub fn download(&self, done: u64, total: u64) {
+        self.download_named("the D3D11VA runtime", done, total);
+    }
+
+    /// Download progress with a caller-selected name for the transfer.
+    pub fn download_named(&self, label: &str, done: u64, total: u64) {
         self.with(|p| {
             p.copied = done;
             p.total = total;
@@ -405,7 +432,7 @@ impl Ctx {
                 (done as f32 / total as f32).clamp(0.0, 1.0)
             };
             p.message = format!(
-                "Downloading the D3D11VA runtime: {} of {}",
+                "Downloading {label}: {} of {}",
                 crate::fmt_size(done),
                 crate::fmt_size(total)
             );
@@ -1668,6 +1695,44 @@ pub fn video_runtime() -> Job {
         let _ = std::fs::remove_dir_all(&cache);
         ctx.end(1, StageStatus::Done, dest.display().to_string());
         Ok(JobResult::VideoRuntime(dest))
+    })
+}
+
+// ---- official vendor upscaler files -------------------------------------------------
+
+pub const UPSCALER_STAGES: &[&str] = &["Download the official vendor files", "Verify and install"];
+
+pub fn upscalers(vendor: crate::upscalers::Vendor) -> Job {
+    spawn(JobKind::Upscalers(vendor), UPSCALER_STAGES, move |ctx| {
+        ctx.start(0);
+        let progress = ctx.clone();
+        let cancel = ctx.cancel.clone();
+        let label = format!("{} files", vendor.label());
+        let prepared = crate::upscalers::prepare(
+            vendor,
+            &mut |done, total| progress.download_named(&label, done, total),
+            &|| cancel.load(Ordering::Relaxed),
+        )?;
+        if prepared.already {
+            ctx.end(0, StageStatus::Done, "already installed and verified");
+            ctx.end(1, StageStatus::Skipped, "nothing to replace");
+            return Ok(JobResult::Upscalers {
+                vendor,
+                dir: prepared.dir,
+                installed: 0,
+            });
+        }
+        ctx.end(0, StageStatus::Done, "download verified");
+        ctx.start(1);
+        let outcome = crate::upscalers::install(&prepared)?;
+        crate::upscalers::forget_statuses();
+        crate::engine::forget_sdk();
+        ctx.end(1, StageStatus::Done, outcome.dir.display().to_string());
+        Ok(JobResult::Upscalers {
+            vendor,
+            dir: outcome.dir,
+            installed: outcome.installed,
+        })
     })
 }
 

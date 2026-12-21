@@ -152,9 +152,12 @@ AMD's, NVIDIA's and Intel's files cannot be shipped, so those upscalers need you
   2015-2022 runtime installed.
 
 **Graphics > Upscaler files** shows one row per upscaler: the folder its files were found in, or the exact files that are
-missing. **Open the upscalers folder** creates those three folders and opens them; **Look for the files** searches the
-launcher's folder, the engine folder, Downloads and the Desktop one folder deep, copies what it finds into the run
-folder and says what is still missing, so a ZIP that landed in Downloads does not have to be arranged by hand. The game's
+missing. **Download** fetches that vendor's official files over HTTPS, checks the pinned SHA-256 of every file and
+installs them into the play folder. **Open the upscalers folder** creates those three folders and opens them; **Look for
+the files** searches the launcher's folder, the engine folder, Downloads and the Desktop one folder deep, copies what it
+finds into the run folder and says what is still missing, so a ZIP that landed in Downloads does not have to be arranged
+by hand. For scripts, `EmblemWeave.exe --install-upscalers fsr` (also `dlss`, `dlss-fg` or `xess`) runs the same
+download, verification and install without opening the window. The game's
 own F1 menu, Graphics tab, reports the same under `Files found`; at startup the runtime also walks the folders above
 `fefw.exe`, so a folder left in `engine/fefw-recomp/upscaler` works without moving it (#26). **FSR 4.1.2** is now
 integrated through that native Vulkan FidelityFX provider; it was verified on the RX 7900 XT with Adrenalin 26.10.1,
