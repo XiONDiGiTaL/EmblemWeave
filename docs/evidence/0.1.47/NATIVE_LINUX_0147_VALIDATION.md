@@ -2,14 +2,13 @@
 
 **Source:** `a12af4de` (`fix(trinity): make the asset-selection test pass on a Windows host`), the commit the launcher
 and the engine below were built from.
-**Status:** build **PASS**, launch and rendering **PASS**. Interactive gameplay was **not repeated in this pass**,
-because this machine has no input-injection tool; gameplay was already observed on native Linux on 2026-12-12 and on
-Windows on 2026-12-09/10, and both records are named in §3.3. Mods on native Linux are **BLOCKED by a documented
-limitation**. Nothing here is a release: no tag, no GitHub release and no published binary was made.
+**Status:** build **PASS**, launch and rendering **PASS**. Interactive gameplay was **not repeated in this validation**,
+because the validation environment has no input-injection tool; gameplay was already observed on native Linux on
+2026-12-12 and on Windows on 2026-12-09/10, and both records are named in §3.3. Mods on native Linux are **BLOCKED by a
+documented limitation**. Nothing here is a release: no tag, no GitHub release and no published binary was made.
 
-This page records what was actually executed in this validation environment on 2026-12-14. It replaces the 2026-12-10 note's
-unqualified "launches at 60 fps" line, which this run does not reproduce (see *Performance*). It does not replace the
-earlier gameplay records, and it does not withdraw them.
+This page records what was executed in the validation environment on 2026-12-14 for source revision `a12af4de`. It does
+not replace the earlier gameplay records, and it does not withdraw them.
 
 ## Validation environment
 
@@ -67,10 +66,10 @@ Two runs, both against the same `fefw` built in §2.
 
 ```
 <portable-install>/EmblemWeave --play --game "<game-dump>" \
-    --play-wait 180 --play-report /tmp/play-report-0147.txt
+    --play-wait 180 --play-report <report-path>
 ```
 
-Report (`/tmp/play-report-0147.txt`, reproduced verbatim):
+Report (`<report-path>`, reproduced verbatim):
 
 ```
 pid=1146153
@@ -145,26 +144,25 @@ Warnings, complete list of distinct kinds:
   `mods: birb: 5 of its hook sites (exefs/*.sites) are not in this build`; see §4
 * `fefw.twprobe: the typewriter probe uses Windows memory watchpoints; disabled in native Linux builds`
 
-### 3.3 Gameplay observed before this pass, not repeated here
+### 3.3 Gameplay observed on earlier revisions, not repeated here
 
-The 2026-12-14 run above is an automated startup, package and CI check. Interactive gameplay was tested earlier, on
-the project's own hardware, and this pass did not repeat that work. These are the records:
+The 2026-12-14 run above is an automated startup, package and CI check. Interactive gameplay was tested earlier and
+this validation did not repeat it. These are the records:
 
 * **Native Linux, 2026-12-12.** The native engine ran a play session past the boot screen into the opening
-  cutscenes, the character creator and the tutorial battle, on this same class of machine (Arch Linux, Radeon
-  RX 7900 XT, RADV NAVI31). The evidence log
+  cutscenes, the character creator and the tutorial battle, on Arch Linux with a Radeon RX 7900 XT (RADV
+  NAVI31). The evidence log
   [LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
   records the result: 60 fps held, the picture correct in all three scenes with no missing or wrong textures and no
   black frames, audio at 48 kHz with 0 dropped voices, and saves written to and read back from
   `save/account/.../000/Global` and `000/Auto`. The same entry lists that day's limits: no mods, no controller, no
-  Proton, no scene-for-scene comparison with Windows. No screenshot or recording of that session is stored in this
-  repository, so the record is the written log from the run.
+  Proton, no scene-for-scene comparison with Windows. The record is the written run log linked above.
 * **Windows, 2026-12-09 and 2026-12-10.** The Windows build was played on a Windows test system: battle maps
   loaded, the F1 Cheats tab listed the party by name, and the two unit-cheat fixes were re-checked in a live battle.
   Screenshots are in this repository: `cheats-set-level-10.png`, `cheats-infinite-hp-on.png` and
   `cheats-infinite-hp-off.png` beside this page, plus `../cheats/01-cheats-tab-named-party.png` and
-  `../cheats/02-infinite-hp-999.png`. The written record is [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) and
-  [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md). A live Windows run logged
+  `../cheats/02-infinite-hp-999.png`. The written record is [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md). A live
+  Windows run logged
   `hitch: 596 frames in 10.0 s: mean 59.5 fps, 1% low 39.5 fps, worst 65.7 ms` in a battle scene.
 
 What separates these records from the numbers above: they were made by hand on earlier revisions (the Linux session
@@ -175,19 +173,19 @@ started.
 
 ## 4. What was not run
 
-* **Interactive gameplay in this pass.** This machine has no `ydotool`, `wtype` or `xdotool`, so no key or menu input
+* **Interactive gameplay in this validation.** The validation environment had no `ydotool`, `wtype` or `xdotool`, so no key or menu input
   could be injected and nothing could be driven from the title screen: no chapter load, no world or level load, no
   character movement, no camera use, no save or load, no return to the title, no clean in-game quit. The run was
   stopped with `SIGKILL` after 120 s (`SIGTERM` deliberately no longer ends the game, see the quit-signal change in
   `runtime/src/gfx/platform.cpp`), so *a clean exit was not observed*. The earlier gameplay sessions in §3.3 did
-  load, save and quit; this pass simply did not repeat them.
+  load, save and quit; this validation simply did not repeat them.
 * **Mods on native Linux.** A Windows code-mod DLL cannot load into the native runtime at all
   (`runtime/src/services/mods_dll.cpp:669`). The only installed mod here, `birb`, is such a DLL. Twelve of the
   fourteen mods in `MOD_COMPATIBILITY.md` are code mods, so **none of them can be verified on a native Linux build
   today**; RomFS-only mods and `.ips` patches are unaffected by that limit but were not installed either. The 14-mod
   evidence in that document remains a launcher-level result from 2026-12-06.
-* **Windows gameplay in this pass.** No Windows host. Windows gameplay itself was observed on 2026-12-09/10 (§3.3);
-  for the candidate revision the Windows evidence is CI only (§6).
+* **Windows gameplay in this validation.** No Windows host was available. Windows gameplay itself was observed on
+  2026-12-09/10 (§3.3); for the candidate revision the Windows evidence is CI only (§6).
 * **Controller, Steam Deck, Game Mode, HDR, ultrawide.** Not run.
 
 ## 5. Package for Linux
@@ -205,10 +203,9 @@ python3 tools/package_linux.py --native --version 0.1.47 \
 * `EmblemWeave-v0.1.47-linux-x64.tar.gz`, 1865 files in 240 folders, launcher stamped from the same commit the
   archive names; `tools/verify_archive.py` accepted it
 * `--lifter-wheels` carried capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1 and zstandard 0.26.0 for CPython 3.14, which
-  is the Python used for validation. On a machine with another minor version pip skips those files and asks the package index,
+  is the Python used for validation. On a system with another minor version pip skips those files and asks the package index,
   so the offline first build is only offline on 3.14
-* extraction into an empty folder, `sha256sum -c SHA256SUMS` and the launcher's `--build-commit` were checked (§ final
-  report). `--version` is not a launcher flag: the binary opens its window instead, which is why that command was
+* extraction into an empty folder, `sha256sum -c SHA256SUMS` and the launcher's `--build-commit` were checked. `--version` is not a launcher flag: the binary opens its window instead, which is why that command was
   stopped by hand
 
 ## 6. CI at the same revision
@@ -227,11 +224,6 @@ python3 tools/package_linux.py --native --version 0.1.47 \
 | POSIX platform self-test | success |
 | Linux archive checks | success |
 
-Two checks were red on the revision this pass inherited and are green now: `rustfmt` (drift in 13 files, commit
-`3a8ef623`) and `deps::tests::the_first_build_row_does_not_block`, which panicked only on Windows because the
-`python-reqs` row exists only in the Linux list (commit `5576c455`). A third Windows-only failure in a test committed
-by this pass (`trinity_update::tests::selects_the_runtime_asset_for_this_system` asserted the Linux suffix and digest
-on every host) was fixed in `a12af4de`.
 
 ## 7. Performance measurements
 

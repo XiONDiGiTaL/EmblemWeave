@@ -9,12 +9,12 @@ platform, mod or game scenario was exhaustively tested.
 
 ## Release artifacts
 
-Both Windows and Linux packages were published from the same source revision. The published asset hashes and CI
-workflow results are recorded in the [0.1.47 release record](../../release/0.1.47/README.md).
+Both Windows and Linux packages were published from the same source revision. The published asset hashes are recorded
+in the [0.1.47 release record](../../release/0.1.47/README.md).
 
 ## Selected gameplay verification
 
-The Windows gameplay pass recorded on 2026-12-10 verified two cheat behaviors after their fixes:
+The Windows gameplay verification recorded on 2026-12-10 checked two cheat behaviors after their fixes:
 
 - **Set Level 10:** one click produced one write. Six clicks produced six writes, correcting the earlier repeated-per-frame behavior.
 - **Infinite HP:** enabling the hold showed 999 HP; disabling it restored the unit's recorded 53/53 HP.

@@ -1,6 +1,6 @@
 # GameBanana main-menu entry
 
-Status: implemented 30 November 2026, opt-in and off by default. The runtime has
+The runtime supports an opt-in main-menu entry, off by default. The runtime has
 the fixed browser action and generates the text override from the player's own
 dump; the launcher exposes the opt-in as a host feature. No game text or
 pre-patched message file is shipped.

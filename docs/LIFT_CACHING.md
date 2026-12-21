@@ -78,8 +78,8 @@ A cached lift must write exactly what a clean lift writes. Checked with `diff -r
 
 `recomp/tests/test_liftcache.py` pins the key discipline (what a key covers, and that an entryhook does not invalidate discovery)
 and the failure handling (truncated, edited and foreign entries are dropped; an unwritable cache disables itself; concurrent
-writers and readers do not corrupt or lose an entry). `docs/BUILD_VALIDATION.md` records the wider validation: a clean-room
-build of all six modules, the per-input invalidation matrix against a clean lift, and the resource measurements.
+writers and readers do not corrupt or lose an entry). The measurements below cover the per-input invalidation matrix
+and build costs.
 
 ## Measurements
 
@@ -89,7 +89,7 @@ Machine: 16 logical cores, Windows 11, `NX_JOBS=12`, lift `--jobs 10`. Wall cloc
 
 | Scenario | Before | After | Notes |
 |----------|--------|-------|-------|
-| No-change build | 10 s | **1.0 s** | the CMake configure pass is skipped when its input fingerprint is unchanged, and a `ninja -n` dry run with no work ends the build before the MSVC environment is set up (`docs/BUILD_VALIDATION.md` §4) |
+| No-change build | 10 s | **1.0 s** | the CMake configure pass is skipped when its input fingerprint is unchanged, and a `ninja -n` dry run with no work ends the build before the MSVC environment is set up |
 | Full lift, `main`, cold cache | 155 s | 145–155 s | discovery ~73 s, emission ~72 s; the first build pays this once |
 | Full lift, all six modules, cold cache | ~230 s | 233 s | 0 source files rewritten, so no recompiles |
 | Full lift, `main`, warm cache | 155 s | **11 s** | discovery reused, 153/153 shards restored |
@@ -105,9 +105,9 @@ The remaining cost after a hook change is one shard's translation, one `clang-cl
 * **Object caching** is sccache, wired through `recomp/cmake/clang-cl.cmake` (`CMAKE_C/CXX_COMPILER_LAUNCHER`, cache in
   `work/build/sccache`, 20 GB). `recomp/scripts/fetch_sccache.ps1` puts a pinned release in `tools/sccache` (verified by
   SHA-256, gitignored); `winget install Mozilla.sccache` works too. Without either, the build runs without object caching
-  (`NX_SCCACHE-NOTFOUND`) rather than failing; `NX_NO_SCCACHE=1` turns it off for one build. It is verified working
-  (`docs/BUILD_VALIDATION.md` §6): a recompiled shard is a hit, but a second build tree is not, because the lifted
-  source's absolute path is part of the key.
+  (`NX_SCCACHE-NOTFOUND`) rather than failing; `NX_NO_SCCACHE=1` turns it off for one build. It is verified working:
+  a recompiled shard is a hit, but a second build tree is not, because the lifted source's absolute path is part of the
+  key.
 * **Game data** is already read in place: a `.nup` of stored files is served from the package, a `.nx` RomFS is read from its
   blocks, and only a zstd-packed package is written out once (`work/romfs-overlay`). There is no full RomFS copy on the normal
   path.

@@ -18,7 +18,7 @@ The supplied package is **not** a Switch 1 title. Three independent facts establ
 | Title ID | `04007EF0...`, where the `0x0400` application prefix is reserved for Switch 2 titles (Switch 1 uses `0x0100`) |
 | Executable format | NSO0 modules with 64 MiB+ rodata and Switch 2 process metadata, segmented differently from Switch 1 |
 
-The `NUP` is an encrypted retail package and was **not** usable directly. A decrypted view of the content already existed on this machine: a decrypted PFS0 (NSP) with an extracted ExeFS and romfs. EmblemWeave reads that extracted material and never touches, modifies or redistributes the original package.
+The `NUP` is an encrypted retail package and was **not** usable directly. A decrypted view of the content already existed alongside the supplied data: a decrypted PFS0 (NSP) with an extracted ExeFS and romfs. EmblemWeave reads that extracted material and never touches, modifies or redistributes the original package.
 
 ### Executable modules (measured, `ew-inspect`)
 

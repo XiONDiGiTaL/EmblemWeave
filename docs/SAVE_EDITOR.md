@@ -216,12 +216,9 @@ and native decoder; they do not prove every edit is visible in a running game.
 
 ## Verification evidence
 
-The live checks and the screenshots are in
-The screenshots illustrate the editor workflow. They do not establish that every edited value is accepted by the game at runtime. The steps are:
-[the slot list](evidence/save-editor/01-slot-list.png),
+The screenshots illustrate the editor workflow. They do not establish that every edited value is accepted by the game at runtime. The retained steps are:
 [the slot open in the editor](evidence/save-editor/02-editor-opened.png),
 [unsaved changes](evidence/save-editor/03-edited-unsaved.png),
-[saved](evidence/save-editor/04-saved.png),
 [the values read back](evidence/save-editor/05-reopened-round-trip.png) and
 [the restore prompt](evidence/save-editor/06-restore-prompt.png).
 

@@ -8,23 +8,12 @@ below needs a build and real-hardware checks before it can be described as shipp
 Priority means what should be done first to make the next build trustworthy, not
 how interesting the work is. P0 is a release gate.
 
-## Windows Reliability Initiative (current phase, 2026-12-21)
+## Windows Reliability Initiative (next phase)
 
-The next phase after 0.1.47 is tracked in
-[WINDOWS_RELIABILITY.md](WINDOWS_RELIABILITY.md), which keeps source work,
-automated tests and real-hardware validation separate. Implemented in source in
-this pass: crash reports keep the existing game log when a run writes nothing and
-label stale GPU lines; exit code 2 is named (`svcBreak`); the report records the
-last completed engine startup stage and parses the faulting module and exception
-from the Windows Application Error event; Diagnostics has a **Copy diagnostic
-summary** action; the Saves page has a read-only **Copy save health check**; the
-Mods page has a per-launch **Mod safe mode** toggle that starts the game without
-code mod DLLs and is shown in the UI and diagnostics; and
-`tools/validate_windows_release.ps1` checks a packaged Windows release with a
-reproducible manual Windows 11 matrix. A clean Windows 11 non-administrator run
-of the packaged release, runtime soak work (#37, #76), mod
-compatibility/dependency declarations and build pipeline items (#128, #115)
-remain open. The older roadmap entries below are kept as historical context.
+The next phase after 0.1.47 is Windows release reliability and real-hardware validation. Crash diagnostics, save
+health checks, mod safe mode and the packaged Windows release check need a clean non-administrator Windows 11 run
+before release. Runtime soak work (#37, #76), mod compatibility/dependency declarations and build pipeline items
+(#128, #115) remain open. The older roadmap entries below are kept as historical context.
 
 ## Cross-platform native runtime and parity (current phase, 2026-12-21)
 
@@ -81,7 +70,7 @@ architecture mismatch. Each needs its own reproduction and evidence.
 | --- | --- | --- | --- |
 | P0 | Real-hardware release validation | The tree contains memory and patch changes that have only synthetic tests; 1.1.1 is still unverified | M |
 | P1 | Game 1.1.1 compatibility | Issue #41 is running 1.1.1 and cannot be answered with a supported build ID yet | L |
-| P1 | Controller trigger verification and diagnostics | ZL/ZR and vibration could not be exercised on this machine; a report must be actionable on a user's PC | M |
+| P1 | Controller trigger verification and diagnostics | ZL/ZR and vibration could not be exercised in current validation; a report must be actionable on a user's PC | M |
 | P2 | Low Memory profile validation | The profile exists, but only emulated hardware and log fixtures test it | M |
 | P2 | ExeFS patch system hardening | `.ips`, `.ips32` and `.pchtxt` support has shipped since 0.1.37; wider game-version validation remains | M |
 | P3 | Save profile compatibility and recovery | Save failures are high-impact and hard for users to diagnose | M |
@@ -168,7 +157,7 @@ second. What is missing is a recorded hardware pass and a raw report a user can
 send when a trigger does not reach the game.
 
 **Why.** A trigger that only reaches 60 % is visible on the bar, but without a
-controller this machine could not confirm the bars, the threshold, or rumble.
+controller, current validation could not confirm the bars, the threshold, or rumble.
 "Controller does not work" is otherwise a guess.
 
 **Who needs it.** Controller users, especially on handhelds where ZL/ZR are the

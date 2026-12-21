@@ -14,7 +14,7 @@ The recovery approach is the same: diagnose first, preserve user data, and verif
    The sources are written only after the staged executable exists; if that copy fails, the staged file is removed and
    the install is not changed.
 3. **Overlay the release.** The release's launcher-side files (README, docs, licenses, `upscalers`) are copied over the
-   install. `data`, `portable.txt`, `EmblemWeave.exe` and the `engine` folder are skipped in this pass. The engine
+   install. `data`, `portable.txt`, `EmblemWeave.exe` and the `engine` folder are skipped during this overlay step. The engine
    sources are copied separately into the engine folder the running launcher actually reads. The updater skips these
    generated paths:
 

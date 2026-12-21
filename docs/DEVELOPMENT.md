@@ -115,12 +115,12 @@ and are not on the shipping path.
   packs are the user's to choose, and depth-based effects depend on the depth buffer the engine exposes.
 - Code mods are tested with the loader and site checks; a mod hooking a site that exists in the build, `make_function`,
   `make_writable` and `edit_file` have not been exercised end to end.
-- The compatibility matrix is small: a Ryzen 7 5700X3D with an RTX 5060 (development PC) and the 0.1.17 test PC. Other
+- The compatibility matrix is small: a Ryzen 7 5700X3D with an RTX 5060 and the 0.1.17 test PC. Other
   CPUs and GPUs are supported in code but not each verified; [PLATFORMS.md](PLATFORMS.md) records what is
   known.
 
-The compatibility matrix and the milestone notes live in [STATUS.md](STATUS.md);
-the detailed roadmap is in [ROADMAP.md](ROADMAP.md).
+The compatibility matrix and known limitations for the research recompiler live in [STATUS.md](STATUS.md);
+the roadmap is in [ROADMAP.md](ROADMAP.md).
 
 ## How it is built
 

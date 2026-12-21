@@ -118,7 +118,7 @@ Opus packet: [TOC][frame(s)...]
 
 **Video Clock** (`movie_clock` in `movie_vdec.cpp`):
 - Frame presentation time comes from the container/dav1d `timestamp` field; the unit (us, ns or ms) is learned from the spacing.
-- On this branch `movie_clock` defaults to `true`. When enabled, a waiting picture is skipped only when the next picture is at least 50 ms overdue against the host clock, and a stall over one second rearms the clock. `movie_clock = 0` turns the skipping off.
+- `movie_clock` defaults to `true`. When enabled, a waiting picture is skipped only when the next picture is at least 50 ms overdue against the host clock, and a stall over one second rearms the clock. `movie_clock = 0` turns the skipping off.
 - Fortune's Weave's own movie player also paces presentation from the frame timestamp (`kVfTime`).
 - The picture-ahead queue (30 pictures by default) hides decode latency.
 

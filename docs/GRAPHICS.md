@@ -183,7 +183,7 @@ text, borders, accent, selection, tables and plots), sets the rounded corners, a
 This does not patch, inject into or redistribute ReShade: it edits the same ini a person can edit. ReShade's own
 version may ignore newer ImGui color keys; unknown keys are harmless, and the core palette still applies. The
 native EmblemWeave overlays do **not** depend on this setting. The styled ReShade overlay has not been visually
-verified in this pass, so the correct claim is "the supported style configuration is written", not "ReShade was
+verified, so the correct claim is "the supported style configuration is written", not "ReShade was
 redesigned and tested".
 
 ## How to check a claim on your own PC

@@ -6,9 +6,9 @@ A fully portable MinGW-w64 build is **not a drop-in replacement** for the curren
 stays on LLVM `clang-cl` + `lld-link` with Visual Studio C++ headers/libraries and the Windows SDK. The launcher now
 carries LLVM, CMake, Ninja, NASM and Python itself; Visual Studio C++ Build Tools and the Windows SDK remain external.
 
-The rest of this page records the exact blockers found in this tree and the isolated experimental configuration used to
-continue the investigation. No MinGW build was validated on this machine: neither MinGW-w64 nor llvm-mingw is installed
-here, so there is no compile or gameplay result to claim.
+The rest of this page records the known blockers and the isolated experimental configuration. No MinGW build has been
+validated: neither MinGW-w64 nor llvm-mingw is part of the supported toolchain, so there is no compile or gameplay
+result to claim.
 
 ## What was checked
 

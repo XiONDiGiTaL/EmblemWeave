@@ -45,7 +45,6 @@ inputs is unchanged (`recomp/scripts/configure_stamp.py`: the CMake files, the t
 the game folder reads) and a Ninja dry run then ends the build before the MSVC environment is set up.
 `NX_FORCE_CONFIGURE=1` configures anyway. Object caching is sccache: `recomp/scripts/fetch_sccache.ps1` fetches a pinned
 release into `tools/sccache` (or use `winget install Mozilla.sccache`); without either the build simply runs without it.
-`docs/BUILD_VALIDATION.md` has the measurements and the limits.
 
 `-LibDir` is only for a checkout whose lifted libraries are somewhere else. The
 script now removes inherited `PYTHONPATH` and `PYTHONHOME` and sets

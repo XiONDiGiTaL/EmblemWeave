@@ -135,7 +135,7 @@ Category, target, parameters and enforcement strategy for the implemented cheats
 
 | Cheat | Category | Target | Parameters | Strategy | Verification |
 | --- | --- | --- | --- | --- | --- |
-| Find units | Discovery | Player party rows from hook and heap scan | none | Hook offers plus heap walk; full live check | Launcher and engine tests pass; live gameplay unverified in this pass |
+| Find units | Discovery | Player party rows from hook and heap scan | none | Hook offers plus heap walk; full live check | Launcher and engine tests pass; live gameplay unverified |
 | Infinite HP | Unit statistics | Selected person, every kept copy | on/off | Continuous validated hold at 999, restore real max on off | Engine tests cover hold, identity refusal, relocation, config reload; full live turn/combat validation unverified |
 | EXP +99 | Progression | Selected person, every kept copy | on/off | Periodic +99 capped at level end, never writes level | Engine tests cover cap, config reload, address reuse; live level-up display validation unverified |
 | Restore HP | Unit statistics | Selected person, every copy | target HP from save or seen max | One-shot, refuses lowering and conflicts | Launcher logic tests; live unverified |
@@ -144,7 +144,7 @@ Category, target, parameters and enforcement strategy for the implemented cheats
 | Set current HP | Unit statistics | Selected person, every copy | 0 to 999 | One-shot validated write, refuses when Infinite HP is on | Launcher and engine tests |
 | Set EXP into level | Progression | Selected person, every copy | 0 to 99 | One-shot validated write, refuses when EXP +99 is on | Launcher and engine tests |
 | Suspend / Resume | Control | Whole run | on/off | Shared per-process suspension file | Engine test covers own-process parsing and resume; launcher compiles |
-| Presets | Control | Listed named units | three fixed choices | Confirm before applying; touches one switch per choice and preserves other switches | Code review; UI not run in this pass |
+| Presets | Control | Listed named units | three fixed choices | Confirm before applying; touches one switch per choice and preserves other switches | Code review; UI not exercised during validation |
 
 Explicitly **not implemented**: custom runtime stats (Strength, Magic, Skill, Speed, Luck, Defense, Resistance,
 Movement, constitution, proficiency), growth control, combat cheats (guaranteed hit, critical, survival, one-hit defeat,

@@ -43,7 +43,7 @@ dotnet publish tools/shaders/harness/SpirvHarness.csproj -c Release -r linux-x64
 Needs .NET SDK 10, the Vulkan SDK (`spirv-val`, `glslang`; the oracle uses `%VULKAN_SDK%\Bin` when `VULKAN_SDK` is set) and the
 project venv (`tools\.venv`) for the scripts. Linux also needs `patch` for the translator's source patches. The native
 Linux launcher does the publish itself when the source tree has no `prebuilt/linux-x64/spirv_harness`; see
-[`docs/LINUX_BUILD.md`](../../../docs/LINUX_BUILD.md).
+[`docs/LINUX_BUILD.md`](../../../../docs/LINUX_BUILD.md).
 
 ## Use
 

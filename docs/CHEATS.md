@@ -108,7 +108,7 @@ What each column means, and what the buttons change, in the record's own terms
   read 34 for up to thirty seconds; every row is now re-read before it is
   drawn (`list_live`), and a row whose record no longer checks is dropped.
 - **Max** is the save's maximum HP for that person, raised to the highest HP
-  the record has held in this session. The block has no max HP field and the
+  the record has held during play. The block has no max HP field and the
   object around it holds none either (a search of the whole object found the
   current HP only), so the game computes it; the save is the only place the
   game records the value. A higher HP actually observed is also valid, because
@@ -336,7 +336,4 @@ failed checks is claimed as fixed.
 ## Diagnostics
 
 The Find Units status text reports completed/total pieces, units found,
-candidates rejected, regions examined, MiB read and elapsed time. The detailed
-measurement history and root-cause analysis are in
-[FIND_UNITS_DIAGNOSTICS.md](FIND_UNITS_DIAGNOSTICS.md) and
-[FIND_UNITS_HELPER.md](FIND_UNITS_HELPER.md).
+candidates rejected, regions examined, MiB read and elapsed time.

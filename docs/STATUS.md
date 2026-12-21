@@ -156,37 +156,6 @@ movie: Contents:/Movie/Product/MV00_00.webm cannot be played yet; reported as un
 fs: open Contents:/Map/Btl/..., Map/Com/Obj/..., Map/Tex/... (battle-map data)
 ```
 
-## What changed in this milestone
-
-1. **Into the frame loop.** Two decoder bugs (`csinv` and `fmov` immediates)
-   were silently corrupting the game's arithmetic. Fixing them, keeping mutex
-   and condition-variable state from overwriting neighboring objects, and
-   adding multi-wait, play reports, `std::thread` and a movie layer took the
-   boot from 1.4 billion instructions to the frame loop, the autosave notice
-   and the first map load.
-2. **Debugging tools.** `ew-run --watch ADDR` logs a function's arguments and
-   return value (with `EW_PEEK` memory dumps), `--press` scripts input,
-   `--all-calls` lists every import reached, and `ew_unzst` unpacks a RomFS
-   `.zst` file.
-
-### Earlier in this milestone
-
-1. **The NVN layer.** Device, queues, memory, textures, samplers, render state,
-   programs, window and command buffers are served on the host. Device
-   properties come from the game's own use; texture formats come from the
-   game's BNTX-to-NVN table, which confirmed the numbering.
-2. **The title's `sdk` module.** Loaded beside `main` with RELR relocations;
-   the C++ standard library and other library code now run as the title's own
-   code. This alone took the run from 3.6 million to 17 million instructions.
-3. **System instructions and supervisor calls.** `mrs`/`msr`, `svc` and
-   `ldpsw`, with per-thread TLS and kernel lock arbitration.
-4. **A real heap.** Three allocator objects previously shared one heap and
-   could hand out overlapping memory; each now has its own free list.
-5. **Input and audio start-up**, message queues and system events.
-6. **Launcher**: the exact xiondigital.net palette, Arcade with its grid, the
-   FE scheme, a new wordmark and crest, liquid-glass controls, and command-line
-   options that make the screenshots reproducible.
-
 ## Known limitations
 
 1. **Native code is opt-in, and host calls still leave it.** Without
@@ -215,25 +184,6 @@ fs: open Contents:/Map/Btl/..., Map/Com/Obj/..., Map/Tex/... (battle-map data)
    needs to produce tighter code before the whole game is compiled.
 8. **Function boundaries are inferred**, not proven, because the module has no
    symbol table for its internal functions.
-
-## Next actions, in order
-
-1. **Audio renderer updates.** Serve the renderer's update protocol so voices
-   report played samples and consumed wave buffers. The game's sound handles
-   are released only then, and today their pool runs out during the first map
-   load. Exit criterion: the long run passes the map load without the abort.
-2. **Rendering.** Execute the recorded draws so the frame in the window is the
-   game's own. In place already: the window, its swap chain, the upload of the
-   presented swap texture (`ew-run --window`, and the launcher's own presenter in
-   `ew-gfx::present`), and the buffer and texture clears and copies that write
-   render targets. What is missing is the draws themselves, which is the exit
-   criterion: the game's first frame on screen. Then shader translation from the
-   console GPU's binaries, and texture decoding (block-linear, BC, ASTC).
-3. **Host calls from native code**, so a native function that calls the host
-   does not return through the whole run loop (see limitation 1).
-4. **Audio mixing** to WASAPI, and voice state updates.
-5. **Movies**: VP9 decoding for `Movie/Product/*.webm` and the cut scenes.
-6. **Gameplay validation** from the first battle map on.
 
 ## Reproducing these results
 
