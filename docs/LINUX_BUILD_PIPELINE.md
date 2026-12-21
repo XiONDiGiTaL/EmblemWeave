@@ -138,40 +138,24 @@ shell and the audio sink. Install `libasound2-dev` (and optionally
 `libpulse-dev`/`libpipewire-0.3-dev`) before configuring so SDL builds a real
 Linux audio driver instead of dummy/disk only.
 
-## 5. Minimum viable end-to-end path
+## 5. Remaining validation gates
 
-This is the shortest sequence that can produce a genuinely native game, in
-dependency order. Each step must be proven before the next is enabled.
+The native Linux build and desktop gameplay path are implemented. Remaining
+work is validation breadth, not the initial port:
 
-1. **Portable game entry point.** Replace the Win32-only `fefw_main.cpp` boot
-   path with a POSIX `main` that uses `nxrt::platform` (paths, threads, time,
-   process exit) and the same module registration/link/entry sequence. Keep the
-   Windows file as the reference and build one per platform.
-2. **Linux recompiler wrapper.** Implemented as
-   `recomp/scripts/build_game.sh`: it uses `tools/.venv/bin/python` (or
-   `NX_PYTHON`), native clang and ELF static archives. `NxRecomp.cmake` now
-   chooses its Python and optimization defaults by host. The wrapper has
-   lifted all six modules natively, built the six ELF archives and run
-   `fefw_link_check` successfully; the game target below is the next gate.
-3. **Linux game target.** Done: `game-build/fefw/CMakeLists.txt` imports `.a`
-   modules, omits `.rc` and Win32 link flags, and links the runtime, game module
-   and six lifted libraries. Stub module tables are the CI link fixture; a real
-   dump produced the 186 MB executable.
-4. **Graphics shell.** Built with `nxrt_gfx`; the remaining work is a real
-   window/frame on RADV and the Linux display/HDR/DLSS/FFX/XeSS gating.
-5. **Native audio.** Implemented: an SDL3 `AudioSink` and SDL device
-   enumeration behind the existing interface, with the null/paced/WAV sinks kept
-   for tests. Build and no-server fallback are verified; play on a real
-   PipeWire/PulseAudio/ALSA server remains to be tested.
-6. **Shader cache.** Implemented: the launcher publishes or finds the Linux
-   translator, extracts the corpus from the user's RomFS, writes the runtime's
-   `programs.bin`, translates every missing block and refuses an incomplete
-   cache. The stand-in corpus and the runtime cache tests pass; a real dump is
-   still needed to confirm the game's full block count.
-7. **Launcher.** Native dependency checks and a build job are implemented. A
-   desktop run with a dump is still needed; the Proton path remains separate.
-8. **Packaging and Deck.** Produce a native archive/tarball, validate on RADV and
-   PipeWire, and only then test Game Mode/Steam Input on Deck hardware.
+1. **Distribution and driver coverage.** Repeat native build, Vulkan rendering,
+   audio and shutdown checks on additional supported Linux distributions and
+   NVIDIA, Intel and additional AMD driver versions.
+2. **Code-mod gameplay.** Build a source-available third-party mod as an ELF
+   `.so`, merge its hook sites, and verify behavior and shutdown in a real game
+   session. Loader and synthetic-host harness checks alone are insufficient.
+3. **Audio and long sessions.** Measure device hotplug, surround output, A/V
+   synchronization, memory growth and frame pacing through long play sessions.
+4. **Steam Deck.** Validate Gaming Mode launch, Steam Input, Gamescope, touch,
+   suspend/resume, display scaling and power behavior on physical Deck hardware.
+5. **Windows/Proton parity.** Keep native Linux and Windows-engine compatibility
+   tests separate. A successful native Linux run does not establish Proton
+   compatibility, and a Proton run does not establish native Linux behavior.
 
 ## 6. Current reproducible commands
 
@@ -220,10 +204,10 @@ fefw --list-gpus
 GPU 0 llvmpipe (LLVM 21.1.8, 256 bits) cpu ...
 ```
 
-A headless boot reaches ABI 3 and 57 SVC handlers, then reports the missing
-RomFS. Presentation, audio and gameplay remain unverified; the launcher's native
-build path is implemented and type-checked but has not been run through the GUI
-with a dump.
+The `--list-gpus` command above is a headless device-enumeration smoke check. It is not a gameplay test. Separate
+Arch Linux desktop evidence records native Vulkan presentation, SDL3 audio and interactive gameplay with the
+user's dump; see [Linux status](LINUX_PORT_STATUS.md) and
+[the 0.1.47 gameplay evidence](evidence/0.1.47/NATIVE_LINUX_GAMEPLAY_EVIDENCE.md).
 
 ## 7. Evidence and non-claims
 
@@ -232,15 +216,13 @@ with a dump.
   returned true and shutdown returned cleanly.
 * Tests: 59/59 CTest entries passed, including the portable platform self-test,
   runtime E2E, EH, loader, IPC, services and game-core `fefw_sort`.
-* Not tested: GCC, MSVC/Windows regression, a real game dump, a full ASTC
-  upload, Steam Deck hardware. The native shader path was checked with the
-  existing 12,088-block corpus (12,009 modules, all validated by `validate_cache.py`) and
-  the stand-in Maxwell corpus (222/222 modules validated and loaded by the
-  runtime); the stand-in reflection names come from deko3d, so the NVN
-  binding-name comparison in `gfx_nvn_shaders` is not a valid check for it.
+* Historical build snapshot: GCC and MSVC regression were not tested in that WSL2 pass. A separate Arch Linux
+  desktop session verified native game presentation and gameplay, but does not establish Steam Deck support or
+  cross-vendor coverage. The 12,088-block corpus produced 12,009 validated SPIR-V modules and reported 79 unsupported
+  compute blocks; the stand-in Maxwell corpus is a separate harness check, not proof of retail shader parity.
 * Windows-only diagnostics and media remain excluded by design; they are listed
   in `runtime/CMakeLists.txt` and `docs/LINUX.md`. They are not silently stubbed
   as working features.
 
-See [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) for the dated evidence log and
-[LINUX.md](LINUX.md) for the architecture and roadmap.
+See [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) for the maintained evidence summary and
+[LINUX.md](LINUX.md) for user-facing installation and platform limitations.
