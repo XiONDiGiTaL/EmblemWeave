@@ -13,7 +13,6 @@
   <a href="https://github.com/XiONDiGiTaL/EmblemWeave/releases">Releases</a> ·
   <a href="docs/GUIDES.md">Guides</a> ·
   <a href="https://github.com/XiONDiGiTaL/EmblemWeave/wiki">Wiki</a> ·
-  <a href="https://github.com/XiONDiGiTaL/EmblemWeave">GitHub</a> ·
   <a href="https://gitlab.com/XiONDiGiTaL/emblemweave">GitLab</a> ·
   <a href="https://gitgud.io/xiondigital/EmblemWeave">GitGud</a> ·
   <a href="https://gitflic.ru/project/xiondigital-mirror/emblemweave">GitFlic</a> ·
