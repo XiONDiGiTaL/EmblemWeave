@@ -69,16 +69,16 @@ The launcher writes `.emblemweave-trinity.json` beside the installed files. It
 records the release version, tag, platform binary SHA-256, ABI range and where
 the version came from so corruption and mismatch are detectable.
 
-The bundled payload is pinned to the tested stable release `0.3.0`, NXP ABI
+The bundled payload is pinned to the tested stable release `0.4.0`, NXP ABI
 `1–1`. `assets/trinity/plugin.json` is the version source for the build: it
 generates the launcher's bundled-version constants, so there is no separate
 hardcoded version string to drift. Both the Windows `Trinity.dll` and the
 Linux `libTrinity.so` carry the version/ABI exports and the
-`TRINITY_CORE:version=0.3.0;abi=1;` marker. Both provide `trinity.registry`,
+`TRINITY_CORE:version=0.4.0;abi=1;` marker. Both provide `trinity.registry`,
 `trinity.compat`, `nxp.notice` and `nxp.graphics`; the launcher reads the
 marker from the binary and also labels the source in the Mods page.
 
-Both bundled `0.3.0` payloads include the NxModApi 7 `notice` callback path and
+Both bundled `0.4.0` payloads include the NxModApi 7 `notice` callback path and
 native `nxp.notice` lookup; the adapter checks the native table's size, version
 and callback before forwarding. The plugin exposes a `Test notice` button
 on its panel when the host serves `nxp.notice`; on an older host without it,
@@ -98,7 +98,7 @@ and ELF graphics binaries; see Trinity `docs/GRAPHICS_COMPAT.md`.
 
 The embedded framework catalog (`trinity_catalog.json`) and prefix registry
 (`trinity_prefixes.json`) are snapshots of Trinity's `shared/` files at the
-pinned commit that matches the bundled `0.3.0` release. The tests compare them
+pinned commit that matches the bundled `0.4.0` release. The tests compare them
 byte-for-byte with that Trinity checkout. `integrations/sync-trinity.ps1` in
 Trinity can refresh these snapshots from a Trinity checkout during release
 preparation.
@@ -128,7 +128,7 @@ Use a Trinity checkout of the tested release and build both targets from that
 source, then copy the results into `assets/trinity/`. Build the Linux payload in
 Ubuntu 22.04 (glibc 2.35) so it needs at most `GLIBC_2.34` and runs on the same
 baseline as the EmblemWeave engine; the tracked Linux payload uses Trinity
-`b717aa5` (version 0.3.0, NXP ABI 1):
+`869f78e` (version 0.4.0, NXP ABI 1):
 
 ```bash
 # Native Linux
@@ -377,7 +377,7 @@ full zip run requires Windows PowerShell.
 
 The ignored live test performs an official-release download and install; it is
 opt-in because it uses the network. The packages are built from the checked-in
-payload: Trinity `0.3.0` with NXP ABI `1`. Both bundled Trinity binaries carry
+payload: Trinity `0.4.0` with NXP ABI `1`. Both bundled Trinity binaries carry
 the version/ABI marker and API 7 notice support; the package checks validate
 their platform format, exports and marker without executing them. The bundled
 Linux and Windows `trinity-compat` analyzers are built from the current Trinity

@@ -72,12 +72,15 @@ class TrinityPackageAssetTests(unittest.TestCase):
         self.assertEqual(data[5], 1)
         self.assertEqual(int.from_bytes(data[16:18], "little"), 3)
         self.assertEqual(int.from_bytes(data[18:20], "little"), 62)
+        marker = (
+            f"TRINITY_CORE:version={plugin['version']};abi={plugin['abi']['min']};"
+        ).encode("ascii")
         for symbol in (
             b"trinity_get_interface",
             b"trinity_version_string",
             b"trinity_abi_version",
             b"trinity_version_info",
-            b"TRINITY_CORE:version=0.3.0;abi=1;",
+            marker,
         ):
             self.assertIn(symbol, data)
         self.assertEqual(info["sha256"], hashlib.sha256(data).hexdigest())
@@ -101,7 +104,10 @@ class TrinityPackageAssetTests(unittest.TestCase):
             shutil.copy2(ASSETS / "plugin.json", fake / "plugin.json")
             shutil.copy2(ASSETS / "emblemweave.json", fake / "emblemweave.json")
             data = bytearray((ASSETS / "libTrinity.so").read_bytes())
-            marker = b"TRINITY_CORE:version=0.3.0;abi=1;"
+            plugin = bundled_metadata()
+            marker = (
+                f"TRINITY_CORE:version={plugin['version']};abi={plugin['abi']['min']};"
+            ).encode("ascii")
             at = data.find(marker)
             self.assertGreaterEqual(at, 0)
             data[at : at + len(marker)] = b"x" * len(marker)

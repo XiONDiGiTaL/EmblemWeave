@@ -1,6 +1,6 @@
 {
   "schema": "trinity-prefix/1",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "neutral": [
     {
       "prefix": "trinity.",
@@ -10,7 +10,7 @@
     {
       "prefix": "nxp.",
       "owner": "NXP",
-      "meaning": "The compatibility ABI itself: nxp.ui, nxp.settings, nxp.files and nxp.frame."
+      "meaning": "The compatibility ABI itself: nxp.ui, nxp.settings, nxp.files, nxp.frame, nxp.notice and the other optional interfaces."
     }
   ],
   "hosts": [
@@ -18,7 +18,7 @@
       "id": "emblemweave",
       "prefix": "emblemweave.",
       "aliases": ["ew."],
-      "api": "nxmod-api-4 (0.2.0), nxmod-api-6/7 (0.3.0)",
+      "api": "nxmod-api-4 (0.2.0), nxmod-api-6 (0.3.0 runtime), nxmod-api-7 (v0.1.48-beta.1/current source)",
       "accent": "#3f80ff",
       "meaning": "Host-only interfaces and game integrations owned by EmblemWeave."
     },
@@ -26,7 +26,7 @@
       "id": "fefw-recomp",
       "prefix": "fefw-recomp.",
       "aliases": ["fefw."],
-      "api": "nxmod-api-3",
+      "api": "nxmod-api-3 (0.2.13), nxmod-api-6 (v0.7.0-beta.1/master)",
       "accent": "#a78bfa",
       "meaning": "Host-only interfaces and game integrations owned by fefw-recomp."
     },
@@ -34,7 +34,7 @@
       "id": "obelisk-chamber",
       "prefix": "obeliskchamber.",
       "aliases": ["oc."],
-      "api": "nxmod-api-5",
+      "api": "nxmod-api-5 (0.3.2), nxmod-api-6 (v0.5.0/master)",
       "accent": "#6fcf97",
       "meaning": "Host-only interfaces and game integrations owned by ObeliskChamber."
     }

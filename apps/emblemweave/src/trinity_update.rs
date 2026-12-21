@@ -1182,6 +1182,11 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
             .header()
             .size()
             .map_err(|e| format!("reading {raw}: {e}"))?;
+        let executable = entry
+            .header()
+            .mode()
+            .map(|mode| mode & 0o111 != 0)
+            .unwrap_or(false);
         if size > MAX_ENTRY_BYTES {
             return Err(format!(
                 "{raw} is larger than a Trinity payload file may be"
@@ -1210,25 +1215,42 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
             return Err(format!("{raw} ended before its declared size"));
         }
         fs::write(&out, &bytes).map_err(|e| format!("writing {}: {e}", out.display()))?;
+        #[cfg(unix)]
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(&out, permissions)
+                .map_err(|e| format!("marking {} executable: {e}", out.display()))?;
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
     }
     Ok(())
 }
 
 fn allowed_payload_path(lower: &str) -> bool {
-    lower == "plugin.json"
-        || lower == "emblemweave.json"
-        || lower == "readme.md"
-        || lower == "license"
-        || lower.starts_with("docs/")
+    matches!(
+        lower,
+        "plugin.json"
+            | "emblemweave.json"
+            | "readme.md"
+            | "license"
+            | "exefs/trinity.dll"
+            | "lib/libtrinity.so"
+            | "tools/trinity-compat"
+            | "examples/notice_demo/plugin.json"
+            | "examples/notice_demo/nxpnoticedemo.dll"
+            | "examples/notice_demo/libnxpnoticedemo.so"
+    ) || lower.starts_with("docs/")
         || lower.starts_with("include/")
         || lower.starts_with("src/")
-        || lower == "exefs/trinity.dll"
-        || lower == "lib/libtrinity.so"
 }
 
 fn allowed_payload_dir(lower: &str) -> bool {
-    matches!(lower, "docs" | "include" | "src" | "exefs" | "lib")
-        || lower.starts_with("docs/")
+    matches!(
+        lower,
+        "docs" | "include" | "src" | "exefs" | "lib" | "tools" | "examples" | "examples/notice_demo"
+    ) || lower.starts_with("docs/")
         || lower.starts_with("include/")
         || lower.starts_with("src/")
         || lower.starts_with("lib/")
@@ -2829,14 +2851,28 @@ mod tests {
         assert!(allowed_payload_path("exefs/trinity.dll"));
         assert!(allowed_payload_path("docs/REGISTRY.md"));
         assert!(allowed_payload_path("lib/libtrinity.so"));
+        assert!(allowed_payload_path("tools/trinity-compat"));
+        assert!(allowed_payload_path("examples/notice_demo/plugin.json"));
+        assert!(allowed_payload_path(
+            "examples/notice_demo/nxpnoticedemo.dll"
+        ));
+        assert!(allowed_payload_path(
+            "examples/notice_demo/libnxpnoticedemo.so"
+        ));
         assert!(allowed_payload_dir("docs"));
         assert!(allowed_payload_dir("include/trinity"));
         assert!(allowed_payload_dir("lib"));
+        assert!(allowed_payload_dir("tools"));
+        assert!(allowed_payload_dir("examples/notice_demo"));
         assert!(!allowed_payload_path("exefs/other.dll"));
         assert!(!allowed_payload_path("lib/other.so"));
+        assert!(!allowed_payload_path("tools/other"));
+        assert!(!allowed_payload_path("examples/other_demo/plugin.json"));
+        assert!(!allowed_payload_path("examples/notice_demo/extra.so"));
         assert!(!allowed_payload_path("romfs/evil.bin"));
         assert!(!allowed_payload_path("../outside"));
         assert!(!allowed_payload_dir("romfs"));
+        assert!(!allowed_payload_dir("examples/other_demo"));
     }
 
     #[test]
@@ -2939,7 +2975,7 @@ mod tests {
         let cache_dir = tempfile::tempdir().unwrap();
         let cache_file = cache_dir.path().join("cache.json");
         let release = check_latest_into(None, Some(&cache_file)).unwrap();
-        assert!(release.version >= (0, 3, 0));
+        assert!(release.version >= (0, 4, 0));
         assert_eq!(
             release.abi,
             Some((1, 1)),
@@ -3130,6 +3166,14 @@ mod tests {
             &[
                 ("TrinityCore/plugin.json", b"{}"),
                 ("TrinityCore/docs/RELEASE.md", b"notes"),
+                (
+                    "TrinityCore/examples/notice_demo/plugin.json",
+                    b"notice demo",
+                ),
+                (
+                    "TrinityCore/examples/notice_demo/NxpNoticeDemo.dll",
+                    b"demo dll",
+                ),
             ],
             None,
         );
@@ -3138,6 +3182,14 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dest.join("docs/RELEASE.md")).unwrap(),
             "notes"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("examples/notice_demo/plugin.json")).unwrap(),
+            "notice demo"
+        );
+        assert!(
+            dest.join("examples/notice_demo/NxpNoticeDemo.dll").is_file(),
+            "the notice demo is an example payload"
         );
         assert!(
             dest.join("plugin.json").is_file(),
@@ -3318,13 +3370,25 @@ mod tests {
 
     /// A `tar.gz` payload for the Linux release, built the way the Trinity packer builds it.
     fn tar_gz_with(path: &Path, entries: &[(&str, &[u8])], link: Option<(&str, &str)>) {
+        let entries: Vec<(&str, &[u8], u32)> = entries
+            .iter()
+            .map(|(name, bytes)| (*name, *bytes, 0o644))
+            .collect();
+        tar_gz_with_modes(path, &entries, link);
+    }
+
+    fn tar_gz_with_modes(
+        path: &Path,
+        entries: &[(&str, &[u8], u32)],
+        link: Option<(&str, &str)>,
+    ) {
         let file = File::create(path).unwrap();
         let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
         let mut tar = tar::Builder::new(gz);
-        for (name, bytes) in entries {
+        for (name, bytes, mode) in entries {
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
-            header.set_mode(0o644);
+            header.set_mode(*mode);
             header.set_cksum();
             tar.append_data(&mut header, name, *bytes).unwrap();
         }
@@ -3346,12 +3410,23 @@ mod tests {
         let module = format!("TrinityCore/{}", LINUX_PAYLOAD.path);
         let elf = sample(FileKind::Elf64);
         let profile = manifest("0.3.0");
-        tar_gz_with(
+        tar_gz_with_modes(
             &archive,
             &[
-                ("TrinityCore/plugin.json", profile.as_bytes()),
-                (module.as_str(), elf.as_slice()),
-                ("TrinityCore/docs/RELEASE.md", b"notes"),
+                ("TrinityCore/plugin.json", profile.as_bytes(), 0o644),
+                (module.as_str(), elf.as_slice(), 0o755),
+                ("TrinityCore/docs/RELEASE.md", b"notes", 0o644),
+                (
+                    "TrinityCore/examples/notice_demo/plugin.json",
+                    b"notice demo",
+                    0o644,
+                ),
+                (
+                    "TrinityCore/examples/notice_demo/libNxpNoticeDemo.so",
+                    b"demo so",
+                    0o755,
+                ),
+                ("TrinityCore/tools/trinity-compat", b"helper", 0o755),
             ],
             None,
         );
@@ -3361,6 +3436,25 @@ mod tests {
             LINUX_PAYLOAD.file(&dest).is_file(),
             "lib/libTrinity.so is unpacked"
         );
+        assert!(dest.join("examples/notice_demo/plugin.json").is_file());
+        assert!(dest.join("examples/notice_demo/libNxpNoticeDemo.so").is_file());
+        assert!(dest.join("tools/trinity-compat").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let helper = fs::metadata(dest.join("tools/trinity-compat")).unwrap();
+            assert_ne!(
+                helper.permissions().mode() & 0o111,
+                0,
+                "the installed trinity-compat helper keeps its execute bit"
+            );
+            let docs = fs::metadata(dest.join("docs/RELEASE.md")).unwrap();
+            assert_eq!(
+                docs.permissions().mode() & 0o111,
+                0,
+                "regular payload files stay non-executable"
+            );
+        }
         assert!(validate_payload(&dest, &release(), LINUX_PAYLOAD).is_ok());
     }
 

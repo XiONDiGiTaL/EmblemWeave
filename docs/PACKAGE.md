@@ -78,7 +78,7 @@ The launcher uses that payload as an external fallback and installs the same bun
 `<profile>/play/mods/TrinityCore/`, which remains the one authoritative live location. `tools/package_release.ps1`
 and `tools/package_linux.py` validate the binary format, architecture, exports, version marker and ABI metadata
 before writing the archive, and each release manifest records the bundled Trinity `version`, `abi`, `binary`,
-`platform` and `sha256` under a `trinity` object. The bundled release is pinned to the tested Trinity `0.3.0`
+`platform` and `sha256` under a `trinity` object. The bundled release is pinned to the tested Trinity `0.4.0`
 (ABI `1`) payload; see [TRINITY.md](TRINITY.md).
 
 The engine tree is not a filesystem copy. `tools/package_release.ps1` asks `tools/verify_engine_tree.py` for the
