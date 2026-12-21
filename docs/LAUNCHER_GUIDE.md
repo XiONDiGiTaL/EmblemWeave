@@ -4,19 +4,19 @@ This is the short, task-first path through EmblemWeave. For every page and contr
 
 ## Before you start
 
-- Windows x64.
+- Windows 10/11 x64 or Linux x86-64. macOS is not supported.
 - Your own legally obtained copy of *Fire Emblem: Fortune's Weave*. EmblemWeave does not include game code, assets, firmware or keys.
-- The Windows C++ build tools, the Windows SDK, LLVM, CMake, Ninja and Python for the first build. The **Requirements** page checks them and shows the official install command. A fresh release does not carry the compiler toolchain; the launcher can fetch its pinned pieces with `EmblemWeave.exe --fetch-tools`.
+- On Windows, the first build needs Visual Studio C++ tools, the Windows SDK, LLVM, CMake, Ninja and Python. On Linux, use the native clang/clang++, CMake, Ninja and Python toolchain. The **Requirements** page checks the active platform and shows the appropriate install path. See [Linux installation](LINUX.md) and [Linux build](LINUX_BUILD.md).
 
-A release zip is portable by default: `portable.txt` keeps settings, saves, mods and logs in `data` beside `EmblemWeave.exe`. **About > Storage** shows which folder the running copy uses, including a profile install under `%APPDATA%\EmblemWeave`. When RecompLauncher starts EmblemWeave, its `{data}` folder takes precedence and is marked RecompLauncher-managed; `--portable` refuses there.
+A Windows release zip is portable by default: `portable.txt` keeps settings, saves, mods and logs in `data` beside `EmblemWeave.exe`. **About > Storage** shows which folder the running copy uses, including a profile install under `%APPDATA%\EmblemWeave`. When RecompLauncher starts EmblemWeave, its `{data}` folder takes precedence and is marked RecompLauncher-managed; `--portable` refuses there.
 
 ## First run in five steps
 
-1. **Unzip the release** into a folder you can write to and run `EmblemWeave.exe`.
+1. **Install the release** into a writable folder and run `EmblemWeave.exe` on Windows or `./EmblemWeave` on Linux.
 2. Open **Game Setup** and choose your dump: a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci` or an extracted folder. The launcher validates the container and the build identity; it only reads your dump.
 3. If you chose a format that needs it, use **Decode main module** once. The launcher uses its managed Python environment and the `zbic` package; it keeps the old segment files if decoding fails, and asks before replacing existing files.
 4. Open **Overview** and press **Build the game**. The first build takes the longest; later builds reuse what is still valid.
-5. Press **Play**. The game runs from the launcher's `play` folder, not from your dump.
+5. Press **Play**. The game runs from the launcher's play folder, not from your dump. Native Linux launches the ELF engine; the optional Proton route is a separate Windows-engine compatibility mode.
 
 If the build stops, read the failed stage and the command output on **Recompilation**, then open **Troubleshooter**. The [Troubleshooting](TROUBLESHOOTING.md) page maps the common failures to the page that fixes them.
 
