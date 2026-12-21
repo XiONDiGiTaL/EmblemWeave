@@ -22,8 +22,7 @@ The Windows gameplay pass recorded on 2026-12-10 verified two cheat behaviors af
 These checks verify those specific actions in the tested battle scenario. They do not establish that every cheat,
 unit layout, chapter, or game update behaves identically.
 
-The screenshots for the cheat and Save Editor interfaces remain in
-[the cheat evidence images](../cheats/) and [the Save Editor screenshots](../save-editor/).
+The related interface screenshots remain alongside the verification material in the `cheats/` and `save-editor/` evidence folders.
 
 ## Native Linux validation
 
