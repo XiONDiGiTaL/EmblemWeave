@@ -9,7 +9,7 @@ The integration has two files:
 
 ## Action pin
 
-The workflow uses the full commit SHA `c0457669e93748907bc902fae0e8959e94656413` from Protocol's `main` branch. That commit includes the PR reaction settings, free-provider selection, native push analysis, event-routing and check-run permission tests, and the combined workflow template used by `.github/protocol.yml`. The `v1` tag is older and does not include those features.
+The workflow uses the full commit SHA `108f3744e00a551de1558d8a827dd00315d30737` from Protocol's `main` branch. That commit includes the PR reaction settings, free-provider selection, native push analysis, pull-request routing and check-run permission tests, corrected workflow troubleshooting guidance, and the combined workflow template used by `.github/protocol.yml`. The `v1` tag is older and does not include those features.
 
 To update Protocol, inspect the new Protocol commit and its tests, change the pinned SHA in all four jobs in `.github/workflows/protocol.yml`, and run the checks in [Safe testing](#safe-testing). Do not replace the SHA with a moving branch or tag.
 
@@ -44,6 +44,8 @@ The `push_analysis` block in `.github/protocol.yml` enables automatic analysis f
 Push analysis collects the commit range and changed files through the GitHub API, and supplements GitHub's compare limits where possible. It handles multiple commits, added, modified, renamed, and removed files, empty comparisons, initial pushes, force-pushes, and paginated large changesets. An incomplete analysis is reported as incomplete and uses a neutral conclusion unless confirmed deterministic findings reach the failure threshold. The check conclusion is `success` only for a complete analysis with no failing confirmed findings and no advisory-only open findings; `failure` requires an open confirmed finding at or above `fail_check_on`; `neutral` covers incomplete analysis or advisory-only open findings. AI findings stay advisory and never cause a failure.
 
 The push check is named `PRØTOCOL / Push Analysis` and records the analyzed commit range, repository, branch, completeness, tool status, and findings associated with that range. It is updated in place on reanalysis according to `reanalysis: version_change`, so later pushes do not create duplicate check runs for the same analysis version. Push analysis is static analysis only: it never checks out the analyzed commit or runs repository code, and a neutral check never means the push is clean. It creates no commit comments, pull request comments, or issue edits.
+
+Push reanalysis is explicit at the action level with `force: true` on a push-triggered caller, or through `push_analysis.reanalysis: always`. This workflow's automatic push job does not force reanalysis on every push. Manual `workflow_dispatch` push requests are skipped because a dispatch event has no `before`/`after` commit range; re-run the push workflow run or use a custom push-triggered caller with `force: true` when explicit reanalysis is needed.
 
 ## Permissions
 

@@ -17,7 +17,7 @@ CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "c0457669e93748907bc902fae0e8959e94656413"
+PINNED_SHA = "108f3744e00a551de1558d8a827dd00315d30737"
 EXPECTED_LABELS = {
     "crash",
     "bug",

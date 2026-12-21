@@ -49,7 +49,7 @@ jobs:
       checks: write
     steps:
       - name: PRØTOCOL review
-        uses: XiONDiGiTaL/protocol@c0457669e93748907bc902fae0e8959e94656413
+        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
@@ -70,7 +70,7 @@ jobs:
       issues: write
     steps:
       - name: PRØTOCOL issue classification
-        uses: XiONDiGiTaL/protocol@c0457669e93748907bc902fae0e8959e94656413
+        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
@@ -91,7 +91,7 @@ jobs:
       issues: read
     steps:
       - name: PRØTOCOL repository intelligence
-        uses: XiONDiGiTaL/protocol@c0457669e93748907bc902fae0e8959e94656413
+        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
         with:
           github_token: ${{ github.token }}
           mode: intelligence
@@ -115,7 +115,7 @@ jobs:
       checks: write
     steps:
       - name: PRØTOCOL push analysis
-        uses: XiONDiGiTaL/protocol@c0457669e93748907bc902fae0e8959e94656413
+        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
