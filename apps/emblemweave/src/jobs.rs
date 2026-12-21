@@ -1708,30 +1708,23 @@ pub fn upscalers(vendor: crate::upscalers::Vendor) -> Job {
         let progress = ctx.clone();
         let cancel = ctx.cancel.clone();
         let label = format!("{} files", vendor.label());
-        let prepared = crate::upscalers::prepare(
+        let done = crate::upscalers::fetch_and_install(
             vendor,
             &mut |done, total| progress.download_named(&label, done, total),
             &|| cancel.load(Ordering::Relaxed),
         )?;
-        if prepared.already {
+        if done.already {
             ctx.end(0, StageStatus::Done, "already installed and verified");
             ctx.end(1, StageStatus::Skipped, "nothing to replace");
-            return Ok(JobResult::Upscalers {
-                vendor,
-                dir: prepared.dir,
-                installed: 0,
-            });
+        } else {
+            ctx.end(0, StageStatus::Done, "download verified");
+            ctx.start(1);
+            ctx.end(1, StageStatus::Done, done.dir.display().to_string());
         }
-        ctx.end(0, StageStatus::Done, "download verified");
-        ctx.start(1);
-        let outcome = crate::upscalers::install(&prepared)?;
-        crate::upscalers::forget_statuses();
-        crate::engine::forget_sdk();
-        ctx.end(1, StageStatus::Done, outcome.dir.display().to_string());
         Ok(JobResult::Upscalers {
             vendor,
-            dir: outcome.dir,
-            installed: outcome.installed,
+            dir: done.dir,
+            installed: done.installed,
         })
     })
 }

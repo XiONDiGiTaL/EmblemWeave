@@ -2618,12 +2618,12 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
     let dlss_framegen_missing = !sdk.dlss_framegen();
     let xess_missing = sdk.xess.is_none();
     let files = crate::upscalers::statuses();
-    let fsr_repair = files.fsr.any_present() && !files.fsr.ready();
-    let dlss_repair = files.dlss_fg.any_present() && !files.dlss_fg.ready();
-    let xess_repair = files.xess.any_present() && !files.xess.ready();
-    let fsr_auto = fsr_missing || fsr_framegen_missing || fsr_repair;
-    let dlss_auto = dlss_missing || dlss_framegen_missing || dlss_repair;
-    let xess_auto = xess_missing || xess_repair;
+    let fsr_auto =
+        fsr_missing || fsr_framegen_missing || (files.fsr.any_present() && !files.fsr.ready());
+    let dlss_auto = dlss_missing
+        || dlss_framegen_missing
+        || (files.dlss_fg.any_present() && !files.dlss_fg.ready());
+    let xess_auto = xess_missing || (files.xess.any_present() && !files.xess.ready());
     let fsr = match &sdk.fsr3 {
         Some(d) if sdk.fsr4() && !fsr_framegen_missing => {
             format!("FSR 4.1.2 available in {}, with frame generation", d.display())
@@ -2693,7 +2693,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     None
                 },
-                fsr_auto.then_some((crate::upscalers::Vendor::Fsr, fsr_repair)),
+                fsr_auto.then_some(crate::upscalers::Vendor::Fsr),
             );
             upscaler_line(
                 app,
@@ -2715,7 +2715,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     None
                 },
-                dlss_auto.then_some((crate::upscalers::Vendor::DlssFg, dlss_repair)),
+                dlss_auto.then_some(crate::upscalers::Vendor::DlssFg),
             );
             upscaler_line(
                 app,
@@ -2725,7 +2725,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 "XeSS",
                 &xess,
                 xess_missing.then_some(("Get XeSS SDK", XESS_URL)),
-                xess_auto.then_some((crate::upscalers::Vendor::Xess, xess_repair)),
+                xess_auto.then_some(crate::upscalers::Vendor::Xess),
             );
             ui.add_space(theme::SPACE_S);
             ui.label(
@@ -2846,9 +2846,9 @@ fn upscaler_line(
     label: &str,
     detail: &str,
     download: Option<(&str, &str)>,
-    auto: Option<(crate::upscalers::Vendor, bool)>,
+    auto: Option<crate::upscalers::Vendor>,
 ) {
-    let job = auto.and_then(|(vendor, _)| {
+    let job = auto.and_then(|vendor| {
         app.running(crate::jobs::JobKind::Upscalers(vendor))
             .map(|job| job.snapshot(|pr| (pr.fraction, pr.message.clone())))
     });
@@ -2870,7 +2870,7 @@ fn upscaler_line(
             );
             ui.add(egui::Label::new(crate::i18n::text(detail).size(12.5).color(p.body)).wrap());
         });
-        if let Some((vendor, _)) = auto {
+        if let Some(vendor) = auto {
             if widgets::button(ui, p, "Download", job.is_none())
                 .on_hover_text(crate::i18n::tr(
                     "Download and install (official vendor source over HTTPS, pinned SHA-256 verified):",

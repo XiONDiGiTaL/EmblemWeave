@@ -7242,6 +7242,7 @@ pub fn adopt_upscaler_files() -> Result<String, String> {
     sources.dedup();
     let (copied, where_from) = copy_missing_upscaler_files(&root_dir, &sources);
     forget_sdk();
+    crate::upscalers::forget_statuses();
     let sdk = sdk();
     let mut have: Vec<&str> = Vec::new();
     let mut lack: Vec<String> = Vec::new();

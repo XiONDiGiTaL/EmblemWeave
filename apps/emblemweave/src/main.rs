@@ -3873,7 +3873,7 @@ fn main() -> eframe::Result<()> {
             std::process::exit(2);
         };
         let mut reported = 0u64;
-        let prepared = match upscalers::prepare(
+        let done = match upscalers::fetch_and_install(
             vendor,
             &mut |done, total| {
                 if done > reported && (done - reported >= (8 << 20) || done == total) {
@@ -3883,37 +3883,27 @@ fn main() -> eframe::Result<()> {
             },
             &|| false,
         ) {
-            Ok(p) => p,
+            Ok(done) => done,
             Err(e) => {
                 eprintln!("--install-upscalers: {e}");
                 std::process::exit(1);
             }
         };
-        if prepared.already {
+        if done.already {
             println!(
                 "{} files are already installed and verified in {}",
                 vendor.label(),
-                prepared.dir.display()
+                done.dir.display()
             );
-            std::process::exit(0);
+        } else {
+            println!(
+                "{} files installed in {} ({} files)",
+                vendor.label(),
+                done.dir.display(),
+                done.installed
+            );
         }
-        match upscalers::install(&prepared) {
-            Ok(outcome) => {
-                upscalers::forget_statuses();
-                engine::forget_sdk();
-                println!(
-                    "{} files installed in {} ({} files)",
-                    vendor.label(),
-                    outcome.dir.display(),
-                    outcome.installed
-                );
-                std::process::exit(0);
-            }
-            Err(e) => {
-                eprintln!("--install-upscalers: {e}");
-                std::process::exit(1);
-            }
-        }
+        std::process::exit(0);
     }
     // The Graphics page's "Look for the files" without the window, for a support report or a script.
     if args.iter().any(|a| a == "--adopt-upscalers") {

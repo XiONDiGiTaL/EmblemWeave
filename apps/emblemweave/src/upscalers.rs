@@ -183,9 +183,9 @@ const STREAMLINE_SOURCE: SourceSpec = SourceSpec::Zip {
 /// The vendor name accepted by `--install-upscalers`.
 pub fn vendor_from_cli(text: &str) -> Option<Vendor> {
     match text.trim().to_ascii_lowercase().as_str() {
-        "fsr" | "fidelityfx" => Some(Vendor::Fsr),
-        "dlss" | "streamline" => Some(Vendor::Dlss),
-        "dlss-fg" | "dlss_fg" | "dlss-framegen" | "dlss-frame-generation" => Some(Vendor::DlssFg),
+        "fsr" => Some(Vendor::Fsr),
+        "dlss" => Some(Vendor::Dlss),
+        "dlss-fg" => Some(Vendor::DlssFg),
         "xess" => Some(Vendor::Xess),
         _ => None,
     }
@@ -607,11 +607,14 @@ pub fn prepare(
     let mut files = Vec::new();
     match vendor.source() {
         SourceSpec::Direct(list) => {
-            let total: u64 = list.iter().map(|f| f.bytes).sum();
+            let total: u64 = list
+                .iter()
+                .filter(|f| pending.iter().any(|p| p.name == f.name))
+                .map(|f| f.bytes)
+                .sum();
             let mut done = 0u64;
             for source in *list {
                 if !pending.iter().any(|p| p.name == source.name) {
-                    done += source.bytes;
                     continue;
                 }
                 let cached = cache.join(source.name);
@@ -801,6 +804,42 @@ pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
     })
 }
 
+/// Result of one launcher-managed vendor install.
+#[derive(Debug)]
+pub struct Installed {
+    pub dir: PathBuf,
+    pub installed: usize,
+    pub already: bool,
+}
+
+/// Download (or reuse cached) files, verify and install one vendor, then clear
+/// the launcher's cached SDK and pin statuses. Both the job and the CLI call
+/// this one sequence so every caller refreshes the same state.
+pub fn fetch_and_install(
+    vendor: Vendor,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<Installed, String> {
+    let prepared = prepare(vendor, progress, cancel)?;
+    let result = if prepared.already {
+        Installed {
+            dir: prepared.dir,
+            installed: 0,
+            already: true,
+        }
+    } else {
+        let outcome = install(&prepared)?;
+        Installed {
+            dir: outcome.dir,
+            installed: outcome.installed,
+            already: false,
+        }
+    };
+    forget_statuses();
+    crate::engine::forget_sdk();
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -856,11 +895,8 @@ mod tests {
         assert_eq!(vendor_from_cli("fsr"), Some(Vendor::Fsr));
         assert_eq!(vendor_from_cli(" DLSS "), Some(Vendor::Dlss));
         assert_eq!(vendor_from_cli("dlss-fg"), Some(Vendor::DlssFg));
-        assert_eq!(
-            vendor_from_cli("dlss-frame-generation"),
-            Some(Vendor::DlssFg)
-        );
         assert_eq!(vendor_from_cli("xess"), Some(Vendor::Xess));
+        assert_eq!(vendor_from_cli("fidelityfx"), None);
         assert_eq!(vendor_from_cli("other"), None);
     }
 

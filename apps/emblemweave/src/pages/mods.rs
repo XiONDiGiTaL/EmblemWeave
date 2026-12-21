@@ -1385,6 +1385,13 @@ fn installed_message(what: &str, r: Result<Installed, String>) -> (String, Tone)
                 if i.needs_build { Tone::Warn } else { Tone::Ok },
             )
         }
+        Ok(Installed { off_reason: Some(reason), ref mods, .. }) => (
+            format!(
+                "Installed {} switched off: {reason}.",
+                mods.join(", ")
+            ),
+            Tone::Warn,
+        ),
         Ok(Installed { off_for: Some(on), ref mods, needs_build, .. }) => {
             let build = if needs_build { " It adds hook sites to the game's code: press Build the game before playing it." } else { "" };
             (

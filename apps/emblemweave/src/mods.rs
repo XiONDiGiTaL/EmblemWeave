@@ -1947,10 +1947,16 @@ fn apply_pchtxt_builds(
         }) else {
             continue;
         };
-        builds.push(id);
+        // A 32-digit name is the short form of the 40-digit build ID its header
+        // can carry; keep those as one build so it is not mistaken for two.
+        if !builds
+            .iter()
+            .any(|b| crate::retranslation::same_build(b, &id))
+        {
+            builds.push(id);
+        }
     }
     builds.sort();
-    builds.dedup();
     match builds.len() {
         0 => {}
         1 => report.build = builds.pop(),
@@ -8784,6 +8790,35 @@ mod tests {
             "{:?}",
             choices[0].report.notes
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A 32-digit patch name and its 40-digit `@nsobid` header are the same build.
+    #[test]
+    fn a_short_named_pchtxt_matches_its_long_header_build() {
+        let root = temp("pchtxt-short-name");
+        let staged = root.join("staged");
+        let exefs = staged.join("Patch/exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let short = "11112222333344445555666677778888";
+        let long = format!("{short}99990000");
+        std::fs::write(
+            exefs.join(format!("{short}.pchtxt")),
+            format!("@nsobid-{long}\n@flag offset_shift 0x100\n1000 90\n"),
+        )
+        .unwrap();
+        let (choices, _, _, _) = analyze(&staged).unwrap();
+        assert_eq!(choices.len(), 1);
+        let build = choices[0]
+            .report
+            .build
+            .as_deref()
+            .expect("the filename and header name one build");
+        assert!(crate::retranslation::same_build(build, &long));
+        assert!(!crate::retranslation::same_build(
+            build,
+            "DB93B0125F4850601D61C3EDDE012F8EB2ECFE77"
+        ));
         let _ = std::fs::remove_dir_all(root);
     }
 

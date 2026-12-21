@@ -66,8 +66,10 @@ a separate full-screen vector buffer.
 | AMD FSR 3 frame generation | `extras/framegen_ffx.cpp` | Implemented and validated with FSR 3.1 on an RX 7900 XT: 60 rendered fps presented as 120 fps at 2560 × 1440. Requires `amd_fidelityfx_vk.dll` from FidelityFX SDK 1.1.4 and Vsync off. |
 | Sharpening | `extras/extras_state.cpp` | FSR 1, NIS, MAKO and FSR 4 / FSR 3 sharpening, live from the Graphics page or F1. |
 
-The vendor DLLs are not redistributed. The launcher's Graphics page lists the exact files each mode needs, searches for
-them, and reports what is missing; a mode whose files or hardware are absent falls back with a reason in the log.
+The vendor DLLs are not redistributed. The launcher's Graphics page lists the exact files each mode needs, offers
+**Download** buttons that fetch the official vendor files over HTTPS and verify every pinned SHA-256 before installing
+them, searches for them, and reports what is missing; a mode whose files or hardware are absent falls back with a reason
+in the log.
 
 ## Video decoding (cutscene movies)
 
