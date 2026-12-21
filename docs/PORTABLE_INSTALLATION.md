@@ -61,12 +61,13 @@ folder with the game.
 
 Under RecompLauncher, **About > Storage** shows the actual `{data}` folder and marks it **RecompLauncher-managed**. The
 portable switch is not offered, and `--portable` refuses with a nonzero exit status, because neither can change the
-folder the launcher uses. In the unreleased 0.1.47 build, output goes to `{data}\build` (lifted libraries, the fefw
+folder the launcher uses. In 0.1.47 and later, output goes to `{data}\build` (lifted libraries, the fefw
 build folders and the merged site list when mods add sites) and sccache to `{data}\cache\sccache`; the engine checkout is
 only read. An independent install keeps the compiled game in the engine checkout; under RecompLauncher it lives in
 `{data}\build`. On Windows a build path that is too long fails instead
-of using the external build fallback; use a shorter library path or enable long paths. A Linux release's prebuilt engine
-is still read from the install until a launcher-managed build exists. On Linux the Proton prefix is `{data}/proton`.
+of using the external build fallback; use a shorter library path or enable long paths. A native Linux release uses its packaged ELF engine from the install tree; source builds use the launcher-managed
+build path when configured. The `{data}/proton` folder belongs only to the optional Windows-engine compatibility
+mode, not to native Linux gameplay.
 
 An existing save is not moved automatically. It stays at `%APPDATA%\EmblemWeave\save`, `data\save` beside the old
 executable, or the Linux profile folder. Move that `save` folder into `recompdata\save`, or restore it from
