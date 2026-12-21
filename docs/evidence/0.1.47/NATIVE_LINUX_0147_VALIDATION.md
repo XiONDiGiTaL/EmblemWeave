@@ -164,7 +164,7 @@ the project's own hardware, and this pass did not repeat that work. These are th
   Screenshots are in this repository: `cheats-set-level-10.png`, `cheats-infinite-hp-on.png` and
   `cheats-infinite-hp-off.png` beside this page, plus `../cheats/01-cheats-tab-named-party.png` and
   `../cheats/02-infinite-hp-999.png`. The written record is [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) and
-  [CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](../CHEATS_AND_SAVE_EDITOR_VERIFICATION.md). A live Windows run logged
+  [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md). A live Windows run logged
   `hitch: 596 frames in 10.0 s: mean 59.5 fps, 1% low 39.5 fps, worst 65.7 ms` in a battle scene.
 
 What separates these records from the numbers above: they were made by hand on earlier revisions (the Linux session

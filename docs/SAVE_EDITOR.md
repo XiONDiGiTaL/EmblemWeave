@@ -217,8 +217,7 @@ and native decoder; they do not prove every edit is visible in a running game.
 ## Verification evidence
 
 The live checks and the screenshots are in
-[evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md),
-Part 2. The steps are:
+The screenshots illustrate the editor workflow. They do not establish that every edited value is accepted by the game at runtime. The steps are:
 [the slot list](evidence/save-editor/01-slot-list.png),
 [the slot open in the editor](evidence/save-editor/02-editor-opened.png),
 [unsaved changes](evidence/save-editor/03-edited-unsaved.png),

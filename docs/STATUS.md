@@ -1,34 +1,23 @@
 # EmblemWeave status
 
-**The game is playable through the engine.** EmblemWeave builds and runs the
-game with [fefw-recomp](https://github.com/Goldoire/fefw-recomp) (GPL-3.0, at
-`engine/fefw-recomp`): on the dev's PC (AMD Radeon RX 7900 XT) the retail game,
-update 131072, runs at about 60 fps with sound, from the launcher's **Build the
-game** and **Play**.
+This page distinguishes the supported game build path from the separate experimental Rust recompiler work.
 
-The rest of this page covers EmblemWeave's own Rust recompiler and runtime,
-which is a research path: it now runs the game's frame loop past the autosave
-notice and the opening movie into its first map load. Its command buffers carry
-out the clears and texel copies that write render targets and swap textures, and
-the runtime presents the swap texture in a window of its own. Draws are still
-counted rather than rendered, so the window does not yet show the game's
-picture.
+The supported game build path uses [fefw-recomp](https://github.com/Goldoire/fefw-recomp) in
+`engine/fefw-recomp`. EmblemWeave prepares the game from a copy of the game data supplied by the user and launches
+the resulting engine. Product support and platform limitations are documented in [Linux status](LINUX_PORT_STATUS.md),
+[development status](DEVELOPMENT.md), and the [roadmap](ROADMAP.md).
 
-A 25-minute headless run reaches 27.9 billion instructions and stops where the
-game aborts: its pool of sound handles fills up, because the host audio renderer
-never reports a voice's wave buffers as played, so no handle is released. That is
-the next blocker.
-
-Last verified: 9 November 2026, retail `main` module of version 1.1.0, release
-build. The code's own state (native dispatch behind `--native`, the window that
-presents frames) was re-read on 13 November 2026 without a run, so every
-measurement here is still the 9 to 10 November one. [docs/ENGINE.md](ENGINE.md)
-is the engine's own plan and follows the code; where the two disagree, this page
-carries the measurement and ENGINE.md carries the detail.
+The separate Rust recompiler and runtime in the launcher repository is a research project. The compatibility matrix
+below describes that research path only; it must not be confused with the supported fefw-recomp game runtime.
 
 ## Current status
 
-> **Current status: 0.1.47 released, playable.** 0.1.47 is the current stable public release (2026-12-14), for Windows and native Linux, published as one GitHub release with both packages. The Linux x86-64 `0.1.48-beta.1` prerelease (2026-12-19) is published separately on GitHub; it is not the current stable release. 0.1.47's notes cover RecompLauncher build output and caches under `{data}`, the hook-site marker fix that ended the repeated rebuild prompt a code mod could get after a build it had already had (Bust Slider, GameBanana 743476), `nxp.host`, and a defined order for two mods at one hook site. Build the game once from your dump, press **Play**. The 0.1.17 play test on an AMD Radeon RX 7900 XT ran at about 60 fps with sound, the opening movie and cutscenes. The 0.1.46 notes also record the archive-only release-metadata note, that **About > Storage** names the `{data}` folder, and that `--portable` refuses there. The 0.1.45 notes require the ASTC transcoder for both playable targets, test the packaged clean-extraction configure path, and gate releases on the full ASTC-on engine build and `fefw.exe` link. The 0.1.44 notes cover complete launcher localization and live graphics validation, the live engine theme palette, NVN handle invalidation, the Issue #143 near-null crash diagnostics and insert-after-tail guard, the ultrawide fixes, and the scene benchmark tooling. The 0.1.42 field limitations still apply: #37 multi-hour stability, #41 device loss, #76 reporter confirmation, #77 the reporter's damaged save, #78 HDR state restoration, and #79 Report C route completion; Opus/A-V drift and the #117 replay chapter-select back-out remain unverified. Gameplay verification of the outfits that showed black textures is still outstanding. The [0.1.47 changelog](changelog/0.1.47.md) separates tested results from open limitations; see [Development status](DEVELOPMENT.md) and the [changelog](changelog/README.md).
+> **Stable release:** 0.1.47 is the current stable public release for Windows and native Linux. The Linux
+> x86-64 0.1.48-beta.1 package is a separate prerelease, not a stable release. See the
+> [0.1.47 changelog](changelog/0.1.47.md) and [0.1.48-beta.1 notes](changelog/0.1.48-beta.1.md).
+
+The supported game build path is the fefw-recomp engine. The separate Rust recompiler described in the compatibility
+matrix below is experimental research and is not the runtime used by the supported game build path.
 
 ## How to read the states
 
@@ -93,7 +82,7 @@ carries the measurement and ENGINE.md carries the detail.
 | `std::thread` | Implemented | `pthread_create` makes a host thread; `detach` and the destructor run on the host, since the SDK's versions search a thread list host threads are not in |
 | C++ exception throwing | Blocked | not reached yet |
 | `nv::`, `nn::vi`, NVN bootstrap | Implemented | driver region recorded, one SDR display and layer, every NVN procedure resolved to a named host function |
-| NVN device | Implemented | `nvnDeviceInitialize` succeeds only when the host Vulkan device exists (`ew-gfx`); measured on an AMD Radeon RX 7900 XT, Vulkan 1.4.359 |
+| NVN device | Implemented | `nvnDeviceInitialize` succeeds only when the host Vulkan device exists (`ew-gfx`); measured on one discrete AMD Vulkan device; cross-vendor validation is not established |
 | NVN device properties | Partial | answered where the game's own use establishes them (alignments, queue memory, feature flags); any other id stops the run naming it |
 | NVN memory pools, buffers, syncs, events | Implemented | storage-backed pools use the guest address as the GPU address |
 | NVN textures, pools, samplers, views | Implemented | block-linear storage sizes by the GOB rules; formats confirmed by the game's own BNTX-to-NVN table, including ASTC |
@@ -125,7 +114,7 @@ carries the measurement and ENGINE.md carries the detail.
 | Language and profile settings | Implemented; consumed by the runtime |
 | Upscaling | Implemented: FSR 1.0, NVIDIA Image Scaling, MAKO (spatial), FSR 4.1.2 / 3.1 and DLSS/DLAA are chosen on **Graphics** and written to the engine's `fefw.ini` (with the DLL folder when one is found) before every start, so the game itself runs them. **Sharpening** (Off / Low / Default / High) writes the engine's `[upscale] sharpness`, which applies live |
 | Display settings | Implemented: resolution, render scale, window mode, vsync, aspect ratio and frame-rate limit are written to play mode's `controls.ini` (`[display] window_mode`, `vsync`, `aspect`, `fps_limit`, `width`/`height`, `render_width`/`render_height`, `render_scale`) and the picture size to `[fefw] output` in `fefw.ini` before every start |
-| GPU choice | Implemented: **Graphics > GPU** enumerates the machine's Vulkan 1.3 physical devices and shows each by name, type and video memory, plus Automatic/Discrete/Integrated. A selected adapter's full name is written to `[gfx] gpu`; the engine matches a case-insensitive part of the name, so the exact adapter is chosen regardless of enumeration order. Checked on the single RX 7900 XT test PC; a two-adapter hybrid laptop was not physically available |
+| GPU choice | Implemented: **Graphics > GPU** enumerates the machine's Vulkan 1.3 physical devices and shows each by name, type and video memory, plus Automatic/Discrete/Integrated. A selected adapter's full name is written to `[gfx] gpu`; the engine matches a case-insensitive part of the name, so the exact adapter is chosen regardless of enumeration order. Checked on one desktop GPU; hybrid multi-GPU laptop behavior remains unverified |
 | Audio master volume | Implemented: 0–200% in the launcher and the F1 menu, written to `[audio] volume`; above 100% is a limited boost that applies immediately, and the engine's peak limiter prevents digital clipping |
 | Audio equalizer | Implemented: a ten-band software EQ on the final mix (31 Hz–16 kHz, ±12 dB, preamp, automatic headroom, limiter), with eight presets (Flat, Bass, Treble, Vocal, Warm, V-Shape, Night, Headphones Boost); live in the F1 menu's glass **Audio Enhancements** panel and written to `[audio] eq*` for the next start |
 | Settings only when changed | Implemented: a start writes only values that differ from the ones it wrote last (kept in `%APPDATA%\EmblemWeave\applied.json`), so settings changed in the game's F1 menu are not reset by the next launch |
@@ -152,7 +141,7 @@ seconds, with these host events in order (abridged):
 ```
 heap: StandardAllocator given 0xffe00000 bytes, then two sub-heaps
 fs: mounted Contents: read-only; open Contents:/Fs.bin.zst
-gfx: NVN device on AMD Radeon RX 7900 XT (Vulkan 1.4.359)
+gfx: NVN device on a discrete AMD Vulkan GPU
 gfx: NVN queue created; memory pool 0x1f000000 bytes
 gfx: window: 2 textures of 3840x2160, format 0x3d, present interval 1
 gfx: upscaler for output width 3840

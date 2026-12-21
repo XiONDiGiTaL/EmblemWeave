@@ -1,11 +1,17 @@
-# Building and running the Linux prototype
+# Native Linux build and validation
 
-This page is command-first: what to install, how to build and test the platform layer and the runtime, how to build
-and test the launcher, how to produce the native `fefw` executable from a user's own dump, and how the Proton path is
-launched. [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) is the evidence log; it separates what has been built from what
-has only been compiled.
+This page provides developer build commands for the native Linux launcher and engine. Use a writable build directory outside the source tree. The support and validation boundaries are summarized in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md); the stage-by-stage dependency map is [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md).
 
 ## 1. Host requirements
+
+Set a build root outside the repository before running the commands below:
+
+```bash
+export BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/emblemweave-build}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$BUILD_ROOT/cargo-target}"
+mkdir -p "$BUILD_ROOT"
+```
+
 
 * Ubuntu 26.04 (tested), Ubuntu 24.04 or Debian 13 should work with the same package names.
 * x86-64. AArch64 is not claimed.
@@ -32,14 +38,9 @@ validation step requires. The header package is `vulkan-headers` (there is no `l
 
 Two Arch details matter when you build in a checkout that was copied from Windows:
 
-* `target/`, `build/` and `tmp/` in the repository root can be symlinks into an old Windows path. Use
-  `CARGO_TARGET_DIR=$HOME/ew-linux/cargo-target` (as every command below does) so cargo never touches them.
-* `runtime/build` and `game-build/fefw/build` can be symlinks to the same missing path. Pass `BUILD_DIR` and
-  `NX_BUILD` so the C++ builds land outside the tree.
+Keep generated files outside the source tree where practical. If an existing checkout contains build-directory symlinks, inspect them before building and set the build output variables explicitly.
 
-Verified on Arch Linux x86-64, 2026-12-12, with clang 23.1.5, CMake 4.5.1, Ninja 1.13.2, rustc 1.100.1, Mesa 26.3.1
-and SDL3 3.4.22: the runtime builds and passes 66/66 CTest groups, the launcher builds as a 36 MB ELF, and
-`build_game.sh fefw` links a 194 MB native `fefw` that starts the real game on a Radeon RX 7900 XT.
+A native Linux desktop build and gameplay run have been recorded; see [the validation record](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
 
 ## 2. Dependency manifest
 
@@ -85,11 +86,11 @@ Build outside the repository so no artifact lands in the tree:
 
 ```bash
 W=$PWD/engine/fefw-recomp/runtime
-cmake -S "$W" -B ~/ew-linux/build-platform -G Ninja \
+cmake -S "$W" -B "$BUILD_ROOT/platform" -G Ninja \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
       -DCMAKE_BUILD_TYPE=Release
-cmake --build ~/ew-linux/build-platform
-ctest --test-dir ~/ew-linux/build-platform --output-on-failure
+cmake --build "$BUILD_ROOT/platform"
+ctest --test-dir "$BUILD_ROOT/platform" --output-on-failure
 ```
 
 Expected: `1/1 Test #1: platform ... Passed`. The platform-only build prints
@@ -109,7 +110,7 @@ bash scripts/build_linux.sh --tests
 ```
 
 Use `--no-tests` for only the runtime and link check, or
-`--build-dir ~/ew-linux/build-runtime`. Expected on WSL2 Ubuntu 26.04 with
+`--build-dir "$BUILD_ROOT/runtime"`. Expected on WSL2 Ubuntu 26.04 with
 clang 21.1.8, CMake 4.2.3 and Ninja 1.13.2:
 
 ```text
@@ -248,7 +249,7 @@ run.
 Run the diagnostic:
 
 ```bash
-~/ew-linux/build-platform/nxrt_linux_probe
+"$BUILD_ROOT/platform"/nxrt_linux_probe
 ```
 
 Expected shape (the device differs by host):
@@ -258,8 +259,8 @@ nxrt linux probe
 kernel: Linux ... x86_64
 page size: 4096
 cores: 8 physical, 16 online
-config root: /home/<user>/.config/EmblemWeave
-cache root: /home/<user>/.cache/EmblemWeave
+config root: $XDG_CONFIG_HOME/EmblemWeave (or ~/.config/EmblemWeave when unset)
+cache root: $XDG_CACHE_HOME/EmblemWeave (or ~/.cache/EmblemWeave when unset)
 vulkan loader: libvulkan.so.1 opened
 loader api version: 1.4.341
 vulkan devices: 1
@@ -284,7 +285,7 @@ Measured on Arch Linux x86-64, 2026-12-13, with the graphics targets built and t
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 source ~/.cargo/env
 rustup target add x86_64-unknown-linux-gnu      # native; harmless if already present
-CARGO_TARGET_DIR=~/ew-linux/cargo-target \
+CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
   cargo check -p emblemweave --target x86_64-unknown-linux-gnu
 ```
 
@@ -293,9 +294,9 @@ Expected: `Finished dev profile ...`, exit 0. This is verified on Ubuntu 26.04 w
 Link and run (verified under WSLg, debug profile):
 
 ```bash
-CARGO_TARGET_DIR=~/ew-linux/cargo-target \
+CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
   cargo build -p emblemweave --target x86_64-unknown-linux-gnu
-~/ew-linux/cargo-target/x86_64-unknown-linux-gnu/debug/EmblemWeave
+"$CARGO_TARGET_DIR"/x86_64-unknown-linux-gnu/debug/EmblemWeave
 ```
 
 On WSLg the window opened on both backends. If the default GL stack prints `ZINK: failed to choose pdev`, force the
