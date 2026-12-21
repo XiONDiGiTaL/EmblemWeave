@@ -17,8 +17,9 @@ no compatibility-runner text.
 
 The archive uses POSIX paths, keeps the launcher executable, writes no drive
 letters, and is checked by `tools/verify_archive.py` before the command reports
-success. An AppImage is not produced here: it needs a Linux runtime packer on a
-Linux host, and a tar.gz is the format the project can build reproducibly today.
+success. This script produces the backup tarball; the official Linux AppImage is
+built from a staged folder with `tools/package_appimage.py` on a Linux host. The
+AppImage is the primary Linux distribution format.
 
   python tools/package_linux.py \
       --version 0.1.42 \
@@ -141,9 +142,10 @@ Requirements
 ------------
 * x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04 and later) and a Vulkan 1.3 driver
   (Mesa RADV, Intel ANV or NVIDIA). SDL3 is linked into the engine.
-* Python 3.10 or newer. The launcher's Requirements page creates its own Python
-  package environment when needed, and can install spirv-tools for this user
-  without a root password. You do not need to open a terminal.
+* Python 3.10 or newer and `curl` for downloads. The launcher's Requirements page
+  creates its own Python package environment when needed and can install missing
+  required tools, including spirv-tools and curl, through your user account or
+  desktop authorization prompt. You do not need to open a terminal.
 * Your own extracted game data: an ExeFS folder, a RomFS folder and control.nacp.
   The ExeFS `main` must be an uncompressed NSO. A ZBIC-compressed `main` (the
   retail file) is decoded once by the launcher's Decode step, and Play reports
@@ -151,9 +153,16 @@ Requirements
 
 First run
 ---------
-1. Extract this archive anywhere you can write (for example ~/EmblemWeave).
-2. Run ./EmblemWeave. (The AppImage runs by itself, or unpack it and run its
-   AppRun from any writable folder; no path inside the AppImage is assumed.)
+1. For the AppImage: make it executable (chmod +x) and run the .AppImage file.
+   If FUSE is unavailable, use --appimage-extract-and-run, or run
+   --appimage-extract and start AppRun from the unpacked folder; AppRun works
+   after the folder is moved or started through a symlink. The AppImage is the
+   official Linux package; this tarball is the backup format.
+   For this tarball: extract it anywhere you can write (for example ~/EmblemWeave)
+   and run ./EmblemWeave.
+2. The first window launch installs the menu entry and icons for this user.
+   A mounted AppImage's entry launches the AppImage file itself; an unpacked
+   AppImage folder's entry launches its AppRun.
 3. Open Requirements. Press "Install All Required" for anything missing. Every
    download and install runs inside the launcher with progress, verification,
    rollback and a log; no terminal window opens. Launcher-managed tools are
@@ -166,9 +175,11 @@ First run
 Diagnostics
 -----------
 The launcher keeps its data in {{data}}: RECOMPLAUNCHER_DATA when RecompLauncher
-starts it, data/ beside the launcher in portable mode (a fresh extracted copy
-switches to it on first run), or ~/.config/EmblemWeave otherwise. There you
-find:
+starts it, data/ beside the launcher for a portable tarball copy (a fresh
+extracted copy switches to it on first run), or the per-user profile
+(~/.config/EmblemWeave, or $XDG_CONFIG_HOME/EmblemWeave) otherwise. A mounted
+AppImage and an unpacked AppImage folder always use the per-user profile and
+never write portable files inside the package. There you find:
 * play/fefw.log is the engine log.
 * logs/dependencies.log records dependency downloads, commands, verification
   results and errors.

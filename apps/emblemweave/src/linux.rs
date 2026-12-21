@@ -37,12 +37,27 @@ pub fn native_toolchain_available() -> bool {
             .is_some()
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
 fn find_on_path(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH")?
         .to_string_lossy()
         .split(':') // Linux only; this module is cfg(target_os = "linux").
         .map(|d| Path::new(d).join(name))
-        .find(|p| p.is_file())
+        .find(|p| is_executable_file(p))
 }
 
 fn python_for(root: &Path) -> Result<PathBuf, String> {
@@ -1703,10 +1718,10 @@ pub fn words(s: &str) -> Vec<String> {
     out
 }
 
-/// Whether `name` is on PATH.
+/// Whether `name` is on PATH as an executable file, not merely a document that happens to share its name.
 fn on_path(name: &str) -> bool {
     std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| is_executable_file(&d.join(name))))
 }
 
 /// The `NAME=value` words that precede the runner program, as a shell allows.
@@ -3778,6 +3793,35 @@ mod tests {
         assert!(
             stopped(grandchild),
             "grandchild {grandchild} survived cancellation"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_executable_file_on_path_is_not_a_tool() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("emblemweave-test-tool");
+        std::fs::write(&tool, "not a program").unwrap();
+        assert!(!is_executable_file(&tool), "a plain file is not executable");
+        let mut perms = std::fs::metadata(&tool).unwrap().permissions();
+        perms.set_mode(0o644);
+        std::fs::set_permissions(&tool, perms).unwrap();
+        assert!(!is_executable_file(&tool));
+        let mut perms = std::fs::metadata(&tool).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tool, perms).unwrap();
+        assert!(is_executable_file(&tool));
+        let mut perms = std::fs::metadata(&tool).unwrap().permissions();
+        perms.set_mode(0o644);
+        std::fs::set_permissions(&tool, perms).unwrap();
+        assert!(
+            !is_executable_file(&tool),
+            "removing the executable bit makes it unusable as a tool"
+        );
+        assert!(
+            !is_executable_file(dir.path()),
+            "a directory is not an executable tool"
         );
     }
 }

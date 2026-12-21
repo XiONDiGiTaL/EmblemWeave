@@ -9,27 +9,50 @@ This document covers the Linux x86-64 beta. The primary package is
 ### AppImage
 
 ```sh
+chmod +x EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
+
 # Run directly (needs FUSE) ...
 ./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
+
+# ... or extract and run when FUSE is unavailable (no mount needed):
+./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage --appimage-extract-and-run
+# Same fallback as an environment variable:
+APPIMAGE_EXTRACT_AND_RUN=1 ./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
 
 # ... or unpack it and run AppRun from any writable folder:
 ./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage --appimage-extract
 mv squashfs-root ~/EmblemWeave
 cd /tmp
-env -u APPIMAGE ~/EmblemWeave/AppRun
+~/EmblemWeave/AppRun
 ```
 
-`AppRun` works when the folder is moved. It sets `APPDIR`, keeps `OWD` and `ARGV0`, records whether the AppImage
-runtime started it (a mount marker used only by the self-update guard) before it unsets `APPIMAGE`, and starts
-`usr/bin/emblemweave`. No path from the original AppImage file or mount point is used.
+`AppRun` works when the folder is moved or started through a symlink. It resolves its own folder, ignores any
+`APPDIR`, `OWD`, `ARGV0`, `LD_LIBRARY_PATH` or `APPIMAGE` inherited from another AppImage or a parent launcher, sets
+`APPDIR` to its own folder, sets `OWD` to the current directory, sets `ARGV0` to `AppRun`, sets `LD_LIBRARY_PATH` to
+`$APPDIR/usr/lib` only, and starts `usr/bin/emblemweave`. For a real mounted AppImage it records the AppImage file
+path in `EMBLEMWAVE_APPIMAGE_PATH` and sets `EMBLEMWAVE_APPIMAGE_MOUNTED=1` (used only for the self-update guard
+and the desktop entry), then unsets `APPIMAGE`. No path inside the temporary mount point is used for data or in the
+desktop entry.
+
+On first window launch the launcher writes its menu entry and hicolor icons to `$XDG_DATA_HOME` (usually
+`~/.local/share`). A mounted AppImage's entry starts the AppImage file itself, not the temporary mount; an unpacked
+AppDir's entry starts its `AppRun`; an ordinary folder install's entry starts its executable. RecompLauncher copies
+are left alone.
+
+A mounted AppImage and an unpacked AppDir keep data in the per-user profile (`~/.config/EmblemWeave`, or
+`$XDG_CONFIG_HOME/EmblemWeave`), not inside the package. An unpacked AppDir is never switched to portable mode on
+first run and refuses new portable switches; an existing `portable.txt` from an older version is still honored and
+can be turned off. The tarball remains portable on first run as described below.
 
 RecompLauncher installs the AppImage by unpacking it and starting `AppRun` with `RECOMPLAUNCHER=1` and
 `RECOMPLAUNCHER_DATA={data}`. The launcher then keeps settings, saves, logs, caches and managed tools in `{data}`
 (caches under `{data}/cache`), leaves updates to RecompLauncher, and does not write into the AppImage mount.
 
-A mounted AppImage and an unpacked AppDir do not self-update and do not install a desktop entry: their update card
-shows the releases page instead, because the in-place updater expects the tarball layout. Update them by replacing
-the package (or through RecompLauncher). The tarball and an ordinary independent install keep the in-place updater.
+A mounted AppImage and an unpacked AppDir do not self-update: their update card explains how to replace the
+package, because the in-place updater expects the tarball layout. Update a mounted AppImage by replacing the file
+with the new AppImage from the releases page, or with an AppImageUpdate-compatible tool and the published `.zsync`
+file. Update an unpacked AppDir by replacing its folder (or through RecompLauncher). The tarball and an ordinary
+independent install keep the in-place updater.
 
 The AppImage also carries AppImageUpdate update information
 (`gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync`), and the build writes
@@ -72,6 +95,7 @@ dialog.
 | --- | --- | --- | --- |
 | Python 3.10+ with `venv`/`ensurepip` | Required | Launcher's shader and game-preparation tools; source builds | Detected on PATH. Installed from the distribution's package manager when missing (Debian/Ubuntu also need `python3-venv`). |
 | Python packages: capstone, lz4, zbic, zstandard | Required | Decoding the game, shader preparation, source builds | Installed into a launcher-managed environment at `{data}/tools/pyenv`. Bundled wheels are verified against `SHA256SUMS`; if they do not fit the installed Python, pip installs from PyPI over HTTPS. A system Python that already imports all four is reused. |
+| `curl` | Required | HTTPS downloads for updates, mods, managed tools and the Vulkan layer | Detected on PATH. Most desktop systems ship it; when missing, the Requirements row explains it and **Install** uses the distribution package manager (package `curl`). The inventory row and download errors name `curl` when a download cannot start. |
 | `spirv-val` (SPIRV-Tools, minimum 1.4.290 or 2023.1+) | Required | Shader validation before the engine loads shaders | Accepted from `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, `{data}/tools/spirv-tools` or PATH. Install downloads the official Arch Linux `spirv-tools` package, verifies its signature with `pacman-key --verify`, extracts only `spirv-val` and `libSPIRV-Tools`, checks the staged binary, then swaps it in. On distributions without `pacman-key`, the system package is offered instead. A broken `SPIRV_VAL`/`NXRT_SPIRV_VAL` override is reported, but a working launcher-managed or PATH validator is still used, so a bad override never blocks **Install All Required**. |
 | Shader translator (`spirv_harness`) | Required | Translating the game's shaders to SPIR-V | Bundled in the package at `engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness`. No download; a missing copy means an incomplete package. |
 | Vulkan loader (`libvulkan.so.1`) | Required | Finding the GPU driver | Detected in the standard library folders. Install uses the distribution's package manager (for example `vulkan-icd-loader`, `libvulkan1`). |
@@ -141,8 +165,9 @@ agent or `pkexec` is available, the launcher prints the exact command to run and
 - Logs: `{data}/logs/dependencies.log` (dependency operations), `{data}/logs/update.log` (launcher updates), and the
   engine log under `{data}/play/fefw.log`.
 - For RecompLauncher, `{data}` is the folder passed in `RECOMPLAUNCHER_DATA`. A fresh tarball copy becomes portable on
-  first run and keeps `{data}` in `data/` beside the launcher; otherwise the launcher uses the per-user
-  configuration folder (`~/.config/EmblemWeave`).
+  first run and keeps `{data}` in `data/` beside the launcher; a mounted AppImage or unpacked AppDir always uses the
+  per-user configuration folder (`~/.config/EmblemWeave` or `$XDG_CONFIG_HOME/EmblemWeave`; see the launcher's
+  **About > Storage** for the exact path).
 
 ## Command-line equivalents
 
@@ -158,6 +183,6 @@ EmblemWeave --version                           # print the launcher version
 ```
 
 `--deps-install` accepts `required`, `optional`, `all`, or a comma-separated list of dependency ids
-(`python`, `python-packages`, `spirv-tools`, `vulkan-loader`, `vulkan-validation-layer`, `bash`, `clang`, `cmake`,
-`ninja`, `dav1d`). The native-build `dav1d` row has no automatic installer; it reports the manual package hint. The output is also written to the dependency log. Development-only tools (`git`, `rust`, `dotnet`, `unicorn`)
+(`python`, `python-packages`, `curl`, `spirv-tools`, `vulkan-loader`, `vulkan-validation-layer`, `bash`, `clang`,
+`cmake`, `ninja`, `dav1d`). The native-build `dav1d` row has no automatic installer; it reports the manual package hint. The output is also written to the dependency log. Development-only tools (`git`, `rust`, `dotnet`, `unicorn`)
 appear in `--deps-list` for information but are never installed by the launcher.

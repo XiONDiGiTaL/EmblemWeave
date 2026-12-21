@@ -4,10 +4,12 @@ EmblemWeave has a native Linux x86-64 launcher and a native Linux build of the
 shipping `fefw-recomp` game runtime. The native path uses the POSIX platform
 backend, SDL3, Vulkan and ELF game binaries. It does not require Wine or Proton.
 
-**Release status:** 0.1.47 is the latest stable release and includes a native
-Linux archive. 0.1.48-beta.1 is a separate Linux x86-64 prerelease with an
-AppImage and backup tarball. Linux support remains experimental while
-distribution, GPU, long-session and handheld coverage is expanded.
+**Release status:** The AppImage is the official Linux x86-64 distribution
+format. 0.1.48-beta.1 is a Linux x86-64 prerelease that publishes
+`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup tarball; 0.1.47 is
+the latest stable release and carries the earlier native Linux archive. Linux
+support remains experimental while distribution, GPU, long-session and
+handheld coverage is expanded.
 
 ## Choose an execution path
 
@@ -23,23 +25,46 @@ Proton session as native Linux execution. See
 
 ## Installation
 
-1. Download the Linux x86-64 archive from the
+1. Download `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` (or the current
+   release AppImage) from the
    [GitHub releases](https://github.com/XiONDiGiTaL/EmblemWeave/releases).
-2. Extract it to a user-writable directory.
-3. Run `./EmblemWeave`.
+2. Make it executable and run it:
+
+   ```sh
+   chmod +x EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
+   ./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
+   ```
+
+   If FUSE is unavailable, run it with `--appimage-extract-and-run` (or
+   `APPIMAGE_EXTRACT_AND_RUN=1`). You can also unpack it with
+   `--appimage-extract`, move `squashfs-root` anywhere writable and start
+   `AppRun`; an unpacked folder keeps working when moved or started through a
+   symlink.
+3. The first window launch registers the application menu entry and icons in
+   `$XDG_DATA_HOME` (usually `~/.local/share`). A mounted AppImage's entry
+   launches the AppImage file itself, not its temporary mount point.
 4. In Game Setup, select the game data you legally obtained. EmblemWeave does
    not include copyrighted game data.
 5. Check **Requirements** and install or repair any missing dependencies.
 6. Once Game Setup finishes validating the dump, open **Overview** and press
-   **Play**. The native Linux package includes the engine. On first launch,
-   the launcher prepares the main module and shaders from your dump.
+   **Play**. The Linux package includes the engine. On first launch, the
+   launcher prepares the main module and shaders from your dump.
 
-The stable 0.1.47 Linux archive is the stable download. The
-[0.1.48-beta.1 prerelease](https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.48-beta.1)
-ships `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` and a backup `.tar.gz`.
-The beta AppImage can also be unpacked and moved. Mounted or unpacked AppImage
-installs do not self-update; when launched by RecompLauncher, updates are
-managed by RecompLauncher.
+The [0.1.48-beta.1 prerelease](https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.48-beta.1)
+ships the AppImage and a backup `.tar.gz`. 0.1.47 remains the latest stable
+release and its Linux download is an archive; the AppImage becomes the stable
+Linux download with the next coordinated release. Data for a mounted AppImage
+or unpacked AppImage folder stays in the per-user profile (`~/.config/EmblemWeave` or
+`$XDG_CONFIG_HOME/EmblemWeave`), never inside the package folder. A mounted
+AppImage and an unpacked AppDir do not self-update: replace the AppImage file,
+use an AppImageUpdate-compatible tool with the published `.zsync` sidecar, or
+let RecompLauncher manage a RecompLauncher install. The in-place updater
+remains for the backup tarball and ordinary independent installs.
+
+AppImage requirements beyond what is bundled: x86-64 Linux with glibc 2.35+
+(Ubuntu 22.04 or newer), a Vulkan 1.3 driver and Vulkan loader, Python 3.10+
+and `curl` (both installable from **Requirements**), and FUSE for direct
+mounting. X11/Wayland and audio libraries remain host-supplied.
 
 The beta Requirements page includes a dependency manager with per-component
 Install, Update and Repair actions, Install All Required, optional components,

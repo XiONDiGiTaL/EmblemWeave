@@ -4,9 +4,12 @@
 
 The AppImage carries the same application as the backup tarball: the launcher, the native engine and
 its sources, shader tools, offline wheels, desktop metadata and `recomplauncher.json`. The AppDir
-layout puts the launcher at `usr/bin/emblemweave` and `AppRun` at the root, finds the engine from
-`APPDIR` (never from `APPIMAGE`), keeps every link relative, and bundles only the X11 keyboard
-runtime libraries beside the host's graphics and audio drivers.
+layout puts the launcher at `usr/bin/emblemweave` and `AppRun` at the root. `AppRun` resolves its own
+folder (including through a symlink), ignores `APPDIR`/`OWD`/`ARGV0`/`LD_LIBRARY_PATH`/`APPIMAGE` inherited
+from a parent AppImage, finds the engine from its own folder (never from `APPIMAGE`), records the real
+AppImage file path for the desktop entry and self-update guard, then removes `APPIMAGE` so no temporary
+mount path is used for data. Every link is relative, and only the X11 keyboard runtime libraries are
+bundled beside the host's graphics and audio drivers.
 
   python3 tools/package_linux.py --native --stage-only \\
       --version 0.1.48-beta.1 --launcher target/release/EmblemWeave \\
@@ -56,6 +59,9 @@ UPDATE_INFORMATION = (
     "EmblemWeave-*-x86_64.AppImage.zsync"
 )
 ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
+# The launcher is packed for Ubuntu 22.04 and newer (glibc 2.35). A launcher linked on a newer build host
+# passes the host-only checks but fails on that baseline, so refuse it before packing.
+GLIBC_BASELINE = (2, 35)
 # No host runtime library travels inside the AppImage. The launcher does not link libstdc++, and a
 # libstdc++ from the build host needs a newer glibc (GLIBC_2.38), which makes the host's Mesa software
 # driver fail to load on Ubuntu 22.04 (glibc 2.35). The engine is built for Ubuntu 22.04 and needs at most
@@ -78,22 +84,40 @@ RUNTIME_LIBS = (
 APPRUN = """#!/bin/sh
 # EmblemWeave AppRun. Runs from a mounted AppImage and from an unpacked, moved folder.
 set -eu
-SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-APPDIR="${APPDIR:-$SELF_DIR}"
+# Follow a symlink to AppRun so an unpacked AppDir works when started through a link in PATH.
+SELF=$(readlink -f -- "$0" 2>/dev/null || printf '%s\\n' "$0")
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd -P)
+# A mounted type-2 runtime sets APPDIR to its mount point before it starts this script. Keep that value only
+# long enough to compare it with this script's own folder: never trust an APPDIR, OWD or APPIMAGE inherited
+# from another AppImage or a parent launcher. An unpacked AppDir has no AppImage of its own even when it is
+# started from a terminal inside one.
+RUNTIME_APPDIR="${APPDIR:-}"
+RUNTIME_DIR=""
+if [ -n "$RUNTIME_APPDIR" ]; then
+  RUNTIME_DIR=$(CDPATH= cd -- "$RUNTIME_APPDIR" 2>/dev/null && pwd -P || true)
+fi
+APPDIR="$SELF_DIR"
 export APPDIR
-export OWD="${OWD:-$PWD}"
-export ARGV0="${ARGV0:-AppRun}"
-# The runtime sets APPIMAGE only for a mounted AppImage. Record that for the self-update guard, then remove it
-# from the app's environment: an unpacked folder has no AppImage and no mount path is ever used for data.
-if [ -n "${APPIMAGE:-}" ]; then
+OWD="$PWD"
+export OWD
+# Record a real mounted AppImage for the self-update guard and desktop entry, then remove APPIMAGE from the
+# app's environment: no mount path is ever used for data.
+if [ -n "${APPIMAGE:-}" ] && [ -n "$RUNTIME_DIR" ] && [ "$RUNTIME_DIR" = "$APPDIR" ]; then
   EMBLEMWAVE_APPIMAGE_MOUNTED=1
-  export EMBLEMWAVE_APPIMAGE_MOUNTED
+  EMBLEMWAVE_APPIMAGE_PATH="$APPIMAGE"
+  export EMBLEMWAVE_APPIMAGE_MOUNTED EMBLEMWAVE_APPIMAGE_PATH
+else
+  unset EMBLEMWAVE_APPIMAGE_MOUNTED EMBLEMWAVE_APPIMAGE_PATH
 fi
 unset APPIMAGE
+# Never inherit a parent AppImage's loader path (it can point into another mount and its trailing empty
+# entry means the current directory) or its argv[0]. Only this AppDir's bundled libraries are added.
+LD_LIBRARY_PATH="$APPDIR/usr/lib"
+export LD_LIBRARY_PATH
+ARGV0=AppRun
+export ARGV0
 PATH="$APPDIR/usr/bin:$PATH"
 export PATH
-LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export LD_LIBRARY_PATH
 EW_ENGINE="${EW_ENGINE:-$APPDIR/engine/fefw-recomp}"
 export EW_ENGINE
 exec "$APPDIR/usr/bin/emblemweave" "$@"
@@ -145,6 +169,7 @@ def build_appdir(
     with launcher.open("rb") as handle:
         if handle.read(4) != b"\x7fELF":
             fail(f"{launcher} is not an ELF executable")
+    verify_glibc_baseline(launcher)
     if not (stage / "recomplauncher.json").is_file():
         fail(f"the staged release has no recomplauncher.json at its root: {stage}")
 
@@ -260,6 +285,9 @@ def run_appimagetool(
     env = os.environ.copy()
     env["ARCH"] = "x86_64"
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    # appimagetool writes its .zsync file through OWD, not the process working directory. Keep it beside
+    # the output even when the packaging command was started from another AppImage or launcher shell.
+    env["OWD"] = str(out.parent)
     env.setdefault("SOURCE_DATE_EPOCH", "1704067200")
     zsync = out.with_name(out.name + ZSYNC_SUFFIX)
     zsync.unlink(missing_ok=True)
@@ -311,6 +339,116 @@ def elf_section(image: Path, wanted: str) -> bytes | None:
                 handle.seek(offset)
                 return handle.read(size)
     return None
+
+
+def _elf64_sections(image: Path) -> list[tuple[bytes, int, int, int, int]] | None:
+    """Return (name, type, offset, size, link) for every section of an ELF64 little-endian file."""
+    with image.open("rb") as handle:
+        header = handle.read(64)
+        if len(header) < 64 or header[:4] != b"\x7fELF" or header[4] != 2 or header[5] != 1:
+            return None
+        shoff = int.from_bytes(header[0x28:0x30], "little")
+        shentsize = int.from_bytes(header[0x3A:0x3C], "little")
+        shnum = int.from_bytes(header[0x3C:0x3E], "little")
+        shstrndx = int.from_bytes(header[0x3E:0x40], "little")
+        if shentsize < 64 or shnum == 0 or shstrndx >= shnum:
+            return None
+        raw = []
+        for index in range(shnum):
+            handle.seek(shoff + index * shentsize)
+            entry = handle.read(shentsize)
+            if len(entry) < 64:
+                return None
+            raw.append(entry)
+        strings_header = raw[shstrndx]
+        strings_off = int.from_bytes(strings_header[0x18:0x20], "little")
+        strings_size = int.from_bytes(strings_header[0x20:0x28], "little")
+        handle.seek(strings_off)
+        names = handle.read(strings_size)
+        sections = []
+        for entry in raw:
+            name_off = int.from_bytes(entry[0:4], "little")
+            end = names.find(b"\0", name_off)
+            name = names[name_off:end if end != -1 else None]
+            sections.append((
+                name,
+                int.from_bytes(entry[4:8], "little"),
+                int.from_bytes(entry[0x18:0x20], "little"),
+                int.from_bytes(entry[0x20:0x28], "little"),
+                int.from_bytes(entry[0x28:0x2C], "little"),
+            ))
+        return sections
+
+
+def elf_required_glibc_versions(image: Path) -> list[str]:
+    """Return the GLIBC_* version names in an ELF's .gnu.version_r section, sorted."""
+    sections = _elf64_sections(image)
+    if sections is None:
+        return []
+    verneed = next((s for s in sections if s[0] == b".gnu.version_r"), None)
+    if verneed is None or verneed[4] >= len(sections):
+        return []
+    strings_section = sections[verneed[4]]
+    with image.open("rb") as handle:
+        handle.seek(verneed[2])
+        data = handle.read(verneed[3])
+        handle.seek(strings_section[2])
+        strings = handle.read(strings_section[3])
+    def string_at(offset: int) -> str:
+        end = strings.find(b"\0", offset)
+        return strings[offset:end if end != -1 else len(strings)].decode("utf-8", "replace")
+    found: set[str] = set()
+    offset = 0
+    while offset + 16 <= len(data):
+        count = int.from_bytes(data[offset + 2:offset + 4], "little")
+        aux = int.from_bytes(data[offset + 8:offset + 12], "little")
+        next_need = int.from_bytes(data[offset + 12:offset + 16], "little")
+        aux_offset = offset + aux
+        for _ in range(count):
+            if aux_offset + 16 > len(data):
+                break
+            name_offset = int.from_bytes(data[aux_offset + 8:aux_offset + 12], "little")
+            next_aux = int.from_bytes(data[aux_offset + 12:aux_offset + 16], "little")
+            name = string_at(name_offset)
+            if name.startswith("GLIBC_"):
+                found.add(name)
+            if next_aux == 0:
+                break
+            aux_offset += next_aux
+        if next_need == 0:
+            break
+        offset += next_need
+    return sorted(found)
+
+
+def glibc_version_tuple(name: str) -> tuple[int, ...] | None:
+    if not name.startswith("GLIBC_"):
+        return None
+    try:
+        return tuple(int(part) for part in name[len("GLIBC_"):].split("."))
+    except ValueError:
+        return None
+
+
+def verify_glibc_baseline(launcher: Path, baseline: tuple[int, ...] = GLIBC_BASELINE) -> list[str]:
+    """Refuse a launcher whose .gnu.version_r needs glibc newer than the documented baseline."""
+    versions = elf_required_glibc_versions(launcher)
+    too_new = []
+    for name in versions:
+        if name.startswith("GLIBC_ABI_"):
+            too_new.append(name)
+            continue
+        version = glibc_version_tuple(name)
+        if version is not None and version > baseline:
+            too_new.append(name)
+    if too_new:
+        want = ".".join(str(part) for part in baseline)
+        fail(
+            f"{launcher.name} requires glibc symbols newer than {want}: {', '.join(too_new)}. "
+            "Rebuild the launcher against the Debian bullseye glibc 2.31 sysroot with clang and lld "
+            "before packing the AppImage."
+        )
+    return versions
 
 
 def verify_update_information(image: Path, expected: str) -> None:

@@ -29,43 +29,103 @@ pub const STAMP: &str = "ew-build-commit:";
 
 /// The environment variable `AppRun` sets before it clears `APPIMAGE` when the AppImage runtime started it.
 pub const APPIMAGE_MOUNT_MARKER: &str = "EMBLEMWAVE_APPIMAGE_MOUNTED";
+/// The AppImage file `AppRun` records for a real mounted start. It gives the desktop entry the stable path to
+/// launch and never points into the temporary mount.
+pub const APPIMAGE_PATH_ENV: &str = "EMBLEMWAVE_APPIMAGE_PATH";
+
+/// Whether `current_exe` is inside the mount folder named by `APPDIR`. A stale `APPIMAGE` from a parent
+/// AppImage must not mark an ordinary tarball launcher as mounted, so the environment name alone is not
+/// enough: the running executable must actually live under that mount.
+fn exe_inside_appdir(
+    get: &dyn Fn(&str) -> Option<String>,
+    current_exe: Option<&Path>,
+) -> bool {
+    let Some(appdir) = get("APPDIR").filter(|v| !v.trim().is_empty()) else {
+        return false;
+    };
+    let Some(exe) = current_exe else {
+        return false;
+    };
+    let appdir = PathBuf::from(appdir);
+    let appdir = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    exe.starts_with(&appdir)
+}
 
 /// Whether the environment says this copy was started from a mounted AppImage: either the runtime's own
 /// `APPIMAGE` (a launcher started without our `AppRun`) or the marker our `AppRun` records before it clears
-/// `APPIMAGE`. The mount is read-only and gets a new path every start, so this copy cannot replace itself.
-fn appimage_mount_marked(get: &dyn Fn(&str) -> Option<String>) -> bool {
-    ["APPIMAGE", APPIMAGE_MOUNT_MARKER]
+/// `APPIMAGE`, and the running executable is inside `APPDIR` rather than an ordinary install that inherited a
+/// stale environment from a parent AppImage. The mount is read-only and gets a new path every start, so this
+/// copy cannot replace itself.
+fn appimage_mount_marked_for(
+    get: &dyn Fn(&str) -> Option<String>,
+    current_exe: Option<&Path>,
+) -> bool {
+    let named = ["APPIMAGE", APPIMAGE_MOUNT_MARKER]
         .iter()
-        .any(|name| get(name).is_some_and(|v| !v.is_empty()))
+        .any(|name| get(name).is_some_and(|v| !v.is_empty()));
+    named && exe_inside_appdir(get, current_exe)
 }
 
 pub fn running_appimage() -> bool {
-    appimage_mount_marked(&|name| std::env::var(name).ok())
+    let exe = current_exe();
+    appimage_mount_marked_for(&|name| std::env::var(name).ok(), exe.as_deref())
+}
+
+/// The real AppImage file from a mounted start, when `AppRun` recorded it and it still exists. A path inside the
+/// temporary mount is never returned because `AppRun` only records the runtime's `APPIMAGE` file path.
+fn appimage_path_from(get: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let value = get(APPIMAGE_PATH_ENV)?;
+    if value.trim().is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(value);
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    path.is_file().then_some(path)
 }
 
 /// Whether `exe` is the launcher inside an unpacked AppDir: `<root>/usr/bin/emblemweave` with `AppRun` and
 /// `recomplauncher.json` beside the AppDir root. Such a copy is part of an AppImage folder and must be updated by
 /// replacing the package (or by RecompLauncher), not by the archive updater, which expects the tarball layout.
 fn appdir_launcher_layout(exe: &Path) -> bool {
-    let Some(bin_dir) = exe.parent() else {
-        return false;
-    };
-    let Some(usr_dir) = bin_dir.parent() else {
-        return false;
-    };
-    let Some(root) = usr_dir.parent() else {
-        return false;
-    };
-    bin_dir.file_name().is_some_and(|n| n == "bin")
-        && usr_dir.file_name().is_some_and(|n| n == "usr")
-        && root.join("AppRun").is_file()
-        && root.join("recomplauncher.json").is_file()
+    crate::platform::appdir_root_from_launcher(exe).is_some()
 }
 
 pub fn unpacked_appimage_layout() -> bool {
     std::env::current_exe()
         .ok()
         .is_some_and(|exe| appdir_launcher_layout(&exe))
+}
+
+/// The path a desktop entry should launch for this copy: the AppImage file itself for a mounted start, `AppRun`
+/// for an unpacked AppDir, or the executable for an ordinary folder install. A mounted start without a usable
+/// recorded AppImage path returns `None`, because a temporary mount path would stop working after the first close.
+fn launcher_desktop_target_from(
+    env: &dyn Fn(&str) -> Option<String>,
+    current_exe: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mount_marked = appimage_mount_marked_for(env, current_exe.as_deref());
+    if mount_marked && env(APPIMAGE_PATH_ENV).is_some_and(|value| !value.trim().is_empty()) {
+        // A recorded AppImage path is authoritative for a real mounted start: if the file was moved or deleted,
+        // skip the desktop entry rather than falling back to a path inside the temporary mount or package.
+        return appimage_path_from(env);
+    }
+    if mount_marked {
+        return None;
+    }
+    let exe = current_exe?;
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    if let Some(root) = crate::platform::appdir_root_from_launcher(&exe) {
+        return Some(root.join("AppRun"));
+    }
+    Some(exe)
+}
+
+pub(crate) fn launcher_desktop_target() -> Option<PathBuf> {
+    launcher_desktop_target_from(
+        &|name| std::env::var(name).ok(),
+        std::env::current_exe().ok(),
+    )
 }
 
 /// Whether this launcher can install a release itself. Windows downloads a zip and swaps the executable after it exits;
@@ -78,9 +138,9 @@ pub fn install_supported() -> bool {
 
 /// What the card says where [`install_supported`] is false.
 pub const INSTALL_UNAVAILABLE: &str =
-    "This copy cannot replace itself. A mounted AppImage and an unpacked AppDir are replaced by updating the package \
-     or through RecompLauncher: download the new AppImage or archive from the releases page and unpack it over this \
-     copy; your data and saves are kept.";
+    "This copy cannot replace itself. Replace a mounted AppImage with the new AppImage file (or use an \
+     AppImageUpdate-compatible tool with the published .zsync file), and update an unpacked AppDir by replacing its \
+     folder or through RecompLauncher. Your data and saves are kept.";
 
 /// One file attached to a release, with the size and SHA-256 GitHub records for it when the response carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,7 +392,7 @@ pub(crate) fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
     command.args(["-w", "\n%{http_code}", url]);
     let out = hidden(&mut command)
         .output()
-        .map_err(|e| format!("running curl: {e}"))?;
+        .map_err(|e| curl_launch_error(&e))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if err.contains("Maximum file size exceeded") || err.contains("(63)") {
@@ -917,7 +977,7 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     .arg(&archive)
     .arg(url)
     .output()
-    .map_err(|e| format!("running curl: {e}"))?;
+    .map_err(|e| curl_launch_error(&e))?;
     if !out.status.success() {
         return Err(format!(
             "the download failed: {}",
@@ -1401,6 +1461,14 @@ fn loopback_http(url: &str) -> bool {
         .is_some_and(|rest| rest.starts_with("127.0.0.1:") || rest.starts_with("localhost:"))
 }
 
+fn curl_launch_error(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        "curl is required for updates and downloads, but it was not found on PATH. Install curl with your package manager, then try again (running curl: no such file)".into()
+    } else {
+        format!("running curl: {e}")
+    }
+}
+
 /// A note the swap script leaves when it cannot replace the launcher; the next start shows it instead of failing silently.
 fn failure_marker() -> Option<PathBuf> {
     crate::config::Config::dir().map(|d| d.join("update-failed.txt"))
@@ -1479,21 +1547,116 @@ mod tests {
     }
 
     #[test]
-    fn a_mounted_appimage_is_recognized_from_appimage_or_the_apprun_marker() {
-        let with = |name: &str, value: Option<&str>| {
-            let value = value.map(str::to_string);
-            appimage_mount_marked(&move |k| if k == name { value.clone() } else { None })
+    fn a_mounted_appimage_is_recognized_only_inside_its_own_mount() {
+        let base = std::env::temp_dir().join(format!("ew-appimage-mount-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mount = base.join("mount");
+        let bin = mount.join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let mounted_exe = bin.join("emblemweave");
+        std::fs::write(&mounted_exe, "launcher").unwrap();
+        let normal = base.join("EmblemWeave");
+        std::fs::write(&normal, "launcher").unwrap();
+        let env = |pairs: Vec<(&'static str, String)>| {
+            move |k: &str| pairs.iter().find(|(name, _)| *name == k).map(|(_, v)| v.clone())
         };
-        assert!(with(
-            "APPIMAGE",
-            Some("/tmp/.mount_EmblemAbC/EmblemWeave.AppImage")
-        ));
-        assert!(with(APPIMAGE_MOUNT_MARKER, Some("1")));
-        assert!(!with("APPIMAGE", None));
-        assert!(!with("APPIMAGE", Some("")));
-        assert!(!with(APPIMAGE_MOUNT_MARKER, Some("")));
-        let empty = |_: &str| None;
-        assert!(!appimage_mount_marked(&empty));
+        let by_appimage = env(vec![
+            ("APPDIR", mount.display().to_string()),
+            ("APPIMAGE", "/tmp/.mount_EmblemAbC/EmblemWeave.AppImage".into()),
+        ]);
+        assert!(appimage_mount_marked_for(&by_appimage, Some(&mounted_exe)));
+        let by_marker = env(vec![
+            ("APPDIR", mount.display().to_string()),
+            (APPIMAGE_MOUNT_MARKER, "1".into()),
+        ]);
+        assert!(appimage_mount_marked_for(&by_marker, Some(&mounted_exe)));
+        // An ordinary tarball launcher launched from a shell inside another AppImage inherits its
+        // APPIMAGE and APPDIR. It is not mounted and must keep its updater and desktop entry.
+        let stale_parent = env(vec![
+            ("APPDIR", "/tmp/.mount_FreebuHeDLo6".into()),
+            ("APPIMAGE", "/home/me/Downloads/Freebuff.AppImage".into()),
+            (APPIMAGE_MOUNT_MARKER, "1".into()),
+        ]);
+        assert!(!appimage_mount_marked_for(&stale_parent, Some(&normal)));
+        let no_appdir = env(vec![("APPIMAGE", "/tmp/x.AppImage".into())]);
+        assert!(!appimage_mount_marked_for(&no_appdir, Some(&mounted_exe)));
+        let empty = env(vec![]);
+        assert!(!appimage_mount_marked_for(&empty, Some(&mounted_exe)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_desktop_entry_targets_the_appimage_file_or_apprun_not_a_temporary_mount() {
+        let base = std::env::temp_dir().join(format!("ew-desktop-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let image = base.join("EmblemWeave.AppImage");
+        std::fs::write(&image, "appimage").unwrap();
+        let env = |pairs: Vec<(&'static str, String)>| {
+            move |k: &str| pairs.iter().find(|(name, _)| *name == k).map(|(_, v)| v.clone())
+        };
+        let mounted = env(vec![(
+            APPIMAGE_PATH_ENV,
+            image.display().to_string(),
+        )]);
+        assert_eq!(
+            launcher_desktop_target_from(&mounted, Some(base.join("usr/bin/emblemweave"))),
+            Some(std::fs::canonicalize(&image).unwrap()),
+            "a mounted AppImage points at the file, not the mount"
+        );
+        // A mounted start with no usable path must not write an entry pointing into the temporary mount.
+        let mounted_exe = base.join("usr/bin/emblemweave");
+        std::fs::create_dir_all(mounted_exe.parent().unwrap()).unwrap();
+        std::fs::write(&mounted_exe, "").unwrap();
+        let mount_only = env(vec![
+            ("APPDIR", base.display().to_string()),
+            (APPIMAGE_MOUNT_MARKER, "1".into()),
+        ]);
+        assert_eq!(
+            launcher_desktop_target_from(&mount_only, Some(mounted_exe)),
+            None,
+            "a temporary mount path is never written to the desktop entry"
+        );
+        let stale = env(vec![(
+            APPIMAGE_PATH_ENV,
+            base.join("gone.AppImage").display().to_string(),
+        )]);
+        assert_eq!(
+            launcher_desktop_target_from(&stale, Some(base.join("usr/bin/emblemweave"))),
+            None,
+            "a removed AppImage file is not written to the desktop entry"
+        );
+        // An unpacked AppDir launches through AppRun so moved copies and AppRun's environment setup both work.
+        let root = base.join("EmblemWeave.AppDir");
+        let bin = root.join("usr").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(root.join("AppRun"), "#!/bin/sh\n").unwrap();
+        std::fs::write(root.join("recomplauncher.json"), "{}").unwrap();
+        let empty = env(vec![]);
+        assert_eq!(
+            launcher_desktop_target_from(&empty, Some(bin.join("emblemweave"))),
+            Some(std::fs::canonicalize(root.join("AppRun")).unwrap_or(root.join("AppRun")))
+        );
+        // An ordinary folder install still launches its executable, even when it inherited a stale
+        // APPIMAGE/APPDIR from a parent AppImage shell.
+        let normal = base.join("EmblemWeave");
+        std::fs::write(&normal, "").unwrap();
+        assert_eq!(
+            launcher_desktop_target_from(&empty, Some(normal.clone())),
+            Some(std::fs::canonicalize(&normal).unwrap())
+        );
+        let stale_parent = env(vec![
+            ("APPDIR", "/tmp/.mount_FreebuHeDLo6".into()),
+            ("APPIMAGE", "/home/me/Downloads/Freebuff.AppImage".into()),
+            (APPIMAGE_MOUNT_MARKER, "1".into()),
+            ("EMBLEMWAVE_APPIMAGE_PATH", "/bogus/EmblemWeave.AppImage".into()),
+        ]);
+        assert_eq!(
+            launcher_desktop_target_from(&stale_parent, Some(normal.clone())),
+            Some(std::fs::canonicalize(&normal).unwrap()),
+            "stale parent AppImage variables must not suppress an ordinary install's desktop entry"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

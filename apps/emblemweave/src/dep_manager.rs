@@ -28,6 +28,7 @@ const PY_PACKAGES: [&str; 4] = ["capstone", "lz4", "zbic", "zstandard"];
 const ARCH_API: &str = "https://archlinux.org/packages/extra/x86_64/spirv-tools/json/";
 const ARCH_MIRROR: &str = "https://geo.mirror.pkgbuild.com";
 const USER_AGENT: &str = concat!("EmblemWeave/", env!("CARGO_PKG_VERSION"));
+const CURL_MISSING: &str = "curl is required for downloads and updates, but it was not found on PATH. Install curl with your package manager (the Dependencies page can do this), then try again.";
 
 // ---------------------------------------------------------------------------
 // Inventory
@@ -145,9 +146,10 @@ impl Row {
     }
 }
 
-const ORDER: [&str; 15] = [
+const ORDER: [&str; 16] = [
     "python",
     "python-packages",
+    "curl",
     "spirv-tools",
     "shader-translator",
     "vulkan-loader",
@@ -180,6 +182,14 @@ fn dep_def(id: &str) -> Option<Dep> {
             "Needed for shader preparation and native builds.",
             None,
             InstallKind::Managed,
+        ),
+        "curl" => (
+            "curl",
+            "Transfers HTTPS downloads for updates, mods, shader tools and the Vulkan layer.",
+            Need::Required,
+            "Needed for downloads and updates; most desktop Linux systems include it.",
+            None,
+            InstallKind::System,
         ),
         "spirv-tools" => (
             "spirv-val (SPIRV-Tools)",
@@ -1566,6 +1576,9 @@ fn fetch_text(url: &str, timeout: u64) -> Result<String, String> {
     if !url.starts_with("https://") {
         return Err("the request address is not an HTTPS URL".into());
     }
+    if find_program("curl").is_none() {
+        return Err(CURL_MISSING.into());
+    }
     let max = timeout.to_string();
     let out = run_program(
         Path::new("curl"),
@@ -1619,6 +1632,9 @@ fn download_with_progress(
 ) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err(format!("{label}: the download address is not an HTTPS URL"));
+    }
+    if find_program("curl").is_none() {
+        return Err(format!("{label}: {CURL_MISSING}"));
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| io_err("creating the download folder", e))?;
@@ -2762,6 +2778,7 @@ fn detect(id: &str, online: bool) -> Status {
     match id {
         "python" => detect_python(),
         "python-packages" => detect_python_packages(),
+        "curl" => tool_version(&["curl"], &["--version"], None),
         "spirv-tools" => detect_spirv(online),
         "shader-translator" => detect_shader_translator(),
         "vulkan-loader" => detect_vulkan_loader(),
@@ -3026,6 +3043,7 @@ fn package_names(id: &str, family: Family) -> &'static [&'static str] {
         ("cmake", _) => &["cmake"],
         ("ninja", Family::Debian | Family::Fedora) => &["ninja-build"],
         ("ninja", _) => &["ninja"],
+        ("curl", _) => &["curl"],
         _ => &[],
     }
 }
@@ -3987,6 +4005,9 @@ mod tests {
             dep_def("spirv-tools").unwrap().install,
             InstallKind::Managed
         );
+        assert_eq!(dep_def("curl").unwrap().need, Need::Required);
+        assert_eq!(dep_def("curl").unwrap().install, InstallKind::System);
+        assert_eq!(package_names("curl", Family::Debian), &["curl"]);
         assert_eq!(dep_def("clang").unwrap().need, Need::Conditional);
         assert_eq!(
             dep_def("vulkan-validation-layer").unwrap().need,

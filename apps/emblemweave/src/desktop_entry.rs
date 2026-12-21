@@ -1,10 +1,12 @@
 //! The launcher's own desktop entry and icons, installed for the current user on first run.
 //!
-//! A folder install has no package manager to place a `.desktop` file, so KDE and GNOME have
-//! nothing to match the running window against and draw a generic icon in the taskbar. This module
-//! writes the entry and the hicolor icons into `$XDG_DATA_HOME` (usually `~/.local/share`) the
-//! first time the window opens, and again whenever the installed entry points at a different copy
-//! of the launcher, so a moved folder repairs itself.
+//! A folder install, a mounted AppImage and an unpacked AppImage folder have no package manager
+//! to place a `.desktop` file, so KDE and GNOME have nothing to match the running window against
+//! and draw a generic icon in the taskbar. This module writes the entry and the hicolor icons into
+//! `$XDG_DATA_HOME` (usually `~/.local/share`) the first time the window opens, and again whenever
+//! the installed entry points at a different copy of the launcher. A mounted AppImage's entry
+//! points at the AppImage file itself, not at its temporary mount path; an unpacked AppImage folder's
+//! entry points at its `AppRun`.
 //!
 //! It never fails a start: a read-only home or a missing cache tool only prints one line. The
 //! entry and the icons are compiled in, so this works from a bare folder with no files beside the
@@ -65,20 +67,15 @@ pub fn ensure_installed() {}
 
 #[cfg(target_os = "linux")]
 fn install() -> Result<(), String> {
-    // A mounted AppImage is read-only and gets a new mount path every run, so an entry pointing at it would break
-    // after the first close. An unpacked AppDir is updated by replacing the package and keeps `Exec=emblemweave`
-    // on PATH through AppRun, so it also leaves desktop entries alone. RecompLauncher manages its own shortcuts.
-    if crate::updater::running_appimage() || crate::updater::unpacked_appimage_layout() {
-        return Ok(());
-    }
+    // RecompLauncher manages its own shortcuts.
     if std::env::var("RECOMPLAUNCHER").is_ok_and(|v| v.trim() == "1") {
         return Ok(());
     }
-    let exe =
-        std::env::current_exe().map_err(|e| format!("finding this copy of the launcher: {e}"))?;
-    // A symlink in `~/.local/bin` should point the entry at the real file, so moving the link does
-    // not break the icon.
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    // A mounted AppImage points at its file (never the temporary mount); an unpacked AppDir points at
+    // AppRun; an ordinary folder install points at the executable.
+    let Some(exe) = crate::updater::launcher_desktop_target() else {
+        return Ok(());
+    };
     let data = data_home()?;
     let entry = data.join("applications/emblemweave.desktop");
     let wanted = entry_text(&exe);
@@ -111,29 +108,51 @@ fn install() -> Result<(), String> {
     Ok(())
 }
 
+/// Quote one `Exec` argument the way the desktop entry specification asks: double quotes with two
+/// backslashes before `"`, `` ` `` and `$`, four backslashes for a literal `\`, and `%` written as `%%`
+/// so it is not read as a field code. The file's own string escaping runs before `Exec` quoting, so a
+/// single backslash at each level becomes two in the file and a literal backslash becomes four.
+#[cfg(target_os = "linux")]
+fn quote_exec_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 2);
+    out.push('"');
+    for c in path.chars() {
+        match c {
+            '\\' => out.push_str("\\\\\\\\"),
+            '"' | '`' | '$' => {
+                out.push_str("\\\\");
+                out.push(c);
+            }
+            '%' => out.push_str("%%"),
+            '\n' | '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// The entry with this copy's path in `Exec` and `TryExec`. The arguments the entry passes (`%U`)
-/// stay, and a path with a space is quoted the way the desktop entry spec asks.
+/// stay. `Exec` is always quoted so spaces, tabs and shell-special characters remain one argument; `TryExec`
+/// is a plain path, not an `Exec` command line, so it is written verbatim.
 #[cfg(target_os = "linux")]
 fn entry_text(exe: &Path) -> String {
     let path = exe.display().to_string();
-    let quoted = if path.contains(' ') {
-        format!("\"{path}\"")
-    } else {
-        path
-    };
-    let mut out = String::with_capacity(DESKTOP_ENTRY.len() + quoted.len() * 2);
+    let exec = quote_exec_path(&path);
+    let try_exec = path.replace(['\n', '\r'], "");
+    let mut out = String::with_capacity(DESKTOP_ENTRY.len() + exec.len() * 2);
     for line in DESKTOP_ENTRY.lines() {
         if let Some(rest) = line.strip_prefix("Exec=") {
             let args = rest.split_once(' ').map(|(_, a)| a).unwrap_or("");
             out.push_str("Exec=");
-            out.push_str(&quoted);
+            out.push_str(&exec);
             if !args.is_empty() {
                 out.push(' ');
                 out.push_str(args);
             }
         } else if line.starts_with("TryExec=") {
             out.push_str("TryExec=");
-            out.push_str(&quoted);
+            out.push_str(&try_exec);
         } else {
             out.push_str(line);
         }
@@ -212,7 +231,7 @@ mod tests {
     fn the_entry_runs_this_copy_and_keeps_the_arguments() {
         let text = entry_text(Path::new("/opt/EmblemWeave/EmblemWeave"));
         assert!(
-            text.contains("Exec=/opt/EmblemWeave/EmblemWeave %U"),
+            text.contains("Exec=\"/opt/EmblemWeave/EmblemWeave\" %U"),
             "{text}"
         );
         assert!(
@@ -224,11 +243,35 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_a_space_is_quoted() {
+    fn a_path_with_a_space_is_quoted_and_try_exec_stays_a_plain_path() {
         let text = entry_text(Path::new("/home/me/My Games/EmblemWeave"));
         assert!(
             text.contains("Exec=\"/home/me/My Games/EmblemWeave\" %U"),
             "{text}"
+        );
+        assert!(
+            text.contains("TryExec=/home/me/My Games/EmblemWeave\n"),
+            "{text}"
+        );
+        assert!(!text.contains("TryExec=\""), "{text}");
+    }
+
+    #[test]
+    fn special_characters_in_the_launch_path_are_escaped_for_exec() {
+        let text = entry_text(Path::new("/home/me/100%/$Games/\"Weave\"\\bin"));
+        assert!(
+            text.contains(
+                "Exec=\"/home/me/100%%/\\\\$Games/\\\\\"Weave\\\\\"\\\\\\\\bin\" %U"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("TryExec=/home/me/100%/$Games/\"Weave\"\\bin\n"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Exec=\"/home/me/100%%/\\$Games"),
+            "Exec must use the string-level escape before the quoting escape: {text}"
         );
     }
 

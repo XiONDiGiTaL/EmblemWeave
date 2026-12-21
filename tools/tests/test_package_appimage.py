@@ -58,12 +58,18 @@ class AppDirTests(unittest.TestCase):
         text = apprun.read_text(encoding="utf-8")
         self.assertIn('unset APPIMAGE', text)
         self.assertIn('EMBLEMWAVE_APPIMAGE_MOUNTED=1', text)
-        self.assertIn('APPDIR="${APPDIR:-$SELF_DIR}"', text)
-        self.assertIn('OWD="${OWD:-$PWD}"', text)
-        self.assertIn('ARGV0="${ARGV0:-AppRun}"', text)
+        self.assertIn('SELF=$(readlink -f -- "$0"', text)
+        self.assertIn('RUNTIME_APPDIR="${APPDIR:-}"', text)
+        self.assertIn('APPDIR="$SELF_DIR"', text)
+        self.assertIn('OWD="$PWD"', text)
+        self.assertIn('ARGV0=AppRun', text)
+        self.assertNotIn('ARGV0="${ARGV0:-AppRun}"', text)
+        self.assertNotIn('APPDIR="${APPDIR:-$SELF_DIR}"', text)
+        self.assertNotIn('OWD="${OWD:-$PWD}"', text)
         self.assertIn('exec "$APPDIR/usr/bin/emblemweave" "$@"', text)
         self.assertIn("exec", text)
-        self.assertIn('LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"', text)
+        self.assertIn('LD_LIBRARY_PATH="$APPDIR/usr/lib"', text)
+        self.assertNotIn('$APPDIR/usr/lib${LD_LIBRARY_PATH', text)
         self.assertNotIn("x86_64-linux-gnu", text)
         self.assertTrue((self.appdir / "recomplauncher.json").is_file())
         self.assertTrue((self.appdir / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").is_file())
@@ -79,21 +85,71 @@ class AppDirTests(unittest.TestCase):
         pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
         launcher = self.appdir / "usr" / "bin" / "emblemweave"
         launcher.write_text(
-            '#!/bin/sh\nprintf "%s|%s|%s|%s|%s\\n" "${APPIMAGE-unset}" "${EMBLEMWAVE_APPIMAGE_MOUNTED-unset}" "$APPDIR" "$OWD" "$ARGV0"\n',
+            '#!/bin/sh\nprintf "%s|%s|%s|%s|%s|%s|%s\\n" "${APPIMAGE-unset}" "${EMBLEMWAVE_APPIMAGE_MOUNTED-unset}" "${EMBLEMWAVE_APPIMAGE_PATH-unset}" "$APPDIR" "$OWD" "$ARGV0" "${LD_LIBRARY_PATH-unset}"\n',
             encoding="utf-8",
         )
         launcher.chmod(0o755)
         other = self.root / "somewhere-else"
         other.mkdir()
-        clean = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "EMBLEMWAVE_APPIMAGE_MOUNTED", "APPDIR", "OWD", "ARGV0")}
-        mounted = dict(clean, APPIMAGE="/tmp/.mount_EmblemX/EmblemWeave.AppImage")
+        clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in (
+                "APPIMAGE",
+                "EMBLEMWAVE_APPIMAGE_MOUNTED",
+                "EMBLEMWAVE_APPIMAGE_PATH",
+                "APPDIR",
+                "OWD",
+                "ARGV0",
+                "LD_LIBRARY_PATH",
+            )
+        }
+        # A mounted runtime sets APPDIR to this mount and APPIMAGE to the file it mounted, but a terminal
+        # inside another AppImage can add a stale LD_LIBRARY_PATH and ARGV0. AppRun must reset both.
+        image = "/home/me/Downloads/EmblemWeave.AppImage"
+        mounted = dict(
+            clean,
+            APPDIR=str(self.appdir),
+            APPIMAGE=image,
+            ARGV0="/tmp/.mount_FreebuHeDLo6/Freebuff.AppImage",
+            LD_LIBRARY_PATH="/tmp/.mount_FreebuHeDLo6/usr/lib:",
+        )
         done = subprocess.run([str(self.appdir / "AppRun")], cwd=other, env=mounted, text=True, capture_output=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.strip(), f"unset|1|{self.appdir}|{other}|AppRun")
-        unpacked = {k: v for k, v in clean.items() if k not in ("APPIMAGE", "EMBLEMWAVE_APPIMAGE_MOUNTED")}
+        self.assertEqual(done.stdout.strip(), f"unset|1|{image}|{self.appdir}|{other}|AppRun|{self.appdir}/usr/lib")
+        # An unpacked AppDir inherits stale variables when it is started from inside another AppImage
+        # (or from a terminal left over from one). None of them may leak into the app.
+        unpacked = dict(
+            clean,
+            APPDIR="/tmp/.mount_FreebuHeDLo6",
+            APPIMAGE="/home/me/Downloads/Freebuff.AppImage",
+            OWD="/home/me/Downloads",
+            ARGV0="/home/me/Downloads/Freebuff.AppImage",
+            LD_LIBRARY_PATH="/tmp/.mount_FreebuHeDLo6/usr/lib:",
+            EMBLEMWAVE_APPIMAGE_MOUNTED="1",
+            EMBLEMWAVE_APPIMAGE_PATH="/bogus/EmblemWeave.AppImage",
+        )
         done = subprocess.run([str(self.appdir / "AppRun")], cwd=other, env=unpacked, text=True, capture_output=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.strip(), f"unset|unset|{self.appdir}|{other}|AppRun")
+        self.assertEqual(done.stdout.strip(), f"unset|unset|unset|{self.appdir}|{other}|AppRun|{self.appdir}/usr/lib")
+
+    @unittest.skipIf(os.name == "nt", "symlinks are not available to unprivileged Windows test accounts")
+    def test_apprun_started_through_a_symlink_finds_its_own_appdir(self):
+        pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        launcher = self.appdir / "usr" / "bin" / "emblemweave"
+        launcher.write_text('#!/bin/sh\nprintf "%s|%s\\n" "$APPDIR" "$OWD"\n', encoding="utf-8")
+        launcher.chmod(0o755)
+        other = self.root / "somewhere-else"
+        other.mkdir()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        link = bin_dir / "emblemweave"
+        link.symlink_to(self.appdir / "AppRun")
+        clean = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "EMBLEMWAVE_APPIMAGE_MOUNTED", "EMBLEMWAVE_APPIMAGE_PATH", "APPDIR", "OWD", "ARGV0", "LD_LIBRARY_PATH")}
+        done = subprocess.run([str(link)], cwd=other, env=clean, text=True, capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), f"{self.appdir}|{other}")
 
     def test_desktop_entry_names_the_binary_apprun_puts_on_path(self):
         pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
@@ -211,11 +267,12 @@ class UpdateInformationTests(unittest.TestCase):
             "#!/bin/sh\n"
             "printf '%s\\n' \"$@\" > \"$FAKE_TOOL_ARGS\"\n"
             "printf '%s' \"$PWD\" > \"$FAKE_TOOL_CWD\"\n"
+            "printf '%s' \"$OWD\" > \"$FAKE_TOOL_OWD\"\n"
             "for last do :; done\n"
             "printf 'fake-appimage' > \"$last\"\n"
             "case \" $* \" in *\" -u \"*)\n"
             "  if [ \"${FAKE_SKIP_ZSYNC:-0}\" != 1 ]; then\n"
-            "    printf 'zsync: 0.6.6\\nFilename: %s\\n' \"$(basename \"$last\")\" > \"$(basename \"$last\").zsync\"\n"
+            "    printf 'zsync: 0.6.6\\nFilename: %s\\n' \"$(basename \"$last\")\" > \"$OWD/$(basename \"$last\").zsync\"\n"
             "  fi\n"
             ";; esac\n",
             encoding="utf-8",
@@ -230,17 +287,25 @@ class UpdateInformationTests(unittest.TestCase):
         out = out_dir / "EmblemWeave-v0.1.48-beta.1-x86_64.AppImage"
         args_file = self.root / "args.txt"
         cwd_file = self.root / "cwd.txt"
+        owd_file = self.root / "owd.txt"
         log = self.root / "appimagetool.log"
+        elsewhere = self.root / "another-appimage-original-cwd"
+        elsewhere.mkdir()
         env = {
             "FAKE_TOOL_ARGS": str(args_file),
             "FAKE_TOOL_CWD": str(cwd_file),
+            "FAKE_TOOL_OWD": str(owd_file),
             "FAKE_SKIP_ZSYNC": "0",
+            # appimagetool writes the zsync through OWD; an inherited value must not send it elsewhere.
+            "OWD": str(elsewhere),
         }
         with patch.dict(os.environ, env):
             zsync = pai.run_appimagetool(tool, runtime, appdir, out, log)
         self.assertEqual(zsync, out.with_name(out.name + pai.ZSYNC_SUFFIX))
         self.assertTrue(zsync.is_file())
         self.assertEqual(Path(cwd_file.read_text(encoding="utf-8")).resolve(), out_dir.resolve())
+        self.assertEqual(Path(owd_file.read_text(encoding="utf-8")).resolve(), out_dir.resolve())
+        self.assertEqual(list(elsewhere.iterdir()), [], "no sidecar may land in the caller's OWD")
         args = args_file.read_text(encoding="utf-8").splitlines()
         self.assertEqual(args[:5], ["--no-appstream", "--runtime-file", str(runtime), "-u", pai.UPDATE_INFORMATION])
         self.assertEqual(args[5:], [str(appdir), str(out)])
@@ -282,6 +347,92 @@ class UpdateInformationTests(unittest.TestCase):
         appimage = json.loads(manifest.read_text(encoding="utf-8"))["appimage"]
         self.assertNotIn("update_information", appimage)
         self.assertNotIn("zsync", appimage)
+
+
+def fake_version_elf(versions: list[str]) -> bytes:
+    """A tiny ELF64 with .dynstr and .gnu.version_r, enough for the glibc baseline reader."""
+    header_size = 64
+    section_size = 64
+    shstr = b"\0.shstrtab\0.dynstr\0.gnu.version_r\0"
+    dynstr = bytearray(b"\0")
+    name_offsets = []
+    for version in versions:
+        name_offsets.append(len(dynstr))
+        dynstr += version.encode("utf-8") + b"\0"
+    verneed = bytearray(16)
+    verneed[0:2] = (1).to_bytes(2, "little")
+    verneed[2:4] = len(versions).to_bytes(2, "little")
+    verneed[8:12] = (16).to_bytes(4, "little")
+    aux = bytearray()
+    for index, offset in enumerate(name_offsets):
+        entry = bytearray(16)
+        entry[6:8] = (index + 2).to_bytes(2, "little")
+        entry[8:12] = offset.to_bytes(4, "little")
+        entry[12:16] = (16 if index + 1 < len(name_offsets) else 0).to_bytes(4, "little")
+        aux += entry
+    verneed_bytes = bytes(verneed) + bytes(aux)
+    dynstr_offset = header_size
+    verneed_offset = dynstr_offset + len(dynstr)
+    shstr_offset = verneed_offset + len(verneed_bytes)
+    shoff = shstr_offset + len(shstr)
+    header = bytearray(header_size)
+    header[:16] = b"\x7fELF" + bytes([2, 1, 1]) + b"\0" * 9
+    header[0x28:0x30] = shoff.to_bytes(8, "little")
+    header[0x3A:0x3C] = section_size.to_bytes(2, "little")
+    header[0x3C:0x3E] = (4).to_bytes(2, "little")
+    header[0x3E:0x40] = (3).to_bytes(2, "little")
+
+    def section(name: int, kind: int, offset: int, size: int, link: int = 0) -> bytes:
+        entry = bytearray(section_size)
+        entry[0:4] = name.to_bytes(4, "little")
+        entry[4:8] = kind.to_bytes(4, "little")
+        entry[0x18:0x20] = offset.to_bytes(8, "little")
+        entry[0x20:0x28] = size.to_bytes(8, "little")
+        entry[0x28:0x2C] = link.to_bytes(4, "little")
+        return bytes(entry)
+
+    sections = (
+        bytes(section_size)
+        + section(11, 3, dynstr_offset, len(dynstr))
+        + section(19, 0x6FFFFFFE, verneed_offset, len(verneed_bytes), link=1)
+        + section(1, 3, shstr_offset, len(shstr))
+    )
+    return bytes(header) + bytes(dynstr) + verneed_bytes + shstr + sections
+
+
+class GlibcBaselineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reads_required_glibc_versions_and_accepts_the_baseline(self):
+        launcher = self.root / "EmblemWeave"
+        launcher.write_bytes(fake_version_elf(["GLIBC_2.30", "GLIBC_2.35", "GCC_3.0"]))
+        self.assertEqual(pai.elf_required_glibc_versions(launcher), ["GLIBC_2.30", "GLIBC_2.35"])
+        self.assertEqual(pai.verify_glibc_baseline(launcher), ["GLIBC_2.30", "GLIBC_2.35"])
+
+    def test_refuses_a_launcher_built_against_a_newer_glibc(self):
+        launcher = self.root / "EmblemWeave"
+        launcher.write_bytes(fake_version_elf(["GLIBC_2.30", "GLIBC_2.43"]))
+        with redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit):
+                pai.verify_glibc_baseline(launcher)
+        self.assertIn("GLIBC_2.43", err.getvalue())
+        self.assertIn("bullseye", err.getvalue())
+        launcher.write_bytes(fake_version_elf(["GLIBC_ABI_DT_RELR"]))
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                pai.verify_glibc_baseline(launcher)
+
+    def test_build_appdir_refuses_a_stage_with_a_too_new_launcher(self):
+        stage = fake_stage(self.root)
+        (stage / "EmblemWeave").write_bytes(fake_version_elf(["GLIBC_2.43"]))
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                pai.build_appdir(stage, self.root / "AppDir", "0.1.48-beta.1")
 
 
 if __name__ == "__main__":

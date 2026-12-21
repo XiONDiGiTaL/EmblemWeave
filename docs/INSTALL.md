@@ -26,7 +26,7 @@ rather than implying it was tried.
 | Two copies side by side | Supported | Sibling-discovery tests; a portable copy keeps its own settings, saves and build |
 | A non-ASCII install or game path (for example a CJK user folder) | Not verified | The code uses Windows UTF-16 paths throughout, but no test or release run exercises one. Not claimed either way |
 | Linux launcher with Windows engine through Proton | Experimental compatibility path | This is separate from native Linux gameplay. Proton/Wine play validation remains unverified; see [PROTON_VALIDATION.md](PROTON_VALIDATION.md). The Windows game engine must be built separately. |
-| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta, packaging verified | Unpacked `AppRun` and moved-folder runs are checked by `tools/package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer) and a Vulkan 1.3 driver. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
+| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta; official Linux format | AppImage layout, mounted/unpacked `AppRun` isolation and symlink runs are checked by `tools/tests/test_package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer), a Vulkan 1.3 driver and loader, Python 3.10+ and `curl`, and FUSE or the `--appimage-extract-and-run`/unpacked fallback. The first window launch registers the desktop entry and icons. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
 | Linux native package: launcher **and** native engine, no Proton, no Wine | Experimental, gameplay verified on desktop | 0.1.47 includes the native Linux engine. Arch Linux gameplay reached the opening cutscenes, character creator and tutorial battle, with audio and save round-trip evidence. This is not Steam Deck or broad cross-distribution validation. Windows-only code-mod DLLs do not load. See [Linux status](LINUX_PORT_STATUS.md). |
 | Linux launcher-only CI artifact (not a published game package) | CI-only | Used for launcher/package checks. It is not the stable Linux download and does not include the native game engine. |
 | Steam shortcut and Game Mode | Implemented, not verified | `shortcuts.vdf` parser/writer, backup and atomic replace, **Add to Steam**; no Steam Deck hardware run |
@@ -35,18 +35,21 @@ rather than implying it was tried.
 ## Install the release
 
 Download `EmblemWeave-<version>-windows-x64.zip` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases),
-unzip it anywhere and run `EmblemWeave.exe`. On Linux, the current stable package is
-`EmblemWeave-v0.1.47-linux-x64.tar.gz` (see below). The 0.1.48-beta.1 prerelease is also published as the AppImage
-`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` (or its backup `.tar.gz`); run it directly or unpack it and start
-`AppRun`. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md). A new install opens in **Standard** mode, which keeps the everyday pages in
+unzip it anywhere and run `EmblemWeave.exe`. On Linux, the official format is the AppImage:
+`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` is the current Linux prerelease (with a backup `.tar.gz`); the
+0.1.47 stable Linux download is still the older `.tar.gz` archive. Make the AppImage executable, run it directly,
+or use `--appimage-extract-and-run` when FUSE is unavailable; see [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) and
+[LINUX.md](LINUX.md). A new install opens in **Standard** mode, which keeps the everyday pages in
 front; **Appearance → Interface** switches to Advanced without moving files. Choose your game on **Game Setup**, then press
 **Build the game** on the Overview page (once; it lists any build tools you still need) and **Play**. To build the launcher
 yourself, see [docs/BUILDING.md](BUILDING.md).
 
 A release zip contains `portable.txt`, so its settings, decoded modules, mods, logs and saves start in `data` beside
 `EmblemWeave.exe`; your game folder is never written to. A copy made before portable-by-default, or one whose marker was
-removed, uses `%APPDATA%\EmblemWeave` (Windows) or `$XDG_CONFIG_HOME/EmblemWeave` (Linux) instead. The launcher's
-**About > Storage** page shows which folder is in use.
+removed, uses `%APPDATA%\EmblemWeave` (Windows) or `$XDG_CONFIG_HOME/EmblemWeave` (Linux) instead. A mounted AppImage
+and an unpacked AppImage folder always use `$XDG_CONFIG_HOME/EmblemWeave` (usually `~/.config/EmblemWeave`): they
+never write portable files inside the package, and an unpacked AppImage folder refuses new portable switches. A fresh
+backup tarball copy keeps portable-on-first-run behavior. The launcher's **About > Storage** page shows which folder is in use.
 
 When RecompLauncher starts EmblemWeave, `RECOMPLAUNCHER_DATA` names the game's `{data}` folder and takes precedence over
 portable mode: settings, saves, mods and logs go there, **About > Storage** marks it RecompLauncher-managed, and
@@ -56,20 +59,43 @@ live under `{data}\build` and `{data}\cache\sccache`; an independent install kee
 The zip and what it deliberately leaves out are listed in [PACKAGE.md](PACKAGE.md), and
 `tools/package_release.ps1` builds it reproducibly.
 
-## Install the native Linux package
+## Install on Linux (AppImage)
 
-0.1.47 publishes `EmblemWeave-v0.1.47-linux-x64.tar.gz` beside the Windows zip, and it needs no Proton and no Wine:
+The official Linux format is the x86-64 AppImage. 0.1.48-beta.1 publishes
+`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` and a backup `.tar.gz`; 0.1.47 stable remains the older Linux
+tarball until the next coordinated release.
 
-1. Download `EmblemWeave-v<version>-linux-x64.tar.gz` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases)
-   and extract it into a folder of its own.
-2. Run `./EmblemWeave`, choose your own dump on **Game Setup**, then press **Play**. The archive carries the native
-   engine, so there is no build step.
+```sh
+chmod +x EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
+./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
 
-You need a 64-bit x86 Linux system with a working Vulkan driver, plus your own dump of the game. The launcher's
-**Requirements** page checks the machine. `release-manifest-linux.json` on the release pins the archive, its hash and
-the commit it was built from, and the launcher's updater checks both before it installs a newer one.
-[LINUX.md](LINUX.md) covers the graphics and audio paths, and what is still experimental. Windows code mods cannot
-load on the native runtime; RomFS mods and `.ips` or `.pchtxt` patches do. See
+# FUSE unavailable: extract and run without mounting
+./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage --appimage-extract-and-run
+
+# Or unpack once and start AppRun from any writable folder
+./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage --appimage-extract
+mv squashfs-root ~/EmblemWeave
+~/EmblemWeave/AppRun
+```
+
+`AppRun` resolves its own folder, works through a symlink and after moving, and ignores `APPDIR`, `OWD`, `ARGV0`,
+`LD_LIBRARY_PATH` or `APPIMAGE` inherited from another AppImage or parent launcher. The first window launch registers
+the application menu entry and icons for this user: a mounted AppImage's entry launches the AppImage file itself (not
+the temporary mount), and an unpacked AppImage folder's entry launches its `AppRun`. No portable files are written
+inside an AppDir.
+
+The AppImage bundles the launcher and native engine plus the X11 keyboard libraries winit needs. It still relies on
+the host for glibc 2.35+ (Ubuntu 22.04 or newer), the Vulkan loader and a Vulkan 1.3 graphics driver, SDL3/Wayland/
+X11/audio libraries, Python 3.10+, and `curl` for downloads; **Requirements** can install missing `curl`, Python,
+SPIRV-Tools and other packages for you. You also supply your own legally obtained game dump. Choose it on
+**Game Setup**, then press **Play**; the package carries the native engine, so there is no build step. See
+[LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) for the inventory and troubleshooting.
+
+AppImages and unpacked AppImage folders do not self-update in place. Replace the AppImage file with a new download, use
+an AppImageUpdate-compatible tool with the published `.zsync` sidecar, or let RecompLauncher manage a
+RecompLauncher copy. The tarball and ordinary independent installs keep the in-place updater. The same native
+engine limits apply: Windows code mods (DLLs) cannot load; RomFS mods and `.ips` or `.pchtxt` patches do. See
+[LINUX.md](LINUX.md), [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) and
 [MOD_COMPATIBILITY.md](MOD_COMPATIBILITY.md#native-linux).
 
 ## Updating
@@ -87,6 +113,11 @@ start, so those engine sources catch up without another download.
 The launcher checks at startup; **About > Updates** can turn that off or check by hand. If a release has no Windows download,
 the update card links to its release page instead of trying to install it. A failed executable swap starts the old launcher
 and writes the reason to `logs\update.log`.
+
+On Linux, the in-place updater is for the tarball and ordinary folder installs only. A mounted AppImage or unpacked
+AppDir shows how to replace the package instead and keeps your profile data (`~/.config/EmblemWeave` or
+`$XDG_CONFIG_HOME/EmblemWeave`). Close the launcher before replacing an AppImage file or running an external
+AppImageUpdate tool.
 
 The launcher is the small part; the engine build and the fetched build tools are the expensive part, and a new release zip is
 mostly a new launcher and engine sources. There is no need to delete the old folder and start again. The exact layout,

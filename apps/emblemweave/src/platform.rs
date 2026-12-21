@@ -254,26 +254,62 @@ pub fn portable_root(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     marker.then(|| exe_dir.join("data"))
 }
 
+/// The root of an unpacked AppImage folder, when `exe_dir` is its `usr/bin`. The package root is recognized by
+/// the `AppRun` launcher and `recomplauncher.json` side by side, so a normal build folder or installed copy is
+/// not mistaken for a package. The AppImage is read-only when mounted and a moved folder stays read-only when it
+/// is not writable, so portable mode and first-run adoption must never write inside this package.
+fn appdir_root_from_exe_dir(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if exe_dir.file_name()? != "bin" {
+        return None;
+    }
+    let usr = exe_dir.parent()?;
+    if usr.file_name()? != "usr" {
+        return None;
+    }
+    let root = usr.parent()?;
+    (root.join("AppRun").is_file() && root.join("recomplauncher.json").is_file())
+        .then(|| root.to_path_buf())
+}
+
+/// The unpacked AppImage folder that owns `launcher`, or `None` for a normal launcher executable.
+pub(crate) fn appdir_root_from_launcher(
+    launcher: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    appdir_root_from_exe_dir(launcher.parent()?)
+}
+
+fn in_appdir_layout(exe_dir: &std::path::Path) -> bool {
+    appdir_root_from_exe_dir(exe_dir).is_some()
+}
+
 /// A fresh copy keeps everything in its own folder. Nothing else on the PC holds data for this launcher, so nothing moves and nothing
 /// surprises; a zip unpacked onto a stick is portable without anyone creating a marker file, which is what issue #21 asked for. A copy
-/// that sits beside an existing profile keeps using it, and the About page switches it with the button there.
+/// that sits beside an existing profile keeps using it, and the About page switches it with the button there. An unpacked AppImage
+/// folder is skipped: it is a package, not a portable copy, and its data belongs in the per-user profile or RecompLauncher's folder.
 ///
 /// Returns the folder the profile holds, when it was adopted.
 pub fn adopt_portable_on_first_run() -> Option<std::path::PathBuf> {
-    if launcher_data_from(&|k| std::env::var(k).ok()).is_some() {
-        return None;
-    }
     let exe_dir = exe_dir()?;
-    if portable_root(&exe_dir).is_some() {
+    adopt_portable_on_first_run_for(&exe_dir, &|k| std::env::var(k).ok())
+}
+
+fn adopt_portable_on_first_run_for(
+    exe_dir: &std::path::Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    if launcher_data_from(env).is_some()
+        || in_appdir_layout(exe_dir)
+        || portable_root(exe_dir).is_some()
+    {
         return None;
     }
-    let profile = data_root_from(&|k| std::env::var(k).ok())?;
+    let profile = data_root_from(env)?;
     if profile.exists() {
         return None;
     }
     // The marker is the switch; this also forgets both resolved folders, because the settings folder (and the
     // `engine.txt` in it) moves with it.
-    set_portable_marker(&exe_dir, true).ok()?;
+    set_portable_marker(exe_dir, true).ok()?;
     Some(exe_dir.join("data"))
 }
 
@@ -317,6 +353,12 @@ fn set_portable_with(
              {} directly to keep its data beside the program.",
             LAUNCHER_EXE
         ));
+    }
+    if on && in_appdir_layout(exe_dir) {
+        return Err("This is an unpacked AppImage package folder, so portable mode cannot write inside it. \
+                    Its data stays in the per-user profile or RecompLauncher's data folder; use the AppImage \
+                    file itself and replace it to update."
+            .into());
     }
     set_portable_marker(exe_dir, on)?;
     if !on {
@@ -1378,6 +1420,51 @@ mod tests {
         // The name Windows would match, whatever case the file was made in.
         assert_eq!(portable_root(&dir), Some(dir.join("data")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unpacked_appdir_keeps_its_data_out_of_the_package_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "emblemweave-appdir-portable-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("usr").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(root.join("AppRun"), b"#!/bin/sh\n").unwrap();
+        std::fs::write(root.join("recomplauncher.json"), b"{}").unwrap();
+        assert_eq!(appdir_root_from_exe_dir(&bin), Some(root.clone()));
+        assert_eq!(appdir_root_from_launcher(&bin.join("emblemweave")), Some(root.clone()));
+
+        // First run must not adopt portable storage inside the read-only package.
+        let home = root.join("home");
+        let home_text = home.to_str().unwrap().to_string();
+        let env = |k: &str| (k == "HOME").then(|| home_text.clone());
+        assert_eq!(adopt_portable_on_first_run_for(&bin, &env), None);
+        assert!(!bin.join(PORTABLE_MARKER).exists());
+        assert!(!bin.join("data").exists());
+
+        // The About button is refused and writes nothing either.
+        let err = set_portable_with(&bin, true, false, None).unwrap_err();
+        assert!(err.contains("AppImage"), "{err}");
+        assert!(!bin.join(PORTABLE_MARKER).exists());
+        assert!(!bin.join("data").exists());
+
+        // An existing marker from an older version is still honored and can be switched off.
+        std::fs::create_dir_all(bin.join("data")).unwrap();
+        std::fs::write(bin.join(PORTABLE_MARKER), b"").unwrap();
+        assert_eq!(portable_root(&bin), Some(bin.join("data")));
+        set_portable_with(&bin, false, false, None).unwrap();
+        assert!(!bin.join(PORTABLE_MARKER).exists());
+
+        // A normal folder with a missing profile still adopts portable storage on first run.
+        let normal = root.join("normal");
+        std::fs::create_dir_all(&normal).unwrap();
+        let adopted = adopt_portable_on_first_run_for(&normal, &env);
+        assert_eq!(adopted, Some(normal.join("data")));
+        assert!(normal.join(PORTABLE_MARKER).is_file());
+        assert!(normal.join("data").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

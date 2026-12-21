@@ -2042,6 +2042,19 @@ mod tests {
     use crate::updater::{Asset, Release};
     use crate::widgets::Tone;
 
+    #[test]
+    fn version_line_names_the_platform_it_was_built_for() {
+        let platform = if cfg!(windows) {
+            "windows-x64"
+        } else {
+            "linux-x64"
+        };
+        assert_eq!(
+            super::version_line(),
+            format!("EmblemWeave {} ({platform})", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
     fn release_with(tag: &str, with_asset: bool) -> Release {
         let asset = Asset {
             name: "EmblemWeave-v0.1.49-x86_64.AppImage".into(),
@@ -3596,6 +3609,15 @@ fn write_storage_probe() -> ! {
     }
 }
 
+fn version_line() -> String {
+    let platform = if cfg!(windows) {
+        "windows-x64"
+    } else {
+        "linux-x64"
+    };
+    format!("EmblemWeave {} ({platform})", env!("CARGO_PKG_VERSION"))
+}
+
 fn main() -> eframe::Result<()> {
     if std::env::args_os().len() > 1 {
         attach_parent_console();
@@ -3603,7 +3625,7 @@ fn main() -> eframe::Result<()> {
     crash::install();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("EmblemWeave {} (linux-x64)", env!("CARGO_PKG_VERSION"));
+        println!("{}", version_line());
         return Ok(());
     }
     if args.iter().any(|a| a == "--print-storage-paths") {
