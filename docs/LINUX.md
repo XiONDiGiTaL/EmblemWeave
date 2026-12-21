@@ -29,8 +29,10 @@ Proton session as native Linux execution. See
 3. Run `./EmblemWeave`.
 4. In Game Setup, select the game data you legally obtained. EmblemWeave does
    not include copyrighted game data.
-5. Open Requirements and install or repair any missing build dependencies,
-   then use Build the game and Play.
+5. Check **Requirements** and install or repair any missing dependencies.
+6. Once Game Setup finishes validating the dump, open **Overview** and press
+   **Play**. The native Linux package includes the engine. On first launch,
+   the launcher prepares the main module and shaders from your dump.
 
 The stable 0.1.47 Linux archive is the stable download. The
 [0.1.48-beta.1 prerelease](https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.48-beta.1)
