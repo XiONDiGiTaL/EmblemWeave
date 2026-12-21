@@ -2688,9 +2688,8 @@ fn finish_into(
     // A patch names the build it was made for. When this game is another
     // build, the copy is installed switched off: switching it on would only
     // make the build refuse the patch.
-    let game = crate::engine::root().and_then(|r| {
-        crate::patches::main_build_id(&r.join("game").join("dump").join("exefs").join("main"))
-    });
+    let game = crate::engine::root()
+        .and_then(|r| crate::patches::main_build_id(&crate::engine::lifted_main(&r)));
     let mut off_reason: Option<String> = None;
     let mut names = Vec::new();
     for (n, (c, partial)) in built.into_iter().enumerate() {
