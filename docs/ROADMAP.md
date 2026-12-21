@@ -26,11 +26,12 @@ of the packaged release, runtime soak work (#37, #76), mod
 compatibility/dependency declarations and build pipeline items (#128, #115)
 remain open. The older roadmap entries below are kept as historical context.
 
-## Cross-platform native runtime and parity (current phase, 2026-12-17)
+## Cross-platform native runtime and parity (current phase, 2026-12-21)
 
-The Windows runtime remains the primary production target. Native Linux is now
-a real development and gameplay target on Arch, not merely an archive or
-launcher port. The current evidence is in
+Windows remains the primary production target. Native Linux is now a real
+engine build and gameplay target on desktop Arch, not merely an archive or
+launcher port. Linux release support remains experimental pending broader
+hardware and distribution validation. The current evidence is in
 [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md); this section tracks the work
 that remains before the two environments have equivalent, dependable
 capabilities.
@@ -58,7 +59,7 @@ Implemented in source and covered at the level stated by the evidence:
 | Priority | Work | Acceptance criteria |
 |---|---|---|
 | P0 | Linux private-heap lifecycle regression | The full CTest suite passes repeatedly; repeated heap create/shutdown cycles release the exact mapping; no fixed-address reservation leaks. The fix is committed and awaits the current CI result. |
-| P0 | Cross-platform CI and release integrity | Latest `main` passes Linux runtime/launcher checks, Windows launcher and engine builds, lint, security scans, archive validation, site deployment and all configured mirrors. CI success is not a substitute for local Arch gameplay validation. |
+| P0 | Cross-platform CI and release integrity | Require current-main Linux runtime/launcher checks, Windows launcher and engine builds, lint, security scans, archive validation, site deployment and configured mirror checks. The 2026-12-21 merge commit passed Linux native build checks, launcher Rust tests, lint, security scans and configured mirror workflows; this does not establish that every release gate passed. CI success is not a substitute for local Arch gameplay validation. |
 | P1 | Audio and long-session stability (#37, #29) | Measure callback underruns, decoder stalls, memory growth, voice lifetime and frame pacing through dialogue, cutscenes and heavy scene transitions; run repeatable long-session soaks on Windows and native Linux. Do not attribute audio glitches to a 30 FPS cap without timing evidence. |
 | P1 | Native Linux mod gameplay | Build at least one source-available mod as an ELF `.so`, merge its required `.sites`, launch the native game and verify its behavior, shutdown behavior and save safety. Keep Windows DLL behavior independently tested. |
 | P1 | Trinity runtime selection verification | Payload selection now follows `engine::native_engine()`; Linux builds embed both payloads, install the active backend, remove the other owned binary and preserve checksums, rollback, settings and user files. Unit tests cover selection and layout on Windows; verify mixed native/Proton switching and a real Trinity update on a Linux desktop. |
