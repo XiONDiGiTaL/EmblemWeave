@@ -322,8 +322,10 @@ The release build is the same command at `--release`; packaging is one script. V
 cargo build -p emblemweave --release --locked --target x86_64-unknown-linux-gnu
 file target/x86_64-unknown-linux-gnu/release/EmblemWeave
 # ELF 64-bit LSB pie executable, x86-64 ... dynamically linked
+VERSION=0.1.47
 python3 tools/package_linux.py \
-  --version <version> \
+  --version "$VERSION" \
+  --native \
   --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
   --engine /path/to/engine/fefw-recomp \
   --out-dir target/pkg-linux \
@@ -332,13 +334,13 @@ python3 tools/package_linux.py \
 ```
 
 `--engine` is optional. Without it the archive is launcher-only, and CI uses that form because a public runner has no
-user dump, lifted modules or translated shader cache to package. A native `fefw` can be built on Linux from those
-inputs, but the result is not distributable. The archive always carries the
-native launcher, `LICENSE`, `README-LINUX.txt`, the docs and the upscaler presets; a `--engine` archive also carries
-the Proton Play test at `tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
+user dump, lifted modules or translated shader cache to package. A machine with those inputs can create the playable
+native package by passing both `--native` and `--engine`. The archive always carries the native launcher, `LICENSE`,
+`README-LINUX.txt`, the docs and the upscaler presets; an engine-backed archive also carries the Proton Play test at
+`tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
 
-The archive's name ends in `-launcher` on purpose: a package built here without `--engine` is not a game, and the
-release asset is named so nobody downloads it expecting one. Verified for 0.1.43 with `--engine`: 213 files in 29
+The launcher-only archive's name ends in `-launcher` on purpose: a package built here without `--engine` is not a
+game, and the artifact is named so nobody downloads it expecting one. Verified for 0.1.43 with `--engine`: 213 files in 29
 folders, 110 MB; `ldd` lists only `libc`, `libm` and `libgcc_s` with no
 unresolved entries; the launcher extracts with mode `0755`; two independent runs produced the identical SHA-256
 `976ae8cbeb552f0dc59f8a4567d2e9891e565c406dfd5e42e4a6e66bb108bf1c`, because the tar is written with a fixed
@@ -348,8 +350,8 @@ the archive loses its executable bit, which is why `pack()` sets that entry's mo
 Test the archive from a fresh extraction, never from the build folder:
 
 ```bash
-mkdir -p ~/fresh && tar -xzf EmblemWeave-v0.1.43-linux-x64-launcher.tar.gz -C ~/fresh
-~/fresh/EmblemWeave-v0.1.43-linux-x64/EmblemWeave
+mkdir -p ~/fresh && tar -xzf EmblemWeave-v0.1.47-linux-x64.tar.gz -C ~/fresh
+~/fresh/EmblemWeave-v0.1.47-linux-x64/EmblemWeave
 ```
 
 A fresh extraction adopts portable mode on first run: it writes `portable.txt` and keeps `data/` (config, logs,
