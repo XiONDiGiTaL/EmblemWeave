@@ -13,10 +13,13 @@ configuration, saves, mods, cheats and diagnostics. It does not execute the game
 | `engine/fefw-recomp/runtime` | Execution: module loader, generated-code ABI, kernel and scheduler, IPC and HLE services, memory and memory guard, NVN on Vulkan, audio (audren and host sinks), input/HID, filesystem and saves, mods, overlay and diagnostics |
 | `apps/emblemweave` | Launcher and management layer; never a second runtime |
 
-The runtime is Windows x64. The Linux launcher runs the Windows engine through Proton; there is no native
-Linux build of the shipping runtime. Runtime sessions are identified by a process session id, and crash,
-watchdog, memory-limit, snapshot and fatal reports carry that id plus a bounded ring of lifecycle
-breadcrumbs (see `engine/fefw-recomp/runtime/README.md` and `docs/CONFIG.md` there).
+The shipping runtime has native Windows x64 and Linux x86-64 builds. On Linux, the native launcher can build and
+launch the ELF game runtime directly; the separate compatibility mode can launch the Windows engine through
+Proton, `umu-run` or Wine. These are distinct execution paths and must not be described interchangeably. The
+native Linux path uses the POSIX platform backend, SDL3 and Vulkan; the Windows path retains its Win32 backend.
+Runtime sessions are identified by a process session id, and crash, watchdog, memory-limit, snapshot and fatal
+reports carry that id plus a bounded ring of lifecycle breadcrumbs (see `engine/fefw-recomp/runtime/README.md`
+and `engine/fefw-recomp/runtime/docs/CONFIG.md`).
 
 ## Research path (not shipped)
 
