@@ -203,14 +203,18 @@ custom values.
   at most 128.
 - All memory access goes through the existing heap page table checks and the runtime's guarded read/write path. No
   arbitrary memory scanning is used as a substitute for the record layout and identity checks.
-- Config, shared-state and suspension writes take a sidecar file lock, read and merge the newest file, and replace it in
-  one step through a temporary file. Reading a malformed line costs only that line.
+- Config, shared-state and suspension access uses the shared cheat-file helper on the engine side and the matching
+  Rust shared-file implementation in the launcher. Operations take a sidecar file lock, read and merge the newest
+  file, and replace it through a temporary file. This prevents launcher/engine updates from silently overwriting one
+  another; malformed input is handled at the affected line or record.
 
 ## Known limitations
 
-- **No live gameplay session in this environment**: gameplay behavior across turns, combat, animations, class changes,
-  map and chapter transitions, and save reload is not verified here. Synthetic engine tests cover the state machine and
-  memory rules, not the running game's rendering or AI.
+- **Live gameplay coverage is limited, not absent**: the 0.1.47 Windows release verification includes selected live
+  checks for Infinite HP restoration and level-action input/write behavior (see
+  [release verification](evidence/0.1.47/RELEASE_VERIFICATION.md)). Those checks do not establish complete behavior
+  across turns, combat, animations, class changes, map and chapter transitions, save reload or every current code path.
+  The latest shared-file refactor is covered by automated tests; it has not been represented as a full live gameplay pass.
 - **Runtime stat fields are not verified** in the unit record, so custom stats and most of the proposed categories are
   intentionally absent.
 - **The engine hook keeps one row per person while the original remains live**; duplicate copies come from heap walks.
