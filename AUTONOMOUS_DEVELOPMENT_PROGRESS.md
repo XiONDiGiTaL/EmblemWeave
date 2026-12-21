@@ -67,3 +67,37 @@ Rolling development log for EmblemWeave, Trinity, and AETHER work. Canonical rep
   3. Resume Issue #177 runtime validation when an isolated completed-route save and verified progression mapping are available; keep regression tests for any reproduced crash.
   4. Continue native Linux runtime inspection and open-issue triage, prioritizing crashes, save integrity, and regressions over cosmetic work; collect repeatable measurements before making any AETHER or performance claim.
   5. Consolidate shared-file read/write ownership across C++ and Rust, move contention probe scaffolding to test-support binaries, and deduplicate the LLVM setup block shared by the Windows engine jobs.
+
+## 2026-12-21 — Shared cheat-file ownership consolidation and test-support probes
+
+- **Repository:** `XiONDiGiTaL/EmblemWeave`
+- **Development areas:** Shared unit/cheat file locking, Rust workspace ownership, native runtime file ownership, contention test support, Linux CI coverage, audit follow-up.
+- **Problems identified:**
+  - Shared cheat-file formats, locking, atomic replacement and read-merge-write logic were duplicated between the Rust launcher (`cheats.rs` modules) and the C++ runtime (`units.cpp`), and C++ readers opened the shared files without the sidecar lock.
+  - Cross-process contention probes were compiled into the production `EmblemWeave` and `fefw` executables and selected by hidden CLI flags; the Linux contention job invoked those production binaries.
+  - The lazy probe/ownership follow-up from the prior increment was still listed as future work, and the C++ lock/replace helpers and Rust wrappers could drift apart.
+- **Implementation completed:**
+  - Added workspace crate `crates/ew-cheats-shared` owning `units.txt`, `units-meta.txt`, `unit-config.txt`, `suspend.txt` and `units-scan.txt`: formats, per-path in-process mutexes (to avoid self-deadlock when a `units.txt` transaction reads `unit-config.txt`), sidecar `<file>.lock`, `<file>.tmp` atomic replacement with the 20 × 5 ms Windows sharing-violation retry, read/merge/write transactions, meta writes and scan requests. The launcher's `meta`, `shared`, `unit_config`, `suspend` and `scan_request` modules are thin wrappers retaining their existing unit tests; page, playtest and suspend/meta callers use the owners.
+  - Added `engine/fefw-recomp/runtime/src/cheat_files.{h,cpp}` as the single C++ owner for shared cheat reads, writes, remove and read-merge-write transactions, sharing the lock/temp naming, per-path locking and Windows retry contract with Rust. `units.cpp` no longer defines `SharedFileLock`/`write_text_atomic` or opens shared files directly; `shared_pull`, `shared_push`, `poll_suspend`, `meta_refresh_locked`, `read_unit_config`, `config_set_switch_locked`, `poll_scan_request` and `set_suspended` route through `cheat_files`.
+  - Removed contention probe code and CLI parsing from `apps/emblemweave/src/main.rs` and `engine/fefw-recomp/game-build/fefw/src/fefw_main.cpp`. Added separate test-support binaries `ew_shared_cheats_probe` (`--cheats-dir --engine-pid --rounds --gate`) and `fefw_shared_cheats_probe` (`--ini --rounds --gate`, CMake `EXCLUDE_FROM_ALL`), both using their language's production shared-file owner.
+  - Updated `apps/emblemweave/tests/shared_cheats_processes.rs` to the probe binaries and `EW_FEFW_PROBE_BIN`/`EW_REQUIRE_FEFW_PROBE`, with diagnostics naming the probes; updated `.github/workflows/linux.yml` to build and upload `fefw_shared_cheats_probe` beside `fefw` and run the contention test against it. Updated `docs/CHEATS.md` and `EMBLEMWEEVE_CHEAT_SAVE_EDITOR_REPORT.md`.
+  - Audit follow-up: marked the C++ probe `EXCLUDE_FROM_ALL`, removed the unused `exists` argument from `cheat_files::update`, trimmed test-only wrapper re-exports behind `#[cfg(test)]`, corrected stale integration-test diagnostics, and refreshed the progress/report/ownership documentation. Untracked local files (`EMBLEMWEAVE_CANONICAL_DOCS_CORRECTION.patch`, `EMBLEMWEAVE_MIRROR_SYNCHRONIZATION_REPORT.md`, `EmblemWeave_AppImage_Catalog_PR13993_Resolution_Report.txt`) were preserved and not committed.
+- **Commits:**
+
+| Commit | Message | Summary |
+| --- | --- | --- |
+| `190a547d4bad34baa98301b522b3c428ccd9450e` | `refactor(cheats): consolidate shared cheat-file ownership and test probes` | Adds `ew-cheats-shared` and C++ `cheat_files`, routes all shared-file access through them, moves probes to test-support binaries, updates contention test/CI/docs. |
+
+- **Tests executed:**
+  - Local native runtime: `cmake --build target/engine-build/game --target fefw fefw_shared_cheats_probe -j$(nproc)` and `cmake --build target/engine-build/nxrt-tests --target nxrt_tests -j$(nproc)` succeeded; `target/engine-build/nxrt-tests/nxrt_tests units` — **12 passed, 0 failed, 0 skipped**.
+  - Local contention: `EW_FEFW_PROBE_BIN="$PWD/target/engine-build/game/fefw_shared_cheats_probe" EW_REQUIRE_FEFW_PROBE=1 cargo test -p emblemweave --test shared_cheats_processes --locked -- --nocapture` — **1 passed, 0 failed** (0.15 s after the final edits; 0.33 s before the audit cleanup).
+  - Local Rust regression: `cargo test -p emblemweave --bin EmblemWeave cheats:: --locked -- --test-threads=4` — **77 passed, 0 failed, 3 ignored** (1390 filtered out); `cargo fmt --all -- --check`, `cargo check -p emblemweave -p ew-cheats-shared --locked --bins --tests`, and `cargo clippy -p emblemweave -p ew-cheats-shared --bins --tests --locked -- -D clippy::suspicious -D clippy::perf` — **exit 0**.
+  - `git diff --check` — clean; commit author verified `XiONDiGiTaL <53795273+XiONDiGiTaL@users.noreply.github.com>`.
+- **Remaining limitations and blockers:**
+  - The Windows `fefw_shared_cheats_probe` executable and `cheat_files.cpp` Windows lock/replace branches were not built or run in this Linux environment; the existing Windows `nxrt_tests` CI job provides compile/runtime coverage for the runtime owner after push, and Linux CI now builds and exercises both probes.
+  - The Rust probe stays a package binary target for the integration test's `CARGO_BIN_EXE_` handle; release packaging copies only `EmblemWeave`, and the probe is not linked into the product executable.
+  - Prior external blockers remain: `Release validation` depends on the external Ryujinx host, and GitLab/GitGud/GitFlic/SourceCraft mirror credentials are still unavailable; Disroot mirror synchronization must be verified after pushing `main`.
+- **Next development priorities:**
+  1. Verify the pushed Linux and Windows CI runs for commit `190a547d`, including the contention job with the new probe artifact and the Windows `units` job.
+  2. Synchronize Disroot to the new `main` and report the other mirrors as blocked until credentials are configured.
+  3. Resume Issue #177 live validation when a completed-route isolated save and verified progression mapping are available.
