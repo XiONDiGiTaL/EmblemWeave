@@ -39,8 +39,8 @@ A new installation starts in **Standard** mode and follows the desktop's light o
 ## Build and play
 
 1. Choose the dump on **Game Setup** and wait for the validation line to finish.
-2. On **Overview**, press **Build the game**. The status column names the stage that is running.
-3. When the build reports ready, press **Play**. **Stop** returns to the launcher; closing the game window does the same.
+2. On Windows or when building the engine from source, press **Build the game** on **Overview** and wait for it to finish. Skip this step for the native Linux package.
+3. Press **Play**. On first launch, the native Linux package prepares the main module and shaders from your dump. **Stop** returns to the launcher; closing the game window does the same.
 4. After changing mods, code patches, the engine revision or the toolchain, the launcher marks the build stale and asks for a rebuild.
 
 The built game is under `engine\fefw-recomp\game-build\fefw\build\release\fefw.exe` in a source checkout; in a normal install the launcher owns that `engine` folder. Do not edit the built executable; change settings in the launcher or F1 instead.
