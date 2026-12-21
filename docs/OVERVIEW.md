@@ -24,7 +24,7 @@ feature as working before it is.
 
 | | |
 | --- | --- |
-| **Play natively** | Build the game from your own dump on Windows or Linux, then play with sound and cutscenes, windowed or full screen. Performance depends on the hardware, driver and settings. |
+| **Play natively** | Windows users build from their own dump. The published native Linux package already includes its ELF engine; source checkouts can build locally on either platform. Play with sound and cutscenes, windowed or full screen. Performance depends on hardware, driver and settings. |
 | **In-game enhancements** | F10 or Back + RB opens EmblemWeave's menu: pause, screenshot, restart, stop and return, display settings and cheats. F1 opens the engine's own settings overlay for graphics, performance, upscaling, pacing, audio, controls and diagnostics; see the [F1 menu guide](F1_MENU_GUIDE.md). |
 | **Saves** | Save profiles to switch between, imports saves from Switch emulators, and a save editor: gold, renown, level, experience, max HP, stat gains, classes, weapon masteries, items and spells, plus convoy quantities. Every write is validated with the game's checksums and native zstd decoder, and the untouched original is kept for restore. |
 | **Mods** | Install RomFS mods from GameBanana (browse the game's list or paste a link), a .zip, .7z or .rar archive, or a folder, and switch each on or off. Hover an installed mod to see its GameBanana thumbnail, author, description, version and page link; Trinity Core has its own first-party card. Mods are made by their authors and hosted by GameBanana; EmblemWeave does not review or host them. |
