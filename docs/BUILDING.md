@@ -16,8 +16,10 @@ cd EmblemWeave
 cargo build --release -p emblemweave
 ```
 
-The launcher is `target\release\EmblemWeave.exe`. The command-line tools are
+The Windows launcher is `target\release\EmblemWeave.exe`. The command-line tools are
 built alongside it:
+
+For a native Linux launcher build, use the target and system dependencies in [Linux build](LINUX_BUILD.md). That guide also covers the native ELF game engine and its separate `build_game.sh` workflow. The PowerShell commands below are Windows-only.
 
 ### The engine build without the extra flags
 
@@ -31,7 +33,7 @@ pwsh -NoProfile -File engine/fefw-recomp/tools/textures/scripts/fetch_third_part
 pwsh -NoProfile -File engine/fefw-recomp/game-build/scripts/build_fefw.ps1
 ```
 
-The launcher chooses the engine's compiler concurrency from the machine it is on: it leaves two logical CPUs and
+The Windows launcher chooses the engine's compiler concurrency from the machine it is on: it leaves two logical CPUs and
 2 GiB of physical memory for Windows and the launcher, then budgets 1.5 GiB per compiler. A 16 GB machine with
 8 GiB free therefore uses four jobs even if it has sixteen logical CPUs; a large desktop still reaches its CPU
 limit. Set `NX_JOBS` to an integer from 1 to 64 to override that choice for one build (for example
