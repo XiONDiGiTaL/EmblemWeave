@@ -32,6 +32,15 @@ The patch writer also refuses an NSO whose header still carries a compression
 bit (`0x87`, ZBIC or LZ4) and leaves it byte-for-byte unchanged. A compressed
 file at that point is a staging mistake, not a valid patch target.
 
+A mod may ship one well-formed patch per game build, for example an `.ips` or
+`.pchtxt` for each supported version. At build time, a patch for another build
+is skipped when the same mod also has a patch for the current build. The build
+log names each skipped file, and `patch-audit.json` records it with the status
+`skipped: for another game build`. A mod whose patches are all for another
+build is still refused, and a malformed patch always stops the build, whatever
+build it names. Another mod's matching patch does not excuse a mod that has
+none for this build.
+
 ## A damaged staging copy repairs itself
 
 The launcher copies the ExeFS out of a `.nup`, `.nsp`, `.xci` or `.nx` into its
@@ -60,7 +69,10 @@ example, both of these match an NSO whose ID starts `0123456789ABCDEF01234567`:
 0123456789ABCDEF0123456789ABCDEF01234567
 ```
 
-Any other length is rejected rather than guessed.
+A `.pchtxt` `@nsobid-` header also accepts the 64-hex form: the 40-hex ID
+followed by the 24 zero digits of the NSO header's padded build-ID field.
+Any other length, or a 64-digit value whose last 24 digits are not zero, is
+rejected rather than guessed.
 
 ## Installing
 
@@ -130,7 +142,8 @@ full-line comments beginning with `//`, `;` or `#`.
 Rules:
 
 - `@nsobid-<id>` must be the first directive and must appear once. It accepts
-  32 or 40 hex digits and must match the current `main`.
+  32 or 40 hex digits, or 64 digits with the last 24 zero (the NSO header's
+  zero padding), and must match the current `main`.
 - `@flag offset_shift <hex>` adds a signed hexadecimal shift to every later
   record offset. `0x100` converts a main address that starts after the NSO
   header to an uncompressed-NSO offset. A negative shift is accepted, but an
@@ -140,10 +153,12 @@ Rules:
 - `@enabled` and `@disabled` select whether later records are applied. A file
   whose records are all disabled is a valid no-op, not a build failure.
 - `@stop` ends the file. Records after it are not read.
-- A patch line is `<hex offset> <byte> <byte> ...`. Bytes must be exactly two
-  hex digits each; `0x` on the offset is optional. A quoted ASCII string is also
-  accepted and supports `\n`, `\r`, `\t`, `\0`, `\\`, `\"` and `\xNN`. Non-ASCII
-  characters are refused.
+- A patch line is `<hex offset> <byte> <byte> ...`. Bytes may be written as
+  two-digit hex tokens separated by spaces or joined together (`1000 A8124079`
+  is the same as `1000 A8 12 40 79`); each byte is two hex digits and a joined
+  token needs an even number of digits. `0x` on the offset is optional. A
+  quoted ASCII string is also accepted and supports `\n`, `\r`, `\t`, `\0`, `\\`,
+  `\"` and `\xNN`. Non-ASCII characters are refused.
 - `@flag` must come before the first record. `@enabled` / `@disabled` / `@stop`
   may appear between records.
 - Unknown directives, a missing build header, a line with no bytes, a malformed
@@ -200,8 +215,8 @@ was last built; the launcher cannot change that from outside.
 | “no supported patch file was found” | The `exefs/` folder has no `.ips`, `.ips32` or `.pchtxt`, or the file is not in an `exefs/` folder | Put the file directly under `mods/<mod>/exefs/`; `.bps`, `.xdelta` and other formats are not supported |
 | “the file name does not identify main's build ID or a known module” | An IPS file is named `main`, `patch`, or something else that is not 32/40 hex | Rename it to the build ID from the build log, e.g. `<40 hex>.ips` |
 | “an IPS file must be named after main's build ID” | Same as above, caught after the module check | Rename it; do not use `main.ips` |
-| “the file name names build X, but this main is Y” | The patch is for a different game version or update | Use a patch for this `main`, or build the matching dump; do not rename to hide the mismatch |
-| “the patch targets build X but this main is Y” | The `.pchtxt` header does not match | Same: use the matching patch or dump |
+| “the file name names build X, but this main is Y” | The patch is for another game build and this mod has no patch for this `main` | Add a patch for this `main`, or build the matching dump; do not rename to hide the mismatch |
+| “the patch targets build X but this main is Y” | The `.pchtxt` header is for another game build and this mod has no patch for this `main` | Same: add the matching patch or build the matching dump |
 | “writes into the NSO header” | The offset is below `0x100` | If the patch uses main addresses, add `@flag offset_shift 0x100`; otherwise fix the offset |
 | “is past the end of main” | Wrong version, wrong offset, or a truncated patch | Check the build ID and the patch's target; do not pad the file |
 | “overlap inside one patch” | Two records in one file write the same byte range | Merge them into one record or remove the duplicate |
