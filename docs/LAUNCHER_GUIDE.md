@@ -10,6 +10,8 @@ This is the short, task-first path through EmblemWeave. For every page and contr
 
 A Windows release zip is portable by default: `portable.txt` keeps settings, saves, mods and logs in `data` beside `EmblemWeave.exe`. **About > Storage** shows which folder the running copy uses, including a profile install under `%APPDATA%\EmblemWeave`. When RecompLauncher starts EmblemWeave, its `{data}` folder takes precedence and is marked RecompLauncher-managed; `--portable` refuses there.
 
+The native Linux archive uses Linux profile/XDG data-root rules; **About > Storage** shows the active location. The Windows `portable.txt` and `%APPDATA%` examples above apply to Windows installs.
+
 ## First run in five steps
 
 1. **Install the release** into a writable folder and run `EmblemWeave.exe` on Windows or `./EmblemWeave` on Linux.
