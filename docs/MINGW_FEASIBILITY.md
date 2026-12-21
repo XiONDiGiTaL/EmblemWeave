@@ -10,7 +10,7 @@ The rest of this page records the known blockers and the isolated experimental c
 validated: neither MinGW-w64 nor llvm-mingw is part of the supported toolchain, so there is no compile or gameplay
 result to claim.
 
-## What was checked
+## Compatibility review
 
 - `engine/fefw-recomp/recomp/cmake/clang-cl.cmake` and `NxRecomp.cmake`.
 - `engine/fefw-recomp/runtime/CMakeLists.txt` and `runtime/cmake/*.cmake`.

@@ -1,10 +1,10 @@
-# EmblemWeave technical feasibility report
+# EmblemWeave technical feasibility
 
 **Target:** *Fire Emblem: Fortune's Weave* (Nintendo Switch 2), Title ID `04007EF01F8AE000`, v131072
 **Goal:** a native Windows x64 build that executes the game's own code, built by [XiØN](https://github.com/XiONDiGiTaL)
-**Report date:** 8 November 2026
-**Status of this report:** every claim below was measured against the user's own dump. Numbers are reproducible with the tools in this repository.
-**Progress since:** [STATUS.md](STATUS.md). The measurements below are the ones taken for this report, and where they have moved on, STATUS.md carries the current figure.
+**Baseline date:** 8 November 2026
+**Basis:** every measurement below was taken against the user's own dump and is reproducible with the tools in this repository.
+**Current status:** [STATUS.md](STATUS.md) carries later figures where they have moved on.
 
 ---
 
@@ -106,7 +106,7 @@ Frameworks examined: N64Recomp and XenonRecomp target other ISAs (MIPS, PPC) and
 
 **Recommendation: Option C**, with the lifter and runtime built here as the reusable core.
 
-## 4. Verified progress
+## 4. Verified results
 
 | Milestone | Result |
 | --- | --- |
@@ -127,7 +127,7 @@ Frameworks examined: N64Recomp and XenonRecomp target other ISAs (MIPS, PPC) and
 5. **Threading and scheduling.** The guest's synchronisation primitives must be mapped onto the host without changing observable ordering.
 6. **No pinned C toolchain.** Verification used `zig cc` from a Python wheel; release engineering needs its own LLVM/MSVC toolchain.
 
-## 6. Milestones ahead
+## 6. Remaining work
 
 | Phase | Work | Exit criterion |
 | --- | --- | --- |

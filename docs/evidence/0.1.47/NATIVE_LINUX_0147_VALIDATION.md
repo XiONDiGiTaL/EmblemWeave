@@ -56,7 +56,7 @@ NX_BUILD=<build-dir>/build-fefw-0147 NX_JOBS=16 bash recomp/scripts/build_game.s
 * the build ran with `NX_BUILD` pointing outside the checkout, so no intermediate file lives in the repository;
 * the run below used a portable install whose `engine/fefw-recomp` is a symlink to the checkout, and whose game data
   is the dump path above, written into `data/play/fefw.ini` by the launcher;
-* the packaged archive (§5) carries no absolute path from this machine; the launcher writes `fefw.ini` itself.
+* the packaged archive (§5) carries no absolute local build path; the launcher writes `fefw.ini` itself.
 
 ## 3. Launch and run
 
