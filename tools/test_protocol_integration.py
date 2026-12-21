@@ -17,7 +17,7 @@ CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "383f148466e2b389c87db10a871931e30207ff24"
+PINNED_SHA = "c0457669e93748907bc902fae0e8959e94656413"
 EXPECTED_LABELS = {
     "crash",
     "bug",
@@ -107,25 +107,19 @@ class ProtocolIntegrationTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.config_text = CONFIG_PATH.read_text(encoding="utf-8")
         cls.workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
-        cls.push_workflow_text = PUSH_WORKFLOW_PATH.read_text(encoding="utf-8")
         cls.doc_text = DOC_PATH.read_text(encoding="utf-8")
         cls.config = parse_mapping(cls.config_text)
         cls.workflow = parse_mapping(cls.workflow_text)
-        cls.push_workflow = parse_mapping(cls.push_workflow_text)
 
     def test_action_references_are_immutable_commit_pins(self) -> None:
         uses = re.findall(r"^\s*uses:\s*(\S+)", self.workflow_text, flags=re.M)
-        push_uses = re.findall(r"^\s*uses:\s*(\S+)", self.push_workflow_text, flags=re.M)
         protocol_uses = [item for item in uses if item.startswith("XiONDiGiTaL/protocol@")]
-        push_protocol_uses = [item for item in push_uses if item.startswith("XiONDiGiTaL/protocol@")]
-        self.assertEqual(len(protocol_uses), 3, uses)
-        self.assertEqual(len(push_protocol_uses), 1, push_uses)
-        for item in protocol_uses + push_protocol_uses:
+        self.assertEqual(len(protocol_uses), 4, uses)
+        for item in protocol_uses:
             self.assertEqual(item, f"XiONDiGiTaL/protocol@{PINNED_SHA}")
-        for text in (self.workflow_text, self.push_workflow_text):
-            self.assertNotIn("@v1", text)
-            self.assertNotIn("@main", text)
-        for item in uses + push_uses:
+        self.assertNotIn("@v1", self.workflow_text)
+        self.assertNotIn("@main", self.workflow_text)
+        for item in uses:
             self.assertRegex(item, r"@[0-9a-f]{40}$", item)
 
     def test_workflow_triggers_cover_required_events_only(self) -> None:
@@ -134,24 +128,35 @@ class ProtocolIntegrationTests(unittest.TestCase):
             triggers["pull_request"]["types"],
             ["opened", "reopened", "synchronize", "ready_for_review"],
         )
+        self.assertEqual(triggers["push"], {"branches": ["main"]})
         self.assertEqual(triggers["issues"]["types"], ["opened"])
         self.assertIn("schedule", triggers)
         self.assertIn("workflow_dispatch", triggers)
         self.assertIn("review", triggers["workflow_dispatch"]["inputs"]["mode"]["options"])
         self.assertIn("intelligence", triggers["workflow_dispatch"]["inputs"]["mode"]["options"])
-        push_triggers = self.push_workflow["on"]
-        self.assertEqual(set(push_triggers), {"push"})
-        self.assertEqual(push_triggers["push"]["branches"], ["main"])
 
     def test_workflow_has_review_issues_intelligence_and_push_jobs(self) -> None:
+        self.assertFalse(PUSH_WORKFLOW_PATH.exists(), "push analysis must stay in the single protocol.yml workflow")
         jobs = self.workflow["jobs"]
-        self.assertEqual(set(jobs), {"review", "issues", "intelligence"})
-        push_jobs = self.push_workflow["jobs"]
-        self.assertEqual(set(push_jobs), {"push"})
-        self.assertEqual(push_jobs["push"]["runs-on"], "ubuntu-latest")
-        for text in (self.workflow_text, self.push_workflow_text):
-            self.assertNotIn("pull_request_target", text)
-            self.assertNotIn("actions/checkout", text)
+        self.assertEqual(set(jobs), {"review", "issues", "intelligence", "push"})
+        self.assertEqual(jobs["push"]["runs-on"], "ubuntu-latest")
+        self.assertEqual(
+            jobs["push"]["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        )
+        self.assertEqual(
+            jobs["push"]["concurrency"],
+            {"group": "protocol-push-${{ github.ref }}", "cancel-in-progress": False},
+        )
+        self.assertEqual(
+            self.workflow["concurrency"],
+            {
+                "group": "protocol-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}",
+                "cancel-in-progress": False,
+            },
+        )
+        self.assertNotIn("pull_request_target", self.workflow_text)
+        self.assertNotIn("actions/checkout", self.workflow_text)
         self.assertEqual(
             jobs["issues"]["if"],
             "github.event_name == 'issues' && github.event.action == 'opened'",
@@ -159,11 +164,10 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", self.workflow_text)
         self.assertIn("github.event.inputs.pr_number != ''", self.workflow_text)
         self.assertIn("github.event.inputs.mode == 'intelligence'", self.workflow_text)
-        self.assertIn("mode: push", self.push_workflow_text)
+        self.assertIn("mode: push", self.workflow_text)
 
     def test_top_level_and_job_permissions_are_least_privilege(self) -> None:
         self.assertEqual(self.workflow["permissions"], {})
-        self.assertEqual(self.push_workflow["permissions"], {})
         jobs = self.workflow["jobs"]
         self.assertEqual(
             jobs["review"]["permissions"],
@@ -183,12 +187,11 @@ class ProtocolIntegrationTests(unittest.TestCase):
             {"contents": "read", "pull-requests": "read", "issues": "read"},
         )
         self.assertEqual(
-            self.push_workflow["jobs"]["push"]["permissions"],
+            jobs["push"]["permissions"],
             {"contents": "read", "checks": "write"},
         )
-        for text in (self.workflow_text, self.push_workflow_text):
-            for permission in ("contents: write", "actions: write", "id-token: write", "packages: write"):
-                self.assertNotIn(permission, text)
+        for permission in ("contents: write", "actions: write", "id-token: write", "packages: write"):
+            self.assertNotIn(permission, self.workflow_text)
 
     def test_issue_configuration_never_comments_closes_or_edits_issues(self) -> None:
         issues = self.config["issues"]
@@ -203,7 +206,7 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertIs(classification["post_comment"], False)
         self.assertIs(self.config["repository_intelligence"]["publish_report"], False)
         self.assertNotIn("post_comment: true", self.config_text)
-        lowered = (self.workflow_text + self.push_workflow_text).lower()
+        lowered = self.workflow_text.lower()
         for forbidden in (
             "pull_request_target",
             "gh issue close",
@@ -289,20 +292,17 @@ class ProtocolIntegrationTests(unittest.TestCase):
 
     def test_token_and_provider_secrets_are_referenced_by_name_only(self) -> None:
         self.assertIn("github_token: ${{ github.token }}", self.workflow_text)
-        self.assertIn("github_token: ${{ github.token }}", self.push_workflow_text)
         for name in ("AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "PROTOCOL_AI_API_KEY"):
             self.assertIn(f"secrets.{name}", self.workflow_text)
-        for name in ("AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "PROTOCOL_AI_API_KEY"):
-            self.assertIn(f"secrets.{name}", self.push_workflow_text)
             self.assertIn(name, self.doc_text)
-        combined = self.workflow_text + self.push_workflow_text + self.config_text
+        combined = self.workflow_text + self.config_text
         for pattern in (r"ghp_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"sk-[A-Za-z0-9]{20,}"):
             self.assertIsNone(re.search(pattern, combined))
 
     def test_documentation_covers_operations_and_safe_testing(self) -> None:
         for phrase in (
             PINNED_SHA,
-            ".github/workflows/protocol-push.yml",
+            ".github/workflows/protocol.yml",
             "push_analysis",
             "PRØTOCOL / Push Analysis",
             "checks: write",
@@ -311,8 +311,13 @@ class ProtocolIntegrationTests(unittest.TestCase):
             "publish_report",
             "python -m unittest tools.test_protocol_integration -v",
             "does not edit, comment on, or close issues",
+            "four jobs",
+            "gh workflow run protocol.yml",
+            "fork pull requests",
+            "protocol-push-${{ github.ref }}",
         ):
             self.assertIn(phrase, self.doc_text)
+        self.assertNotIn("protocol-push.yml", self.doc_text)
 
 
 if __name__ == "__main__":
