@@ -1158,8 +1158,7 @@ fn insert_query_font(fonts: &mut FontDefinitions, key: &str, font: QueryFont) {
     let vars: Vec<([u8; 4], f32)> = font
         .synthesis
         .variation_settings()
-        .iter()
-        .map(|(tag, value)| (tag.to_be_bytes(), *value))
+        .map(|(tag, value)| (tag.to_bytes(), value))
         .collect();
     let (blob, _) = font.blob.into_raw_parts();
     let mut data = FontData::from_blob(blob, font.index);
