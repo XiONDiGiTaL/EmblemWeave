@@ -98,7 +98,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           # Same packager and required configure check as the release workflow. The
           # artifact under target/pkg is the real zip, not a synthetic fixture.
-          pwsh -NoProfile -File tools/package_release.ps1 -RequireConfigureCheck
+          # A development version is ahead of the published pointers, so validate it
+          # the same way a release dry run does: as an unpublished candidate.
+          $line = Select-String -Path 'Cargo.toml' -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'no version in Cargo.toml' }
+          $cargoVersion = $line.Matches[0].Groups[1].Value
+          $publishedVersion = (Get-Content docs/release.json -Raw | ConvertFrom-Json).version
+          $pkgArgs = @('-NoProfile', '-File', 'tools/package_release.ps1', '-RequireConfigureCheck')
+          if ($cargoVersion -ne $publishedVersion) { $pkgArgs += '-Candidate' }
+          pwsh @pkgArgs
           if ($LASTEXITCODE -ne 0) { throw "package_release.ps1 failed ($LASTEXITCODE)" }
           Get-Content target/pkg/manifest.json
       - name: Validate the extracted zip and packaged launcher

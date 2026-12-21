@@ -26,7 +26,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import zipfile
@@ -38,12 +37,13 @@ ROOT = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import check_release  # noqa: E402
 import verify_archive  # noqa: E402
 
 SCHEMA = 1
 KIND = "emblemweave-release-manifest"
 PRODUCT = "EmblemWeave"
-VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+VERSION_RE = check_release.SEMVER
 CHUNK = 1 << 20
 
 
@@ -133,7 +133,7 @@ def create_manifest(
     if not archive.is_file():
         raise ManifestError(f"no archive at {archive}")
     if not VERSION_RE.fullmatch(version):
-        raise ManifestError(f"version {version!r} is not major.minor.patch")
+        raise ManifestError(f"version {version!r} is not major.minor.patch or major.minor.patch-prerelease")
     if prefix is None:
         prefix = f"{PRODUCT}-v{version}/"
     if prefix and not prefix.endswith("/"):
