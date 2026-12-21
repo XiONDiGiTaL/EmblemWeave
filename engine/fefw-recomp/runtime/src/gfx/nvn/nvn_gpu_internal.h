@@ -31,6 +31,12 @@ class FrameLimiter;
 namespace nxrt::nvn::be::gpu {
 
 bool on_render_thread();
+// [nvn] submit_batch = auto: one submission per frame (the present's) on native Linux and under Wine for non-NVIDIA
+// GPUs, where a kernel submission walks the imported host-memory pools (about 2 ms each on RADV/ANV).
+// Windows vendor drivers keep one submission per recorded batch.
+inline bool submit_batch_auto_frame(bool is_wine, bool is_native_linux, bool is_nvidia) {
+    return !is_nvidia && (is_wine || is_native_linux);
+}
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
 VkDevice vkdev();
@@ -86,8 +92,21 @@ struct UploadAlloc {
     VkDeviceSize offset = 0;
     uint8_t* ptr = nullptr;       // host pointer to the allocation (host visible, coherent)
     VkDeviceSize size = 0;
+    uint8_t aether_strategy = 0;  // nxrt::aether::MemoryStrategy applied to the backing buffer
     explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
 };
+
+// Records a measured host write into an upload allocation for AETHER BAR
+// dynamic-buffer feedback. The timer covers only the caller's memory write.
+inline void record_upload_write(const UploadAlloc& u, uint64_t bytes, uint64_t cpu_ns) {
+    if (!u || bytes == 0) return;
+    nxrt::aether::BarTransferSample sample;
+    sample.category = nxrt::aether::TransferCategory::DynamicBuffer;
+    sample.strategy = static_cast<nxrt::aether::MemoryStrategy>(u.aether_strategy);
+    sample.bytes = bytes;
+    sample.cpu_ns = cpu_ns;
+    nxrt::aether::bar_record_transfer(sample);
+}
 
 struct Frame {
     VkCommandBuffer cb = VK_NULL_HANDLE;

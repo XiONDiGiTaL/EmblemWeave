@@ -2,7 +2,7 @@
 #
 # Measure one build command: wall clock, peak process-tree RAM, peak system RAM, CPU time, disk bytes and concurrency.
 #
-# The build reports times; this adds the resource side of a stage (docs/BUILD_VALIDATION.md).  It runs the command in its
+# The build reports times; this adds the resource side of a stage.  It runs the command in its
 # own cmd.exe shell and samples every 250 ms, summing the working set of the processes a lifted-code build starts and
 # counting how many of each run at once.  Nothing is written outside the paths it is given.
 #

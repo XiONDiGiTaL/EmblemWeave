@@ -8,7 +8,7 @@ other recompilation projects and deliberately not copied.
 | Change | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
 | `/OPT:REF /OPT:ICF` on the `fefw.exe` link (`game-build/fefw/CMakeLists.txt`) | 173,405,696 bytes | 168,420,352 bytes | Relink only (`cmake --build . --target fefw`, 22 s), then a 50 s play run that presented frames and logged 55 fps lines. |
-| SSE4.2 CRC-32C in the `.nx` readers (instead of the scalar table) | 0.48 GB/s | 9.91 GB/s | CRC microbenchmark, 64 MiB buffer, 32 passes per path on the development PC; both paths produced the same checksum. Single-threaded integrity-check rate, not a whole-game frame rate. |
+| SSE4.2 CRC-32C in the `.nx` readers (instead of the scalar table) | 0.48 GB/s | 9.91 GB/s | CRC microbenchmark, 64 MiB buffer, 32 passes per path on a test PC; both paths produced the same checksum. Single-threaded integrity-check rate, not a whole-game frame rate. |
 
 `/DEBUG` leaves `/OPT:REF` and `/OPT:ICF` off unless they are named, and the recompiled code repeats the same small
 helpers in every translation unit. Naming them folds those copies: 4.9 MB less to page in, and a smaller
@@ -17,7 +17,7 @@ instruction-cache footprint for the same code. It is a small win, measured rathe
 The build also removes the `RCX*.tmp` scratch files lld leaves behind when a link is interrupted. One build folder had
 eight of them, 1.2 GB in total, none of them ever read again.
 
-## This pass: deferred recording wake and frame-time accounting
+## Deferred recording wake and frame-time accounting
 
 A warm real-game run on native Linux showed two shared-engine measurement problems rather than a GPU limit:
 
@@ -56,7 +56,7 @@ Changes:
 Measured on the real game with the installed launcher, using the same save (verified byte-identical before and after),
 settings and scene: Arch Linux, kernel 7.3.8-arch1-1, AMD Ryzen 7 5700X3D, AMD Radeon RX 7900 XT (RADV, Mesa
 26.3.1), 1280x720, FIFO vsync, `[perf] target_fps = 60`, scene Crowded. One warm steady run each (~70 s), baseline at
-commit 638f41e1 (`b4909068…`) and after at workspace 2b80e2d4 (`9e9a6a08…`; the final audited build `371e3f35…` keeps
+commit 638f41e1 (`b4909068…`) and after at commit 2b80e2d4 (`9e9a6a08…`; the final validated build `371e3f35…` keeps
 the same waiting and recording path and adds the timestamp capability guard and split accumulator described above):
 
 | Measurement | Before | After | How it was measured |
@@ -76,10 +76,10 @@ active CPU and GPU accounting come from one warm run per side and should be repe
 claiming more than that. The scene label `Crowded` describes the workload shape (replay-heavy) and is independent of the
 bottleneck label; after the fix the scene remains replay-heavy while neither CPU nor GPU is near the 16.67 ms budget.
 `gfx_perf` passes 10/10 and `gfx_nvn_deferred` passes 3/3 (repeated to check the shutdown wake path).
-`gfx_nvn_scene_stress` remains unavailable on this host because the installed game shader corpus lacks the Metroid
+`gfx_nvn_scene_stress` remains unavailable in this environment because the installed game shader corpus lacks the Metroid
 fixture shader blobs; no Windows build/run and no physical handheld run were done, so those paths remain unvalidated here.
 
-## This pass: submission allocations and a game-sourced frame-time graph
+## Submission allocations and a game-sourced frame-time graph
 
 Two render-thread allocations were removed from the present path. `Renderer::end_frame` and
 `nvn::gpu::flush_batch` each built a `std::vector<VkCommandBufferSubmitInfo>` for every `vkQueueSubmit2`, including
@@ -103,14 +103,14 @@ aggregates. The samples are wall time between presented frames; menu frames are 
 `gfx_perf` (6/6), `gfx_fps_stats` (8/8), `gfx_pacing` (5/5), `gfx_present` (5/5), `gfx_present_policy` (9/9) and
 `gfx_renderer_profiling` (4/4) pass. The full `nxrt_gfx_tests --all` run is 636 passed and 20 failed; the same 20
 fail on the unmodified baseline in this environment (missing Vulkan validation layer, shader corpus and test INI), so
-they are not regressions from this pass. `cargo test -p emblemweave` is 664 passed and 2 failed for the same reason as
+they are not regressions from these changes. `cargo test -p emblemweave` is 664 passed and 2 failed for the same reason as
 before: both failures need the external `Trinity/shared` checkout.
 
 No gameplay FPS number is claimed. The shipping replay path needs a game dump and its shader cache, neither of which is
 present here; the demo is one draw per frame and cannot show a replay-submission win. The next useful measurement is the
-`gfx_nvn_scene_stress` benchmark on a machine with `work/shader_cache`.
+`gfx_nvn_scene_stress` benchmark on a machine with the game shader cache.
 
-## This pass: the launcher's caption and the frame counters
+## The launcher's caption and the frame counters
 
 | Change | Before | After | How it was measured |
 | --- | --- | --- | --- |
@@ -119,9 +119,9 @@ present here; the demo is one draw per frame and cannot show a replay-submission
 | `FpsStats::snapshot()` (`engine/fefw-recomp/runtime/src/gfx/fps_stats.cpp`) | a fresh `std::vector` for up to 5 s of frames, allocated and filled every 250 ms while the counter is shown | the same buffer, kept per thread and refilled | `gfx_fps_stats` tests cover every number it reports; the allocation removal is not a gameplay FPS claim |
 | F1 counter (`engine/fefw-recomp/runtime/src/gfx/overlay.cpp`) | the most detailed view filled five lines into a four-float array | the array is sized for all five lines | code inspection; the fifth line only appears with frame generation on |
 
-No gameplay FPS number is claimed for this pass: none of these changes was measured on the game with a capture.
+No gameplay FPS number is claimed: none of these changes was measured on the game with a capture.
 
-## This pass: borderless edges and the last caption slide
+## Borderless edges and the last caption slide
 
 The previous caption fix stopped a maximized launcher sitting still, but the restore itself was still a window-manager
 transition. `ShowWindow(SW_RESTORE)`, and later `SetWindowPlacement`, both animate the restore; the move loop
@@ -147,10 +147,10 @@ logo/title strip after the rail toggle and the empty strip between the chips and
 A minimize/restore after a dragged restore came back at the same rect with the placement at normal (`showCmd` 1),
 so clearing `WS_MAXIMIZE` did not leave a maximized placement behind.
 
-The earlier pass's probe uses synthetic Win32 input, so it measures the window manager's response, not a physical
+The probe above uses synthetic Win32 input, so it measures the window manager's response, not a physical
 mouse. The section below covers the released-drag test that found the remaining glide.
 
-## This pass: an injected window-arrangement mod, not launcher interpolation
+## An injected window-arrangement mod, not launcher interpolation
 
 The remaining post-release glide was not in EmblemWeave. A caller stack captured in
 `WM_WINDOWPOSCHANGING` during a controlled release named the mover:
@@ -173,12 +173,12 @@ absent, the message is an inert registered message.
 
 | Measurement | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
-| Restored drag, post-release drift | `472 -> 487 -> 500 -> 511 -> 521 -> 535 -> 541 -> 554` over ~800 ms (82 px) | `862` at release and `862` through 800 ms (0 px) | `work/drag-callers.csv` and `work/final-drag-restored.csv`, `GetWindowRect` every 16–100 ms after the synthetic button-up |
-| Short drag (`1,2,4,8` px) | not previously measured after release | window left follows each pointer step 1:1; `870` at release and `870` through 800 ms | `work/final-drag-short.csv`, physical-mouse shield installed |
-| Rapid drag (`5,25,80,180` px) | not previously measured after release | same 1:1 tracking; `1050` at release and `1050` through 800 ms | `work/final-drag-rapid.csv` |
-| Slow drag (40 steps of 4 px) | not previously measured after release | 1:1 tracking throughout; `1006` at release and `1006` through 800 ms | `work/drag-slow.csv`, same fixed build |
-| Maximized caption press | restore transition and post-release motion | first 2 px stay maximized; the 5 px sample restores under the pointer, then tracks 1:1; `206` at release and `206` through 800 ms | `work/final-drag-maximize.csv` |
-| DWM transitions | `DwmSetWindowAttribute` result was not recorded | `hr=0x00000000 (success)` for `DWMWA_TRANSITIONS_FORCEDISABLED`, and `0x00000000` for the corner preference | `target/release/data/logs/launcher.log` written at install |
+| Restored drag, post-release drift | `472 -> 487 -> 500 -> 511 -> 521 -> 535 -> 541 -> 554` over ~800 ms (82 px) | `862` at release and `862` through 800 ms (0 px) | Drag probe logs, `GetWindowRect` every 16–100 ms after the synthetic button-up |
+| Short drag (`1,2,4,8` px) | not previously measured after release | window left follows each pointer step 1:1; `870` at release and `870` through 800 ms | Short-drag probe log, physical-mouse shield installed |
+| Rapid drag (`5,25,80,180` px) | not previously measured after release | same 1:1 tracking; `1050` at release and `1050` through 800 ms | Rapid-drag probe log |
+| Slow drag (40 steps of 4 px) | not previously measured after release | 1:1 tracking throughout; `1006` at release and `1006` through 800 ms | Slow-drag probe log, same fixed build |
+| Maximized caption press | restore transition and post-release motion | first 2 px stay maximized; the 5 px sample restores under the pointer, then tracks 1:1; `206` at release and `206` through 800 ms | Maximize-press probe log |
+| DWM transitions | `DwmSetWindowAttribute` result was not recorded | `hr=0x00000000 (success)` for `DWMWA_TRANSITIONS_FORCEDISABLED`, and `0x00000000` for the corner preference | Launcher runtime log written at install |
 | Content versus HWND | n/a | a 240×28 client-relative top-bar crop before and after a 40 px drag had `mean_abs_rgb=0.00`, `0/6720` changed pixels while the HWND moved `206 -> 246` | screen capture with `CopyFromScreen`, same client-relative coordinates |
 
 `DwmGetWindowAttribute` returns `0x80070057` for `DWMWA_TRANSITIONS_FORCEDISABLED` on this system; the probe reports
@@ -186,13 +186,13 @@ that query but it is not a useful success signal. The install log records the ac
 
 The final runs used synthetic `SendInput` with a low-level hook that blocks physical pointer motion, not a physical
 mouse. The short, rapid, slow and restored samples all tracked 1:1 at the sampled positions. A true Windows-arranged
-state could not be produced on this host: `SnapAssist=0` and `IsWindowArranged` stayed false after the tested keyboard
+state could not be produced in the test environment: `SnapAssist=0` and `IsWindowArranged` stayed false after the tested keyboard
 and edge-drag attempts, so the snapped-state check remains unverified rather than passed. No launcher style or native
 Snap handling was changed, but that is a code-preservation argument, not a snapped-state measurement.
 
-No gameplay FPS number is claimed: this pass changes the launcher frame, not the engine.
+No gameplay FPS number is claimed: these changes affect the launcher frame, not the engine.
 
-## This pass: no redraws inside a window move
+## No redraws inside a window move
 
 The launcher still felt slow to move on the reporter's Windows 11 machine even after the caption and arrangement
 fixes (issue #59). Their observation made the mechanism visible: CPU rose while the window moved and fell when it
@@ -214,7 +214,7 @@ Live resizing keeps its frames.
 
 | Measurement | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
-| Restored caption drag, launcher CPU | 2.484 s over 3.005 s (82.7% of one core) | 0.156 s over 3.002 s (5.2%) | `work/move_cpu_probe.ps1`, installed pre-fix build then rebuilt release, 1440x900, synthetic `SendInput` caption drag with 92–95 move steps over 3 s |
+| Restored caption drag, launcher CPU | 2.484 s over 3.005 s (82.7% of one core) | 0.156 s over 3.002 s (5.2%) | Win32 drag probe, installed pre-fix build then rebuilt release, 1440x900, synthetic `SendInput` caption drag with 92–95 move steps over 3 s |
 | Window following the pointer during that drag | 1:1, max sampled lag 0 px | 1:1, max sampled lag 0 px | `GetWindowRect` after every 20 ms drag step |
 | Idle CPU before the drag | 0.141 s over 2.004 s (7.0%) | 0.172 s over 2.012 s (8.5%) | same probe, five seconds after the window settled; both builds are idle-reactive, the difference is run-to-run background work |
 
@@ -223,7 +223,7 @@ not the move loop. A maximized caption press restored under the pointer and then
 (0.172 s over 3.031 s, 5.7%), and a right-edge resize grew the window 1200 -> 1280 px, so live resizing still
 paints.
 
-The probe is a scripted Win32 drag, not a physical mouse, and it ran on the development PC with a discrete NVIDIA
+The probe is a scripted Win32 drag, not a physical mouse, and it ran on a test PC with a discrete NVIDIA
 GPU, not the reporter's machine. No claim is made for their frame rate. The mechanism removed here is one frame per
 `WM_PAINT` in the OS move loop, independent of the renderer, so it applies to the same winit code on any GPU.
 
@@ -231,9 +231,9 @@ A first probe run pressed 6 px below the window top: that is the `HTTOP` resize 
 armed a resize and measured 103.6% CPU with the guard correct. The probe now starts at least 15 px below the top;
 the table uses only the runs whose rect tracked the cursor.
 
-No gameplay FPS number is claimed: this pass changes the launcher frame, not the engine.
+No gameplay FPS number is claimed: these changes affect the launcher frame, not the engine.
 
-## This pass: the interface's own per-frame cost
+## The interface's own per-frame cost
 
 With the move loop fixed, the launcher still cost most of a core while the pointer moved across it. A temporary
 probe that timed each part of `update` (top bar, status strip, rail, page, overlays) put the page at 14.3 ms and
@@ -264,23 +264,23 @@ The rest of the frame was redundant work:
 
 | Measurement (1440x900) | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
-| Pointer sweep across the Overview, launcher CPU | 97.3% of one core | 15.9% and 24.9% in two runs | `work/launcher_cpu_probe.ps1`, 6 s of `SendInput` moves on a 25 ms step around the page center |
+| Pointer sweep across the Overview, launcher CPU | 97.3% of one core | 15.9% and 24.9% in two runs | Launcher CPU probe, 6 s of `SendInput` moves on a 25 ms step around the page center |
 | Time to build one frame of UI | 20.6 ms | 2.7 ms | same probe's temporary per-section instrumentation, 370 then 908 frames |
 | Game Log idle, no game running | 52.8% | 0.0% | `-Page Log`, 6 s with no pointer movement |
 | Game Log after a sweep settles | 29.2% | 0.0% | 4 s after the sweep, tooltips gone |
 | Game Log pointer sweep | 98.6% | 22.3% | same sweep as the Overview row |
 | Windows drawn per second during the sweep | 61 | 49 | frames counted by the probe; the 16 ms cap plus the monitor's vsync grid settles just under 60 |
 
-Idle CPU with nothing animating was already 0% once the start-up tool check finished, before and after: this pass
-changes the cost of drawing, not the decision to stop drawing. The two sweep figures for the Overview are the same
+Idle CPU with nothing animating was already 0% once the start-up tool check finished, before and after: these changes
+affect the cost of drawing, not the decision to stop drawing. The two sweep figures for the Overview are the same
 binary measured twice; the spread is background work (the build-tool check running at start-up), and both are far
 below the 97% before it. The 49 frames a second figure is the deliberate trade for that: hover transitions still
 run well above the rate at which a 0.18 s fade can look stepped.
 
 No GPU-side claim is made. The probe measures the launcher's process CPU time, not frame presentation, and it ran
-on the development PC, not the reporter's machine.
+on a test PC, not the reporter's machine.
 
-## This pass: the Yenilume typefaces and a softer surface
+## The Yenilume typefaces and a softer surface
 
 The launcher's type came from whichever Segoe UI a machine had. It now carries its own pair, the one the xiØN
 front end (Yenilume) sets its pages in: **Baloo 2** for display (titles, the wordmark, card values) and
@@ -298,7 +298,7 @@ The result was checked in the launcher's own `--screenshot` output at 1440x900, 
 Controls pages. Nothing was checked at another DPI or in another language; the bundled faces carry Latin, Latin
 Extended and Cyrillic, and the CJK and symbol fallbacks are the system's as before.
 
-## This pass: the adaptive controller and the XiØN interface
+## The adaptive controller and the XiØN interface
 
 The controller (`runtime/src/gfx/perf.cpp`) is a measurement and policy layer over systems that already existed. It
 classifies CPU, GPU, VRAM, streaming, shader, scheduling and synchronization pressure from a 300-frame ring, reports
@@ -318,9 +318,9 @@ upload budget), `residency`/`residency_percent` (VRAM demotion), `lean_draws`, `
 | Mip-bias action | applied only under GPU/VRAM pressure, stepped, capped, released when pressure ends | `gfx_perf` tests read both the controller status and `gfx::tuning().lod_bias_auto` |
 | Launcher/F1 mapping | one key map (`src/performance.rs`), adopted back from `fefw.ini` | launcher tests cover keys, labels and clamping; engine tests cover the write/adopt path |
 | ReShade overlay | supported `[STYLE]` custom style only (`StyleIndex=4`, `Col*` keys), with a `.xion-backup` | inspected ReShade's `runtime_gui.cpp` style switch; no binary modification |
-| XiØN UI | shared `nxrt/ui_theme.h`; Sora ships as the Latin face; F1 has 9 tabs and all native overlays use the same tokens | runtime targets compile; visual inspection through the game was **not** performed in this pass |
+| XiØN UI | shared `nxrt/ui_theme.h`; Sora ships as the Latin face; F1 has 9 tabs and all native overlays use the same tokens | runtime targets compile; visual inspection through the game was **not** performed |
 
-**No gameplay FPS improvement is claimed for this pass.** The controller's effect is conditional by design, and no
+**No gameplay FPS improvement is claimed.** The controller's effect is conditional by design, and no
 representative scene capture (crowded city, village, colosseum, combat, dungeon, cinematic, transitions) was run here.
 The correct A/B procedure is the one below: same scene, alternating windows, `[perf] adaptive_mip` on and off, with
 the reported 1 % low and P99 as the primary numbers. Until those runs exist, the controller is infrastructure and
@@ -385,7 +385,7 @@ A change is only recorded above once a run has produced the number.
 The native picture pass is one full-screen fragment shader in the existing output path; when every control is neutral and
 `effect = none`, the pass is skipped. The new controls (temperature, tint, vibrance, sharpen) and effects (Retro CRT,
 Game Boy) add fragment work only when enabled, and HDR scene output ignores the native effects. No frame-time measurement
-of the new pass in a real game window was made on this host, so no millisecond or percentage cost is claimed here.
+of the new profiling in a real game window was made in this environment, so no millisecond or percentage cost is claimed here.
 
 To measure it on real hardware, use the existing frame-time capture route with a neutral profile as the A/B baseline and
 the effect or controls enabled on the other run, at more than one resolution. `nxp.graphics` reports the host's recent
@@ -393,7 +393,7 @@ presented-frame average, worst, FPS and 1 % low when a host serves it; GPU time 
 utilisation or VRAM figure is reported by `nxp.graphics` yet, and no launcher benchmark table is filled from synthetic
 tests.
 
-## This pass: audio queue pacing and reliability diagnostics
+## Audio queue pacing and reliability diagnostics
 
 ### What the pipeline does
 
@@ -404,7 +404,7 @@ instead of pacing by the host clock. `audout` streams, used by simple applicatio
 sink; FEFW's retail logs open only `audren` (`sinks 1`), so the shared sink does not affect the reported dialogue path.
 The shared sink remains a known limitation for software that opens both services at once.
 
-Before this pass the renderer's manager worker thread kept a fixed 40 ms queue and polled it with `sleep_for(1 ms)` until
+Before these changes the renderer's manager worker thread kept a fixed 40 ms queue and polled it with `sleep_for(1 ms)` until
 it fell to the target. That meant up to 200 wakeups a second, a fixed margin that could be consumed whole by a CPU stall
 (first-run shader compilation, asset loading, a busy cutscene), and no automatic recovery margin. The SDL3 sink counted an underrun only
 when renderer/UI code happened to poll `queued_frames()` while the queue was empty, so a device starvation could be
@@ -454,5 +454,4 @@ These numbers are synthetic pacing checks. No game dump, Windows machine, NVIDIA
 available here, so no in-game dialogue crackle reproduction, no Windows driver measurement and no FEFW-Recomp frame-rate
 comparison could be run. The existing `tools/perf/scene_bench.py` route remains the tool for a real comparison on a
 machine with the game dump and save; it must be run on both engines with the same scene, resolution, settings and cap.
-The Windows audio thread boost (MMCSS Pro Audio) and XAudio2 underrun callback were not changed or measured on Windows
-in this pass.
+The Windows audio thread boost (MMCSS Pro Audio) and XAudio2 underrun callback were not changed or measured on Windows.

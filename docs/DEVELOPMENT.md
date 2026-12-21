@@ -1,12 +1,14 @@
-# Development status
+# Historical development snapshot
 
-Measured on the retail game (version 1.1.0, update 131072) on 16 November 2026.
+This page preserves selected project milestones measured on the retail game (version 1.1.0, update 131072) on
+16 November 2026. It is not the current feature or platform status. See [current status](STATUS.md),
+[platform support](PLATFORMS.md) and the [roadmap](ROADMAP.md) for maintained information.
 
 
 ## Playable build
 
-The game builds from your own dump and plays. The launcher's **Build the game** runs fefw-recomp's lifter, compiles the
-six modules and links `fefw.exe`; **Play** starts it with the chosen graphics, audio and controller settings.
+The Windows game build in this historical test used the user's dump, fefw-recomp's lifter, six compiled modules and
+`fefw.exe`. The current project also has a native Linux launcher and ELF game runtime; see [Linux status](LINUX_PORT_STATUS.md).
 
 - **0.1.17 play test**, AMD Radeon RX 7900 XT: about 60 fps with sound, the opening movie and cutscenes, the title
   screen, an existing save loaded through **Continue** into chapter 4, the hub walked with `W`, the in-game menu on
@@ -113,13 +115,13 @@ and are not on the shipping path.
   packs are the user's to choose, and depth-based effects depend on the depth buffer the engine exposes.
 - Code mods are tested with the loader and site checks; a mod hooking a site that exists in the build, `make_function`,
   `make_writable` and `edit_file` have not been exercised end to end.
-- The compatibility matrix is small: a Ryzen 7 5700X3D with an RTX 5060 (development PC) and the 0.1.17 test PC. Other
+- The compatibility matrix is small: a Ryzen 7 5700X3D with an RTX 5060 and the 0.1.17 test PC. Other
   CPUs and GPUs are supported in code but not each verified; [PLATFORMS.md](PLATFORMS.md) records what is
   known.
 
-The compatibility matrix and the milestone notes live in [STATUS.md](STATUS.md);
-the detailed roadmap is in [ROADMAP.md](ROADMAP.md).
+The compatibility matrix and known limitations for the research recompiler live in [STATUS.md](STATUS.md);
+the roadmap is in [ROADMAP.md](ROADMAP.md).
 
 ## How it is built
 
-Designed and directed by [XiØN](https://github.com/XiONDiGiTaL) and developed with the help of AI coding tools. Every change is tested against the real game and the project's own test suite before it is published.
+Testing evidence is recorded by feature and platform. Automated tests, successful builds and interactive gameplay are distinct validation levels; see the maintained status and release evidence before treating a feature as verified.

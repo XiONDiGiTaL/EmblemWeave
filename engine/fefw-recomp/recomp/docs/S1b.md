@@ -1,6 +1,6 @@
-# S1b (Phase 3: lift and compile the game)
+# Lifting and compiling the Metroid Prime Remastered modules
 
-S1b, the Metroid Prime Remastered recompilation milestone, lifts `main`, `sdk`, `subsdk0` (and `rtld`) of the v1.0.0 dump with the S1 lifter and compiles every translation unit for x64. Linking against the runtime is not part of it. All numbers are from this machine (i9-12900K, 64 GB) while other projects were using most of its CPU and about 40 GB of its RAM, so wall times are pessimistic.
+This build lifts `main`, `sdk`, `subsdk0` (and `rtld`) of the v1.0.0 dump with the S1 lifter and compiles every translation unit for x64. Linking against the runtime is not part of it. Timings were measured on an i9-12900K with 64 GB RAM under background load; treat wall times as upper bounds.
 
 ## Rebuild
 
@@ -55,13 +55,13 @@ Build (20 compile processes, ninja, clang-cl 23.1.4, `/O1`):
 
 | run | wall | CPU | peak RAM |
 |---|---|---|---|
-| cold (empty sccache), 162 steps | 123 s | 1,789 s | job 6.5 GB committed, largest process 1.06 GB; system in use rose from 49.7 to 57.3 GB with the other load |
+| cold (empty sccache), 162 steps | 123 s | 1,789 s | job 6.5 GB committed, largest process 1.06 GB |
 | incremental after the ABI 3 header change (every unit recompiled, sccache misses) | 115 s | 1,782 s | job 6.5 GB, largest process 1.05 GB |
 | warm (new build dir, every compile a cache hit) | 36 s, of which the lifts take 31 s | 165 s | job 2.8 GB |
 | lift of all four modules (inside the build) | 31 s (main, 24 lifter processes) | | under 3 GB |
 | link check (`mpr_link_check.exe`, 130 MB) | 6.6 s | 4 s | 0.3 GB |
 
-A 5.5 MB / 88k-instruction unit compiles in 20 s with 0.46 GB, so the unit size (45k instructions) was chosen for balance, not for memory; the fixed cost of a unit (cxx.h plus the `funcs.h` of the module) is 2 s. No unit comes near the 180 s limit of `cmake/nx_cc_launcher.py`; the launcher is not enabled. `/O1` is as in S1's `NX_OPT`; nothing was tuned. (`NX_OPT` is `/O2` since PR #24; these measurements are from the `/O1` build. The player build, `fefw_build.py` with the bundled Zig, was already clang -O2.)
+A 5.5 MB / 88k-instruction unit compiles in 20 s with 0.46 GB, so the unit size (45k instructions) was chosen for balance, not for memory; the fixed cost of a unit (cxx.h plus the `funcs.h` of the module) is 2 s. No unit comes near the 180 s limit of `cmake/nx_cc_launcher.py`; the launcher is not enabled. `/O1` is as in S1's `NX_OPT`; nothing was tuned. (`NX_OPT` is now `/O2`; these measurements used the `/O1` build. The player build, `fefw_build.py` with the bundled Zig, used clang -O2.)
 
 ## Lifter changes the game forced (debug notes)
 
@@ -83,7 +83,7 @@ A 5.5 MB / 88k-instruction unit compiles in 20 s with 0.46 GB, so the unit size 
 - Entry: the process starts at `rtld` offset 0 (`b +8`); its dynamic imports are `nn::init::Start(unsigned long, unsigned long, void(*)(), ...)` and `nn::os::detail::UserExceptionHandler`, both defined in `sdk`. `sdk` defines `main` (0x7500566c48) and imports `nninitStartup` (0x7100000470) and `nnMain` (0x71000004a0) from `main`. Each module has `_init` at +0x30 and `_fini` at +0x170 (DT_INIT / DT_FINI).
 - Constructors: DT_INIT_ARRAY has main 1,445 entries at 0x7102126c10; sdk 112 at 0x7500c90038; subsdk0 44 at 0x760057e210. DT_FINI_ARRAY has sdk 2 at 0x7500c903b8, subsdk0 3 at 0x760057e370. The entries are pointers fixed up by RELATIVE relocations.
 - Relocations: RELATIVE main 86,883, sdk 10,651, subsdk0 1,667. ABS64 against symbols sdk 13,231, subsdk0 12,718 (data pointers to symbols, mostly vtables). GLOB_DAT main 5, sdk 1,149, subsdk0 1,033. JUMP_SLOT (PLT) main 417, sdk 8,808, subsdk0 3,782. No TLS relocations and no PT_TLS in any module: thread-local data is the SDK's own scheme over TPIDRRO_EL0 (the lifter keeps `tpidrro` separate from `tpidr`).
-- Imports: `main` imports 422 symbols. 377 are defined in `sdk`, 41 in `subsdk0`, 4 are linker symbols (`__rel_dyn_start`, `__rel_dyn_end`, `__rel_plt_start`, `__rel_plt_end`: the loader defines them as the addresses of the module's RELA and JMPREL tables). `sdk` imports 13 (8 from `main`: `nnMain`, `nninitStartup`, `__nnDetailNintendoSdkRuntimeObjectFile` and the allocator `malloc`/`free`/`realloc`/`calloc`/`aligned_alloc`, which the game provides; the 4 linker symbols, `nnosGetDefaultUserExceptionStackForApplication`, an optional application hook). `subsdk0` imports 657 (643 from `sdk`, 10 from `main`, 4 linker). So the nn::, nvn and libc names the plan counted as imports are lifted `sdk` code; what the runtime answers is the 76 SVC sites (`guest_svc`, all in `sdk`) plus any function it overrides by name. The per-module import lists with their provider are written by `modfacts.py --imports-out` (local test script).
+- Imports: `main` imports 422 symbols. 377 are defined in `sdk`, 41 in `subsdk0`, 4 are linker symbols (`__rel_dyn_start`, `__rel_dyn_end`, `__rel_plt_start`, `__rel_plt_end`: the loader defines them as the addresses of the module's RELA and JMPREL tables). `sdk` imports 13 (8 from `main`: `nnMain`, `nninitStartup`, `__nnDetailNintendoSdkRuntimeObjectFile` and the allocator `malloc`/`free`/`realloc`/`calloc`/`aligned_alloc`, which the game provides; the 4 linker symbols, `nnosGetDefaultUserExceptionStackForApplication`, an optional application hook). `subsdk0` imports 657 (643 from `sdk`, 10 from `main`, 4 linker). So the nn::, nvn and libc names the plan counted as imports are lifted `sdk` code; what the runtime answers is the 76 SVC sites (`guest_svc`, all in `sdk`) plus any function it overrides by name. The per-module import lists with their provider are written by `modfacts.py --imports-out`.
 - `host_import` is generated for PLT stubs whose symbol is undefined in the module: main 417, sdk 9, subsdk0 520, rtld 2. The id is `NX_IMPORT_ID(module index, DynSym index)`.
 - System registers: `guest_mrs` is called with sysreg 0xdf01 (CNTPCT_EL0) 33 times, only in `sdk`. FPCR is written only in `sdk` (3 sites, all in the FPCR/FPSR accessor stubs that have no direct caller and were found by debug note 008).
 - Calls with no target: no `call_indirect` with a constant address was generated (every direct branch lands in its module's `.text`); `guest_unimpl` appears once, in `rtld`, on a data word. 52 functions of `main`, 19 of `subsdk0` and 1,704 of `sdk` end in `guest_trap("fell off the end")` after a call: those callees do not return (aborts), or the next instruction is padding.
@@ -94,6 +94,6 @@ A 5.5 MB / 88k-instruction unit compiles in 20 s with 0.46 GB, so the unit size 
 
 `mpr_link_check` (`games/mpr/link_check.cpp`) links the four libraries with stubs for the runtime-provided functions of `ctx.h` and prints each module descriptor. It proves that every `f_<addr>` / `u_<addr>` the generated code references is defined exactly once. It is not a runtime and runs nothing of the game.
 
-## Tools (local test scripts)
+## Analysis tools
 
 `lift_stats.py` (per-module discovery, evidence, jump tables, LSDA, sizes, gaps), `br_classify.py` (how unresolved `br` targets are produced), `modfacts.py` (layout, dynamic tags, init arrays, relocations, imports and providers), `ninja_times.py` (compile times per module from `.ninja_log`), `peakmem.py` (runs a command in a job object: wall, CPU, peak memory, free disk).

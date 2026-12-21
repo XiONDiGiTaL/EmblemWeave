@@ -1,6 +1,6 @@
 # GameBanana main-menu entry
 
-Status: implemented 30 November 2026, opt-in and off by default. The runtime has
+The runtime supports an opt-in main-menu entry, off by default. The runtime has
 the fixed browser action and generates the text override from the player's own
 dump; the launcher exposes the opt-in as a host feature. No game text or
 pre-patched message file is shipped.
@@ -14,9 +14,7 @@ the compressed message table:
 romfs/Msg/<language>/System.msbt.zst
 ```
 
-The English (USen) file inspected in this workspace is 47,502 bytes, SHA-256
-`79c641514805d373424ab68123e1955b046d769b44ba4f3cb12dfd21707327e6`. The
-labels and values are:
+The English (USen) message table contains the following labels and values. The launcher reads the player's own dump; no pre-patched message file is shipped.
 
 | Label | USen value |
 | --- | --- |

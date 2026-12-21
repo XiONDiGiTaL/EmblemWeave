@@ -2560,20 +2560,103 @@ pub fn run(words: &[u32], st: &mut VmState, mem: &dyn Memory, keys_held: u32) {
     }
 }
 
-/// Hold one unit's switched-on quick cheats. Runs every tick from the cheat
-/// thread, so it keeps applying while the in-game menu is closed and to a
-/// unit whose HP has just reached 0.
-///
-/// The address came from a scan and the game may reuse it after a map load, so every tick first checks that the record
-/// still looks like a unit. A stale address is refused and counted instead of having the cheats written into whatever
-/// now lives there.
+/// One unit the cheat thread keeps switched on. The person id travels with the address, so an address reused by another
+/// character is refused instead of receiving the previous character's cheats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitTarget {
+    pub addr: u64,
+    pub pid: u32,
+    pub cheats: UnitCheats,
+}
+
+/// The explicit state of one active cheat. A switch being on is not the same as the value being applied: these states
+/// tell the player which case they are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheatState {
+    Disabled,
+    WaitingForTarget,
+    TargetAcquired,
+    Applying,
+    Enforcing,
+    Suspended,
+    TargetUnavailable,
+    Failed,
+}
+
+impl CheatState {
+    pub fn label(self) -> &'static str {
+        match self {
+            CheatState::Disabled => "Disabled",
+            CheatState::WaitingForTarget => "Waiting for target",
+            CheatState::TargetAcquired => "Target acquired",
+            CheatState::Applying => "Applying",
+            CheatState::Enforcing => "Enforcing",
+            CheatState::Suspended => "Suspended",
+            CheatState::TargetUnavailable => "Target unavailable",
+            CheatState::Failed => "Failed",
+        }
+    }
+}
+
+/// The state of a unit's switches from a live read of the record. `live` is `None` when the address is no longer the
+/// expected person or the object no longer checks.
+pub fn unit_cheat_state(
+    live: Option<&LiveUnit>,
+    c: UnitCheats,
+    suspended: bool,
+    failed: bool,
+) -> CheatState {
+    if !c.infinite_hp && !c.quick_level {
+        return CheatState::Disabled;
+    }
+    if suspended {
+        return CheatState::Suspended;
+    }
+    let Some(live) = live else {
+        return if failed {
+            CheatState::Failed
+        } else {
+            CheatState::TargetUnavailable
+        };
+    };
+    if failed {
+        return CheatState::Failed;
+    }
+    let cap = u32::from(live.level.saturating_sub(1)) * 100 + 99;
+    let hp_pending = c.infinite_hp && live.hp < unit::MAX_HP;
+    let exp_pending = c.quick_level && live.exp < cap;
+    if hp_pending || exp_pending {
+        CheatState::Applying
+    } else {
+        CheatState::Enforcing
+    }
+}
+
+/// A one-shot action that conflicts with a persistent switch on the same unit. The caller refuses the action and names
+/// the conflict instead of letting the next enforcement tick overwrite the user's value silently.
+pub fn action_conflict(c: UnitCheats, action: UnitAction) -> Option<&'static str> {
+    if c.infinite_hp && matches!(action, UnitAction::RestoreHp | UnitAction::SetHp(_)) {
+        return Some(
+            "Infinite HP holds current HP at 999; switch it off first so the HP value is not overwritten.",
+        );
+    }
+    if c.quick_level && matches!(action, UnitAction::SetExp(_)) {
+        return Some(
+            "EXP +99 keeps adding EXP; switch it off first so the custom EXP value is not overwritten.",
+        );
+    }
+    None
+}
+
+/// Test-only wrapper for the raw block writer. Production calls `apply_unit_target`, which checks the object header and
+/// the person id before writing.
+#[cfg(test)]
 fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected: &mut u64) {
     let mut rec = [0u8; unit::LEN];
     if !mem.read(a, &mut rec) || !looks_like_unit(&rec) {
         *rejected += 1;
         return;
     }
-    // The block holds no max HP (the game computes it), so the held value is the highest HP a record can hold.
     if c.infinite_hp {
         let hp = u32::from_le_bytes(rec[0x00..0x04].try_into().unwrap());
         if hp < unit::MAX_HP && !mem.write(a + unit::HP, &unit::MAX_HP.to_le_bytes()) {
@@ -2581,13 +2664,37 @@ fn apply_unit(mem: &dyn Memory, a: u64, c: UnitCheats, level_due: bool, rejected
         }
     }
     if c.quick_level && level_due {
-        // 99 EXP per tick, never past the end of the current level. The level is not written: the game moves it. The cap keeps
-        // the level/EXP relation that `looks_like_unit` checks, so a full bar stays a valid record.
         let level = u16::from(rec[0x06]);
         let base = u32::from(level.saturating_sub(1)) * 100;
         let exp = u32::from_le_bytes(rec[0x0C..0x10].try_into().unwrap());
         let next = (exp + 99).min(base + 99);
         if next != exp && !mem.write(a + unit::EXP, &next.to_le_bytes()) {
+            *rejected += 1;
+        }
+    }
+}
+
+/// Applies the persistent switches to a live unit after checking both the object header and the identity record. Every
+/// tick re-checks them, so a stale address or a record reused by a different person is refused and counted instead of
+/// written.
+fn apply_unit_target(mem: &dyn Memory, t: &UnitTarget, level_due: bool, rejected: &mut u64) {
+    let Ok(live) = check_live_unit(mem, t.addr) else {
+        *rejected += 1;
+        return;
+    };
+    if t.pid == 0 || live.pid != t.pid {
+        *rejected += 1;
+        return;
+    }
+    if t.cheats.infinite_hp && live.hp < unit::MAX_HP {
+        if !mem.write(t.addr + unit::HP, &unit::MAX_HP.to_le_bytes()) {
+            *rejected += 1;
+        }
+    }
+    if t.cheats.quick_level && level_due {
+        let base = u32::from(live.level.saturating_sub(1)) * 100;
+        let next = (live.exp + 99).min(base + 99);
+        if next != live.exp && !mem.write(t.addr + unit::EXP, &next.to_le_bytes()) {
             *rejected += 1;
         }
     }
@@ -2605,9 +2712,50 @@ pub enum UnitAction {
     LevelUp,
     SetLevel(u8),
     ResetLevelAndExp,
+    /// Set current HP to an exact value in 0..=999.
+    SetHp(u32),
+    /// Set EXP into the current level to 0..=99, keeping the level.
+    SetExp(u8),
 }
 
 pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result<String, String> {
+    apply_unit_action_inner(mem, a, None, action)
+}
+
+/// The production form: requires the live object header and identity to match `pid` before writing.
+pub fn apply_unit_action_checked(
+    mem: &dyn Memory,
+    a: u64,
+    pid: u32,
+    action: UnitAction,
+) -> Result<String, String> {
+    if pid == 0 {
+        return Err("this record has no checked person identity; it cannot be edited".into());
+    }
+    apply_unit_action_inner(mem, a, Some(pid), action)
+}
+
+fn apply_unit_action_inner(
+    mem: &dyn Memory,
+    a: u64,
+    expected_pid: Option<u32>,
+    action: UnitAction,
+) -> Result<String, String> {
+    let live = match expected_pid {
+        Some(pid) => {
+            let live = check_live_unit(mem, a).map_err(|_| {
+                "that unit record no longer passes the object and identity checks; find units again"
+                    .to_string()
+            })?;
+            if live.pid != pid {
+                return Err(
+                    "the record now belongs to a different character; find units again".into(),
+                );
+            }
+            Some(live)
+        }
+        None => None,
+    };
     let mut b = [0u8; unit::LEN];
     if !mem.read(a, &mut b) || !looks_like_unit(&b) {
         return Err("that unit record is no longer valid; find units again".into());
@@ -2644,6 +2792,28 @@ pub fn apply_unit_action(mem: &dyn Memory, a: u64, action: UnitAction) -> Result
                 return Err("the game refused the reset write".into());
             }
             Ok("Reset level and EXP to level 1; stat gains were left untouched".into())
+        }
+        UnitAction::SetHp(hp) => {
+            if hp > unit::MAX_HP {
+                return Err(format!("HP must be between 0 and {}", unit::MAX_HP));
+            }
+            if !mem.write(a + unit::HP, &hp.to_le_bytes()) {
+                return Err("the game refused the HP write".into());
+            }
+            Ok(format!("Set current HP to {hp}"))
+        }
+        UnitAction::SetExp(exp) => {
+            if exp > 99 {
+                return Err("EXP into the current level must be between 0 and 99".into());
+            }
+            let level = live.map(|l| l.level).unwrap_or_else(|| u16::from(b[0x06]));
+            let total = u32::from(level.saturating_sub(1)) * 100 + u32::from(exp);
+            if !mem.write(a + unit::EXP, &total.to_le_bytes()) {
+                return Err("the game refused the EXP write".into());
+            }
+            Ok(format!(
+                "Set EXP into level {level} to {exp} (total {total})"
+            ))
         }
     }
 }
@@ -2958,9 +3128,9 @@ pub struct Shared {
     pub codes: Vec<Code>,
     /// Frozen values: address and the bytes kept there.
     pub freezes: Vec<(u64, Vec<u8>)>,
-    /// Units with a quick cheat switched on: the record's address and the
-    /// cheats to hold there, applied by the cheat thread every tick.
-    pub units: Vec<(u64, UnitCheats)>,
+    /// Units with a quick cheat switched on: the record's address, the person
+    /// id that must still be there, and the cheats to hold, applied every tick.
+    pub units: Vec<UnitTarget>,
     /// A live convoy watch: gains are multiplied as the game writes them.
     pub item_multiplier: Option<ItemMultiplier>,
     /// The free-time clock held still, so its six-hour turns do not advance.
@@ -2969,6 +3139,8 @@ pub struct Shared {
     pub rejected: u64,
     /// The game's process id while attached.
     pub attached: Option<u32>,
+    /// True while the shared suspension switch is on. Settings and targets are kept, and no cheat is written.
+    pub suspended: bool,
     pub stop: bool,
 }
 
@@ -3010,10 +3182,11 @@ pub fn start() -> Handle {
             let mut idle = 0u32;
             let mut seen: Option<u32> = None;
             let mut leveled = std::time::Instant::now();
+            let mut suspend_at = std::time::Instant::now();
             loop {
                 let proc = game();
                 let pid = proc.as_ref().map(|p| p.pid);
-                let (codes, freezes, units, party_active) = {
+                let (codes, freezes, units, party_active, suspended) = {
                     let mut s = shared.lock().unwrap();
                     if s.stop {
                         return;
@@ -3026,12 +3199,31 @@ pub fn start() -> Handle {
                         s.item_multiplier = None;
                         s.clock_freeze = None;
                         s.rejected = 0;
+                        s.suspended = false;
                         seen = pid;
+                    }
+                    if suspend_at.elapsed() >= std::time::Duration::from_millis(250) {
+                        suspend_at = std::time::Instant::now();
+                        s.suspended = match (pid, suspend::path()) {
+                            (Some(pid), Some(path)) => suspend::load(&path, pid),
+                            _ => false,
+                        };
                     }
                     s.attached = pid;
                     let party = s.item_multiplier.is_some() || s.clock_freeze.is_some();
-                    (s.codes.clone(), s.freezes.clone(), s.units.clone(), party)
+                    (
+                        s.codes.clone(),
+                        s.freezes.clone(),
+                        s.units.clone(),
+                        party,
+                        s.suspended,
+                    )
                 };
+                if suspended {
+                    // Suspension keeps every setting and target, and writes nothing until it is switched off.
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    continue;
+                }
                 if codes.is_empty() && freezes.is_empty() && units.is_empty() && !party_active {
                     // Only look for the game now and then when there is nothing to apply.
                     idle += 1;
@@ -3055,10 +3247,10 @@ pub fn start() -> Handle {
                         }
                     }
                     let due = leveled.elapsed() >= std::time::Duration::from_millis(250);
-                    for (a, c) in &units {
-                        apply_unit(p.as_ref(), *a, *c, due, &mut rejected);
+                    for t in &units {
+                        apply_unit_target(p.as_ref(), t, due, &mut rejected);
                     }
-                    if due && units.iter().any(|(_, c)| c.quick_level) {
+                    if due && units.iter().any(|t| t.cheats.quick_level) {
                         leveled = std::time::Instant::now();
                     }
                     let mut s = shared.lock().unwrap();
@@ -3078,7 +3270,7 @@ pub fn start() -> Handle {
                 // Infinite HP sees damage at 8 ms intervals; everything else
                 // stays at the normal 16 ms cadence.
                 std::thread::sleep(std::time::Duration::from_millis(
-                    if units.iter().any(|(_, c)| c.infinite_hp) {
+                    if units.iter().any(|t| t.cheats.infinite_hp) {
                         8
                     } else {
                         16
@@ -3102,100 +3294,20 @@ pub fn dir() -> Option<std::path::PathBuf> {
 /// itself wrote) and writes both here. The engine never guesses a name from HP, level, an address or scan order: an entry missing here
 /// is shown as `Unknown Unit`.
 pub mod meta {
-    use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Entry {
-        pub name: String,
-        pub max_hp: u16,
-    }
-
-    pub const NAME: &str = "units-meta.txt";
+    #[cfg(test)]
+    pub use ew_cheats_shared::meta::{encode, parse};
+    pub use ew_cheats_shared::meta::{Entry, NAME};
 
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
     }
 
-    /// One line per person: the id in hex, the save's maximum HP, then the display name (which may hold spaces). Copies of a person
-    /// collapse to one line with the highest maximum, so a duplicate record cannot change the name a player sees.
-    pub fn encode(units: &[(u32, u16, String)]) -> String {
-        let mut by_pid: HashMap<u32, (u16, String)> = HashMap::new();
-        for (pid, max, name) in units {
-            if *pid == 0 || *max == 0 || name.trim().is_empty() {
-                continue;
-            }
-            let e = by_pid
-                .entry(*pid)
-                .or_insert((*max, name.trim().to_string()));
-            if *max > e.0 {
-                e.0 = *max;
-            }
-        }
-        let mut rows: Vec<_> = by_pid.into_iter().collect();
-        rows.sort_by_key(|(pid, _)| *pid);
-        let mut out = String::from("# EmblemWeave unit names and maximum HP, written from the save and the game data.\n# person-id max-hp name\n");
-        for (pid, (max, name)) in rows {
-            out.push_str(&format!("0x{pid:08x} {max} {name}\n"));
-        }
-        out
-    }
-
-    /// Reads the table. A malformed line costs one entry, never the file; an unknown id is absent, not guessed.
-    pub fn parse(text: &str) -> HashMap<u32, Entry> {
-        let mut out = HashMap::new();
-        for line in text.lines() {
-            let line = line.trim_start();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut parts = line.splitn(3, char::is_whitespace);
-            let Some(id_text) = parts.next() else {
-                continue;
-            };
-            let Some(max_text) = parts.next() else {
-                continue;
-            };
-            let Some(name) = parts.next() else { continue };
-            let id_text = id_text.trim_start_matches("0x");
-            let Ok(pid) = u32::from_str_radix(id_text, 16) else {
-                continue;
-            };
-            let Ok(max_hp) = max_text.parse::<u16>() else {
-                continue;
-            };
-            let name = name.trim();
-            if pid == 0 || max_hp == 0 || max_hp > 999 || name.is_empty() {
-                continue;
-            }
-            out.insert(
-                pid,
-                Entry {
-                    name: name.to_string(),
-                    max_hp,
-                },
-            );
-        }
-        out
-    }
-
-    pub fn load(path: &Path) -> HashMap<u32, Entry> {
-        std::fs::read_to_string(path)
-            .map(|t| parse(&t))
-            .unwrap_or_default()
-    }
-
-    /// Writes the table in one step (temp file, then rename) and returns how many people it holds.
+    /// Writes the table through the shared-file owner (sidecar lock and atomic replacement).
     pub fn write(units: &[(u32, u16, String)]) -> Result<usize, String> {
         let path = path().ok_or("the game's run folder is not known")?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-        }
-        let text = encode(units);
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
-        Ok(parse(&text).len())
+        ew_cheats_shared::meta::write_to(&path, units)
     }
 
     #[cfg(test)]
@@ -3244,6 +3356,61 @@ pub mod meta {
 pub const RECORD_IN_OBJECT: u64 = 0x1EC;
 pub const IDENTITY_IN_OBJECT: u64 = 0x188;
 
+/// One live unit, after the stat block, the object header and the game's identity record all check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveUnit {
+    pub record: u64,
+    pub object: u64,
+    pub pid: u32,
+    pub hp: u32,
+    pub level: u16,
+    pub exp: u32,
+}
+
+/// Why a candidate address is not a live unit. The block checks come from `unit_reject_reason`; `Object` means the
+/// surrounding unit object header does not point into main or does not point back at itself; `Identity` means the
+/// game's identity record or its `PID_` string did not check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitCheckError {
+    Record(UnitReject),
+    Object,
+    Identity,
+}
+
+/// Checks a candidate address the way the engine does before any cheat reads or writes it: the stat block must pass the
+/// proven layout checks, the object header must be readable and point back at itself, and the identity record must give a
+/// nonzero person id and a `PID_` string. A stale address or a lookalike block therefore never reaches a cheat write.
+pub fn check_live_unit(mem: &dyn Memory, record: u64) -> Result<LiveUnit, UnitCheckError> {
+    let mut b = [0u8; unit::LEN];
+    if !mem.read(record, &mut b) {
+        return Err(UnitCheckError::Record(UnitReject::Short));
+    }
+    if let Some(reason) = unit_reject_reason(&b) {
+        return Err(UnitCheckError::Record(reason));
+    }
+    let object = record
+        .checked_sub(unit::RECORD_IN_OBJECT)
+        .ok_or(UnitCheckError::Object)?;
+    let mut header = [0u8; 16];
+    if !mem.read(object, &mut header) {
+        return Err(UnitCheckError::Object);
+    }
+    let first = u64::from_le_bytes(header[0..8].try_into().unwrap());
+    let own = u64::from_le_bytes(header[8..16].try_into().unwrap());
+    if !(MAIN_BASE..MAIN_RANGE.1).contains(&first) || own != object {
+        return Err(UnitCheckError::Object);
+    }
+    let pid = unit_pid(mem, record).ok_or(UnitCheckError::Identity)?;
+    Ok(LiveUnit {
+        record,
+        object,
+        pid,
+        hp: u32::from_le_bytes(b[0x00..0x04].try_into().unwrap()),
+        level: u16::from(b[0x06]),
+        exp: u32::from_le_bytes(b[0x0C..0x10].try_into().unwrap()),
+    })
+}
+
 /// The game's person id for a record, read the way the engine reads it: the object's +0x188 pointer, the id at +0x00 and the `PID_`
 /// string at +0x08. `None` when any step does not check, which is why a name is never guessed.
 pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
@@ -3286,111 +3453,16 @@ pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
 /// switch set in the launcher shows on the F1 tab and the other way round. The first data line is the game's pid: addresses
 /// from another run of the game mean nothing, so a file written for another pid is ignored.
 pub mod shared {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    /// One unit as the shared file holds it.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Unit {
-        pub addr: u64,
-        pub hp: u32,
-        pub max_hp: u32,
-        pub level: u16,
-        pub exp: u32,
-        pub infinite_hp: bool,
-        pub quick_level: bool,
-    }
-
-    /// The file's name inside the cheats folder.
-    pub const NAME: &str = "units.txt";
+    #[cfg(test)]
+    pub use ew_cheats_shared::shared::save;
+    pub use ew_cheats_shared::shared::{encode, load, parse, read_text, save_merged, Unit, NAME};
 
     /// Where the file lives: the cheats folder of the game's run directory, beside `fefw.ini`. The engine builds the same
     /// path from its own ini, so both sides open one file.
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
-    }
-
-    /// The file's text: a comment, the game's pid, then one unit per line.
-    pub fn encode(pid: u32, units: &[Unit]) -> String {
-        let mut out = String::from("# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n");
-        out.push_str(&format!("pid {pid}\n"));
-        for u in units {
-            out.push_str(&format!(
-                "0x{:x} {} {} {} {} {} {}\n",
-                u.addr,
-                u.hp,
-                u.max_hp,
-                u.level,
-                u.exp,
-                u8::from(u.infinite_hp),
-                u8::from(u.quick_level)
-            ));
-        }
-        out
-    }
-
-    /// The units the text holds, when it was written for `pid`. A line that does not parse is skipped, so a half-written or
-    /// hand-edited file costs one row, not the list. A file with no pid line is not trusted: its addresses could be any run.
-    pub fn parse(text: &str, pid: u32) -> Vec<Unit> {
-        let mut units = Vec::new();
-        let mut seen_pid: Option<u32> = None;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut f = line.split_whitespace();
-            let Some(head) = f.next() else { continue };
-            if head == "pid" {
-                seen_pid = f.next().and_then(|v| v.parse().ok());
-                continue;
-            }
-            let Some(addr) = head
-                .strip_prefix("0x")
-                .and_then(|h| u64::from_str_radix(h, 16).ok())
-            else {
-                continue;
-            };
-            let n = |i: usize| f.clone().nth(i).and_then(|v| v.parse::<u64>().ok());
-            let (Some(hp), Some(max_hp), Some(level), Some(exp), Some(inf), Some(quick)) =
-                (n(0), n(1), n(2), n(3), n(4), n(5))
-            else {
-                continue;
-            };
-            if !(1..=99).contains(&level) || hp > 999 || max_hp > 999 {
-                continue;
-            }
-            units.push(Unit {
-                addr,
-                hp: hp as u32,
-                max_hp: max_hp as u32,
-                level: level as u16,
-                exp: exp as u32,
-                infinite_hp: inf != 0,
-                quick_level: quick != 0,
-            });
-        }
-        if seen_pid != Some(pid) {
-            return Vec::new();
-        }
-        units
-    }
-
-    /// Reads the file. A missing file is an empty list: the other side may never have run.
-    pub fn load(path: &Path, pid: u32) -> Vec<Unit> {
-        std::fs::read_to_string(path)
-            .map(|t| parse(&t, pid))
-            .unwrap_or_default()
-    }
-
-    /// Writes the file, replacing it in one step so a reader never sees half of it (a temp file in the same folder, then a
-    /// rename). The folder is made when it does not exist yet.
-    pub fn save(path: &Path, pid: u32, units: &[Unit]) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, encode(pid, units))?;
-        std::fs::rename(&tmp, path)
     }
 
     #[cfg(test)]
@@ -3406,6 +3478,7 @@ pub mod shared {
                 exp: 543,
                 infinite_hp: inf,
                 quick_level: quick,
+                pid: 0x2a,
             }
         }
 
@@ -3429,6 +3502,14 @@ pub mod shared {
         }
 
         #[test]
+        fn an_older_row_without_a_person_id_still_parses() {
+            let rows = parse("pid 7\n0x7806fde1ec 30 34 6 543 1 0\n", 7);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].pid, 0);
+            assert_eq!(rows[0].addr, 0x7806_fde1_ec);
+        }
+
+        #[test]
         fn a_file_without_a_pid_is_not_trusted() {
             assert!(parse("0x7806fde1ec 30 34 6 543 1 0\n", 3528).is_empty());
         }
@@ -3449,12 +3530,291 @@ pub mod shared {
             let _ = std::fs::remove_dir_all(&dir);
             let path = dir.join("cheats").join(NAME);
             save(&path, 9, &[unit(0x100, false, false)]).unwrap();
+            std::fs::write(
+                dir.join("cheats").join(crate::cheats::unit_config::NAME),
+                "0x0000002a 1 1\n",
+            )
+            .unwrap();
             save(&path, 9, &[unit(0x100, true, true)]).unwrap();
             let rows = load(&path, 9);
             assert_eq!(rows, vec![unit(0x100, true, true)]);
             assert!(!path.with_extension("tmp").exists());
             let _ = std::fs::remove_dir_all(&dir);
         }
+
+        #[test]
+        fn concurrent_saves_from_both_sides_keep_both_switches() {
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-shared-concurrent-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let units_path = dir.join("cheats").join(NAME);
+            let config_path = units_path.with_file_name(crate::cheats::unit_config::NAME);
+            save(&units_path, 9, &[]).unwrap();
+            let baseline: Vec<Unit> = Vec::new();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let mut joins = Vec::new();
+            for (addr, pid, which) in [(0x100u64, 0xA1u32, 0usize), (0x200u64, 0xB2u32, 1usize)] {
+                let units_path = units_path.clone();
+                let config_path = config_path.clone();
+                let baseline = baseline.clone();
+                let barrier = barrier.clone();
+                joins.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    for _ in 0..4 {
+                        crate::cheats::unit_config::set_switch(&config_path, pid, which, true)
+                            .unwrap();
+                        let on = if which == 0 {
+                            [true, false]
+                        } else {
+                            [false, true]
+                        };
+                        let row = Unit {
+                            addr,
+                            hp: 30,
+                            max_hp: 34,
+                            level: 6,
+                            exp: 543,
+                            infinite_hp: on[0],
+                            quick_level: on[1],
+                            pid,
+                        };
+                        save_merged(&units_path, 9, &baseline, &[row]).unwrap();
+                    }
+                }));
+            }
+            for join in joins {
+                join.join().unwrap();
+            }
+            let rows = load(&units_path, 9);
+            assert_eq!(rows.len(), 2, "both sides' rows are kept: {rows:?}");
+            let a = rows.iter().find(|u| u.pid == 0xA1).expect("row A");
+            let b = rows.iter().find(|u| u.pid == 0xB2).expect("row B");
+            assert!(a.infinite_hp && !a.quick_level);
+            assert!(!b.infinite_hp && b.quick_level);
+            let config = crate::cheats::unit_config::load(&config_path);
+            assert_eq!(config.get(&0xA1), Some(&[true, false]));
+            assert_eq!(config.get(&0xB2), Some(&[false, true]));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn omitting_an_off_row_removes_it_from_the_shared_file() {
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-shared-omitted-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let units_path = dir.join("cheats").join(NAME);
+            let config_path = units_path.with_file_name(crate::cheats::unit_config::NAME);
+            crate::cheats::unit_config::set_switch(&config_path, 0xA1, 0, true).unwrap();
+            let on = Unit {
+                addr: 0x100,
+                hp: 30,
+                max_hp: 34,
+                level: 6,
+                exp: 543,
+                infinite_hp: true,
+                quick_level: false,
+                pid: 0xA1,
+            };
+            save_merged(&units_path, 9, &[], &[on]).unwrap();
+            crate::cheats::unit_config::set_switch(&config_path, 0xA1, 0, false).unwrap();
+            let saved = save_merged(&units_path, 9, &[on], &[]).unwrap();
+            assert!(saved.is_empty(), "off row removed: {saved:?}");
+            assert!(load(&units_path, 9).is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// Per-character cheat switches that persist across game launches.
+///
+/// The shared `units.txt` file is tied to one process id, because its addresses mean nothing in another run. This file
+/// is keyed by the game's own person id instead, so a switch set on a named unit is restored when that person is found
+/// again in a later session. A person with both switches off is removed, so turning a cheat off stays off.
+pub mod unit_config {
+    use std::path::PathBuf;
+
+    #[cfg(test)]
+    pub use ew_cheats_shared::unit_config::{encode, parse, save};
+    pub use ew_cheats_shared::unit_config::{load, set_switch, NAME};
+
+    pub fn path() -> Option<PathBuf> {
+        super::dir().map(|d| d.join(NAME))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_saved_switch_round_trips_and_stays_off_when_cleared() {
+            let dir = std::env::temp_dir()
+                .join(format!("emblemweave-unit-config-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let path = dir.join(NAME);
+            let map = set_switch(&path, 0xF1CD_D1A8, 0, true).unwrap();
+            assert_eq!(map[&0xF1CD_D1A8], [true, false]);
+            let map = set_switch(&path, 42, 1, true).unwrap();
+            assert_eq!(map.len(), 2, "another person's switch is kept");
+            assert_eq!(
+                parse(&std::fs::read_to_string(&path).unwrap())[&42],
+                [false, true]
+            );
+            let map = set_switch(&path, 42, 1, false).unwrap();
+            assert!(!map.contains_key(&42), "off is removed, not stored as on");
+            assert_eq!(load(&path)[&0xF1CD_D1A8], [true, false]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_malformed_line_costs_only_that_line() {
+            let map = parse("# c\n0xzz 1 0\n0x0000002a 1 0\n0x00000000 1 1\n");
+            assert_eq!(map.len(), 1);
+            assert_eq!(map[&42], [true, false]);
+        }
+
+        fn switch_child() -> Option<()> {
+            let path = std::env::var_os("EW_UNIT_CONFIG_CHILD_PATH")?;
+            let pid: u32 = std::env::var("EW_UNIT_CONFIG_CHILD_PID")
+                .ok()?
+                .parse()
+                .ok()?;
+            let which: usize = std::env::var("EW_UNIT_CONFIG_CHILD_WHICH")
+                .ok()?
+                .parse()
+                .ok()?;
+            let path = PathBuf::from(path);
+            for _ in 0..30 {
+                set_switch(&path, pid, which, true).unwrap();
+            }
+            Some(())
+        }
+
+        #[test]
+        fn concurrent_saves_across_processes_keep_every_switch() {
+            if std::env::var_os("EW_UNIT_CONFIG_CHILD_PATH").is_some() {
+                switch_child().expect("valid child switch spec");
+                return;
+            }
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-unit-config-process-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let path = dir.join(NAME);
+            let exe = std::env::current_exe().unwrap();
+            let mut children = Vec::new();
+            for (pid, which) in [(0xA1u32, 0usize), (0xA1, 1), (0xB2, 0), (0xB2, 1)] {
+                let child = std::process::Command::new(&exe)
+                    .arg("concurrent_saves_across_processes_keep_every_switch")
+                    .arg("--test-threads=1")
+                    .env("EW_UNIT_CONFIG_CHILD_PATH", &path)
+                    .env("EW_UNIT_CONFIG_CHILD_PID", pid.to_string())
+                    .env("EW_UNIT_CONFIG_CHILD_WHICH", which.to_string())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap();
+                children.push(child);
+            }
+            for mut child in children {
+                assert!(child.wait().unwrap().success(), "child save failed");
+            }
+            let map = load(&path);
+            assert_eq!(map.get(&0xA1), Some(&[true, true]));
+            assert_eq!(map.get(&0xB2), Some(&[true, true]));
+            assert_eq!(map.len(), 2);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn concurrent_switches_are_all_kept() {
+            let dir = std::env::temp_dir().join(format!(
+                "emblemweave-unit-config-concurrent-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let path = dir.join(NAME);
+            let workers = 16u32;
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(workers as usize));
+            let mut joins = Vec::new();
+            for i in 0..workers {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                joins.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    let pid = 0x1000 + i;
+                    set_switch(&path, pid, 0, true).unwrap();
+                    set_switch(&path, pid, 1, true).unwrap();
+                }));
+            }
+            for join in joins {
+                join.join().unwrap();
+            }
+            let map = load(&path);
+            assert_eq!(map.len(), workers as usize, "no toggle is lost: {map:?}");
+            for i in 0..workers {
+                assert_eq!(map.get(&(0x1000 + i)), Some(&[true, true]));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// A process-scoped global suspension shared by both cheat interfaces. It is stored with the game's process id, so a
+/// file left by an earlier run does not suspend a new game, and turning suspension off keeps every saved switch.
+pub mod suspend {
+    use std::path::PathBuf;
+
+    #[cfg(test)]
+    pub use ew_cheats_shared::suspend::{encode, parse};
+    pub use ew_cheats_shared::suspend::{load, save, NAME};
+
+    pub fn path() -> Option<PathBuf> {
+        super::dir().map(|d| d.join(NAME))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn suspension_is_only_read_for_its_own_process() {
+            let text = encode(77, true);
+            assert_eq!(parse(&text, 77), Some(true));
+            assert_eq!(parse(&text, 78), None);
+            assert_eq!(parse("pid 77\nsuspended 0\n", 77), Some(false));
+        }
+    }
+}
+
+/// `cheats/units-scan.txt`: one-shot request asking the engine to walk the unit list.
+pub mod scan_request {
+    use std::path::PathBuf;
+
+    pub use ew_cheats_shared::scan_request::{request, NAME};
+
+    pub fn path() -> Option<PathBuf> {
+        super::dir().map(|d| d.join(NAME))
     }
 }
 
@@ -3650,7 +4010,7 @@ mod tests {
     }
 
     /// A record that passes every check, with the fields a quick-cheat test wants to vary.
-    fn unit_record_with(hp: u32, level: u16) -> [u8; unit::LEN] {
+    pub(super) fn unit_record_with(hp: u32, level: u16) -> [u8; unit::LEN] {
         let mut b = unit_record();
         b[0x00..0x04].copy_from_slice(&hp.to_le_bytes());
         b[0x06..0x08].copy_from_slice(&level.to_le_bytes());
@@ -4432,13 +4792,15 @@ unregistersymbol(diet)
         println!("record {a:#x}: level {level}, HP {before}, EXP {exp} before the switch");
 
         let h = start();
-        h.lock().unwrap().units = vec![(
-            a,
-            UnitCheats {
+        let pid = check_live_unit(g.as_ref(), a).map(|u| u.pid).unwrap_or(0);
+        h.lock().unwrap().units = vec![UnitTarget {
+            addr: a,
+            pid,
+            cheats: UnitCheats {
                 infinite_hp: true,
                 ..Default::default()
             },
-        )];
+        }];
         std::thread::sleep(std::time::Duration::from_secs(15));
         let rejected = h.lock().unwrap().rejected;
         h.lock().unwrap().units.clear();
@@ -5349,6 +5711,7 @@ unregistersymbol(diet)
 /// diagnostic, not a product path: `#[ignore]` keeps it out of the normal suite, and it needs a live game.
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod live_probe {
+    use super::tests::unit_record_with;
     use super::*;
     use std::collections::HashMap;
     use std::io::Write;
@@ -5747,5 +6110,200 @@ B1000000 00000020 00000063
             codes_to_run(&codes, &[]).is_empty(),
             "no switches on: nothing runs, not even a master"
         );
+    }
+
+    /// A flat memory window in the main range, enough for one object, its identity record and its PID_ string.
+    struct LiveFake(Mutex<Vec<u8>>);
+    const LIVE_LEN: usize = 0x4000;
+    impl Memory for LiveFake {
+        fn read(&self, a: u64, b: &mut [u8]) -> bool {
+            let m = self.0.lock().unwrap();
+            let Some(o) = a.checked_sub(MAIN_BASE).map(|o| o as usize) else {
+                return false;
+            };
+            if o + b.len() > m.len() {
+                return false;
+            }
+            b.copy_from_slice(&m[o..o + b.len()]);
+            true
+        }
+        fn write(&self, a: u64, d: &[u8]) -> bool {
+            let mut m = self.0.lock().unwrap();
+            let Some(o) = a.checked_sub(MAIN_BASE).map(|o| o as usize) else {
+                return false;
+            };
+            if o + d.len() > m.len() {
+                return false;
+            }
+            m[o..o + d.len()].copy_from_slice(d);
+            true
+        }
+        fn regions(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
+            let (s, e) = (MAIN_BASE, MAIN_BASE + LIVE_LEN as u64);
+            if e <= lo || s >= hi {
+                vec![]
+            } else {
+                vec![(s.max(lo), e.min(hi))]
+            }
+        }
+    }
+
+    fn live_fake(pid: u32) -> (LiveFake, u64, u64, u64, u64) {
+        let m = LiveFake(Mutex::new(vec![0; LIVE_LEN]));
+        let object = MAIN_BASE + 0x1000;
+        let record = object + RECORD_IN_OBJECT;
+        let identity = MAIN_BASE + 0x2000;
+        let text = MAIN_BASE + 0x2100;
+        m.write(object, &(MAIN_BASE + 0x10).to_le_bytes());
+        m.write(object + 8, &object.to_le_bytes());
+        m.write(object + IDENTITY_IN_OBJECT, &identity.to_le_bytes());
+        m.write(identity, &pid.to_le_bytes());
+        m.write(identity + 8, &text.to_le_bytes());
+        m.write(text, b"PID_test");
+        m.write(record, &unit_record_with(30, 5));
+        (m, object, record, identity, text)
+    }
+
+    #[test]
+    fn live_unit_check_requires_object_header_and_identity() {
+        let (m, _object, record, identity, text) = live_fake(42);
+        let live = check_live_unit(&m, record).expect("a full object, header and identity check");
+        assert_eq!(live.pid, 42);
+        assert_eq!(live.hp, 30);
+        assert_eq!(live.level, 5);
+        assert_eq!(live.exp, 400);
+
+        // Identity text must be a PID_ string; an id of zero is not a person.
+        m.write(identity, &0u32.to_le_bytes());
+        assert_eq!(check_live_unit(&m, record), Err(UnitCheckError::Identity));
+        m.write(identity, &42u32.to_le_bytes());
+        m.write(text, b"XXX_test");
+        assert_eq!(check_live_unit(&m, record), Err(UnitCheckError::Identity));
+        m.write(text, b"PID_test");
+
+        // The object header must point into main and back at the object itself.
+        m.write(_object + 8, &0u64.to_le_bytes());
+        assert_eq!(check_live_unit(&m, record), Err(UnitCheckError::Object));
+        m.write(_object + 8, &_object.to_le_bytes());
+        m.write(_object, &0u64.to_le_bytes());
+        assert_eq!(check_live_unit(&m, record), Err(UnitCheckError::Object));
+        m.write(_object, &(MAIN_BASE + 0x10).to_le_bytes());
+
+        // A block whose level no longer fits its EXP total fails the record check before the object is considered.
+        m.write(record + unit::LEVEL, &[0]);
+        assert!(matches!(
+            check_live_unit(&m, record),
+            Err(UnitCheckError::Record(_))
+        ));
+        assert_eq!(
+            check_live_unit(&m, 0x1234),
+            Err(UnitCheckError::Record(UnitReject::Short))
+        );
+    }
+
+    #[test]
+    fn checked_actions_require_matching_person_and_validate_values() {
+        let (m, _object, record, _identity, _text) = live_fake(42);
+        assert!(apply_unit_action_checked(&m, record, 0, UnitAction::SetHp(10)).is_err());
+        let wrong = apply_unit_action_checked(&m, record, 7, UnitAction::SetHp(10)).unwrap_err();
+        assert!(wrong.contains("different character"), "{wrong}");
+
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetHp(77)).is_ok());
+        assert_eq!(rd(&m, record + unit::HP, 4), 77);
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetExp(42)).is_ok());
+        assert_eq!(rd(&m, record + unit::EXP, 4), 442);
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetLevel(7)).is_ok());
+        assert_eq!(rd(&m, record + unit::LEVEL, 1), 7);
+        assert_eq!(rd(&m, record + unit::EXP, 4), 600);
+
+        // Invalid custom values are refused before any byte changes.
+        let before = read_u32_for_test(&m, record + unit::HP);
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetHp(1000)).is_err());
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetExp(100)).is_err());
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetLevel(0)).is_err());
+        assert_eq!(read_u32_for_test(&m, record + unit::HP), before);
+        assert_eq!(rd(&m, record + unit::LEVEL, 1), 7);
+
+        // A stale address is refused even with the right person id.
+        m.write(record + unit::LEVEL, &[0]);
+        assert!(apply_unit_action_checked(&m, record, 42, UnitAction::SetHp(10)).is_err());
+        assert_eq!(read_u32_for_test(&m, record + unit::HP), before);
+    }
+
+    #[test]
+    fn state_and_conflict_describe_persistent_switches() {
+        let live = LiveUnit {
+            record: 1,
+            object: 0,
+            pid: 42,
+            hp: 30,
+            level: 5,
+            exp: 442,
+        };
+        let hp_on = UnitCheats {
+            infinite_hp: true,
+            quick_level: false,
+        };
+        let exp_on = UnitCheats {
+            infinite_hp: false,
+            quick_level: true,
+        };
+        assert_eq!(
+            unit_cheat_state(Some(&live), UnitCheats::default(), false, false),
+            CheatState::Disabled
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&live), hp_on, true, false),
+            CheatState::Suspended
+        );
+        assert_eq!(
+            unit_cheat_state(None, hp_on, false, false),
+            CheatState::TargetUnavailable
+        );
+        assert_eq!(
+            unit_cheat_state(None, hp_on, false, true),
+            CheatState::Failed
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&live), hp_on, false, false),
+            CheatState::Applying
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&live), exp_on, false, false),
+            CheatState::Applying
+        );
+        let held = LiveUnit {
+            hp: unit::MAX_HP,
+            exp: 499,
+            ..live
+        };
+        assert_eq!(
+            unit_cheat_state(Some(&held), hp_on, false, false),
+            CheatState::Enforcing
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&held), exp_on, false, false),
+            CheatState::Enforcing
+        );
+        assert_eq!(
+            unit_cheat_state(Some(&held), hp_on, false, true),
+            CheatState::Failed
+        );
+
+        let why = action_conflict(hp_on, UnitAction::RestoreHp)
+            .expect("infinite HP conflicts with restore");
+        assert!(why.contains("Infinite HP"), "{why}");
+        assert!(action_conflict(hp_on, UnitAction::SetHp(50)).is_some());
+        assert!(action_conflict(hp_on, UnitAction::SetExp(5)).is_none());
+        let why =
+            action_conflict(exp_on, UnitAction::SetExp(5)).expect("EXP +99 conflicts with Set EXP");
+        assert!(why.contains("EXP +99"), "{why}");
+        assert!(action_conflict(exp_on, UnitAction::LevelUp).is_none());
+    }
+
+    fn read_u32_for_test(m: &LiveFake, a: u64) -> u32 {
+        let mut b = [0u8; 4];
+        assert!(Memory::read(m, a, &mut b));
+        u32::from_le_bytes(b)
     }
 }

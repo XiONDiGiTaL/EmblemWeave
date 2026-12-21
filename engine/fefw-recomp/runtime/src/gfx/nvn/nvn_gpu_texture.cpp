@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "nxrt/aether_bar.h"
 #include "nxrt/config.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gfx_tuning.h"
@@ -2965,12 +2966,22 @@ void tex_ensure_current(Texture* t, Frame& f) {
     }
     const uint64_t bytes = staged ? staged.size : prep.data.size();
     const uint64_t t_stage0 = nxrt::hitch_ticks();
+    const uint64_t t_write0 = ft::now_ns();
     UploadAlloc st = staged ? f.adopt_staging(staged) : f.staging(bytes);
     if (!st) {
         t->cpu_dirty.store(true);                // try again next time
         return;
     }
-    if (!staged) std::memcpy(st.ptr, prep.data.data(), static_cast<size_t>(bytes));
+    if (!staged) {
+        std::memcpy(st.ptr, prep.data.data(), static_cast<size_t>(bytes));
+        const uint64_t t_write1 = ft::now_ns();
+        nxrt::aether::BarTransferSample sample;
+        sample.category = nxrt::aether::TransferCategory::TextureUpload;
+        sample.strategy = nxrt::aether::MemoryStrategy::Staging;
+        sample.bytes = bytes;
+        sample.cpu_ns = t_write1 > t_write0 ? t_write1 - t_write0 : 0;
+        nxrt::aether::bar_record_transfer(sample);
+    }
     nxrt::hitch_phase_add(nxrt::kHpRenderTexStaging, nxrt::hitch_ticks() - t_stage0);
     std::vector<VkBufferImageCopy> regions;
     regions.reserve(prep.level.size());

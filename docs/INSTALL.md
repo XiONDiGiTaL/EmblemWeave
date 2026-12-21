@@ -1,6 +1,6 @@
 # Installation, portable storage and game data
 
-The release zip is self-contained apart from the game data and the Windows build tools. Start with the quick steps below; this page has the full layouts and the decode helper.
+Release packages include the launcher and the platform-specific runtime assets. Game data is supplied by the user; build dependencies vary by platform. Start with the quick steps below; this page has the full storage layouts and game-data guidance.
 
 ## Quick start
 
@@ -18,17 +18,17 @@ rather than implying it was tried.
 
 | Setup type | Status | Evidence and limits |
 | --- | --- | --- |
-| Standard Windows release zip (portable, `portable.txt` beside the exe) | Supported | 0.1.46 Windows release; portable marker and data-folder tests. Settings, saves, mods and logs stay in `data` beside the executable |
-| RecompLauncher-managed install (`RECOMPLAUNCHER_DATA`) | Supported | 0.1.46 release; storage-mode and portable-refusal tests. Settings, saves, mods and logs use the launcher's `{data}` folder; **About > Storage** names it and `--portable` refuses there |
+| Standard Windows release zip (portable, `portable.txt` beside the exe) | Supported | 0.1.47 stable Windows release; portable marker and data-folder tests. Settings, saves, mods and logs stay in `data` beside the executable |
+| RecompLauncher-managed install (`RECOMPLAUNCHER_DATA`) | Supported | 0.1.47 release; storage-mode and portable-refusal tests. Settings, saves, mods and logs use the launcher's `{data}` folder; **About > Storage** names it and `--portable` refuses there |
 | Windows profile install (`%APPDATA%\EmblemWeave`) | Supported | `platform::data_root` tests. Used by a copy made before portable-by-default, or one whose marker was removed |
 | Custom folder, secondary drive, or a path containing `&` | Supported | The launcher writes no fixed paths, and an end-to-end CMake/Ninja build from a path containing `&` is a test (`engine::tests::a_cmake_ninja_build_runs_from_a_folder_cmd_would_split`) |
 | Reusing an existing engine build from **Engine folder** | Supported | `engine::remember_in` tests. A fresh copy offers a discovered build on Overview instead of compiling |
 | Two copies side by side | Supported | Sibling-discovery tests; a portable copy keeps its own settings, saves and build |
 | A non-ASCII install or game path (for example a CJK user folder) | Not verified | The code uses Windows UTF-16 paths throughout, but no test or release run exercises one. Not claimed either way |
-| Linux native launcher with an engine built on Windows, run through Proton | Experimental | The launcher builds and its tests pass on Linux; Play through Proton is not yet verified on a Steam desktop (see [PROTON_VALIDATION.md](PROTON_VALIDATION.md)). The engine must be built once on Windows |
+| Linux launcher with Windows engine through Proton | Experimental compatibility path | This is separate from native Linux gameplay. Proton/Wine play validation remains unverified; see [PROTON_VALIDATION.md](PROTON_VALIDATION.md). The Windows game engine must be built separately. |
 | Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta, packaging verified | Unpacked `AppRun` and moved-folder runs are checked by `tools/package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer) and a Vulkan 1.3 driver. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
-| Linux native package: launcher **and** native engine, no Proton, no Wine | Experimental, run verified | The engine builds on Linux with clang, cmake and ninja and the game runs: first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors on 2026-12-14. A native play session on 2026-12-12 reached the cutscenes, the character creator and the tutorial battle at 60 fps and wrote its saves; the 2026-12-14 pass did not repeat that because it has no input-injection tool. Windows code mods do not load. See [NATIVE_LINUX_0147_VALIDATION.md](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) |
-| Linux launcher-only archive (the CI package, no engine) | Partial | Builds, verifies, installs and opens a window; it cannot play until an engine folder is supplied |
+| Linux native package: launcher **and** native engine, no Proton, no Wine | Experimental, gameplay verified on desktop | 0.1.47 includes the native Linux engine. Arch Linux gameplay reached the opening cutscenes, character creator and tutorial battle, with audio and save round-trip evidence. This is not Steam Deck or broad cross-distribution validation. Windows-only code-mod DLLs do not load. See [Linux status](LINUX_PORT_STATUS.md). |
+| Linux launcher-only CI artifact (not a published game package) | CI-only | Used for launcher/package checks. It is not the stable Linux download and does not include the native game engine. |
 | Steam shortcut and Game Mode | Implemented, not verified | `shortcuts.vdf` parser/writer, backup and atomic replace, **Add to Steam**; no Steam Deck hardware run |
 | macOS | Unsupported | No build, no release and no claim |
 

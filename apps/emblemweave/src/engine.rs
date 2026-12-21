@@ -4813,13 +4813,7 @@ fn build_is_older_than(dir: &Path, major: u32, minor: u32, patch: u32) -> bool {
     else {
         return true;
     };
-    let mut parts = text.split('.').filter_map(|p| p.trim().parse::<u32>().ok());
-    let found = (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    );
-    found < (major, minor, patch)
+    crate::updater::parse_version(&text).is_none_or(|found| found < (major, minor, patch))
 }
 
 /// The refusal Play gives for `dir` when its package keeps files packed and its engine cannot read them (#34). The build
@@ -9049,13 +9043,50 @@ fn gpu_name(text: &str) -> Option<String> {
     })
 }
 
-/// The last line that looks like a failure, for a message that says why.
+/// Zero-count progress clauses such as `(0 failed)`, `0 link failures` and `failed 0` are normal statistics,
+/// not errors. Remove them before looking for failure words so a healthy renderer log does not look failed.
+fn zero_failure_counts() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)(?:\(\s*0\s+[a-z]+\s*\)|\b0\s+(?:[a-z]+\s+){0,2}(?:failed|failures?|errors?)\b|\b(?:failed|failures?|errors?)\s*[:=]?\s*0\b)",
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+fn line_looks_like_an_error(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() {
+        return false;
+    }
+    // Engine log levels live in the first bracket: `[ 12.345 E tag]` / `[12] E ...`. A Vulkan capability
+    // line and a renderer statistics line are not errors just because they mention Vulkan or a zero count.
+    if t.starts_with('[') && (t.contains(" E ") || t.contains("] E ")) {
+        return true;
+    }
+    let lower = t.to_ascii_lowercase();
+    let cleaned = match zero_failure_counts() {
+        Some(re) => re.replace_all(&lower, " ").into_owned(),
+        None => lower,
+    };
+    cleaned.contains("error")
+        || cleaned.contains("failed")
+        || cleaned.contains("failure")
+        || cleaned.contains("fatal")
+}
+
+/// The last failure-looking line in the final part of the log, for a message that says why. Only the last
+/// 80 lines are inspected (the same tail used to name the stage): an old startup line must not be quoted as
+/// the reason a long-running game stopped, and a healthy result counter is not an error.
 fn last_error_text(text: &str) -> Option<String> {
-    text.lines()
-        .filter(|l| {
-            l.contains("error") || l.contains("ERR") || l.contains("failed") || l.contains("vulkan")
-        })
-        .next_back()
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(80);
+    lines[start..]
+        .iter()
+        .rev()
+        .find(|l| line_looks_like_an_error(l))
         .map(|l| l.trim().to_string())
 }
 
@@ -9244,6 +9275,7 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
     let child_pid = child.id();
     let mut current = Some(child);
     let mut exit_code = None;
+    let mut exit_signal = None;
     let mut adopted_pid = None;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -9251,6 +9283,11 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
             match child.try_wait() {
                 Ok(Some(status)) => {
                     exit_code = status.code();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::process::ExitStatusExt;
+                        exit_signal = status.signal();
+                    }
                     // A launcher or compatibility wrapper can create the game and exit first.
                     // Follow a fefw.exe that started after this launch, never an older instance.
                     let adopted = if input.follow_game {
@@ -9267,6 +9304,7 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
                         // The wrapper's status describes the wrapper, not the game
                         // that outlived it: the adopted process has no readable code.
                         exit_code = None;
+                        exit_signal = None;
                         current = None;
                         continue;
                     }
@@ -9343,6 +9381,7 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
     };
     let evidence = crate::crash_report::Evidence {
         exit_code,
+        exit_signal,
         adopted: adopted_pid.is_some(),
         user_stopped: crate::crash_report::was_user_stopped(adopted_pid.or(Some(child_pid))),
         launcher_closing: crate::crash_report::launcher_closing(),
@@ -9360,6 +9399,7 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
         root: Some(input.root.as_path()),
         launched: input.launched,
         exit_code,
+        exit_signal,
         adopted: adopted_pid.is_some(),
         first_frame_seen,
         ran_for,
@@ -9939,7 +9979,10 @@ pub fn play_needs_preparation(config: &crate::config::Config) -> bool {
     if romfs.exists() && !crate::linux::current_romfs(&root, romfs) {
         return true;
     }
-    if !crate::linux::shader_dir(&root).join("programs.bin").is_file() {
+    if !crate::linux::shader_dir(&root)
+        .join("programs.bin")
+        .is_file()
+    {
         return true;
     }
     let (corpus, spirv) = crate::linux::shader_paths(&root);
@@ -10705,6 +10748,29 @@ mod tests {
             last_error_text(text).as_deref(),
             Some("[3] E crash: last zstd error: (none)")
         );
+    }
+
+    #[test]
+    fn zero_failure_counts_and_vulkan_info_are_not_game_errors() {
+        let text = "[1.0 I gfx] Vulkan 1.3 device created\n\
+                    [109.4 I nvn-cache-save] nvn.prewarm: prewarm so far: 3 recorded, 3666 loaded, 3666 built ahead (0 failed)\n\
+                    [109.4 I nvn-cache-save] nvn.gpl: libraries so far: 3 pipelines linked, 0 link failures; upgrades queued 3, taken 3, failed 0\n\
+                    [109.4 I nvn-texprep] nvn.texprep: scheduled 1961, used 1956, failed 0, crashed 0\n";
+        assert_eq!(last_error_text(text), None, "{text}");
+        let with_real_error = format!("{text}[110.0 E fs] crash: file not found\n");
+        assert_eq!(
+            last_error_text(&with_real_error).as_deref(),
+            Some("[110.0 E fs] crash: file not found")
+        );
+    }
+
+    #[test]
+    fn an_old_error_outside_the_final_tail_is_not_the_reason_the_game_stopped() {
+        let mut text = String::from("[1.0 E boot] old startup error\n");
+        for n in 0..100 {
+            text.push_str(&format!("[{n}.0 I gfx] frame presented\n"));
+        }
+        assert_eq!(last_error_text(&text), None);
     }
 
     /// The smallest image `verify_game_exe` accepts: a DOS header pointing at a PE signature, a complete optional
@@ -11519,16 +11585,18 @@ mod tests {
         // Once Play has written the overlay (what 0.1.20 through 0.1.33 read), that same folder is allowed.
         let overlay = dir.join("romfs-overlay");
         std::fs::create_dir_all(&overlay).unwrap();
-        std::fs::write(
-            dir.join("fefw.ini"),
-            format!(
-                "[engine]\nbuilt_by = 0.1.32\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
-                nup.display(),
-                overlay.display()
-            ),
-        )
-        .unwrap();
-        assert_eq!(play_blocker_in(&dir), None);
+        for version in ["0.1.32", "0.1.48-beta.1"] {
+            std::fs::write(
+                dir.join("fefw.ini"),
+                format!(
+                    "[engine]\nbuilt_by = {version}\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
+                    nup.display(),
+                    overlay.display()
+                ),
+            )
+            .unwrap();
+            assert_eq!(play_blocker_in(&dir), None);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

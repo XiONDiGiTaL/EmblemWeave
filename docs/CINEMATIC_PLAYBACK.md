@@ -11,7 +11,7 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 | Container | WebM (Matroska subset) |
 | Video Codec | AV1 (AOMedia Video 1) |
 | Audio Codec | Opus (separate files) |
-| Video Decoder | dav1d (primary, CPU) / FFmpeg libavcodec (optional, D3D11VA hwaccel) |
+| Video Decoder | dav1d (primary, CPU; vendored on Windows, system libdav1d on Linux) / FFmpeg libavcodec (optional, Windows only, D3D11VA hwaccel) |
 | Audio Decoder | hwopus service (HLE of `nn::hwopus`) |
 
 ## Decoder Pipeline
@@ -30,10 +30,10 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 │   Video Decoder       │         │   Audio Decoder       │
 │   (movie::VideoDecoder)│         │   (hwopus)           │
 │                       │         │                       │
-│ • dav1d (8 threads)   │         │ • Currently: SILENCE  │
-│ • Frame-ahead: 30     │         │ • Needed: libopus/FFmpeg│
-│ • Clock sync: skip    │         │ • 175 Opus files      │
-│   late frames         │         │   (BGM/SE/VOICE)      │
+│ • dav1d (4-8 threads) │         │ • Opus decoder (FFmpeg│
+│ • Pictures ahead: 30  │         │   shared libraries)   │
+│ • Optional late-frame │         │ • 175 Opus files      │
+│   skip (movie_clock)  │         │   (BGM/SE/VOICE)      │
 │ • GPU fence wait      │         │                       │
 └───────────┬───────────┘         └───────────┬───────────┘
             │                                 │
@@ -57,13 +57,14 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 **Location**: `engine/fefw-recomp/runtime/src/media/movie_vdec.cpp`
 
 **Features**:
-- Dual backend: dav1d (default) + FFmpeg (optional)
-- dav1d: 8 threads, `max_frame_delay=1`, 30 frames ahead (`g_ahead`)
+- Dual backend: dav1d (default) + FFmpeg (optional on Windows; unavailable on Linux)
+- dav1d: `video_decoder_threads` (default half the logical CPUs, clamped to 4-8), `max_frame_delay=1` on this branch, `video_decode_ahead` pictures ahead (30 by default)
+- Linux links the distribution's `libdav1d` (x86-64 assembly when the system package provides it); the vendored dav1d 1.5.1 build is used on Windows
 - FFmpeg: dynamic DLL loading, D3D11VA hwaccel path
-- Frame queue with clock synchronization (`movie_clock`)
-- Late frame skipping based on presentation time
+- Frame queue with optional host-clock late-picture skipping (`movie_clock`, default true on this branch)
 - GPU fence wait for frame release (`pending_free` + `serial_done`)
 - Per-call logging via `video_decoder_log=1`
+- A 5 s stats line while a movie plays: packets/pictures/frames, queue depth, late skips, decode time and acquire-gap percentiles
 
 **AV1 Config Parsing (FIXED)**:
 ```cpp
@@ -116,15 +117,29 @@ Opus packet: [TOC][frame(s)...]
 ### Synchronization
 
 **Video Clock** (`movie_clock` in `movie_vdec.cpp`):
-- Frame presentation time from dav1d `timestamp` field
-- Late frame skipping: frames with `time < clock_now` are dropped
-- Frame-ahead queue hides decode latency (30 frames default)
+- Frame presentation time comes from the container/dav1d `timestamp` field; the unit (us, ns or ms) is learned from the spacing.
+- `movie_clock` defaults to `true`. When enabled, a waiting picture is skipped only when the next picture is at least 50 ms overdue against the host clock, and a stall over one second rearms the clock. `movie_clock = 0` turns the skipping off.
+- Fortune's Weave's own movie player also paces presentation from the frame timestamp (`kVfTime`).
+- The picture-ahead queue (30 pictures by default) hides decode latency.
 
 **Audio Clock** (AudioRenderer):
-- Pushes PCM to audio endpoint
-- No explicit sync with video clock currently
+- Pushes decoded PCM through the host audio sink.
+- Video and audio run as separate pipelines; there is no shared host master clock or explicit cross-clock correction.
+- No general A/V lip-sync or drift guarantee is made. Cross-clock synchronization must be measured on the target platform and audio backend before making such a claim.
 
-**Known Issue**: No cross-clock synchronization between video and audio pipelines. Audio plays at its own rate, video skips late frames. This causes A/V drift over time.
+### Linux playback path
+
+- `recomp/scripts/build_game.sh` configures the native game with `-DNXRT_DAV1D=ON`; the runtime links the
+  system `libdav1d` and defines `NXRT_DAV1D_SYSTEM`.
+- FFmpeg DLL loading and Media Foundation remain Windows-only. The POSIX movie backend does not claim those
+  Windows facilities are available.
+- The Linux decoder banner identifies the system-library backend and reports decode-worker priority requests
+  accurately. Raising priority above the normal user limit may require `CAP_SYS_NICE` or an appropriate
+  `RLIMIT_NICE`. System libdav1d task threads retain their library-managed priority.
+- The video decoder and audio renderer use separate pipelines. Smooth video playback alone does not establish
+  A/V lip-sync or drift accuracy. Validate frame pacing, dropped/late pictures, audio underruns, and cross-clock
+  synchronization on each target platform and audio backend.
+
 
 ## Configuration
 
@@ -176,10 +191,10 @@ video_decoder_log = 1
 
 **Key log messages**:
 ```
-movie::VideoDecoder on the host: AV1 through dav1d 1.5.1 with x86-64 assembly (8 threads at above normal priority, 30 pictures ahead)
-AV1 config: parsed WebM AV1CodecConfigurationRecord, 123 bytes of OBUs
-movie: preroll: first samples decoded in 45.2 ms
-movie: frame 123 at 41000000 us, clock 40998000 us, late=false
+movie::VideoDecoder on the host: AV1 through dav1d 1.5.5 (system library, 8 threads; decode worker requests above normal priority (best effort), system dav1d task threads keep their default priority, 30 pictures ahead), 24 imports routed
+movie: AV1 config: 17 bytes of configOBUs
+movie: movie clock: timestamps in ns (picture spacing 34000000)
+movie: stats: packets 3258, pictures 3193, frames acquired 3164, released 3160, queue 64 packets (0.4 MiB, max 64), feed waits 3190 (104702.3 ms); decode 4.65 ms per packet (slowest 20.6) over 150, 0 late pictures skipped; frame gaps 33.3 ms mean (p95 <= 50.0, p99 <= 66.7, max 92.3), 129 over 50 ms
 ```
 
 **Common failures**:
@@ -190,17 +205,17 @@ movie: frame 123 at 41000000 us, clock 40998000 us, late=false
 
 ## Performance
 
-**Typical decode** (1080p30 AV1, dav1d 8 threads):
-- Decode: ~2-5 ms/frame
-- Texture upload: ~1-3 ms/frame
-- Present: ~16 ms (vsync)
-- Total frame budget: 33.3 ms
+**Measured on the Linux validation host** (2560x1440 opening movie, dav1d 1.5.5 system library, 8 threads, 30 pictures ahead):
+- Decode: about 4.7-12.3 ms/packet in 5 s windows (mean 7.3 ms/packet), window slowest up to 50.6 ms
+- Process CPU during the movie: mean 63.5%, p95 87.2%; GPU busy during the movie: mean 14.9%, p95 19.0% (overall run including post-movie samples: GPU busy mean 21.0%, max 59.0%)
+- Movie presentation: 30 fps, 0 late pictures skipped; acquire cadence histogram bounds p95 <= 50.0 ms, p99 <= 66.7 ms (max 92.3 ms)
+- Frame budget at 30 fps: 33.3 ms; the picture-ahead queue absorbs decode jitter
 
 **Bottlenecks**:
 1. Shader compilation (first run only)
 2. Texture upload bandwidth
-3. dav1d CPU usage (8 threads)
-4. A/V sync drift (no cross-clock sync)
+3. dav1d CPU usage (4-8 threads)
+4. Residual 4-vsync cadence gaps (see Linux playback path above); A/V sync is not measured
 
 ## Future Improvements
 

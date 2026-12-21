@@ -61,6 +61,15 @@ void ensure_thread_list_lock() {
 
 uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
+// Host stack reservation for a guest thread. Lifted code nests deeply during events and cinematics; the
+// Windows build always reserved 64 MiB per guest thread, and the POSIX backend must ask for the same.
+std::size_t host_stack_bytes() {
+    int64_t mb = config_get_int("threads", "host_stack_mb", 64);
+    if (mb < 1) mb = 64;
+    if (mb > 2048) mb = 2048;
+    return static_cast<std::size_t>(mb) << 20;
+}
+
 }  // namespace thread_detail
 
 // Public API
@@ -125,6 +134,7 @@ uint32_t thread_create(const ThreadParams& p) {
     const int top = app_core_count() - 1;
     t->ideal_core = core > top ? top : core;             // Switch 1: the fourth (system) core maps onto core 2
     t->core_mask = 1ull << (t->ideal_core < 0 ? 0 : t->ideal_core);
+    t->host_stack_bytes = p.host_stack_bytes != 0 ? p.host_stack_bytes : thread_detail::host_stack_bytes();
 
     // TLS region (read through TPIDRRO_EL0) and the static TLS block (TPIDR_EL0). The nn::os convention keeps the thread pointer at
     // TLS +0x1F0. The block holds the 16-byte TCB, then the initial TLS image of the first module that has a PT_TLS segment.
@@ -173,7 +183,8 @@ uint32_t thread_start(uint32_t handle) {
         if (already) return kInvalidState;
     }
     auto* box = new std::shared_ptr<KThread>(t);
-    t->host_thread = nxrt::platform::thread_start(t->name.c_str(), host_thread_main, box);
+    const std::size_t stack_bytes = t->host_stack_bytes != 0 ? static_cast<std::size_t>(t->host_stack_bytes) : thread_detail::host_stack_bytes();
+    t->host_thread = nxrt::platform::thread_start(t->name.c_str(), host_thread_main, box, stack_bytes);
     if (!t->host_thread) {
         NXLOG_E("thread", "thread_start failed for %s", t->name.c_str());
         delete box;

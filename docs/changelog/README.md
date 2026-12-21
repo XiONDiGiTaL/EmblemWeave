@@ -9,8 +9,7 @@ output and caches in `{data}`, the hook-site marker fix that ends 0.1.46's repea
 mod-facing interface work, and the native Linux package it is published with; the 0.1.46 entry covers
 RecompLauncher-managed storage, NASM detection, the readable search-path diagnostic and the archive-only
 release-metadata note.
-The 0.1.43 material, including its issue map and publication checklist, remains in
-[release/0.1.43](../release/0.1.43/README.md).
+The historical 0.1.43 release notes remain available in [0.1.43.md](0.1.43.md).
 
 | Version | Date | In one line |
 | --- | --- | --- |

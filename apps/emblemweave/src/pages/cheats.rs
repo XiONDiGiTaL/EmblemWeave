@@ -84,6 +84,18 @@ pub struct Ui {
     shared_error: Option<String>,
     /// A Reset was requested once; the second request is the confirmation.
     pending_reset: Option<u64>,
+    /// Search over the unit list, by name or person id.
+    unit_filter: String,
+    /// Values for the verified custom one-shot actions: current HP, level, EXP into the level.
+    custom_hp: u32,
+    custom_level: u8,
+    custom_exp: u8,
+    /// A preset was chosen once; the second press confirms that it may change existing switches.
+    pending_preset: Option<u8>,
+    /// Persisted switches by person id, read from `unit-config.txt`. Reloaded once a second so a switch set in the
+    /// engine's F1 tab shows here, and a switch set here survives a later game launch.
+    unit_config: std::collections::BTreeMap<u32, [bool; 2]>,
+    config_at: Option<Instant>,
     /// Item pickup multiplier and its live convoy search.
     item_factor: u32,
     item_on: bool,
@@ -122,6 +134,8 @@ impl Ui {
         self.meta_loading = false;
         self.meta_tried = false;
         self.pending_reset = None;
+        self.pending_preset = None;
+        self.unit_filter.clear();
         self.searching = None;
         self.scan_cancel = None;
         self.scan_progress = None;
@@ -1018,6 +1032,53 @@ fn unit_labels(
     out
 }
 
+/// Unit rows that match the filter, by display name, person id or "copy". An empty filter keeps every row.
+fn visible_units(labels: &[UnitLabel], filter: &str) -> Vec<usize> {
+    let f = filter.trim().to_ascii_lowercase();
+    labels
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            f.is_empty()
+                || l.name.to_ascii_lowercase().contains(&f)
+                || format!("{:#x}", l.pid).contains(&f)
+                || l.pid.to_string().contains(&f)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Applies a one-shot action to every listed copy of the selected character. Each copy is re-checked against the same
+/// person id first, so a copied or relocated record cannot receive the action under another character's identity.
+fn apply_action_to_copies(
+    g: &dyn cheats::Memory,
+    pairs: &[(u64, u32)],
+    pid: u32,
+    action: cheats::UnitAction,
+) -> Result<(usize, String), String> {
+    if pid == 0 {
+        return Err("the selected record has no checked identity; it cannot be edited".into());
+    }
+    let (mut done, mut last_ok, mut last_err) = (0usize, String::new(), None);
+    for &(addr, other) in pairs {
+        if other != pid {
+            continue;
+        }
+        match cheats::apply_unit_action_checked(g, addr, pid, action) {
+            Ok(text) => {
+                done += 1;
+                last_ok = text;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if done > 0 {
+        Ok((done, last_ok))
+    } else {
+        Err(last_err.unwrap_or_else(|| "the unit record is no longer available".into()))
+    }
+}
+
 /// Reads the save once (on a worker thread) and writes `units-meta.txt` for the F1 tab: the English name of every person the save
 /// holds, with the maximum HP the game wrote. No game data or save means no table, and the engine then says `Unknown Unit`.
 fn start_meta_load(app: &mut App) {
@@ -1129,6 +1190,51 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .size(11.5)
                 .color(p.muted),
         );
+        let suspended_now = app
+            .cheats_ui
+            .runner
+            .as_ref()
+            .is_some_and(|r| r.lock().unwrap().suspended);
+        ui.horizontal(|ui| {
+            let label = if suspended_now {
+                "Resume cheats"
+            } else {
+                "Suspend cheats"
+            };
+            if widgets::button(ui, &p, label, game.is_some()).clicked() {
+                let new = !suspended_now;
+                let mut error = None;
+                if let (Some(pid), Some(path)) = (game.as_ref().map(|g| g.pid), cheats::suspend::path()) {
+                    if let Err(e) = cheats::suspend::save(&path, pid, new) {
+                        error = Some(e);
+                    }
+                }
+                if let Some(r) = &app.cheats_ui.runner {
+                    r.lock().unwrap().suspended = new;
+                }
+                if let Some(e) = error {
+                    app.notify(
+                        format!("The suspension could not be shared with the engine: {e}"),
+                        Tone::Warn,
+                    );
+                } else {
+                    app.notify(
+                        if new {
+                            "Cheats suspended: settings and targets are kept; no writes are made until resumed"
+                        } else {
+                            "Cheats resumed"
+                        },
+                        Tone::Ok,
+                    );
+                }
+            }
+            if suspended_now {
+                ui.label(
+                    crate::i18n::text("Suspended: settings are kept, and no cheat writes until you resume.")
+                        .color(p.warn),
+                );
+            }
+        });
 
         let busy = app.cheats_ui.searching.is_some();
         ui.horizontal(|ui| {
@@ -1207,11 +1313,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         .as_ref()
                         .and_then(|g| {
                             cheats::shared::path().map(|path| {
-                                let mut rows: Vec<u64> = cheats::shared::load(&path, g.pid)
+                                let mut rows: Vec<u64> =                                     cheats::shared::load(&path, g.pid)
                                     .into_iter()
                                     .filter(|u| {
-                                        let mut b = [0u8; cheats::unit::LEN];
-                                        g.read(u.addr, &mut b) && cheats::looks_like_unit(&b)
+                                        cheats::check_live_unit(g.as_ref(), u.addr)
+                                            .is_ok_and(|live| u.pid == 0 || live.pid == u.pid)
                                     })
                                     .map(|u| u.addr)
                                     .collect();
@@ -1243,11 +1349,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         }
                         let n = app.cheats_ui.units.len();
                         app.notify(format!("Found {n} unit(s) from the game's own unit list; no memory scan was needed"), Tone::Ok);
-                    } else if let Some(path) = cheats::shared::path() {
+                    } else if let Some(path) = cheats::scan_request::path() {
                         // No party in the file: the game's own scanner is cheaper than this process reading 11 GB, and it runs
                         // inside the game, where the pages are already mapped. Its result lands in the same file.
-                        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-                        let _ = std::fs::write(path.with_file_name("units-scan.txt"), b"scan\n");
+                        let _ = cheats::scan_request::request(&path);
                         app.notify(
                             "Asked the game's own scanner for the units on this map; the list fills in about ten seconds",
                             Tone::Ok,
@@ -1285,7 +1390,15 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                                 Some(&out_progress),
                             );
                             let found = units.len();
-                            let result = cheats::scan_outcome(units, &prog);
+                            // The raw scan matches the stat block shape. Before any address reaches the page, require
+                            // the surrounding object header and the game's identity record too, so lookalike blocks and
+                            // stale copies are dropped instead of being offered as writable units.
+                            let result = cheats::scan_outcome(units, &prog).map(|units| {
+                                units
+                                    .into_iter()
+                                    .filter(|&a| cheats::check_live_unit(g.as_ref(), a).is_ok())
+                                    .collect::<Vec<_>>()
+                            });
                             let (kept, error) = match &result {
                                 Ok(units) => (units.len(), None),
                                 Err(e) => (0, Some(e.as_str())),
@@ -1386,7 +1499,7 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 .is_none_or(|t: Instant| t.elapsed().as_millis() >= 250)
             {
                 app.cheats_ui.shared_at = Some(Instant::now());
-                let text = std::fs::read_to_string(path).unwrap_or_default();
+                let text = cheats::shared::read_text(path).unwrap_or_default();
                 if !text.is_empty() && text != app.cheats_ui.shared_text {
                     let pid = g.pid;
                     let units = cheats::shared::parse(&text, pid);
@@ -1403,8 +1516,8 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         let live: Vec<u64> = units
                             .iter()
                             .filter(|u| {
-                                let mut b = [0u8; cheats::unit::LEN];
-                                g.read(u.addr, &mut b) && cheats::looks_like_unit(&b)
+                                cheats::check_live_unit(g, u.addr)
+                                    .is_ok_and(|live| u.pid == 0 || live.pid == u.pid)
                             })
                             .map(|u| u.addr)
                             .take(UNIT_ROWS)
@@ -1415,11 +1528,10 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     for u in &units {
                         if !app.cheats_ui.units.contains(&u.addr)
                             && app.cheats_ui.units.len() < UNIT_ROWS
+                            && cheats::check_live_unit(g, u.addr)
+                                .is_ok_and(|live| u.pid == 0 || live.pid == u.pid)
                         {
-                            let mut b = [0u8; cheats::unit::LEN];
-                            if g.read(u.addr, &mut b) && cheats::looks_like_unit(&b) {
-                                app.cheats_ui.units.push(u.addr);
-                            }
+                            app.cheats_ui.units.push(u.addr);
                         }
                         app.cheats_ui
                             .unit_cheats
@@ -1441,8 +1553,36 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             .cheats_ui
             .units
             .iter()
-            .map(|&a| (a, cheats::unit_pid(g, a).unwrap_or(0)))
+            .map(|&a| (a, cheats::check_live_unit(g, a).map(|u| u.pid).unwrap_or(0)))
             .collect();
+        // Persisted switches, keyed by the game's person id. Loading this every second means a switch set in the engine's
+        // F1 tab shows here, and a switch set here is already in the file when the next session finds the same person.
+        if app
+            .cheats_ui
+            .config_at
+            .is_none_or(|t| t.elapsed().as_millis() >= 1000)
+        {
+            app.cheats_ui.config_at = Some(Instant::now());
+            if let Some(path) = cheats::unit_config::path() {
+                let map = cheats::unit_config::load(&path);
+                if map != app.cheats_ui.unit_config {
+                    app.cheats_ui.unit_config = map;
+                    if !app.cheats_ui.shared_dirty {
+                        for &(addr, pid) in &pairs {
+                            if pid != 0 {
+                                let on = app
+                                    .cheats_ui
+                                    .unit_config
+                                    .get(&pid)
+                                    .copied()
+                                    .unwrap_or([false, false]);
+                                app.cheats_ui.unit_cheats.insert(addr, on);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for &(addr, pid) in &pairs {
             if let Some(old) = app.cheats_ui.unit_pids.insert(addr, pid) {
                 if old != pid && pid != 0 {
@@ -1451,6 +1591,18 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     app.cheats_ui.unit_cheats.remove(&addr);
                 }
             }
+            if !app.cheats_ui.unit_cheats.contains_key(&addr) {
+                let on = if pid != 0 {
+                    app.cheats_ui
+                        .unit_config
+                        .get(&pid)
+                        .copied()
+                        .unwrap_or([false, false])
+                } else {
+                    [false, false]
+                };
+                app.cheats_ui.unit_cheats.insert(addr, on);
+            }
         }
         let empty = HashMap::new();
         let labels = unit_labels(
@@ -1458,25 +1610,42 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             app.cheats_ui.meta.as_ref().unwrap_or(&empty),
             &app.cheats_ui.unit_max,
         );
-        let mut release: Option<(u64, u32)> = None;
-        egui::Grid::new("quick-units").num_columns(6).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
-            if !app.cheats_ui.units.is_empty() {
-                for h in ["Unit", "Lv", "HP", "EXP", QUICK[0].0, QUICK[1].0] {
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::text("Filter").color(p.muted));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.cheats_ui.unit_filter)
+                    .hint_text(crate::i18n::tr("Unit name or person id")),
+            );
+        });
+        let visible = visible_units(&labels, &app.cheats_ui.unit_filter);
+        let suspended = app
+            .cheats_ui
+            .runner
+            .as_ref()
+            .is_some_and(|r| r.lock().unwrap().suspended);
+        let mut release: Option<(u64, u32, u32)> = None;
+        let mut config_error: Option<String> = None;
+        egui::Grid::new("quick-units").num_columns(7).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
+            if !visible.is_empty() {
+                for h in ["Unit", "Lv", "HP", "EXP", "State", QUICK[0].0, QUICK[1].0] {
                     ui.label(crate::i18n::text(h).font(theme::semibold(12.0)).color(p.muted));
                 }
                 ui.end_row();
             }
-            for (n, &a) in app.cheats_ui.units.iter().enumerate() {
+            for n in visible {
+                let a = pairs[n].0;
                 let mut b = [0u8; cheats::unit::LEN];
                 if !g.read(a, &mut b) || !cheats::looks_like_unit(&b) {
                     continue;
                 }
+                let label = &labels[n];
+                let live = cheats::check_live_unit(g, a).ok();
+                let identity_ok = live.is_some_and(|l| label.pid != 0 && l.pid == label.pid);
                 let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
                 // One byte: the byte at +7 belongs to the game, and a two-byte read turned a level 6 unit into level 518.
                 let level = u16::from(b[0x06]);
                 let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
                 let selected = app.cheats_ui.selected_unit == Some(a);
-                let label = &labels[n];
                 let text = if label.copies > 1 {
                     format!("{} ({}/{})", label.name, label.copy_no, label.copies)
                 } else {
@@ -1512,28 +1681,68 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     "running EXP total; {} into this level",
                     exp.saturating_sub(u32::from(level.saturating_sub(1)) * 100)
                 ));
-                let on = app.cheats_ui.unit_cheats.entry(a).or_default();
-                for (i, (_, help)) in QUICK.iter().enumerate() {
-                    if widgets::toggle(ui, &p, &mut on[i]).on_hover_text(*help).changed() {
-                        app.cheats_ui.shared_dirty = true;
-                        // The hold left this record at 999; switching it off gives the character its real HP back now, not at the
-                        // next Restore HP click. The maximum is the save's, or the highest HP seen before the hold.
-                        if i == 0 && !on[0] {
-                            release = Some((a, max));
+                let mut flags = app.cheats_ui.unit_cheats.get(&a).copied().unwrap_or_default();
+                let state = cheats::unit_cheat_state(
+                    if identity_ok { live.as_ref() } else { None },
+                    cheats::UnitCheats {
+                        infinite_hp: flags[0],
+                        quick_level: flags[1],
+                    },
+                    suspended,
+                    false,
+                );
+                ui.label(crate::i18n::text(state.label()))
+                    .on_hover_text(crate::i18n::tr(
+                        "Disabled or Enforcing means the switch is off or the target value is held; Applying means the next write will set it; Suspended keeps the setting but writes nothing; Target unavailable means the record or its identity changed and must be found again; Failed means a write was refused.",
+                    ));
+                if identity_ok {
+                    for (i, (_, help)) in QUICK.iter().enumerate() {
+                        if widgets::toggle(ui, &p, &mut flags[i])
+                            .on_hover_text(*help)
+                            .changed()
+                        {
+                            app.cheats_ui.shared_dirty = true;
+                            let pid = label.pid;
+                            if let Some(path) = cheats::unit_config::path() {
+                                match cheats::unit_config::set_switch(&path, pid, i, flags[i]) {
+                                    Ok(map) => {
+                                        app.cheats_ui.unit_config = map;
+                                    }
+                                    Err(e) => config_error = Some(format!(
+                                        "The saved unit switch could not be written: {e}"
+                                    )),
+                                }
+                            }
+                            // The hold left this record at 999; switching it off gives the character its real HP back now, not at
+                            // the next Restore HP click. The maximum is the save's, or the highest HP seen before the hold.
+                            if i == 0 && !flags[0] {
+                                release = Some((a, pid, max));
+                            }
                         }
                     }
+                    app.cheats_ui.unit_cheats.insert(a, flags);
+                } else {
+                    ui.label(crate::i18n::text("Unavailable").color(p.warn));
+                    ui.label("");
+                    // An enabled switch whose target is gone is not left silently looking active.
+                    app.cheats_ui.unit_cheats.insert(a, flags);
                 }
                 ui.end_row();
             }
         });
-        if let Some((a, max)) = release {
-            let pid = app.cheats_ui.unit_pids.get(&a).copied().unwrap_or(0);
+        if let Some(e) = config_error {
+            app.cheats_ui.shared_error = Some(e);
+        }
+        if let Some((a, pid, max)) = release {
             let targets: Vec<u64> = app
                 .cheats_ui
                 .units
                 .iter()
                 .copied()
-                .filter(|&t| t == a || (pid != 0 && app.cheats_ui.unit_pids.get(&t) == Some(&pid)))
+                .filter(|&t| {
+                    (t == a || (pid != 0 && app.cheats_ui.unit_pids.get(&t) == Some(&pid)))
+                        && cheats::check_live_unit(g, t).is_ok_and(|l| l.pid == pid)
+                })
                 .collect();
             let (mut done, mut last) = (0usize, None);
             for t in targets {
@@ -1566,20 +1775,36 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             let selected_index = app.cheats_ui.units.iter().position(|&x| x == a);
             let selected_pid = selected_index.map(|i| labels[i].pid).unwrap_or(0);
             let selected_max = selected_index.map(|i| labels[i].max_hp).unwrap_or(0);
+            let active = app
+                .cheats_ui
+                .unit_cheats
+                .get(&a)
+                .copied()
+                .unwrap_or_default();
+            let active_cheats = cheats::UnitCheats {
+                infinite_hp: active[0],
+                quick_level: active[1],
+            };
             ui.horizontal(|ui| {
                 if widgets::button(ui, &p, "Restore HP", true).clicked() {
-                    // Every record of this character is written, so a duplicate copy cannot leave the visible unit at its old HP. The
-                    // maximum is the save's max HP or a HP this unit was seen at; with neither, the restore is refused.
-                    if selected_max == 0 {
+                    if let Some(why) = cheats::action_conflict(active_cheats, cheats::UnitAction::RestoreHp) {
+                        app.notify(why.to_string(), Tone::Warn);
+                    } else if selected_max == 0 {
                         app.notify("The maximum HP of this unit is not known: it is not in the save and has not been seen at full HP.", Tone::Bad);
+                    } else if selected_pid == 0 {
+                        app.notify("The selected record has no checked identity; it cannot be edited.", Tone::Bad);
                     } else {
-                        let targets: Vec<u64> = if selected_pid != 0 {
-                            pairs.iter().filter(|(_, pid)| *pid == selected_pid).map(|(addr, _)| *addr).collect()
-                        } else {
-                            vec![a]
-                        };
+                        let targets: Vec<u64> = pairs
+                            .iter()
+                            .filter(|(_, pid)| *pid == selected_pid)
+                            .map(|(addr, _)| *addr)
+                            .collect();
                         let (mut done, mut last) = (0usize, None);
                         for t in targets {
+                            if !cheats::check_live_unit(g, t).is_ok_and(|l| l.pid == selected_pid) {
+                                last = Some("a record no longer matches this character".to_string());
+                                continue;
+                            }
                             match cheats::restore_hp(g, t, selected_max) {
                                 Ok(_) => done += 1,
                                 Err(e) => last = Some(e),
@@ -1593,14 +1818,14 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
                 if widgets::button(ui, &p, "Level +1", true).clicked() {
-                    match cheats::apply_unit_action(g, a, cheats::UnitAction::LevelUp) {
-                        Ok(text) => app.notify(text, Tone::Ok),
+                    match apply_action_to_copies(g, &pairs, selected_pid, cheats::UnitAction::LevelUp) {
+                        Ok((n, text)) => app.notify(format!("{text} ({n} record(s))"), Tone::Ok),
                         Err(text) => app.notify(text, Tone::Bad),
                     }
                 }
                 if widgets::button(ui, &p, "Set Level 10", true).clicked() {
-                    match cheats::apply_unit_action(g, a, cheats::UnitAction::SetLevel(10)) {
-                        Ok(text) => app.notify(text, Tone::Ok),
+                    match apply_action_to_copies(g, &pairs, selected_pid, cheats::UnitAction::SetLevel(10)) {
+                        Ok((n, text)) => app.notify(format!("{text} ({n} record(s))"), Tone::Ok),
                         Err(text) => app.notify(text, Tone::Bad),
                     }
                 }
@@ -1611,8 +1836,8 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                 };
                 if widgets::button(ui, &p, reset_label, true).clicked() {
                     if app.cheats_ui.pending_reset == Some(a) {
-                        match cheats::apply_unit_action(g, a, cheats::UnitAction::ResetLevelAndExp) {
-                            Ok(text) => app.notify(text, Tone::Ok),
+                        match apply_action_to_copies(g, &pairs, selected_pid, cheats::UnitAction::ResetLevelAndExp) {
+                            Ok((n, text)) => app.notify(format!("{text} ({n} record(s))"), Tone::Ok),
                             Err(text) => app.notify(text, Tone::Bad),
                         }
                         app.cheats_ui.pending_reset = None;
@@ -1625,11 +1850,138 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::text("Current HP").color(p.body));
+                ui.add(
+                    egui::DragValue::new(&mut app.cheats_ui.custom_hp)
+                        .range(0..=cheats::unit::MAX_HP),
+                );
+                if widgets::button(ui, &p, "Set HP", true).clicked() {
+                    let action = cheats::UnitAction::SetHp(app.cheats_ui.custom_hp);
+                    if let Some(why) = cheats::action_conflict(active_cheats, action) {
+                        app.notify(why.to_string(), Tone::Warn);
+                    } else {
+                        match apply_action_to_copies(g, &pairs, selected_pid, action) {
+                            Ok((n, text)) => {
+                                app.notify(format!("{text} ({n} record(s))"), Tone::Ok)
+                            }
+                            Err(text) => app.notify(text, Tone::Bad),
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+                ui.label(crate::i18n::text("Level").color(p.body));
+                ui.add(egui::DragValue::new(&mut app.cheats_ui.custom_level).range(1..=99));
+                if widgets::button(ui, &p, "Set level", true).clicked() {
+                    let action = cheats::UnitAction::SetLevel(app.cheats_ui.custom_level);
+                    match apply_action_to_copies(g, &pairs, selected_pid, action) {
+                        Ok((n, text)) => app.notify(format!("{text} ({n} record(s))"), Tone::Ok),
+                        Err(text) => app.notify(text, Tone::Bad),
+                    }
+                }
+                ui.add_space(12.0);
+                ui.label(crate::i18n::text("EXP into level").color(p.body));
+                ui.add(egui::DragValue::new(&mut app.cheats_ui.custom_exp).range(0..=99));
+                if widgets::button(ui, &p, "Set EXP", true).clicked() {
+                    let action = cheats::UnitAction::SetExp(app.cheats_ui.custom_exp);
+                    if let Some(why) = cheats::action_conflict(active_cheats, action) {
+                        app.notify(why.to_string(), Tone::Warn);
+                    } else {
+                        match apply_action_to_copies(g, &pairs, selected_pid, action) {
+                            Ok((n, text)) => {
+                                app.notify(format!("{text} ({n} record(s))"), Tone::Ok)
+                            }
+                            Err(text) => app.notify(text, Tone::Bad),
+                        }
+                    }
+                }
+            });
             ui.label(
-                crate::i18n::text("Every action re-reads the record first and refuses a stale one. They change current HP, level and EXP only: the record has no stat field, so the launcher does not invent a stat rebuild.")
+                crate::i18n::text("Every action re-reads the record, its object header and its identity first, and writes every listed copy of the same character. A one-shot action that conflicts with an active persistent switch is refused with the reason instead of being overwritten on the next tick. They change current HP, level and EXP only: the record has no stat field, so the launcher does not invent a stat rebuild.")
                     .size(11.5)
                     .color(p.muted),
             );
+            ui.label(
+                crate::i18n::text("Custom HP, level and EXP act on every listed copy of the selected character. Actions refused by a conflict with an active switch show the reason.")
+                    .size(11.5)
+                    .color(p.muted),
+            );
+        }
+        // Presets touch one switch at a time on named units only, and ask for a second press first, so a preset cannot
+        // silently replace a custom configuration.
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (i, label) in [
+                "Faster progression",
+                "Player advantage",
+                "Turn off listed unit cheats",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if widgets::button(ui, &p, label, true).clicked() {
+                    app.cheats_ui.pending_preset = if app.cheats_ui.pending_preset == Some(i as u8)
+                    {
+                        None
+                    } else {
+                        Some(i as u8)
+                    };
+                }
+            }
+        });
+        if let Some(choice) = app.cheats_ui.pending_preset {
+            let what = match choice {
+                0 => "Turn on EXP +99 for every named listed unit, keeping other switches as they are?",
+                1 => "Turn on Infinite HP for every named listed unit, keeping other switches as they are?",
+                _ => "Turn off every switch for the listed units?",
+            };
+            ui.label(crate::i18n::text(what).color(p.warn));
+            ui.horizontal(|ui| {
+                if widgets::button(ui, &p, "Confirm preset", true).clicked() {
+                    let mut error = None;
+                    for &(addr, pid) in &pairs {
+                        if pid == 0 || !cheats::check_live_unit(g, addr).is_ok_and(|l| l.pid == pid)
+                        {
+                            continue;
+                        }
+                        let mut flags = app
+                            .cheats_ui
+                            .unit_cheats
+                            .get(&addr)
+                            .copied()
+                            .unwrap_or_default();
+                        match choice {
+                            0 => flags[1] = true,
+                            1 => flags[0] = true,
+                            _ => flags = [false, false],
+                        }
+                        app.cheats_ui.unit_cheats.insert(addr, flags);
+                        if let Some(path) = cheats::unit_config::path() {
+                            for i in 0..2 {
+                                let wanted = if choice == 2 { false } else { flags[i] };
+                                match cheats::unit_config::set_switch(&path, pid, i, wanted) {
+                                    Ok(map) => app.cheats_ui.unit_config = map,
+                                    Err(e) => {
+                                        error = Some(format!(
+                                            "The saved unit switch could not be written: {e}"
+                                        ))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    app.cheats_ui.shared_dirty = true;
+                    app.cheats_ui.pending_preset = None;
+                    if let Some(e) = error {
+                        app.cheats_ui.shared_error = Some(e);
+                    } else {
+                        app.notify("Preset applied to the listed named units", Tone::Ok);
+                    }
+                }
+                if widgets::button(ui, &p, "Cancel", true).clicked() {
+                    app.cheats_ui.pending_preset = None;
+                }
+            });
         }
         // Write the switches out for the engine's F1 tab when a person changed one here. Only units with a switch on are listed: that
         // is the state the tab has to show, and writing every scanned address would fill the file with records neither side acts on.
@@ -1656,34 +2008,43 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                     if !on.iter().any(|x| *x) {
                         continue;
                     }
-                    let mut b = [0u8; cheats::unit::LEN];
-                    if !g.read(a, &mut b) || !cheats::looks_like_unit(&b) {
+                    let Some(live) = cheats::check_live_unit(g, a).ok().filter(|l| {
+                        app.cheats_ui
+                            .unit_pids
+                            .get(&a)
+                            .is_none_or(|p| *p == 0 || *p == l.pid)
+                    }) else {
                         continue;
-                    }
-                    let hp = u32::from_le_bytes([b[0x00], b[0x01], b[0x02], b[0x03]]);
-                    let level = u16::from(b[0x06]);
-                    let exp = u32::from_le_bytes([b[0x0C], b[0x0D], b[0x0E], b[0x0F]]);
+                    };
                     let max_hp = app
                         .cheats_ui
                         .unit_max
                         .get(&a)
                         .copied()
-                        .unwrap_or(hp)
-                        .max(hp);
+                        .unwrap_or(live.hp)
+                        .max(live.hp);
                     list.push(cheats::shared::Unit {
                         addr: a,
-                        hp,
+                        hp: live.hp,
                         max_hp,
-                        level,
-                        exp,
+                        level: live.level,
+                        exp: live.exp,
                         infinite_hp: on[0],
                         quick_level: on[1],
+                        pid: live.pid,
                     });
                 }
-                match cheats::shared::save(path, pid, &list) {
-                    Ok(()) => {
-                        app.cheats_ui.shared_text = cheats::shared::encode(pid, &list);
-                        app.cheats_ui.shared_units = list;
+                match cheats::shared::save_merged(path, pid, &app.cheats_ui.shared_units, &list) {
+                    Ok(saved) => {
+                        app.cheats_ui.shared_text = cheats::shared::encode(pid, &saved);
+                        for u in &saved {
+                            if app.cheats_ui.units.contains(&u.addr) {
+                                app.cheats_ui
+                                    .unit_cheats
+                                    .insert(u.addr, [u.infinite_hp, u.quick_level]);
+                            }
+                        }
+                        app.cheats_ui.shared_units = saved;
                         app.cheats_ui.shared_dirty = false;
                         app.cheats_ui.shared_error = None;
                     }
@@ -1702,20 +2063,24 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
     // The cheat thread holds each switched-on cheat every tick, so they keep
     // applying while the menu is closed and to a unit that has just died.
     if let Some(r) = &app.cheats_ui.runner {
+        let live_game = cheats::game();
         let mut s = r.lock().unwrap();
         s.units = app
             .cheats_ui
             .unit_cheats
             .iter()
             .filter(|(a, on)| app.cheats_ui.units.contains(a) && on.iter().any(|x| *x))
-            .map(|(a, on)| {
-                (
-                    *a,
-                    cheats::UnitCheats {
+            .filter_map(|(a, on)| {
+                let g = live_game.as_deref()?;
+                let pid = cheats::check_live_unit(g, *a).ok()?.pid;
+                Some(cheats::UnitTarget {
+                    addr: *a,
+                    pid,
+                    cheats: cheats::UnitCheats {
                         infinite_hp: on[0],
                         quick_level: on[1],
                     },
-                )
+                })
             })
             .collect();
         if s.rejected > 0 {
@@ -1888,5 +2253,38 @@ mod tests {
         assert!(ui.files[0].error.is_none());
         assert_eq!(ui.files[0].codes.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unit_filter_matches_name_and_hex_or_decimal_person_id() {
+        let labels = vec![
+            UnitLabel {
+                pid: 42,
+                name: "Theodora".into(),
+                copies: 1,
+                copy_no: 1,
+                max_hp: 34,
+            },
+            UnitLabel {
+                pid: 0xF1CD_D1A8,
+                name: "Lilian".into(),
+                copies: 2,
+                copy_no: 1,
+                max_hp: 20,
+            },
+            UnitLabel {
+                pid: 0,
+                name: "Unknown Unit".into(),
+                copies: 0,
+                copy_no: 0,
+                max_hp: 0,
+            },
+        ];
+        assert_eq!(visible_units(&labels, ""), vec![0, 1, 2]);
+        assert_eq!(visible_units(&labels, "theo"), vec![0]);
+        assert_eq!(visible_units(&labels, "42"), vec![0]);
+        assert_eq!(visible_units(&labels, "f1cdd1a8"), vec![1]);
+        assert_eq!(visible_units(&labels, "unknown"), vec![2]);
+        assert!(visible_units(&labels, "nobody").is_empty());
     }
 }

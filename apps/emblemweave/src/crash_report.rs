@@ -144,6 +144,8 @@ impl Verdict {
 #[derive(Debug, Clone, Default)]
 pub struct Evidence {
     pub exit_code: Option<i32>,
+    /// Unix signal that ended the process, when it did not exit normally.
+    pub exit_signal: Option<i32>,
     /// The child exited but a `fefw.exe` process it started kept running, so the
     /// launcher followed that process instead of treating the wrapper's exit as
     /// the game's.
@@ -389,6 +391,29 @@ pub fn classify(e: &Evidence) -> Verdict {
             reason: "the game was stopped from EmblemWeave's in-game menu".into(),
         };
     }
+    if let Some(sig) = e.exit_signal {
+        let name = signal_name(sig);
+        let crash_signal = matches!(sig, 4 | 5 | 6 | 7 | 8 | 11 | 31);
+        let confidence = if e.crash_artifact || crash_signal {
+            Confidence::High
+        } else if e.error_line || e.adopted {
+            Confidence::Medium
+        } else {
+            Confidence::Low
+        };
+        let note = if crash_signal {
+            "the operating system ended the process after a fault"
+        } else {
+            "the operating system ended the process with this signal"
+        };
+        return unexpected(
+            confidence,
+            phase,
+            format!(
+                "terminated by signal {sig} ({name}): {note}; the logs and engine reports below show where it stopped"
+            ),
+        );
+    }
     if let Some(code) = e.exit_code {
         let raw = code as u32;
         if let Some((name, note)) = exception(raw) {
@@ -524,6 +549,7 @@ pub struct Report {
     pub ended: Option<String>,
     pub ran_for: Option<String>,
     pub exit_code: Option<i32>,
+    pub exit_signal: Option<i32>,
     pub first_frame: Option<bool>,
     pub last_stage: Option<String>,
     pub event_fault: Option<String>,
@@ -617,6 +643,10 @@ impl Report {
                 .map(|c| format!("{c} ({})", hex_code(c)))
                 .as_deref(),
         );
+        if let Some(sig) = self.exit_signal {
+            let text = format!("{sig} ({})", signal_name(sig));
+            field(&mut o, "termination signal", Some(&text));
+        }
         field(
             &mut o,
             "first frame presented",
@@ -629,7 +659,9 @@ impl Report {
             "last completed startup stage",
             self.last_stage.as_deref(),
         );
-        field(&mut o, "Windows event fault", self.event_fault.as_deref());
+        if cfg!(windows) || self.event_fault.is_some() {
+            field(&mut o, "Windows event fault", self.event_fault.as_deref());
+        }
         field(
             &mut o,
             "crash file written by this run",
@@ -682,7 +714,9 @@ impl Report {
             "GPU and driver evidence from the game log",
             self.gpu.as_deref(),
         );
-        field(&mut o, "Windows version", self.windows.as_deref());
+        if cfg!(windows) || self.windows.is_some() {
+            field(&mut o, "Windows version", self.windows.as_deref());
+        }
         field(&mut o, "processor", self.cpu.as_deref());
         field(&mut o, "ReShade", self.reshade.as_deref());
         o.push_str("\nshader and pipeline caches:\n");
@@ -909,19 +943,403 @@ fn log_section(title: &str, path: &Path, from: u64, max_lines: usize) -> Section
     }
 }
 
-fn first_file(paths: &[PathBuf]) -> Option<PathBuf> {
-    paths.iter().find(|p| p.is_file()).cloned()
+fn newest_file(paths: &[PathBuf]) -> Option<PathBuf> {
+    let mut best: Option<(PathBuf, SystemTime)> = None;
+    for path in paths {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        if best
+            .as_ref()
+            .map_or(true, |(_, previous)| modified > *previous)
+        {
+            best = Some((path.clone(), modified));
+        }
+    }
+    best.map(|(path, _)| path)
 }
 
 /// The engine writes these beside `fefw.exe`; older layouts and hand-made folders
-/// have put them in the run folder, so both are checked.
+/// have put them in the run folder, so both are checked. If both exist, the newest
+/// file is the one this run most likely wrote.
 fn game_artifact(run: &Path, exe: &Path, name: &str) -> Option<PathBuf> {
     let mut paths = Vec::new();
     if let Some(dir) = exe.parent() {
         paths.push(dir.join(name));
     }
     paths.push(run.join(name));
-    first_file(&paths)
+    newest_file(&paths)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RomFsState {
+    Readable,
+    Missing,
+    Inaccessible,
+    Invalid,
+    Incomplete,
+}
+
+impl RomFsState {
+    fn label(self) -> &'static str {
+        match self {
+            RomFsState::Readable => "readable",
+            RomFsState::Missing => "missing",
+            RomFsState::Inaccessible => "inaccessible",
+            RomFsState::Invalid => "invalid",
+            RomFsState::Incomplete => "incomplete",
+        }
+    }
+}
+
+/// A diagnostic snapshot of the configured RomFS path. It is deliberately
+/// separate from the crash verdict: a runtime crash after a successful boot is
+/// not a RomFS failure, and a stale `fefw_fatal.txt` from an earlier run must
+/// not make it look like one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RomFsCheck {
+    configured: Option<String>,
+    configured_from: &'static str,
+    resolved: Option<PathBuf>,
+    state: RomFsState,
+    detail: String,
+    engine_status: Vec<String>,
+}
+
+impl RomFsCheck {
+    fn render(&self) -> String {
+        let mut o = String::new();
+        let source = self.configured_from;
+        match self.configured.as_deref() {
+            Some(v) if v.trim().is_empty() => {
+                o.push_str(&format!(
+                    "configured [fs] romfs ({source}): \"\" (empty value)\n"
+                ));
+            }
+            Some(v) => o.push_str(&format!("configured [fs] romfs ({source}): {v}\n")),
+            None => o.push_str(&format!(
+                "configured [fs] romfs ({source}): (not set; engine default game/dump/romfs)\n"
+            )),
+        }
+        match &self.resolved {
+            Some(p) => o.push_str(&format!("resolved path: {}\n", p.display())),
+            None => o.push_str("resolved path: (not resolved: the configured value is empty)\n"),
+        }
+        o.push_str(&format!("filesystem state: {}\n", self.state.label()));
+        o.push_str(&format!("detail: {}\n", self.detail));
+        for line in &self.engine_status {
+            o.push_str(&format!("engine this run: {line}\n"));
+        }
+        o.push_str(
+            "note: a game crash after startup is not a RomFS failure. This section reports the configured path, its \
+             readable state now, and the engine's own RomFS messages from this run only.\n",
+        );
+        o
+    }
+}
+
+fn clipped(line: &str, max: usize) -> String {
+    let t = line.trim();
+    if t.chars().count() <= max {
+        t.to_string()
+    } else {
+        format!("{}...", t.chars().take(max).collect::<String>())
+    }
+}
+
+/// Read `[fs] romfs` from fefw.ini with the same quoting and comment rules as
+/// the runtime's config parser. `None` means the key is absent, so the engine's
+/// build-time default applies.
+fn fefw_ini_romfs(ini: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(ini).ok()?;
+    let mut section = String::new();
+    let mut value = None;
+    for line in text.lines() {
+        let s = line.trim();
+        if s.is_empty() || s.starts_with(';') || s.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix('[') {
+            if let Some(end) = rest.find(']') {
+                section = rest[..end].trim().to_ascii_lowercase();
+            }
+            continue;
+        }
+        if section != "fs" {
+            continue;
+        }
+        let Some((key, rest)) = s.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("romfs") {
+            continue;
+        }
+        let rest = rest.trim_start_matches([' ', '\t']);
+        let parsed = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.split('"').next().unwrap_or("").to_string()
+        } else {
+            // Unquoted: a ';' or '#' after whitespace starts a comment.
+            let bytes = rest.as_bytes();
+            let mut cut = bytes.len();
+            for i in 1..bytes.len() {
+                if (bytes[i] == b';' || bytes[i] == b'#')
+                    && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t')
+                {
+                    cut = i;
+                    break;
+                }
+            }
+            rest[..cut].trim().to_string()
+        };
+        value = Some(parsed);
+    }
+    value
+}
+
+fn inspect_romfs_path(path: &Path) -> (RomFsState, String) {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+            RomFsState::Missing,
+            format!("no file or folder exists at {}", path.display()),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => (
+            RomFsState::Inaccessible,
+            format!("permission denied while inspecting {}: {e}", path.display()),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => (
+            RomFsState::Invalid,
+            format!(
+                "a parent component of {} is not a folder: {e}",
+                path.display()
+            ),
+        ),
+        Err(e) => (
+            RomFsState::Inaccessible,
+            format!("cannot inspect {}: {e}", path.display()),
+        ),
+        Ok(meta) if meta.is_dir() => match std::fs::read_dir(path) {
+            Err(e) => (
+                RomFsState::Inaccessible,
+                format!("the folder cannot be listed: {e}"),
+            ),
+            Ok(entries) => {
+                let mut count = 0usize;
+                let mut failure = None;
+                for entry in entries {
+                    match entry {
+                        Ok(_) => count += 1,
+                        Err(e) => {
+                            failure = Some(e);
+                            break;
+                        }
+                    }
+                }
+                if let Some(e) = failure {
+                    (
+                        RomFsState::Inaccessible,
+                        format!("the folder listing failed after {count} entries: {e}"),
+                    )
+                } else if count == 0 {
+                    (
+                        RomFsState::Incomplete,
+                        "the folder exists but has no entries".into(),
+                    )
+                } else {
+                    (
+                        RomFsState::Readable,
+                        format!("readable folder with {count} top-level entries; the engine's file-count check decides completeness"),
+                    )
+                }
+            }
+        },
+        Ok(meta) if meta.is_file() => match std::fs::File::open(path) {
+            Err(e) => (
+                RomFsState::Inaccessible,
+                format!("the package file cannot be opened: {e}"),
+            ),
+            Ok(mut f) => {
+                let mut magic = [0u8; 4];
+                match f.read_exact(&mut magic) {
+                    Ok(()) if magic == *b"NUP\x01" => (
+                        RomFsState::Readable,
+                        "readable .nup package (NUP\\x01 header); the engine validates its contents".into(),
+                    ),
+                    Ok(()) => (
+                        RomFsState::Invalid,
+                        "the path is a regular file without a .nup (NUP\\x01) header; the engine expects a RomFS folder or a .nup package"
+                            .into(),
+                    ),
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => (
+                        RomFsState::Invalid,
+                        "the path is a file shorter than 4 bytes, not a RomFS folder or .nup package"
+                            .into(),
+                    ),
+                    Err(e) => (
+                        RomFsState::Inaccessible,
+                        format!("the package file cannot be read: {e}"),
+                    ),
+                }
+            }
+        },
+        Ok(_) => (
+            RomFsState::Invalid,
+            "the path is neither a folder nor a regular file".into(),
+        ),
+    }
+}
+
+fn romfs_diagnostic(
+    run_dir: &Path,
+    log_text: Option<&str>,
+    fresh_fatal: Option<&str>,
+    first_frame_seen: bool,
+    stale_fatal: bool,
+) -> RomFsCheck {
+    // The runtime resolves configuration as environment > ini, so NXRT_FS_ROMSF wins when present.
+    const ROMFS_ENV: &str = "NXRT_FS_ROMSF";
+    let (configured, configured_from) = match std::env::var(ROMFS_ENV) {
+        Ok(v) => (Some(v), ROMFS_ENV),
+        Err(_) => (fefw_ini_romfs(&run_dir.join("fefw.ini")), "fefw.ini"),
+    };
+    let default_path = "game/dump/romfs";
+    let mut resolved = None;
+    let (mut state, mut detail) = match configured.as_deref() {
+        Some(v) if v.trim().is_empty() => (
+            RomFsState::Invalid,
+            "the configured RomFS value is empty; the engine has no path to open".to_string(),
+        ),
+        Some(v) => {
+            let raw = Path::new(v);
+            let path = if raw.is_absolute() {
+                raw.to_path_buf()
+            } else {
+                run_dir.join(raw)
+            };
+            let inspected = inspect_romfs_path(&path);
+            resolved = Some(path);
+            inspected
+        }
+        None => {
+            let path = run_dir.join(default_path);
+            let inspected = inspect_romfs_path(&path);
+            resolved = Some(path);
+            inspected
+        }
+    };
+
+    let mut engine_status = Vec::new();
+    let mut fatal_marks_romfs = false;
+    if let Some(fatal) = fresh_fatal {
+        let lower = fatal.to_ascii_lowercase();
+        let mentions_romfs = lower.contains("romfs") || lower.contains("game's files");
+        if mentions_romfs {
+            fatal_marks_romfs = true;
+            if lower.contains("incomplete") {
+                state = RomFsState::Incomplete;
+                detail =
+                    "the engine's fresh fatal report says the game's files are incomplete".into();
+                engine_status.push(
+                    "fresh fefw_fatal.txt from this run reports incomplete game files".into(),
+                );
+            } else {
+                if !matches!(state, RomFsState::Missing | RomFsState::Inaccessible) {
+                    state = RomFsState::Invalid;
+                }
+                detail = "the engine's fresh fatal report says the RomFS cannot be read at startup"
+                    .into();
+                engine_status.push(
+                    "fresh fefw_fatal.txt from this run reports a RomFS startup failure".into(),
+                );
+            }
+        } else {
+            engine_status.push(
+                "fresh fefw_fatal.txt from this run reports a different startup error (not a RomFS error)"
+                    .into(),
+            );
+        }
+    }
+
+    let mut mounted_line = None;
+    let mut failure_line = None;
+    let mut incomplete_line = None;
+    if let Some(text) = log_text {
+        for line in text.lines() {
+            let t = line.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let lower = t.to_ascii_lowercase();
+            if t.contains("RomFS image from ") {
+                mounted_line = Some(t.to_string());
+            }
+            if lower.contains("romfs folder '") && lower.contains("cannot be served") {
+                failure_line = Some(t.to_string());
+            }
+            if lower.contains("the game's files are incomplete")
+                || (lower.contains("the romfs folder ")
+                    && lower.contains("complete romfs of this version")
+                    && lower.contains("game data differs"))
+            {
+                incomplete_line = Some(t.to_string());
+            }
+        }
+    }
+
+    if !fatal_marks_romfs {
+        if let Some(line) = incomplete_line {
+            state = RomFsState::Incomplete;
+            detail = "the engine log from this run reports incomplete game files".into();
+            engine_status.push(format!(
+                "engine log file-count check: {}",
+                clipped(&line, 300)
+            ));
+            if let Some(mounted) = mounted_line.as_deref() {
+                engine_status.push(format!(
+                    "the engine mounted the folder before the file-count check: {}",
+                    clipped(mounted, 300)
+                ));
+            }
+        } else if let Some(line) = failure_line {
+            if !matches!(state, RomFsState::Missing | RomFsState::Inaccessible) {
+                state = RomFsState::Invalid;
+            }
+            detail = "the engine log from this run says the RomFS folder cannot be served".into();
+            engine_status.push(format!("engine log: {}", clipped(&line, 300)));
+        } else if let Some(line) = mounted_line {
+            engine_status.push(format!(
+                "RomFS successfully mounted by the engine in this run: {}",
+                clipped(&line, 300)
+            ));
+        } else if first_frame_seen {
+            engine_status.push(
+                "the game reached gameplay in this run; the log has no RomFS startup failure"
+                    .into(),
+            );
+        } else {
+            engine_status.push(
+                "no RomFS startup failure appears in this run's log or fresh fatal file".into(),
+            );
+        }
+    }
+    if stale_fatal {
+        engine_status.push(
+            "an older fefw_fatal.txt predates this launch and was ignored; its content is not from this run"
+                .into(),
+        );
+    }
+
+    RomFsCheck {
+        configured,
+        configured_from,
+        resolved,
+        state,
+        detail,
+        engine_status,
+    }
 }
 
 /// The incident and Windows event fault block of a saved crash report, for a
@@ -1009,6 +1427,30 @@ pub fn windows_version() -> Option<String> {
     None
 }
 
+/// Name of a Unix signal that ended a game process. The numeric values match
+/// Linux; unknown values are still reported by number.
+pub fn signal_name(signal: i32) -> &'static str {
+    match signal {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        7 => "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => "SIGUSR1",
+        11 => "SIGSEGV",
+        12 => "SIGUSR2",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        31 => "SIGSYS",
+        _ => "SIGUNKNOWN",
+    }
+}
+
 fn cpu_text() -> String {
     let f = crate::cpu::probe();
     let build = match crate::cpu::choose(&f) {
@@ -1087,6 +1529,7 @@ pub struct Incident<'a> {
     pub root: Option<&'a Path>,
     pub launched: SystemTime,
     pub exit_code: Option<i32>,
+    pub exit_signal: Option<i32>,
     pub adopted: bool,
     pub first_frame_seen: bool,
     pub ran_for: Duration,
@@ -1102,19 +1545,19 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     r.ended = Some(fmt_time(inc.launched + inc.ran_for));
     r.ran_for = Some(fmt_duration(inc.ran_for));
     r.exit_code = inc.exit_code;
+    r.exit_signal = inc.exit_signal;
     r.first_frame = Some(inc.first_frame_seen);
     r.adopted = Some(inc.adopted);
 
     let crash_file = game_artifact(inc.run_dir, inc.exe, "fefw_crash.txt");
     let fatal_file = game_artifact(inc.run_dir, inc.exe, "fefw_fatal.txt");
-    r.crash_artifact = Some(
-        crash_file
-            .as_deref()
-            .is_some_and(|p| file_is_new(p, inc.launched))
-            || fatal_file
-                .as_deref()
-                .is_some_and(|p| file_is_new(p, inc.launched)),
-    );
+    let crash_fresh = crash_file
+        .as_deref()
+        .is_some_and(|p| file_is_new(p, inc.launched));
+    let fatal_fresh = fatal_file
+        .as_deref()
+        .is_some_and(|p| file_is_new(p, inc.launched));
+    r.crash_artifact = Some(crash_fresh || fatal_fresh);
 
     r.game_exe = Some(inc.exe.display().to_string());
     if let Ok(meta) = std::fs::metadata(inc.exe) {
@@ -1210,15 +1653,21 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             });
         }
     }
+    let log_text = if log_has_new {
+        let mut text = head.clone().unwrap_or_default();
+        if let Some(tail) = tail_since(&game_log, inc.log_from, 400) {
+            text.push('\n');
+            text.push_str(&tail);
+        }
+        Some(text)
+    } else {
+        None
+    };
     match log_has_new {
         true => {
-            let mut text = head.clone().unwrap_or_default();
-            if let Some(tail) = tail_since(&game_log, inc.log_from, 400) {
-                text.push('\n');
-                text.push_str(&tail);
-            }
+            let text = log_text.as_deref().unwrap_or_default();
             r.last_stage = Some(
-                last_completed_stage(&text)
+                last_completed_stage(text)
                     .map(str::to_string)
                     .unwrap_or_else(|| {
                         "none of the logged startup stages completed (no graphics adapter, device, shader cache or first frame line)"
@@ -1312,30 +1761,67 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             200,
         ));
     }
+    let crash_exists = crash_file.is_some();
     let crash_path = crash_file.unwrap_or_else(|| inc.run_dir.join("fefw_crash.txt"));
     r.logs.push(Section {
         title: "engine crash report: fefw_crash.txt".into(),
         source: Some(crash_path.display().to_string()),
         meta: file_meta(&crash_path),
-        note: None,
-        text: read_text_capped(&crash_path, 128 * 1024),
+        note: (crash_exists && !crash_fresh).then(|| {
+            "this file predates this launch and is not from this run, so its content is left out"
+                .into()
+        }),
+        text: if crash_fresh {
+            read_text_capped(&crash_path, 128 * 1024)
+        } else {
+            None
+        },
     });
+    let fatal_exists = fatal_file.is_some();
     let fatal_path = fatal_file.unwrap_or_else(|| inc.run_dir.join("fefw_fatal.txt"));
+    let fatal_text = if fatal_fresh {
+        read_text_capped(&fatal_path, 128 * 1024)
+    } else {
+        None
+    };
+    let stale_fatal = fatal_exists && !fatal_fresh;
     r.logs.push(Section {
         title: "engine fatal report: fefw_fatal.txt".into(),
         source: Some(fatal_path.display().to_string()),
         meta: file_meta(&fatal_path),
-        note: None,
-        text: read_text_capped(&fatal_path, 128 * 1024),
+        note: stale_fatal.then(|| {
+            "this file predates this launch and is not from this run, so its content is left out so an old error (such as a RomFS path warning) cannot be mistaken for this crash; the RomFS check below shows the configured path's current state"
+                .into()
+        }),
+        text: fatal_text.clone(),
     });
-    let freeze_path = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt")
-        .unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
+    let romfs = romfs_diagnostic(
+        inc.run_dir,
+        log_text.as_deref(),
+        fatal_text.as_deref(),
+        inc.first_frame_seen,
+        stale_fatal,
+    );
+    r.logs.push(Section {
+        title: "RomFS diagnostic (filesystem and engine state; not a crash cause)".into(),
+        source: None,
+        meta: None,
+        note: None,
+        text: Some(romfs.render()),
+    });
+    let freeze_file = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt");
+    let freeze_exists = freeze_file.is_some();
+    let freeze_path = freeze_file.unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
+    let freeze_fresh = file_is_new(&freeze_path, inc.launched);
     r.logs.push(Section {
         title: "freeze watchdog: fefw_freeze.txt".into(),
         source: Some(freeze_path.display().to_string()),
         meta: file_meta(&freeze_path),
-        note: None,
-        text: if file_is_new(&freeze_path, inc.launched) {
+        note: (freeze_exists && !freeze_fresh).then(|| {
+            "this file predates this launch and is not from this run, so its content is left out"
+                .into()
+        }),
+        text: if freeze_fresh {
             read_text_capped(&freeze_path, 128 * 1024)
         } else {
             None
@@ -2618,6 +3104,7 @@ mod tests {
             root: None,
             launched,
             exit_code: Some(0xC000_0005u32 as i32),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(3),
@@ -2671,6 +3158,7 @@ mod tests {
             root: None,
             launched,
             exit_code: Some(0xC000_0005u32 as i32),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(2),
@@ -2716,6 +3204,7 @@ mod tests {
             root: None,
             launched: SystemTime::now(),
             exit_code: Some(2),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(4),
@@ -2767,6 +3256,7 @@ mod tests {
             root: None,
             launched: SystemTime::now(),
             exit_code: Some(2),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(4),
@@ -2811,6 +3301,7 @@ mod tests {
             root: None,
             launched: SystemTime::now(),
             exit_code: Some(2),
+            exit_signal: None,
             adopted: false,
             first_frame_seen: false,
             ran_for: Duration::from_secs(4),
@@ -2972,6 +3463,434 @@ mod tests {
             "fefw",
         );
         assert_eq!(found.unwrap().file_name().unwrap(), "fefw.exe.1234.dmp");
+    }
+
+    #[test]
+    fn a_unix_signal_exit_is_classified_and_rendered() {
+        let verdict = classify(&Evidence {
+            exit_signal: Some(11),
+            ..Evidence::default()
+        });
+        assert_eq!(verdict.outcome, Outcome::Unexpected);
+        assert_eq!(verdict.confidence, Confidence::High);
+        assert!(
+            verdict.reason.contains("signal 11 (SIGSEGV)"),
+            "{}",
+            verdict.reason
+        );
+        let mut report = Report::new();
+        report.verdict = Some(verdict);
+        report.exit_signal = Some(11);
+        let text = report.render();
+        assert!(text.contains("termination signal: 11 (SIGSEGV)"), "{text}");
+    }
+
+    #[test]
+    fn a_stale_fatal_file_is_left_out_of_the_report() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        std::fs::write(
+            dir.path().join("fefw_fatal.txt"),
+            "old fatal: game/dump/romfs cannot be read\n",
+        )
+        .unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(7),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() + Duration::from_secs(30),
+            exit_code: Some(7),
+            exit_signal: None,
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(10),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let report = report_for(&inc, &verdict);
+        assert_eq!(report.crash_artifact, Some(false));
+        let text = report.render();
+        assert!(
+            !text.contains("old fatal:"),
+            "stale fatal was quoted: {text}"
+        );
+        assert!(text.contains("predates this launch"), "{text}");
+    }
+
+    #[test]
+    fn a_fresh_run_dir_artifact_wins_over_a_stale_one_beside_the_exe() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let stale = dir.path().join("fefw_fatal.txt");
+        std::fs::write(&stale, "stale fatal beside exe\n").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        let fresh = run.join("fefw_fatal.txt");
+        std::fs::write(&fresh, "fresh fatal from this run\n").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(7),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() - Duration::from_secs(5),
+            exit_code: Some(7),
+            exit_signal: None,
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(5),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let report = report_for(&inc, &verdict);
+        assert_eq!(report.crash_artifact, Some(true));
+        let text = report.render();
+        assert!(text.contains("fresh fatal from this run"), "{text}");
+        assert!(!text.contains("stale fatal beside exe"), "{text}");
+    }
+
+    #[test]
+    fn romfs_check_reports_the_configured_external_path_and_a_successful_mount() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let external = dir.path().join("merged-131072-romfs");
+        std::fs::create_dir_all(external.join("System")).unwrap();
+        std::fs::write(external.join("System/Version.bin"), b"v").unwrap();
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!("[fs]\nromfs = \"{}\"\n", external.display()),
+        )
+        .unwrap();
+        std::fs::write(
+            run.join("fefw.log"),
+            format!(
+                "[10.0 I fs] RomFS image from {}: 252686 files, 2000 directories, 1000 bytes of data, image size 2000\n\
+                 [11.0 I nvn.prewarm] prewarm so far: 3666 built ahead (0 failed)\n",
+                external.display()
+            ),
+        )
+        .unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(7),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() - Duration::from_secs(5),
+            exit_code: Some(7),
+            exit_signal: None,
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(5),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let text = report_for(&inc, &verdict).render();
+        let external = external.display().to_string();
+        let expected_configured = redact(&format!("configured [fs] romfs (fefw.ini): {external}"));
+        let expected_resolved = redact(&format!("resolved path: {external}"));
+        assert!(text.contains(&expected_configured), "{text}");
+        assert!(text.contains(&expected_resolved), "{text}");
+        assert!(text.contains("filesystem state: readable"), "{text}");
+        assert!(
+            text.contains("RomFS successfully mounted by the engine in this run"),
+            "{text}"
+        );
+        assert!(!text.contains("game/dump/romfs"), "{text}");
+    }
+
+    #[test]
+    fn romfs_check_distinguishes_missing_empty_invalid_and_inaccessible_paths() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let check = || romfs_diagnostic(&run, None, None, false, false);
+
+        // Absent [fs] romfs: the engine's build-time default is checked and named.
+        let absent = check();
+        assert_eq!(absent.state, RomFsState::Missing);
+        assert!(absent.configured.is_none());
+        assert!(absent
+            .resolved
+            .as_ref()
+            .unwrap()
+            .ends_with("game/dump/romfs"));
+        let absent_text = absent.render();
+        assert!(
+            absent_text.contains("engine default game/dump/romfs"),
+            "{absent_text}"
+        );
+        assert!(
+            absent_text.contains("filesystem state: missing"),
+            "{absent_text}"
+        );
+
+        // Configured relative path that does not exist resolves against the run folder.
+        std::fs::write(run.join("fefw.ini"), "[fs]\nromfs = missing-romfs\n").unwrap();
+        let missing = check();
+        assert_eq!(missing.state, RomFsState::Missing);
+        assert_eq!(
+            missing.resolved.as_deref(),
+            Some(run.join("missing-romfs").as_path())
+        );
+        let missing_text = missing.render();
+        assert!(
+            missing_text.contains(&format!(
+                "resolved path: {}",
+                run.join("missing-romfs").display()
+            )),
+            "{missing_text}"
+        );
+        assert!(
+            missing_text.contains("filesystem state: missing"),
+            "{missing_text}"
+        );
+
+        // Existing but empty folder: incomplete, not missing.
+        let empty = run.join("empty-romfs");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!("[fs]\nromfs = {}\n", empty.display()),
+        )
+        .unwrap();
+        let incomplete = check();
+        assert_eq!(incomplete.state, RomFsState::Incomplete);
+        assert!(incomplete.render().contains("filesystem state: incomplete"));
+
+        // A regular file without NUP\x01 magic is invalid.
+        let bad = dir.path().join("not-romfs.bin");
+        std::fs::write(&bad, b"plain file").unwrap();
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!("[fs]\nromfs = {}\n", bad.display()),
+        )
+        .unwrap();
+        let invalid = check();
+        assert_eq!(invalid.state, RomFsState::Invalid);
+        assert!(invalid.render().contains("filesystem state: invalid"));
+
+        // A .nup package with the expected header is readable.
+        let nup = dir.path().join("game.nup");
+        std::fs::write(&nup, b"NUP\x01rest").unwrap();
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!("[fs]\nromfs = {}\n", nup.display()),
+        )
+        .unwrap();
+        let package = check();
+        assert_eq!(package.state, RomFsState::Readable);
+        assert!(package.render().contains("readable .nup package"));
+
+        // A fresh fatal report about an unrelated startup failure must not turn into a RomFS failure.
+        let unrelated = romfs_diagnostic(
+            &run,
+            None,
+            Some("fefw cannot start on this processor.\n"),
+            false,
+            false,
+        );
+        assert_eq!(unrelated.state, RomFsState::Readable);
+        assert!(
+            unrelated
+                .render()
+                .contains("different startup error (not a RomFS error)"),
+            "{}",
+            unrelated.render()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = dir.path().join("locked-romfs");
+            std::fs::create_dir_all(&locked).unwrap();
+            std::fs::write(locked.join("file.bin"), b"x").unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let denied = std::fs::read_dir(&locked).is_err();
+            std::fs::write(
+                run.join("fefw.ini"),
+                format!("[fs]\nromfs = {}\n", locked.display()),
+            )
+            .unwrap();
+            let inaccessible = check();
+            let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755));
+            if denied {
+                assert_eq!(inaccessible.state, RomFsState::Inaccessible);
+                assert!(inaccessible
+                    .render()
+                    .contains("filesystem state: inaccessible"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_stale_romfs_fatal_is_ignored_and_a_fresh_one_is_reported() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let external = dir.path().join("merged-romfs");
+        std::fs::create_dir_all(external.join("Game")).unwrap();
+        std::fs::write(external.join("Game/data.bin"), b"data").unwrap();
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!("[fs]\nromfs = {}\n", external.display()),
+        )
+        .unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let stale = dir.path().join("fefw_fatal.txt");
+        std::fs::write(
+            &stale,
+            "STALE-ROMFS-ERROR: game/dump/romfs cannot be read\n",
+        )
+        .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_signal: Some(11),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() - Duration::from_secs(5),
+            exit_code: None,
+            exit_signal: Some(11),
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(30),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let stale_report = report_for(&inc, &verdict);
+        assert_eq!(stale_report.crash_artifact, Some(false));
+        let text = stale_report.render();
+        assert!(!text.contains("STALE-ROMFS-ERROR"), "{text}");
+        assert!(text.contains("predates this launch"), "{text}");
+        assert!(text.contains("filesystem state: readable"), "{text}");
+        assert!(
+            text.contains(
+                "the game reached gameplay in this run; the log has no RomFS startup failure"
+            ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("fresh fefw_fatal.txt from this run reports a RomFS"),
+            "{text}"
+        );
+
+        // A fatal file written by this run is preserved and its RomFS finding is shown.
+        let fresh = run.join("fefw_fatal.txt");
+        std::fs::write(
+            &fresh,
+            "FRESH-INCOMPLETE-MARKER: the game's files are incomplete: the RomFS folder has too few files\n",
+        )
+        .unwrap();
+        let fresh_report = report_for(&inc, &verdict);
+        assert_eq!(fresh_report.crash_artifact, Some(true));
+        let fresh_text = fresh_report.render();
+        assert!(
+            fresh_text.contains("FRESH-INCOMPLETE-MARKER"),
+            "{fresh_text}"
+        );
+        assert!(!fresh_text.contains("STALE-ROMFS-ERROR"), "{fresh_text}");
+        assert!(
+            fresh_text.contains("filesystem state: incomplete"),
+            "{fresh_text}"
+        );
+        assert!(
+            fresh_text.contains("fresh fefw_fatal.txt from this run reports incomplete game files"),
+            "{fresh_text}"
+        );
+    }
+
+    #[test]
+    fn romfs_check_marks_an_engine_incomplete_count_and_redacts_the_home_path() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("fefw.ini"),
+            "[fs]\nromfs = /home/example-romfs-user/romfs\n",
+        )
+        .unwrap();
+        let log = "[1.0 I fs] RomFS image from /home/example-romfs-user/romfs: 200 files, 10 directories, 10 bytes of data, image size 10\n\
+                   [2.0 E fs] the game's files are incomplete: the RomFS folder has 200 files, the complete RomFS of this version has 252686\n";
+        let check = romfs_diagnostic(&run, Some(log), None, true, false);
+        assert_eq!(check.state, RomFsState::Incomplete);
+        let rendered = check.render();
+        assert!(
+            rendered.contains("filesystem state: incomplete"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("the engine mounted the folder before the file-count check"),
+            "{rendered}"
+        );
+
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_signal: Some(11),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched: SystemTime::now() - Duration::from_secs(1),
+            exit_code: None,
+            exit_signal: Some(11),
+            adopted: false,
+            first_frame_seen: true,
+            ran_for: Duration::from_secs(1),
+            log_from: 0,
+            event_log: None,
+            dump: None,
+        };
+        let text = report_for(&inc, &verdict).render();
+        assert!(!text.contains("example-romfs-user"), "{text}");
+        assert!(text.contains("/home/<user>/romfs"), "{text}");
     }
 
     #[cfg(windows)]

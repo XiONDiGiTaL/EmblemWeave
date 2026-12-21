@@ -59,6 +59,8 @@ pub enum Detect {
     CCompiler,
     /// The shell that runs `recomp/scripts/build_game.sh` on Linux.
     Bash,
+    /// The system libdav1d development files the native Linux game links.
+    Dav1d,
     #[cfg(target_os = "linux")]
     SpirvVal,
 }
@@ -121,9 +123,9 @@ pub const WINDOWS_SDK_URL: &str = "https://learn.microsoft.com/en-us/windows/app
 /// The one manual step for the native Linux toolchain. Every Linux row uses it, so `manual_fixes` can
 /// print it once instead of repeating the same paragraph for clang, CMake, Ninja, Python and bash.
 pub const LINUX_TOOLS_HINT: &str = "Install the native build tools with your distribution's package manager. \
-Fedora/Bazzite: sudo dnf install clang clang-tools-extra lld cmake ninja-build python3 bash spirv-tools (on an immutable \
+Fedora/Bazzite: sudo dnf install clang clang-tools-extra lld cmake ninja-build python3 bash spirv-tools dav1d-devel (on an immutable \
 Bazzite image use sudo rpm-ostree install ... and reboot). Debian/Ubuntu: sudo apt install clang lld cmake \
-ninja-build python3 bash spirv-tools. Arch: sudo pacman -S clang lld cmake ninja python bash spirv-tools. Then press Check again.";
+ninja-build python3 bash spirv-tools libdav1d-dev. Arch: sudo pacman -S clang lld cmake ninja python bash spirv-tools dav1d. Then press Check again.";
 
 /// The registry. Order is the order the Requirements page and the docs show:
 /// the toolchain first, then the build's own helpers, then what decoding and
@@ -377,6 +379,17 @@ pub static LINUX_DEPS: &[Dep] = &[
         need: Need::Always,
         stages: &[Stage::Build, Stage::Decode],
         note: "capstone, lz4, zbic and zstandard are imported by the lifter and the dump preparation scripts. unicorn and pyelftools are test-only and stay in recomp/requirements.txt.",
+    },
+    Dep {
+        key: "dav1d",
+        name: "dav1d development files",
+        min: None,
+        min_parts: &[],
+        detect: Detect::Dav1d,
+        install: Some(Install::Manual(LINUX_TOOLS_HINT)),
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "System libdav1d headers and library for native Linux AV1 movie decoding. The runtime links libdav1d when NXRT_DAV1D=ON.",
     },
     #[cfg(target_os = "linux")]
     Dep {
@@ -1294,6 +1307,14 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             }
         }
         Detect::Bash => status_for(versioned("bash", &["--version"]), dep.min_parts),
+        Detect::Dav1d => {
+            let found = versioned("pkg-config", &["--modversion", "dav1d"]).or_else(|| {
+                Path::new("/usr/include/dav1d/dav1d.h")
+                    .is_file()
+                    .then(|| ("installed".to_string(), None))
+            });
+            status_for(found, dep.min_parts)
+        }
         Detect::PythonReqs => {
             // `build_game.sh` uses tools/.venv when it is executable and otherwise falls back to python3, so check
             // only the interpreter it would select. A system Python with the packages must not hide a broken venv.
@@ -1917,6 +1938,7 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
             "bash",
             "python",
             "python-reqs",
+            "dav1d",
             #[cfg(target_os = "linux")]
             "spirv-val",
             "translator",

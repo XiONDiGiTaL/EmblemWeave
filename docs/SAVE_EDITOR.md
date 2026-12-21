@@ -43,19 +43,8 @@ are changed, in place, so the table cannot grow, shrink or move.
 
 The `Header` block carries the story the slot resumes at. Three bytes after the
 fixed `0f 02 00 00` marker are the route, the part and the chapter, and five
-bytes further on are the year (u16), the month and the day. Checked against the
-real saves in one account:
-
-| Save | Route | Part | Chapter | Date |
-| --- | --- | --- | --- | --- |
-| `Chapter_Seo_1_1` … `_1_4` | 3 | 1 | 1 … 4 | 2/1/1446, 2/13/1446, 2/4/1449, 3/1/1449 |
-| `Chapter_Ism_0_2`, `_0_3` | 9 | 0 | 2, 3 | 12/16/1453, 12/20/1453 |
-| `Auto`, `Route_Ism` | 3 / 9 | 1 / 0 | 4 / 3 | 3/1/1449, 12/20/1453 |
-
-The three numbers are the three the game itself writes in the chapter file
-names, and the save the game's own slot card showed as Chapter 4, 3/1/1449 is
-the save whose bytes read 4, 3/1/1449. No other offset in any of those files
-holds the chapter byte.
+bytes further on are the year (u16), the month and the day. The field layout
+has been checked against the game's save format and slot metadata.
 
 Only the chapter and the date are written. The date is stored twice, in the
 header and at +5 of `GameSchedule`; the editor refuses to write when the two
@@ -67,6 +56,89 @@ chapter its own state does not match; the page says so.
 The previous build read bytes 12-15 of the payload as "playthrough, mode and
 difficulty". Every real save carries `0f 02 00 00` there, so those three values
 were the same on every slot and the reading is gone.
+
+## Route progression limits and safe testing
+
+The editor cannot synthesize a completed route save. It only edits verified
+fields and existing mapped flags. It does not add or remove flags, write the
+route or part bytes, or change the block list in `GameUserData`. No verified
+mapping from save flag hashes to route-completion progression is available.
+Exposing guessed route flags as editable options could create invalid
+progression, so route and part remain read-only in the Story row.
+
+The test suite includes an ignored isolated-copy test for file-level
+validation. It requires explicit source and destination paths, refuses a
+destination that overlaps the source slot or the configured active save
+directory, edits only the isolated copy, reopens it, and verifies checksums,
+native zstd decoding, structure, payload length, block table, and source
+preservation. The save path also keeps an untouched `.orig` backup.
+
+These checks validate file serialization and round-tripping. They do not
+establish that an edited slot will load or that fabricated route progression
+is valid in the game.
+
+## Validation and dependent values
+
+The editor validates every field before the first byte changes. A rejected edit leaves the slot payload and the
+file untouched, and no value is silently clamped to fit.
+
+- Unit level is 1 to 99. Experience into the level is 0 to 99. The stored experience total is computed as
+  `(level - 1) * 100 + exp`, so the level and experience stay a valid pair after a write and the record still
+  passes the reader's layout check.
+- Max HP accepts 5 to 999 for 4-byte and 2-byte HP fields, and 5 to 255 for a 1-byte HP field. The minimum is the
+  reader's proven unit signature range; an unsupported HP width is refused with a clear error instead of being
+  written as a truncated byte. The save's Max HP field is the unit's maximum HP, not current HP.
+- Stats accept 0 to 255. Mastery experience accepts 0 to 9999. A class id, item id, spell id or registered class
+  id of 0 is refused.
+- When the game data maps were loaded, every class id, registered class id, item id and spell id in a unit is checked
+  against the loaded game data before staging. Spells are checked against the item-id map, the same namespace the
+  save parser reads and the editor picker uses. An id from a different game version or a hand-edited unknown id is
+  refused. When the game data maps are empty because a RomFS was not available, this cross-check is skipped so an
+  unrelated edit is not blocked; the page already reports that the names are unavailable.
+- Story chapter is 1 to 99, year 1000 to 3000, month 1 to 12. Day is checked against the real length of that month
+  and year, including leap years: February 29 is valid in a leap year and refused in a common year; February 31,
+  April 31 and day 0 are refused. The header reader also treats an impossible calendar date as unknown. The two
+  stored copies of the date must agree before either is written, and both are written.
+- Unit stat selection and class selection are in-place changes. Adding or removing slots, class-history entries,
+  convoy rows, flags or support rows is not supported because those operations would resize a list and move stored
+  pointers.
+
+## Pending changes, filters and save versus runtime
+
+While the session has unsaved edits, a collapsible **Pending changes** list shows each edit with the saved value and
+proposed value (player fields, name, story chapter and date, every unit field, convoy quantities, flags and support
+points). The preview updates as fields change and is recomputed from the session baseline. **Save changes** then runs
+the full validation and writes the slot; **Restore original** asks first and preserves the edited file as
+`.pre-restore`. **Undo**, **Redo** and per-field **Revert** apply to the preview as well as to the fields.
+
+The unit roster has a filter matching unit name, localized class name, class id in hex and record offset. The convoy
+has a filter matching localized item name, item id in hex and row number. Filtering only hides rows; edits and reverts
+still use the original unit, convoy, flag and support indices, so a filtered edit cannot land on the wrong record.
+
+Save-file edits and runtime cheats are deliberately separate:
+
+1. **Save-file modifications** change the slot on disk. Nothing in a running battle changes until the game loads that
+   save again.
+2. **Active runtime memory modifications** are one-shot writes to a live unit record through the Cheats page. They are
+   not stored in the save unless the game writes its own save afterwards.
+3. **Persistent runtime enforcement** holds Infinite HP or adds EXP +99 while switched on and suspended at will. It is
+   configuration keyed by person id, not a save edit.
+4. **Values recalculated by the game** can overwrite a save or runtime value, for example stat gains on level-up, max
+   HP from class and growth, or chapter state checks. The editor validates what it can verify, not the game's own
+   recalculation rules.
+
+Saving a cheat configuration directly into a save, exporting or importing unit configurations, and comparing saved
+values against live runtime values are not implemented. The two systems share person identity and unit knowledge, but a
+save edit is never silently applied to memory and a runtime cheat is never silently written into a save.
+
+## Localization sources
+
+Names for characters, classes, items, skills and supports come from the player's game data and message files, with the
+raw game id as fallback when a name is missing. The editor's own labels, headers, hints, counts, pending preview
+headings, status states and new cheat controls use the existing EmblemWeave catalogs for German, Spanish, French,
+Italian, Japanese, Portuguese, Russian, Turkish and Chinese. Missing keys fall back to the English source string rather
+than an empty label or a raw internal key. Internal ids and save offsets stay untranslated and separate from display
+names. Some deeply formatted save validation detail messages remain English source text with English fallback.
 
 ## Write safety
 
@@ -131,7 +203,8 @@ redo steps, and a single-field revert leaving every other field alone.
 `savefile::tests` covers checksums, frame decoding, names, convoy quantities,
 class-id placement, fixed-size class-history parsing and writes, flag scanning
 and in-place flag writes, support pair hashing, dense support-table scanning
-and point writes, and malformed-name rejection. `savefile::edits` copies a real Auto slot to a temporary folder,
+and point writes, and malformed-name rejection. `savefile::edits` has the
+ignored `make_isolated_editor_test_copy` path described above, and copies a real Auto slot to a temporary folder,
 edits gold, Karma Shards, a mastery, an item, an existing class-history entry,
 a convoy quantity, an existing flag and an existing support row, saves,
 reopens, rechecks every value and rechecks the original via
@@ -141,31 +214,15 @@ and verifies the pair hash and value after reopening. Those are file-level
 checks. They prove the edited file round-trips through EmblemWeave's reader
 and native decoder; they do not prove every edit is visible in a running game.
 
-## Related GitHub Issues and Verification
+## Verification evidence
 
-- **[Issue #151: cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
-  Part 2 of that report is the Save Editor: repeated edits could make a slot unloadable. This
-  page describes the editor that report asks about.
-- **[Issue #76: Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
-  This report is about the unit scan, not the Save Editor. It does not cover this work.
-
-The live checks and the screenshots are in
-[evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md),
-Part 2. The steps are:
-[the slot list](evidence/save-editor/01-slot-list.png),
+The screenshots illustrate the editor workflow. They do not establish that every edited value is accepted by the game at runtime. The retained steps are:
 [the slot open in the editor](evidence/save-editor/02-editor-opened.png),
 [unsaved changes](evidence/save-editor/03-edited-unsaved.png),
-[saved](evidence/save-editor/04-saved.png),
 [the values read back](evidence/save-editor/05-reopened-round-trip.png) and
 [the restore prompt](evidence/save-editor/06-restore-prompt.png).
 
-What the 2026-12-10 pass saw on a copy of the real `Chapter_Seo_1_4` slot:
-
-- **Proven:** the edit saved, the editor's `.orig` is byte-identical to the copy taken before
-  the edit (sha256 `4e55a53f…`), reopening the slot shows the saved values, and
-  **Restore original** put the slot back to the same bytes while keeping `.pre-restore`.
-- **Not proven:** that the game loads an edited slot. The game resumed its own autosave, and
-  its slot menu could not be opened with the input available, so the claim stays open.
-
-The 56 file-level tests listed above cover the reader, the writer and the backups. They do not
-show a game load, and they are not a substitute for the missing check.
+File-level tests cover the reader, writer, checksums, native decoding,
+backup and restore behavior. They do not prove that every possible edit is
+accepted by the game at runtime. In-game loading and progression behavior must
+be validated separately before being claimed as supported.

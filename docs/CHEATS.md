@@ -1,5 +1,9 @@
 # Cheats
 
+See [CHEAT_SYSTEM.md](CHEAT_SYSTEM.md) for the current architecture, unit identification rules, persistent enforcement,
+configuration files, cheat states, conflicts, supported cheats and verified limitations. This page keeps the historical
+inventory and verification record.
+
 The launcher's **Cheats** page and the in-game **F10 → Quick** tab call the same
 `pages::cheats::quick` function. They therefore show the same unit list,
 selection and toggle state; there is no second implementation behind F10.
@@ -13,12 +17,12 @@ a running game.
 
 | Cheat | Entry point | Implementation | Required game state | Version dependency | Status |
 | --- | --- | --- | --- | --- | --- |
-| Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` running; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
-| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. Switching it off writes the real maximum back: the save's max HP, or the highest HP seen before the hold. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999 seen on a live panel. **The live switch-off check on 2026-12-10 failed**: HP stayed 999. See [the verification record](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md) |
+| Find units | Cheats page and F10 → Quick, **Find units** | `scan_helper::scan_units_supervised` → `cheats::scan_units`: heap pass, then guest range, then a fallback pass, 20 s deadline, one idle-priority worker | `fefw.exe` on Windows or `fefw` on native Linux; a save loaded and a map on screen; re-run after a map load | The record's shape: u32 current HP at +0, u16 level at +6, u32 EXP total at +0xC in a 0x20-byte block, the padding at +4..+6 and +8..+0xC zero, level 1–99, EXP = (level − 1) × 100 to +99 | Wired. Unit-tested including the pass budget; the offsets were proven against a running battle |
+| Infinite HP | Cheats page and F10 → Quick, per-unit switch | `cheats::apply_unit` from the cheat thread and `nxrt::units::tick_switches` in the engine: every record of the protected person id is held at 999 current HP. This is extra HP, not damage prevention. Switching it off writes the real maximum back: the save's max HP, or the highest HP seen before the hold. | A found record that still validates; any combat state, including 0 HP | Record layout plus the identity pointer; the u32 HP field takes 999 and the panel draws it | Wired; 999 seen on a live panel. live verification on 2026-12-10 showed that disabling the hold restored 53/53 HP; see the 0.1.47 release verification record |
 | EXP +99 | Same, per-unit switch | `apply_unit` / `nxrt::units::add_exp_record` every 250 ms: EXP total + 99, capped at the end of the current level | Found record | EXP is the running total (level − 1) × 100 + 0..99; the cap keeps the record valid | Wired, synthetic. Never writes the level or synthesizes level-up stat gains |
 | Restore HP | Cheats page and F10 → Quick, after selecting a unit | `cheats::apply_unit_action(RestoreHp)` / `nxrt::units::restore_hp`: validate the identity, take the save's maximum HP (or a higher HP the unit was seen at), write every copy of that person | Selected record with a known maximum | Record layout plus `cheats\units-meta.txt` from the save | Wired; in-game evidence below |
 | Level +1 | Same | `apply_unit_action(LevelUp)`: reads the u16 level, writes the next level and its EXP total | Selected record below level 99 | Record layout | Wired, synthetic |
-| Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic. **The live check on 2026-12-10 failed**: one click re-fired about once per frame and took the unit to level 99. See [the verification record](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md) |
+| Set Level 10 | Same | `apply_unit_action(SetLevel(10))`: level 10, EXP 900 | Selected record | Level/EXP fields as above | Wired, synthetic. live verification after the input-edge fix showed one write per click (six clicks, six writes); see the 0.1.47 release verification record |
 | Reset level & EXP | Same, second click confirms | `apply_unit_action(ResetLevelAndExp)`: level 1, EXP 0 | Selected record | Record layout | Wired, synthetic. Base stats and stat gains are deliberately left alone |
 | Item pickup multiplier ×2–9 | Cheats page, Party & free time | `find_item_multiplier` (convoy pattern from the newest save) then `apply_item_multiplier` every tick | Game running **and** the save loaded in game; the newest save must hold a filled convoy row | Convoy row layout from the save; item tags 0x41/0x61; one-per-slot gear ids are excluded | Wired. Every tick re-checks the convoy marker and row count and refuses writes after a save load or map change; synthetic only |
 | Hold the free-time clock | Same | `find_clock_freeze` (AOB of the save's clock) then `apply_clock_freeze` every tick | A save with a clock; free time on screen | 7-byte exact match, else 6 bytes (to the minute) when the seconds byte lives elsewhere | Wired. Each tick checks the first four bytes (the date) still match before writing; synthetic only |
@@ -41,7 +45,8 @@ is drawn over the running game (`ingame.rs`), and the cheat thread keeps applyin
 in `HEAP_RANGE` (the engine's 0x78 guest heap), uses one idle-priority worker
 and 4 MiB reads, and only scans the rest of the guest range when the heap has no
 valid records. Cancel and the 20-second deadline terminate the helper process,
-so a blocked `ReadProcessMemory` cannot hold the launcher. Partial results are
+so a blocked Windows `ReadProcessMemory` call cannot hold the launcher. The supervised helper is Windows-specific;
+Linux uses the native `/proc` process-memory backend, with host permission checks. Partial results are
 discarded after cancel, timeout or game exit.
 
 Each pass has its own share of the deadline (the heap gets half), so a heap that
@@ -103,7 +108,7 @@ What each column means, and what the buttons change, in the record's own terms
   read 34 for up to thirty seconds; every row is now re-read before it is
   drawn (`list_live`), and a row whose record no longer checks is dropped.
 - **Max** is the save's maximum HP for that person, raised to the highest HP
-  the record has held in this session. The block has no max HP field and the
+  the record has held during play. The block has no max HP field and the
   object around it holds none either (a search of the whole object found the
   current HP only), so the game computes it; the save is the only place the
   game records the value. A higher HP actually observed is also valid, because
@@ -151,10 +156,18 @@ The F1 tab and the launcher's Cheats page used to keep their own unit lists and
 their own switches, so a cheat switched on in one showed off in the other. They
 now share one file, `cheats/units.txt` beside `fefw.ini`. Its first data line is
 the game's process id; then one line per unit: address, HP, max HP, level, EXP
-and the two switches. Each side writes it when a person changes a switch on its
-own page, and reads it four times a second, so a switch set in one shows in the
-other within a quarter of a second. A file written for another run of the game
+and the two switches. Each side writes it when a person changes a switch on its own page, and reads it four times a second, so a switch set in one shows in the
+other within a quarter of a second. Saves take a sidecar lock and merge with the newest file, and named switches are reconciled
+from `unit-config.txt`, so simultaneous toggles on both sides do not drop each other. A file written for another run of the game
 is ignored, because its addresses belong to another process.
+
+Both sides read and write these shared files (`units.txt`, `units-meta.txt`, `unit-config.txt`,
+`suspend.txt` and `units-scan.txt`) through one owner per language: `crates/ew-cheats-shared` for
+the Rust launcher and `runtime/src/cheat_files.{h,cpp}` for the C++ runtime. Every read, merge and
+write holds the same `<file>.lock` sidecar, and replacement goes through `<file>.tmp` with a bounded
+Windows retry, so neither side observes a partial file. The contention probes are separate
+test-support executables, `ew_shared_cheats_probe` and `fefw_shared_cheats_probe`, not part of
+`EmblemWeave` or `fefw`.
 
 The F1 tab lists its own records and, in a second table, the units only the
 launcher found. The engine cannot check those records (its check needs the unit
@@ -292,12 +305,14 @@ These are visible limitations, not hidden toggles:
 Cheat addresses are live-process values found by the scanner, not hard-coded
 Fortune's Weave build offsets. The scan is limited to the current process and
 is re-run by the user; no Three Houses address or structure is used. The
-Windows build is the only one that can read or write the game process. Linux
-returns a disconnected result.
+Windows reads and writes the game process through Win32 process APIs. Native Linux uses `/proc/<pid>/mem` for memory
+access and `/proc/<pid>/maps` for mapped-region discovery. Linux access is subject to the host's ptrace policy and
+process permissions; a denied access must be reported rather than bypassed. The optional supervised Find Units helper
+is Windows-specific, so its timeout/isolation behavior should not be assumed to be identical on Linux.
 
 ## Related GitHub Issues and Verification
 
-This page and the two reports it answers:
+Related issues:
 
 - **[Issue #151: cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
   Covers Find Units returning nothing, another cheat not working, repeated save edits
@@ -307,8 +322,7 @@ This page and the two reports it answers:
   Covers the scanner returning no units and the scan stuttering the game. The unit scan and
   the name table in this page belong to this report.
 
-The screenshots and the exact checks are in
-[evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md).
+The selected live checks are summarized in [the 0.1.47 release verification record](evidence/0.1.47/RELEASE_VERIFICATION.md).
 The two cheat screenshots are
 [the named party list](evidence/cheats/01-cheats-tab-named-party.png) and
 [999 HP on every row](evidence/cheats/02-infinite-hp-999.png).
@@ -322,7 +336,4 @@ failed checks is claimed as fixed.
 ## Diagnostics
 
 The Find Units status text reports completed/total pieces, units found,
-candidates rejected, regions examined, MiB read and elapsed time. The detailed
-measurement history and root-cause analysis are in
-[FIND_UNITS_DIAGNOSTICS.md](FIND_UNITS_DIAGNOSTICS.md) and
-[FIND_UNITS_HELPER.md](FIND_UNITS_HELPER.md).
+candidates rejected, regions examined, MiB read and elapsed time.

@@ -5,7 +5,7 @@ saved with `EmblemWeave.exe --page <page> --screenshot <file.png>`. The Graphics
 page shows the upscaler check, FSR 3 frame generation and the ReShade status card;
 the AMD preset and the display/rendering controls sit below the visible area. The
 Low Memory card and the ExeFS patch support on the Mods page are also in this tree.
-The screenshots were captured from this tree.
+The screenshots were captured from this tree. Local filesystem paths in the captures are shown as placeholders such as `<data-folder>` and `<game-dump>`.
 
 A layout check can pin the conditions a row has to survive: `--size 1280x720
 --scale 2` renders at 200 % scaling, `--scroll 900` opens the page further down,

@@ -38,7 +38,9 @@ try {
     }
     # A version becomes a path segment and a zip entry prefix. tools/check_release.py checks it too; keep this guard local
     # so a caller cannot point the cleanup below outside target\pkg.
-    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version '$Version' is not major.minor.patch" }
+    if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$') {
+        throw "version '$Version' is not major.minor.patch or major.minor.patch-prerelease"
+    }
     # The site, README, changelog index and release.json are edited by hand. Check them before building anything, so a
     # release cannot be packed with a download button or an updater pointer that still names the previous version.
     $pyCheck = Get-Command python -ErrorAction SilentlyContinue

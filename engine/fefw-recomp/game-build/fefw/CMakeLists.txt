@@ -138,8 +138,21 @@ if(MSVC)
     target_link_options(fefw PRIVATE /MAP /STACK:134217728 /HIGHENTROPYVA:NO /DEBUG /MANIFEST:NO /OPT:REF /OPT:ICF)
 elseif(UNIX)
     # The lift reserves fixed guest ranges; keep all host pages executable-free and make the binary relocatable without a
-    # prelink step. The 128 MiB guest main stack is created by the runtime at run time, not by the ELF loader.
+    # prelink step. The guest main stack is a guest-memory region; the host main stack limit is raised at runtime from
+    # [threads] main_stack_mb (default 128 MiB, matching the Windows /STACK reserve), and worker stacks come from
+    # [threads] host_stack_mb.
     target_link_options(fefw PRIVATE "-Wl,-z,noexecstack")
+endif()
+
+# Test-support executable for apps/emblemweave/tests/shared_cheats_processes.rs. It links the runtime's production
+# shared-file owner (units.cpp/cheat_files.cpp) but is not part of fefw or fefw_rt.dll and is not built by the product
+# target. The contention CI job uploads it beside fefw and runs the launcher probe against it on one sandboxed folder.
+add_executable(fefw_shared_cheats_probe EXCLUDE_FROM_ALL tests/shared_cheats_probe.cpp)
+target_link_libraries(fefw_shared_cheats_probe PRIVATE nxrt)
+if(MSVC)
+    target_link_options(fefw_shared_cheats_probe PRIVATE /HIGHENTROPYVA:NO)
+elseif(UNIX)
+    target_link_options(fefw_shared_cheats_probe PRIVATE "-Wl,-z,noexecstack")
 endif()
 
 # The shared-font fallback (runtime src/services/pl.cpp looks in fonts\ next to the exe) and the ASTC decoder DLLs when the transcoder is in.

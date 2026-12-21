@@ -169,6 +169,8 @@ endif()
 
 file(GLOB_RECURSE NXRT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/gfx/")   # the graphics shell is its own library (cmake/gfx.cmake)
+# AETHER Benchmark Lab is test infrastructure: keep it out of production nxrt/fefw binaries and add it to nxrt_tests below.
+list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/aether/benchmark[.]cpp$")
 # Display-extra settings/state are core state: nxp.render (src/services) writes them even in a
 # no-graphics runtime build, so these two pure/state sources cannot live only in nxrt_gfx.
 list(APPEND NXRT_SOURCES
@@ -317,6 +319,7 @@ if(NXRT_BUILD_TESTS)
     endif()
     file(GLOB NXRT_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
     list(FILTER NXRT_TEST_SOURCES EXCLUDE REGEX "platform_selftest\\.cpp$")   # its own executable, below
+    list(APPEND NXRT_TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/aether/benchmark.cpp")   # AETHER Benchmark Lab, tests only
     # Test sources that drive a Win32 mechanism the platform layer has no equivalent for yet: CreateProcess children with
     # StartProcess/WaitForSingleObject, thread group affinity, CreateFileW handles. They are the next piece of the test harness
     # to port (a POSIX child-process helper plus a thread-query backend); until then a Linux build leaves them out. Their CTest

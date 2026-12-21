@@ -2,7 +2,7 @@
 
 ## Overview
 
-The EmblemWeave toolchain manager provides a unified, reproducible way to discover, validate, install, and execute all build tools required by the project. It replaces ad-hoc environment detection with a versioned `tools.lock` manifest and structured verification.
+The Windows toolchain manager provides a reproducible way to discover, validate, install and execute the Windows build tools. It uses a versioned `tools.lock` manifest and structured verification. Native Linux dependency discovery and installation use the platform-specific Requirements workflow and the distribution package manager; they do not use this Windows `tools.lock` inventory.
 
 ## Architecture
 

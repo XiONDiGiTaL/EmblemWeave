@@ -95,6 +95,7 @@ struct SharedRow {
     uint32_t exp = 0;
     bool infinite_hp = false;
     bool quick_level = false;
+    uint32_t pid = 0;   // person id when the launcher or engine knows it; 0 for a row written by an older build
 };
 
 /// The rows only the launcher found, newest last. Returns how many were written (at most `cap`).
@@ -169,8 +170,26 @@ enum class UnitAction {
 };
 
 /// Applies `what` to record `index` (as `list` returned it). The block is re-read and re-checked first, so a stale pointer is
-/// refused instead of written. False with `err` set when the record is gone, the level would leave 1-99, or a write is refused.
+/// refused instead of written. Level and EXP actions write every kept copy of the same person id, after checking each
+/// copy's block and identity. False with `err` set when the record is gone, the level would leave 1-99, or a write is refused.
 bool apply(size_t index, UnitAction what, std::string* err);
+
+/// Sets current HP (0-999) on every kept copy of the record's character. No maximum is invented. Checks each record first.
+bool set_hp(uint64_t record, uint32_t hp, std::string* err);
+
+/// Sets a level (1-99) and its EXP into the level (0-99); the total written is `(level - 1) * 100 + exp_into_level`, the
+/// running-total form the game uses. Writes every kept copy of the same character.
+bool set_level(uint64_t record, uint32_t level, uint32_t exp_into_level, std::string* err);
+
+/// Sets EXP into the record's current level (0-99) without changing the level. Writes every kept copy of the character.
+bool set_exp(uint64_t record, uint32_t exp_into_level, std::string* err);
+
+/// True while the launcher's Suspend switch is on for this run (`cheats/suspend.txt`). Persistent enforcement skips all
+/// writes while suspended; settings, targets and saved configuration stay intact. `cheats::tick` checks this before writes.
+bool suspended();
+
+/// Turns suspension on or off for this run and writes `cheats/suspend.txt`, so the launcher and engine agree.
+void set_suspended(bool on);
 
 /// Restores HP to the best known maximum for the character of record `record`. Every kept row with the same person id is written, so a
 /// duplicate copy cannot leave the visible unit at its old HP. Refused when the character has no reliable maximum. Returns how many

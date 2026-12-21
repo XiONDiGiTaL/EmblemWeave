@@ -492,7 +492,7 @@ bool run_sync(const uint8_t* blocks, const uint8_t* texels, uint32_t w, uint32_t
     const VkDeviceSize in_bytes = region_in(r, bw, bh), out_bytes = region_out(r), bc_bytes = region_bc(r, kind);
     const uint32_t q0 = kTimeSlots * 2;   // the three queries after the frames' slots
     gfx::Buffer src, rb;
-    bool ok = device().create_buffer(std::max(in_bytes, out_bytes), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, gfx::MemoryUse::Upload, &src, "nvn astc test in") == VK_SUCCESS && src.mapped &&
+    bool ok = device().create_buffer(std::max(in_bytes, out_bytes), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, gfx::MemoryUse::UploadStatic, &src, "nvn astc test in") == VK_SUCCESS && src.mapped &&
               device().create_buffer(out_bytes + bc_bytes + 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Readback, &rb, "nvn astc test out") == VK_SUCCESS && rb.mapped;
     if (ok) {
         if (blocks) std::memcpy(src.mapped, blocks, static_cast<size_t>(in_bytes));

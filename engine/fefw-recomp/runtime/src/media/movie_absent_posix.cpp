@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The movie stack on POSIX platforms, cut down to what a Linux build can offer.
-//
-// src/media/movie_ffmpeg.cpp loads a Windows avcodec/avutil DLL pair at run time and its hardware path is D3D11VA, so the whole
-// backend is Windows-only. src/media/movie_mf.cpp is Media Foundation (Switch 1 movies). The Switch 2 movie decoder
-// (movie_vdec.cpp) still builds on Linux; these are the answers it gets:
+// The non-dav1d movie stubs on POSIX platforms. The Switch 2 movie decoder (movie_vdec.cpp) runs on Linux with the system
+// libdav1d (NXRT_DAV1D=ON); these answer the Windows-only FFmpeg/Media Foundation pieces and the no-graphics GPU fence:
 //
 //   * ffmpeg::available()      false, so every movie falls back to dav1d or to the "no decoder" path;
 //   * ffmpeg::version()        "" (nothing was loaded);
@@ -16,7 +13,7 @@
 //   * dav1d_nxrt_thread_hook   the pointer the Windows dav1d backend declares (third_party/dav1d/src/win32/thread.c). The POSIX
 //                              backend has no thread hook, so it stays null and movie_vdec's assignment has no effect.
 //
-// docs/LINUX.md lists this with the other absent subsystems: no video playback on Linux yet.
+// docs/LINUX.md lists the FFmpeg/Media Foundation backends with the other Windows-only subsystems.
 #ifndef _WIN32
 
 #include <cstddef>

@@ -107,18 +107,3 @@ the documentation screenshots with `EmblemWeave.exe --page <name> --screenshot
 `tools/tests/test_branding_assets.py` verify the checked-in derivatives match
 the generator output and the expected dimensions, alpha, icon sizes and theme
 distinctness.
-
-## Distribution and external locations
-
-Repository-controlled files are updated in the same commit as the branding
-migration. The following copies cannot be changed by a commit alone:
-
-| Location | What is needed |
-| --- | --- |
-| GitHub release assets (`v0.1.47` Windows zip and Linux tarball) | Build and publish a new release with the branded launcher and engine; the existing 0.1.47 archives still contain the old icons and artwork |
-| GitHub repository `main` and source mirrors (GitLab, GitGud, SourceCraft, GitFlic, Disroot) | Push the `main` commit to each mirror through the project's authorized credentials/workflows |
-| Website `https://xiondigital.net/EmblemWeave/` and GitHub Pages | Deploy the updated `docs/` folder (`docs/branding/logo.png`, `logo-arcade.png`, screenshots) |
-| Cloudflare fallback Worker `emblemweave` (`https://emblemweave.xiondigital.workers.dev/`) | Deploy all four files from `fallback/` together: `index.html`, `emblem.webp`, `worker.js` and `release.json`; a commit alone does not update the Worker |
-| GitHub wiki (`ew-wiki` / `ew-wiki-publish` working copies) | The wiki Home page hotlinks `raw.githubusercontent.com/.../main/assets/branding/logo-xion.png`, so it updates after the `main` push; publish any other wiki text or images that show the old branding |
-| Third-party listings (RecompLauncher, Quiver Launcher) | Their cached icons/screenshots are controlled by those services; update through their listing tools if the new emblem should appear there |
-| Existing local installs and unpacked 0.1.47 downloads | Replace with the new build or package; `X:\EmblemWeave` is updated during delivery of this migration |

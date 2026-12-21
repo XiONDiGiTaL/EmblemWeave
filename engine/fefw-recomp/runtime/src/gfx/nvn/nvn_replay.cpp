@@ -2790,7 +2790,11 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                     UploadAlloc& u = g_push_buf[slot];
                     if (!u) {
                         u = F->upload(256, std::max<VkDeviceSize>(device().properties().limits.minUniformBufferOffsetAlignment, 256));
-                        if (u) std::memcpy(u.ptr, S.push_gfx[slot], 256);
+                        if (u) {
+                            const uint64_t bar_t0 = qpc_now();
+                            std::memcpy(u.ptr, S.push_gfx[slot], 256);
+                            record_upload_write(u, 256, qpc_now() - bar_t0);
+                        }
                     }
                     if (u) bi = {u.buffer, u.offset, 256};
                     break;
@@ -2861,9 +2865,11 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                                 if (!bound_patched) {
                                     UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
                                     if (u) {
+                                        const uint64_t bar_t0 = qpc_now();
                                         uint8_t* dst = static_cast<uint8_t*>(u.ptr);
                                         std::memcpy(dst, head, hn);
                                         if (n > hn) std::memcpy(dst + hn, src + hn, static_cast<size_t>(n - hn));
+                                        record_upload_write(u, n, qpc_now() - bar_t0);
                                         bi = {u.buffer, u.offset, n};
                                         bound_patched = true;
                                         if (can_cache) {
@@ -2889,7 +2895,9 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                             const VkDeviceSize n = std::min<VkDeviceSize>(bind.size ? bind.size : 65536, 65536);
                             UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
                             if (u) {
+                                const uint64_t bar_t0 = qpc_now();
                                 std::memcpy(u.ptr, host_ptr(bind.addr), n);
+                                record_upload_write(u, n, qpc_now() - bar_t0);
                                 bi = {u.buffer, u.offset, n};
                             }
                         }
@@ -3259,10 +3267,12 @@ void support_for_draw(const ProgLayout& pl, bool compute) {
     if (it != g_support_scaled.end()) { g_draw_support = it->second; return; }
     UploadAlloc u = F->upload(sizeof(SupportBuffer), 256);
     if (!u) return;
+    const uint64_t bar_t0 = qpc_now();
     SupportBuffer sb = support_buffer_defaults();
     sb.frag_scale_count[0] = frag_count;
     for (int i = 0; i < 73; ++i) sb.render_scale[i][0] = sc[i];
     std::memcpy(u.ptr, &sb, sizeof sb);
+    record_upload_write(u, sizeof sb, qpc_now() - bar_t0);
     g_support_scaled[key] = u;
     g_draw_support = u;
 }
@@ -4091,7 +4101,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         if (xb.ok) {
             gpu_wrote(S.xfb[0].addr, S.xfb[0].size ? S.xfb[0].size : xb.avail, kWriteXfb);
             if (!g_xfb_counter) {
-                if (device().create_buffer(kXfbSlots * kXfbSlotBytes, VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Upload,
+                if (device().create_buffer(kXfbSlots * kXfbSlotBytes, VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::UploadStatic,
                                            &g_xfb_counter, "nvn xfb counter") != VK_SUCCESS)
                     g_xfb_counter = gfx::Buffer();
             }
@@ -4296,7 +4306,9 @@ std::vector<uint32_t> convert_prim_indices(PrimConversion conv, const std::vecto
 bool bind_u32_indices(const std::vector<uint32_t>& idx) {
     UploadAlloc u = F->upload(idx.size() * 4, 4);
     if (!u) return false;
+    const uint64_t bar_t0 = qpc_now();
     std::memcpy(u.ptr, idx.data(), idx.size() * 4);
+    record_upload_write(u, idx.size() * 4, qpc_now() - bar_t0);
     vkCmdBindIndexBuffer(F->cb, u.buffer, u.offset, VK_INDEX_TYPE_UINT32);
     return true;
 }
@@ -4998,10 +5010,12 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
         const VkDeviceSize n = std::max<VkDeviceSize>(0x400, (cs->control.c0_table_size + 0xffu) & ~0xffu);
         g_cs_c0 = F->upload(n, std::max<VkDeviceSize>(device().properties().limits.minUniformBufferOffsetAlignment, 256));
         if (g_cs_c0) {
+            const uint64_t bar_t0 = qpc_now();
             std::memset(g_cs_c0.ptr, 0, static_cast<size_t>(n));
             const uint32_t groups[3] = {x, y, z};
             std::memcpy(g_cs_c0.ptr + 4, groups, sizeof groups);
             std::memcpy(g_cs_c0.ptr + 0x10, S.push_cmp, std::min<size_t>(4u * cs->control.c0_push_words, sizeof S.push_cmp));
+            record_upload_write(g_cs_c0, n, qpc_now() - bar_t0);
             if (indirect) NVN_LOG_ONCE("cs-c0-indirect", "indirect dispatch of an NVN2 compute shader that reads c[0]: its work-group counts there read 0");
         }
     }
@@ -6456,8 +6470,10 @@ void replay_begin_submit(Frame& f) {
     g_support_scaled.clear();
     g_draw_support = UploadAlloc();
     if (g_support) {
+        const uint64_t bar_t0 = qpc_now();
         SupportBuffer sb = support_buffer_defaults();
         std::memcpy(g_support.ptr, &sb, sizeof sb);
+        record_upload_write(g_support, sizeof sb, qpc_now() - bar_t0);
     }
 }
 

@@ -9,6 +9,7 @@ Run with the standard library only:
 
 from __future__ import annotations
 
+import re
 import stat
 import sys
 import tarfile
@@ -22,6 +23,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import check_release  # noqa: E402
 import release_manifest  # noqa: E402
 import verify_archive  # noqa: E402
 import verify_engine_tree  # noqa: E402
@@ -29,6 +31,8 @@ import verify_install  # noqa: E402
 
 VERSION = "0.1.40"
 PREFIX = f"EmblemWeave-v{VERSION}/"
+GOOD_VERSIONS = ("0.1.48", "0.1.48-beta.1", "0.1.48-rc.2")
+BAD_VERSIONS = ("", "0.1.48-", "0.1.48-beta..1", "0.1.48-beta/1", "v0.1.48")
 
 
 def make_zip(path: Path, entries: list[tuple[str, bytes]]) -> Path:
@@ -217,6 +221,58 @@ class ManifestTests(unittest.TestCase):
         release_manifest._write_json(str(out), manifest)
         loaded = release_manifest.load_manifest(out)
         self.assertEqual(release_manifest.verify_manifest(path, loaded), [])
+
+    def test_prerelease_version_round_trip(self):
+        version = "0.1.48-beta.1"
+        prefix = f"EmblemWeave-v{version}/"
+        path = make_zip(
+            self.root / "beta.zip",
+            [
+                (prefix, b""),
+                (prefix + "EmblemWeave.exe", b"launcher"),
+                (prefix + "portable.txt", b""),
+                (prefix + "docs/PACKAGE.md", b"# package\n"),
+                (prefix + "engine/fefw-recomp/runtime/CMakeLists.txt", b"# cmake\n"),
+            ],
+        )
+        manifest = release_manifest.create_manifest(
+            path, version, source_commit="abc123", source_dirty=False
+        )
+        self.assertEqual(manifest["version"], version)
+        self.assertEqual(manifest["archive"]["prefix"], prefix)
+        self.assertEqual(release_manifest.verify_manifest(path, manifest), [])
+
+    def test_malformed_versions_are_refused(self):
+        path = release_zip(self.root / "ok.zip")
+        for bad in BAD_VERSIONS:
+            with self.subTest(version=bad):
+                with self.assertRaises(release_manifest.ManifestError):
+                    release_manifest.create_manifest(path, bad, source_dirty=False)
+
+    def test_package_release_guard_accepts_prerelease_versions(self):
+        script = (TOOLS / "package_release.ps1").read_text(encoding="utf-8")
+        match = re.search(r"if \(\$Version -notmatch '([^']+)'\)", script)
+        self.assertIsNotNone(match)
+        pattern = match.group(1)
+        for version in GOOD_VERSIONS:
+            with self.subTest(version=version):
+                self.assertIsNotNone(re.fullmatch(pattern, version))
+                self.assertIsNotNone(release_manifest.VERSION_RE.fullmatch(version))
+                self.assertIsNotNone(check_release.SEMVER.fullmatch(version))
+        for bad in BAD_VERSIONS:
+            with self.subTest(version=bad):
+                self.assertIsNone(re.fullmatch(pattern, bad))
+                self.assertIsNone(release_manifest.VERSION_RE.fullmatch(bad))
+                self.assertIsNone(check_release.SEMVER.fullmatch(bad))
+
+
+class ReleaseValidationWorkflowTests(unittest.TestCase):
+    def test_development_package_is_validated_as_candidate(self):
+        workflow = (TOOLS.parent / ".github" / "workflows" / "release-validation.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("$cargoVersion -ne $publishedVersion", workflow)
+        self.assertIn("$pkgArgs += '-Candidate'", workflow)
 
 
 class InstallTests(unittest.TestCase):

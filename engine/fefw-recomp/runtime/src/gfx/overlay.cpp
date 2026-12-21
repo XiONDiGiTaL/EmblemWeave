@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,7 @@
 #include "nxrt/nvn_backend.h"
 #include "nxrt/platform.h"
 #include "nxrt/perf.h"
+#include "nxrt/services.h"
 #include "nxrt/services_api.h"
 #include "nxrt/ui_theme.h"
 #include "extras/framegen.h"
@@ -616,7 +618,9 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
         std::string font = config_get_str("gfx", "ui_font", "");
         std::string lang = config_get_str("gfx", "ui_language", "auto");
         const bool cjk_language = !(lang.empty() || lang == "auto" || lang == "en" || lang == "en-US");
-        const bool wants_cjk = cjk_language || !font.empty();
+        // The on-screen keyboard gets its prompt and initial text from the game, even when the menu is in English.
+        const std::string_view game_lang = services::language_code(services::profile().language);
+        const bool wants_cjk = cjk_language || !font.empty() || game_lang.starts_with("zh-") || game_lang == "ja" || game_lang == "ko";
         const auto exists = [](const std::string& p) {
 #ifdef _WIN32
             WIN32_FILE_ATTRIBUTE_DATA a;
@@ -1725,7 +1729,7 @@ unsigned long long ui_image_rgba(const unsigned char* rgba, int w, int h) {
     }
     Buffer staging;
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4;
-    if (device->create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Upload, &staging, "menu picture staging") != VK_SUCCESS) {
+    if (device->create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Staging, &staging, "menu picture staging") != VK_SUCCESS) {
         device->destroy_image(made.image);
         return 0;
     }

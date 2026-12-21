@@ -147,7 +147,7 @@ std::unique_ptr<TestScene> TestScene::create(Device& dev, VkFormat color_format,
     id.name = "test texture";
     std::string why;
     if (dev.create_image(id, &s.texture, &why) != VK_SUCCESS) return fail("texture image: " + why);
-    if (dev.create_buffer(back.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Upload, &s.staging, "texture staging") != VK_SUCCESS) return fail("staging buffer");
+    if (dev.create_buffer(back.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Staging, &s.staging, "texture staging") != VK_SUCCESS) return fail("staging buffer");
     std::memcpy(s.staging.mapped, back.data(), back.size());
     dev.flush_buffer(s.staging);
 

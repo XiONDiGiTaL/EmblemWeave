@@ -8,7 +8,7 @@
 //! are installed only through the distribution's own package manager (with package signatures checked
 //! by that package manager), asking for authorization through polkit's desktop prompt, never a shell.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
@@ -2091,78 +2091,312 @@ fn detect_vulkan_loader() -> Status {
     }
 }
 
+const VULKAN_ICD_SYSTEM_DIRS: [&str; 2] = ["/usr/local/etc/vulkan/icd.d", "/etc/vulkan/icd.d"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct IcdInfo {
     file: String,
+    path: PathBuf,
     api_version: Option<String>,
 }
 
-fn vulkan_icds() -> Vec<IcdInfo> {
-    let mut dirs: Vec<PathBuf> = vec![
-        PathBuf::from("/usr/share/vulkan/icd.d"),
-        PathBuf::from("/etc/vulkan/icd.d"),
-    ];
-    if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        dirs.insert(0, PathBuf::from(data).join("vulkan/icd.d"));
-    } else if let Some(home) = std::env::var_os("HOME") {
-        dirs.insert(0, PathBuf::from(home).join(".local/share/vulkan/icd.d"));
-    }
-    let mut out = Vec::new();
-    for dir in dirs {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let file = entry.file_name().to_string_lossy().into_owned();
-            let mut api_version = None;
-            if let Ok(text) = fs::read_to_string(&path) {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                    api_version = v
-                        .get("ICD")
-                        .and_then(|i| i.get("api_version"))
-                        .or_else(|| v.get("api_version"))
-                        .and_then(|a| a.as_str())
-                        .map(str::to_string);
-                }
-            }
-            out.push(IcdInfo { file, api_version });
-        }
-    }
-    out
+#[derive(Debug, Clone, Default)]
+struct IcdScan {
+    manifests: Vec<IcdInfo>,
+    ignored: Vec<String>,
+    searched: Vec<PathBuf>,
+    override_var: Option<&'static str>,
 }
 
-fn detect_vulkan_driver() -> Status {
-    let icds = vulkan_icds();
-    if icds.is_empty() {
+fn env_nonempty(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<OsString> {
+    env(key).filter(|v| !v.is_empty())
+}
+
+fn push_icd_path(out: &mut Vec<PathBuf>, path: PathBuf) {
+    if !out.contains(&path) {
+        out.push(path);
+    }
+}
+
+fn icd_env_dirs(
+    env: &dyn Fn(&str) -> Option<OsString>,
+    key: &str,
+    fallback: &str,
+    suffix: &str,
+    out: &mut Vec<PathBuf>,
+) {
+    let raw = env_nonempty(env, key).unwrap_or_else(|| OsString::from(fallback));
+    for base in std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()) {
+        push_icd_path(out, base.join(suffix));
+    }
+}
+
+// The loader's driver manifest search order on Linux: user configuration, configuration
+// directories, installations outside the distribution, user data, then data directories.
+fn icd_default_dirs(env: &dyn Fn(&str) -> Option<OsString>, system_dirs: &[&str]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let config_home = env_nonempty(env, "XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env_nonempty(env, "HOME").map(|h| PathBuf::from(h).join(".config")));
+    if let Some(home) = config_home {
+        push_icd_path(&mut dirs, home.join("vulkan/icd.d"));
+    }
+    icd_env_dirs(
+        env,
+        "XDG_CONFIG_DIRS",
+        "/etc/xdg",
+        "vulkan/icd.d",
+        &mut dirs,
+    );
+    for dir in system_dirs {
+        push_icd_path(&mut dirs, PathBuf::from(dir));
+    }
+    let data_home = env_nonempty(env, "XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env_nonempty(env, "HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    if let Some(home) = data_home {
+        push_icd_path(&mut dirs, home.join("vulkan/icd.d"));
+    }
+    icd_env_dirs(
+        env,
+        "XDG_DATA_DIRS",
+        "/usr/local/share:/usr/share",
+        "vulkan/icd.d",
+        &mut dirs,
+    );
+    dirs
+}
+
+fn icd_manifests_in_dir(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e == "json")
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn icd_library_path(manifest: &Path, library_path: &str) -> Option<PathBuf> {
+    let raw = Path::new(library_path);
+    if raw.is_absolute() {
+        return raw.is_file().then(|| raw.to_path_buf());
+    }
+    if library_path.contains('/') {
+        let relative = manifest
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(raw);
+        return relative.is_file().then_some(relative);
+    }
+    // Mesa and NVIDIA manifests commonly name the library without a directory; the loader
+    // passes that name to dlopen, which uses the runtime library search path. A library next
+    // to the manifest is also accepted for self-contained user installs.
+    let beside = manifest
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(raw);
+    if beside.is_file() {
+        return Some(beside);
+    }
+    find_library(library_path)
+}
+
+fn load_icd_manifest(path: &Path) -> Result<IcdInfo, String> {
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("{file}: cannot read manifest ({e})"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{file}: invalid JSON ({e})"))?;
+    let icd = value.get("ICD");
+    let library_path = icd
+        .and_then(|i| i.get("library_path"))
+        .and_then(|p| p.as_str())
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| format!("{file}: missing ICD.library_path"))?;
+    if icd_library_path(path, library_path).is_none() {
+        return Err(format!(
+            "{file}: library_path {library_path} does not exist"
+        ));
+    }
+    let api_version = icd
+        .and_then(|i| i.get("api_version"))
+        .or_else(|| value.get("api_version"))
+        .and_then(|a| a.as_str())
+        .map(str::to_string);
+    Ok(IcdInfo {
+        file,
+        path: path.to_path_buf(),
+        api_version,
+    })
+}
+
+fn add_icd_entry(path: &Path, candidates: &mut Vec<PathBuf>, ignored: &mut Vec<String>) {
+    if path.is_file() {
+        candidates.push(path.to_path_buf());
+    } else if path.is_dir() {
+        candidates.extend(icd_manifests_in_dir(path));
+    } else {
+        ignored.push(format!("{}: not found", path.display()));
+    }
+}
+
+fn vulkan_icd_scan_with(env: &dyn Fn(&str) -> Option<OsString>, system_dirs: &[&str]) -> IcdScan {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut ignored: Vec<String> = Vec::new();
+    let mut searched: Vec<PathBuf> = Vec::new();
+    // VK_DRIVER_FILES replaces the default driver search. VK_ICD_FILENAMES is the older
+    // spelling and is ignored when VK_DRIVER_FILES is present. With either set, the loader
+    // also ignores VK_ADD_DRIVER_FILES.
+    let override_pair = env("VK_DRIVER_FILES")
+        .map(|raw| ("VK_DRIVER_FILES", raw))
+        .or_else(|| env("VK_ICD_FILENAMES").map(|raw| ("VK_ICD_FILENAMES", raw)));
+    let override_var = override_pair.as_ref().map(|(name, _)| *name);
+    if let Some((_, raw)) = override_pair {
+        for entry in std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()) {
+            push_icd_path(&mut searched, entry.clone());
+            add_icd_entry(&entry, &mut candidates, &mut ignored);
+        }
+    } else {
+        if let Some(raw) = env_nonempty(env, "VK_ADD_DRIVER_FILES") {
+            for entry in std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()) {
+                push_icd_path(&mut searched, entry.clone());
+                add_icd_entry(&entry, &mut candidates, &mut ignored);
+            }
+        }
+        for dir in icd_default_dirs(env, system_dirs) {
+            push_icd_path(&mut searched, dir.clone());
+            candidates.extend(icd_manifests_in_dir(&dir));
+        }
+    }
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut manifests = Vec::new();
+    for path in candidates {
+        let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        match load_icd_manifest(&path) {
+            Ok(info) => manifests.push(info),
+            Err(issue) => ignored.push(issue),
+        }
+    }
+    IcdScan {
+        manifests,
+        ignored,
+        searched,
+        override_var,
+    }
+}
+
+fn vulkan_icds() -> IcdScan {
+    vulkan_icd_scan_with(&|key| std::env::var_os(key), &VULKAN_ICD_SYSTEM_DIRS)
+}
+
+fn detect_vulkan_driver_scan(scan: IcdScan) -> Status {
+    let searched = scan
+        .searched
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let searched_note = if searched.is_empty() {
+        "the Vulkan loader search paths".to_string()
+    } else {
+        searched
+    };
+    let ignored_note = if scan.ignored.is_empty() {
+        String::new()
+    } else {
+        format!(" Ignored: {}.", scan.ignored.join("; "))
+    };
+    if scan.manifests.is_empty() {
+        if !scan.ignored.is_empty() {
+            return Status {
+                state: State::Incomplete,
+                installed: false,
+                version: None,
+                meets_min: Some(false),
+                update: "System managed".into(),
+                detail: format!(
+                    "No usable Vulkan driver manifest was found.{} Searched: {searched_note}.",
+                    ignored_note
+                ),
+                why: "Fix or remove the unusable manifest, check VK_DRIVER_FILES, VK_ICD_FILENAMES and VK_ADD_DRIVER_FILES, or reinstall your GPU's Vulkan driver. EmblemWeave does not install or replace graphics drivers.".into(),
+                path: None,
+            };
+        }
+        if let Some(var) = scan.override_var.filter(|_| scan.searched.is_empty()) {
+            return Status {
+                state: State::Incomplete,
+                installed: false,
+                version: None,
+                meets_min: Some(false),
+                update: "System managed".into(),
+                detail: format!(
+                    "{var} is set to an empty list, so the Vulkan loader will not search for any driver manifests."
+                ),
+                why: format!(
+                    "Unset {var} or set it to a Vulkan driver manifest file or directory, then recheck."
+                ),
+                path: None,
+            };
+        }
         return Status {
             state: State::Missing,
             installed: false,
             version: None,
             meets_min: None,
             update: "System managed".into(),
-            detail: "No Vulkan driver manifest was found in /usr/share/vulkan/icd.d, /etc/vulkan/icd.d or the user Vulkan folder.".into(),
+            detail: format!("No Vulkan driver manifest was found. Searched: {searched_note}."),
             why: "Install your GPU's Vulkan driver (Mesa RADV via vulkan-radeon, Intel ANV via vulkan-intel, or the NVIDIA driver) with your distribution's tools. EmblemWeave does not install or replace graphics drivers.".into(),
             path: None,
         };
     }
     let mut names = Vec::new();
     let mut best: Option<(String, (u32, u32, u32))> = None;
-    for icd in &icds {
+    let mut best_path: Option<PathBuf> = None;
+    let mut best_ties = 0usize;
+    for icd in &scan.manifests {
         let version = icd.api_version.as_deref().and_then(parse_version_tuple);
         names.push(match &icd.api_version {
             Some(api) => format!("{} (Vulkan {api})", icd.file),
             None => icd.file.clone(),
         });
         if let Some(v) = version {
-            if best.as_ref().is_none_or(|(_, known)| v > *known) {
-                best = Some((icd.api_version.clone().unwrap_or_default(), v));
+            match best.as_ref().map(|(_, known)| *known) {
+                Some(known) if v > known => {
+                    best = Some((icd.api_version.clone().unwrap_or_default(), v));
+                    best_path = Some(icd.path.clone());
+                    best_ties = 1;
+                }
+                Some(known) if v == known => best_ties += 1,
+                None => {
+                    best = Some((icd.api_version.clone().unwrap_or_default(), v));
+                    best_path = Some(icd.path.clone());
+                    best_ties = 1;
+                }
+                _ => {}
             }
         }
     }
-    let detail = format!("Driver manifests: {}", names.join(", "));
+    // A path is only attached when one manifest has the highest version; otherwise
+    // the status is about the set of manifests, not an active driver.
+    let selected_path = if best_ties == 1 { best_path } else { None };
+    let detail = format!("Driver manifests: {}{}", names.join(", "), ignored_note);
     match best {
         Some((display, version)) if version >= (1, 3, 0) => Status {
             state: State::Ready,
@@ -2172,7 +2406,7 @@ fn detect_vulkan_driver() -> Status {
             update: "System managed".into(),
             detail,
             why: String::new(),
-            path: None,
+            path: selected_path,
         },
         Some((display, _)) => Status {
             state: State::Outdated,
@@ -2182,7 +2416,7 @@ fn detect_vulkan_driver() -> Status {
             update: "Driver update required".into(),
             detail: format!("{detail}. The driver reports Vulkan {display}, older than 1.3."),
             why: "Update your GPU driver with your distribution's package manager. EmblemWeave does not replace graphics drivers.".into(),
-            path: None,
+            path: selected_path,
         },
         None => Status {
             state: State::Incomplete,
@@ -2195,6 +2429,10 @@ fn detect_vulkan_driver() -> Status {
             path: None,
         },
     }
+}
+
+fn detect_vulkan_driver() -> Status {
+    detect_vulkan_driver_scan(vulkan_icds())
 }
 
 fn layer_manifests() -> Vec<PathBuf> {
@@ -3817,5 +4055,407 @@ mod tests {
             Some("0.26.0")
         );
         assert_eq!(versions.len(), 4);
+    }
+
+    fn touch_file(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"test library").unwrap();
+    }
+
+    fn write_icd(dir: &Path, name: &str, api: Option<&str>, library_path: &str) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        let mut icd = serde_json::Map::new();
+        icd.insert("library_path".into(), serde_json::json!(library_path));
+        if let Some(api) = api {
+            icd.insert("api_version".into(), serde_json::json!(api));
+        }
+        let doc = serde_json::json!({
+            "file_format_version": "1.0.1",
+            "ICD": serde_json::Value::Object(icd),
+        });
+        let path = dir.join(name);
+        fs::write(&path, serde_json::to_string(&doc).unwrap()).unwrap();
+        path
+    }
+
+    fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let map: std::collections::HashMap<String, OsString> = pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), OsString::from(*value)))
+            .collect();
+        move |key| map.get(key).cloned()
+    }
+
+    #[test]
+    fn vulkan_icds_use_driver_override_and_ignore_lower_priority_inputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk_override.so");
+        touch_file(&lib);
+        let lib_s = lib.display().to_string();
+        let override_dir = root.join("override.d");
+        write_icd(&override_dir, "dir_icd.json", Some("1.4.100"), &lib_s);
+        let explicit = write_icd(root, "explicit_icd.json", Some("1.3.280"), &lib_s);
+        let legacy = write_icd(root, "legacy_icd.json", Some("1.3.100"), &lib_s);
+        let added = write_icd(root, "added_icd.json", Some("1.3.100"), &lib_s);
+        let xdg = root.join("xdg");
+        write_icd(
+            &xdg.join("vulkan/icd.d"),
+            "default_icd.json",
+            Some("1.3.100"),
+            &lib_s,
+        );
+        let driver_files = format!("{}:{}", override_dir.display(), explicit.display());
+        let legacy_s = legacy.to_str().unwrap();
+        let added_s = added.to_str().unwrap();
+        let xdg_s = xdg.to_str().unwrap();
+        let env = env_of(&[
+            ("VK_DRIVER_FILES", &driver_files),
+            ("VK_ICD_FILENAMES", legacy_s),
+            ("VK_ADD_DRIVER_FILES", added_s),
+            ("XDG_DATA_HOME", xdg_s),
+        ]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let names: Vec<&str> = scan.manifests.iter().map(|i| i.file.as_str()).collect();
+        assert_eq!(names, vec!["dir_icd.json", "explicit_icd.json"]);
+        assert!(scan.ignored.is_empty(), "{:?}", scan.ignored);
+        assert_eq!(scan.searched, vec![override_dir.clone(), explicit.clone()]);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Ready);
+        assert_eq!(status.version.as_deref(), Some("1.4.100"));
+        assert_eq!(status.path, Some(override_dir.join("dir_icd.json")));
+    }
+
+    #[test]
+    fn vulkan_icds_use_legacy_filenames_when_driver_files_is_absent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let lib_s = lib.display().to_string();
+        let legacy = write_icd(root, "legacy.json", Some("1.3.280"), &lib_s);
+        let added = write_icd(root, "added.json", Some("1.4.0"), &lib_s);
+        let xdg = root.join("xdg");
+        write_icd(
+            &xdg.join("vulkan/icd.d"),
+            "default.json",
+            Some("1.4.0"),
+            &lib_s,
+        );
+        let legacy_s = legacy.to_str().unwrap();
+        let added_s = added.to_str().unwrap();
+        let xdg_s = xdg.to_str().unwrap();
+        let env = env_of(&[
+            ("VK_ICD_FILENAMES", legacy_s),
+            ("VK_ADD_DRIVER_FILES", added_s),
+            ("XDG_DATA_HOME", xdg_s),
+        ]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let names: Vec<&str> = scan.manifests.iter().map(|i| i.file.as_str()).collect();
+        assert_eq!(names, vec!["legacy.json"]);
+        assert!(scan.ignored.is_empty(), "{:?}", scan.ignored);
+    }
+
+    #[test]
+    fn vulkan_icds_follow_loader_search_order_for_added_and_default_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let lib_s = lib.display().to_string();
+        let add_dir = root.join("add.d");
+        let cfg_home = root.join("cfg-home");
+        let cfg_dir = root.join("cfg-dir");
+        let data_home = root.join("data-home");
+        let data_dir = root.join("data-dir");
+        write_icd(&add_dir, "add.json", Some("1.3.1"), &lib_s);
+        write_icd(
+            &cfg_home.join("vulkan/icd.d"),
+            "cfg_home.json",
+            Some("1.3.2"),
+            &lib_s,
+        );
+        write_icd(
+            &cfg_dir.join("vulkan/icd.d"),
+            "cfg_dir.json",
+            Some("1.3.3"),
+            &lib_s,
+        );
+        write_icd(
+            &data_home.join("vulkan/icd.d"),
+            "data_home.json",
+            Some("1.3.4"),
+            &lib_s,
+        );
+        write_icd(
+            &data_dir.join("vulkan/icd.d"),
+            "data_dir.json",
+            Some("1.3.5"),
+            &lib_s,
+        );
+        let add_s = add_dir.to_str().unwrap();
+        let cfg_home_s = cfg_home.to_str().unwrap();
+        let cfg_dir_s = cfg_dir.to_str().unwrap();
+        let data_home_s = data_home.to_str().unwrap();
+        let data_dir_s = data_dir.to_str().unwrap();
+        let env = env_of(&[
+            ("VK_ADD_DRIVER_FILES", add_s),
+            ("XDG_CONFIG_HOME", cfg_home_s),
+            ("XDG_CONFIG_DIRS", cfg_dir_s),
+            ("XDG_DATA_HOME", data_home_s),
+            ("XDG_DATA_DIRS", data_dir_s),
+        ]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let names: Vec<&str> = scan.manifests.iter().map(|i| i.file.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "add.json",
+                "cfg_home.json",
+                "cfg_dir.json",
+                "data_home.json",
+                "data_dir.json"
+            ]
+        );
+        assert_eq!(
+            scan.searched,
+            vec![
+                add_dir,
+                cfg_home.join("vulkan/icd.d"),
+                cfg_dir.join("vulkan/icd.d"),
+                data_home.join("vulkan/icd.d"),
+                data_dir.join("vulkan/icd.d"),
+            ]
+        );
+    }
+
+    #[test]
+    fn vulkan_icd_default_dirs_follow_loader_and_xdg_fallbacks() {
+        let env = env_of(&[("HOME", "/home/tester")]);
+        let dirs = icd_default_dirs(&env, &["/usr/local/etc/vulkan/icd.d", "/etc/vulkan/icd.d"]);
+        let expected = vec![
+            PathBuf::from("/home/tester/.config/vulkan/icd.d"),
+            PathBuf::from("/etc/xdg/vulkan/icd.d"),
+            PathBuf::from("/usr/local/etc/vulkan/icd.d"),
+            PathBuf::from("/etc/vulkan/icd.d"),
+            PathBuf::from("/home/tester/.local/share/vulkan/icd.d"),
+            PathBuf::from("/usr/local/share/vulkan/icd.d"),
+            PathBuf::from("/usr/share/vulkan/icd.d"),
+        ];
+        assert_eq!(dirs, expected);
+
+        let env = env_of(&[
+            ("HOME", "/home/tester"),
+            ("XDG_CONFIG_HOME", "/cfg"),
+            ("XDG_CONFIG_DIRS", "/etc/xdg:/opt/xdg"),
+            ("XDG_DATA_HOME", "/data"),
+            ("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/:/opt/share"),
+        ]);
+        let dirs = icd_default_dirs(&env, &["/etc/vulkan/icd.d"]);
+        let expected = vec![
+            PathBuf::from("/cfg/vulkan/icd.d"),
+            PathBuf::from("/etc/xdg/vulkan/icd.d"),
+            PathBuf::from("/opt/xdg/vulkan/icd.d"),
+            PathBuf::from("/etc/vulkan/icd.d"),
+            PathBuf::from("/data/vulkan/icd.d"),
+            PathBuf::from("/usr/local/share/vulkan/icd.d"),
+            PathBuf::from("/usr/share/vulkan/icd.d"),
+            PathBuf::from("/opt/share/vulkan/icd.d"),
+        ];
+        assert_eq!(dirs, expected);
+    }
+
+    #[test]
+    fn vulkan_icd_accepts_relative_and_bare_libraries_and_reports_bad_manifests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let rel_dir = root.join("rel.d");
+        let rel_lib = rel_dir.join("libs/libvkrel.so");
+        touch_file(&rel_lib);
+        let rel_manifest = write_icd(&rel_dir, "rel.json", Some("1.4.0"), "libs/libvkrel.so");
+        let bare_dir = root.join("bare.d");
+        touch_file(&bare_dir.join("libvkbare.so"));
+        let bare_manifest = write_icd(&bare_dir, "bare.json", Some("1.3.280"), "libvkbare.so");
+        let bad_dir = root.join("bad.d");
+        write_icd(&bad_dir, "missing.json", Some("1.4.0"), "libmissing.so");
+        fs::write(bad_dir.join("malformed.json"), "{not json").unwrap();
+        fs::write(
+            bad_dir.join("no-library.json"),
+            serde_json::json!({"ICD": {"api_version": "1.4.0"}}).to_string(),
+        )
+        .unwrap();
+        let driver_files = format!(
+            "{}:{}:{}:{}",
+            rel_manifest.display(),
+            bare_manifest.display(),
+            bad_dir.join("missing.json").display(),
+            bad_dir.join("malformed.json").display()
+        );
+        let no_library = bad_dir.join("no-library.json").display().to_string();
+        let driver_files = format!("{driver_files}:{no_library}");
+        let env = env_of(&[("VK_DRIVER_FILES", &driver_files)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let names: Vec<&str> = scan.manifests.iter().map(|i| i.file.as_str()).collect();
+        assert_eq!(names, vec!["rel.json", "bare.json"]);
+        assert_eq!(scan.ignored.len(), 3, "{:?}", scan.ignored);
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.contains("missing.json") && i.contains("does not exist")));
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.contains("malformed.json") && i.contains("invalid JSON")));
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.contains("no-library.json") && i.contains("library_path")));
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Ready);
+        assert!(status.detail.contains("Driver manifests: rel.json"));
+        assert!(status.detail.contains("Ignored:"));
+    }
+
+    #[test]
+    fn vulkan_icd_missing_override_fails_without_falling_back_to_defaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let xdg = root.join("xdg");
+        write_icd(
+            &xdg.join("vulkan/icd.d"),
+            "default_icd.json",
+            Some("1.4.0"),
+            &lib.display().to_string(),
+        );
+        let missing = root.join("does-not-exist");
+        let missing_s = missing.to_str().unwrap();
+        let xdg_s = xdg.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", missing_s), ("XDG_DATA_HOME", xdg_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        assert!(scan.manifests.is_empty());
+        assert_eq!(scan.ignored.len(), 1);
+        assert!(scan.ignored[0].contains("not found"));
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Incomplete);
+        assert_eq!(status.installed, false);
+        assert!(status.detail.contains("No usable Vulkan driver manifest"));
+        assert!(status.detail.contains("does-not-exist"));
+        assert!(!status.detail.contains("default_icd.json"));
+        assert!(status.why.contains("VK_DRIVER_FILES"));
+    }
+
+    #[test]
+    fn vulkan_icd_deduplicates_manifest_from_added_and_default_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let data_home = root.join("data-home");
+        let dir = data_home.join("vulkan/icd.d");
+        write_icd(&dir, "one.json", Some("1.4.0"), &lib.display().to_string());
+        let dir_s = dir.to_str().unwrap();
+        let data_home_s = data_home.to_str().unwrap();
+        let none = root.join("none").display().to_string();
+        let env = env_of(&[
+            ("VK_ADD_DRIVER_FILES", dir_s),
+            ("XDG_CONFIG_HOME", &none),
+            ("XDG_CONFIG_DIRS", &none),
+            ("XDG_DATA_HOME", data_home_s),
+            ("XDG_DATA_DIRS", &none),
+        ]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        assert_eq!(scan.manifests.len(), 1);
+        assert_eq!(scan.manifests[0].file, "one.json");
+    }
+
+    #[test]
+    fn vulkan_icd_status_reports_outdated_and_unreadable_api_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let lib_s = lib.display().to_string();
+        let old_dir = root.join("old.d");
+        let old = write_icd(&old_dir, "old.json", Some("1.2.200"), &lib_s);
+        let old_s = old.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", old_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Outdated);
+        assert_eq!(status.meets_min, Some(false));
+        assert_eq!(status.version.as_deref(), Some("1.2.200"));
+        assert!(status.detail.contains("older than 1.3"));
+
+        let unknown_dir = root.join("unknown.d");
+        let unknown = write_icd(&unknown_dir, "unknown.json", None, &lib_s);
+        let unknown_s = unknown.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", unknown_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Incomplete);
+        assert_eq!(status.installed, true);
+        assert_eq!(status.meets_min, Some(false));
+        assert!(status
+            .detail
+            .contains("none reports a readable api_version"));
+    }
+
+    #[test]
+    fn vulkan_icd_empty_override_reports_why_no_driver_is_loaded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let xdg = root.join("xdg");
+        write_icd(
+            &xdg.join("vulkan/icd.d"),
+            "default_icd.json",
+            Some("1.4.0"),
+            &lib.display().to_string(),
+        );
+        let xdg_s = xdg.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", ""), ("XDG_DATA_HOME", xdg_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        assert!(scan.manifests.is_empty());
+        assert!(scan.ignored.is_empty());
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Incomplete);
+        assert_eq!(status.installed, false);
+        assert!(status
+            .detail
+            .contains("VK_DRIVER_FILES is set to an empty list"));
+        assert!(!status.detail.contains("default_icd.json"));
+        assert!(status.why.contains("Unset VK_DRIVER_FILES"));
+    }
+
+    #[test]
+    fn vulkan_icd_path_is_only_set_for_a_unique_best_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("libvk.so");
+        touch_file(&lib);
+        let lib_s = lib.display().to_string();
+        let dir = root.join("icds.d");
+        write_icd(&dir, "a.json", Some("1.4.363"), &lib_s);
+        let b = write_icd(&dir, "b.json", Some("1.4.363"), &lib_s);
+        let dir_s = dir.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", dir_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        assert_eq!(scan.manifests.len(), 2);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.state, State::Ready);
+        assert_eq!(status.path, None);
+        // With one older manifest and one unique best, the best path is reported.
+        let unique_dir = root.join("unique.d");
+        write_icd(&unique_dir, "old.json", Some("1.3.280"), &lib_s);
+        let best = write_icd(&unique_dir, "best.json", Some("1.4.363"), &lib_s);
+        let unique_s = unique_dir.to_str().unwrap();
+        let env = env_of(&[("VK_DRIVER_FILES", unique_s)]);
+        let scan = vulkan_icd_scan_with(&env, &[]);
+        let status = detect_vulkan_driver_scan(scan);
+        assert_eq!(status.path.as_deref(), Some(best.as_path()));
+        assert_ne!(status.path.as_deref(), Some(b.as_path()));
     }
 }

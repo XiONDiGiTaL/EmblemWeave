@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/aether_bar.h"
 #include "nxrt/extras.h"
 
 // VMA handles (the allocator header is only included by the .cpp files).
@@ -69,7 +70,7 @@ struct ValidationStats {
 
 // Upload: written by the CPU, read by the GPU in place (where the allocator likes: device-local when the usage is more than a copy source).
 // Staging: the same, always in system memory (short-lived copies of data on its way into an image or a device-local buffer).
-enum class MemoryUse { GpuOnly, Upload, Readback, Staging };   // host-visible memory is mapped persistently
+enum class MemoryUse { GpuOnly, Upload, UploadStatic, Readback, Staging };   // host-visible memory is mapped persistently; Upload is for dynamic host writes, UploadStatic is written once/frequently
 
 struct ImageDesc {
     VkImageType type = VK_IMAGE_TYPE_2D;
@@ -102,6 +103,10 @@ struct Buffer {
     VmaAllocation allocation = nullptr;
     VkDeviceSize size = 0;
     void* mapped = nullptr;               // set for Upload and Readback buffers
+    // AETHER BAR Intelligence placement and coherence facts for this allocation.
+    aether::MemoryStrategy aether_strategy = aether::MemoryStrategy::Fallback;
+    bool host_coherent = false;
+    bool needs_flush = false;
     explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
 };
 

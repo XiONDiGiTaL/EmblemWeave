@@ -9,13 +9,13 @@
 
 | | |
 | --- | --- |
-| Distribution | Arch Linux (rolling), `/etc/os-release` `ID=arch`, `BUILD_ID=rolling` |
-| Kernel | `7.3.8-arch1-1`, x86-64 |
-| Desktop | KDE Plasma 6.8.4 |
-| Session | Wayland (`XDG_SESSION_TYPE=wayland`, `WAYLAND_DISPLAY=wayland-1`) |
-| GPU | AMD Radeon RX 7900 XT (Navi 31, `0x744c`) |
-| Driver | `amdgpu` kernel driver; Mesa 26.3.1 (radeonsi, RADV NAVI31, ACO) |
-| Display | 2560x1440, 180 Hz |
+| Distribution | Arch Linux (rolling) |
+| Kernel | Linux x86-64 |
+| Desktop | KDE Plasma |
+| Session | Wayland |
+| GPU | AMD RDNA 3 discrete GPU |
+| Driver | `amdgpu` kernel driver; Mesa RADV |
+| Display | 2560x1440 |
 
 Arch Linux has no numbered release, so none is given: the kernel and the desktop versions above are the
 identifying versions of this install.
@@ -31,13 +31,13 @@ window is in it.
 ## Why this is the native build, not Wine
 
 * The launcher was started from the extracted 0.1.47 Linux archive: `./EmblemWeave --play --game
-  "/mnt/Samsung870/FEFW/FEFW ROM/131072"`. The only other file in that folder that runs is the native engine.
+  "<configured-game-data-directory>"`. The only other file in that folder that runs is the native engine.
 * The running process was
-  `/tmp/ewp-0147/EmblemWeave-v0.1.47-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw`,
+  `<extracted-package>/engine/fefw-recomp/game-build/fefw/build/release/fefw`,
   and that file is `ELF 64-bit LSB pie executable, x86-64, dynamically linked, interpreter
   /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=cfdaf45e1191a816014281c008b9e8ee4def6005`.
 * No `wine`, `wineserver`, `proton` or `umu-run` process existed during the run.
-* No Windows executable was started, and no Windows toolchain or SDK is installed on this machine for this
+* No Windows executable was started, and no Windows toolchain or SDK is installed on the test system for this
   run.
 
 Engine log facts from the same run (`play/fefw.log`):
@@ -69,11 +69,11 @@ Bird", Eshtmel 0:06), then the battle loaded.
 * **No mods were run.** The install had no mods enabled. Windows code-mod DLLs cannot load into the native
   runtime (`runtime/src/services/mods_dll.cpp`); RomFS mods and `.ips`/`.pchtxt` patches are unaffected by
   that limit but were not exercised here.
-* **No performance claim is made from this capture.** The battle ran between about 24 and 38 fps on this
-  machine with the default settings; this note does not measure or compare frame times, and the 60 fps
-  figure in the earlier 2026-12-12 record belongs to that session.
+* **No performance claim is made from this capture.** The battle ran between about 24 and 38 fps on the
+  test system with the default settings; this note does not measure or compare frame times, and the 60 fps
+  figure in the earlier 2026-12-12 record belongs to that run.
 * **No clean exit was observed.** The run was stopped after the capture with `SIGKILL`, because `SIGTERM`
   deliberately no longer ends the game (`runtime/src/gfx/platform.cpp`). Saves were not written by this
   session beyond what the game did on its own.
-* The save slot in the screenshot is an existing save from this machine, copied into the temporary profile
+* The save slot in the screenshot is an existing save from the test system, copied into the temporary profile
   so the published package would have something to continue. The original save folder was only read.

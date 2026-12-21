@@ -50,8 +50,8 @@ namespace nxrt::mem::ww {
 
 constexpr const char* kTag = "mem.ww";
 constexpr uint64_t kPage = 4096;
-constexpr uint64_t kHeapBase = 0x7100000000ull;  // From memory.h
-constexpr uint64_t kHeapMax = 0x100000000ull;   // 4 GiB
+constexpr uint64_t kHeapBase = nxrt::mem::kHeapBase;
+constexpr uint64_t kHeapMax = nxrt::mem::kHeapMax;
 
 struct Region {
     const char* owner = "unspecified";
@@ -211,13 +211,20 @@ uint32_t page_protect(uint64_t addr) {
     return nxrt::platform::page_protect(addr);
 }
 
+bool prot_writable(uint32_t pr) {
+    return (pr & PROT_WRITE) != 0;
+}
+
+bool prot_readable(uint32_t pr) {
+    return (pr & PROT_READ) != 0;
+}
+
 std::atomic<uint64_t> g_retired[kHeapMax / kPage / 64]{};
 bool retired_retry(uint64_t addr, int kind) {
     if (addr < kHeapBase || addr - kHeapBase >= kHeapMax || !test(g_retired, (addr - kHeapBase) / kPage)) return false;
-    const uint32_t pr = page_protect(addr);
-    const uint32_t p = pr & 0xFF;
-    if (p == 0x04 || p == 0x40 || p == (0x1u | 0x2u)) return true;
-    return kind == 0 && (p == 0x02 || p == 0x20 || p == 0x1u);
+    const uint32_t p = page_protect(addr) & 0xFF;
+    if (prot_writable(p)) return true;
+    return kind == 0 && prot_readable(p);
 }
 
 int final_retry(uint64_t addr, int kind, uint64_t generation) {
@@ -239,9 +246,8 @@ bool heap_write_landed_late(uint64_t addr) {
         t_count = 0;
     }
     if (++t_count > 8) return false;
-    const uint32_t pr = page_protect(addr);
-    const uint32_t p = pr & 0xFF;
-    if (p != 0x04 && p != 0x40 && p != (0x1u | 0x2u)) return false;
+    const uint32_t p = page_protect(addr) & 0xFF;
+    if (!prot_writable(p)) return false;
     if (g_late_retries.fetch_add(1, std::memory_order_relaxed) == 0)
         NXLOG_W(kTag, "write fault at %llx on a page that is read-write again (an import freeze ended meanwhile): the write runs again",
                 static_cast<unsigned long long>(addr));
@@ -284,7 +290,6 @@ static UffdRegion* get_uffd_region(Region* r) {
 
 static void* uffd_handler_thread(void* arg) {
     UffdRegion* ur = static_cast<UffdRegion*>(arg);
-    ur->running.store(true, std::memory_order_release);
 
     struct pollfd pfd{};
     pfd.fd = ur->uffd;
@@ -359,9 +364,11 @@ static bool uffd_region_init(UffdRegion* ur, Region* r, uint64_t first, uint64_t
         return false;
     }
 
+    // UFFD_USER_MODE_ONLY refuses UFFD_FEATURE_EVENT_FORK (EPERM) when unprivileged_userfaultfd is 0; write protection is all this
+    // handler needs. Requesting fork events made every arm() fail on default Linux systems.
     struct uffdio_api api = {
         .api = UFFD_API,
-        .features = UFFD_FEATURE_PAGEFAULT_FLAG_WP | UFFD_FEATURE_EVENT_FORK,
+        .features = UFFD_FEATURE_PAGEFAULT_FLAG_WP,
         .ioctls = 0
     };
     if (ioctl(ur->uffd, UFFDIO_API, &api) != 0) {
@@ -545,7 +552,7 @@ bool on_fault_handler(uint64_t addr, int kind) {
 
     if (kind != 1) {
         const uint32_t pr = page_protect(addr) & 0xff;
-        if (pr == 0x02 || pr == 0x04 || pr == 0x20 || pr == 0x40 || pr == 0x1u || pr == (0x1u | 0x2u)) {
+        if (pr != 0) {
             bool in_region = false;
             g_busy.fetch_add(1, std::memory_order_seq_cst);
             for (RegionCursor cursor; Region* r = cursor.next();) {
@@ -554,7 +561,7 @@ bool on_fault_handler(uint64_t addr, int kind) {
             g_busy.fetch_sub(1, std::memory_order_seq_cst);
             if (in_region) return true;
         }
-        if ((pr == 0x01 || pr == 0) && guarded_at(addr)) {
+        if (pr == 0 && guarded_at(addr)) {
             g_guard_faults.fetch_add(1, std::memory_order_relaxed);
             if (GuardHandler fn = g_guard_fn.load(std::memory_order_acquire)) fn(addr & ~(kPage - 1));
             drop_guard(addr & ~(kPage - 1), kPage);
@@ -597,8 +604,8 @@ bool on_fault_handler(uint64_t addr, int kind) {
                 for (int i = 0;; ++i) {
                     const uint16_t busy = rel.load(std::memory_order_seq_cst);
                     const uint32_t pr = page_protect(page_addr) & 0xFF;
-                    if (pr == 0x04 || pr == 0x40 || pr == (0x1u | 0x2u)) { ours = true; break; }
-                    if (pr != 0x02 && pr != 0x20 && pr != 0x1u) break;
+                    if (prot_writable(pr)) { ours = true; break; }
+                    if (pr != 0 && !prot_readable(pr)) break;
                     if (busy == 0) break;
                     g_waits.fetch_add(1, std::memory_order_relaxed);
                     if (i < 50) nxrt::platform::yield_cpu();
@@ -1184,6 +1191,8 @@ void forget(uint64_t addr, uint64_t size, bool ban) {
 }
 
 void ban_section(uint64_t offset, uint64_t size) { forget(kHeapBase + offset, size, true); }
+
+bool late_write_retry_for_test(uint64_t addr) { return heap_write_landed_late(addr); }
 
 uint64_t faults() { return g_faults.load(std::memory_order_relaxed); }
 uint64_t write_seq() { return g_write_seq.load(std::memory_order_relaxed); }

@@ -1,11 +1,17 @@
-# Building and running the Linux prototype
+# Native Linux build and validation
 
-This page is command-first: what to install, how to build and test the platform layer and the runtime, how to build
-and test the launcher, how to produce the native `fefw` executable from a user's own dump, and how the Proton path is
-launched. [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) is the evidence log; it separates what has been built from what
-has only been compiled.
+This page provides developer build commands for the native Linux launcher and engine. Use a writable build directory outside the source tree. The support and validation boundaries are summarized in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md); the stage-by-stage dependency map is [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md).
 
 ## 1. Host requirements
+
+Set a build root outside the repository before running the commands below:
+
+```bash
+export BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/emblemweave-build}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$BUILD_ROOT/cargo-target}"
+mkdir -p "$BUILD_ROOT"
+```
+
 
 * Ubuntu 26.04 (tested), Ubuntu 24.04 or Debian 13 should work with the same package names.
 * x86-64. AArch64 is not claimed.
@@ -19,7 +25,7 @@ below on a fresh Arch system; nothing here needs the AUR.
 
 ```bash
 sudo pacman -S --needed clang lld cmake ninja pkg-config vulkan-icd-loader vulkan-headers \
-                   vulkan-radeon spirv-tools sdl3 libpipewire alsa-lib python python-pip \
+                   vulkan-radeon spirv-tools sdl3 libpipewire alsa-lib python python-pip dav1d \
                    git tar zip unzip glibc zlib
 # the launcher links X11, Wayland and the GL stack:
 sudo pacman -S --needed libxkbcommon wayland libx11 libxcursor libxi libxrandr mesa
@@ -32,14 +38,9 @@ validation step requires. The header package is `vulkan-headers` (there is no `l
 
 Two Arch details matter when you build in a checkout that was copied from Windows:
 
-* `target/`, `build/` and `tmp/` in the repository root can be symlinks into an old Windows path. Use
-  `CARGO_TARGET_DIR=$HOME/ew-linux/cargo-target` (as every command below does) so cargo never touches them.
-* `runtime/build` and `game-build/fefw/build` can be symlinks to the same missing path. Pass `BUILD_DIR` and
-  `NX_BUILD` so the C++ builds land outside the tree.
+Keep generated files outside the source tree where practical. If an existing checkout contains build-directory symlinks, inspect them before building and set the build output variables explicitly.
 
-Verified on Arch Linux x86-64, 2026-12-12, with clang 23.1.5, CMake 4.5.1, Ninja 1.13.2, rustc 1.100.1, Mesa 26.3.1
-and SDL3 3.4.22: the runtime builds and passes 66/66 CTest groups, the launcher builds as a 36 MB ELF, and
-`build_game.sh fefw` links a 194 MB native `fefw` that starts the real game on a Radeon RX 7900 XT.
+A native Linux desktop build and gameplay run have been recorded; see [the validation record](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
 
 ## 2. Dependency manifest
 
@@ -51,6 +52,7 @@ and SDL3 3.4.22: the runtime builds and passes 66/66 CTest groups, the launcher 
 | `pkg-config` | library discovery for SDL3 and friends | GPL-2.0-or-later (pkgconf: ISC) |
 | `libvulkan-dev` | Vulkan headers and loader soname | Apache-2.0 / MIT |
 | `libzstd-dev`, `zlib1g-dev` | shader pack and RomFS compression | BSD-3-Clause / Zlib |
+| `dav1d` (`libdav1d-dev` on Debian/Ubuntu) | system AV1 decoder linked by the native Linux game build | BSD-2-Clause |
 | `libsdl3-dev` (optional; CMake can fetch) | window, gamepad, Vulkan surface | Zlib |
 | `libpipewire-0.3-dev`, `libasound2-dev` | audio backend (P4) | MIT / LGPL-2.1 |
 | `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswresample-dev` | video/audio decode path (P4) | LGPL-2.1-or-later |
@@ -71,7 +73,7 @@ Install:
 ```bash
 sudo apt update
 sudo apt install -y clang lld cmake ninja-build pkg-config \
-                    libvulkan-dev libzstd-dev zlib1g-dev spirv-tools \
+                    libvulkan-dev libzstd-dev zlib1g-dev spirv-tools dav1d \
                     libsdl3-dev libpipewire-0.3-dev libasound2-dev
 # desktop link only:
 sudo apt install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
@@ -84,11 +86,11 @@ Build outside the repository so no artifact lands in the tree:
 
 ```bash
 W=$PWD/engine/fefw-recomp/runtime
-cmake -S "$W" -B ~/ew-linux/build-platform -G Ninja \
+cmake -S "$W" -B "$BUILD_ROOT/platform" -G Ninja \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
       -DCMAKE_BUILD_TYPE=Release
-cmake --build ~/ew-linux/build-platform
-ctest --test-dir ~/ew-linux/build-platform --output-on-failure
+cmake --build "$BUILD_ROOT/platform"
+ctest --test-dir "$BUILD_ROOT/platform" --output-on-failure
 ```
 
 Expected: `1/1 Test #1: platform ... Passed`. The platform-only build prints
@@ -108,7 +110,7 @@ bash scripts/build_linux.sh --tests
 ```
 
 Use `--no-tests` for only the runtime and link check, or
-`--build-dir ~/ew-linux/build-runtime`. Expected on WSL2 Ubuntu 26.04 with
+`--build-dir "$BUILD_ROOT/runtime"`. Historical WSL2 Ubuntu 26.04 reference run (tool versions and counts are a dated snapshot, not minimum requirements):
 clang 21.1.8, CMake 4.2.3 and Ninja 1.13.2:
 
 ```text
@@ -116,8 +118,8 @@ nxrt_linux_link_check: runtime linked and initialized (recomp/include/nxrecomp/c
 100% tests passed, 0 tests failed out of 61
 ```
 
-That is a runtime milestone, not native game support. The dependency map and
-the remaining graphics/game stages are in
+That command validates the portable runtime link/start smoke target only; it is not the native game executable.
+The complete native game build and launcher workflow are covered in section 3.2 and in
 [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md).
 
 Audio uses SDL3, which selects PipeWire, PulseAudio or ALSA at run time; `libasound2-dev` is enough to build a working ALSA driver, and the audio-only SDL
@@ -126,9 +128,10 @@ configuration does not need X11/Wayland headers. The sink is selected with
 `[audio] channels=2` (or `6`); see the Audio rows of
 [runtime/docs/CONFIG.md](../engine/fefw-recomp/runtime/docs/CONFIG.md). On a
 host with no audio server the engine logs `audio: no audio output device: using
-the null sink (no sound)` and keeps running. Real playback still needs a desktop
-or Deck with a running server; the CI/WSL tests cover the build and this
-fallback, not sound output.
+the null sink (no sound)` and keeps running. Live SDL3 playback was also
+verified during native Arch Linux gameplay at 48 kHz with zero dropped voices
+in the recorded session. Hotplug, surround output and long-session behavior
+remain separate validation tasks.
 
 ### 3.2 Native lifted modules and link check
 
@@ -247,7 +250,7 @@ run.
 Run the diagnostic:
 
 ```bash
-~/ew-linux/build-platform/nxrt_linux_probe
+"$BUILD_ROOT/platform"/nxrt_linux_probe
 ```
 
 Expected shape (the device differs by host):
@@ -257,8 +260,8 @@ nxrt linux probe
 kernel: Linux ... x86_64
 page size: 4096
 cores: 8 physical, 16 online
-config root: /home/<user>/.config/EmblemWeave
-cache root: /home/<user>/.cache/EmblemWeave
+config root: $XDG_CONFIG_HOME/EmblemWeave (or ~/.config/EmblemWeave when unset)
+cache root: $XDG_CACHE_HOME/EmblemWeave (or ~/.cache/EmblemWeave when unset)
 vulkan loader: libvulkan.so.1 opened
 loader api version: 1.4.341
 vulkan devices: 1
@@ -283,7 +286,7 @@ Measured on Arch Linux x86-64, 2026-12-13, with the graphics targets built and t
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 source ~/.cargo/env
 rustup target add x86_64-unknown-linux-gnu      # native; harmless if already present
-CARGO_TARGET_DIR=~/ew-linux/cargo-target \
+CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
   cargo check -p emblemweave --target x86_64-unknown-linux-gnu
 ```
 
@@ -292,9 +295,9 @@ Expected: `Finished dev profile ...`, exit 0. This is verified on Ubuntu 26.04 w
 Link and run (verified under WSLg, debug profile):
 
 ```bash
-CARGO_TARGET_DIR=~/ew-linux/cargo-target \
+CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
   cargo build -p emblemweave --target x86_64-unknown-linux-gnu
-~/ew-linux/cargo-target/x86_64-unknown-linux-gnu/debug/EmblemWeave
+"$CARGO_TARGET_DIR"/x86_64-unknown-linux-gnu/debug/EmblemWeave
 ```
 
 On WSLg the window opened on both backends. If the default GL stack prints `ZINK: failed to choose pdev`, force the
@@ -305,11 +308,10 @@ LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=llvmpipe ./EmblemWeave   # l
 unset WAYLAND_DISPLAY DISPLAY=:0 ./EmblemWeave                              # force X11
 ```
 
-The launch test opened the first window only; it did not click through the UI. On Linux, Game Setup's **Build the
-game** is now offered when the native toolchain and a dump are present; it runs `build_game.sh` and writes a native
-run configuration. A machine without clang/CMake/Ninja/Python gets the install hint from `platform.rs` and can still
-play a shipped `fefw.exe` through Proton. The native build path has been type-checked and unit-tested on Linux, but the
-full GUI build has not been run end-to-end in this workstream.
+This WSLg window smoke test is not a gameplay test. Separately, the native Linux launcher has been exercised on an
+Arch desktop with the user's dump: Build/Play prepared and launched the ELF game, and the session reached opening
+cutscenes, character creator and tutorial battle. A machine without the native build toolchain can still use an
+already packaged native engine; Proton remains an optional, separate Windows-engine compatibility path.
 
 ## 5. Release archive: build, package, verify
 
@@ -320,8 +322,10 @@ The release build is the same command at `--release`; packaging is one script. V
 cargo build -p emblemweave --release --locked --target x86_64-unknown-linux-gnu
 file target/x86_64-unknown-linux-gnu/release/EmblemWeave
 # ELF 64-bit LSB pie executable, x86-64 ... dynamically linked
+VERSION=0.1.47
 python3 tools/package_linux.py \
-  --version 0.1.43 \
+  --version "$VERSION" \
+  --native \
   --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
   --engine /path/to/engine/fefw-recomp \
   --out-dir target/pkg-linux \
@@ -330,13 +334,13 @@ python3 tools/package_linux.py \
 ```
 
 `--engine` is optional. Without it the archive is launcher-only, and CI uses that form because a public runner has no
-user dump, lifted modules or translated shader cache to package. A native `fefw` can be built on Linux from those
-inputs, but the result is not distributable. The archive always carries the
-native launcher, `LICENSE`, `README-LINUX.txt`, the docs and the upscaler presets; a `--engine` archive also carries
-the Proton Play test at `tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
+user dump, lifted modules or translated shader cache to package. A machine with those inputs can create the playable
+native package by passing both `--native` and `--engine`. The archive always carries the native launcher, `LICENSE`,
+`README-LINUX.txt`, the docs and the upscaler presets; an engine-backed archive also carries the Proton Play test at
+`tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
 
-The archive's name ends in `-launcher` on purpose: a package built here without `--engine` is not a game, and the
-release asset is named so nobody downloads it expecting one. Verified for 0.1.43 with `--engine`: 213 files in 29
+The launcher-only archive's name ends in `-launcher` on purpose: a package built here without `--engine` is not a
+game, and the artifact is named so nobody downloads it expecting one. Verified for 0.1.43 with `--engine`: 213 files in 29
 folders, 110 MB; `ldd` lists only `libc`, `libm` and `libgcc_s` with no
 unresolved entries; the launcher extracts with mode `0755`; two independent runs produced the identical SHA-256
 `976ae8cbeb552f0dc59f8a4567d2e9891e565c406dfd5e42e4a6e66bb108bf1c`, because the tar is written with a fixed
@@ -346,8 +350,8 @@ the archive loses its executable bit, which is why `pack()` sets that entry's mo
 Test the archive from a fresh extraction, never from the build folder:
 
 ```bash
-mkdir -p ~/fresh && tar -xzf EmblemWeave-v0.1.43-linux-x64-launcher.tar.gz -C ~/fresh
-~/fresh/EmblemWeave-v0.1.43-linux-x64/EmblemWeave
+mkdir -p ~/fresh && tar -xzf EmblemWeave-v0.1.47-linux-x64.tar.gz -C ~/fresh
+~/fresh/EmblemWeave-v0.1.47-linux-x64/EmblemWeave
 ```
 
 A fresh extraction adopts portable mode on first run: it writes `portable.txt` and keeps `data/` (config, logs,
@@ -398,6 +402,7 @@ Notes:
 | `no Vulkan loader found` | `ldconfig -p \| grep libvulkan.so.1`; install `libvulkan1` |
 | Loader present, no device | `vulkaninfo --summary`; install the Mesa/NVIDIA ICD for the GPU |
 | Probe reports llvmpipe only | The host has no GPU driver; software Vulkan is not a gameplay target |
+| Native game configure stops for missing system dav1d | Install the dav1d development package (`dav1d` on Arch, `libdav1d-dev` on Debian/Ubuntu); check `pkg-config --modversion dav1d` |
 | `cargo check` fails on a system library | Install the desktop `-dev` packages above; check `pkg-config --modversion xkbcommon` |
 | Proton prefix hangs | Expected outside Steam; use a real Steam installation |
 | CMake reports Windows-only flags | Use `recomp/scripts/build_game.sh` or the launcher's native build; the game CMake selects ELF archives and Linux link flags when `WIN32` is false |
@@ -407,5 +412,6 @@ Notes:
 
 No Proton fork, no bundled Wine, no DXVK/VKD3D dependency, no second engine, no launch script that hides a failure.
 The native path builds from the user's dump; no game code, NSO, RomFS or shader corpus is committed or uploaded. The
-remaining runtime gaps (code-mod DLL loading, test tooling, typewriter probe, guest SEH, and real audio-server
-playback) are listed in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
+remaining limitations include third-party Linux code-mod gameplay, broader test-tool coverage, the typewriter probe,
+guest SEH and expanded audio-device validation. Windows DLLs remain unsupported by the native Linux loader; native
+ELF `.so` loading is implemented. See [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).

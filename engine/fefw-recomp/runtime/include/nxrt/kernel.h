@@ -102,6 +102,7 @@ struct KThread : KObject {
     int prio = 44;                      // HOS priority 0 (highest) .. 63; applications use 28..59 (nn::os 0..31 = prio - 28)
     int ideal_core = 0;                 // console core 0..2 the thread prefers (-1 none)
     uint64_t core_mask = 1;             // console cores the thread may run on (bit n = core n)
+    uint64_t host_stack_bytes = 0;      // host stack reserved when this thread starts (ThreadParams override or [threads] host_stack_mb)
     platform::Thread* host_thread = nullptr;  // platform thread handle (owned by the thread object)
     uint32_t host_tid = 0;
     bool started = false, cancel_sync = false;

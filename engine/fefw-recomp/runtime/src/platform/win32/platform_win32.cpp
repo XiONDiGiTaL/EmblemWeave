@@ -74,6 +74,14 @@ std::size_t page_size() {
     return si.dwPageSize ? si.dwPageSize : 4096;
 }
 
+bool ensure_main_stack_limit(std::size_t, std::size_t* actual) {
+    // The main stack reserve is fixed by the linker (/STACK:134217728 in fefw's build); no runtime call changes it.
+    if (actual) *actual = 0;
+    return true;
+}
+
+void install_signal_stack() {}
+
 // --- threads ----------------------------------------------------------------------------------------------------------
 
 struct Thread {
@@ -94,14 +102,16 @@ unsigned __stdcall thread_main(void* p) {
 
 }  // namespace
 
-Thread* thread_start(const char* name, ThreadFn fn, void* arg) {
+Thread* thread_start(const char* name, ThreadFn fn, void* arg, std::size_t stack_bytes) {
     auto* t = new Thread;
     t->name = name;
     t->fn = fn;
     t->arg = arg;
     // _beginthreadex, not CreateThread: the CRT's per-thread state (errno, locale, floating point flags) is set up for
-    // the new thread, and the runtime's threads allocate.
-    const uintptr_t h = _beginthreadex(nullptr, 0, &thread_main, t, 0, &t->id);
+    // the new thread, and the runtime's threads allocate. A non-zero stack_bytes replaces the executable's default
+    // stack reserve for this thread, matching the [threads] host_stack_mb value the Windows build always had.
+    const unsigned stack = stack_bytes > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<unsigned>(stack_bytes);
+    const uintptr_t h = _beginthreadex(nullptr, stack, &thread_main, t, 0, &t->id);
     if (!h) {
         delete t;
         return nullptr;
@@ -988,6 +998,29 @@ bool process_name(uint32_t pid, std::string* name) {
     if (bytes <= 0) return false;
     name->resize(static_cast<std::size_t>(bytes));
     WideCharToMultiByte(CP_UTF8, 0, base, static_cast<int>(n - (base - buf)), name->data(), bytes, nullptr, nullptr);
+    return true;
+}
+
+bool host_memory_info(HostMemoryInfo* out) {
+    if (!out) return false;
+    *out = HostMemoryInfo{};
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    if (!GlobalMemoryStatusEx(&ms)) return false;
+    out->total_bytes = ms.ullTotalPhys;
+    out->available_bytes = ms.ullAvailPhys;
+    return out->total_bytes > 0;
+}
+
+bool host_power_info(HostPowerInfo* out) {
+    if (!out) return false;
+    *out = HostPowerInfo{};
+    SYSTEM_POWER_STATUS ps{};
+    if (!GetSystemPowerStatus(&ps)) return false;
+    if (ps.BatteryFlag == 128 || ps.BatteryFlag == 255) return false;
+    out->present = true;
+    out->charging = ps.ACLineStatus == 1 || (ps.BatteryFlag & 8) != 0;
+    out->battery_percent = ps.BatteryLifePercent == 255 ? -1 : static_cast<int>(ps.BatteryLifePercent);
     return true;
 }
 

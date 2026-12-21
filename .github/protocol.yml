@@ -112,11 +112,6 @@ repository_intelligence:
   recurring_review_detection: true
   publish_report: false
 
-security:
-  least_privilege: true
-  validate_inputs: true
-  protect_secrets: true
-
 push_analysis:
   enabled: true
   repositories: [XiONDiGiTaL/EmblemWeave]
@@ -131,3 +126,8 @@ push_analysis:
   duplicate_suppression: true
   check_annotation_limit: 50
   reanalysis: version_change
+
+security:
+  least_privilege: true
+  validate_inputs: true
+  protect_secrets: true

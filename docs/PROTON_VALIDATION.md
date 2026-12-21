@@ -80,7 +80,7 @@ and the engine on its own:
 
 From a checkout, or from an archive without it (a launcher-only one carries no
 engine, so there is nothing to play), pass the folder explicitly:
-`./tools/proton_validation.sh --install /path/to/EmblemWeave-v0.1.43-linux-x64`.
+`./tools/proton_validation.sh --install /path/to/engine-backed-linux-install`.
 
 The second command prints where its scratch install and report live, then opens
 the launcher. If another EmblemWeave launcher is already open it stops first

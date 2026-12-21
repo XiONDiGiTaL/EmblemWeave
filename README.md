@@ -96,12 +96,12 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Development status](docs/DEVELOPMENT.md) | Playable-build evidence, engine integration and known limitations. |
 | [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
 | [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
-| [0.1.43 issue map (historical)](docs/release/0.1.43/ISSUE_MAP.md) | What 0.1.43 changed for each open issue, with commit evidence and what remains unconfirmed. |
+| [0.1.43 release notes](docs/changelog/0.1.43.md) | Historical release notes and the verification limits recorded at the time. |
 | [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, from the current source tree. |
 | 📚 **Reference** |  |
 | [Key capabilities](docs/CAPABILITIES.md) | The deeper technical capabilities behind the feature list. |
 | [Trinity Core](docs/TRINITY.md) | The managed plugin layer, in-launcher updates, verification and runtime evidence. |
-| [GameBanana menu investigation](docs/GAMEBANANA_MENU.md) | The DLC/main-menu text and eShop path, and what a safe in-game GameBanana entry would require. |
+| [GameBanana main-menu entry](docs/GAMEBANANA_MENU.md) | The opt-in main-menu entry, the DLC/eShop text and the browser action. |
 | [Engine](docs/ENGINE.md) | The engine research log and the supporting Rust crates. |
 | [Graphics](docs/GRAPHICS.md) | Upscalers, frame generation and ReShade. |
 | [Performance](docs/PERFORMANCE.md) | Measured performance and the hardware matrix. |

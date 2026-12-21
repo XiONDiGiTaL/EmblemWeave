@@ -490,16 +490,10 @@ fn probe_memory(report: &mut Report, pid: u32) {
 /// loop, where a cross-process walk from here is what stalled the game's audio (issue #76).
 /// The engine reads the file, removes it, scans, and publishes `units.txt`.
 fn request_scan() {
-    if let Some(path) = crate::cheats::shared::path() {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-            let _ = std::fs::write(dir.join(SCAN_REQUEST), "scan\n");
-        }
+    if let Some(path) = crate::cheats::scan_request::path() {
+        let _ = crate::cheats::scan_request::request(&path);
     }
 }
-
-/// The request file the engine watches for, beside `units.txt`.
-const SCAN_REQUEST: &str = "units-scan.txt";
 
 /// The first unit record the engine published for this run. It writes `cheats/units.txt`
 /// when the game's own record copy names the party, so a fresh run can take a few seconds.
@@ -509,7 +503,7 @@ fn wait_for_unit(pid: u32, wait: Duration) -> Option<u64> {
     let mut asked = false;
     loop {
         if let Some(path) = crate::cheats::shared::path() {
-            if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(text) = crate::cheats::shared::read_text(&path) {
                 if let Some(unit) = crate::cheats::shared::parse(&text, pid).first() {
                     return Some(unit.addr);
                 }
