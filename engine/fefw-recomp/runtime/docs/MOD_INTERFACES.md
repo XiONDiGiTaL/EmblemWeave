@@ -98,7 +98,10 @@ implements; it does not synthesize another host's names.
 | `nxp.settings`, `nxp.files`, `nxp.frame` | NXP (shared) | The other NXP v1 services (Trinity's adapter). |
 | `nxp.notice` | NXP (shared) | Version 1. Host-rendered, thread-safe player notices (`NxpNoticeApi { size, version, post }`). Optional; check the table before use and fall back to logging. EmblemWeave serves it and advertises `NXP_CAP_NOTICE`. |
 | `nxp.graphics` | NXP (shared) | Version 1. Read-only graphics capability discovery, presentation state and recent frame timing (`NxpGraphicsApi { size, version, capabilities, info, stats }`). No GPU handle crosses it; `depth_format` is informational and reserved, motion vectors/profiles/GPU metrics are not advertised. EmblemWeave serves it (`src/services/mod_nxp_graphics.cpp`), advertises `NXP_CAP_GRAPHICS`, and the renderer binds its current extent/output through an internal callback. Contract and limits: Trinity `docs/NXP.md` 4.4 and `docs/GRAPHICS_COMPAT.md`. |
-| `emblemweave.*` | EmblemWeave | Host-only interfaces and game integrations. |
+| `emblemweave.events` | EmblemWeave | Version 1. Owner-bound event types, subscriptions, filters, priority ordering, cancellation and reentrant dispatch (`EmblemWeaveEvents`). |
+| `emblemweave.mods` | EmblemWeave | Version 1. Mod identity, discovery, required/optional dependencies, version minimums and dependency-ordered startup (`EmblemWeaveMods`). |
+| `emblemweave.services` | EmblemWeave | Version 1. Inter-mod services: publish, withdraw, acquire, stale-safe handles and service events (`EmblemWeaveServices`). |
+| `emblemweave.storage` | EmblemWeave | Version 1. Per-mod persistent key/value records: checksums, schema versions, atomic writes and last-known-good backup (`EmblemWeaveStorage`). |
 | `fefw-recomp.*` | fefw-recomp | Host-only interfaces and game integrations. |
 | `obeliskchamber.*` | ObeliskChamber | Host-only interfaces, e.g. `obeliskchamber.list` version 1. |
 
@@ -161,6 +164,127 @@ unaffected, and a mod that declined or never initialized is skipped.
 Tests: `tests/test_mod_api.cpp` (`shutdown_runs_optional_export_once_in_reverse_load_order_and_skips_declined_mods`,
 `shutdown_skips_a_mod_that_never_initialized`), using the real fixtures in `tests/mods/test_early_mod.cpp`,
 `tests/mods/test_decline_mod.cpp` and `tests/mods/test_mod.cpp`.
+
+## EmblemWeave extension interfaces (NxModApi 7)
+
+`include/nxrt/mod_emblemweave.h` defines four EmblemWeave-owned interfaces served through the existing
+`NxModApi::get_interface`. The `NxModApi` table stays at version 7 with the same layout. A mod written for NxModApi 6
+or 7 can ask for them; one built for version 3 or 4 keeps working unchanged and does not see them.
+
+Every table is **owner-bound**: `get_interface` returns the copy embedded in the calling mod's host record, and every
+method takes the table as its first argument (`self`). Passing `NULL`, another mod's table, or a table after the owner
+shut down fails safely and never touches another mod's state. Returned tables stay valid for the run (service tables
+are the exception: call `table()` for each use). Output structures and event views carry `size` and `version` and are
+accepted only when the caller sets both. Limits: mod ids, storage keys and service/event local names are 1 to 63 bytes
+of `[a-z0-9][a-z0-9._-]`; canonical names and interface names are at most 127 bytes; mods may declare at most 16
+requirements.
+
+**Threading and callbacks.** Calls may come from any thread unless stated otherwise, but event dispatch is synchronous
+on the calling thread and must not be assumed to run on the game thread. The host does not hold an internal lock while
+it calls a mod handler or filter. A handler may subscribe, unsubscribe, emit another event or withdraw its own service;
+new listeners run on the next dispatch, and a listener removed during dispatch is skipped if it has not run. C++
+exceptions escaping a handler or filter are caught as failure isolation and dispatch continues. A mod must still not
+let exceptions cross the C ABI. Withdrawal does not wait for callbacks already running on another thread, so a mod
+must not free a callback's user data while that callback can still execute. Service tables must stay valid for the
+whole run (for example static data), because `table()` can return a pointer just before another thread withdraws the
+service; withdrawal stops new `table()` calls but does not quiesce callers already using the pointer.
+
+### `emblemweave.events` version 1
+
+- Host types: `emblemweave.game.ready` (id 1, `EmblemWeaveGameEvent` with the started mod count), emitted once after
+every runnable mod finished `nxmod_init`; `emblemweave.game.shutdown` (id 2), emitted before `nxmod_shutdown` when
+play mode stops; `emblemweave.service.published` (id 3) and `emblemweave.service.withdrawn` (id 4) (`EmblemWeaveServiceEvent`).
+- Custom types start at id `0x10000`. `register_type` takes a canonical name and may set
+  `EMBLEMWEAVE_EVENT_FLAG_CANCELLABLE`. Only the owning mod may `emit` a custom type; host types are subscribe-only.
+- `subscribe` takes a priority (higher runs first), an optional filter and a handler. Listeners run by priority then
+  registration order. A filter returning 0 skips its handler. For a cancellable event, setting `cancelled = 1` stops
+  later listeners and makes `emit` return 0. Sequence numbers strictly increase per accepted emit.
+- Subscriptions and custom types belong to the registering mod and are removed when it withdraws. A listener may read
+  the payload only during dispatch; it must copy data it keeps. The handler receives a mutable view only so it can set
+  `cancelled` with `EMBLEMWEAVE_EVENT_FLAG_CANCELLABLE`; filters receive a const view. `type_info` and `listener_count`
+  inspect the registry.
+
+### `emblemweave.mods` version 1
+
+- `declare` sets this library's stable id and version, normally in `nxmod_early`. Without it, the id comes from the
+  mod-folder leaf name, `declared_version` is 0 and `EMBLEMWEAVE_MOD_FLAG_DECLARED` is clear. Undeclared libraries
+  never fail for sharing a folder-leaf id (legacy mods with several libraries in one folder keep running); a
+  requirement for such an ambiguous id is not satisfied.
+- `require` adds a provider id, a minimum version (0 accepts any) and optional `EMBLEMWEAVE_DEP_OPTIONAL`. After all
+  early phases the host resolves requirements: a missing or too-old required provider declines only the affected mods
+  with a reason; optional misses set `EMBLEMWEAVE_MOD_FLAG_OPTIONAL_MISSING`. Runnable mods start in dependency order
+  (provider first, load order breaks ties); a cycle declines every mod in the cycle. Duplicate declared ids set
+  `EMBLEMWEAVE_MOD_FLAG_IDENTITY_CONFLICT` and decline the clashing declared mods. Before each `nxmod_init`, the host
+  checks again that every required provider actually started; a provider whose `nxmod_init` returned nonzero also
+  declines its dependents with a reason and they never run `nxmod_init`.
+- `count`, `info` and `find` report every loaded library, its state, versions, flags and decline reason. The Mods report
+  JSON gains an optional `declined_reason` field for declined rows.
+- `nxmod_shutdown` now runs in reverse initialization order, so dependents stop before providers. `game.shutdown` is
+  emitted first, while all runnable mods still own their interfaces.
+
+### `emblemweave.services` version 1
+
+- `publish` registers a mod-owned table whose first two fields are `uint32_t size, version`, with version at least 1
+  and size at least 8. Names are global and canonical; a live duplicate is refused. Publishing and withdrawal emit the
+  two host service events. A service is withdrawn automatically when its owner shuts down or declines. The table must
+  stay immutable and readable for the whole run (libraries are not unloaded).
+- `acquire(name, version)` returns an owner-bound handle; `version` 0 accepts any version and older requests accept
+  newer append-only tables, while a request newer than the table returns 0. `table(handle)` returns the current table
+  or `NULL` after release, withdrawal or provider shutdown, so callers must not cache the pointer. Withdrawal stops
+  new lookups but is not a barrier for a pointer already returned on another thread; coordinate table memory
+  lifetime accordingly. `release` frees a handle; all handles are released at shutdown. `count`, `info` and advisory
+  `available` inspect active services.
+
+### `emblemweave.storage` version 1
+
+- Data lives under `<mod folder>/.emblemweave-storage/` as `k_<key>.dat`, separate from game saves and from other mods.
+- Records use an `EWST` binary envelope with format flags, schema version, payload length and a CRC32 header check; the
+  payload limit is 16 MiB. Writes go to a temporary file, flush, then replace the main file atomically and keep the
+  previous valid record in `k_<key>.bak`. `read` reports corrupt or missing records without returning bad bytes;
+  `recover` restores a valid backup when main is missing or corrupt. `info`, `exists` and `remove` inspect or delete a
+  key. Schema migration is caller-driven: read the old `schema_version`, transform the data, then write the new one.
+
+### Working example
+
+`tests/mods/test_emblemweave_mod.cpp` is a real compiled mod fixture exercised by the loader test. It declares
+requirements in `nxmod_early`, resolves the other mod through `emblemweave.mods`, publishes and acquires a versioned
+service, uses per-mod storage, exchanges a custom event with a filter and subscribes to the host ready/shutdown events.
+The essential pattern:
+
+```c
+const EmblemWeaveMods* mods = (const EmblemWeaveMods*)api->get_interface(api, EMBLEMWEAVE_MODS_NAME, 1);
+const EmblemWeaveEvents* events = (const EmblemWeaveEvents*)api->get_interface(api, EMBLEMWEAVE_EVENTS_NAME, 1);
+const EmblemWeaveServices* services = (const EmblemWeaveServices*)api->get_interface(api, EMBLEMWEAVE_SERVICES_NAME, 1);
+const EmblemWeaveStorage* storage = (const EmblemWeaveStorage*)api->get_interface(api, EMBLEMWEAVE_STORAGE_NAME, 1);
+if (mods && events && services && storage) {
+    mods->declare(mods, "example.provider", 2);
+    mods->require(mods, "example.consumer", 1, EMBLEMWEAVE_DEP_OPTIONAL);
+    const uint64_t h = services->acquire(services, "example.shared", 1);
+    const void* table = services->table(services, h);   // check for NULL on every use
+    if (storage->write(storage, "settings", 1, bytes, size) == EMBLEMWEAVE_STORAGE_OK) {
+        uint32_t schema = 0, out_size = 0;
+        storage->read(storage, "settings", &schema, NULL, 0, &out_size);   // metadata query
+    }
+}
+```
+
+Always check `api->version >= 6`, `api->size` for `get_interface`, and each returned table's `size` and `version`
+before use; the fixture's `get_table` helper shows the checks.
+
+Tests and benchmarks: `nxrt_tests mod_extensions` covers ABI size/version checks, owner-bound discovery, priority and
+filter ordering, cancellation, reentrant dispatch, multithreaded dispatch, dependency order/conflicts/cycles/optional
+requirements, undeclared same-id legacy libraries, provider init failure blocking dependents, service versioning and
+stale handles, storage schema/CRC/backup/recovery/isolation, the real loader fixture (early declaration,
+dependency-ordered startup, provider init failure cascading to a dependent without calling its `nxmod_init`,
+ready/shutdown events, storage files and reverse shutdown), and prints timings for event dispatch and service handle
+lookup. `nxrt_tests mod_api`, `mods_report` and `mod_notice` remain the regression groups for the existing NxModApi
+and notice behavior.
+
+Scope limits: these four interfaces do not add frame/input/menu/scene/save/pause/entity/combat event families, engine
+reflection, entity or character data handles, custom UI/settings panels, graphics/audio/input/asset extension points,
+JSON serialization, or dependency version ranges and capability negotiation beyond a minimum version. The existing
+hook, panel, notice and `edit_file` APIs remain the way to do those things. Trinity can discover and call the four
+interfaces through `get_interface` on a host that serves them, but no Trinity repository change is part of this work.
 
 ## Version 5 is not part of EmblemWeave's lineage
 

@@ -9,7 +9,9 @@
 #include <cstring>
 
 #include "nxrt/log.h"
+#include "nxrt/mod_emblemweave.h"
 #include "nxrt/mod_nxp.h"
+#include "mod_emblemweave_internal.h"
 
 namespace nxrt::nxmod {
 namespace {
@@ -120,6 +122,21 @@ InterfaceRegistry& interfaces() {
         // with no device state that has to be bound first.
         r->add_resolver(::nxrt::nxmod::nxp::kGraphicsName, ::nxrt::nxmod::nxp::kVersion,
                         [](const void*, void*) -> const void* { return ::nxrt::nxmod::nxp::graphics_table(); });
+        // EmblemWeave-owned extension interfaces (docs/MOD_INTERFACES.md). Each is owner-bound: the resolver returns
+        // the table embedded in the loaded library's record, and NULL for a caller that is not an active mod.
+        auto add_extension = [r](const char* name) {
+            r->add_resolver(name, EMBLEMWEAVE_INTERFACE_VERSION,
+                            [](const void* context, void* user) -> const void* {
+                                return ::nxrt::services::modext::interface_for(
+                                    static_cast<const NxModApi*>(context), static_cast<const char*>(user),
+                                    EMBLEMWEAVE_INTERFACE_VERSION);
+                            },
+                            const_cast<char*>(name));
+        };
+        add_extension(EMBLEMWEAVE_EVENTS_NAME);
+        add_extension(EMBLEMWEAVE_MODS_NAME);
+        add_extension(EMBLEMWEAVE_SERVICES_NAME);
+        add_extension(EMBLEMWEAVE_STORAGE_NAME);
         // One line as the table is built, so a start-up log names the optional interfaces this build actually
         // serves. A name in the binary proves nothing by itself: a resolver that was never added answers no mod.
         NXLOG_I("mods", "host interfaces: %s v%u, %s v%u, %s v%u, %s v%u, %s v%u, %s v%u",
@@ -129,6 +146,10 @@ InterfaceRegistry& interfaces() {
                 ::nxrt::nxmod::nxp::kRenderName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kNoticeName, ::nxrt::nxmod::nxp::kVersion,
                 ::nxrt::nxmod::nxp::kGraphicsName, ::nxrt::nxmod::nxp::kVersion);
+        NXLOG_I("mods", "extension interfaces: %s v%u, %s v%u, %s v%u, %s v%u", EMBLEMWEAVE_EVENTS_NAME,
+                EMBLEMWEAVE_INTERFACE_VERSION, EMBLEMWEAVE_MODS_NAME, EMBLEMWEAVE_INTERFACE_VERSION,
+                EMBLEMWEAVE_SERVICES_NAME, EMBLEMWEAVE_INTERFACE_VERSION, EMBLEMWEAVE_STORAGE_NAME,
+                EMBLEMWEAVE_INTERFACE_VERSION);
         return r;
     }();
     return *registry;

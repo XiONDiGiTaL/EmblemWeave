@@ -33,6 +33,7 @@
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_notice.h"
 #include "nxrt/mod_panels.h"
+#include "mod_emblemweave_internal.h"
 #include "nxrt/platform.h"
 #include "nxrt/services_api.h"
 #include "services_internal.h"
@@ -65,6 +66,7 @@ struct Mod {
     std::vector<uint32_t> hooks; // added during nxmod_init, removed if the mod declines
     bool declined = false;       // nxmod_early returned nonzero: nxmod_init is not called
     bool shutdown_called = false;
+    std::string decline_reason;  // why a dependency/early/init check stopped the mod
     int early_rc = -1;           // nxmod_early's answer (-1: the DLL has no nxmod_early)
     int init_rc = -1;            // nxmod_init's answer (-1: not called, or declined at load)
     int hooks_inline = 0;        // registrations, for the mods report: a mod with no hooks and no panels does nothing
@@ -121,6 +123,8 @@ struct State {
     uint64_t main_base = 0;
     std::vector<std::string> notices;   // shown on screen at start (notice())
     std::vector<std::pair<std::string, std::string>> failures;   // (mod/folder.dll, why it did not load), for the mods report
+    std::vector<Mod*> init_order; // non-declined mods in dependency order (provider before dependent)
+    bool ready_emitted = false;   // game.ready event was emitted for this run
     bool loaded = false;
     bool started = false;        // nxmod_init has run (first frame boundary)
     bool shut_down = false;      // shutdown_dll_mods has run
@@ -316,6 +320,7 @@ void write_mods_report(const char* phase) {
         row.early_rc = m->early_rc;
         row.init_rc = m->init_rc;
         row.declined_at_load = m->declined;
+        row.decline_reason = m->decline_reason;
         row.inline_hooks = m->hooks_inline;
         row.mid_hooks = m->hooks_mid;
         row.entry_hooks = m->hooks_entry;
@@ -613,6 +618,7 @@ void file_replace(const NxModFile* file, const void* data, uint64_t size) {
 
 // Takes back what a declining mod registered: its hooks, frame callbacks, functions and file edits.
 void withdraw(Mod* m) {
+    ::nxrt::services::modext::withdraw(&m->api);
     ::nxrt::modnotice::release_owner(m->name);
     for (uint32_t id : m->hooks) hook_remove(id);
     m->hooks.clear();
@@ -624,27 +630,41 @@ void withdraw(Mod* m) {
         if (f.owner == m) f.fn = nullptr;
 }
 
-// nxmod_init of every loaded mod, in load order: at the first frame boundary, once the game's modules are mapped and relocated
+// nxmod_init of every runnable mod in dependency order: at the first frame boundary, once the game's modules are mapped and relocated
 void start_all() {
     std::vector<Mod*> mods;
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        mods = st().mods;
+        mods = st().init_order.empty() ? st().mods : st().init_order;
     }
+    uint32_t started_count = 0;
     for (Mod* m : mods) {
         if (m->declined) continue;
+        std::string why;
+        if (!::nxrt::services::modext::deps_ready(&m->api, &why)) {
+            m->declined = true;
+            m->decline_reason = why;
+            ::nxrt::services::modext::mark_declined(&m->api, why);
+            withdraw(m);
+            NXLOG_W(kTag, "%s: declined (dependencies not started): %s", m->name.c_str(), why.c_str());
+            diag_note_event("mods", (m->name + ": declined: " + why).c_str());
+            continue;
+        }
         st().in_init = m;
         t_starting = m;
         const int rc = m->init(&m->api, m->dir.c_str());
         m->init_rc = rc;
         t_starting = nullptr;
         st().in_init = nullptr;
+        ::nxrt::services::modext::mark_started(&m->api, rc);
         if (rc != 0) {
+            m->decline_reason = "nxmod_init returned " + std::to_string(rc);
             withdraw(m);
             NXLOG_W(kTag, "%s: declined to start (nxmod_init returned %d); its hooks are removed", m->name.c_str(), rc);
             diag_note_event("mods", (m->name + ": declined at nxmod_init").c_str());
             continue;   // the DLL stays loaded: it may still own memory the runtime saw
         }
+        ++started_count;
         {
             std::lock_guard<std::mutex> lk(st().mu);
             for (Panel& p : st().panels)
@@ -654,6 +674,11 @@ void start_all() {
         diag_note_event("mods", (m->name + ": started").c_str());
     }
     write_mods_report("started");
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().ready_emitted = true;
+    }
+    ::nxrt::services::modext::emit_game_ready(started_count);
 }
 
 // the game's frame boundary (GamePlay::frame_update, also play mode's own hook): never "handled", the game's function runs as usual
@@ -735,6 +760,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     m->name = name;
     m->dll = dll;
     make_mod_api(&m->api, base);
+    ::nxrt::services::modext::bind_owner(&m->api, name, u8(mod_dir));
     m->init = init;
     m->shutdown = reinterpret_cast<NxModShutdownFn>(platform::library_symbol(dll, "nxmod_shutdown"));
     m->dir = u8(mod_dir);
@@ -752,8 +778,10 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
         m->early_rc = rc;
         t_starting = nullptr;
         st().in_init = nullptr;
+        ::nxrt::services::modext::mark_early(&m->api, rc);
         if (rc != 0) {
             m->declined = true;
+            m->decline_reason = "nxmod_early returned " + std::to_string(rc);
             withdraw(m);
             NXLOG_W(kTag, "%s: declined at load (nxmod_early returned %d): not started", name.c_str(), rc);
             diag_note_event("mods", (name + ": declined at nxmod_early").c_str());
@@ -862,20 +890,25 @@ void set_lifted_sites_for_tests(const char* sites_path) {
 }
 
 void reset_loader_for_tests() {
-    std::lock_guard<std::mutex> lk(st().mu);
-    st().loaded = false;
-    st().started = false;
-    st().shut_down = false;
-    st().in_init = nullptr;
-    st().mods.clear();
-    st().frame.clear();
-    st().editors.clear();
-    st().panels.clear();
-    st().folders.clear();
-    st().folders_known = false;
-    st().edits_closed = false;
-    st().frame_hook = 0;
-    st().failures.clear();
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().loaded = false;
+        st().started = false;
+        st().shut_down = false;
+        st().in_init = nullptr;
+        st().mods.clear();
+        st().frame.clear();
+        st().editors.clear();
+        st().panels.clear();
+        st().folders.clear();
+        st().folders_known = false;
+        st().edits_closed = false;
+        st().frame_hook = 0;
+        st().init_order.clear();
+        st().ready_emitted = false;
+        st().failures.clear();
+    }
+    ::nxrt::services::modext::reset_for_tests();
 }
 
 void set_codec(const ModCodec& c) { st().codec = c; }
@@ -999,6 +1032,36 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         const stdfs::path mod_dir = stdfs::u8path(!mod.exefs.empty() ? mod.exefs : mod.lib).parent_path();
         for (const stdfs::path& p : libs) load_one(mod.name, mod_dir, p, base);
     }
+    // Resolve declared identities and requirements before any mod starts. A failed requirement, identity clash or
+    // dependency cycle declines only the affected mods; the mods that remain runnable start providers first.
+    std::vector<Mod*> all_mods;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        all_mods = st().mods;
+    }
+    std::unordered_map<const NxModApi*, Mod*> by_api;
+    for (Mod* m : all_mods) by_api.emplace(&m->api, m);
+    const auto resolved = ::nxrt::services::modext::resolve_dependencies();
+    for (const auto& [api, reason] : resolved.declined) {
+        const auto it = by_api.find(api);
+        if (it == by_api.end() || !it->second) continue;
+        Mod* m = it->second;
+        if (m->declined) continue;
+        m->declined = true;
+        m->decline_reason = reason;
+        withdraw(m);
+        NXLOG_W(kTag, "%s: declined (%s): %s", m->name.c_str(), ::nxrt::services::modext::identity_for(api).c_str(),
+                reason.c_str());
+        diag_note_event("mods", (m->name + ": declined: " + reason).c_str());
+    }
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().init_order.clear();
+        for (const NxModApi* api : resolved.order) {
+            const auto it = by_api.find(api);
+            if (it != by_api.end() && it->second) st().init_order.push_back(it->second);
+        }
+    }
     bool any = false;
     {
         std::lock_guard<std::mutex> lk(st().mu);
@@ -1015,17 +1078,27 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
 void shutdown_dll_mods() {
     std::vector<Mod*> mods;
     uint32_t frame_hook = 0;
+    bool ready_emitted = false;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         if (st().shut_down) return;
         st().shut_down = true;
         st().started = false;
-        mods = st().mods;
+        mods = st().init_order.empty() ? st().mods : st().init_order;
         frame_hook = st().frame_hook;
         st().frame_hook = 0;
+        st().init_order.clear();
+        ready_emitted = st().ready_emitted;
+        st().ready_emitted = false;
     }
     if (frame_hook) hook_remove(frame_hook);
-    // Reverse load order: a mod that depends on an earlier one tears down first. Declined mods are skipped, and so is a mod
+    if (ready_emitted) {
+        uint32_t started = 0;
+        for (Mod* m : mods)
+            if (m && !m->declined && m->init_rc == 0) ++started;
+        ::nxrt::services::modext::emit_game_shutdown(started);
+    }
+    // Reverse initialization order: a mod that depends on an earlier one tears down first. Declined mods are skipped, and so is a mod
     // whose nxmod_early or nxmod_init never succeeded (it was loaded but not started). The callback runs without any state
     // lock held so it may log, post notices or call free_mem safely.
     for (auto it = mods.rbegin(); it != mods.rend(); ++it) {
@@ -1086,6 +1159,7 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
                ",\"hooks\":{\"inline\":" + std::to_string(r.inline_hooks) + ",\"midhook\":" + std::to_string(r.mid_hooks) +
                ",\"entryhook\":" + std::to_string(r.entry_hooks) + "},\"panels\":" + std::to_string(r.panels) +
                ",\"missing_sites\":" + std::to_string(r.missing_sites) +
+               (r.decline_reason.empty() ? "" : ",\"declined_reason\":" + json_text(r.decline_reason)) +
                (r.error.empty() ? "" : ",\"error\":" + json_text(r.error)) + "}";
     }
     return out + "]}";

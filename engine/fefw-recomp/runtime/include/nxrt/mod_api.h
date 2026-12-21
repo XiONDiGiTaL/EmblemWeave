@@ -68,6 +68,11 @@
  *     shared layer reaches hooks, guest calls, memory and file edits on every host that has version 6. Interface names and
  *     registration rules: docs/MOD_INTERFACES.md.
  *
+ *   - (EmblemWeave extension, version 7) four owner-bound interfaces through get_interface, declared in nxrt/mod_emblemweave.h:
+ *     emblemweave.events (typed events, priority/filter/cancel), emblemweave.mods (identity, dependency resolution and order),
+ *     emblemweave.services (versioned inter-mod services with stale-safe handles) and emblemweave.storage (per-mod checked
+ *     records with schema versions, atomic writes and backup). They do not change this table. See docs/MOD_INTERFACES.md.
+ *
  * Loading can be turned off with [fs] dll_mods = false. A code mod runs with the same rights as the game: install only mods you trust.
  */
 #ifndef NXRT_MOD_API_H

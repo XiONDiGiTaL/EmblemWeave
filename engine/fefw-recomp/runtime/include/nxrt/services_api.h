@@ -156,6 +156,7 @@ struct ModReportRow {
     int panels = 0;
     int missing_sites = -1;
     bool declined_at_load = false;
+    std::string decline_reason; // why a requirement, cycle, early or init check stopped it (optional)
     std::string error;   // why the DLL could not be loaded at all (empty: it was)
 };
 // The report's JSON text (promised fields above; strings escaped).
