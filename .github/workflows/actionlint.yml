@@ -43,4 +43,6 @@ jobs:
           sudo install -m 0755 actionlint /usr/local/bin/actionlint
 
       - name: Validate workflows
-        run: actionlint -color
+        # actionlint v1.7.12 predates GitHub's May 2026 concurrency `queue` key.
+        # Remove this ignore when actionlint supports `queue`.
+        run: actionlint -color -ignore 'unexpected key "queue" for "concurrency" section'

@@ -3,7 +3,7 @@ tag-template: 'v$NEXT_PATCH_VERSION'
 change-template: '- $TITLE (#$NUMBER) $AUTHORS'
 change-title-escapes: '\<*_&'
 no-changes-template: '- No changes'
-sort-by: merged_at
+sort-by: date
 sort-direction: ascending
 
 categories:
