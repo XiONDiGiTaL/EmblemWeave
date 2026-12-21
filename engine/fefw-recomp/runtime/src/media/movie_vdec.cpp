@@ -21,7 +21,7 @@
 // stream (u8); nn::movie::Buffer +0x00 data, +0x10 bytes, +0x18 time, +0x20 flags (8: end of stream). The host state hangs off the guest
 // object's first word (where the library keeps its own), with a marker in the second.
 //   [media] movies = host | skip          host (default for a title with game::Info::movie_video_decoder); skip: every movie fails to open
-//                                         and the game moves on as after a skip (core/switch2.cpp)
+//                                         (Fortune's Weave's Obelisk Chamber crashes when its AV1 movie cannot open; keep host for this title)
 //   [media] movie_decoder = dav1d|ffmpeg  dav1d (default) is built in. ffmpeg loads the player's FFmpeg 8.x shared DLLs
 //                                         (avcodec-62.dll, avutil-60.dll, swresample-6.dll) from [media] ffmpeg_dir or upscalers\ffmpeg.
 //   [media] movie_hwaccel = 1             FFmpeg only: 1 asks for D3D11VA and copies NV12 frames back; 0 uses its libdav1d decoder.
@@ -1085,7 +1085,7 @@ bool install_movie_decoder_hle() {
         const game::Info& gi = game::info();
         if (gi.platform != game::Platform::Switch2 || !gi.movie_video_decoder) return;
         if (config_get_str("media", "movies", "host") == "skip") {
-            NXLOG_I(kTag, "[media] movies = skip: every movie fails to open and is skipped");
+            NXLOG_W(kTag, "[media] movies = skip: every movie fails to open; Fortune's Weave crashes in the Obelisk Chamber when its movie cannot open");
             return;
         }
         std::string decoder = config_get_str("media", "movie_decoder", "dav1d");
@@ -1158,7 +1158,7 @@ bool install_movie_decoder_hle() {
     static bool logged = false;
     if (!logged && game::info().movie_video_decoder) {
         logged = true;
-        NXLOG_W("movie", "built without dav1d (NXRT_HAVE_DAV1D): movies are skipped");
+        NXLOG_W("movie", "built without dav1d (NXRT_HAVE_DAV1D): AV1 movies cannot open; Fortune's Weave's Obelisk Chamber crashes without movie playback");
     }
     return false;
 }

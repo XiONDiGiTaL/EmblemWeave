@@ -65,6 +65,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+try:
+    from tools import linux_elf
+except ImportError:  # run as `python3 tools/package_linux.py`
+    import linux_elf
+
 ROOT = Path(__file__).resolve().parent.parent
 VERIFY = ROOT / "tools" / "verify_archive.py"
 
@@ -142,6 +147,10 @@ Requirements
 ------------
 * x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04 and later) and a Vulkan 1.3 driver
   (Mesa RADV, Intel ANV or NVIDIA). SDL3 is linked into the engine.
+* The system libdav1d runtime library (for example `dav1d` on Arch, `libdav1d5` on
+  Ubuntu 22.04 or `libdav1d7` on newer Debian/Ubuntu) for AV1 movie decoding. The
+  engine does not start without it, and a build without dav1d crashes in Fortune's
+  Weave's Obelisk Chamber when its movie cannot open (#177).
 * Python 3.10 or newer and `curl` for downloads. The launcher's Requirements page
   creates its own Python package environment when needed and can install missing
   required tools, including spirv-tools and curl, through your user account or
@@ -553,6 +562,17 @@ def main(argv: list[str] | None = None) -> int:
             )
         if not args.native and head_bytes(exe, 2) != b"MZ":
             fail(f"{exe} is not a Windows PE image; --native packs the native Linux engine instead")
+        if args.native:
+            needed = linux_elf.elf64_needed(exe)
+            if needed is None:
+                fail(f"{exe} is not a readable x86-64 ELF64 executable; rebuild the native engine")
+            if not any(name.startswith("libdav1d.so") for name in needed):
+                fail(
+                    f"{exe} does not link libdav1d.so; Fortune's Weave's Obelisk Chamber crashes "
+                    "when its AV1 movie cannot open (#177). Rebuild with "
+                    "engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) "
+                    "after installing the dav1d development package"
+                )
 
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)

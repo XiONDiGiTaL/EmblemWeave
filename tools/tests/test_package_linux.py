@@ -57,6 +57,48 @@ def fake_launcher(path: Path, stamp: str | None = None) -> None:
     path.write_bytes(body)
 
 
+def fake_native_engine(needed: tuple[str, ...] = ("libdav1d.so.7",)) -> bytes:
+    """A minimal little-endian x86-64 ELF64 ET_DYN image with the given DT_NEEDED names."""
+    strings = b"\0"
+    offsets = []
+    for name in needed:
+        offsets.append(len(strings))
+        strings += name.encode("utf-8") + b"\0"
+    shstr = len(needed)
+    ehsize = 64
+    phentsize = 56
+    phnum = 2
+    dyn_off = ehsize + phentsize * phnum
+    strtab_vaddr = dyn_off + 16 * (shstr + 3)
+    dyn = b"".join((1).to_bytes(8, "little") + off.to_bytes(8, "little") for off in offsets)
+    dyn += (5).to_bytes(8, "little") + strtab_vaddr.to_bytes(8, "little")
+    dyn += (10).to_bytes(8, "little") + len(strings).to_bytes(8, "little")
+    dyn += (0).to_bytes(8, "little") + (0).to_bytes(8, "little")
+    total = strtab_vaddr + len(strings)
+    header = bytearray(ehsize)
+    header[:16] = b"\x7fELF" + bytes([2, 1, 1]) + b"\0" * 9
+    header[16:18] = (3).to_bytes(2, "little")  # ET_DYN
+    header[18:20] = (62).to_bytes(2, "little")  # x86-64
+    header[20:24] = (1).to_bytes(4, "little")
+    header[0x20:0x28] = ehsize.to_bytes(8, "little")
+    header[0x34:0x36] = ehsize.to_bytes(2, "little")
+    header[0x36:0x38] = phentsize.to_bytes(2, "little")
+    header[0x38:0x3A] = phnum.to_bytes(2, "little")
+    load = bytearray(phentsize)
+    load[0:4] = (1).to_bytes(4, "little")
+    load[32:40] = total.to_bytes(8, "little")
+    load[40:48] = total.to_bytes(8, "little")
+    load[48:56] = (0x1000).to_bytes(8, "little")
+    dynph = bytearray(phentsize)
+    dynph[0:4] = (2).to_bytes(4, "little")
+    dynph[8:16] = dyn_off.to_bytes(8, "little")
+    dynph[16:24] = dyn_off.to_bytes(8, "little")
+    dynph[32:40] = len(dyn).to_bytes(8, "little")
+    dynph[40:48] = len(dyn).to_bytes(8, "little")
+    dynph[48:56] = (8).to_bytes(8, "little")
+    return bytes(header) + bytes(load) + bytes(dynph) + dyn + strings
+
+
 class PackageLinuxTests(unittest.TestCase):
     def test_archive_is_posix_and_executable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -143,7 +185,7 @@ class PackageLinuxTests(unittest.TestCase):
             engine = base / "engine"
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            (release / "fefw").write_bytes(fake_native_engine())
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
@@ -196,7 +238,7 @@ class PackageLinuxTests(unittest.TestCase):
             engine = base / "engine"
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            (release / "fefw").write_bytes(fake_native_engine())
             result = subprocess.run(
                 [
                     sys.executable,
@@ -221,6 +263,49 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("spirv_harness", result.stderr)
 
+    def test_native_package_refuses_engine_without_dav1d(self):
+        """A native engine without dav1d crashes in Fortune's Weave's Obelisk Chamber (#177)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            engine = base / "engine"
+            release = engine / "game-build" / "fefw" / "build" / "release"
+            release.mkdir(parents=True)
+            (release / "fefw").write_bytes(fake_native_engine(needed=()))
+            shader = engine / "tools/shaders/prebuilt/linux-x64"
+            shader.mkdir(parents=True)
+            (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
+            (engine / "tools/shaders/scripts").mkdir(parents=True)
+            (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
+            (engine / "recomp/games/fefw").mkdir(parents=True)
+            (engine / "recomp/games/fefw/main.sites").write_text("site 0x1000 0x0\n")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--native",
+                    "--launcher",
+                    str(launcher),
+                    "--engine",
+                    str(engine),
+                    "--out-dir",
+                    str(base / "out"),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("libdav1d", result.stderr)
+            self.assertIn("#177", result.stderr)
+
     def test_native_package_can_ship_the_wheels_the_first_build_installs(self):
         """--lifter-wheels puts the wheels in the archive, so Build the game needs no network."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,7 +316,7 @@ class PackageLinuxTests(unittest.TestCase):
             engine = base / "engine"
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            (release / "fefw").write_bytes(fake_native_engine())
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
@@ -310,7 +395,7 @@ class PackageLinuxTests(unittest.TestCase):
             engine = base / "engine"
             release = engine / "game-build" / "fefw" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(b"\x7fELF fake engine")
+            (release / "fefw").write_bytes(fake_native_engine())
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")

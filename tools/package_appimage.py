@@ -42,6 +42,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+try:
+    from tools import linux_elf
+except ImportError:  # run as `python3 tools/package_appimage.py`
+    import linux_elf
+
 ROOT = Path(__file__).resolve().parent.parent
 
 APPIMAGE_TOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
@@ -176,6 +181,20 @@ def build_appdir(
     if appdir.exists():
         shutil.rmtree(appdir)
     shutil.copytree(stage, appdir, symlinks=True)
+
+    # Fortune's Weave's Obelisk Chamber crashes when its AV1 movie cannot open (#177). The stage
+    # normally comes from package_linux.py, which already checks this; check again here so an
+    # AppImage is never built from an older stage whose engine has no AV1 movie decoder.
+    engine = appdir / ENGINE_REL
+    if engine.is_file():
+        needed = linux_elf.elf64_needed(engine)
+        if needed is not None and not any(name.startswith("libdav1d.so") for name in needed):
+            fail(
+                f"the staged native engine {ENGINE_REL} does not link libdav1d.so; Fortune's Weave's "
+                "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
+                "with engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and "
+                "stage the package again"
+            )
 
     # The launcher lives at usr/bin/emblemweave; AppRun is the only entry point at the root.
     (appdir / "usr" / "bin").mkdir(parents=True, exist_ok=True)

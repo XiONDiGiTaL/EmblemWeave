@@ -165,6 +165,20 @@ class AppDirTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
 
+    def test_appdir_refuses_engine_without_libdav1d(self):
+        """A staged engine without dav1d crashes in the Obelisk Chamber (#177); never pack it."""
+        from tools.tests.test_package_linux import fake_native_engine
+
+        engine = self.stage / pai.ENGINE_REL
+        engine.write_bytes(fake_native_engine(needed=()))
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertIn("libdav1d", err.getvalue())
+        self.assertIn("#177", err.getvalue())
+        engine.write_bytes(fake_native_engine())
+        info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertEqual(info["name"], "EmblemWeave.AppDir")
+
     def test_runtime_x11_keyboard_libraries_are_bundled_when_given(self):
         libs = self.root / "runtime-libs"
         libs.mkdir()

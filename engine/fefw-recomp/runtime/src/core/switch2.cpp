@@ -80,11 +80,13 @@ void movie_initialize_unavailable(::Ctx* c) {
 
 // The same without a host decoder, for a game whose movie player requires nn::movie::Initialize (which only allocates a TLS slot on the
 // console, so it is left to the SDK): game::Info movie_fail_at_open. nn::movie::MediaExtractor::SetUriMedia(const char* uri, int) fails, so
-// the movie does not open and the game moves on as after a skip (Fortune's Weave: the player returns 0xF from main 0x19070E0 and the
-// cutscene goes on). Failing later, at the video decoder, leaves the game waiting for frames that never come.
+// the movie does not open. Mario Kart World's ad-board player moves on as after a skip. Fortune's Weave's Obelisk Chamber does not check
+// the failed open: it dereferences a null movie object (main 0x7101772f20) and crashes when Contents:/Movie/Product/MV40_22.webm cannot be
+// decoded, so that title needs a host AV1 decoder (dav1d, Issue #177). Failing later, at the video decoder, leaves the game waiting for
+// frames that never come.
 void movie_open_unavailable(::Ctx* c) {
     const char* uri = reinterpret_cast<const char*>(static_cast<uintptr_t>(c->x[1]));
-    NXLOG_I("switch2", "nn::movie::MediaExtractor::SetUriMedia(%s) -> unavailable (no host video decoder): the movie is skipped", uri ? uri : "?");
+    NXLOG_W("switch2", "nn::movie::MediaExtractor::SetUriMedia(%s) -> unavailable (no host video decoder): movie cannot open; Fortune's Weave crashes here without dav1d (#177)", uri ? uri : "?");
     c->x[0] = 0x1a4cb;   // stand-in non-zero nn::Result
 }
 

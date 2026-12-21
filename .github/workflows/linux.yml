@@ -160,7 +160,7 @@ jobs:
           sudo apt-get install -y clang lld cmake ninja-build python3 \
             libvulkan-dev mesa-vulkan-drivers libx11-dev libxext-dev libxrandr-dev \
             libxi-dev libxtst-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols libegl1-mesa-dev libgles2-mesa-dev libasound2-dev
+            wayland-protocols libegl1-mesa-dev libgles2-mesa-dev libasound2-dev libdav1d-dev
       - name: Fetch the pinned ASTC encoder sources
         run: |
           set -euo pipefail
@@ -213,7 +213,7 @@ jobs:
             -DNXRT_PLATFORM_ONLY=OFF -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_TESTS=OFF \
             -DNXRT_ASTC2BC7=ON -DNXRT_UPSCALER_FSR=OFF -DNXRT_UPSCALER_DLSS=OFF \
             -DNXRT_UPSCALER_XESS=OFF -DNXRT_UPSCALER_NIS=ON -DNXRT_UPSCALER_MAKO=ON \
-            -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF \
+            -DNXRT_DAV1D=ON -DNXRT_LIBVPX=OFF \
             -DNXRT_DEPS_DIR="$RUNNER_TEMP/nxrt-deps" \
             -DSDL_X11_XSCRNSAVER=OFF
           cmake --build "$RUNNER_TEMP/fefw-game" --target fefw fefw_shared_cheats_probe -j 4
@@ -240,6 +240,12 @@ jobs:
             echo "the native game has unresolved shared libraries"
             exit 1
           fi
+          # Fortune's Weave's Obelisk Chamber crashes when its AV1 movie fails to open (#177), so the
+          # native game must link dav1d. A build without it would pass the other checks and ship broken.
+          if ! ldd "$bin" | grep -q 'libdav1d\.so'; then
+            echo "the native game was built without dav1d (NXRT_DAV1D=OFF): AV1 movies would fail and the Obelisk Chamber would crash (#177)"
+            exit 1
+          fi
           "$bin" --list-gpus
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -263,7 +269,7 @@ jobs:
           sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers libx11-dev \
             libxext-dev libxrandr-dev libxi-dev libxtst-dev libxcursor-dev \
             libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols \
-            libegl1-mesa-dev libgles2-mesa-dev libasound2-dev
+            libegl1-mesa-dev libgles2-mesa-dev libasound2-dev libdav1d-dev
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-native-game

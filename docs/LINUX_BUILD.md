@@ -335,8 +335,11 @@ python3 tools/package_linux.py \
 
 `--engine` is optional. Without it the archive is launcher-only, and CI uses that form because a public runner has no
 user dump, lifted modules or translated shader cache to package. A machine with those inputs can create the playable
-native package by passing both `--native` and `--engine`. The archive always carries the native launcher, `LICENSE`,
-`README-LINUX.txt`, the docs and the upscaler presets; an engine-backed archive also carries the Proton Play test at
+native package by passing both `--native` and `--engine`. The packager refuses a native engine whose ELF does not link
+`libdav1d.so`, because Fortune's Weave's Obelisk Chamber crashes when its AV1 movie cannot open (#177); rebuild the
+engine with `recomp/scripts/build_game.sh fefw` after installing the dav1d development package. The archive always
+carries the native launcher, `LICENSE`, `README-LINUX.txt`, the docs and the upscaler presets; an engine-backed archive
+also carries the Proton Play test at
 `tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
 
 The launcher-only archive's name ends in `-launcher` on purpose: a package built here without `--engine` is not a
