@@ -1249,7 +1249,14 @@ fn allowed_payload_path(lower: &str) -> bool {
 fn allowed_payload_dir(lower: &str) -> bool {
     matches!(
         lower,
-        "docs" | "include" | "src" | "exefs" | "lib" | "tools" | "examples" | "examples/notice_demo"
+        "docs"
+            | "include"
+            | "src"
+            | "exefs"
+            | "lib"
+            | "tools"
+            | "examples"
+            | "examples/notice_demo"
     ) || lower.starts_with("docs/")
         || lower.starts_with("include/")
         || lower.starts_with("src/")
@@ -3188,7 +3195,8 @@ mod tests {
             "notice demo"
         );
         assert!(
-            dest.join("examples/notice_demo/NxpNoticeDemo.dll").is_file(),
+            dest.join("examples/notice_demo/NxpNoticeDemo.dll")
+                .is_file(),
             "the notice demo is an example payload"
         );
         assert!(
@@ -3377,11 +3385,7 @@ mod tests {
         tar_gz_with_modes(path, &entries, link);
     }
 
-    fn tar_gz_with_modes(
-        path: &Path,
-        entries: &[(&str, &[u8], u32)],
-        link: Option<(&str, &str)>,
-    ) {
+    fn tar_gz_with_modes(path: &Path, entries: &[(&str, &[u8], u32)], link: Option<(&str, &str)>) {
         let file = File::create(path).unwrap();
         let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
         let mut tar = tar::Builder::new(gz);
@@ -3437,7 +3441,9 @@ mod tests {
             "lib/libTrinity.so is unpacked"
         );
         assert!(dest.join("examples/notice_demo/plugin.json").is_file());
-        assert!(dest.join("examples/notice_demo/libNxpNoticeDemo.so").is_file());
+        assert!(dest
+            .join("examples/notice_demo/libNxpNoticeDemo.so")
+            .is_file());
         assert!(dest.join("tools/trinity-compat").is_file());
         #[cfg(unix)]
         {
