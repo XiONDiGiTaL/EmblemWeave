@@ -36,10 +36,7 @@ pub const APPIMAGE_PATH_ENV: &str = "EMBLEMWAVE_APPIMAGE_PATH";
 /// Whether `current_exe` is inside the mount folder named by `APPDIR`. A stale `APPIMAGE` from a parent
 /// AppImage must not mark an ordinary tarball launcher as mounted, so the environment name alone is not
 /// enough: the running executable must actually live under that mount.
-fn exe_inside_appdir(
-    get: &dyn Fn(&str) -> Option<String>,
-    current_exe: Option<&Path>,
-) -> bool {
+fn exe_inside_appdir(get: &dyn Fn(&str) -> Option<String>, current_exe: Option<&Path>) -> bool {
     let Some(appdir) = get("APPDIR").filter(|v| !v.trim().is_empty()) else {
         return false;
     };
@@ -1558,11 +1555,19 @@ mod tests {
         let normal = base.join("EmblemWeave");
         std::fs::write(&normal, "launcher").unwrap();
         let env = |pairs: Vec<(&'static str, String)>| {
-            move |k: &str| pairs.iter().find(|(name, _)| *name == k).map(|(_, v)| v.clone())
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == k)
+                    .map(|(_, v)| v.clone())
+            }
         };
         let by_appimage = env(vec![
             ("APPDIR", mount.display().to_string()),
-            ("APPIMAGE", "/tmp/.mount_EmblemAbC/EmblemWeave.AppImage".into()),
+            (
+                "APPIMAGE",
+                "/tmp/.mount_EmblemAbC/EmblemWeave.AppImage".into(),
+            ),
         ]);
         assert!(appimage_mount_marked_for(&by_appimage, Some(&mounted_exe)));
         let by_marker = env(vec![
@@ -1593,12 +1598,14 @@ mod tests {
         let image = base.join("EmblemWeave.AppImage");
         std::fs::write(&image, "appimage").unwrap();
         let env = |pairs: Vec<(&'static str, String)>| {
-            move |k: &str| pairs.iter().find(|(name, _)| *name == k).map(|(_, v)| v.clone())
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == k)
+                    .map(|(_, v)| v.clone())
+            }
         };
-        let mounted = env(vec![(
-            APPIMAGE_PATH_ENV,
-            image.display().to_string(),
-        )]);
+        let mounted = env(vec![(APPIMAGE_PATH_ENV, image.display().to_string())]);
         assert_eq!(
             launcher_desktop_target_from(&mounted, Some(base.join("usr/bin/emblemweave"))),
             Some(std::fs::canonicalize(&image).unwrap()),
@@ -1649,7 +1656,10 @@ mod tests {
             ("APPDIR", "/tmp/.mount_FreebuHeDLo6".into()),
             ("APPIMAGE", "/home/me/Downloads/Freebuff.AppImage".into()),
             (APPIMAGE_MOUNT_MARKER, "1".into()),
-            ("EMBLEMWAVE_APPIMAGE_PATH", "/bogus/EmblemWeave.AppImage".into()),
+            (
+                "EMBLEMWAVE_APPIMAGE_PATH",
+                "/bogus/EmblemWeave.AppImage".into(),
+            ),
         ]);
         assert_eq!(
             launcher_desktop_target_from(&stale_parent, Some(normal.clone())),

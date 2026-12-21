@@ -260,9 +260,7 @@ mod tests {
     fn special_characters_in_the_launch_path_are_escaped_for_exec() {
         let text = entry_text(Path::new("/home/me/100%/$Games/\"Weave\"\\bin"));
         assert!(
-            text.contains(
-                "Exec=\"/home/me/100%%/\\\\$Games/\\\\\"Weave\\\\\"\\\\\\\\bin\" %U"
-            ),
+            text.contains("Exec=\"/home/me/100%%/\\\\$Games/\\\\\"Weave\\\\\"\\\\\\\\bin\" %U"),
             "{text}"
         );
         assert!(

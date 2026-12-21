@@ -272,9 +272,7 @@ fn appdir_root_from_exe_dir(exe_dir: &std::path::Path) -> Option<std::path::Path
 }
 
 /// The unpacked AppImage folder that owns `launcher`, or `None` for a normal launcher executable.
-pub(crate) fn appdir_root_from_launcher(
-    launcher: &std::path::Path,
-) -> Option<std::path::PathBuf> {
+pub(crate) fn appdir_root_from_launcher(launcher: &std::path::Path) -> Option<std::path::PathBuf> {
     appdir_root_from_exe_dir(launcher.parent()?)
 }
 
@@ -1434,7 +1432,10 @@ mod tests {
         std::fs::write(root.join("AppRun"), b"#!/bin/sh\n").unwrap();
         std::fs::write(root.join("recomplauncher.json"), b"{}").unwrap();
         assert_eq!(appdir_root_from_exe_dir(&bin), Some(root.clone()));
-        assert_eq!(appdir_root_from_launcher(&bin.join("emblemweave")), Some(root.clone()));
+        assert_eq!(
+            appdir_root_from_launcher(&bin.join("emblemweave")),
+            Some(root.clone())
+        );
 
         // First run must not adopt portable storage inside the read-only package.
         let home = root.join("home");
