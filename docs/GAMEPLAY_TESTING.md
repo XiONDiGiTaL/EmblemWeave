@@ -1,8 +1,9 @@
 # Gameplay verification
 
-This is the repeatable check for the integrated fefw-recomp engine. It is a test
-plan, not a compatibility claim: a successful compile, a boot to the title
-screen, or a short menu session is not a stable game.
+This is the repeatable regression checklist for the integrated fefw-recomp engine. It is a test plan, not a compatibility
+claim: a successful compile, a boot to the title screen, or a short menu session is not a stable game. Selected interactive
+gameplay has been verified on Windows (2026-12-09/10) and native Linux desktop (2026-12-12/14); this does not mean every
+scenario below has passed on both platforms.
 
 **Tested game build: 1.1.0 only.** A run on 1.1.1 is recorded as unverified even
 when it launches. A decrypted tree labeled 1.1.1 that was checked carries the
@@ -149,7 +150,7 @@ changed. Do not describe a run as stable from a boot-only or 15-minute session.
 
 ## Not performed here
 
-No real game dump, physical controller, handheld or 1.1.1 environment is
-available to the development checks in this repository. The scenarios above are
-the procedure for a person with that hardware; parser and unit tests do not
-replace them.
+A real game dump and selected gameplay sessions have been used for Windows and native Linux validation. The full scenario
+matrix above has not been completed end-to-end on every platform. Physical Steam Deck/handheld validation and a separate
+1.1.1 compatibility run remain outstanding. The scenarios above are the procedure for repeatable testing; parser and unit
+tests do not replace them.
