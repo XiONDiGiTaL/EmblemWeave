@@ -72,7 +72,7 @@ Maturity labels used here:
 | IPC / service routing | `src/ipc`, `src/services` | Implemented | Per-service groups; command tables in `runtime/docs/S3c_commands.md` | Guest-side server ports (`CreatePort`, `ReplyAndReceive`) are not implemented |
 | Filesystem / RomFS / saves | `src/services/fs.cpp`, `fs_volume.cpp`, `fs_romfs.cpp` | Implemented | `svc_fs`, `svc_fs_volume`, `svc_fs_romfs` | Fault-injection coverage for interrupted commits should be expanded |
 | Audio renderer | `src/services/audren` | Implemented | Many `svc_audren_*` groups | Per-voice lifetime history is not retained for post-mortem diagnosis |
-| Audio output | `src/services/audio_out.cpp`, `audio_*` sinks | Implemented | `svc_audio_out`, paced and XAudio2 tests | Device changes/recovery need a dedicated validation matrix |
+| Audio output | `src/services/audio_out.cpp`, `audio_*` sinks | Implemented | `svc_audio_out`, paced, XAudio2 and SDL3 tests | Device changes/recovery need a dedicated validation matrix |
 | HID / input | `src/services/hid.cpp`, `src/gfx/input.cpp`, `src/gfx/play` | Implemented | `svc_hid`, `tt_hid`, input-file tests | Controller hot-plug/reconnect has no dedicated stress test in the inspected tree |
 | Memory / heap | `src/mem/memory.cpp`, `write_watch.cpp` | Implemented | `memory`, `write_watch`, `memguard`, memory-snapshot tests | No allocation counts or per-subsystem attribution |
 | Memory guard | `src/diag/memguard.cpp` | Implemented | `memguard`; report contains footprint, frame times, gauges | Polling heuristic; no per-resource leak detection |
@@ -81,7 +81,7 @@ Maturity labels used here:
 | Mods / Trinity / hooks | `src/services/mods_dll.cpp`, `mod_interfaces.cpp`, `src/core/hooks.cpp` | Implemented | `mod_api`; interface registry; hook tests | Hook chains have no owner/conflict metadata; removal is by id |
 | Overlay / in-game UI | `src/gfx/overlay.cpp`, `src/gfx/play` | Implemented | Graphics/play tests | Must not become a second source of truth for settings |
 | Diagnostics | `src/diag` | Implemented | `crash`, `diag_memory`, `watchdog`, `log_config`, `soak` | Text reports with an optional minidump and stable exception names; service result-code adoption and real-game validation remain |
-| Build and tests | `runtime/CMakeLists.txt`, `runtime/tests`, `runtime/scripts` | Implemented | 84 test groups; CTest; lift tests where toolchain exists | Local build-directory/cache fragility; no real-game test in CI |
+| Build and tests | `runtime/CMakeLists.txt`, `runtime/tests`, `runtime/scripts` | Implemented | Runtime test groups, CTest and lift tests where the relevant toolchain exists | Local build-directory/cache fragility; CI does not replace real-game validation |
 
 Existing infrastructure that must be reused, not duplicated:
 
@@ -104,9 +104,8 @@ These are not roadmap gaps and should not be rebuilt:
    implemented and documented. The opportunity is bounded lifetime and validation, not a new renderer.
 3. **Save resilience.** The filesystem volume already has a decided-commit journal, roll-forward recovery,
    copy-on-write work data, tombstones and a cross-process lock.
-4. **Mod capability discovery.** `NxModApi` version 6 already exposes `get_interface`, with a canonical
-   name/version registry and duplicate registration refusal. Extend this rather than inventing a parallel
-   capability service.
+4. **Mod capability discovery.** `NxModApi` version 7 exposes `get_interface`, with a canonical name/version
+   registry and duplicate registration refusal. Extend this rather than inventing a parallel capability service.
 5. **Existing diagnostics.** Crash reports, freeze dumps, memory-limit reports, memory snapshots, gauges, soak
    sampling and a sampling profiler already exist. Milestone 1 extends them with a session id and breadcrumbs.
 6. **Kernel stress coverage.** Synchronization includes randomized-operation stress, starvation, busy-mutex and
@@ -116,9 +115,9 @@ These are not roadmap gaps and should not be rebuilt:
 
 ### P0: diagnostic gaps that make field reports hard to use
 
-1. **No minidump.** Reports are text. A corrupted stack, a fault inside the report path, or a driver crash may
-   leave no attachable dump. A minidump is the single biggest diagnostic gap, but it must be written from a
-   handler that is already known to be safe.
+1. **Crash artifacts are platform-limited.** An optional Windows minidump writer exists and is disabled by default;
+   Linux uses its POSIX crash-report path. A consistent, safely captured crash artifact across both platforms and
+   a privacy review of opt-in dump contents remain open. A dump must never be required for the text report to work.
 2. **No generic structured error code.** Service results are numeric result codes; the logger has severity,
    subsystem and thread, but no stable `error=...` field shared by runtime, graphics, audio, FS and mods.
    Correlating failures currently depends on message text.
