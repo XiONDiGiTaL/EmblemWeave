@@ -110,7 +110,7 @@ bash scripts/build_linux.sh --tests
 ```
 
 Use `--no-tests` for only the runtime and link check, or
-`--build-dir "$BUILD_ROOT/runtime"`. Expected on WSL2 Ubuntu 26.04 with
+`--build-dir "$BUILD_ROOT/runtime"`. Historical WSL2 Ubuntu 26.04 reference run (tool versions and counts are a dated snapshot, not minimum requirements):
 clang 21.1.8, CMake 4.2.3 and Ninja 1.13.2:
 
 ```text
@@ -118,8 +118,8 @@ nxrt_linux_link_check: runtime linked and initialized (recomp/include/nxrecomp/c
 100% tests passed, 0 tests failed out of 61
 ```
 
-That is a runtime milestone, not native game support. The dependency map and
-the remaining graphics/game stages are in
+That command validates the portable runtime link/start smoke target only; it is not the native game executable.
+The complete native game build and launcher workflow are covered in section 3.2 and in
 [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md).
 
 Audio uses SDL3, which selects PipeWire, PulseAudio or ALSA at run time; `libasound2-dev` is enough to build a working ALSA driver, and the audio-only SDL
