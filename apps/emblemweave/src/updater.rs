@@ -1645,11 +1645,13 @@ mod tests {
         let root = base.join("EmblemWeave.AppDir");
         let bin = root.join("usr").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
+        let bin_exe = bin.join("emblemweave");
+        std::fs::write(&bin_exe, "").unwrap();
         std::fs::write(root.join("AppRun"), "#!/bin/sh\n").unwrap();
         std::fs::write(root.join("recomplauncher.json"), "{}").unwrap();
         let empty = env(vec![]);
         assert_eq!(
-            launcher_desktop_target_from(&empty, Some(bin.join("emblemweave"))),
+            launcher_desktop_target_from(&empty, Some(bin_exe)),
             Some(std::fs::canonicalize(root.join("AppRun")).unwrap_or(root.join("AppRun")))
         );
         // An ordinary folder install still launches its executable, even when it inherited a stale
