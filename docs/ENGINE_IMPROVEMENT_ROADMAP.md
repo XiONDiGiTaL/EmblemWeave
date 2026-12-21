@@ -1,8 +1,8 @@
 # Engine improvement roadmap
 
-Status: 2026-12-01. Scope: the shipping engine, `engine/fefw-recomp`, used by the launcher's **Build the game**
-and **Play** workflows. This document is an engineering plan and an evidence log, not a claim that every item
-below has been implemented or validated in a real game session.
+Last reviewed: 2026-12-21. Scope: the shipping engine, `engine/fefw-recomp`, used by the launcher's **Build the game**
+and **Play** workflows. This is a forward-looking engineering plan. Dated test counts and milestone notes below are
+historical snapshots, not current repository-wide totals or claims that every item has been validated in a real game.
 
 The Rust crates (`crates/ew-format`, `ew-lift`, `ew-boot`, `ew-runtime`) and the `ew-run`/`ew-native` path are
 research and verification work. They are not a second shipping engine and do not replace fefw-recomp.
@@ -37,8 +37,9 @@ engine/fefw-recomp/runtime
 
 Important invariants:
 
-- **Windows x64 is the shipping platform.** The Linux launcher runs the Windows engine through Proton. There is
-  no native Linux build of this runtime; Linux and Proton results must stay separate.
+- **Windows x64 and native Linux x86-64 are supported engine targets.** Linux has a native POSIX runtime, Vulkan
+  graphics path, SDL3 audio sink and ELF game build. The Windows engine can also be launched separately through
+  Proton, `umu-run` or Wine. Native Linux and compatibility-mode results must stay separate.
 - **Guest pointers are host pointers** in the shipping runtime. The heap is a pagefile-backed section with
   primary and alias views where the platform permits it; under Wine/Proton private memory is used instead.
   Do not treat guest addresses, host pointers, executable addresses and GPU addresses as interchangeable in
@@ -153,8 +154,10 @@ These are not roadmap gaps and should not be rebuilt:
     recovery, including a full disk and a read-only folder.
 13. **Path confinement.** Guest paths must be proven unable to escape their mount, including `..`, symlinks and
     alternate separators on Windows.
-14. **Proton/Linux.** The engine is Windows-only. Proton behavior must be measured separately, especially memory
-    sections, host-memory GPU imports and audio devices.
+14. **Cross-platform runtime parity.** The native Linux engine is implemented and has been exercised in desktop
+    gameplay. Continue measuring platform-specific memory, write-watch, GPU imports, audio devices, shutdown and
+    long-session behavior. Validate Proton as a separate Windows-engine compatibility path rather than treating it
+    as the native Linux implementation.
 15. **Real-game regression matrix.** Unit tests cannot prove the retail game still boots, renders, plays audio and
     saves. A small repeatable session script is needed for release validation.
 16. **Documentation drift.** `runtime/README.md` described services as stubs and audio as out of scope long after
@@ -198,9 +201,9 @@ These are not roadmap gaps and should not be rebuilt:
 - `docs/ARCHITECTURE.md`: shipping engine made primary; Rust path marked research-only.
 - This roadmap.
 
-Verification for this milestone: `nxrt_tests.exe --all` in the Release `build_v6_clang` tree reported
-`1026 passed, 0 failed, 29 skipped (of 1055)` on 2026-12-01. The focused diagnostic groups were also run
-directly after their edits. CTest, the graphics test binary and a retail game session were not run for this
+Historical verification snapshot for this milestone: `nxrt_tests.exe --all` in the Release `build_v6_clang` tree
+reported `1026 passed, 0 failed, 29 skipped (of 1055)` on 2026-12-01. This is not the current test count. The
+focused diagnostic groups were also run directly after their edits. CTest, the graphics test binary and a retail game session were not run for this
 milestone, so no game-compatibility or performance claim is made.
 
 Not done in Milestone 1: minidump, allocation attribution, hook ownership, device-loss recovery, real-game run,
