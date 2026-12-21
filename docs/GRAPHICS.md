@@ -39,7 +39,9 @@ The native Linux build compiles the spatial scalers (FSR 1.0, NVIDIA Image Scali
 into the engine. Linux CI compiles the MAKO and NIS spatial paths with the native game executable; that job only
 checks compilation and linking and does not run either upscaler or verify GPU output. It leaves the Windows DLL
 backends (`NXRT_UPSCALER_FSR`, `NXRT_UPSCALER_DLSS`, `NXRT_UPSCALER_XESS` default OFF outside Windows), so temporal
-FSR 4.1.2 / 3.1, DLSS/DLAA, XeSS and frame generation are not offered by the Linux Graphics page. ReShade is
+FSR 4.1.2 / 3.1, DLSS/DLAA, XeSS and frame generation are not offered by the Linux Graphics page. If a profile
+carried from Windows selects one of them, the launcher writes frame generation off and the engine's own scaling, and
+shows a warning that the mode is unavailable in the native runtime. ReShade is
 detected from its Vulkan layer manifest (`reshade.json` plus an existing library) under the XDG and system Vulkan
 layer folders; the launcher never runs the Windows setup tool on Linux.
 

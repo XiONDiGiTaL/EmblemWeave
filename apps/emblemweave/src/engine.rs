@@ -6792,6 +6792,16 @@ pub fn upscale_mode(label: &str) -> &'static str {
     }
 }
 
+/// The native Linux runtime compiles only the spatial scalers; the Windows
+/// DLL-backed upscalers are off there regardless of what the page stored on
+/// another platform.
+fn linux_upscaler_available(label: &str) -> bool {
+    matches!(
+        label,
+        "Off" | "FSR 1.0" | "NVIDIA Image Scaling" | "MAKO (spatial)"
+    )
+}
+
 /// The shader translator published as one self-contained executable under
 /// `tools/shaders/prebuilt/<platform>/`, named by `harness_platform`. It carries
 /// its own .NET runtime: no SDK, no runtime and no NuGet restore on the player's
@@ -7800,18 +7810,23 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
     // Never ask the engine for an upscaler whose DLLs are not there: the run
     // folder is created by this launcher, so it is the one place they can be,
     // and a mode the engine cannot load is a black picture with working sound.
-    let mode = match upscale_mode(&g.upscaling) {
-        "fsr4" if !sdk.fsr4() => {
-            if fsr_dll(&sdk).is_some() {
-                "fsr3"
-            } else {
-                "fsr1"
+    // The native Linux runtime excludes the DLL-backed modes entirely.
+    let mode = if !cfg!(windows) && !linux_upscaler_available(&g.upscaling) {
+        "off"
+    } else {
+        match upscale_mode(&g.upscaling) {
+            "fsr4" if !sdk.fsr4() => {
+                if fsr_dll(&sdk).is_some() {
+                    "fsr3"
+                } else {
+                    "fsr1"
+                }
             }
+            "fsr3" if fsr_dll(&sdk).is_none() => "fsr1",
+            "dlss" | "dlaa" if sdk.dlss.is_none() => "off",
+            "xess" if sdk.xess.is_none() => "fsr1",
+            other => other,
         }
-        "fsr3" if fsr_dll(&sdk).is_none() => "fsr1",
-        "dlss" | "dlaa" if sdk.dlss.is_none() => "off",
-        "xess" if sdk.xess.is_none() => "fsr1",
-        other => other,
     };
     d.insert("upscale.mode".into(), mode.into());
     d.insert(
@@ -7884,7 +7899,15 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         "upscale.scene_scale".into(),
         g.scene_scale.clamp(25, 100).to_string(),
     );
-    d.insert("dlss.frame_gen".into(), frame_gen_word(&g.frame_gen).into());
+    d.insert(
+        "dlss.frame_gen".into(),
+        if cfg!(windows) {
+            frame_gen_word(&g.frame_gen)
+        } else {
+            "0"
+        }
+        .into(),
+    );
     d.insert(
         "dlss.upscaler".into(),
         dlss_upscaler_word(&g.dlss_upscaler).into(),
@@ -9496,81 +9519,96 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
     }
 
     // Validate upscaler selection
-    match graphics.upscaling.as_str() {
-        "FSR 4.1.2" => {
-            if !sdk.fsr4() {
-                warnings.push(crate::i18n::tr(
-                    "FSR 4.1.2 selected but FidelityFX SDK 2.4 loader pair not found; the engine will fall back to FSR 3.1 or FSR 1.0",
+    if !cfg!(windows) && !linux_upscaler_available(&graphics.upscaling) {
+        warnings.push(crate::i18n::tr_args(
+            "Upscaler '{name}' needs Windows DLLs and is not available in the native Linux runtime; the engine will keep its own scaling",
+            &[("name", graphics.upscaling.clone())],
+        ));
+    } else {
+        match graphics.upscaling.as_str() {
+            "FSR 4.1.2" => {
+                if !sdk.fsr4() {
+                    warnings.push(crate::i18n::tr(
+                        "FSR 4.1.2 selected but FidelityFX SDK 2.4 loader pair not found; the engine will fall back to FSR 3.1 or FSR 1.0",
+                    ));
+                }
+            }
+            "FSR 3.1" => {
+                if sdk.fsr3.is_none() {
+                    warnings.push(crate::i18n::tr(
+                        "FSR 3.1 selected but FidelityFX DLLs not found; the engine will fall back to FSR 1.0",
+                    ));
+                }
+            }
+            "DLSS" | "DLAA" => {
+                if sdk.dlss.is_none() {
+                    warnings.push(crate::i18n::tr(
+                        "DLSS/DLAA selected but NVIDIA Streamline DLLs not found; the engine will use its own upscaler",
+                    ));
+                }
+            }
+            "XeSS" => {
+                if sdk.xess.is_none() {
+                    warnings.push(crate::i18n::tr(
+                        "XeSS selected but libxess.dll not found; the engine will use its own upscaler",
+                    ));
+                }
+            }
+            "NVIDIA Image Scaling" => {
+                // NIS is built into the driver, no SDK needed
+            }
+            "MAKO (spatial)" | "FSR 1.0" | "Off" => {
+                // Always available
+            }
+            _ => {
+                warnings.push(crate::i18n::tr_args(
+                    "Unknown upscaler '{name}'; will use Off",
+                    &[("name", graphics.upscaling.clone())],
                 ));
             }
-        }
-        "FSR 3.1" => {
-            if sdk.fsr3.is_none() {
-                warnings.push(crate::i18n::tr(
-                    "FSR 3.1 selected but FidelityFX DLLs not found; the engine will fall back to FSR 1.0",
-                ));
-            }
-        }
-        "DLSS" | "DLAA" => {
-            if sdk.dlss.is_none() {
-                warnings.push(crate::i18n::tr(
-                    "DLSS/DLAA selected but NVIDIA Streamline DLLs not found; the engine will use its own upscaler",
-                ));
-            }
-        }
-        "XeSS" => {
-            if sdk.xess.is_none() {
-                warnings.push(crate::i18n::tr(
-                    "XeSS selected but libxess.dll not found; the engine will use its own upscaler",
-                ));
-            }
-        }
-        "NVIDIA Image Scaling" => {
-            // NIS is built into the driver, no SDK needed
-        }
-        "MAKO (spatial)" | "FSR 1.0" | "Off" => {
-            // Always available
-        }
-        _ => {
-            warnings.push(crate::i18n::tr_args(
-                "Unknown upscaler '{name}'; will use Off",
-                &[("name", graphics.upscaling.clone())],
-            ));
         }
     }
 
     // Validate frame generation
-    match graphics.frame_gen.as_str() {
-        "FSR 3 Frame Generation" => {
-            if !sdk.fsr_framegen() {
-                warnings.push(crate::i18n::tr(
-                    "FSR 3 Frame Generation selected but amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) not found; frame generation will be disabled",
-                ));
-            }
-            if graphics.vsync {
-                warnings.push(crate::i18n::tr(
-                    "FSR 3 Frame Generation requires VSync off; the engine will ignore VSync when frame generation is active",
-                ));
-            }
-        }
-        "DLSS Frame Generation" => {
-            if !sdk.dlss_framegen() {
-                warnings.push(crate::i18n::tr(
-                    "DLSS Frame Generation selected but Streamline frame generation DLLs not found; frame generation will be disabled",
-                ));
-            }
-            if graphics.vsync {
-                warnings.push(crate::i18n::tr(
-                    "DLSS Frame Generation requires VSync off; the engine will ignore VSync when frame generation is active",
-                ));
-            }
-        }
-        "Off" => {}
-        _ => {
-            warnings.push(crate::i18n::tr_args(
-                "Unknown frame generation mode '{mode}'; will use Off",
-                &[("mode", graphics.frame_gen.clone())],
+    if !cfg!(windows) {
+        if graphics.frame_gen != "Off" {
+            warnings.push(crate::i18n::tr(
+                "Frame generation is not available in the native Linux runtime; the engine will run with it off",
             ));
+        }
+    } else {
+        match graphics.frame_gen.as_str() {
+            "FSR 3 Frame Generation" => {
+                if !sdk.fsr_framegen() {
+                    warnings.push(crate::i18n::tr(
+                        "FSR 3 Frame Generation selected but amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) not found; frame generation will be disabled",
+                    ));
+                }
+                if graphics.vsync {
+                    warnings.push(crate::i18n::tr(
+                        "FSR 3 Frame Generation requires VSync off; the engine will ignore VSync when frame generation is active",
+                    ));
+                }
+            }
+            "DLSS Frame Generation" => {
+                if !sdk.dlss_framegen() {
+                    warnings.push(crate::i18n::tr(
+                        "DLSS Frame Generation selected but Streamline frame generation DLLs not found; frame generation will be disabled",
+                    ));
+                }
+                if graphics.vsync {
+                    warnings.push(crate::i18n::tr(
+                        "DLSS Frame Generation requires VSync off; the engine will ignore VSync when frame generation is active",
+                    ));
+                }
+            }
+            "Off" => {}
+            _ => {
+                warnings.push(crate::i18n::tr_args(
+                    "Unknown frame generation mode '{mode}'; will use Off",
+                    &[("mode", graphics.frame_gen.clone())],
+                ));
+            }
         }
     }
 
@@ -12856,7 +12894,11 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             Some("performance")
         );
         assert_eq!(d.get("upscale.scene_scale").map(String::as_str), Some("70"));
-        assert_eq!(d.get("dlss.frame_gen").map(String::as_str), Some("fsr3"));
+        assert_eq!(
+            d.get("dlss.frame_gen").map(String::as_str),
+            Some(if cfg!(windows) { "fsr3" } else { "0" }),
+            "the native Linux runtime has no frame-generation path; only Windows writes the selected mode"
+        );
         assert_eq!(d.get("dlss.upscaler").map(String::as_str), Some("taau"));
         assert_eq!(
             d.get("display.astc_quality").map(String::as_str),
@@ -14247,8 +14289,8 @@ exit /b 0
         let d = super::desired_values(&g, &crate::config::Audio::default());
         assert_eq!(
             d.get("upscale.mode").map(String::as_str),
-            Some("fsr1"),
-            "FSR 3 without its loader DLL would draw nothing, so the spatial one is requested instead"
+            Some(if cfg!(windows) { "fsr1" } else { "off" }),
+            "FSR 3 needs Windows DLLs; without them Windows falls back to FSR 1.0 and native Linux keeps its own scaling"
         );
         g.upscaling = "DLSS".into();
         let d = super::desired_values(&g, &crate::config::Audio::default());
@@ -14256,6 +14298,61 @@ exit /b 0
         g.upscaling = "FSR 1.0".into();
         let d = super::desired_values(&g, &crate::config::Audio::default());
         assert_eq!(d.get("upscale.mode").map(String::as_str), Some("fsr1"));
+    }
+
+    #[test]
+    fn native_linux_keeps_windows_upscalers_and_frame_generation_off() {
+        let audio = crate::config::Audio::default();
+        let mut g = crate::config::Graphics::default();
+        if cfg!(windows) {
+            g.upscaling = "FSR 3.1".into();
+            g.frame_gen = "FSR 3 Frame Generation".into();
+            let d = super::desired_values(&g, &audio);
+            assert_eq!(d.get("upscale.mode").map(String::as_str), Some("fsr1"));
+            assert_eq!(d.get("dlss.frame_gen").map(String::as_str), Some("fsr3"));
+            return;
+        }
+        for mode in ["FSR 4.1.2", "FSR 3.1", "DLSS", "DLAA", "XeSS"] {
+            g.upscaling = mode.into();
+            let d = super::desired_values(&g, &audio);
+            assert_eq!(
+                d.get("upscale.mode").map(String::as_str),
+                Some("off"),
+                "native Linux must not request the Windows-only {mode} upscaler"
+            );
+            let (warnings, _) = super::validate_graphics_config(&g);
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(mode) && w.contains("Linux")),
+                "{mode} should be explained as unavailable on Linux: {warnings:?}"
+            );
+        }
+        for (label, word) in [
+            ("FSR 1.0", "fsr1"),
+            ("NVIDIA Image Scaling", "nis"),
+            ("MAKO (spatial)", "mako"),
+        ] {
+            g.upscaling = label.into();
+            let d = super::desired_values(&g, &audio);
+            assert_eq!(d.get("upscale.mode").map(String::as_str), Some(word));
+            let (warnings, _) = super::validate_graphics_config(&g);
+            assert!(
+                !warnings.iter().any(|w| w.contains("Linux")),
+                "native {label} should not warn on Linux: {warnings:?}"
+            );
+        }
+        g.upscaling = "FSR 1.0".into();
+        g.frame_gen = "FSR 3 Frame Generation".into();
+        let d = super::desired_values(&g, &audio);
+        assert_eq!(d.get("dlss.frame_gen").map(String::as_str), Some("0"));
+        let (warnings, _) = super::validate_graphics_config(&g);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("Frame generation") && w.contains("Linux")),
+            "Linux frame generation should be reported off: {warnings:?}"
+        );
     }
 
     #[test]
