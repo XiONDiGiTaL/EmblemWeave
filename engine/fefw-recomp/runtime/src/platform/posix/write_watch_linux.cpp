@@ -290,7 +290,6 @@ static UffdRegion* get_uffd_region(Region* r) {
 
 static void* uffd_handler_thread(void* arg) {
     UffdRegion* ur = static_cast<UffdRegion*>(arg);
-    ur->running.store(true, std::memory_order_release);
 
     struct pollfd pfd{};
     pfd.fd = ur->uffd;
