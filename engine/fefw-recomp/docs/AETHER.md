@@ -97,10 +97,6 @@ results on the target hardware.
   limitations.
 - `docs/AETHER_COMPATIBILITY.md`: Windows, Linux, GPU, CPU, handheld, and power reporting support.
 - `docs/AETHER_DEVELOPMENT.md`: build, test, diagnostics, maintenance, and roadmap.
-- `AETHER_ENGINE_INTEGRATION_REPORT.md` at the repository root: integration report, validation levels,
-  limitations, and commit hashes.
-- `AETHER_BAR_INTELLIGENCE_REPORT.md` at the repository root: BAR Intelligence inspection findings,
-  integration points, validation, limitations, and repository state.
 
 ## Diagnostics
 

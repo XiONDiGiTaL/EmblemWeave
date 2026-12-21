@@ -2,11 +2,11 @@
 
 ## Platform summary
 
-| Platform | Shared AETHER core | OS backend | Build status here | Runtime status here |
+| Platform | Shared AETHER core | OS backend | Implementation | Validation coverage |
 | --- | --- | --- | --- | --- |
-| Linux x86_64 | Yes | POSIX memory and power files, `host_is_handheld()` | Built `nxrt_tests` and full `fefw` Release | Unit, integration, startup, GPU registration, BAR capability detection and one fixed-save idle gameplay scene benchmark verified; broader gameplay unverified |
-| Windows x86_64 | Yes | `GlobalMemoryStatusEx`, `GetSystemPowerStatus` | Not compiled here (no Windows compiler or host) | Not run |
-| Windows ARM64 | Shared code has ARM detection | Same Win32 APIs | Not compiled | Not run |
+| Linux x86_64 | Yes | POSIX memory and power queries, `host_is_handheld()` | Native implementation | Linux build, unit/integration tests, startup, GPU registration, BAR capability detection, and a limited idle-scene benchmark |
+| Windows x86_64 | Yes | `GlobalMemoryStatusEx`, `GetSystemPowerStatus` | Native implementation | Native Windows build and runtime validation remain outstanding |
+| Windows ARM64 | Shared code includes ARM architecture detection | Win32 APIs | Shared core with Win32 backend | Not validated |
 
 The shared core is in `runtime/src/aether/` and uses no platform-specific graphics or threading API. Only the
 OS data queries in `platform_posix.cpp` and `platform_win32.cpp` differ. Linux is a first-class native path, not a
@@ -55,7 +55,7 @@ core count: one background worker, a 2,500-entry prewarm queue limit, a 512 MiB 
 unified memory budgeting.
 
 Expected target families include Steam Deck, ROG Ally, Lenovo Legion Go, and other Windows or Linux handheld PCs.
-None of these devices were available for validation in this workspace. On Linux handhelds, battery capacity is
+Handheld devices remain unvalidated. On Linux handhelds, battery capacity is
 read from `/sys/class/power_supply/BAT0` through `BAT3` when those files exist. On Windows,
 `GetSystemPowerStatus` reports AC or battery state when supported. Missing battery or thermal information is
 normal and never blocks AETHER. No thermal sensor or fan control API is accessed.
@@ -64,13 +64,11 @@ normal and never blocks AETHER. No thermal sensor or fan control API is accessed
 
 - AETHER uses the Vulkan device selected by the existing renderer. It does not add a graphics API or driver
   dependency.
-- Vulkan startup was verified on one Linux host with Mesa RADV and an AMD Radeon RX 7900 XT (discrete,
-  21,458,059,264-byte device-local heap). The policy classified Enthusiast and logged 2 background workers. A
-  single fixed-save Chapter 2 idle-scene A/B benchmark ran on this host; see `AETHER_PERFORMANCE.md`. A later
-  headless startup probe logged BAR capability detection: coherent CPU-visible VRAM type 3, memory budget and
-  PCI bus info available, unified memory false, direct limit 16 MiB, ReBAR configuration not claimed. The probe
-  created the device, renderer, and NVN back end, then stopped at the expected missing `rtld` module. No BAR
-  performance gain was measured in gameplay.
+- Linux Vulkan startup, AETHER registration, and BAR capability detection have been exercised on a
+  Mesa RADV environment. A limited idle-scene A/B benchmark found no measurable frame-time difference in that
+  scene. The headless BAR probe confirmed that CPU-visible device-local memory can be detected without claiming
+  that ReBAR is enabled. It did not measure BAR throughput or gameplay performance; see
+  `AETHER_PERFORMANCE.md` for the scope and limitations.
 - NVIDIA, Intel, other AMD driver stacks, software Vulkan devices, and multi-GPU selection were not tested.
 - Headless/no-GPU processes are supported: GPU registration is skipped and AETHER keeps its CPU/RAM based
   provisional policy. Unit tests use this path.

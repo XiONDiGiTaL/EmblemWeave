@@ -102,4 +102,3 @@ Close the game before editing either file by hand. Copy the file to a backup fir
 - [Graphics](GRAPHICS.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
 - [0.1.43 release notes](changelog/0.1.43.md)
-- [0.1.43 issue map](release/0.1.43/ISSUE_MAP.md)

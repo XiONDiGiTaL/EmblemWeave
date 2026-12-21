@@ -96,7 +96,7 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Development status](docs/DEVELOPMENT.md) | Playable-build evidence, engine integration and known limitations. |
 | [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
 | [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
-| [0.1.43 issue map (historical)](docs/release/0.1.43/ISSUE_MAP.md) | What 0.1.43 changed for each open issue, with commit evidence and what remains unconfirmed. |
+| [0.1.43 release notes](docs/changelog/0.1.43.md) | Historical release notes and the verification limits recorded at the time. |
 | [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, from the current source tree. |
 | 📚 **Reference** |  |
 | [Key capabilities](docs/CAPABILITIES.md) | The deeper technical capabilities behind the feature list. |

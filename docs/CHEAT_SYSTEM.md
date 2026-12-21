@@ -240,4 +240,3 @@ Run from the repository root:
 - `cargo test -p emblemweave --bin EmblemWeave savefile::tests`
 - `cargo test -p emblemweave --bin EmblemWeave pages::saves::editor_tests`
 
-See `EMBLEMWEEVE_CHEAT_SAVE_EDITOR_REPORT.md` for the exact test results of this pass and the unverified items.

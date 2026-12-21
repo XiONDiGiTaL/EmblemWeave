@@ -6,7 +6,7 @@ Wine. The portable runtime base builds, links, starts and passes its tests nativ
 audio sink are built, and a native `fefw` executable links and starts headlessly. Real GPU presentation, audio
 playback with a live server and gameplay were verified later: the native engine presented frames on 2026-12-12 and
 played through the opening cutscenes, the character creator and the tutorial battle on that day
-([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)).
+([LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md)).
 The native runtime loads ELF `.so` code mods from `exefs/` and `lib/`; when a package has both a `.so` and a `.dll`,
 the `.so` is selected and the Windows artifact is kept but not loaded. Windows `.dll` code mods remain unsupported on
 their own by the native runtime. Trinity's `trinity-compat` inspector (bundled with the launcher and rebuilt for this
@@ -85,7 +85,7 @@ family can be selected for the interface or Unicode fallback; missing glyphs
 continue through the automatic fallback chain without changing the selected
 face.
 
-> **Update 2026-12-14: a native build was built and run.** On an Arch Linux machine with a Radeon RX 7900 XT, a clean
+> **Update 2026-12-14: a native build was built and run.** On an Arch Linux desktop, a clean
 > native engine build produced a working `fefw` ELF that boots the player's own dump, presents frames (first frame at
 > 3.5 s), brings audio up on the host sink and holds a title scene at 19.8 fps with no engine error line. That pass
 > did not drive interactive gameplay (no input-injection tool); a native play session on 2026-12-12 had already
@@ -100,9 +100,7 @@ face.
 > through Proton, `umu-run` or Wine, and can add `fefw.exe` to Steam for Desktop Mode and Game Mode. The launcher
 > itself is a native ELF; the engine it launches is still the Windows build, and that is what "compatibility"
 > means here. [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) carries the evidence, the exact commands and the
-> remaining blockers. The audit and the native-engine plan are
-> [LINUX_COMPATIBILITY_AUDIT.md](LINUX_COMPATIBILITY_AUDIT.md),
-> [LINUX_ARCHITECTURE.md](LINUX_ARCHITECTURE.md) and [LINUX_IMPLEMENTATION_PLAN.md](LINUX_IMPLEMENTATION_PLAN.md).
+> remaining blockers. The maintained architecture reference is [LINUX_ARCHITECTURE.md](LINUX_ARCHITECTURE.md).
 > The exact stage-by-stage dependency map is [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md); build commands
 > are in [LINUX_BUILD.md](LINUX_BUILD.md). The POSIX platform layer builds and passes its self-test, the launcher's
 > full test suite runs on Linux, and the runtime base builds, links into `nxrt_linux_link_check` and passes 61/61
@@ -152,14 +150,13 @@ can be repeated.
    under WSL2 Ubuntu 26.04. The graphics shell (`NXRT_BUILD_GFX=OFF`) and lifted game executable are not part of this
    build; the SDL3 audio sink is, and its no-server fallback is one of the tested groups. Real playback was not run
    because this host has no audio server.
-7. **The native game target links and plays the AV1 movies (Issue #177).** `recomp/scripts/build_game.sh` sets
-   `-DNXRT_DAV1D=ON`; the runtime links the system `libdav1d` (1.5.5 on the validation host, with x86-64 assembly)
-   instead of the vendored Windows dav1d. Live runs on 2026-12-20 played the 1440p opening movie at 30 fps with
-   0 late pictures skipped and 0 audio underruns/dropped. The decode worker's requested above-normal nice value
-   cannot be applied without `CAP_SYS_NICE` or a negative `RLIMIT_NICE`, and system libdav1d's task threads keep
-   their default priority; the runtime banner and one-time warning state this. Residual acquire-gap cadence and
-   the lack of A/V lip-sync verification are recorded in
-   [ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md](../ISSUE_177_OBELISK_AND_VIDEO_VALIDATION_REPORT.md).
+7. **The native Linux game target supports AV1 movie decoding.** `recomp/scripts/build_game.sh`
+   configures the native game with `-DNXRT_DAV1D=ON`; the runtime links the distribution's system
+   `libdav1d` rather than using the Windows-configured vendored build. The decode worker requests its configured
+   priority on a best-effort basis. Raising priority above the normal user limit may require
+   `CAP_SYS_NICE` or an appropriate `RLIMIT_NICE`; a refused request is logged rather than treated as success.
+   System libdav1d task threads retain their library-managed priority. Video playback and audio synchronization
+   must be validated separately on each target environment.
 
 One path is deliberately absent from that list: pressing **Play** and getting the game up through Proton. It needs
 Steam, a Proton prefix and a GPU driver, none of which the machine that built this port has. The test for it is

@@ -43,19 +43,8 @@ are changed, in place, so the table cannot grow, shrink or move.
 
 The `Header` block carries the story the slot resumes at. Three bytes after the
 fixed `0f 02 00 00` marker are the route, the part and the chapter, and five
-bytes further on are the year (u16), the month and the day. Checked against the
-real saves in one account:
-
-| Save | Route | Part | Chapter | Date |
-| --- | --- | --- | --- | --- |
-| `Chapter_Seo_1_1` … `_1_4` | 3 | 1 | 1 … 4 | 2/1/1446, 2/13/1446, 2/4/1449, 3/1/1449 |
-| `Chapter_Ism_0_2`, `_0_3` | 9 | 0 | 2, 3 | 12/16/1453, 12/20/1453 |
-| `Auto`, `Route_Ism` | 3 / 9 | 1 / 0 | 4 / 3 | 3/1/1449, 12/20/1453 |
-
-The three numbers are the three the game itself writes in the chapter file
-names, and the save the game's own slot card showed as Chapter 4, 3/1/1449 is
-the save whose bytes read 4, 3/1/1449. No other offset in any of those files
-holds the chapter byte.
+bytes further on are the year (u16), the month and the day. The field layout
+has been checked against the game's save format and slot metadata.
 
 Only the chapter and the date are written. The date is stored twice, in the
 header and at +5 of `GameSchedule`; the editor refuses to write when the two
@@ -68,29 +57,25 @@ The previous build read bytes 12-15 of the payload as "playthrough, mode and
 difficulty". Every real save carries `0f 02 00 00` there, so those three values
 were the same on every slot and the reading is gone.
 
-## Completed-route test saves and progression limits
+## Route progression limits and safe testing
 
-The editor cannot synthesize a completed Dietrich route save. It can only change the values
-of fields and existing flags that are already present and mapped; it cannot add or remove
-flags, write the route or part bytes, or change the block list in `GameUserData`. No verified
-mapping from the save's flag hashes to route-completion progression is available, and the
-checkout used for Issue #177 has no legitimate completed-route save to copy. Exposing guessed
-route flags as editable options would risk fabricating invalid progression, so none were
-added. The route and part remain read-only in the Story row.
+The editor cannot synthesize a completed route save. It only edits verified
+fields and existing mapped flags. It does not add or remove flags, write the
+route or part bytes, or change the block list in `GameUserData`. No verified
+mapping from save flag hashes to route-completion progression is available.
+Exposing guessed route flags as editable options could create invalid
+progression, so route and part remain read-only in the Story row.
 
-A safe, isolated test copy can still be produced for file-level validation:
+The test suite includes an ignored isolated-copy test for file-level
+validation. It requires explicit source and destination paths, refuses a
+destination that overlaps the source slot or the configured active save
+directory, edits only the isolated copy, reopens it, and verifies checksums,
+native zstd decoding, structure, payload length, block table, and source
+preservation. The save path also keeps an untouched `.orig` backup.
 
-- `savefile::edits::make_isolated_editor_test_copy` is an ignored test that requires both
-  `EMBLEMWEAVE_TEST_SOURCE` and `EMBLEMWEAVE_TEST_DEST`. It resolves both paths, refuses a
-  destination in the source slot folder or under the launcher's configured active save folder,
-  copies the source slot to the destination folder, changes the player's gold by +1 through
-  `set_player`/`save`, reopens the copy, and requires valid checksums, native zstd decoding, a
-  clean structure check, an unchanged payload length and block table, and an untouched source
-  slot. `save` keeps the untouched prefixed copy as `<slot>.orig`.
-- The Issue #177 validation used this path on an isolated copy of the real
-  `Chapter_Ism_0_2` slot at `target/perf/issue177_save_editor/` while leaving
-  `target/perf/base/run/save/` unchanged. The copy passed the file-level checks above; it was
-  not loaded in the running game, so an in-game load of an edited slot remains unverified.
+These checks validate file serialization and round-tripping. They do not
+establish that an edited slot will load or that fabricated route progression
+is valid in the game.
 
 ## Validation and dependent values
 
@@ -229,17 +214,10 @@ and verifies the pair hash and value after reopening. Those are file-level
 checks. They prove the edited file round-trips through EmblemWeave's reader
 and native decoder; they do not prove every edit is visible in a running game.
 
-## Related GitHub Issues and Verification
-
-- **[Issue #151: cheats, save editing and mods](https://github.com/XiONDiGiTaL/EmblemWeave/issues/151).**
-  Part 2 of that report is the Save Editor: repeated edits could make a slot unloadable. This
-  page describes the editor that report asks about.
-- **[Issue #76: Find Units fails and stutters audio/visual](https://github.com/XiONDiGiTaL/EmblemWeave/issues/76).**
-  This report is about the unit scan, not the Save Editor. It does not cover this work.
+## Verification evidence
 
 The live checks and the screenshots are in
-[evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md](evidence/CHEATS_AND_SAVE_EDITOR_VERIFICATION.md),
-Part 2. The steps are:
+The screenshots illustrate the editor workflow. They do not establish that every edited value is accepted by the game at runtime. The steps are:
 [the slot list](evidence/save-editor/01-slot-list.png),
 [the slot open in the editor](evidence/save-editor/02-editor-opened.png),
 [unsaved changes](evidence/save-editor/03-edited-unsaved.png),
@@ -247,13 +225,7 @@ Part 2. The steps are:
 [the values read back](evidence/save-editor/05-reopened-round-trip.png) and
 [the restore prompt](evidence/save-editor/06-restore-prompt.png).
 
-What the 2026-12-10 pass saw on a copy of the real `Chapter_Seo_1_4` slot:
-
-- **Proven:** the edit saved, the editor's `.orig` is byte-identical to the copy taken before
-  the edit (sha256 `4e55a53f…`), reopening the slot shows the saved values, and
-  **Restore original** put the slot back to the same bytes while keeping `.pre-restore`.
-- **Not proven:** that the game loads an edited slot. The game resumed its own autosave, and
-  its slot menu could not be opened with the input available, so the claim stays open.
-
-The 56 file-level tests listed above cover the reader, the writer and the backups. They do not
-show a game load, and they are not a substitute for the missing check.
+File-level tests cover the reader, writer, checksums, native decoding,
+backup and restore behavior. They do not prove that every possible edit is
+accepted by the game at runtime. In-game loading and progression behavior must
+be validated separately before being claimed as supported.

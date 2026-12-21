@@ -9,13 +9,13 @@
 
 | | |
 | --- | --- |
-| Distribution | Arch Linux (rolling), `/etc/os-release` `ID=arch`, `BUILD_ID=rolling` |
-| Kernel | `7.3.8-arch1-1`, x86-64 |
-| Desktop | KDE Plasma 6.8.4 |
-| Session | Wayland (`XDG_SESSION_TYPE=wayland`, `WAYLAND_DISPLAY=wayland-1`) |
-| GPU | AMD Radeon RX 7900 XT (Navi 31, `0x744c`) |
-| Driver | `amdgpu` kernel driver; Mesa 26.3.1 (radeonsi, RADV NAVI31, ACO) |
-| Display | 2560x1440, 180 Hz |
+| Distribution | Arch Linux (rolling) |
+| Kernel | Linux x86-64 |
+| Desktop | KDE Plasma |
+| Session | Wayland |
+| GPU | AMD RDNA 3 discrete GPU |
+| Driver | `amdgpu` kernel driver; Mesa RADV |
+| Display | 2560x1440 |
 
 Arch Linux has no numbered release, so none is given: the kernel and the desktop versions above are the
 identifying versions of this install.
@@ -31,9 +31,9 @@ window is in it.
 ## Why this is the native build, not Wine
 
 * The launcher was started from the extracted 0.1.47 Linux archive: `./EmblemWeave --play --game
-  "/mnt/Samsung870/FEFW/FEFW ROM/131072"`. The only other file in that folder that runs is the native engine.
+  "<configured-game-data-directory>"`. The only other file in that folder that runs is the native engine.
 * The running process was
-  `/tmp/ewp-0147/EmblemWeave-v0.1.47-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw`,
+  `<extracted-package>/engine/fefw-recomp/game-build/fefw/build/release/fefw`,
   and that file is `ELF 64-bit LSB pie executable, x86-64, dynamically linked, interpreter
   /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=cfdaf45e1191a816014281c008b9e8ee4def6005`.
 * No `wine`, `wineserver`, `proton` or `umu-run` process existed during the run.
