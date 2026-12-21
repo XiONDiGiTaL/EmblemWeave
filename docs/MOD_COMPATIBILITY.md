@@ -39,18 +39,19 @@ runtime and still stand.
   `gfx_overlay` ran 8/8, including a real `make_mod_api` notice drawn into the presented frame (15,379 changed pixels,
   all in the top-right card area). Launcher `cargo test --release -p emblemweave` with `TRINITY_ROOT` set: 1,261
   passed, 0 failed, 27 ignored, plus 2 integration tests; Python packaging/release tests: 111 passed. Trinity CTest:
-  27/27, including `notice_demo_host_test`, `notice_demo_fallback_host_test` and `nxmod_adapter_api3`–`api7`.
+  27/27 at that time, including `notice_demo_host_test`, `notice_demo_fallback_host_test` and `nxmod_adapter_api3`–`api7`
+  (the Linux suite now has 34 tests after adding `modweave_byte_cli`).
 - **Not verified.** No decoded game data or engine build exists on the audit machine, so no mod is gameplay-verified,
-  no live window/exclusive-fullscreen notice was observed, and the Windows build/DLL could not be rebuilt (no Windows
-  SDK/compiler). The checked-in `assets/trinity/Trinity.dll` remains the legacy 0.3.0 binary; `assets/trinity/libTrinity.so`
-  is the rebuilt Linux library with the notice changes. The Mods page improvements are covered by parser/unit tests
-  and compilation, not by viewing the page.
+  and no live window/exclusive-fullscreen notice was observed. Both checked-in 0.3.0 payloads,
+  `assets/trinity/Trinity.dll` and `assets/trinity/libTrinity.so`, carry the version marker and API 7 notice support.
+  The Windows DLL was not rebuilt or runtime-tested on this machine because no Windows SDK/compiler is available here.
+  The Mods page improvements are covered by parser/unit tests and compilation, not by viewing the page.
 
 | Evidence level | Where it applies here |
 | --- | --- |
 | Source inspected | All published mod sources read earlier; inventory table below. |
 | Compiled | Trinity Linux core, examples, eight Linux ports; runtime tests/fixtures. Windows build not done here. |
-| Packaged | Bundled Linux Trinity payload updated and validated by package tests; Windows DLL is legacy 0.3.0. |
+| Packaged | Both bundled Trinity 0.3.0 payloads are validated by package tests; Windows runtime execution was not tested here. |
 | Detected | Launcher scans and compatibility tool inspect installed/package folders. |
 | Loaded | Eight real Linux port `.so` files loaded by the runtime loader test; test fixtures loaded in runtime tests. |
 | Initialized | Notice fixture and test mods returned from `nxmod_init` in runtime tests; real ports loaded/waiting only (init not invoked by the loader test). |

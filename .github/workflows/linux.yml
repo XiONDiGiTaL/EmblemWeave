@@ -50,6 +50,14 @@ jobs:
             libxcursor-dev libxi-dev libxrandr-dev libegl1-mesa-dev \
             wayland-protocols libvulkan-dev fonts-noto-cjk fonts-noto-color-emoji
           fc-cache -f
+      - name: Check mirrored code-mod classification rules
+        env:
+          TRINITY_ROOT: ${{ github.workspace }}/Trinity-main
+        run: python3 tools/check_mod_compat.py
+      - name: Run Trinity code-mod classification tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/Trinity-main
+        run: python3 Trinity-main/tests/test_mod_compat.py
       - name: cargo test -p emblemweave
         env:
           RUST_BACKTRACE: 1

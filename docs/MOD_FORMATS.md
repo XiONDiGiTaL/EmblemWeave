@@ -9,7 +9,9 @@ recognizes, what it refuses, and how to lay out a mod of your own.
 The rules live in one module, `apps/emblemweave/src/modclass.rs`. Trinity
 carries a copy (`integrations/launcher-plugins/mod_compat.rs`) and the same rules
 in Python (`tools/mod_compat.py`), so both applications classify a package the
-same way. `tools/check_mod_compat.py` fails when the copies drift apart.
+same way. `tools/check_mod_compat.py` fails when the copies drift apart; CI runs
+it against Trinity's `main` branch (`TRINITY_ROOT` or `--trinity PATH` selects
+the checkout).
 
 ## Ways to import
 

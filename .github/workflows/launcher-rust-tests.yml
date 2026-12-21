@@ -67,6 +67,18 @@ jobs:
           cmake --build "%RUNNER_TEMP%\trinity-build" --target trinity_core || exit /b 1
           if not exist "%RUNNER_TEMP%\trinity-build\Trinity.dll" (echo Trinity.dll was not built & exit /b 1)
 
+      - name: Check mirrored code-mod classification rules
+        shell: cmd
+        env:
+          TRINITY_ROOT: ${{ github.workspace }}/Trinity-main
+        run: python tools/check_mod_compat.py
+
+      - name: Run Trinity code-mod classification tests
+        shell: cmd
+        env:
+          PYTHONPATH: ${{ github.workspace }}\Trinity-main
+        run: python Trinity-main\tests\test_mod_compat.py
+
       # The layout test compiles a small probe against Trinity's headers, so
       # this job needs a C++ compiler on PATH. vcvars64 puts cl.exe, INCLUDE and
       # LIB there; without it the test would skip and the reference target would

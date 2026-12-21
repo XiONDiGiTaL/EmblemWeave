@@ -9,6 +9,16 @@ This page covers the launcher integration. The framework and registry API are
 documented in the [Trinity repository](https://github.com/XiONDiGiTaL/Trinity),
 including its [registry documentation](https://github.com/XiONDiGiTaL/Trinity/blob/main/docs/REGISTRY.md).
 
+EmblemWeave is the NxModApi 7 host. fefw-recomp and ObeliskChamber remain on
+NxModApi 6 and do not need to upgrade. Trinity Core's compatibility adapter
+accepts runtime API tables from NxModApi 3 through 7. It checks the runtime's
+reported version and declared table size before reading appended members, and
+exposes only the interfaces that host actually provides. `nxp.notice` — through
+the NxModApi 7 `notice` callback or a validated native `nxp.notice` table — is
+optional: when a host has neither, Trinity advertises no notice capability and
+falls back to the host log. Panel, settings, files and frame support likewise
+depend on the host's table and interfaces.
+
 ## Where it lives
 
 The launcher installs into the same play folder as every other code mod:
@@ -63,19 +73,20 @@ The bundled payload is pinned to the tested stable release `0.3.0`, NXP ABI
 `1–1`. `assets/trinity/plugin.json` is the version source for the build: it
 generates the launcher's bundled-version constants, so there is no separate
 hardcoded version string to drift. Both the Windows `Trinity.dll` and the
-Linux `libTrinity.so` are built from the same Trinity source and carry the
-version/ABI exports and the `TRINITY_CORE:version=0.3.0;abi=1;` marker. Both
-provide `trinity.registry`, `trinity.compat`, `nxp.notice` and `nxp.graphics`;
-the launcher reads the marker from the binary and also labels the source in
-the Mods page.
+Linux `libTrinity.so` carry the version/ABI exports and the
+`TRINITY_CORE:version=0.3.0;abi=1;` marker. Both provide `trinity.registry`,
+`trinity.compat`, `nxp.notice` and `nxp.graphics`; the launcher reads the
+marker from the binary and also labels the source in the Mods page.
 
-The Linux `libTrinity.so` built for this change supports NxModApi 7 / `nxp.notice`
-on hosts that provide it. The plugin exposes a `Test notice` button on its panel
-when the host serves `nxp.notice`; without the interface it logs that notices
-fall back to the log. `plugin.json` lists `nxp.notice` in its declared
-capabilities. The runtime report (`fefw.mods.json`) now records the NxModApi
-version, host platform and notice availability; the Mods page shows them in the
-Runtime section and warns when a report came from another platform.
+Both bundled `0.3.0` payloads include the NxModApi 7 `notice` callback path and
+native `nxp.notice` lookup; the adapter checks the native table's size, version
+and callback before forwarding. The plugin exposes a `Test notice` button
+on its panel when the host serves `nxp.notice`; on an older host without it,
+the capability stays absent and notices fall back to the host log. `plugin.json`
+lists `nxp.notice` in its declared capabilities. The runtime report
+(`fefw.mods.json`) records the NxModApi version, host platform and notice
+availability; the Mods page shows them in the Runtime section and warns when a
+report came from another platform.
 
 The same source also consumes `nxp.graphics` v1 when the host serves it: the
 Trinity panel shows the graphics capability bits, renderer/upscaler/effect
@@ -84,6 +95,13 @@ carries no GPU handle; hosts without it keep the panel's "no nxp.graphics"
 message. EmblemWeave's runtime serves `nxp.graphics` alongside `nxp.render`.
 Trinity's `trinity-compat graphics FILE [--json]` tool statically analyzes PE
 and ELF graphics binaries; see Trinity `docs/GRAPHICS_COMPAT.md`.
+
+The embedded framework catalog (`trinity_catalog.json`) and prefix registry
+(`trinity_prefixes.json`) are snapshots of Trinity's `shared/` files at the
+pinned commit that matches the bundled `0.3.0` release. The tests compare them
+byte-for-byte with that Trinity checkout. `integrations/sync-trinity.ps1` in
+Trinity can refresh these snapshots from a Trinity checkout during release
+preparation.
 
 ### Version and ABI interface
 
@@ -131,10 +149,9 @@ copy build\Release\Trinity.dll ..\EmblemWeave\assets\trinity\Trinity.dll
 Keep `assets/trinity/plugin.json` and `emblemweave.json` at the same release
 version and ABI range. `tools/package_release.ps1` and `tools/package_linux.py`
 validate the payload format, marker, exports and metadata at package time;
-they do not rely on a manual copy being right. The Windows `0.3.0` legacy
-fallback is pinned by the release workflow and should be replaced with a
-newly built DLL on the next Trinity release. The launcher rejects a downloaded
-payload whose manifest, binary marker, release metadata or ABI range disagree.
+they do not rely on a manual copy being right. The launcher rejects a
+downloaded payload whose manifest, binary marker, release metadata or ABI
+range disagree.
 
 ## The Mods-page section
 
@@ -210,9 +227,9 @@ active backend instead.
 5. Validate the payload manifest identity, release version and NXP ABI range;
    validate the binary format, architecture, `trinity_get_interface` export,
    embedded version marker and marker ABI. Legacy binaries without the version
-   interface (the original 0.3.0 Windows DLL) are accepted only with matching
-   manifest and checksum metadata; a marker that disagrees with the release or
-   ABI range is refused.
+   interface (such as the earliest published 0.3.0 payload) are accepted only
+   with matching manifest and checksum metadata; a marker that disagrees with
+   the release or ABI range is refused.
 6. Stage a new folder, copy unowned user files and settings into it, write the
    checksum/version record, and verify the staged copy.
 7. Move the old folder to `mods-removed` and move the staged folder into place,
@@ -224,9 +241,9 @@ the installed copy is newer than the latest stable release, it says so and
 disables downgrade. It also refuses a latest release whose published NXP ABI
 range does not include EmblemWeave's runtime ABI 1, explains the mismatch, and
 does not offer the update. A published archive that predates the version/ABI
-interface (the original `0.3.0` legacy payload) is refused when an already
-installed copy reports that interface at the same or a newer version, so a
-reinstall cannot silently downgrade the verified copy to the legacy binary.
+interface (the earliest `0.3.0` payload) is refused when an already installed
+copy reports that interface at the same or a newer version, so a reinstall
+cannot silently downgrade the verified copy to the legacy binary.
 
 ### Loaded libraries and staged updates
 
@@ -360,13 +377,15 @@ full zip run requires Windows PowerShell.
 
 The ignored live test performs an official-release download and install; it is
 opt-in because it uses the network. The packages are built from the checked-in
-payload: Trinity `0.3.0` with NXP ABI `1`. The Windows `Trinity.dll` and Linux
-`libTrinity.so` were built from the updated Trinity source and carry the
-version/ABI marker. The Windows `trinity-compat.exe` and `trinity-modweave.exe`
-were built from the same Trinity source. The compatibility analyzer is
-bundled with the launcher and installed into `<data>/tools/trinity-compat` at
-startup; no separate tool installation is needed. Actual Windows gameplay with
-Trinity loaded was not verified in this environment.
+payload: Trinity `0.3.0` with NXP ABI `1`. Both bundled Trinity binaries carry
+the version/ABI marker and API 7 notice support; the package checks validate
+their platform format, exports and marker without executing them. The bundled
+Linux and Windows `trinity-compat` analyzers are built from the current Trinity
+compatibility source; the Windows `trinity-modweave.exe` is built from the
+current ModWeave source. The compatibility analyzer is bundled with the
+launcher and installed into `<data>/tools/trinity-compat` at startup; no
+separate tool installation is needed. Actual Windows gameplay with Trinity
+loaded was not verified in this environment.
 
 ## Compatibility analysis
 
@@ -412,7 +431,7 @@ A copy named by `EMBLEMWEAVE_COMPAT`, beside the launcher or in its `tools` fold
 Linux, from a Trinity checkout (a static binary, so it runs on any distribution):
 
 ```bash
-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp src/compat/graphics.cpp tools/compat/main.cpp -o trinity-compat
+g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp src/compat/interface.cpp src/compat/graphics.cpp tools/compat/main.cpp -o trinity-compat
 strip trinity-compat
 cp trinity-compat ../EmblemWeave/assets/compat/trinity-compat
 ```
@@ -428,7 +447,7 @@ copy build\Release\trinity-compat.exe ..\EmblemWeave\assets\compat\trinity-compa
 A Linux machine can also cross-compile it with mingw-w64:
 
 ```bash
-x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp src/compat/graphics.cpp tools/compat/main.cpp \
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -I include src/compat/compat.cpp src/compat/binary.cpp src/compat/interface.cpp src/compat/graphics.cpp tools/compat/main.cpp \
     -o trinity-compat.exe
 ```
 
@@ -482,10 +501,10 @@ reported as `native-port-required` or `unsupported`.
   pending application use only copies for the active backend and keep the
   other backend's copy for when that backend is active again.
 - The embedded first-install bootstrap carries both payloads on Linux and the
-  Windows DLL on Windows. The checked-in Windows DLL is the legacy 0.3.0 binary
-  and needs a Windows rebuild for API 7 notice parity with the Linux library.
-  Linux builds embed the Windows DLL for Proton mode; Windows builds do not
-  embed the Linux shared object.
+  Windows DLL on Windows. Linux builds embed the Windows DLL for Proton mode;
+  Windows builds do not embed the Linux shared object. The package checks
+  validate both binaries statically, but a Windows runtime/gameplay run with
+  Trinity loaded was not available in this environment.
 - Mixed-mode Linux verification (native `fefw` and Proton `fefw.exe` on the same
   profile, switching back and forth with a real Trinity release) has unit and
   payload-selection coverage but needs a real Linux desktop run.
