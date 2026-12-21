@@ -24,33 +24,36 @@ required.
 
 ## Build
 
-Linux from the repository root (paths used in this workspace):
+Configure the runtime and game using the repository's normal CMake/Ninja build instructions. The following
+commands assume that `<build-dir>` is the configured build directory containing the test executable:
 
 ```bash
-ninja -C target/engine-build/nxrt-tests nxrt_tests -j2
-ninja -C target/engine-build/game fefw -j2
+cmake --build <build-dir> --target nxrt_tests
+cmake --build <build-dir> --target fefw
 ```
 
-The repository build system remains the source of truth for normal Windows and Linux configuration. Windows
-builds use the same `nxrt` sources and `platform_win32.cpp` overlay; Windows compilation was not available in this
-workspace and must be checked on a Windows host before claiming Windows support is validated.
+The repository build system remains the source of truth for Windows and Linux configuration. Windows builds use
+the same `nxrt` sources and the `platform_win32.cpp` backend. A Windows support claim requires a successful
+native Windows build and relevant runtime validation.
 
 ## Tests and checks
 
+Run the focused AETHER groups and relevant runtime regression tests from the configured build directory:
+
 ```bash
-target/engine-build/nxrt-tests/nxrt_tests aether
-target/engine-build/nxrt-tests/nxrt_tests aether_bar
-target/engine-build/nxrt-tests/nxrt_tests aether_bench
-target/engine-build/nxrt-tests/nxrt_tests runtime_e2e
-target/engine-build/nxrt-tests/nxrt_tests svc_fs
-target/engine-build/nxrt-tests/nxrt_platform_selftest
+<build-dir>/nxrt_tests aether
+<build-dir>/nxrt_tests aether_bar
+<build-dir>/nxrt_tests aether_bench
+<build-dir>/nxrt_tests runtime_e2e
+<build-dir>/nxrt_tests svc_fs
+<build-dir>/nxrt_platform_selftest
 ```
 
 Benchmark JSON:
 
 ```bash
-NXRT_AETHER_BENCH_JSON="$PWD/target/tmp/aether_bench_report.json" \
-  target/engine-build/nxrt-tests/nxrt_tests aether_bench
+NXRT_AETHER_BENCH_JSON=/path/to/aether_bench_report.json \
+  <build-dir>/nxrt_tests aether_bench
 ```
 
 What the tests cover:
