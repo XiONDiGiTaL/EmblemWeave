@@ -69,6 +69,8 @@ The feature branch's temporary workspace files (`.github/workflows/workspace-tas
 6. Pushed the feature branch as a fast-forward (`c49dada1..8ddd5adb`); no force-push or history rewrite was used.
 7. GitHub then reported PR #183 as `MERGEABLE` (`mergeable: true`) with head `8ddd5adb`.
 
+Commit identity note: the account-level policy for this work requires all commits to use `XiONDiGiTaL <53795273+XiONDiGiTaL@users.noreply.github.com>`, the configured Git identity and GitHub-associated email. The reconciliation and report commits therefore use `XiONDiGiTaL` rather than the literal author name `xiondigital` stated in task section 10. No AI attribution, co-author, or generated-by trailers were added.
+
 ## 6. PRØTOCOL action revision verified
 
 - The feature branch's original reference `050fe5ccf6497a195560b876d85d6e31921522c8` exists in the canonical Protocol repository and is an ancestor of Protocol `main`. It contains `src/action.ts`, `src/push.ts`, `src/push-report.ts`, `templates/protocol.yml`, `templates/protocol-push.yml`, `test/push-flow.test.ts`, and the push-analysis implementation.
@@ -87,12 +89,14 @@ The feature branch's temporary workspace files (`.github/workflows/workspace-tas
 | `git diff --stat 30d3acf..4cbec55` | Empty; merge tree equals pre-merge `main` tree |
 | Live PRØTOCOL review on reconciled PR head `8ddd5adb` | Run `50724490929` success; review job success; action downloaded pin `108f3744`; log `Reviewing XiONDiGiTaL/EmblemWeave#183 at 8ddd5ad (0 changed file(s))`; `Review posted: 0 open, 0 new/regression, 0 resolved, 0 inline comment(s), check=success` |
 | Live PRØTOCOL push analysis on merge commit `4cbec55` | Run `50724592542` success; `push` job success; downloaded pin `108f3744`; inputs `mode: push`, `config_path: .github/protocol.yml`, `force: false`; log `Push analysis 30d3acf..4cbec55: 0 open (0 confirmed, 0 advisory), 0 resolved, complete=true, check=success` |
+| Live PRØTOCOL push analysis on merge-report commit `2fd16c17` | Run `50724976761` success; `push` job success; check `156525675170` neutral/incomplete (1/1 docs file analyzed, AI unavailable, 0 open findings) |
 
 Check-run evidence:
 
 - PR review check `PRØTOCOL / Review` ID `156524112906` attached to `8ddd5adb12d3e47e0c596e5965eb6a13bcad822d`, conclusion `success`, summary `Reviewed 8ddd5ad. Open: 0 (critical 0, high 0, medium 0, low 0). Check threshold: high.`
 - Review record `6434643019` by `github-actions[bot]`, state `COMMENTED`, commit `8ddd5adb`, submitted `2026-12-21T03:56:00Z`. Existing PRØTOCOL summary comment `7900488649` was updated at `2026-12-21T03:56:01Z` to review run 2.
 - Push check `PRØTOCOL / Push Analysis` ID `156524608151` attached to `4cbec55bfb52d667d0634bf9250c1637bae4616a`, conclusion `success`, title `0 open finding(s): 0 confirmed, 0 advisory`, summary reports range `30d3acf..4cbec55`, 6 commits, 0/0 files analyzed, completeness `complete`. This empty-range push check is a workflow check only; it is not a substitute for code tests.
+- Push check `PRØTOCOL / Push Analysis` ID `156525675170` attached to `2fd16c1754935c3a8051d3e77464b4290b6944b6`, conclusion `neutral`, title `0 open finding(s): 0 confirmed, 0 advisory`, summary reports range `4cbec55..2fd16c1`, 1 commit, 1/1 files analyzed, 0 open findings, AI unavailable, completeness `incomplete`. This is a docs-only report commit check.
 
 ## 8. Security and workflow validation
 
@@ -109,6 +113,8 @@ Check-run evidence:
 - `.github/protocol.yml` has a single `push_analysis` block scoped to `XiONDiGiTaL/EmblemWeave` and `main`, with duplicate suppression, annotation limit, and `reanalysis: version_change`. `pull_requests.ai.operations.push.enabled` remains `true`.
 
 ## 9. Final merge commit SHA
+
+**Merge strategy:** merge commit (`merge_method: merge`) was used. The repository permits merge, squash, and rebase. Because the reconciled PR had zero file changes against `main`, a merge commit records the confirmed PR integration and preserves both parents (`30d3acf5` and `8ddd5adb`) without relying on a zero-diff squash or rebase.
 
 GitHub merge API returned:
 
@@ -137,12 +143,12 @@ Only after the merge and all main-branch checks succeeded:
 - GitHub API `GET repos/XiONDiGiTaL/EmblemWeave/branches/feature%2Fprotocol-push-analysis` returned HTTP 404 `Branch not found`.
 - Removed local worktree `target/pr183-worktree` and deleted local branch `feature/protocol-push-analysis` (was `8ddd5adb`).
 - Fast-forwarded local `main` from `30d3acf5` to `4cbec55b`; existing uncommitted LLVM workflow files and the three preserved untracked files remain untouched.
-- Remote branch `pr-183` and all unrelated branches were not deleted. `main` was not deleted.
+- No other branch was targeted, modified, or deleted during this task; `main` was not deleted.
 
 ## 12. Remaining limitations
 
 - **PR #183 merged with zero file changes.** `main` already contained a newer implementation of the feature branch's intended changes, so the reconciliation commit and merged tree intentionally match `main`. The merge commit preserves the feature branch history and the confirmed PR merge, but no additional feature code was introduced.
 - **Codex P2 concurrency suggestion was not changed.** A review comment on the old feature head said GitHub can replace one pending workflow run when multiple pushes arrive during an active run even with `cancel-in-progress: false`. The merged workflow keeps the existing non-cancelling concurrency configuration (`protocol-push-${{ github.ref }}` and the top-level group); the repository has no branch rule requiring this suggestion, and the PR merged after a successful PRØTOCOL review. This remains a possible future hardening item.
 - **Feature-head CI checks were still running at merge time.** There were no required checks or branch rules, and the merged tree is identical to the pre-merge `main` tree. The push analysis for the merge commit completed successfully with an empty comparison (`0/0` files), so that check is not evidence of new code behavior.
-- **The merge report is a follow-up documentation commit on `main`.** The merge commit itself contains only the reconciled code tree; this report is committed after the merge and branch deletion so it can record the final merge SHA and deletion confirmation.
+- **The merge report is a follow-up documentation commit on `main`.** The merge commit itself contains only the reconciled code tree; this report was first added at `2fd16c17` after the merge and branch deletion, then refined after the single audit to correct wording and record the author-identity exception. It also produced a neutral/incomplete push check with 0 open findings over 1/1 docs file because no AI provider key is configured.
 - **Local uncommitted work is preserved.** The existing `.github/dependabot.yml` and `.github/workflows/engine-windows.yml` modifications, untracked `.github/actions/`, and the three preserved untracked files were not staged, changed, or committed.
