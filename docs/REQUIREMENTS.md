@@ -2,7 +2,7 @@
 
 | Component | Requirement |
 | --- | --- |
-| Operating system | Windows 10 or 11, 64-bit |
+| Operating system | Windows 10/11 x86-64 or Linux x86-64. macOS is unsupported. Native Linux support remains experimental; see [platform status](PLATFORMS.md). |
 | Graphics | A GPU with a Vulkan 1.3 driver. Upscalers are optional and need their vendor files (see [Upscaling](USAGE.md#upscaling)) |
 | Processor | x86-64 with SSE4.2, POPCNT and CMPXCHG16B: Intel Nehalem (2008) or AMD Bulldozer (2011) and newer. FMA3 + AVX (Intel Haswell 2013, AMD Piledriver 2012) get the faster build |
 | Memory | 8 GB minimum, 16 GB recommended |
@@ -18,10 +18,10 @@ missing features in `fefw_fatal.txt` instead of an illegal-instruction crash. Th
 detected instruction sets and the target the next build will use.
 
 On Windows, EmblemWeave downloads and verifies LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives
-itself when the PC has no usable copy. You do not need to install those tools by hand. Visual Studio C++ Build Tools and
-the Windows SDK remain external requirements, because their headers and libraries are Microsoft's. The table below is
-the detection matrix; the launcher checks every row with the same detection the build uses and names each missing item
-with an actionable next step (or a winget command as a fallback when a managed download is unavailable).
+when the PC has no usable copy. Visual Studio C++ Build Tools and the Windows SDK remain external requirements. The
+dependency table below is the Windows detection matrix; it does not apply to Linux. On Linux, the Requirements page
+checks the native clang/CMake/Ninja/Python toolchain and manages supported user-local and system dependencies through
+the distribution package manager. See [Linux build requirements](LINUX_BUILD.md).
 
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
@@ -43,11 +43,10 @@ with an actionable next step (or a winget command as a fallback when a managed d
 | C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.` |
 <!-- requirements:end -->
 
-The .NET 10 SDK is **not** needed: the release zip carries the shader translator published with its own runtime, so the
-shader step runs on a PC with no .NET at all. The same sources also publish for Linux
-(`EmblemWeave-vX.Y.Z-shader-translator-linux-x64.tar.gz`), and the build looks for the translator under
-`tools/shaders/prebuilt/<platform>/`, so a Linux build picks the ELF binary on its own. For a Steam Deck, build on Windows
-and run the result under Proton: [STEAMDECK.md](STEAMDECK.md) has the steps, the prefix paths and the `fefw.ini`
-edits.
+The .NET 10 SDK is **not** needed for normal packaged use: release packages carry the shader translator published
+with its own runtime. The native Linux build uses the Linux ELF translator from `tools/shaders/prebuilt/<platform>/`
+or publishes it from source when needed. A Steam Deck can use the native Linux package, but physical Deck hardware
+and Gaming Mode remain unvalidated; the Windows-through-Proton route is optional compatibility mode, not a
+requirement. See [Steam Deck guidance](STEAMDECK.md).
 
 To build the launcher from source you also need the tools listed in [Building from source](BUILDING.md#building-from-source).
