@@ -304,8 +304,10 @@ These are visible limitations, not hidden toggles:
 Cheat addresses are live-process values found by the scanner, not hard-coded
 Fortune's Weave build offsets. The scan is limited to the current process and
 is re-run by the user; no Three Houses address or structure is used. The
-Windows build is the only one that can read or write the game process. Linux
-returns a disconnected result.
+Windows reads and writes the game process through Win32 process APIs. Native Linux uses `/proc/<pid>/mem` for memory
+access and `/proc/<pid>/maps` for mapped-region discovery. Linux access is subject to the host's ptrace policy and
+process permissions; a denied access must be reported rather than bypassed. The optional supervised Find Units helper
+is Windows-specific, so its timeout/isolation behavior should not be assumed to be identical on Linux.
 
 ## Related GitHub Issues and Verification
 
