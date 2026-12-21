@@ -13,7 +13,7 @@ index all name the same version. Run without `--version`, it checks that the pub
 version bump and the site stamp are therefore checked together instead of being discovered after the zip is published.
 
 An unpublished candidate can be packed without flipping the public pointers:
-`tools/package_release.ps1 -Candidate`. Its check requires the public 0.1.42 pointers to remain agreed, the candidate
+`tools/package_release.ps1 -Candidate`. Its check requires the public 0.1.47 pointers to remain agreed, the candidate
 changelog and index row to exist, and the site's download button to stay on the always-valid releases page. The
 resulting `manifest.json` records `candidate: true`; it is not a publication step and must not be uploaded as a public
 release until the publication checklist flips the pointers.
@@ -131,20 +131,21 @@ the asset into `engine/fefw-recomp/tools/shaders/prebuilt/` is all a Linux build
 Ubuntu runner by `.github/workflows/release.yml`, so the executable bit is recorded and checked by
 `tools/verify_archive.py`; if a copy somehow loses it, `chmod +x linux-x64/spirv_harness`.
 
-## The Linux launcher
+## Linux packages
 
-`EmblemWeave-vX.Y.Z-linux-x64-launcher.tar.gz` holds the native Linux launcher, the `docs/` folder, the upscaler
-presets and `README-LINUX.txt`. The name ends in `-launcher` because that is all it is: the game engine is the
-Windows build and no Linux runner can compile it, so the archive carries no `fefw.exe` and cannot play on its own.
-**Play** reports that the game is not built until an engine built on Windows is copied into
-`engine/fefw-recomp/game-build/fefw/build/release` inside the extracted folder. The release notes open the same way,
-so the asset is not mistaken for a playable Linux package.
+There are two different Linux artifacts:
 
-A build beside a local engine can be packaged with `tools/package_linux.py --engine …`; that archive is the larger,
-playable one, and it is not what CI publishes. CI has no Windows toolchain, so the asset it attaches is always the
-launcher-only form.
+- **Native game package:** `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` includes the native Linux launcher and the built
+  `fefw` ELF engine, shader tools and runtime assets. This is the playable Linux package. Stable 0.1.47 and the
+  0.1.48-beta.1 prerelease were published in this form (the beta also has an AppImage).
+- **Launcher-only CI artifact:** `EmblemWeave-vX.Y.Z-linux-x64-launcher.tar.gz` contains the launcher, docs and
+  presets, but no game engine. It is a CI/package-verification artifact, not the published Linux game download.
 
-That playable archive carries the shader tools beside the engine: `tools/shaders/ampere/extract_corpus.py`, the cache
+The public CI runner cannot build the native game engine because it has no user-supplied game dump, lifted modules or
+translated shader cache. A machine with those inputs creates the playable package with
+`tools/package_linux.py --native --engine …`.
+
+The native package carries the shader tools beside the engine: `tools/shaders/ampere/extract_corpus.py`, the cache
 validator, the published `linux-x64/spirv_harness` with its notices, and `recomp/requirements-player.txt`. It does not
 carry the recompiler, so **Build the game** there translates the dump's shaders into `work/shaders/spirv` and writes the
 run configuration, and reports the five compiling stages as skipped. `EmblemWeave --build-shaders` runs the same job
@@ -239,14 +240,14 @@ from re-packing the folder on Windows with a tool that writes backslashes (Windo
 does; `pwsh` 7 and Explorer do not). If you see it, check the archive's `sha256` against the release notes - if it differs,
 you are extracting a re-zipped copy, not the download.
 
-The release workflow builds both archives, then verifies the zip's paths and required engine files and the tarball's
-executable bit before it publishes anything. It also configures the extracted engine on the Windows runner, which is the
-step a missing source folder kills. The `--shader-translator-linux-x64.tar.gz` asset is built on Ubuntu, so its mode
-comes from Linux rather than a Windows zip writer.
+The Windows release workflow builds and verifies the Windows zip on its Windows runner. The native Linux archive is
+built from a machine with the user's game data and published with its Linux manifest; the launcher-only Linux artifact
+is used for CI checks. The standalone Linux shader-translator asset is built on Ubuntu, so its executable mode is
+preserved by the Linux archive writer.
 
-The `.exe` inside is a Windows program: it runs under Wine or Proton, not natively, and the launcher's build step installs
-its tools with `winget` and runs PowerShell scripts, so it expects Windows. [STEAMDECK.md](STEAMDECK.md) is the Proton
-route step by step: add the launcher as a non-Steam game, find the prefix, and re-point `fefw.ini`.
+The `.exe` in the Windows package is a Windows program and runs natively on Windows or through Wine/Proton. The Linux
+package contains a native ELF launcher and engine and does not need Wine or Proton. The optional Windows-engine
+compatibility route is documented in [STEAMDECK.md](STEAMDECK.md).
 
 ## Verifying a download
 
