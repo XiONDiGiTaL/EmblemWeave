@@ -9,7 +9,7 @@ The integration has two files:
 
 ## Action pin
 
-The workflow uses the full commit SHA `108f3744e00a551de1558d8a827dd00315d30737` from Protocol's `main` branch. That commit includes the PR reaction settings, free-provider selection, native push analysis, pull-request routing and check-run permission tests, corrected workflow troubleshooting guidance, and the combined workflow template used by `.github/protocol.yml`. The `v1` tag is older and does not include those features.
+The workflow uses the full commit SHA `4ccfb5c34d1e7d49ef18ca0c4c14dc90a24276f7` from Protocol's `main` branch. That commit includes API-only reviews for pull requests from any source repository, the six `pull_request_target` review events, `passed`, `failed`, `blocked` and `incomplete` review outcomes, draft-aware review history, validation and revalidation before writes, blocked and incomplete reporting for read failures, the PR reaction settings, free-provider selection, native push analysis, and the combined workflow template used by `.github/protocol.yml`. The `v1` tag is older and does not include those features.
 
 To update Protocol, inspect the new Protocol commit and its tests, change the pinned SHA in all four jobs in `.github/workflows/protocol.yml`, and run the checks in [Safe testing](#safe-testing). Do not replace the SHA with a moving branch or tag.
 
@@ -17,23 +17,76 @@ To update Protocol, inspect the new Protocol commit and its tests, change the pi
 
 | Event | Workflow / job | What it does |
 | --- | --- | --- |
-| `pull_request` `opened`, `reopened`, `synchronize`, `ready_for_review` | `protocol.yml` / `review` | Reviews same-repository pull requests and new commits. It reads the complete diff and relevant base source. It does not check out or run pull request code. |
+| `pull_request_target` `opened`, `reopened`, `synchronize`, `ready_for_review`, `converted_to_draft`, `review_requested` | `protocol.yml` / `review` | Reviews every pull request whose base repository is EmblemWeave, including internal branches, fork pull requests, external head repositories and drafts. It loads configuration from the base commit and reads the diff and relevant head source through the GitHub API. It does not check out or run pull request code. Draft pull requests are reviewed but never approved. |
 | `issues` `opened` | `protocol.yml` / `issues` | Classifies only the new issue and applies existing repository labels. It does not edit, comment on, or close issues. |
 | Weekly `schedule`, or manual `workflow_dispatch` with mode `intelligence` | `protocol.yml` / `intelligence` | Writes the repository report and uploads it as the `protocol-intelligence-report` artifact. It does not publish a report issue. |
 | `workflow_dispatch` with mode `review` and `pr_number` | `protocol.yml` / `review` | Reviews the selected pull request. Use `force` to review the same commit again. |
 | `push` to `main` | `protocol.yml` / `push` | Analyzes the pushed commit range through the GitHub API and reports one commit check run named `PRØTOCOL / Push Analysis`. It does not check out the commit or run repository scripts, builds, dependencies, or tests. |
 
-The `push` job has its own `protocol-push-${{ github.ref }}` concurrency group, so a new push waits instead of cancelling an active push analysis. The workflow also has a top-level concurrency group for pull request, issue, schedule, and manual runs; none of these groups cancels an in-progress run.
+The workflow has a top-level concurrency group with `cancel-in-progress: false` and `queue: max` for all events, including `push`. The `push` job also has its own `protocol-push-${{ github.ref }}` concurrency group with `cancel-in-progress: false` and `queue: max`. A new push waits instead of cancelling an active push analysis, and pending push analyses are queued instead of replacing each other (up to GitHub's limit of 100 pending runs per group). None of the concurrency groups cancels an in-progress run. The review job uses the top-level queued group without a separate cancelling review group, so repeated review events wait in order. Protocol revalidates the head SHA and draft state before every write and skips stale results.
 
-The review job guard requires `github.event.pull_request.head.repo.full_name == github.repository`, so automatic review skips fork pull requests. The workflow uses `pull_request`, not `pull_request_target`. EmblemWeave is public and its Actions policy does not allow a trusted `pull_request_target` fork lane, and fork code must never run with repository secrets or a privileged write token. GitHub may also hold a fork pull request workflow as `action_required` until a maintainer approves it; after approval, the automatic `review` job still skips the fork. A maintainer can review a fork pull request manually after checking that it is appropriate to review:
+## Pull request eligibility and Actions policy
+
+Every pull request that targets `XiONDiGiTaL/EmblemWeave` is eligible for automatic review. The workflow has no head-repository guard and no same-repository guard, so internal branches, fork pull requests, external head repositories, first-time contributors, drafts, reopened pull requests, force pushes and updated commits use the same review pipeline. Eligibility is based only on the fetched pull request's base repository.
+
+The review job runs on `pull_request_target` for the six supported review events. The action validates the event and the fetched pull request snapshot, loads `.github/protocol.yml` from the base commit, and fetches head content from the recorded head SHA through the GitHub API. It never checks out or executes pull request code. It revalidates the head SHA and draft state before every write, so results from a stale or changed pull request are not published. Changes to workflows, actions, Protocol configuration, dependency manifests and scripts in the head are listed as security-sensitive for human review.
+
+GitHub public repositories block `pull_request_target` by default since December 2, 2026. Before automatic reviews can run, a repository administrator must create a narrowly scoped Actions event policy that targets `.github/workflows/protocol.yml` and allows `pull_request_target`. Without that policy, GitHub fails the run before any job starts with `startup_failure` and no logs.
+
+An event policy is an allowlist for the targeted workflow file. Because `.github/workflows/protocol.yml` also runs on `push`, `issues`, `schedule` and `workflow_dispatch`, the policy must allow all five events. Restricting this file to `pull_request_target` alone would block push analysis, issue classification, scheduled intelligence and manual runs. The policy example in this repository therefore lists every event in the workflow trigger list; update both lists together when a trigger changes.
+
+To create the policy in GitHub, open Settings > Actions > Policies, create an Active policy for the workflow path `.github/workflows/protocol.yml`, and allow all five events under restricted events. Or use the REST API with repository administration permission:
+
+```bash
+cat > protocol-policy.json <<'EOF'
+{
+  "name": "Allow pull_request_target for PRØTOCOL review",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [".github/workflows/protocol.yml"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {
+        "allowed_events": ["pull_request_target", "push", "issues", "schedule", "workflow_dispatch"]
+      }
+    }
+  ]
+}
+EOF
+
+gh api -X POST repos/XiONDiGiTaL/EmblemWeave/actions/policies \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2026-03-10" \
+  --input protocol-policy.json
+```
+
+Scope the policy to this workflow file only and list every event the file uses so other workflows remain protected by the default block. The review job must keep running the action from its pinned commit SHA from the base workflow, without `actions/checkout` or shell commands. Pass secrets only to the PRØTOCOL action step. PRØTOCOL reads configuration from the base commit and sends only bounded, redacted diff and context excerpts to AI providers; it never sends the GitHub token to an AI provider.
+
+If the repository cannot use `pull_request_target`, maintainers can review any pull request manually through `workflow_dispatch`:
 
 ```text
 gh workflow run protocol.yml --repo XiONDiGiTaL/EmblemWeave -f mode=review -f pr_number=<number> -f force=false
 ```
 
-A pull request with merge conflicts has no GitHub merge ref, so GitHub cannot start its `pull_request` workflows. Resolve the conflicts and push a new commit before expecting automatic review.
+A pull request whose head repository is deleted or inaccessible is reported as blocked or incomplete instead of passing. Unsupported pull request actions, such as `closed`, are skipped by the action even if a caller subscribes to them.
 
-The review job posts structured findings and one summary comment. Clean reviews get the `white_check_mark` approval setting (shown as ✅ in the summary) and reviews needing changes get the `x` denial setting (shown as ❌). GitHub has no native checkmark or X reaction, so Protocol maps these settings to its supported reaction contents and shows the exact badges in the summary. The review decision mode is `comment_only`; Protocol does not approve, request changes, or merge pull requests automatically. New commits trigger a new review for the new head SHA; a repeated event for the same commit is skipped unless `force` is set.
+## Review outcomes and comments
+
+The review job posts structured findings and one summary comment. Each review reports one outcome:
+
+- `passed`: all configured required checks ran and no finding met the failure threshold. A clean review is not an approval and does not prove that unexecuted repository tests passed.
+- `failed`: at least one confirmed finding met `fail_check_on`.
+- `blocked`: missing head content, a permission limit or another environmental limit prevented required analysis. The check conclusion is neutral and the summary explains the limit.
+- `incomplete`: analysis limits, tool failures or an unavailable enabled AI provider left analysis incomplete. The check conclusion is neutral and the summary explains what was not verified.
+
+The action output `analysis_complete` is false for blocked, incomplete and skipped analysis. If a finding fails the check while blocked or incomplete inputs remain, the analysis stays incomplete. A blocked or incomplete review never means the pull request is clean.
+
+Clean reviews get the `white_check_mark` approval setting (shown as ✅ in the summary) and reviews needing changes get the `x` denial setting (shown as ❌). GitHub has no native checkmark or X reaction, so Protocol maps these settings to its supported reaction contents and shows the exact badges in the summary. The review decision mode is `comment_only`; Protocol does not approve, request changes, or merge pull requests automatically. Draft pull requests are never approved. A new head SHA triggers a new review; `converted_to_draft` and `ready_for_review` trigger a fresh evaluation when the draft state changes. A repeated event for the same commit and draft state is skipped unless `force` is set. Before any write, Protocol re-fetches the pull request and skips publication if the head SHA or draft state changed during analysis.
 
 Issue classification is limited to newly opened issues. Existing-issue modify, backfill, and reclassify are disabled. Comments are disabled, missing labels are never created, and configured labels reuse the existing repository labels `crash`, `bug`, `graphics`, `performance`, `audio`, `build`, `cinematics`, and `update`. Multiple matching labels are allowed. Issue reactions are disabled.
 
@@ -69,13 +122,15 @@ Add any needed provider key as a repository or organization secret in GitHub Act
 - `PROTOCOL_AI_API_KEY`: optional custom-provider key.
 - `AI_API_KEY`: optional first-provider key passed to the action input.
 
-`github.token` is passed as the action's GitHub token and is never sent to an AI provider. Protocol uses free-only inference and falls back when a provider is missing or fails.
+`github.token` is passed as the action's GitHub token and is never sent to an AI provider. Protocol uses free-only inference and falls back when a provider is missing or fails. The review job does not check out or execute pull request code, so pull request code never receives these secrets.
 
 Deterministic checks, secret scanning, and repository intelligence still run without an AI key. Issue classification needs at least one configured provider key; if no provider is available, Protocol applies no labels. The issue job has no write path for closing or commenting on issues. Push analysis still runs deterministic and advisory scanners without an AI key and marks AI analysis unavailable in the check report.
 
 ## Duplicate and failure behavior
 
-Protocol is safe to run again: reviews skip an already-reviewed head commit unless `force` is set, summary comments are reused, findings are fingerprinted, labels already applied are skipped, and PR reactions replace only Protocol's previous reactions. Issue classification may re-run on a repeated event when no state is available, but label and reaction writes are idempotent and missing labels are not created.
+Protocol is safe to run again: reviews skip an already-reviewed head commit unless the draft state changed or `force` is set, summary comments are reused, findings are fingerprinted, labels already applied are skipped, and PR reactions replace only Protocol's previous reactions. Issue classification may re-run on a repeated event when no state is available, but label and reaction writes are idempotent and missing labels are not created.
+
+Review history, commit-context, existing-check and base-tree read failures mark a review incomplete instead of crashing or silently passing. Changed-file list failures produce a blocked review. If the pull request cannot be revalidated, or its head SHA or draft state changes during analysis, publication is skipped.
 
 Push analysis uses a stable external ID based on repository, branch, pushed commit, and analysis version, and carries forward open findings through a marker in the previous push check run. `reanalysis: version_change` updates an existing check run for the same version instead of creating duplicates. `duplicate_suppression` limits repeated annotations for already-open findings.
 
@@ -86,7 +141,7 @@ Protocol handles GitHub rate limits, permission errors, malformed responses, and
 Use these commands to inspect workflow and check-run results:
 
 ```text
-gh run list --repo XiONDiGiTaL/EmblemWeave --workflow protocol.yml --event pull_request
+gh run list --repo XiONDiGiTaL/EmblemWeave --workflow protocol.yml --event pull_request_target
 gh run list --repo XiONDiGiTaL/EmblemWeave --workflow protocol.yml --event push
 gh run view <run-id> --repo XiONDiGiTaL/EmblemWeave --log
 gh api repos/XiONDiGiTaL/EmblemWeave/commits/<sha>/check-runs
@@ -94,9 +149,11 @@ gh api repos/XiONDiGiTaL/EmblemWeave/commits/<sha>/check-runs
 
 Common diagnoses:
 
-- No workflow run for a pull request: the event type is not subscribed, the pull request conflicts with `main`, or the fork run is held for approval or blocked by repository policy.
-- Run conclusion `action_required` or failure with zero jobs: a fork workflow was not approved, or GitHub rejected the run before starting jobs. Use the manual review command for an approved fork pull request; do not enable `pull_request_target` without an explicit narrow Actions event policy and security review.
-- Review job skipped or review skipped: the PR is from a fork, the head commit already has a Protocol review, or the workflow was dispatched without `pr_number`. Use `force: true` to re-review the same commit.
+- No workflow run for a pull request: the event type is not subscribed, the pull request targets another repository, or repository policy blocks the event.
+- Run conclusion `startup_failure` or failure with zero jobs: GitHub blocked `pull_request_target` before any job started. Confirm the Actions event policy allows `pull_request_target` for `.github/workflows/protocol.yml` only. If policy cannot allow it, use the manual review command above. Do not disable unrelated protections or add `actions/checkout`.
+- Run conclusion `action_required`: GitHub held the workflow for approval under repository policy.
+- Review job skipped or review skipped: the head commit and draft state already have a Protocol review, the draft state did not change, or the workflow was dispatched without `pr_number`. Use `force: true` to re-review the same commit.
+- Review summary says blocked or incomplete: read the listed limits. Missing head content or a permission limit gives `blocked`; tool failures, analysis limits or an unavailable enabled AI provider give `incomplete`. A neutrally concluded check is not a clean review.
 - Push analysis missing, neutral, or incomplete: confirm the push targets `main`, check that `.github/protocol.yml` on the pushed commit contains `push_analysis` for this repository and branch, and inspect the check-run output. Missing Semgrep or AI keys causes an incomplete or neutral result, not a clean result.
 - `checks: write` or HTTP 403: confirm the job permissions and repository Actions policy allow the workflow token to create checks. The action logs the API method and path without logging tokens.
 
@@ -108,7 +165,7 @@ Run the repository integration checks from the repository root:
 python -m unittest tools.test_protocol_integration -v
 ```
 
-The test uses only the Python standard library. It checks the pinned action SHA in `.github/workflows/protocol.yml`, triggers including `push` to `main`, four jobs, least-privilege permissions, push concurrency, required labels, reactions, push-analysis configuration, duplicate protection, and the absence of issue comment or close paths and checkout steps in the integration files.
+The test and its local workflow simulator use only the Python standard library. The simulator evaluates the workflow's event triggers, job conditions, action input wiring and secret environment against synthetic GitHub event payloads, including draft, fork, deleted-fork-head and manual `workflow_dispatch` events. It does not run the external Protocol action. The check also verifies the pinned action SHA in `.github/workflows/protocol.yml`, the six `pull_request_target` review events, triggers including `push` to `main`, four jobs, least-privilege permissions, push and workflow concurrency including `queue: max`, required labels, reactions, push-analysis configuration, and the absence of issue comment or close paths and checkout steps in the integration files.
 
 For the Protocol action's own behavior tests, clone Protocol and run its test suite in a temporary checkout:
 
@@ -117,10 +174,10 @@ npm ci
 npm test
 ```
 
-Test workflow changes in a fork or a temporary repository with test issues, pull requests, and a push to the analyzed branch before enabling them here. Check that a test issue receives labels but no comment or state change, that a test PR receives one summary comment without an automatic merge, and that a test push creates or updates one `PRØTOCOL / Push Analysis` check run without checking out code. For manual validation without a dummy pull request, use:
+Test workflow changes in a fork or a temporary repository with test issues, pull requests, and a push to the analyzed branch before enabling them here. Include a pull request from a fork or an external head repository and a draft pull request. Check that a test issue receives labels but no comment or state change, that a test PR receives one summary comment without an automatic merge, and that a test push creates or updates one `PRØTOCOL / Push Analysis` check run without checking out code. For a public repository, verify the Actions event policy allows `pull_request_target` for the review workflow file before expecting automatic reviews. For manual validation without a dummy pull request, use:
 
 ```text
 gh workflow run protocol.yml --repo XiONDiGiTaL/EmblemWeave -f mode=review -f pr_number=<number> -f force=false
 ```
 
-Do not add `actions/checkout` to the review or push jobs and do not change the workflow to `pull_request_target` without reviewing the security impact and repository policy.
+Do not add `actions/checkout` or shell commands to the review or push jobs. The review job is safe on `pull_request_target` because the action runs from the pinned commit and inspects head content only through the GitHub API. Any change that checks out or executes pull request code requires a new security review and a narrower policy.

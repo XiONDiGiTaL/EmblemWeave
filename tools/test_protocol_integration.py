@@ -1,23 +1,55 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Validate the Protocol workflows and configuration without network access.
+"""Validate the Protocol workflow and configuration without network access.
 
 Run from the repository root:  python -m unittest tools.test_protocol_integration -v
-The test uses only the Python standard library. It checks the integration
-files, not the live GitHub repository.
+The test and its local workflow simulator use only the Python standard library.
+They evaluate the workflow's event triggers, job conditions, step input wiring
+and secret environment against synthetic GitHub event payloads, in addition to
+checking the integration files. They do not call GitHub or run the live
+workflow or the external Protocol action.
 """
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
+
+try:
+    from tools.workflow_simulator import (
+        TEST_GITHUB_TOKEN,
+        TEST_REPOSITORY,
+        TEST_SECRETS,
+        make_pull_request_event,
+        parse_mapping,
+        run_workflow,
+    )
+except ModuleNotFoundError:  # Allow running this file directly from tools/.
+    from workflow_simulator import (  # type: ignore[no-redef]
+        TEST_GITHUB_TOKEN,
+        TEST_REPOSITORY,
+        TEST_SECRETS,
+        make_pull_request_event,
+        parse_mapping,
+        run_workflow,
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "108f3744e00a551de1558d8a827dd00315d30737"
+PINNED_SHA = "4ccfb5c34d1e7d49ef18ca0c4c14dc90a24276f7"
+SUPPORTED_REVIEW_ACTIONS = (
+    "opened",
+    "reopened",
+    "synchronize",
+    "ready_for_review",
+    "converted_to_draft",
+    "review_requested",
+)
+PROVIDER_ENV_KEYS = ("OPENROUTER_API_KEY", "GROQ_API_KEY", "PROTOCOL_AI_API_KEY")
 EXPECTED_LABELS = {
     "crash",
     "bug",
@@ -30,78 +62,6 @@ EXPECTED_LABELS = {
 }
 
 
-def strip_comment(value: str) -> str:
-    quote = None
-    for i, ch in enumerate(value):
-        if ch in ("'", '"'):
-            if quote is None:
-                quote = ch
-            elif quote == ch:
-                quote = None
-        elif ch == "#" and quote is None and (i == 0 or value[i - 1].isspace()):
-            return value[:i].rstrip()
-    return value.rstrip()
-
-
-def parse_scalar(value: str):
-    value = strip_comment(value).strip()
-    if value == "{}":
-        return {}
-    if value.startswith("[") and value.endswith("]"):
-        inner = value[1:-1].strip()
-        if not inner:
-            return []
-        return [item.strip().strip("'\"") for item in inner.split(",")]
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
-    lowered = value.lower()
-    if lowered == "true":
-        return True
-    if lowered == "false":
-        return False
-    if lowered in ("null", "~"):
-        return None
-    if re.fullmatch(r"-?\d+", value):
-        return int(value)
-    return value
-
-
-def parse_mapping(text: str) -> dict:
-    """Parse the simple YAML mappings used by the Protocol files."""
-    root: dict = {}
-    stack: list[tuple[int, dict]] = [(-1, root)]
-    skip_block_indent: int | None = None
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip(" "))
-        if skip_block_indent is not None:
-            if indent > skip_block_indent:
-                continue
-            skip_block_indent = None
-        content = raw.strip()
-        if content.startswith("- "):
-            continue
-        if ":" not in content:
-            continue
-        key, value = content.split(":", 1)
-        key = key.strip()
-        value = value.strip()
-        while len(stack) > 1 and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        if value == "":
-            child: dict = {}
-            parent[key] = child
-            stack.append((indent, child))
-        elif value.startswith((">", "|")):
-            parent[key] = value
-            skip_block_indent = indent
-        else:
-            parent[key] = parse_scalar(value)
-    return root
-
-
 class ProtocolIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -110,6 +70,69 @@ class ProtocolIntegrationTests(unittest.TestCase):
         cls.doc_text = DOC_PATH.read_text(encoding="utf-8")
         cls.config = parse_mapping(cls.config_text)
         cls.workflow = parse_mapping(cls.workflow_text)
+
+    def assert_only_jobs_ran(self, run: dict, expected_jobs: set[str]) -> None:
+        self.assertTrue(run["triggered"], "workflow did not trigger")
+        active_jobs = {name for name, result in run["jobs"].items() if result["ran"]}
+        self.assertEqual(active_jobs, expected_jobs)
+        self.assertEqual(
+            set(run["jobs"]),
+            {"review", "issues", "intelligence", "push"},
+        )
+
+    def review_step(self, run: dict) -> dict:
+        self.assertTrue(run["triggered"], "workflow did not trigger")
+        self.assertTrue(run["jobs"]["review"]["ran"], "review job did not run")
+        steps = run["jobs"]["review"]["steps"]
+        self.assertEqual(len(steps), 1, steps)
+        return steps[0]
+
+    def action_step(self, run: dict, job_name: str) -> dict:
+        self.assertTrue(run["jobs"][job_name]["ran"], f"{job_name} job did not run")
+        matching = [
+            step
+            for step in run["jobs"][job_name]["steps"]
+            if str(step.get("uses", "")).startswith("XiONDiGiTaL/protocol@")
+        ]
+        self.assertEqual(len(matching), 1, matching)
+        return matching[0]
+
+    def assert_secret_sources(self, step: dict, *, ai_key: bool) -> None:
+        self.assertEqual(step["with_templates"].get("github_token"), "${{ github.token }}")
+        if ai_key:
+            self.assertEqual(
+                step["with_templates"].get("ai_api_key"),
+                "${{ secrets.AI_API_KEY }}",
+            )
+            self.assertEqual(
+                step["env_templates"],
+                {key: "${{ secrets." + key + " }}" for key in PROVIDER_ENV_KEYS},
+            )
+        else:
+            self.assertNotIn("ai_api_key", step["with_templates"])
+            self.assertEqual(step["env_templates"], {})
+
+    def assert_review_step_wiring(
+        self, step: dict, *, pr_number: str = "", force: str = ""
+    ) -> None:
+        self.assertEqual(step["name"], "PRØTOCOL review")
+        self.assertEqual(step["uses"], f"XiONDiGiTaL/protocol@{PINNED_SHA}")
+        self.assertIsNone(step["run"])
+        self.assert_secret_sources(step, ai_key=True)
+        self.assertEqual(
+            step["with"],
+            {
+                "github_token": TEST_GITHUB_TOKEN,
+                "ai_api_key": TEST_SECRETS["AI_API_KEY"],
+                "mode": "review",
+                "pr_number": pr_number,
+                "force": force,
+            },
+        )
+        self.assertEqual(
+            step["env"],
+            {key: TEST_SECRETS[key] for key in PROVIDER_ENV_KEYS},
+        )
 
     def test_action_references_are_immutable_commit_pins(self) -> None:
         uses = re.findall(r"^\s*uses:\s*(\S+)", self.workflow_text, flags=re.M)
@@ -125,46 +148,352 @@ class ProtocolIntegrationTests(unittest.TestCase):
     def test_workflow_triggers_cover_required_events_only(self) -> None:
         triggers = self.workflow["on"]
         self.assertEqual(
-            triggers["pull_request"]["types"],
-            ["opened", "reopened", "synchronize", "ready_for_review"],
+            set(triggers),
+            {"pull_request_target", "push", "issues", "schedule", "workflow_dispatch"},
         )
-        self.assertEqual(triggers["push"], {"branches": ["main"]})
-        self.assertEqual(triggers["issues"]["types"], ["opened"])
-        self.assertIn("schedule", triggers)
-        self.assertIn("workflow_dispatch", triggers)
-        self.assertIn("review", triggers["workflow_dispatch"]["inputs"]["mode"]["options"])
-        self.assertIn("intelligence", triggers["workflow_dispatch"]["inputs"]["mode"]["options"])
+        self.assertNotIn("pull_request", triggers)
+        review_types = triggers["pull_request_target"]["types"]
+        self.assertEqual(set(review_types), set(SUPPORTED_REVIEW_ACTIONS))
+        self.assertEqual(len(review_types), len(set(review_types)))
+        self.assertEqual(set(triggers["push"]["branches"]), {"main"})
+        self.assertEqual(set(triggers["issues"]["types"]), {"opened"})
+        self.assertEqual(triggers["schedule"], [{"cron": "17 6 * * 1"}])
+        dispatch_inputs = triggers["workflow_dispatch"]["inputs"]
+        self.assertEqual(dispatch_inputs["mode"]["type"], "choice")
+        self.assertIs(dispatch_inputs["mode"]["required"], True)
+        self.assertEqual(dispatch_inputs["mode"]["default"], "review")
+        self.assertEqual(set(dispatch_inputs["mode"]["options"]), {"review", "intelligence"})
+        self.assertEqual(dispatch_inputs["pr_number"]["type"], "string")
+        self.assertIs(dispatch_inputs["pr_number"]["required"], False)
+        self.assertEqual(dispatch_inputs["force"]["type"], "boolean")
+        self.assertIs(dispatch_inputs["force"]["default"], False)
 
     def test_workflow_has_review_issues_intelligence_and_push_jobs(self) -> None:
-        self.assertFalse(PUSH_WORKFLOW_PATH.exists(), "push analysis must stay in the single protocol.yml workflow")
+        self.assertFalse(
+            PUSH_WORKFLOW_PATH.exists(),
+            "push analysis must stay in the single protocol.yml workflow",
+        )
         jobs = self.workflow["jobs"]
         self.assertEqual(set(jobs), {"review", "issues", "intelligence", "push"})
         self.assertEqual(jobs["push"]["runs-on"], "ubuntu-latest")
+        for job_name, job in jobs.items():
+            self.assertIsInstance(job.get("steps"), list, job_name)
+            for step in job["steps"]:
+                self.assertIsNone(step.get("run"), job_name)
+                self.assertFalse(
+                    str(step.get("uses", "")).startswith("actions/checkout"),
+                    job_name,
+                )
+
+    def test_review_triggers_on_all_supported_pull_request_events_only(self) -> None:
+        for action in SUPPORTED_REVIEW_ACTIONS:
+            with self.subTest(action=action):
+                run = run_workflow(
+                    self.workflow,
+                    "pull_request_target",
+                    make_pull_request_event(action),
+                )
+                self.assert_only_jobs_ran(run, {"review"})
+                self.assert_review_step_wiring(self.review_step(run))
+        for action in ("closed", "edited", "labeled", "review_submitted"):
+            with self.subTest(unsupported_action=action):
+                run = run_workflow(
+                    self.workflow,
+                    "pull_request_target",
+                    make_pull_request_event(action),
+                )
+                self.assertFalse(run["triggered"])
+                self.assertEqual(run["jobs"], {})
+        run = run_workflow(
+            self.workflow,
+            "pull_request",
+            make_pull_request_event("opened"),
+        )
+        self.assertFalse(run["triggered"])
+
+    def test_review_action_receives_expected_inputs_and_secret_environment(self) -> None:
+        run = run_workflow(
+            self.workflow,
+            "pull_request_target",
+            make_pull_request_event("opened"),
+        )
+        self.assert_only_jobs_ran(run, {"review"})
+        step = self.review_step(run)
+        self.assert_review_step_wiring(step)
+        self.assertNotIn("OPENROUTER_API_KEY", step["with"])
+        self.assertNotIn("github_token", step["env"])
+
+    def test_all_protocol_jobs_wire_token_and_secrets_by_name(self) -> None:
+        review_run = run_workflow(
+            self.workflow,
+            "pull_request_target",
+            make_pull_request_event("opened"),
+        )
+        self.assert_review_step_wiring(self.review_step(review_run))
+
+        issues_run = run_workflow(
+            self.workflow,
+            "issues",
+            {"action": "opened", "issue": {"number": 5}},
+        )
+        self.assert_only_jobs_ran(issues_run, {"issues"})
+        issues_step = self.action_step(issues_run, "issues")
+        self.assertIsNone(issues_step["run"])
+        self.assert_secret_sources(issues_step, ai_key=True)
         self.assertEqual(
-            jobs["push"]["if"],
-            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            issues_step["with"],
+            {
+                "github_token": TEST_GITHUB_TOKEN,
+                "ai_api_key": TEST_SECRETS["AI_API_KEY"],
+                "mode": "issues",
+            },
         )
         self.assertEqual(
-            jobs["push"]["concurrency"],
-            {"group": "protocol-push-${{ github.ref }}", "cancel-in-progress": False},
+            issues_step["env"],
+            {key: TEST_SECRETS[key] for key in PROVIDER_ENV_KEYS},
         )
+
+        # Repository intelligence runs deterministic checks without AI keys, so
+        # only the GitHub token is passed to that action step.
+        intelligence_run = run_workflow(
+            self.workflow,
+            "schedule",
+            {"schedule": "17 6 * * 1"},
+        )
+        self.assert_only_jobs_ran(intelligence_run, {"intelligence"})
+        intelligence_step = self.action_step(intelligence_run, "intelligence")
+        self.assertIsNone(intelligence_step["run"])
+        self.assert_secret_sources(intelligence_step, ai_key=False)
+        self.assertEqual(
+            intelligence_step["with"],
+            {"github_token": TEST_GITHUB_TOKEN, "mode": "intelligence"},
+        )
+        self.assertEqual(intelligence_step["env"], {})
+        intelligence_steps = intelligence_run["jobs"]["intelligence"]["steps"]
+        self.assertEqual(len(intelligence_steps), 2)
+        upload_step = next(
+            step
+            for step in intelligence_steps
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        )
+        self.assertRegex(upload_step["uses"], r"@[0-9a-f]{40}$")
+        self.assertIsNone(upload_step["run"])
+        self.assertEqual(
+            upload_step["with"],
+            {
+                "name": "protocol-intelligence-report",
+                "path": ".protocol-state/protocol-report.md",
+                "if-no-files-found": "warn",
+            },
+        )
+
+        push_run = run_workflow(self.workflow, "push", {"ref": "refs/heads/main"})
+        self.assert_only_jobs_ran(push_run, {"push"})
+        push_step = self.action_step(push_run, "push")
+        self.assertIsNone(push_step["run"])
+        self.assert_secret_sources(push_step, ai_key=True)
+        self.assertEqual(
+            push_step["with"],
+            {
+                "github_token": TEST_GITHUB_TOKEN,
+                "ai_api_key": TEST_SECRETS["AI_API_KEY"],
+                "mode": "push",
+            },
+        )
+        self.assertEqual(
+            push_step["env"],
+            {key: TEST_SECRETS[key] for key in PROVIDER_ENV_KEYS},
+        )
+
+    def test_review_runs_for_draft_and_fork_pull_requests(self) -> None:
+        scenarios = (
+            ("draft opened", "opened", True, TEST_REPOSITORY),
+            ("ready for review", "ready_for_review", False, TEST_REPOSITORY),
+            ("converted to draft", "converted_to_draft", True, TEST_REPOSITORY),
+            ("synchronize while draft", "synchronize", True, TEST_REPOSITORY),
+            ("internal branch", "synchronize", False, TEST_REPOSITORY),
+            ("fork opened", "opened", False, "external-contributor/EmblemWeave"),
+            ("draft fork opened", "opened", True, "external-contributor/EmblemWeave"),
+            ("reopened fork", "reopened", False, "external-contributor/EmblemWeave"),
+            ("deleted fork head repository", "synchronize", False, None),
+        )
+        for label, action, draft, head_repo in scenarios:
+            with self.subTest(scenario=label):
+                payload = make_pull_request_event(action, draft=draft, head_repo=head_repo)
+                self.assertEqual(payload["pull_request"]["draft"], draft)
+                if head_repo is None:
+                    self.assertIsNone(payload["pull_request"]["head"]["repo"])
+                else:
+                    self.assertEqual(
+                        payload["pull_request"]["head"]["repo"]["full_name"],
+                        head_repo,
+                    )
+                run = run_workflow(self.workflow, "pull_request_target", payload)
+                self.assert_only_jobs_ran(run, {"review"})
+                self.assertEqual(
+                    run["context"]["github"]["event"]["pull_request"]["draft"],
+                    draft,
+                )
+                self.assertEqual(
+                    run["context"]["github"]["event"]["pull_request"]["head"]["repo"],
+                    payload["pull_request"]["head"]["repo"],
+                )
+                self.assert_review_step_wiring(self.review_step(run))
+
+    def test_manual_review_dispatch_input_wiring_and_gates(self) -> None:
+        base_payload = {
+            "ref": "refs/heads/main",
+            "repository": {"full_name": TEST_REPOSITORY},
+        }
+        run = run_workflow(
+            self.workflow,
+            "workflow_dispatch",
+            base_payload,
+            inputs={"mode": "review", "pr_number": "42", "force": "false"},
+        )
+        self.assert_only_jobs_ran(run, {"review"})
+        self.assert_review_step_wiring(
+            self.review_step(run),
+            pr_number="42",
+            force="false",
+        )
+        for raw_force, expected_force in (
+            ("true", "true"),
+            (True, "true"),
+            ("false", "false"),
+            (False, "false"),
+        ):
+            with self.subTest(force=raw_force):
+                run = run_workflow(
+                    self.workflow,
+                    "workflow_dispatch",
+                    base_payload,
+                    inputs={
+                        "mode": "review",
+                        "pr_number": "42",
+                        "force": raw_force,
+                    },
+                )
+                self.assert_review_step_wiring(
+                    self.review_step(run),
+                    pr_number="42",
+                    force=expected_force,
+                )
+        payload_with_pull_request = dict(base_payload)
+        payload_with_pull_request["pull_request"] = {"number": 99}
+        run = run_workflow(
+            self.workflow,
+            "workflow_dispatch",
+            payload_with_pull_request,
+            inputs={"mode": "review", "pr_number": "42", "force": "false"},
+        )
+        self.assertEqual(
+            self.review_step(run)["with"]["pr_number"],
+            "42",
+        )
+        run = run_workflow(
+            self.workflow,
+            "workflow_dispatch",
+            base_payload,
+            inputs={"pr_number": "7"},
+        )
+        self.assert_only_jobs_ran(run, {"review"})
+        self.assert_review_step_wiring(
+            self.review_step(run),
+            pr_number="7",
+            force="false",
+        )
+        for missing_pr in (
+            {"mode": "review"},
+            {"mode": "review", "pr_number": ""},
+        ):
+            with self.subTest(inputs=missing_pr):
+                run = run_workflow(
+                    self.workflow,
+                    "workflow_dispatch",
+                    base_payload,
+                    inputs=missing_pr,
+                )
+                self.assert_only_jobs_ran(run, set())
+                self.assertFalse(run["jobs"]["review"]["ran"])
+                self.assertEqual(run["jobs"]["review"]["steps"], [])
+        run = run_workflow(
+            self.workflow,
+            "workflow_dispatch",
+            base_payload,
+            inputs={"mode": "intelligence", "pr_number": "42"},
+        )
+        self.assert_only_jobs_ran(run, {"intelligence"})
+        self.assertFalse(run["jobs"]["review"]["ran"])
+        intelligence_step = self.action_step(run, "intelligence")
+        self.assert_secret_sources(intelligence_step, ai_key=False)
+        self.assertEqual(
+            intelligence_step["with"],
+            {"github_token": TEST_GITHUB_TOKEN, "mode": "intelligence"},
+        )
+        self.assertEqual(len(run["jobs"]["intelligence"]["steps"]), 2)
+
+    def test_review_is_skipped_for_non_review_workflow_events(self) -> None:
+        cases = (
+            ("push main", "push", {"ref": "refs/heads/main"}, "push"),
+            ("schedule", "schedule", {"schedule": "17 6 * * 1"}, "intelligence"),
+            ("issues opened", "issues", {"action": "opened", "issue": {"number": 5}}, "issues"),
+        )
+        for label, event_name, payload, expected_job in cases:
+            with self.subTest(scenario=label):
+                run = run_workflow(self.workflow, event_name, payload)
+                self.assert_only_jobs_ran(run, {expected_job})
+                self.assertFalse(run["jobs"]["review"]["ran"])
+                self.assertEqual(run["jobs"]["review"]["steps"], [])
+        run = run_workflow(self.workflow, "push", {"ref": "refs/heads/feature"})
+        self.assertFalse(run["triggered"])
+        run = run_workflow(
+            self.workflow,
+            "issues",
+            {"action": "closed", "issue": {"number": 5}},
+        )
+        self.assertFalse(run["triggered"])
+
+    def test_actions_policy_example_allows_every_workflow_event(self) -> None:
+        match = re.search(
+            r"cat > protocol-policy\.json <<'EOF'\n(\{.*?\n\})\nEOF",
+            self.doc_text,
+            flags=re.S,
+        )
+        self.assertIsNotNone(match, "documented Actions policy example is missing")
+        policy = json.loads(match.group(1))
+        self.assertEqual(policy["enforcement"], "active")
+        self.assertEqual(
+            policy["conditions"]["workflow_path"],
+            {"include": [".github/workflows/protocol.yml"], "exclude": []},
+        )
+        event_rules = [
+            rule
+            for rule in policy["rules"]
+            if rule["type"] == "restrict_action_events"
+        ]
+        self.assertEqual(len(event_rules), 1)
+        allowed = event_rules[0]["parameters"]["allowed_events"]
+        self.assertEqual(set(allowed), set(self.workflow["on"]))
+        self.assertEqual(len(allowed), len(set(allowed)))
+
+    def test_push_concurrency_queues_pending_analyses(self) -> None:
         self.assertEqual(
             self.workflow["concurrency"],
             {
                 "group": "protocol-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}",
                 "cancel-in-progress": False,
+                "queue": "max",
             },
         )
-        self.assertNotIn("pull_request_target", self.workflow_text)
-        self.assertNotIn("actions/checkout", self.workflow_text)
         self.assertEqual(
-            jobs["issues"]["if"],
-            "github.event_name == 'issues' && github.event.action == 'opened'",
+            self.workflow["jobs"]["push"]["concurrency"],
+            {
+                "group": "protocol-push-${{ github.ref }}",
+                "cancel-in-progress": False,
+                "queue": "max",
+            },
         )
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", self.workflow_text)
-        self.assertIn("github.event.inputs.pr_number != ''", self.workflow_text)
-        self.assertIn("github.event.inputs.mode == 'intelligence'", self.workflow_text)
-        self.assertIn("mode: push", self.workflow_text)
 
     def test_top_level_and_job_permissions_are_least_privilege(self) -> None:
         self.assertEqual(self.workflow["permissions"], {})
@@ -190,7 +519,12 @@ class ProtocolIntegrationTests(unittest.TestCase):
             jobs["push"]["permissions"],
             {"contents": "read", "checks": "write"},
         )
-        for permission in ("contents: write", "actions: write", "id-token: write", "packages: write"):
+        for permission in (
+            "contents: write",
+            "actions: write",
+            "id-token: write",
+            "packages: write",
+        ):
             self.assertNotIn(permission, self.workflow_text)
 
     def test_issue_configuration_never_comments_closes_or_edits_issues(self) -> None:
@@ -208,7 +542,6 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertNotIn("post_comment: true", self.config_text)
         lowered = self.workflow_text.lower()
         for forbidden in (
-            "pull_request_target",
             "gh issue close",
             "gh issue comment",
             "gh issue edit",
@@ -277,7 +610,8 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertEqual(push["check_annotation_limit"], 50)
         self.assertEqual(push["reanalysis"], "version_change")
         self.assertEqual(
-            set(self.config) - {
+            set(self.config)
+            - {
                 "version",
                 "general",
                 "pull_requests",
@@ -290,19 +624,27 @@ class ProtocolIntegrationTests(unittest.TestCase):
             set(),
         )
 
-    def test_token_and_provider_secrets_are_referenced_by_name_only(self) -> None:
-        self.assertIn("github_token: ${{ github.token }}", self.workflow_text)
+    def test_documented_secret_names_and_no_embedded_credentials(self) -> None:
         for name in ("AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "PROTOCOL_AI_API_KEY"):
-            self.assertIn(f"secrets.{name}", self.workflow_text)
             self.assertIn(name, self.doc_text)
         combined = self.workflow_text + self.config_text
-        for pattern in (r"ghp_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"sk-[A-Za-z0-9]{20,}"):
+        for pattern in (
+            r"ghp_[A-Za-z0-9]{20,}",
+            r"github_pat_[A-Za-z0-9_]{20,}",
+            r"sk-[A-Za-z0-9]{20,}",
+        ):
             self.assertIsNone(re.search(pattern, combined))
 
     def test_documentation_covers_operations_and_safe_testing(self) -> None:
         for phrase in (
             PINNED_SHA,
             ".github/workflows/protocol.yml",
+            "pull_request_target",
+            "converted_to_draft",
+            "review_requested",
+            "no head-repository guard",
+            "Actions event policy",
+            "startup_failure",
             "push_analysis",
             "PRØTOCOL / Push Analysis",
             "checks: write",
@@ -310,11 +652,14 @@ class ProtocolIntegrationTests(unittest.TestCase):
             "issues: write",
             "publish_report",
             "python -m unittest tools.test_protocol_integration -v",
+            "workflow simulator",
+            "synthetic GitHub event payloads",
             "does not edit, comment on, or close issues",
             "four jobs",
             "gh workflow run protocol.yml",
             "fork pull requests",
             "protocol-push-${{ github.ref }}",
+            "queue: max",
         ):
             self.assertIn(phrase, self.doc_text)
         self.assertNotIn("protocol-push.yml", self.doc_text)

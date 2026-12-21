@@ -1,11 +1,15 @@
 name: PRØTOCOL
 
 # Protocol is pinned to a commit on its main branch because that commit has
-# the reaction, free-provider and push-analysis support this repository
-# configures. See docs/PROTOCOL.md before changing the pin or permissions.
+# the API-only pull_request_target review for every pull request, reaction,
+# free-provider and push-analysis support this repository configures. See
+# docs/PROTOCOL.md before changing the pin, events or permissions.
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+  # All six supported PR review events. Public repositories need a narrowly
+  # scoped Actions event policy that allows pull_request_target for this
+  # workflow file; see docs/PROTOCOL.md.
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, review_requested]
   push:
     branches: [main]
   issues:
@@ -35,11 +39,12 @@ permissions: {}
 concurrency:
   group: protocol-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   review:
     if: >-
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'pull_request_target' ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'review' && github.event.inputs.pr_number != '')
     runs-on: ubuntu-latest
     permissions:
@@ -49,7 +54,7 @@ jobs:
       checks: write
     steps:
       - name: PRØTOCOL review
-        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
+        uses: XiONDiGiTaL/protocol@4ccfb5c34d1e7d49ef18ca0c4c14dc90a24276f7
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
@@ -70,7 +75,7 @@ jobs:
       issues: write
     steps:
       - name: PRØTOCOL issue classification
-        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
+        uses: XiONDiGiTaL/protocol@4ccfb5c34d1e7d49ef18ca0c4c14dc90a24276f7
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
@@ -91,7 +96,7 @@ jobs:
       issues: read
     steps:
       - name: PRØTOCOL repository intelligence
-        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
+        uses: XiONDiGiTaL/protocol@4ccfb5c34d1e7d49ef18ca0c4c14dc90a24276f7
         with:
           github_token: ${{ github.token }}
           mode: intelligence
@@ -110,12 +115,13 @@ jobs:
     concurrency:
       group: protocol-push-${{ github.ref }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       checks: write
     steps:
       - name: PRØTOCOL push analysis
-        uses: XiONDiGiTaL/protocol@108f3744e00a551de1558d8a827dd00315d30737
+        uses: XiONDiGiTaL/protocol@4ccfb5c34d1e7d49ef18ca0c4c14dc90a24276f7
         with:
           github_token: ${{ github.token }}
           ai_api_key: ${{ secrets.AI_API_KEY }}
