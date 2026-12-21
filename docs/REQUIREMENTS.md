@@ -9,10 +9,10 @@
 | Storage | About 30 GB for the extracted game data, plus space for build output |
 | Game | Your own legally obtained copy of *Fire Emblem: Fortune's Weave* |
 
-The engine builds the game's lifted code for one of two processor targets. The launcher probes the CPU and chooses:
-`fma` (FMA3 + AVX, fused multiply-add for the guest's FMADD/FMLA family) where the processor has it, otherwise `compat`
+The engine builds the game's lifted code for one of three processor targets. The launcher probes the CPU and chooses:
+`v3` (AVX2 + BMI2 + FMA3) on newer processors, `fma` (FMA3 + AVX) where AVX2/BMI2 are unavailable, or `compat`
 (SSE4.2 + POPCNT, with `fma`/`fmaf` as correctly rounded library calls). Sandy Bridge, Ivy Bridge and Xeon E5 v1/v2 fall in
-the second group. A processor without SSE4.2, POPCNT or CMPXCHG16B (Core 2, Phenom II and older) cannot run the game: the
+the `compat` group. A processor without SSE4.2, POPCNT or CMPXCHG16B (Core 2, Phenom II and older) cannot run the game: the
 launcher refuses to build for it, and an existing build moved to such a PC stops with exit code 4 and a message naming the
 missing features in `fefw_fatal.txt` instead of an illegal-instruction crash. The Diagnostics page shows the brand, the
 detected instruction sets and the target the next build will use.
