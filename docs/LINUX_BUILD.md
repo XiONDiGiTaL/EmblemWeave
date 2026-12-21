@@ -128,9 +128,10 @@ configuration does not need X11/Wayland headers. The sink is selected with
 `[audio] channels=2` (or `6`); see the Audio rows of
 [runtime/docs/CONFIG.md](../engine/fefw-recomp/runtime/docs/CONFIG.md). On a
 host with no audio server the engine logs `audio: no audio output device: using
-the null sink (no sound)` and keeps running. Real playback still needs a desktop
-or Deck with a running server; the CI/WSL tests cover the build and this
-fallback, not sound output.
+the null sink (no sound)` and keeps running. Live SDL3 playback was also
+verified during native Arch Linux gameplay at 48 kHz with zero dropped voices
+in the recorded session. Hotplug, surround output and long-session behavior
+remain separate validation tasks.
 
 ### 3.2 Native lifted modules and link check
 
@@ -307,11 +308,10 @@ LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=llvmpipe ./EmblemWeave   # l
 unset WAYLAND_DISPLAY DISPLAY=:0 ./EmblemWeave                              # force X11
 ```
 
-The launch test opened the first window only; it did not click through the UI. On Linux, Game Setup's **Build the
-game** is now offered when the native toolchain and a dump are present; it runs `build_game.sh` and writes a native
-run configuration. A machine without clang/CMake/Ninja/Python gets the install hint from `platform.rs` and can still
-play a shipped `fefw.exe` through Proton. The native build path has been type-checked and unit-tested on Linux, but the
-full GUI build has not been run end-to-end in this workstream.
+This WSLg window smoke test is not a gameplay test. Separately, the native Linux launcher has been exercised on an
+Arch desktop with the user's dump: Build/Play prepared and launched the ELF game, and the session reached opening
+cutscenes, character creator and tutorial battle. A machine without the native build toolchain can still use an
+already packaged native engine; Proton remains an optional, separate Windows-engine compatibility path.
 
 ## 5. Release archive: build, package, verify
 
@@ -323,7 +323,7 @@ cargo build -p emblemweave --release --locked --target x86_64-unknown-linux-gnu
 file target/x86_64-unknown-linux-gnu/release/EmblemWeave
 # ELF 64-bit LSB pie executable, x86-64 ... dynamically linked
 python3 tools/package_linux.py \
-  --version 0.1.43 \
+  --version <version> \
   --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
   --engine /path/to/engine/fefw-recomp \
   --out-dir target/pkg-linux \
@@ -410,5 +410,6 @@ Notes:
 
 No Proton fork, no bundled Wine, no DXVK/VKD3D dependency, no second engine, no launch script that hides a failure.
 The native path builds from the user's dump; no game code, NSO, RomFS or shader corpus is committed or uploaded. The
-remaining runtime gaps (code-mod DLL loading, test tooling, typewriter probe, guest SEH, and real audio-server
-playback) are listed in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
+remaining limitations include third-party Linux code-mod gameplay, broader test-tool coverage, the typewriter probe,
+guest SEH and expanded audio-device validation. Windows DLLs remain unsupported by the native Linux loader; native
+ELF `.so` loading is implemented. See [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
