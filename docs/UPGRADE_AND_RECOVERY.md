@@ -1,8 +1,9 @@
 # Upgrade and recovery
 
-This page describes the updater that exists in `apps/emblemweave/src/updater.rs` and what to do when an update, a manual
-overlay or an interrupted download leaves a mixed install. It is deliberately conservative: diagnose first, preserve
-user data, and use the release manifest to prove what is missing or changed.
+This page describes the Windows updater path in `apps/emblemweave/src/updater.rs` and what to do when a Windows
+update, manual overlay or interrupted download leaves a mixed install. Linux uses its native package and
+`release-manifest-linux.json` flow; do not apply the Windows zip and `curl.exe` steps below to a Linux install.
+The recovery approach is the same: diagnose first, preserve user data, and verify the matching platform manifest.
 
 ## What the updater does
 
@@ -61,8 +62,7 @@ for that case.
 
 ## RecompLauncher-managed storage
 
-When `RECOMPLAUNCHER_DATA` is set, the launcher uses that folder for settings, saves and logs, and from the unreleased
-0.1.47 build for build output too. The updater still replaces only launcher, docs and engine sources; it does not move,
+When `RECOMPLAUNCHER_DATA` is set, the launcher uses that folder for settings, saves and logs, and from 0.1.47 and later for build output too. The updater still replaces only launcher, docs and engine sources; it does not move,
 copy or delete the launcher's `{data}` folder.
 
 A save made before this change remains in `%APPDATA%\EmblemWeave\save` or `data\save` beside the old executable. It is
