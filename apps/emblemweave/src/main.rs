@@ -277,6 +277,11 @@ pub struct App {
     build_on_start: bool,
     /// Set when Play had to write a packed package's files first: the game starts when that finishes.
     play_after_repair: bool,
+    /// Keep the selection until poll_jobs consumes the result, even if the worker has finished.
+    #[cfg(target_os = "linux")]
+    detecting_paths: Option<config::Paths>,
+    #[cfg(target_os = "linux")]
+    play_after_detection: bool,
     /// Set only by the EmptySave confirmation, and consumed by the next Play.
     allow_empty_play: bool,
     /// `--screenshot PATH`: save the window's own rendered frame and close.
@@ -544,6 +549,10 @@ impl App {
             boot_on_start: false,
             build_on_start: false,
             play_after_repair: false,
+            #[cfg(target_os = "linux")]
+            detecting_paths: None,
+            #[cfg(target_os = "linux")]
+            play_after_detection: false,
             allow_empty_play: false,
             screenshot: None,
             install_on_start: false,
@@ -914,6 +923,8 @@ impl App {
     /// add-on content is written even when the optional path field is empty.
     fn play_config(&self) -> crate::config::Config {
         let mut config = self.config.clone();
+        #[cfg(target_os = "linux")]
+        crate::linux::use_detected_paths(&mut config, &self.game);
         if let Some(dlc) = &self.game.dlc {
             config.paths.dlc = dlc.display().to_string();
         }
@@ -947,6 +958,15 @@ impl App {
         if self.running(kind).is_some() {
             return;
         }
+        #[cfg(target_os = "linux")]
+        if kind == JobKind::ShaderRepair && self.detecting_paths.is_some() {
+            self.play_after_repair = false;
+            self.notify(
+                "Wait for game detection to finish before repairing shaders.",
+                Tone::Warn,
+            );
+            return;
+        }
         // The updater is writing the engine sources; a build started now would read a half-updated tree. The update
         // closes and restarts the launcher, after which the usual build action is available again.
         if self.update.state == UpdateState::Downloading {
@@ -963,6 +983,13 @@ impl App {
                 self.notify(note, Tone::Warn);
                 return;
             }
+        }
+        #[cfg(target_os = "linux")]
+        if kind == JobKind::Detect {
+            if self.detecting_paths.is_some() {
+                return;
+            }
+            self.detecting_paths = Some(self.config.paths.clone());
         }
         let job = match kind {
             JobKind::Detect => jobs::detect(&self.config),
@@ -994,6 +1021,9 @@ impl App {
                 }
             },
             JobKind::Shaders => jobs::prepare_shaders(&self.play_config()),
+            #[cfg(target_os = "linux")]
+            JobKind::ShaderRepair => jobs::repair_shaders(&self.play_config()),
+            #[cfg(not(target_os = "linux"))]
             JobKind::ShaderRepair => jobs::repair_shaders(&self.config),
             JobKind::Repair => match self.game.nup.clone().or_else(|| self.game.romfs.clone()) {
                 Some(romfs) => jobs::spawn(JobKind::Repair, engine::REPAIR_STAGES, move |ctx| {
@@ -1018,6 +1048,11 @@ impl App {
     /// Play, after preparing the game folder when it needs it: a package that keeps some of its files packed cannot be read in place, so
     /// the same check Game Setup offers runs first, and the game starts on its own the moment that finishes (issue #24).
     pub fn play(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self.detecting_paths.is_some() {
+            self.play_after_detection = true;
+            return;
+        }
         // Two copies share one dump, one save folder and one GPU, and that reads as lag spikes.
         // The native engine runs as "main", which the process-name check now recognizes.
         if crate::platform::game_running() {
@@ -1136,6 +1171,12 @@ impl App {
                     self.notify(text, Tone::Bad);
                 }
                 // A Play waiting on the check has to be dropped, or it would start the game after a failure.
+                #[cfg(target_os = "linux")]
+                if kind == JobKind::Detect {
+                    self.detecting_paths = None;
+                    self.play_after_detection = false;
+                    self.game = GameData::default();
+                }
                 if matches!(kind, JobKind::Repair | JobKind::ShaderRepair) {
                     self.play_after_repair = false;
                 }
@@ -1143,7 +1184,18 @@ impl App {
             }
             match p.result.take() {
                 Some(JobResult::Detected(g)) => {
+                    #[cfg(target_os = "linux")]
+                    if self.detecting_paths.take().as_ref() != Some(&self.config.paths) {
+                        drop(p);
+                        self.start(JobKind::Detect);
+                        continue;
+                    }
                     self.game = *g;
+                    #[cfg(target_os = "linux")]
+                    if std::mem::take(&mut self.play_after_detection) {
+                        drop(p);
+                        self.play();
+                    }
                 }
                 Some(JobResult::Decoded(dir)) => {
                     drop(p);
@@ -2078,6 +2130,43 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn play_waits_for_the_latest_detection_even_after_the_worker_finishes() {
+        use super::JobKind;
+        let mut app = App::minimal();
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        for root in [&first, &second] {
+            std::fs::create_dir_all(root.join("exefs")).unwrap();
+            std::fs::create_dir_all(root.join("romfs")).unwrap();
+        }
+        app.config.paths.game_root = first.display().to_string();
+        app.start(JobKind::Detect);
+        let wait = |app: &App| {
+            let start = std::time::Instant::now();
+            while app.running(JobKind::Detect).is_some() {
+                assert!(start.elapsed().as_secs() < 10);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        wait(&app);
+        app.config.paths.game_root = second.display().to_string();
+        app.play();
+        assert!(app.play_after_detection);
+        app.poll_jobs();
+        assert!(app.detecting_paths.is_some());
+        assert!(app.play_after_detection);
+        // Check the resolved paths without starting a real game.
+        app.play_after_detection = false;
+        wait(&app);
+        app.poll_jobs();
+        let paths = app.play_config().paths;
+        assert_eq!(paths.exefs, second.join("exefs").display().to_string());
+        assert_eq!(paths.romfs, second.join("romfs").display().to_string());
+    }
+
     #[test]
     fn open_unit_applies_only_to_a_screenshot_run() {
         assert_eq!(
@@ -2484,6 +2573,10 @@ impl App {
             boot_on_start: false,
             build_on_start: false,
             play_after_repair: false,
+            #[cfg(target_os = "linux")]
+            detecting_paths: None,
+            #[cfg(target_os = "linux")]
+            play_after_detection: false,
             allow_empty_play: false,
             screenshot: None,
             install_on_start: false,
@@ -3188,6 +3281,7 @@ fn build_shaders_cli(args: &[String]) -> i32 {
                 return 1;
             }
         }
+        crate::linux::resolve_saved_game(&mut config);
         let Some(root) = engine::root() else {
             eprintln!(
                 "--build-shaders: the engine folder engine/fefw-recomp is missing beside the launcher"

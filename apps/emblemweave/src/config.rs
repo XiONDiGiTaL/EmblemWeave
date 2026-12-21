@@ -17,6 +17,7 @@ use std::path::PathBuf;
 /// page detects what it can from `game_root` and the user may override any
 /// individual location.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(target_os = "linux", derive(PartialEq, Eq))]
 #[serde(default)]
 pub struct Paths {
     /// The folder the user picked: an extracted dump, an NSP extraction, or a
