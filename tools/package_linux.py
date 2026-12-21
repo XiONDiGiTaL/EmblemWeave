@@ -147,10 +147,12 @@ Requirements
 ------------
 * x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04 and later) and a Vulkan 1.3 driver
   (Mesa RADV, Intel ANV or NVIDIA). SDL3 is linked into the engine.
-* The system libdav1d runtime library (for example `dav1d` on Arch, `libdav1d5` on
-  Ubuntu 22.04 or `libdav1d7` on newer Debian/Ubuntu) for AV1 movie decoding. The
-  engine does not start without it, and a build without dav1d crashes in Fortune's
-  Weave's Obelisk Chamber when its movie cannot open (#177).
+* The system `libdav1d.so.7` runtime library (dav1d 1.x; for example `dav1d` on
+  Arch or `libdav1d7` on newer Debian/Ubuntu) for AV1 movie decoding. Ubuntu
+  22.04's `libdav1d5` is too old and does not satisfy the engine; use the AppImage
+  (which bundles `libdav1d.so.7`), or install dav1d 1.x. The engine does not start
+  without it, and a build without dav1d crashes in Fortune's Weave's Obelisk
+  Chamber when its movie cannot open (#177).
 * Python 3.10 or newer and `curl` for downloads. The launcher's Requirements page
   creates its own Python package environment when needed and can install missing
   required tools, including spirv-tools and curl, through your user account or

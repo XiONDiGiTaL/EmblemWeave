@@ -52,7 +52,7 @@ A native Linux desktop build and gameplay run have been recorded; see [the valid
 | `pkg-config` | library discovery for SDL3 and friends | GPL-2.0-or-later (pkgconf: ISC) |
 | `libvulkan-dev` | Vulkan headers and loader soname | Apache-2.0 / MIT |
 | `libzstd-dev`, `zlib1g-dev` | shader pack and RomFS compression | BSD-3-Clause / Zlib |
-| `dav1d` (`libdav1d-dev` on Debian/Ubuntu) | system AV1 decoder linked by the native Linux game build | BSD-2-Clause |
+| `dav1d` 1.x (`libdav1d-dev` on Debian/Ubuntu releases that ship dav1d 1.x; Ubuntu 22.04's package is 0.9.2 / `libdav1d.so.5`, so build dav1d 1.x there) | system AV1 decoder linked by the native Linux game build | BSD-2-Clause |
 | `libsdl3-dev` (optional; CMake can fetch) | window, gamepad, Vulkan surface | Zlib |
 | `libpipewire-0.3-dev`, `libasound2-dev` | audio backend (P4) | MIT / LGPL-2.1 |
 | `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswresample-dev` | video/audio decode path (P4) | LGPL-2.1-or-later |
@@ -405,7 +405,7 @@ Notes:
 | `no Vulkan loader found` | `ldconfig -p \| grep libvulkan.so.1`; install `libvulkan1` |
 | Loader present, no device | `vulkaninfo --summary`; install the Mesa/NVIDIA ICD for the GPU |
 | Probe reports llvmpipe only | The host has no GPU driver; software Vulkan is not a gameplay target |
-| Native game configure stops for missing system dav1d | Install the dav1d development package (`dav1d` on Arch, `libdav1d-dev` on Debian/Ubuntu); check `pkg-config --modversion dav1d` |
+| Native game configure stops for missing system dav1d | Install a dav1d 1.x development package (`dav1d` on Arch, `libdav1d-dev` on newer Debian/Ubuntu; Ubuntu 22.04's `libdav1d-dev` is 0.9.2 and links `libdav1d.so.5`, so build dav1d 1.x and pass `-DNXRT_DAV1D_INCLUDE_DIR=... -DNXRT_DAV1D_LIBRARY=...`); check `pkg-config --modversion dav1d` |
 | `cargo check` fails on a system library | Install the desktop `-dev` packages above; check `pkg-config --modversion xkbcommon` |
 | Proton prefix hangs | Expected outside Steam; use a real Steam installation |
 | CMake reports Windows-only flags | Use `recomp/scripts/build_game.sh` or the launcher's native build; the game CMake selects ELF archives and Linux link flags when `WIN32` is false |

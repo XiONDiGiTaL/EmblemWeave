@@ -8,8 +8,8 @@ layout puts the launcher at `usr/bin/emblemweave` and `AppRun` at the root. `App
 folder (including through a symlink), ignores `APPDIR`/`OWD`/`ARGV0`/`LD_LIBRARY_PATH`/`APPIMAGE` inherited
 from a parent AppImage, finds the engine from its own folder (never from `APPIMAGE`), records the real
 AppImage file path for the desktop entry and self-update guard, then removes `APPIMAGE` so no temporary
-mount path is used for data. Every link is relative, and only the X11 keyboard runtime libraries are
-bundled beside the host's graphics and audio drivers.
+mount path is used for data. Every link is relative, and the AppImage bundles the X11 keyboard runtime
+libraries and the engine's AV1 decoder `libdav1d.so.7` beside the host's graphics, C++ and audio drivers.
 
   python3 tools/package_linux.py --native --stage-only \\
       --version 0.1.48-beta.1 --launcher target/release/EmblemWeave \\
@@ -20,8 +20,9 @@ bundled beside the host's graphics and audio drivers.
 `appimagetool` and the type-2 runtime come from the official AppImage continuous releases. Their
 SHA-256 digests are pinned below and checked before either file runs. Pass `--appimagetool` and
 `--runtime` to use copies you already verified yourself. Pass `--runtime-libs DIR` to bundle the X11
-keyboard libraries that winit loads with dlopen (soname-named files in DIR, for example Debian bullseye
-copies built for an older glibc than the build host).
+keyboard libraries that winit loads with dlopen and the engine's AV1 decoder library
+`libdav1d.so.7` (soname-named files in DIR, for example copies built in Ubuntu 22.04
+against an older glibc than the build host).
 
 By default the AppImage embeds AppImageUpdate update information for the GitHub release feed and
 appimagetool writes the matching `.zsync` file beside it. Upload that `.zsync` file next to the
@@ -73,8 +74,12 @@ GLIBC_BASELINE = (2, 35)
 # GLIBC_2.35 and GLIBCXX_3.4.30, which the host's libstdc++ 12.3 provides. libc, libm, libstdc++,
 # libgcc_s, the Vulkan loader, X11/Wayland and audio libraries stay host-supplied.
 # winit loads the X11 keyboard libraries with dlopen, so they never appear in a NEEDED list. When
-# --runtime-libs points at soname-named copies (for example from Debian bullseye, built for an older glibc
+# --runtime-libs points at soname-named copies (for example built in Ubuntu 22.04, for an older glibc
 # than the Arch build host), all of them are bundled. The list includes their own dependencies.
+# The engine links libdav1d.so.7 for AV1 movies (#177). The AppImage bundles that decoder built in
+# Ubuntu 22.04 so it runs even on hosts that ship the older libdav1d.so.5; the tarball leaves
+# libdav1d to the host.
+DAV1D_SONAME = "libdav1d.so.7"
 RUNTIME_LIBS = (
     "libxkbcommon.so.0",
     "libxkbcommon-x11.so.0",
@@ -84,6 +89,7 @@ RUNTIME_LIBS = (
     "libXdmcp.so.6",
     "libbsd.so.0",
     "libmd.so.0",
+    DAV1D_SONAME,
 )
 
 APPRUN = """#!/bin/sh
@@ -188,13 +194,22 @@ def build_appdir(
     engine = appdir / ENGINE_REL
     if engine.is_file():
         needed = linux_elf.elf64_needed(engine)
-        if needed is not None and not any(name.startswith("libdav1d.so") for name in needed):
-            fail(
-                f"the staged native engine {ENGINE_REL} does not link libdav1d.so; Fortune's Weave's "
-                "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
-                "with engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and "
-                "stage the package again"
-            )
+        if needed is not None:
+            dav1d = [name for name in needed if name.startswith("libdav1d.so")]
+            if not dav1d:
+                fail(
+                    f"the staged native engine {ENGINE_REL} does not link libdav1d.so; Fortune's Weave's "
+                    "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
+                    "with engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and "
+                    "stage the package again"
+                )
+            unsupported = [name for name in dav1d if name not in RUNTIME_LIBS]
+            if unsupported:
+                fail(
+                    f"the staged native engine {ENGINE_REL} needs {', '.join(unsupported)}, but the AppImage "
+                    f"bundles {DAV1D_SONAME}. Rebuild the engine against dav1d 1.x (#177), or update "
+                    "RUNTIME_LIBS and --runtime-libs to carry the soname the engine needs"
+                )
 
     # The launcher lives at usr/bin/emblemweave; AppRun is the only entry point at the root.
     (appdir / "usr" / "bin").mkdir(parents=True, exist_ok=True)
@@ -501,7 +516,12 @@ def verify_zsync(image: Path, zsync: Path) -> None:
         fail(f"{zsync.name} SHA-1 does not match {image.name}")
 
 
-def verify_appimage(image: Path, version: str, expected_recomplauncher: Path | None = None) -> dict:
+def verify_appimage(
+    image: Path,
+    version: str,
+    expected_recomplauncher: Path | None = None,
+    expected_libraries: dict[str, str] | None = None,
+) -> dict:
     """Extract the AppImage with its own runtime and run `AppRun --version` from another folder."""
     with tempfile.TemporaryDirectory(prefix="ew-appimage-verify-") as tmp:
         tmp_path = Path(tmp)
@@ -524,6 +544,12 @@ def verify_appimage(image: Path, version: str, expected_recomplauncher: Path | N
         missing = [rel for rel in required if not (extracted / rel).exists()]
         if missing:
             fail(f"the extracted AppImage is missing: {', '.join(missing)}")
+        for name, digest in (expected_libraries or {}).items():
+            library = extracted / "usr" / "lib" / name
+            if not library.is_file():
+                fail(f"the extracted AppImage is missing its bundled library {name}")
+            if sha256_file(library) != digest:
+                fail(f"the extracted AppImage bundled library {name} does not match the manifest")
         if not os.access(extracted / "AppRun", os.X_OK):
             fail("the extracted AppRun is not executable")
         if not os.access(extracted / "usr/bin/emblemweave", os.X_OK):
@@ -607,8 +633,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--runtime-libs",
         type=Path,
-        help="folder of soname-named X11 keyboard runtime libraries (libxkbcommon, libxkbcommon-x11 and "
-        "their libxcb/libXau/libXdmcp/libbsd/libmd dependencies) built for the oldest target glibc; bundles them",
+        help="folder of soname-named runtime libraries (libxkbcommon, libxkbcommon-x11, their "
+        "libxcb/libXau/libXdmcp/libbsd/libmd dependencies, and libdav1d.so.7) built for the oldest "
+        "target glibc; bundles them",
     )
     parser.add_argument("--no-verify", action="store_true", help="skip the extraction and unpacked-run check")
     parser.add_argument(
@@ -667,7 +694,12 @@ def main(argv: list[str] | None = None) -> int:
         update_manifest(args.manifest, info, image, args.update_information, zsync)
 
     if not args.no_verify:
-        result = verify_appimage(image, args.version, release_json)
+        result = verify_appimage(
+            image,
+            args.version,
+            release_json,
+            expected_libraries=info.get("bundled_libraries", {}),
+        )
         print(f"package_appimage: unpacked execution verified: {json.dumps(result)}")
 
     # Leave the release-top recomplauncher.json beside the assets for RecompLauncher's fallback lookup.

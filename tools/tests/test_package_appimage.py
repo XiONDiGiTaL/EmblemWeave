@@ -3,7 +3,8 @@
 
 The full AppImage step needs appimagetool and a real engine binary; these tests cover the layout rules
 that make the unpacked AppImage work: AppRun, relative links, the launcher location, the desktop entry
-and recomplauncher.json, and the bundling of only the X11 keyboard runtime libraries.
+and recomplauncher.json, and the bundled runtime libraries (the X11 keyboard libraries and the
+engine's AV1 decoder).
 """
 
 from __future__ import annotations
@@ -179,12 +180,24 @@ class AppDirTests(unittest.TestCase):
         info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
         self.assertEqual(info["name"], "EmblemWeave.AppDir")
 
-    def test_runtime_x11_keyboard_libraries_are_bundled_when_given(self):
+    def test_appdir_refuses_engine_with_a_different_libdav1d_soname(self):
+        """The bundled decoder is libdav1d.so.7; an engine linked to another soname must not ship."""
+        from tools.tests.test_package_linux import fake_native_engine
+
+        engine = self.stage / pai.ENGINE_REL
+        engine.write_bytes(fake_native_engine(needed=("libdav1d.so.5",)))
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertIn("libdav1d.so.5", err.getvalue())
+        self.assertIn(pai.DAV1D_SONAME, err.getvalue())
+
+    def test_runtime_libraries_are_bundled_when_given(self):
         libs = self.root / "runtime-libs"
         libs.mkdir()
         for name in pai.RUNTIME_LIBS:
             (libs / name).write_bytes(b"\x7fELF" + name.encode())
         self.assertIn("libxkbcommon-x11.so.0", pai.RUNTIME_LIBS)
+        self.assertIn(pai.DAV1D_SONAME, pai.RUNTIME_LIBS, "the AppImage carries the engine's AV1 decoder")
         info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
         for name in pai.RUNTIME_LIBS:
             bundled = self.appdir / "usr" / "lib" / name
@@ -192,8 +205,14 @@ class AppDirTests(unittest.TestCase):
             self.assertEqual(bundled.read_bytes(), b"\x7fELF" + name.encode())
             self.assertIn(name, info["bundled_libraries"])
         (libs / "libxkbcommon-x11.so.0").unlink()
-        with self.assertRaises(SystemExit):
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
+        self.assertIn("libxkbcommon-x11.so.0", err.getvalue())
+        (libs / "libxkbcommon-x11.so.0").write_bytes(b"\x7fELF" + b"libxkbcommon-x11.so.0")
+        (libs / pai.DAV1D_SONAME).unlink()
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
+        self.assertIn(pai.DAV1D_SONAME, err.getvalue())
 
     def test_an_absolute_link_inside_the_stage_is_refused(self):
         (self.stage / "absolute-link").symlink_to("/etc/passwd")

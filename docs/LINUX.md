@@ -62,11 +62,12 @@ let RecompLauncher manage a RecompLauncher install. The in-place updater
 remains for the backup tarball and ordinary independent installs.
 
 AppImage requirements beyond what is bundled: x86-64 Linux with glibc 2.35+
-(Ubuntu 22.04 or newer), a Vulkan 1.3 driver and Vulkan loader, the system
-`libdav1d` runtime library for AV1 movies (for example `dav1d` on Arch or
-`libdav1d5`/`libdav1d7` on Debian/Ubuntu), Python 3.10+
+(Ubuntu 22.04 or newer), a Vulkan 1.3 driver and Vulkan loader, Python 3.10+
 and `curl` (both installable from **Requirements**), and FUSE for direct
-mounting. X11/Wayland and audio libraries remain host-supplied.
+mounting. X11/Wayland and audio libraries remain host-supplied. The AppImage
+bundles the `libdav1d.so.7` AV1 movie decoder; the tarball and source builds
+need the host to provide it (for example `dav1d` on Arch or `libdav1d7` on
+newer Debian/Ubuntu).
 
 The beta Requirements page includes a dependency manager with per-component
 Install, Update and Repair actions, Install All Required, optional components,
