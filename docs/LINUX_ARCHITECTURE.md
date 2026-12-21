@@ -18,7 +18,7 @@ Linux has its own launcher, engine build, POSIX backend and runtime validation.
    NATIVE LINUX PATH                                  PROTON PATH (optional)
    launcher: cargo build --target linux               launcher: EmblemWeave.exe
    engine:   clang + CMake + Ninja                    engine:   fefw.exe
-   host:     nxrt::platform POSIX backend             host:     Wine 11 + Win32 + Vulkan
+   host:     nxrt::platform POSIX backend             host:     Steam Proton / umu-run / Wine + Win32 + Vulkan
    graphics: libvulkan.so.1 + SDL3                    graphics: libvulkan.so.1 (passthrough)
    audio:    PipeWire/ALSA                            audio:    Wine XAudio2
    saves:    $XDG_* / game data root                  saves:    prefix drive_c
@@ -58,9 +58,9 @@ ELF) and the engine's Vulkan renderer. They do **not** share a process, a prefix
 | Build owner | project | Valve |
 | Failure mode | a missing port | a Wine/Proton regression outside the project |
 
-The launcher can detect which path it is on (`platform::name()` plus an explicit "compatibility mode" setting) and
-point the user at the right data root. It must not silently write a native config into a Proton prefix or the
-reverse.
+The launcher selects the active engine backend and keeps its data roots separate. The compatibility path is
+implemented, but a successful launcher selection does not establish that a Steam/Proton gameplay session works.
+It must not silently write a native config into a Proton prefix or the reverse.
 
 ## 3. Platform boundary
 
@@ -71,7 +71,7 @@ sections, named mutexes, fault handling. Two implementations exist:
 * `src/platform/posix/platform_posix.cpp`: mmap/pthreads/clock_gettime/descriptors; the version in this branch
   builds and passes `platform_selftest`.
 
-Rules for finishing the port:
+Rules for maintaining the cross-platform boundary:
 
 1. **Move call sites to the interface, not `#ifdef`s.** A file that needs a thread, a file handle or a clock asks
    `nxrt::platform`; it does not include `<windows.h>`.
@@ -101,8 +101,8 @@ Rules for finishing the port:
 
 * **Audio**: keep the existing `audio_sink` abstraction. The Windows backend is XAudio2; the Linux backend is
   SDL3 audio, which selects PipeWire, PulseAudio or ALSA at run time. Do not emulate XAudio2 natively.
-* **Video**: `movie_ffmpeg.cpp` already exists next to `movie_mf.cpp`. On Linux the FFmpeg path is the implementation;
-  Media Foundation is not.
+* **Video**: the native Linux Switch 2 movie path uses the system `libdav1d` backend (`NXRT_DAV1D=ON`). Windows
+  Media Foundation and FFmpeg DLL paths are separate Windows backends; do not infer that they are present on Linux.
 * **Input**: SDL3 gamepad already normalizes controllers. Steam Input on Deck presents an Xbox-style pad, which the
   existing map handles; the launcher's XInput page uses SDL on Linux (or says no pad is connected).
 
