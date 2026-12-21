@@ -9,9 +9,13 @@ recognizes, what it refuses, and how to lay out a mod of your own.
 The rules live in one module, `apps/emblemweave/src/modclass.rs`. Trinity
 carries a copy (`integrations/launcher-plugins/mod_compat.rs`) and the same rules
 in Python (`tools/mod_compat.py`), so both applications classify a package the
-same way. `tools/check_mod_compat.py` fails when the copies drift apart; CI runs
-it against Trinity's `main` branch (`TRINITY_ROOT` or `--trinity PATH` selects
-the checkout).
+same way. `tools/check_mod_compat.py` fails when the copies drift apart;
+`--trinity PATH` or `TRINITY_ROOT` selects the Trinity checkout.
+`tools/check_trinity_compat.py` runs it in CI: it refreshes the `Trinity-main`
+checkout to the latest Trinity `main` before each check, retries for a short
+time when a simultaneous Trinity push is still landing, and confirms `main`
+did not move during a passing check. It refuses to update a checkout that has
+modified tracked files.
 
 ## Ways to import
 

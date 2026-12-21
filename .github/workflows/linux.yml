@@ -50,10 +50,10 @@ jobs:
             libxcursor-dev libxi-dev libxrandr-dev libegl1-mesa-dev \
             wayland-protocols libvulkan-dev fonts-noto-cjk fonts-noto-color-emoji
           fc-cache -f
+      - name: Test the classifier mirror retry wrapper
+        run: python3 -m unittest tools.tests.test_check_trinity_compat -v
       - name: Check mirrored code-mod classification rules
-        env:
-          TRINITY_ROOT: ${{ github.workspace }}/Trinity-main
-        run: python3 tools/check_mod_compat.py
+        run: python3 tools/check_trinity_compat.py --trinity Trinity-main
       - name: Run Trinity code-mod classification tests
         env:
           PYTHONPATH: ${{ github.workspace }}/Trinity-main

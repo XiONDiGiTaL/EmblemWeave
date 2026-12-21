@@ -43,6 +43,16 @@ jobs:
           path: Trinity-main
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
+      # The mirror check advances Trinity-main to the latest main first, so the
+      # DLL build and the header checks use one verified commit.
+      - name: Test the classifier mirror retry wrapper
+        shell: cmd
+        run: python -m unittest tools.tests.test_check_trinity_compat -v
+
+      - name: Check mirrored code-mod classification rules
+        shell: cmd
+        run: python tools/check_trinity_compat.py --trinity Trinity-main
+
       # Build Trinity.dll from the main checkout, so the launcher's Windows
       # runtime path is proven before a new payload is bundled. The host headers
       # come from this workspace. The build uses clang-cl and lld-link, as
@@ -66,12 +76,6 @@ jobs:
           cmake -S "%GITHUB_WORKSPACE%\Trinity-main" -B "%RUNNER_TEMP%\trinity-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CLANGDIR%/clang-cl.exe" -DCMAKE_CXX_COMPILER="%CLANGDIR%/clang-cl.exe" -DCMAKE_LINKER="%CLANGDIR%/lld-link.exe" -DNXP_NXMOD_ROOT="%GITHUB_WORKSPACE%/engine/fefw-recomp" -DTRINITY_BUILD_TESTS=OFF -DTRINITY_BUILD_DEMO=OFF -DTRINITY_BUILD_EXAMPLES=OFF || exit /b 1
           cmake --build "%RUNNER_TEMP%\trinity-build" --target trinity_core || exit /b 1
           if not exist "%RUNNER_TEMP%\trinity-build\Trinity.dll" (echo Trinity.dll was not built & exit /b 1)
-
-      - name: Check mirrored code-mod classification rules
-        shell: cmd
-        env:
-          TRINITY_ROOT: ${{ github.workspace }}/Trinity-main
-        run: python tools/check_mod_compat.py
 
       - name: Run Trinity code-mod classification tests
         shell: cmd

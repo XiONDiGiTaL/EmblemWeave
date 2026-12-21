@@ -10,8 +10,10 @@ classify the same package differently, so this check fails when they do.
     python tools/check_mod_compat.py --sync     # copy the canonical module over
 
 Run from the EmblemWeave repository root. Trinity is read from `--trinity PATH`,
-then `$TRINITY_ROOT`, then `../Trinity`; CI points `TRINITY_ROOT` at the
-Trinity-main checkout so a drift from the current shared rules fails the build.
+then `$TRINITY_ROOT`, then `../Trinity`. CI runs `tools/check_trinity_compat.py`,
+which refreshes the Trinity-main checkout to the latest Trinity main before
+each check, so a drift from the current shared rules fails the build and a
+simultaneous Trinity push does not.
 """
 
 import argparse
