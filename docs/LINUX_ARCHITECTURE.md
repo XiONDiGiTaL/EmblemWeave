@@ -135,14 +135,17 @@ CMake should choose flags by toolchain (`CMAKE_CXX_COMPILER_ID`/`WIN32`), not by
 
 Deck is Linux x86-64 with an immutable root, gamescope and Steam Input:
 
-* **Build elsewhere, ship prebuilt.** The Deck cannot run MSVC; the launcher must verify/install a prebuilt engine
-  instead of compiling on device.
+* **Build capability exists, Deck validation does not.** The native Linux game build uses clang and the POSIX backend,
+  not MSVC. Whether a particular Deck image has sufficient free storage, dependencies and practical build time has
+  not been validated. A prebuilt-game workflow may still be preferable for users, but it is not a prerequisite of
+  the native Linux architecture.
 * **Gamescope**: present to an SDL Vulkan window; do not require exclusive fullscreen.
 * **Steam Input**: the pad arrives as an Xbox-style controller; SDL handles it.
 * **Storage**: caches and saves under the prefix/XDG roots; the install tree is read-only.
 * **Power**: the frame limiter and suspend/resume need testing on hardware; no claim is made from a desktop run.
-* **Launch**: a Steam library entry with the launcher as the target, so no terminal is needed. Proton mode uses the
-  same entry with the Windows launcher as the target and Proton forced in the game's properties.
+* **Launch**: a Steam library entry can target the native Linux launcher. The native path launches the Linux ELF
+  engine; compatibility mode can launch the Windows engine through Proton from the Linux launcher. Keep the two
+  runtime environments and their data roots separate.
 
 ## 9. What this architecture deliberately does not do
 
