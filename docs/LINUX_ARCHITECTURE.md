@@ -1,7 +1,8 @@
 # Linux architecture
 
-This page describes the architecture this workstream recommends, given the audit. It separates what runs natively
-from what runs through Proton, and it keeps the Windows build as the reference implementation.
+This page documents the implemented cross-platform architecture. It separates the native Linux execution path from
+the optional Windows-through-Proton compatibility path. Windows remains a supported production target, while native
+Linux has its own launcher, engine build, POSIX backend and runtime validation.
 
 ## 1. Two execution paths, one codebase
 
@@ -28,13 +29,13 @@ ELF) and the engine's Vulkan renderer. They do **not** share a process, a prefix
 
 ### Native path
 
-* **Launcher**: the existing Rust binary, built for `x86_64-unknown-linux-gnu`. It keeps `platform.rs` as the only
-  place that answers OS questions. On Linux `build_supported()` stays false until the engine build exists; the UI
-  explains that instead of failing later.
+* **Launcher**: the Rust binary built for `x86_64-unknown-linux-gnu`. It keeps `platform.rs` as the OS boundary.
+  Native Linux build and Play workflows are implemented; capability checks select the native engine path rather
+  than refusing the build as Windows-only.
 * **Engine**: the production `fefw-recomp` runtime, compiled by clang against the POSIX platform backend. The
   graphics shell stays SDL3 + Vulkan; no second engine, no Rust runtime substitution.
-* **Build**: CMake selects the platform directory by host, as it already does. A Linux toolchain branch replaces the
-  MSVC link options; the lifted game code is rebuilt for ELF by the recompiler.
+* **Build**: CMake selects the platform implementation by host. The Linux build uses clang/clang++, the POSIX
+  backend and ELF outputs; the lifted game modules are rebuilt for the host target by the same recompiler.
 
 ### Proton path
 
@@ -117,18 +118,18 @@ Rules for finishing the port:
 
 ## 7. Build and toolchain
 
-| Piece | Windows (today) | Linux (target) |
+| Piece | Windows | Native Linux |
 | --- | --- | --- |
 | Compiler | `clang-cl` via `vcvars64.bat` | `clang`/`clang++` |
 | Linker | `lld-link` | `lld` |
 | Build files | CMake + Ninja | CMake + Ninja |
 | Static libs | `.lib` | `.a` (`llvm-ar`) |
-| Lifted code | `recomp/scripts/build_game.cmd` | same recompiler, ELF target |
+| Lifted code | `recomp/scripts/build_game.cmd` | `recomp/scripts/build_game.sh`, ELF target |
 | Translator | `dotnet publish -r win-x64` | `dotnet publish -r linux-x64` (already verified) |
 | Detection | `vswhere`, Windows SDK | `clang --version`, CMake, Ninja, `pkg-config` |
 
 CMake should choose flags by toolchain (`CMAKE_CXX_COMPILER_ID`/`WIN32`), not by patching `/MAP` at each target.
-`NXRT_PLATFORM_ONLY` stays the honest Linux default until the rest of `nxrt` compiles.
+`NXRT_PLATFORM_ONLY` is reserved for the portable platform smoke target; the native game build uses the full Linux runtime target.
 
 ## 8. Steam Deck
 
