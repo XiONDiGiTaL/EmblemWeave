@@ -1605,31 +1605,39 @@ mod tests {
                     .map(|(_, v)| v.clone())
             }
         };
-        let mounted = env(vec![(APPIMAGE_PATH_ENV, image.display().to_string())]);
+        let mounted_exe = base.join("usr/bin/emblemweave");
+        std::fs::create_dir_all(mounted_exe.parent().unwrap()).unwrap();
+        std::fs::write(&mounted_exe, "").unwrap();
+        let mounted = env(vec![
+            ("APPDIR", base.display().to_string()),
+            (APPIMAGE_MOUNT_MARKER, "1".into()),
+            (APPIMAGE_PATH_ENV, image.display().to_string()),
+        ]);
         assert_eq!(
-            launcher_desktop_target_from(&mounted, Some(base.join("usr/bin/emblemweave"))),
+            launcher_desktop_target_from(&mounted, Some(mounted_exe.clone())),
             Some(std::fs::canonicalize(&image).unwrap()),
             "a mounted AppImage points at the file, not the mount"
         );
         // A mounted start with no usable path must not write an entry pointing into the temporary mount.
-        let mounted_exe = base.join("usr/bin/emblemweave");
-        std::fs::create_dir_all(mounted_exe.parent().unwrap()).unwrap();
-        std::fs::write(&mounted_exe, "").unwrap();
         let mount_only = env(vec![
             ("APPDIR", base.display().to_string()),
             (APPIMAGE_MOUNT_MARKER, "1".into()),
         ]);
         assert_eq!(
-            launcher_desktop_target_from(&mount_only, Some(mounted_exe)),
+            launcher_desktop_target_from(&mount_only, Some(mounted_exe.clone())),
             None,
             "a temporary mount path is never written to the desktop entry"
         );
-        let stale = env(vec![(
-            APPIMAGE_PATH_ENV,
-            base.join("gone.AppImage").display().to_string(),
-        )]);
+        let stale = env(vec![
+            ("APPDIR", base.display().to_string()),
+            (APPIMAGE_MOUNT_MARKER, "1".into()),
+            (
+                APPIMAGE_PATH_ENV,
+                base.join("gone.AppImage").display().to_string(),
+            ),
+        ]);
         assert_eq!(
-            launcher_desktop_target_from(&stale, Some(base.join("usr/bin/emblemweave"))),
+            launcher_desktop_target_from(&stale, Some(mounted_exe)),
             None,
             "a removed AppImage file is not written to the desktop entry"
         );

@@ -1440,7 +1440,7 @@ mod tests {
         // First run must not adopt portable storage inside the read-only package.
         let home = root.join("home");
         let home_text = home.to_str().unwrap().to_string();
-        let env = |k: &str| (k == "HOME").then(|| home_text.clone());
+        let env = |k: &str| (k == "HOME" || k == "APPDATA").then(|| home_text.clone());
         assert_eq!(adopt_portable_on_first_run_for(&bin, &env), None);
         assert!(!bin.join(PORTABLE_MARKER).exists());
         assert!(!bin.join("data").exists());

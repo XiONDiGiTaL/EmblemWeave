@@ -3134,10 +3134,14 @@ mod tests {
         const CHILD: &str = "EW_TEST_APPIMAGE_DATA";
         let Some(dir) = std::env::var_os(CHILD) else {
             let tmp = tempfile::tempdir().unwrap();
-            let status = Command::new(std::env::current_exe().unwrap())
+            let mount = tmp.path().join("mount");
+            let mounted_exe = mount.join("usr/bin/emblemweave");
+            std::fs::create_dir_all(mounted_exe.parent().unwrap()).unwrap();
+            std::fs::copy(std::env::current_exe().unwrap(), &mounted_exe).unwrap();
+            let status = Command::new(&mounted_exe)
                 .arg("mounted_appimage_keeps_preparation_outside_the_engine")
                 .env(CHILD, tmp.path())
-                .env("APPDIR", tmp.path().join("mount"))
+                .env("APPDIR", &mount)
                 .env(crate::updater::APPIMAGE_MOUNT_MARKER, "1")
                 .env_remove("RECOMPLAUNCHER_DATA")
                 .env("XDG_CONFIG_HOME", tmp.path())
