@@ -1,0 +1,41 @@
+name: Docs
+
+# Check relative links in tracked Markdown and the project site pages.
+on:
+  pull_request:
+    paths:
+      - 'README.md'
+      - '**/*.md'
+      - 'docs/**'
+      - 'fallback/**'
+      - 'tools/check_docs.py'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - '**/*.md'
+      - 'docs/**'
+      - 'fallback/**'
+      - 'tools/check_docs.py'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    name: Documentation links
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check local links
+        run: python3 tools/check_docs.py

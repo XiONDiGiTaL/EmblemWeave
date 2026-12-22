@@ -98,3 +98,16 @@ DEVELOPMENT_SESSION_SUMMARY.md
 *_PROGRESS_REPORT.md
 *_SESSION_REPORT.md
 .freebuff/
+
+# Local-only research and audit notes
+/docs/local-only/
+
+# Local environment files and operating system metadata
+.env
+.env.*
+!.env.example
+!*.env.example
+/logs/
+.DS_Store
+Thumbs.db
+desktop.ini
