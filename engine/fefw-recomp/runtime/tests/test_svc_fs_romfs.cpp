@@ -1231,3 +1231,57 @@ NXTEST(romfs_overlay_file_replaces_folder) {
     REQUIRE(img.build(utf8(base.root), &err, {utf8(mod.root)}));
     check_tree(img, {{"/a", false, pattern(5, 3)}, {"/c.bin", false, pattern(10, 2)}});
 }
+
+// The base tree is scanned from several threads at once: a wide tree with nested folders must give the same image as a single
+// thread does (every file, folder and byte in place, tables consistent).
+NXTEST(romfs_parallel_scan_wide_tree) {
+    TempTree t;
+    std::vector<Item> items;
+    for (int d = 0; d < 24; d++) {
+        char dir[32];
+        std::snprintf(dir, sizeof dir, "/pkg%02d", d);
+        items.push_back({dir, true, {}});
+        for (int f = 0; f < 8; f++) {
+            char path[64];
+            std::snprintf(path, sizeof path, "/pkg%02d/f%02d.bin", d, f);
+            items.push_back({path, false, pattern(static_cast<size_t>(16 + (d * 13 + f * 7) % 300), static_cast<uint32_t>(d * 16 + f))});
+        }
+        char sub[64];
+        std::snprintf(sub, sizeof sub, "/pkg%02d/sub", d);
+        items.push_back({sub, true, {}});
+        for (int f = 0; f < 4; f++) {
+            char path[80];
+            std::snprintf(path, sizeof path, "/pkg%02d/sub/g%02d.bin", d, f);
+            items.push_back({path, false, pattern(static_cast<size_t>(100 + (d * 11 + f * 23) % 500), static_cast<uint32_t>(500 + d * 8 + f))});
+        }
+    }
+    write_host(t.root, items);
+    RomfsImage img;
+    REQUIRE(build_from(t.root, img));
+    CHECK(img.built());
+    CHECK_EQ(img.stats().files, 24u * 12u);
+    CHECK_EQ(img.stats().dirs, 1u + 24u * 2u);
+    check_tree(img, items);
+}
+
+// An entry the RomFS cannot describe, inside a folder away from the root, fails the scan with its message: the worker that meets
+// it reports it, the other workers stop, and build() returns false instead of a partial image.
+NXTEST(romfs_parallel_scan_reports_deep_error) {
+    TempTree t;
+    std::vector<Item> items;
+    for (int d = 0; d < 8; d++) {
+        char path[48];
+        std::snprintf(path, sizeof path, "/ok%02d/data.bin", d);
+        items.push_back({path, false, pattern(32, static_cast<uint32_t>(d))});
+    }
+    std::string deep;
+    for (int i = 0; i < 13; i++) deep += "/" + std::string(60, static_cast<char>('a' + i));   // 13 * 61 = 793 bytes, over 0x300
+    deep += "/leaf.bin";
+    items.push_back({deep, false, pattern(8, 99)});
+    write_host(t.root, items);
+    RomfsImage img;
+    std::string err;
+    CHECK(!img.build(utf8(t.root), &err));
+    CHECK(!img.built());
+    CHECK(err.find("path too long") != std::string::npos);
+}

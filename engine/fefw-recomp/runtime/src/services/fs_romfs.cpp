@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -18,10 +20,21 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "nxrt/diag.h"
 #include "nxrt/platform.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winioctl.h>
+#endif
 #include "nxrt/log.h"
 #include "nxrt/nup.h"
 #include "nxrt/nx.h"
@@ -107,8 +120,10 @@ struct Node {
 
 std::string shown(const Node& n) { return n.path.empty() ? std::string("/") : n.path; }
 
-// Fills dir.kids from the host folder dir.host, recursively. False with msg set at the first entry that cannot be described.
-bool scan(Node& dir, std::string& msg) {
+// Fills dir.kids with the immediate entries of the host folder dir.host, sorted by name (no descent). False with msg set at the
+// first entry that cannot be described. Every 256 entries the watchdog gets a progress heartbeat: a folder listing over a slow or
+// network disk is work in progress, not a frozen process (diag_progress).
+bool scan_children(Node& dir, std::string& msg) {
     std::error_code ec;
     std::filesystem::directory_iterator it(fs_path(dir.host), ec);
     if (ec) {
@@ -116,12 +131,14 @@ bool scan(Node& dir, std::string& msg) {
         return false;
     }
     const std::filesystem::directory_iterator end;
+    size_t seen = 0;
     for (;;) {
         if (ec) {
             msg = "cannot read folder " + shown(dir);
             return false;
         }
         if (it == end) break;
+        if ((++seen & 255) == 0) diag_progress();
         const std::filesystem::directory_entry& e = *it;
         const std::string name = u8_of(e.path().filename());
         if (name.empty() || name.size() > kMaxName) {
@@ -148,7 +165,6 @@ bool scan(Node& dir, std::string& msg) {
         }
         if (std::filesystem::is_directory(st)) {
             k.is_dir = true;
-            if (!scan(k, msg)) return false;
         } else if (std::filesystem::is_regular_file(st)) {
             k.size = e.file_size(sec);
             if (sec) {
@@ -165,6 +181,130 @@ bool scan(Node& dir, std::string& msg) {
     // std::string's operator< compares unsigned char values, which is the byte order the RomFS hash tables expect.
     std::sort(dir.kids.begin(), dir.kids.end(), [](const Node& a, const Node& b) { return a.name < b.name; });
     return true;
+}
+
+// Fills dir.kids from the host folder dir.host, recursively on this thread (overlays, and the base tree when no pool is used).
+// False with msg set at the first entry that cannot be described.
+bool scan(Node& dir, std::string& msg) {
+    if (!scan_children(dir, msg)) return false;
+    diag_progress();
+    for (Node& k : dir.kids) {
+        if (k.is_dir && !scan(k, msg)) return false;
+    }
+    return true;
+}
+
+// The base tree from several threads at once: every folder is listed on its own, so the tens of thousands of folder opens of a
+// full game dump overlap instead of adding up (on a drive with no seek penalty; see scan_workers). The tree is the one scan()
+// makes: same checks, same names, same byte order. The first error stops the scan and is reported. Nodes are stable while the
+// pool runs: a folder's kids are complete before pointers to its subfolders are handed out.
+class ScanPool {
+public:
+    explicit ScanPool(unsigned workers) : workers_(workers ? workers : 1) {}
+    bool run(Node& root, std::string& msg) {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            queue_.push_back(&root);
+        }
+        std::vector<std::thread> threads;
+        try {
+            for (unsigned i = 1; i < workers_; i++) threads.emplace_back([this] { work(); });
+        } catch (...) {
+            // No thread could be started: the calling thread finishes the tree on its own (already queued folders included).
+        }
+        work();
+        for (std::thread& t : threads) t.join();
+        if (failed_) {
+            msg = error_;
+            return false;
+        }
+        return true;
+    }
+
+private:
+    bool pop(Node*& d) {
+        std::unique_lock<std::mutex> lk(mu_);
+        for (;;) {
+            if (failed_) return false;
+            if (!queue_.empty()) {
+                d = queue_.front();
+                queue_.pop_front();
+                ++active_;
+                return true;
+            }
+            if (active_ == 0) return false;   // nothing queued and nothing running that could queue more
+            cv_.wait(lk);
+        }
+    }
+    void done(bool ok, const std::string& msg) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!ok && !failed_) {
+            failed_ = true;
+            error_ = msg;
+        }
+        --active_;
+        cv_.notify_all();   // a new folder, the end of the tree or an error: waiters re-check the state
+    }
+    void work() {
+        Node* d = nullptr;
+        while (pop(d)) {
+            std::string msg;
+            bool ok = scan_children(*d, msg);
+            if (ok) {
+                for (Node& k : d->kids) {
+                    if (!k.is_dir) continue;
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (failed_) break;
+                    queue_.push_back(&k);
+                    cv_.notify_one();
+                }
+            }
+            diag_progress();   // one folder described: the scan is moving, whatever the disk takes
+            done(ok, msg);
+        }
+    }
+    unsigned workers_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<Node*> queue_;
+    unsigned active_ = 0;
+    bool failed_ = false;
+    std::string error_;
+};
+
+// Folder listings the base tree's scan runs at once. A disk that seeks (a hard disk, a network share) lists folders one after
+// another: overlapping them there only makes the head jump between folders (measured on a 252k-file dump on a hard disk: 74 s with
+// eight threads against 65 s with one). An SSD or NVMe drive, with no seek penalty, overlaps the waits and lists up to eight at once.
+#ifdef _WIN32
+// True when the volume that holds host_dir reports a seek penalty, or cannot be asked.
+bool host_seeks(const std::string& host_dir) {
+    std::string p = host_dir;
+    if (p.rfind("\\\\?\\", 0) == 0) p.erase(0, 4);
+    if (p.size() < 2 || p[1] != ':') return true;   // a share or a device path: assume the slow case
+    const std::wstring vol = L"\\\\.\\" + std::wstring(1, static_cast<wchar_t>(p[0])) + L":";
+    HANDLE h = CreateFileW(vol.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    STORAGE_PROPERTY_QUERY q = {};
+    q.PropertyId = StorageDeviceSeekPenaltyProperty;
+    q.QueryType = PropertyStandardQuery;
+    DEVICE_SEEK_PENALTY_DESCRIPTOR d = {};
+    DWORD got = 0;
+    const bool ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &d, sizeof d, &got, nullptr) && got >= sizeof d;
+    CloseHandle(h);
+    return !ok || d.IncursSeekPenalty != FALSE;
+}
+#endif
+
+unsigned scan_workers(const std::string& host_dir) {
+    unsigned n = std::thread::hardware_concurrency();
+    if (n == 0) n = 1;
+#ifdef _WIN32
+    if (host_seeks(host_dir)) return 1;
+    return std::min<unsigned>(n, 8);
+#else
+    (void)host_dir;
+    return std::min<unsigned>(n, 4);
+#endif
 }
 
 void sort_tree(Node& d) {
@@ -498,7 +638,15 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
     root.host = u8_of(abs);
     if (packaged || archived) L.package = host_dir;
     std::shared_ptr<nx::Reader> archive;
-    const bool scanned = archived ? scan_nx(host_dir, root, msg, archive) : packaged ? scan_nup(host_dir, root, msg) : scan(root, msg);
+    bool scanned = false;
+    if (archived)
+        scanned = scan_nx(host_dir, root, msg, archive);
+    else if (packaged)
+        scanned = scan_nup(host_dir, root, msg);
+    else {
+        ScanPool pool(scan_workers(host_dir));
+        scanned = pool.run(root, msg);
+    }
     if (!scanned) {
         if (err) *err = msg;
         return false;
