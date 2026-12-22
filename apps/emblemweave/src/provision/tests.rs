@@ -592,6 +592,35 @@ fn missing_python_runtime_reports_an_actionable_error_and_leaves_no_environment(
 }
 
 #[test]
+fn tampered_bundled_wheels_are_refused_instead_of_falling_back_to_the_network() {
+    let Some(base) = host_base() else {
+        eprintln!("skipping: no capable host Python");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let engine = dir.path().join("engine");
+    let wheels = write_bundled_wheels(&engine, false, "1.0.1.post1");
+    fs::write(
+        wheels.join("zbic-1.0.1.post1-py3-none-any.whl"),
+        b"tampered",
+    )
+    .unwrap();
+    let manager = Manager::new(&data, Some(engine))
+        .with_forced_base(Some(base))
+        .with_runtime_download(false);
+    let (result, log) = ensure_logged(&manager, DECODE_PACKAGES);
+    let err = result.unwrap_err();
+    assert!(
+        err.contains("failed integrity verification") && err.contains("SHA-256"),
+        "{err}"
+    );
+    assert!(!log.contains("PyPI over HTTPS"), "{log}");
+    assert!(!manager.env_dir().exists());
+    assert!(staging_leftovers(&manager).is_empty());
+}
+
+#[test]
 fn fresh_install_from_verified_bundled_wheels_is_reused_on_repeated_startup() {
     let Some(base) = host_base() else {
         eprintln!("skipping: no capable host Python");
@@ -847,11 +876,13 @@ printf '%s\n' 'EW_BASE {"version":"3.9.1","major":3,"minor":9,"executable":"/fak
 }
 
 #[test]
+#[ignore = "requires network access and EW_TEST_LIVE_ZBIC=1"]
 fn live_pinned_wheel_install_from_pypi_verifies_and_runs_the_zbic_roundtrip() {
-    if std::env::var("EW_TEST_LIVE_ZBIC").as_deref() != Ok("1") {
-        eprintln!("skipping live download test: set EW_TEST_LIVE_ZBIC=1");
-        return;
-    }
+    assert_eq!(
+        std::env::var("EW_TEST_LIVE_ZBIC").as_deref(),
+        Ok("1"),
+        "set EW_TEST_LIVE_ZBIC=1 to run the live download test"
+    );
     let Some(base) = host_base() else {
         panic!("EW_TEST_LIVE_ZBIC=1 needs a capable host Python");
     };

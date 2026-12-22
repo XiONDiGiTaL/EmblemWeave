@@ -1861,9 +1861,11 @@ impl Manager {
                             out.tail(3)
                         ));
                     }
-                    Err(why) => log(&format!(
-                        "ignoring packaged wheels: {why}; using verified downloads instead"
-                    )),
+                    Err(why) => {
+                        return Err(format!(
+                            "the packaged Python wheels failed integrity verification and were not used: {why}"
+                        ));
+                    }
                 }
             }
         }
