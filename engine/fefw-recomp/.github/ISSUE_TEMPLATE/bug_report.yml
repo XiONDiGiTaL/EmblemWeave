@@ -22,7 +22,7 @@ body:
   - type: input
     id: system
     attributes:
-      label: GPU, driver and Windows version
+      label: Operating system, GPU and driver version
     validations:
       required: true
   - type: textarea

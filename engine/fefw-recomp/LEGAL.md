@@ -11,11 +11,11 @@ shared, uploaded or attached to issues.
 ## Upscaler files
 
 FSR 3 (AMD), XeSS (Intel) and DLSS (NVIDIA) need the vendors' own DLLs, which are not part of this project and are not in this repository
-or its releases. When you press a Download button in the launcher's Settings, the launcher shows the vendor's license terms, asks you to
-accept them, and then downloads the files from the vendor's own GitHub repository (AMD's FidelityFX-SDK, Intel's xess, NVIDIA's
-Streamline release) to your PC, checking each against a pinned SHA-256. The project does not host, mirror or modify them. They stay the
-property of AMD, Intel and NVIDIA and are yours to use only under those companies' terms. NVIDIA's DLSS terms in particular are not an
-open-source license; read them before accepting. None of these companies is affiliated with or endorses this project.
+or its releases. When you press a Download button in the launcher's **Graphics > Upscaler files** panel, the launcher downloads the files
+from the vendor's own GitHub repository (AMD's FidelityFX-SDK, Intel's xess, NVIDIA's Streamline release) to your PC and checks each
+against a pinned SHA-256. The project does not host, mirror or modify them. They remain the property of AMD, Intel and NVIDIA and are
+yours to use only under those companies' terms. Review the vendor's license terms before use; NVIDIA's DLSS terms in particular are not
+an open-source license. None of these companies is affiliated with or endorses this project.
 
 Rights holders can reach the maintainer by opening an issue titled "Rights holder contact" (no details needed in public; we will reply
 with a private channel) or through GitHub's DMCA process.

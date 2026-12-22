@@ -7,8 +7,8 @@ The player release is built from the same tree. This page covers the Rust launch
 | Tool | Version | Used for |
 | --- | --- | --- |
 | [Rust](https://rustup.rs) | stable, 1.85 or newer | everything |
-| Python | 3.10 or newer | the ZBIC decode helper and verification tools |
-| `ziglang` (Python package) | any recent | compiling the emitted C during verification |
+| Python | 3.10 or newer | the engine's Python build scripts and repository verification tools; end-user ZBIC decoding uses the launcher-managed runtime |
+| `ziglang` (Python package) | any recent | optional C compiler for verification and the research pipeline |
 
 ```powershell
 git clone https://github.com/XiONDiGiTaL/EmblemWeave.git

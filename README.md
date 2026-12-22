@@ -87,12 +87,12 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Save editor](docs/SAVE_EDITOR.md) | Editable fields, checksum and native-frame validation, `.orig` restore and known limits. |
 | [Mod information cards](docs/MOD_INFO_CARDS.md) | GameBanana hover cards, the local metadata cache, Trinity's bundled card and fallbacks. |
 | 🛠️ **Build and run** |  |
-| [System requirements](docs/REQUIREMENTS.md) | Hardware, Windows and the build tools the game needs. |
+| [System requirements](docs/REQUIREMENTS.md) | Hardware, Windows and Linux requirements, and the build tools the game needs. |
 | [Building from source](docs/BUILDING.md) | The launcher, the command-line tools and the engine build. |
 | [How the recompilation works](docs/ARCHITECTURE.md#how-the-recompilation-works) | The pipeline, the stages and what each piece owns. |
 | 📊 **Status** |  |
 | [Current status](docs/STATUS.md#current-status) | The game is playable, and this page covers what was measured and what is next. |
-| [Development status](docs/DEVELOPMENT.md) | Playable-build evidence, engine integration and known limitations. |
+| [Development snapshot](docs/DEVELOPMENT.md) | Historical playable-build measurements, engine integration and earlier limitations. |
 | [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
 | [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
 | [0.1.43 release notes](docs/changelog/0.1.43.md) | Historical release notes and the verification limits recorded at the time. |

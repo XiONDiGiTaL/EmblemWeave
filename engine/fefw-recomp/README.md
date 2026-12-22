@@ -1,16 +1,8 @@
 # fefw-recomp
 
-> This will probably be the final update.
->
-> I started this project to play a game I really like in the best way possible, and it's grown into a lot more than that. To everyone who had a smooth experience: I'm glad you enjoyed it. To anyone who ran into crashes or other problems: every release tried to improve on that, this one most of all. But this is a heavy game to run, and complete compatibility and perfect optimization are an uphill battle.
->
-> Thanks to everyone who filed issues, sent contributions and helped test.
->
-> I'll be deleting this repo soon. Anyone is free to continue the work.
-
-A native Windows PC port of **Fire Emblem: Fortune's Weave** (Nintendo Switch 2), made by static recompilation. The game's code is
-translated to C++ and compiled into a regular Windows program, which runs on a small runtime that stands in for the console's system
-software and draws with Vulkan. It is not an emulator.
+The native game runtime and recompilation engine integrated into EmblemWeave. It is a native PC port of **Fire Emblem: Fortune's Weave**
+(Nintendo Switch 2), made by static recompilation: the game's code is translated to C++ and compiled into a regular program that runs on a
+small runtime standing in for the console's system software and draws with Vulkan. It is not an emulator.
 
 > [!IMPORTANT]
 > **No game files are included or downloadable here.** This project contains only its own tools and runtime. To play, you need your
@@ -20,7 +12,7 @@ software and draws with Vulkan. It is not an emulator.
 
 ## Features
 
-- Runs natively on Windows, with no emulator in between
+- Runs natively on Windows and Linux, with no emulator in between
 - 60 or 120 FPS modes, any output resolution, render scale and a temporal upscaler
 - Ultrawide (21:9, 32:9 or any wider shape): a wider view with the menus and HUD kept at 16:9 in the center
 - Windowed, borderless or fullscreen
@@ -30,8 +22,8 @@ software and draws with Vulkan. It is not an emulator.
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit
-- A 64-bit CPU with SSE4.2 and POPCNT: an Intel Core i3 / i5 / i7 (2008) or newer, or an AMD FX (2011) / Ryzen or newer. Setup builds the game for your processor: CPUs with FMA3 (Intel Haswell 2013, AMD Piledriver 2012 and newer) get the faster build, older ones such as Sandy Bridge, Ivy Bridge and Xeon E5 v1 / v2 a compatible build that plays the same, a little slower. Older processors (Core 2, AMD Phenom) are not supported; Setup and `fefw.exe` say so instead of crashing
+- Windows 10 or 11, 64-bit, or Linux x86-64 (see the [Linux guide](../../docs/LINUX.md))
+- A 64-bit CPU with SSE4.2 and POPCNT: an Intel Core i3 / i5 / i7 (2008) or newer, or an AMD FX (2011) / Ryzen or newer. The build targets your processor: CPUs with FMA3 (Intel Haswell 2013, AMD Piledriver 2012 and newer) get the faster build, older ones such as Sandy Bridge, Ivy Bridge and Xeon E5 v1 / v2 a compatible build that plays the same, a little slower. Older processors (Core 2, AMD Phenom) are not supported; EmblemWeave and `fefw.exe` say so instead of crashing
 - A GPU with Vulkan 1.3 and an up-to-date driver
 - 16 GB of RAM and about 30 GB of free disk space
 - Your own decrypted dump of the game at update **131072**, in one of these forms:
@@ -60,7 +52,9 @@ language and uses English when the game has no translation for it. The change ap
 
 ### DLSS (NVIDIA RTX only)
 
-NVIDIA's files cannot be shipped here, so DLSS stays off until you add them. Take them from NVIDIA's
+NVIDIA's files cannot be shipped here, so DLSS stays off until they are installed. In EmblemWeave, open **Graphics > Upscaler files**
+and press **Download** beside DLSS: the launcher fetches the official files over HTTPS and verifies them against pinned SHA-256 hashes.
+For a direct source build, take the files from NVIDIA's
 [Streamline SDK](https://github.com/NVIDIAGameWorks/Streamline) (v2.x, the `bin/x64` folder of the release, not the development one) and
 put these four files in a folder named `upscalers\streamline` next to `fefw.exe` in the run folder:
 
@@ -70,7 +64,7 @@ sl.interposer.dll   sl.common.dll   sl.dlss.dll   nvngx_dlss.dll
 
 Then choose **DLSS** (or **Automatic**, which picks DLSS when the files and an RTX GPU are there) as the Upscaler in **Settings**, and
 restart the game. `fefw.log` says `Streamline ... started` and `DLSS (Streamline)` when it works. The folder can be somewhere else:
-set it under **Settings > Picture > DLSS (Streamline) folder**.
+set `[upscale] dlss_dll` in `fefw.ini` (or `NXRT_UPSCALE_DLSS_DLL`); the launcher's **Graphics** page finds the files and writes the key.
 
 For DLSS frame generation (RTX 40 or newer, with Windows' hardware-accelerated GPU scheduling on) add five more files from the same
 folder: `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` and `NvLowLatencyVk.dll`.
@@ -81,27 +75,31 @@ originals as the mod says, and set `frame_gen_any_gpu = 1` under `[dlss]` in `fe
 variable `NXRT_DLSS_FRAME_GEN_ANY_GPU=1`). The game then no longer turns frame generation off just because Streamline says the GPU
 is too old, and the mod's own answer decides. `fefw.log` shows the outcome on its `framegen` and `dlss` lines.
 
-### FSR 3 (any GPU)
+### FSR 4 / 3 (AMD FidelityFX)
 
-FSR 3 needs AMD's signed FidelityFX files, which you download from AMD's
-[FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) repository. Put them in `upscalers\fsr` next to
-`fefw.exe` in the run folder (create the folder):
+FSR 4.1.2 / 3.1 upscaling and FSR 3 frame generation need AMD's signed FidelityFX files. In EmblemWeave, open
+**Graphics > Upscaler files** and press **Download** beside FSR 4.1.2 / 3.1: the launcher fetches the official files from AMD's
+[FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) repository over HTTPS and verifies them against pinned
+SHA-256 hashes. The SDK 2.4 provider uses FSR 4.1.2 on supported Radeon GPUs and FSR 3.1 otherwise. For a direct source build, put
+the files in `upscalers\fsr` next to `fefw.exe` in the run folder (create the folder). See [docs/GRAPHICS.md](../../docs/GRAPHICS.md) for which modes need which files:
 
 ```
-amd_fidelityfx_upscaler_vk.dll   amd_fidelityfx_loader_vk.dll   FSR 3 upscaling (Kits/FidelityFX/signedbin of tag v2.4.0)
-amd_fidelityfx_vk.dll                                            FSR 3 frame generation (PrebuiltSignedDLL of tag v1.1.4)
+amd_fidelityfx_upscaler_vk.dll   amd_fidelityfx_loader_vk.dll   FSR 4.1.2 / 3.1 upscaling (Kits/FidelityFX/signedbin of tag v2.4.0)
+amd_fidelityfx_vk.dll                                            FSR 3.1 alone or FSR 3 frame generation (PrebuiltSignedDLL of tag v1.1.4)
 ```
 
-Choose **AMD FSR 3 upscaling** as the Upscaler and/or **AMD FSR 3 frame generation** under **Settings > Frame rate**, then restart
+Choose the AMD FSR upscaler and/or **AMD FSR 3 frame generation** under **Settings > Frame rate**, then restart
 the game. Frame generation adds one generated frame between two real ones; the HUD and text are taken from the real frames, so they
 stay sharp. It works best with VSync off on a 120 Hz or faster display: with VSync on the game renders at most half the refresh
-rate, and on a display slower than twice the game's frame rate generation pauses. **Settings > Picture > FSR 3 (AMD) folder** shows
-whether the files are found, and can point to another folder. If a file is missing, `fefw.log` names it and the game carries on with TAAU (or without frame generation).
+rate, and on a display slower than twice the game's frame rate generation pauses. EmblemWeave's **Graphics > Upscaler files** panel
+shows whether the files are found; `[upscale] fsr_dll` in `fefw.ini` (or `NXRT_UPSCALE_FSR_DLL`) can point to another folder. If a file is missing, `fefw.log` names it and the game carries on with TAAU (or without frame generation).
 
 ### XeSS (any GPU, best on Intel Arc)
 
-XeSS needs Intel's `libxess.dll`, which you download from `bin/` of the [XeSS SDK 3.0.2](https://github.com/intel/xess/releases/tag/v3.0.2)
-release. Put it in `upscalers\xess` next to `fefw.exe` in the run folder (create the folder). It also needs the
+XeSS needs Intel's `libxess.dll`. In EmblemWeave, open **Graphics > Upscaler files** and press **Download** beside XeSS: the launcher
+fetches the official file from the [XeSS SDK 3.0.2](https://github.com/intel/xess/releases/tag/v3.0.2) release over HTTPS and verifies
+it. For a direct source build, put `libxess.dll` from `bin/` of that release in `upscalers\xess` next to
+`fefw.exe` in the run folder (create the folder). It also needs the
 [Microsoft Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe). Then choose **Intel XeSS** as the
 Upscaler in **Settings** and restart the game. If the file or the runtime is missing, `fefw.log` says so and the game uses TAAU.
 
@@ -195,7 +193,7 @@ Use EmblemWeave's updater or install a newer release into the same folder; your 
 
 ## Reporting problems
 
-Open an [issue](../../issues) with `fefw.log`, your GPU, driver and Windows version, and the release you used. Please do not attach
+Open an [issue](https://github.com/XiONDiGiTaL/EmblemWeave/issues) with `fefw.log`, your operating system, GPU, driver and the release you used. Please do not attach
 game files or anything made from them.
 
 ## Building from source
@@ -228,7 +226,7 @@ This project stands on the work of others. Thank you.
   (GPL); libnx (ISC); LLVM libc++abi (Apache-2.0 with LLVM exceptions).
 - [Hookshot](https://github.com/NotRexed/Hookshot) (GPL-3.0) and SkyboundTotk: the RomFS mod folder layout and rules followed here, so
   mods work the same in both.
-- [zbic](https://github.com/kinnay/zbic) by Yannik Marchand (GPLv2; installed by pip at setup, not included here): ZBIC decompression.
+- [zbic](https://github.com/kinnay/zbic) by Yannik Marchand (GPLv2; managed by the launcher's Python environment, not included here): ZBIC decompression.
 - [dav1d](https://code.videolan.org/videolan/dav1d) (BSD-2-Clause), [libvpx](https://chromium.googlesource.com/webm/libvpx) (BSD-3-Clause),
   [Zstandard](https://github.com/facebook/zstd) (BSD), [SDL3](https://github.com/libsdl-org/SDL) (zlib), volk, VulkanMemoryAllocator, Dear ImGui (MIT),
   Vulkan-Headers (Apache-2.0 or MIT).
