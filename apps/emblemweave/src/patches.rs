@@ -1104,6 +1104,22 @@ pub fn needs_build(ins: &Inspection) -> bool {
     is_stale(ins, read_state().as_ref())
 }
 
+/// The error Play returns when the installed ExeFS patches cannot be applied.
+///
+/// A prebuilt engine that was never built in this folder has no lifted `main`
+/// (`game\dump\exefs\main`), so the patch checks have no build ID to compare
+/// against. Say plainly that the game must be rebuilt first instead of leaving
+/// "main's build ID is not available" as the reason, then list each patch.
+pub fn play_refusal(main_build: Option<&str>, ins: &Inspection) -> String {
+    let why = ins.refusal();
+    if main_build.is_none() && !ins.patches.is_empty() {
+        return format!(
+            "the installed ExeFS patches cannot be applied: the game must be rebuilt first. This install has no usable lifted main (game\\dump\\exefs\\main) to check them against, so the prebuilt engine cannot include them. Press Build the game, then Play again.\n{why}"
+        );
+    }
+    format!("the installed ExeFS patches cannot be applied: {why}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1372,6 +1388,48 @@ mod tests {
         std::fs::write(&wrong, format!("@nsobid-{other}\n1000 GG\n")).unwrap();
         assert!(!look().can_build());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Play on an install with a prebuilt engine and no lifted main cannot check
+    /// the mods' patches against a build ID: the refusal must say plainly that
+    /// the game has to be rebuilt first, and still name the patches.
+    #[test]
+    fn play_refusal_without_a_lifted_main_asks_for_a_rebuild_first() {
+        let d = temp("play-refusal");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let ex = d.join("mods/RuntimePatcher/exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(
+            ex.join("reliance.pchtxt"),
+            format!(
+                "@nsobid-{id}{}\n@flag offset_shift 0x100\n@enabled\n1000 A8124079\n",
+                "0".repeat(24)
+            ),
+        )
+        .unwrap();
+        let no_main = inspect(&d.join("mods"), None, None);
+        assert!(!no_main.can_build(), "no main means no build ID to check");
+        let msg = play_refusal(None, &no_main);
+        assert!(msg.contains("the game must be rebuilt first"), "{msg}");
+        assert!(msg.contains("Press Build the game, then Play again"), "{msg}");
+        assert!(msg.contains("no usable lifted main"), "{msg}");
+        assert!(msg.contains("RuntimePatcher / reliance.pchtxt"), "{msg}");
+
+        // With a lifted main the reason is the patch itself, not a missing
+        // build: the message must not tell the player to rebuild.
+        let other = "FEDCBA9876543210FEDCBA9876543210FEDCBA98";
+        let known = inspect(&d.join("mods"), Some(other.into()), Some(0x2000));
+        assert!(!known.can_build());
+        let msg = play_refusal(Some(other), &known);
+        assert!(!msg.contains("must be rebuilt first"), "{msg}");
+        assert!(msg.contains("targets build"), "{msg}");
+
+        // No patch files: nothing is refused, even without a lifted main.
+        let empty = temp("play-refusal-empty");
+        let clean = inspect(&empty.join("mods"), None, None);
+        assert!(clean.can_build());
+        let _ = std::fs::remove_dir_all(d);
+        let _ = std::fs::remove_dir_all(empty);
     }
 
     #[test]

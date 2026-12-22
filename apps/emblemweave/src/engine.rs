@@ -10418,15 +10418,16 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     // has changed since the last successful build, Play must not start a game
     // that silently lacks them (or still contains a removed one).
     let main = lifted_main(&root);
+    let main_build = crate::patches::main_build_id(&main);
     let patch_plan = crate::patches::inspect(
         &dir.join("mods"),
-        crate::patches::main_build_id(&main),
+        main_build.clone(),
         std::fs::metadata(&main).ok().map(|m| m.len()),
     );
     if !patch_plan.can_build() {
-        return Err(format!(
-            "the installed ExeFS patches cannot be applied: {}",
-            patch_plan.refusal()
+        return Err(crate::patches::play_refusal(
+            main_build.as_deref(),
+            &patch_plan,
         ));
     }
     if crate::patches::needs_build(&patch_plan) {
