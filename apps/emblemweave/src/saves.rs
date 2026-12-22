@@ -6972,6 +6972,7 @@ mod tests {
 
     #[test]
     fn a_stamped_slot_with_a_bad_container_marker_is_not_promoted() {
+        let _lock = reset_save_check();
         let root = temp("stamped-bad-marker");
         let save = root.join("save");
         let dir = account_dir(&save).join("000");
