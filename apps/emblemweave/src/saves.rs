@@ -3336,20 +3336,29 @@ impl SlotVerdict {
     /// The verdict for one slot file as it is now, without moving anything.
     fn inspect(path: &Path) -> Option<Self> {
         let file = path.file_name()?.to_string_lossy().into_owned();
+        let damaged = |detail: String| Self {
+            file: file.clone(),
+            ok: false,
+            detail,
+            kept: None,
+        };
+        // Check the size before reading: a damaged or oversized slot must stop
+        // Play with a reason, not be read whole into memory first. The file can
+        // vanish between the folder listing and this check (for example a sync
+        // tool or the player removed it): then there is nothing to judge or
+        // move, so it is not reported as a damaged save.
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => return Some(damaged(format!("reading {file}: {e}"))),
+        };
+        if let Err(e) = crate::savefile::check_slot_size(meta.len()) {
+            return Some(damaged(e));
+        }
         let raw = match std::fs::read(path) {
             Ok(raw) => raw,
-            // The file vanished between the folder listing and this read (for
-            // example a sync tool or the player removed it): there is nothing
-            // to judge or move, so it is not reported as a damaged save.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                return Some(Self {
-                    file: file.clone(),
-                    ok: false,
-                    detail: format!("reading {file}: {e}"),
-                    kept: None,
-                })
-            }
+            Err(e) => return Some(damaged(format!("reading {file}: {e}"))),
         };
         let (ok, detail) = match crate::savefile::Slot::from_bytes(path, raw) {
             Ok(parsed) => {
@@ -3419,8 +3428,22 @@ pub fn check_and_quarantine_slots(
     save_dir: &Path,
     stamp: &str,
 ) -> Result<Vec<SlotVerdict>, String> {
+    match quarantine_slots(save_dir, stamp) {
+        (slots, None) => Ok(slots),
+        (_, Some(e)) => Err(e),
+    }
+}
+
+/// Check and quarantine slots, and on a failure keep the verdicts gathered so
+/// far plus the error. A folder that cannot be listed or a move that fails must
+/// not look like an empty or healthy save in the report bundle.
+fn quarantine_slots(save_dir: &Path, stamp: &str) -> (Vec<SlotVerdict>, Option<String>) {
+    let paths = match game_slot_paths(save_dir) {
+        Ok(paths) => paths,
+        Err(e) => return (Vec::new(), Some(e)),
+    };
     let mut out = Vec::new();
-    for slot in game_slot_paths(save_dir)? {
+    for slot in paths {
         let Some(mut verdict) = SlotVerdict::inspect(&slot) else {
             continue;
         };
@@ -3439,20 +3462,31 @@ pub fn check_and_quarantine_slots(
         } else {
             format!("{stamp}-damaged-slot")
         };
-        let kept = archive_slot(save_dir, &slot, &prefix)?;
+        let kept = match archive_slot(save_dir, &slot, &prefix) {
+            Ok(kept) => kept,
+            Err(e) => {
+                out.push(verdict);
+                return (out, Some(e));
+            }
+        };
         let note = kept.with_extension("why.txt");
-        let _ = std::fs::write(
+        if let Err(e) = std::fs::write(
             &note,
             format!(
                 "The save slot {} could not be read before Play: {}\nThe file was moved here unchanged; no save data was deleted.\n",
                 verdict.file, verdict.detail
             ),
-        );
+        ) {
+            verdict.detail = format!(
+                "{}; the reason note could not be saved: {e}",
+                verdict.detail
+            );
+        }
         verdict.kept = Some(shown_path(save_dir, &kept));
         out.push(verdict);
     }
     out.sort_by(|a, b| a.file.cmp(&b.file));
-    Ok(out)
+    (out, None)
 }
 
 /// The slots a check saw, kept for the diagnostic bundle. The pre-Play check is
@@ -3462,6 +3496,9 @@ pub fn check_and_quarantine_slots(
 pub struct SaveCheck {
     pub at: SystemTime,
     pub slots: Vec<SlotVerdict>,
+    /// Why the slot folder could not be listed or a quarantine move failed.
+    /// An empty `slots` list with an error is not an empty save.
+    pub error: Option<String>,
 }
 
 static LAST_SAVE_CHECK: Mutex<Option<SaveCheck>> = Mutex::new(None);
@@ -3485,28 +3522,44 @@ pub fn last_save_check() -> Option<SaveCheck> {
 /// `<stamp>-<slot>` backup copy is not a name the game opens; recovery promotes
 /// it before the launch continues, and the stored check inspects the promoted slot.
 pub fn slot_verdicts(save_dir: &Path) -> Vec<SlotVerdict> {
-    let Ok(paths) = game_slot_paths(save_dir) else {
-        return Vec::new();
-    };
-    paths
-        .into_iter()
-        .filter_map(|path| SlotVerdict::inspect(&path))
-        .collect()
+    scan_slot_verdicts(save_dir).0
+}
+
+/// Read-only verdicts, plus the folder-listing error when `000` exists but
+/// cannot be listed.
+fn scan_slot_verdicts(save_dir: &Path) -> (Vec<SlotVerdict>, Option<String>) {
+    match game_slot_paths(save_dir) {
+        Ok(paths) => (
+            paths
+                .into_iter()
+                .filter_map(|path| SlotVerdict::inspect(&path))
+                .collect(),
+            None,
+        ),
+        Err(e) => (Vec::new(), Some(e)),
+    }
 }
 
 /// The read-only verdicts of the save folder as it is now, for a bundle created
 /// without pressing Play this session.
 pub fn current_save_check(save_dir: &Path) -> SaveCheck {
+    let (slots, error) = scan_slot_verdicts(save_dir);
     SaveCheck {
         at: SystemTime::now(),
-        slots: slot_verdicts(save_dir),
+        slots,
+        error,
     }
 }
 
 /// Keep the verdicts from the one pre-Play scan for this session's report
 /// bundle. `promoted` names stamped slots repaired after that scan; each is
 /// inspected once and added, so the normal path never reads every slot again.
-pub fn remember_save_check(mut slots: Vec<SlotVerdict>, promoted: &[RepairedSlot]) -> SaveCheck {
+/// `error` is set when the scan or a quarantine move failed.
+pub fn remember_save_check(
+    mut slots: Vec<SlotVerdict>,
+    promoted: &[RepairedSlot],
+    error: Option<String>,
+) -> SaveCheck {
     for r in promoted {
         if let Some(verdict) = SlotVerdict::inspect(&r.to) {
             slots.push(verdict);
@@ -3516,6 +3569,7 @@ pub fn remember_save_check(mut slots: Vec<SlotVerdict>, promoted: &[RepairedSlot
     let check = SaveCheck {
         at: SystemTime::now(),
         slots,
+        error,
     };
     *save_checks() = Some(check.clone());
     check
@@ -3530,7 +3584,11 @@ pub fn save_check_text(check: &SaveCheck) -> String {
     s.push_str(&format!("account: account/{DEFAULT_USER}/000\n"));
     let damaged = check.slots.iter().filter(|v| !v.ok).count();
     if check.slots.is_empty() {
-        s.push_str("slots: none (the account save has no slot files)\n");
+        if let Some(e) = &check.error {
+            s.push_str(&format!("slots: could not be listed ({e})\n"));
+        } else {
+            s.push_str("slots: none (the account save has no slot files)\n");
+        }
     } else {
         s.push_str(&format!(
             "slots: {} ({} ok, {damaged} damaged)\n",
@@ -3548,6 +3606,9 @@ pub fn save_check_text(check: &SaveCheck) -> String {
                     format!(" ({})", v.detail)
                 }
             ));
+        }
+        if let Some(e) = &check.error {
+            s.push_str(&format!("slot scan error: {e}\n"));
         }
     }
     s.push_str("Global: not a slot (global data with a different header); not checked\n");
@@ -3828,13 +3889,12 @@ pub struct SavePreflight {
 /// Check and quarantine the save folder, apply the stamped-slot guard and
 /// repair, and store the one snapshot the report bundle uses.
 pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
-    let (slots, repaired, stop) = match check_and_quarantine_slots(save_dir, stamp) {
-        Ok(slots) => {
+    let (slots, repaired, scan_error, stop) = match quarantine_slots(save_dir, stamp) {
+        (slots, None) => {
             let mut repaired = Vec::new();
             let stop = if let Some(note) = quarantine_stop_note(&slots) {
                 Some(note)
-            } else if let Some(note) =
-                backup_named_blocker(save_dir, &recoverable_saves(save_dir))
+            } else if let Some(note) = backup_named_blocker(save_dir, &recoverable_saves(save_dir))
             {
                 Some(note)
             } else {
@@ -3848,19 +3908,26 @@ pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
                     )),
                 }
             };
-            (slots, repaired, stop)
+            (slots, repaired, None, stop)
         }
-        // The guard may have moved some files before it failed. The read-only
-        // scan records what is left, so the bundle still describes this Play.
-        Err(e) => (
-            slot_verdicts(save_dir),
-            Vec::new(),
-            Some(format!(
+        // The guard may have judged or moved some files before it failed. Keep
+        // those verdicts and add the files still in the folder, so the bundle
+        // describes this Play instead of showing an empty save.
+        (mut slots, Some(e)) => {
+            let (left, _) = scan_slot_verdicts(save_dir);
+            for v in left {
+                if !slots.iter().any(|s| s.file == v.file) {
+                    slots.push(v);
+                }
+            }
+            slots.sort_by(|a, b| a.file.cmp(&b.file));
+            let stop = Some(format!(
                 "A save slot could not be checked or moved to backups: {e}. The game was not started; nothing was deleted."
-            )),
-        ),
+            ));
+            (slots, Vec::new(), Some(e), stop)
+        }
     };
-    remember_save_check(slots, &repaired);
+    remember_save_check(slots, &repaired, scan_error);
     SavePreflight { stop, repaired }
 }
 
@@ -6000,7 +6067,7 @@ mod tests {
             "a second Play does not find the moved files"
         );
 
-        let check = remember_save_check(slots, &[]);
+        let check = remember_save_check(slots, &[], None);
         let moved = moved_slots(&check.slots);
         assert_eq!(moved.len(), 2, "both moves are in the bundle");
         assert!(moved.iter().any(|v| v.file == "Chapter_Ism_0_2"));
@@ -6753,6 +6820,7 @@ mod tests {
 
     #[test]
     fn a_vanished_slot_is_skipped_and_an_unreadable_folder_stops_play() {
+        let _lock = reset_save_check();
         let root = temp("vanish-and-unreadable");
         let save = root.join("save");
         let dir = account_dir(&save).join("000");
@@ -6779,8 +6847,126 @@ mod tests {
             "the failing path is left as it was"
         );
         assert!(slot_verdicts(&broken).is_empty());
+        let check = last_save_check().expect("the failed scan is recorded");
+        assert!(
+            check
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("reading the save folder")),
+            "{:?}",
+            check.error
+        );
+        assert!(check.slots.is_empty());
+        let text = save_check_text(&check);
+        assert!(text.contains("slots: could not be listed"), "{text}");
+        assert!(text.contains("reading the save folder"), "{text}");
+        assert!(
+            !text.contains("the account save has no slot files"),
+            "an unreadable folder must not look like an empty save: {text}"
+        );
+        let current = save_check_text(&current_save_check(&broken));
+        assert!(current.contains("slots: could not be listed"), "{current}");
         let health = save_health_text(&broken, FALLBACK_TITLE_ID);
         assert!(health.contains("could not be listed"), "{health}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn preflight_quarantines_an_oversized_slot_and_keeps_the_valid_chapter() {
+        let _lock = reset_save_check();
+        let root = temp("oversized-preflight");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("Auto");
+        let file = std::fs::File::create(&big).unwrap();
+        let too_big = crate::savefile::MAX_SLOT_FILE_BYTES as u64 + 1;
+        file.set_len(too_big).unwrap();
+        drop(file);
+        let chapter = valid_slot(b"keep this chapter");
+        write_bytes(&dir.join("Chapter_1_1"), &chapter);
+
+        let result = preflight_saves(&save, "955");
+        let stop = result
+            .stop
+            .as_deref()
+            .expect("an oversized slot stops Play");
+        assert!(
+            stop.contains("larger than") && stop.contains("slot container"),
+            "{stop}"
+        );
+        assert!(
+            stop.contains("kept at backups/955-damaged-autosave-Auto"),
+            "{stop}"
+        );
+        assert!(!big.exists(), "the oversized slot left the account folder");
+        let check = last_save_check().expect("snapshot recorded");
+        assert!(check.error.is_none(), "{:?}", check.error);
+        let auto = check.slots.iter().find(|v| v.file == "Auto").unwrap();
+        assert!(!auto.ok);
+        assert!(auto.detail.contains("larger than"), "{}", auto.detail);
+        let kept = auto.kept.as_deref().expect("oversized slot kept");
+        assert_eq!(kept, "backups/955-damaged-autosave-Auto");
+        assert_eq!(std::fs::metadata(save.join(kept)).unwrap().len(), too_big);
+        assert_eq!(
+            std::fs::read(dir.join("Chapter_1_1")).unwrap(),
+            chapter,
+            "a valid slot beside it is untouched"
+        );
+        let again = preflight_saves(&save, "956");
+        assert!(
+            again.stop.is_none(),
+            "the next Play starts on the valid chapter: {:?}",
+            again.stop
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_failed_quarantine_move_keeps_the_damaged_verdict_and_error_in_the_bundle() {
+        let _lock = reset_save_check();
+        let root = temp("quarantine-move-fails");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let damaged = valid_slot(b"damaged autosave");
+        write_bytes(&dir.join("Auto"), &damaged[..damaged.len() - 3]);
+        // A file where the backups folder belongs makes the move fail.
+        write_bytes(&save.join("backups"), b"not a folder");
+
+        let result = preflight_saves(&save, "960");
+        let stop = result.stop.as_deref().expect("a failed move stops Play");
+        assert!(
+            stop.contains("could not be checked or moved to backups"),
+            "{stop}"
+        );
+        assert!(stop.contains("nothing was deleted"), "{stop}");
+        assert!(
+            dir.join("Auto").is_file(),
+            "the damaged slot stays in place"
+        );
+        let check = last_save_check().expect("snapshot recorded");
+        let auto = check
+            .slots
+            .iter()
+            .find(|v| v.file == "Auto")
+            .expect("the damaged verdict is kept");
+        assert!(!auto.ok);
+        assert!(
+            auto.kept.is_none(),
+            "the failed move is not reported as kept"
+        );
+        assert!(
+            check
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("backups")),
+            "{:?}",
+            check.error
+        );
+        let text = save_check_text(&check);
+        assert!(text.contains("Auto: DAMAGED"), "{text}");
+        assert!(text.contains("slot scan error:"), "{text}");
+        assert!(text.contains("backups"), "{text}");
         let _ = std::fs::remove_dir_all(root);
     }
 

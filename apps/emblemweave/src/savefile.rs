@@ -45,7 +45,18 @@ const NATIVE_SAVE_CAPACITY: usize = 64 * 1024 * 1024;
 const SLOT_HEADER_LEN: usize = 0x124;
 /// Largest slot file the game can write: its 64 MiB save buffer plus the header
 /// and zstd's worst-case frame overhead for that payload (well under 1 MiB).
-const MAX_SLOT_FILE_BYTES: usize = NATIVE_SAVE_CAPACITY + 4 * 1024 * 1024;
+pub(crate) const MAX_SLOT_FILE_BYTES: usize = NATIVE_SAVE_CAPACITY + 4 * 1024 * 1024;
+
+/// Reject a file that is larger than any slot the game can write, before it is
+/// read into memory. A damaged or hostile file must stop Play, not exhaust it.
+pub(crate) fn check_slot_size(len: u64) -> Result<(), String> {
+    if len > MAX_SLOT_FILE_BYTES as u64 {
+        return Err(format!(
+            "the save file is {len} bytes, larger than the {MAX_SLOT_FILE_BYTES}-byte slot container the game can write"
+        ));
+    }
+    Ok(())
+}
 
 pub fn fnv1a32(data: &[u8]) -> u32 {
     data.iter().fold(0x811C_9DC5u32, |h, &b| {
@@ -243,12 +254,7 @@ impl Slot {
     pub fn open(path: &Path) -> Result<Slot, String> {
         let meta =
             std::fs::metadata(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
-        if meta.len() > MAX_SLOT_FILE_BYTES as u64 {
-            return Err(format!(
-                "the save file is {} bytes, larger than the {MAX_SLOT_FILE_BYTES}-byte slot container the game can write",
-                meta.len()
-            ));
-        }
+        check_slot_size(meta.len())?;
         let raw = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
         Self::from_bytes(path, raw)
     }
@@ -263,12 +269,7 @@ impl Slot {
                 raw.len()
             ));
         }
-        if raw.len() > MAX_SLOT_FILE_BYTES {
-            return Err(format!(
-                "the save file is {} bytes, larger than the {MAX_SLOT_FILE_BYTES}-byte slot container the game can write",
-                raw.len()
-            ));
-        }
+        check_slot_size(raw.len() as u64)?;
         if u32_at(&raw, 0) != Some(MAGIC) {
             return Err(format!(
                 "not a Fortune's Weave save slot (header magic 0x{:08X})",
@@ -407,12 +408,18 @@ impl Slot {
         out[0x108..0x10C].copy_from_slice(&((n - self.zstd_at) as u32).to_le_bytes());
         out[0x10C..0x110].copy_from_slice(&fnv1_32(&self.payload).to_le_bytes());
         out[0x110..0x114].copy_from_slice(&3u32.to_le_bytes());
+        // A zero or out-of-range window is not a slot the engine's save guard
+        // accepts, and hashing past the header would panic, so the header
+        // written back always names a window that stays inside the slot.
         let window = u32_at(&out, 4)
             .map(|w| w as usize)
-            .filter(|&w| w > 0)
+            .filter(|&w| {
+                w > 0
+                    && HDR_FNV_START
+                        .checked_add(w)
+                        .is_some_and(|end| end <= out.len())
+            })
             .unwrap_or(HDR_FNV_LEN);
-        // A zero window is not a slot the engine's save guard accepts, so the
-        // header written back always names the window its checksum covers.
         out[4..8].copy_from_slice(&(window as u32).to_le_bytes());
         let sum = fnv1a32(&out[HDR_FNV_START..HDR_FNV_START + window]);
         out[8..12].copy_from_slice(&sum.to_le_bytes());
@@ -3482,6 +3489,32 @@ mod tests {
             "{err}"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn to_bytes_replaces_a_header_window_that_would_run_past_the_header() {
+        let path = std::path::Path::new("Auto");
+        let payload = [4u8, 5, 6, 7];
+        let good = slot_bytes(&payload);
+        for window in [0x200u32, u32::MAX] {
+            let mut raw = good.clone();
+            raw[4..8].copy_from_slice(&window.to_le_bytes());
+            let slot = super::Slot::from_bytes(path, raw).unwrap();
+            assert!(
+                !slot.verify().is_empty(),
+                "window {window:#X} is invalid as read"
+            );
+            let written = slot.to_bytes();
+            assert_eq!(
+                super::u32_at(&written, 4),
+                Some(super::HDR_FNV_LEN as u32),
+                "an unusable window is replaced, not hashed past the header"
+            );
+            let reread = super::Slot::from_bytes(path, written).unwrap();
+            assert_eq!(reread.payload, payload.to_vec());
+            assert!(reread.verify().is_empty(), "{:?}", reread.verify());
+            assert!(reread.native_check().is_ok());
+        }
     }
 
     #[test]
