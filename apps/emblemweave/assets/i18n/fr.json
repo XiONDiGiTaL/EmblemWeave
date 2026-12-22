@@ -2547,5 +2547,7 @@
   "▶ Resume": "Résumé",
   "⟲ Restart": "Redémarrage",
   "📷 Screenshot": "Capture d'écran",
-  "🔍 Filter": "🔍 Filtre"
+  "🔍 Filter": "🔍 Filtre",
+  "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.": "{count} DLL ignorées, car Windows x86-64 ne peut pas les charger : {details}. Copiez la version Windows x64 de ces fichiers ; une copie ARM64 ou 32 bits ne se chargera pas.",
+  "{found} of 3 found, {rejected} ignored": "{found} sur 3 trouvés, {rejected} ignorés"
 }

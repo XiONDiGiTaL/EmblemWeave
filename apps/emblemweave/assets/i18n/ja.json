@@ -2547,5 +2547,7 @@
   "▶ Resume": "▶ 履歴書",
   "⟲ Restart": "start スタート",
   "📷 Screenshot": "画面のスクリーンショット",
-  "🔍 Filter": "🔍 フィルター"
+  "🔍 Filter": "🔍 フィルター",
+  "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.": "Windows x86-64 で読み込めない DLL を {count} 個無視しました: {details}。代わりにこれらのファイルの Windows x64 版をコピーしてください。ARM64 版や 32 ビット版は読み込まれません。",
+  "{found} of 3 found, {rejected} ignored": "{found} / 3 が見つかりました、{rejected} 個を無視"
 }

@@ -2547,5 +2547,7 @@
   "▶ Resume": "继续",
   "⟲ Restart": "* 重新开始",
   "📷 Screenshot": "📷 截图",
-  "🔍 Filter": "🔍 筛选"
+  "🔍 Filter": "🔍 筛选",
+  "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.": "已忽略 {count} 个 Windows x86-64 无法加载的 DLL：{details}。请改为复制这些文件的 Windows x64 版本；ARM64 或 32 位版本将无法加载。",
+  "{found} of 3 found, {rejected} ignored": "找到 {found} 个，共 3 个，忽略 {rejected} 个"
 }

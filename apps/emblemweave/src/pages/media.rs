@@ -2664,14 +2664,24 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
         .into_iter()
         .filter(|found| *found)
         .count();
-    let summary = crate::i18n::tr_args("{found} of 3 found", &[("found", found.to_string())]);
+    let summary = if sdk.rejected.is_empty() {
+        crate::i18n::tr_args("{found} of 3 found", &[("found", found.to_string())])
+    } else {
+        crate::i18n::tr_args(
+            "{found} of 3 found, {rejected} ignored",
+            &[
+                ("found", found.to_string()),
+                ("rejected", sdk.rejected.len().to_string()),
+            ],
+        )
+    };
     widgets::section_drawer(
         ui,
         &p,
         "upscaler-files",
         "Upscaler files",
         &summary,
-        found < 3,
+        found < 3 || !sdk.rejected.is_empty(),
         |ui| {
             upscaler_line(
                 app,
@@ -2727,6 +2737,16 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 xess_missing.then_some(("Get XeSS SDK", XESS_URL)),
                 xess_auto.then_some(crate::upscalers::Vendor::Xess),
             );
+            if !sdk.rejected.is_empty() {
+                let note = crate::i18n::tr_args(
+                    "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.",
+                    &[
+                        ("count", sdk.rejected.len().to_string()),
+                        ("details", crate::engine::rejected_details(&sdk.rejected)),
+                    ],
+                );
+                ui.label(crate::i18n::text(note).size(12.0).color(p.warn));
+            }
             ui.add_space(theme::SPACE_S);
             ui.label(
             crate::i18n::text("AMD Adrenalin can add fefw.exe as a game (Gaming > Add) for driver features such as Fluid Motion Frames 2.1. AFMF works with Vulkan on RX 7000 in borderless fullscreen, needs Adrenalin 25.3.1 or newer, and requires VSync off in both the game and the driver; the launcher cannot toggle a driver-side feature.")
@@ -2751,7 +2771,14 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
                 .clicked()
             {
                 match crate::engine::adopt_upscaler_files() {
-                    Ok(m) => app.notify(m, Tone::Ok),
+                    Ok(outcome) => app.notify(
+                        outcome.message,
+                        if outcome.complete {
+                            Tone::Ok
+                        } else {
+                            Tone::Warn
+                        },
+                    ),
                     Err(e) => app.notify(e, Tone::Bad),
                 }
             }

@@ -2547,5 +2547,7 @@
   "▶ Resume": "▶ Резюме",
   "⟲ Restart": "Восстановление",
   "📷 Screenshot": "Скриншот",
-  "🔍 Filter": "🔍 Фильтр"
+  "🔍 Filter": "🔍 Фильтр",
+  "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.": "Пропущено DLL ({count}), которые Windows x86-64 не может загрузить: {details}. Скопируйте вместо них версию этих файлов для Windows x64; копия для ARM64 или 32-битная не загрузится.",
+  "{found} of 3 found, {rejected} ignored": "Найдено {found} из 3, пропущено {rejected}"
 }

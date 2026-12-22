@@ -2718,5 +2718,7 @@
   "item name, item id or row number": "öğe adı, öğe kimliği veya satır numarası",
   "unit name, class or class id": "birim adı, sınıf veya sınıf kimliği",
   "{} of {} convoy rows shown": "{} / {} konvoy satırı gösteriliyor",
-  "{} of {} units shown": "{} / {} birim gösteriliyor"
+  "{} of {} units shown": "{} / {} birim gösteriliyor",
+  "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.": "Windows x86-64'ün yükleyemediği {count} DLL yok sayıldı: {details}. Bunun yerine bu dosyaların Windows x64 sürümünü kopyalayın; ARM64 veya 32 bit kopya yüklenmez.",
+  "{found} of 3 found, {rejected} ignored": "{found} / 3 bulundu, {rejected} yok sayıldı"
 }

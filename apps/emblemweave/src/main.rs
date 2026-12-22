@@ -3908,8 +3908,8 @@ fn main() -> eframe::Result<()> {
     // The Graphics page's "Look for the files" without the window, for a support report or a script.
     if args.iter().any(|a| a == "--adopt-upscalers") {
         match engine::adopt_upscaler_files() {
-            Ok(m) => {
-                println!("{m}");
+            Ok(outcome) => {
+                println!("{}", outcome.message);
                 std::process::exit(0);
             }
             Err(e) => {

@@ -2547,5 +2547,7 @@
   "▶ Resume": "▶ Lebenslauf",
   "⟲ Restart": "⟲ Neustart",
   "📷 Screenshot": "📷 Screenshot",
-  "🔍 Filter": "🔍 Filter"
+  "🔍 Filter": "🔍 Filter",
+  "Ignored {count} DLL(s) that Windows x86-64 cannot load: {details}. Copy the Windows x64 build of those files instead; an ARM64 or 32-bit copy will not load.": "Windows x86-64 kann {count} DLL(s) nicht laden und hat sie ignoriert: {details}. Kopiere stattdessen die Windows-x64-Version dieser Dateien; eine ARM64- oder 32-Bit-Kopie wird nicht geladen.",
+  "{found} of 3 found, {rejected} ignored": "{found} von 3 gefunden, {rejected} ignoriert"
 }

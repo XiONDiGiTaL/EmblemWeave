@@ -6863,6 +6863,14 @@ pub const DLSS_FRAMEGEN_FILES: &[&str] = &[
 /// Intel's XeSS is one DLL.
 pub const XESS_FILES: &[&str] = &["libxess.dll"];
 
+/// A vendor DLL in an upscaler folder that cannot load on Windows x86-64, such as the ARM64
+/// copy inside Streamline's `bin\arm64` folder. `defect` says why it was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectedDll {
+    pub path: PathBuf,
+    pub defect: String,
+}
+
 /// The SDK folders the engine looks for the upscaler DLLs in, and which of them
 /// are actually there. FSR 3.1, DLSS and XeSS cannot be shipped with the launcher, so
 /// the Graphics page says where to put them instead of pretending they work.
@@ -6876,6 +6884,8 @@ pub struct Sdk {
     pub xess: Option<PathBuf>,
     /// `upscalers\ffmpeg`: the FFmpeg 8.x shared DLLs for the optional movie decoder.
     pub ffmpeg: Option<PathBuf>,
+    /// Vendor DLLs the scan found but rejected because they cannot load on Windows x86-64.
+    pub rejected: Vec<RejectedDll>,
 }
 
 impl Sdk {
@@ -6883,15 +6893,15 @@ impl Sdk {
     pub fn fsr_framegen(&self) -> bool {
         self.fsr3
             .as_ref()
-            .is_some_and(|d| d.join("amd_fidelityfx_vk.dll").is_file())
+            .is_some_and(|d| has_file(d, "amd_fidelityfx_vk.dll"))
     }
 
     /// FSR 4.1.2 is exposed by the SDK 2.4 loader pair. The single v1.1.4 DLL is FSR 3.1 only, so it must not make
     /// the AMD preset claim FSR 4.
     pub fn fsr4(&self) -> bool {
         self.fsr3.as_ref().is_some_and(|d| {
-            d.join("amd_fidelityfx_loader_vk.dll").is_file()
-                && d.join("amd_fidelityfx_upscaler_vk.dll").is_file()
+            has_file(d, "amd_fidelityfx_loader_vk.dll")
+                && has_file(d, "amd_fidelityfx_upscaler_vk.dll")
         })
     }
 
@@ -6930,16 +6940,20 @@ pub fn sdk_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn is_streamline_file(name: &str) -> bool {
-    DLSS_FILES
+/// The DLL names the engine loads from `upscalers\<vendor>`. Each must be an x86-64 Windows PE
+/// image, so an ARM64 or 32-bit copy is never reported as ready.
+fn is_vendor_dll(name: &str) -> bool {
+    FSR_FILES
         .iter()
+        .chain(DLSS_FILES.iter())
         .chain(DLSS_FRAMEGEN_FILES.iter())
+        .chain(XESS_FILES.iter())
         .any(|f| f.eq_ignore_ascii_case(name))
 }
 
 fn has_file(dir: &Path, name: &str) -> bool {
     let path = dir.join(name);
-    path.is_file() && (!is_streamline_file(name) || is_x64_pe_file(&path))
+    path.is_file() && (!is_vendor_dll(name) || is_x64_pe_file(&path))
 }
 
 fn has_files(dir: &Path, needed: &[&str], every: bool) -> bool {
@@ -7080,12 +7094,111 @@ fn start_background_sdk_scan(cache: &mut SdkCache) {
 }
 
 fn sdk_for_dirs(dirs: &[PathBuf]) -> Sdk {
+    let mut rejected = scan_rejected_dlls(dirs);
+    if let Some(run) = dirs.first() {
+        for r in configured_rejected_dlls(run) {
+            if !rejected.iter().any(|o| o.path == r.path) {
+                rejected.push(r);
+            }
+        }
+    }
     Sdk {
         fsr3: sdk_fsr(dirs),
         dlss: sdk_in(dirs, &["streamline"], DLSS_FILES, true),
         xess: sdk_in(dirs, &["xess"], XESS_FILES, true),
         ffmpeg: sdk_ffmpeg(dirs),
+        rejected,
     }
+}
+
+/// Vendor DLLs in the paths `fefw.ini` already names (`[upscale] fsr_dll, dlss_dll, xess_dll`)
+/// that cannot load on Windows x86-64. An existing path is kept as a custom choice, so an ini
+/// that points at an ARM64 SDK folder must still be named on the Graphics page (#160).
+fn configured_rejected_dlls(run: &Path) -> Vec<RejectedDll> {
+    let values = ini_map(&run.join("fefw.ini"));
+    let mut out = Vec::new();
+    for key in ["upscale.fsr_dll", "upscale.dlss_dll", "upscale.xess_dll"] {
+        let Some(raw) = values.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        let candidate = Path::new(raw);
+        let path = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            run.join(candidate)
+        };
+        if path.is_dir() {
+            collect_rejected_dlls(&path, 3, &mut out);
+        } else if path.is_file()
+            && path
+                .file_name()
+                .is_some_and(|n| is_vendor_dll(&n.to_string_lossy()))
+        {
+            record_rejected(&path, &mut out);
+        }
+    }
+    out
+}
+
+/// Vendor DLLs in the folders the engine reads that are not x86-64 Windows images. The
+/// Graphics page names them so the player knows which copy to replace.
+fn scan_rejected_dlls(dirs: &[PathBuf]) -> Vec<RejectedDll> {
+    let mut out = Vec::new();
+    for d in dirs {
+        for root in ["upscalers", "upscaler"] {
+            for folder in ["fsr", "fsr3", "streamline", "xess"] {
+                collect_rejected_dlls(&d.join(root).join(folder), 3, &mut out);
+            }
+        }
+    }
+    out
+}
+
+fn collect_rejected_dlls(dir: &Path, depth: usize, out: &mut Vec<RejectedDll>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut sub: Vec<PathBuf> = Vec::new();
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_file() {
+            let named = p
+                .file_name()
+                .is_some_and(|n| is_vendor_dll(&n.to_string_lossy()));
+            if named {
+                record_rejected(&p, out);
+            }
+        } else if p.is_dir() {
+            sub.push(p);
+        }
+    }
+    sub.sort();
+    for s in sub {
+        collect_rejected_dlls(&s, depth - 1, out);
+    }
+}
+
+/// The rejected files as a compact list: up to three `name (reason)` entries and a count of any others.
+pub fn rejected_details(rejected: &[RejectedDll]) -> String {
+    let mut parts: Vec<String> = rejected
+        .iter()
+        .take(3)
+        .map(|r| {
+            let name = r
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| r.path.display().to_string());
+            format!("{name} ({})", r.defect)
+        })
+        .collect();
+    if rejected.len() > 3 {
+        parts.push(format!("and {} more", rejected.len() - 3));
+    }
+    parts.join("; ")
 }
 
 fn scan_sdk() -> Sdk {
@@ -7098,13 +7211,27 @@ pub fn upscalers_dir() -> Option<PathBuf> {
     run_dir().map(|d| d.join("upscalers"))
 }
 
+fn record_rejected(path: &Path, rejected: &mut Vec<RejectedDll>) {
+    if rejected.iter().any(|r| r.path == path) {
+        return;
+    }
+    if let Some(defect) = pe_x64_defect(path) {
+        rejected.push(RejectedDll {
+            path: path.to_path_buf(),
+            defect,
+        });
+    }
+}
+
 /// A file by name below `dir`, comparing names without case, up to `depth` folders deep. An SDK archive extracted as it
-/// came keeps its DLLs in `bin` or `bin\x64`, not loose in the folder the player unzipped.
+/// came keeps its DLLs in `bin` or `bin\x64`, not loose in the folder the player unzipped. Files with the right name
+/// that cannot load on Windows x86-64 are recorded in `rejected` and skipped, so an ARM64 copy never hides an x64 sibling.
 fn find_in_tree(
     dir: &Path,
     wanted: &str,
     depth: usize,
-    accept: &dyn Fn(&Path) -> bool,
+    check_x64: bool,
+    rejected: &mut Vec<RejectedDll>,
 ) -> Option<PathBuf> {
     if depth == 0 {
         return None;
@@ -7115,27 +7242,33 @@ fn find_in_tree(
         if p.is_file()
             && p.file_name()
                 .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(wanted))
-            && accept(&p)
         {
-            return Some(p);
-        }
-        if p.is_dir() {
+            if !check_x64 || is_x64_pe_file(&p) {
+                return Some(p);
+            }
+            record_rejected(&p, rejected);
+        } else if p.is_dir() {
             sub.push(p);
         }
     }
     sub.sort();
     sub.into_iter()
-        .find_map(|s| find_in_tree(&s, wanted, depth - 1, accept))
+        .find_map(|s| find_in_tree(&s, wanted, depth - 1, check_x64, rejected))
 }
 
-/// The vendor DLLs, wherever an extracted SDK left them. Only folders that name a vendor are walked deeply: searching all
-/// of Downloads, the engine tree or the launcher folder four levels down would cost more than it finds.
-fn find_upscaler_file(sources: &[PathBuf], name: &str) -> Option<PathBuf> {
-    let accept = |p: &Path| !is_streamline_file(name) || is_x64_pe_file(p);
+fn find_upscaler_file_reporting(
+    sources: &[PathBuf],
+    name: &str,
+    rejected: &mut Vec<RejectedDll>,
+) -> Option<PathBuf> {
+    let check_x64 = is_vendor_dll(name);
     for s in sources {
         let p = s.join(name);
-        if p.is_file() && accept(&p) {
-            return Some(p);
+        if p.is_file() {
+            if !check_x64 || is_x64_pe_file(&p) {
+                return Some(p);
+            }
+            record_rejected(&p, rejected);
         }
     }
     const HINTS: [&str; 10] = [
@@ -7161,7 +7294,7 @@ fn find_upscaler_file(sources: &[PathBuf], name: &str) -> Option<PathBuf> {
                 .map(|n| n.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
             if HINTS.iter().any(|h| named.contains(h)) {
-                if let Some(hit) = find_in_tree(&p, name, 4, &accept) {
+                if let Some(hit) = find_in_tree(&p, name, 4, check_x64, rejected) {
                     return Some(hit);
                 }
             }
@@ -7170,10 +7303,23 @@ fn find_upscaler_file(sources: &[PathBuf], name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Copy missing vendor DLLs from already-collected sources into `upscalers\<vendor>`.
-fn copy_missing_upscaler_files(root_dir: &Path, sources: &[PathBuf]) -> (usize, Option<PathBuf>) {
+/// The vendor DLLs, wherever an extracted SDK left them. Only folders that name a vendor are walked deeply: searching all
+/// of Downloads, the engine tree or the launcher folder four levels down would cost more than it finds.
+fn find_upscaler_file(sources: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let mut rejected = Vec::new();
+    find_upscaler_file_reporting(sources, name, &mut rejected)
+}
+
+/// Copy missing vendor DLLs from already-collected sources into `upscalers\<vendor>`, and replace an
+/// installed file that cannot load on Windows x86-64. Returns the number copied, the folder the first
+/// copy came from, and the right-named files skipped because they are not x86-64.
+fn copy_missing_upscaler_files(
+    root_dir: &Path,
+    sources: &[PathBuf],
+) -> (usize, Option<PathBuf>, Vec<RejectedDll>) {
     let mut copied = 0usize;
     let mut where_from: Option<PathBuf> = None;
+    let mut rejected: Vec<RejectedDll> = Vec::new();
     for (folder, files) in [
         ("fsr", FSR_FILES),
         ("streamline", DLSS_FILES),
@@ -7181,11 +7327,21 @@ fn copy_missing_upscaler_files(root_dir: &Path, sources: &[PathBuf]) -> (usize, 
         ("xess", XESS_FILES),
     ] {
         for name in files {
-            let dest = root_dir.join(folder).join(name);
-            if dest.is_file() {
+            let folder_dir = root_dir.join(folder);
+            let dest = folder_dir.join(name);
+            // Keep a usable x64 copy; a wrong-architecture or corrupt file with the right name is replaced.
+            if has_file(&folder_dir, name) {
                 continue;
             }
-            let Some(src) = find_upscaler_file(sources, name) else {
+            let mut skipped = Vec::new();
+            let Some(src) = find_upscaler_file_reporting(sources, name, &mut skipped) else {
+                // Report skipped files only for a name with no usable x64 copy anywhere, so the list
+                // does not depend on the order the source folders happen to be visited in.
+                for r in skipped {
+                    if !rejected.iter().any(|o| o.path == r.path) {
+                        rejected.push(r);
+                    }
+                }
                 continue;
             };
             if std::fs::create_dir_all(root_dir.join(folder)).is_err() {
@@ -7199,13 +7355,21 @@ fn copy_missing_upscaler_files(root_dir: &Path, sources: &[PathBuf]) -> (usize, 
             }
         }
     }
-    (copied, where_from)
+    (copied, where_from, rejected)
+}
+
+/// The result of `adopt_upscaler_files`: the message for the page or CLI, and whether every
+/// vendor set is ready with no wrong-architecture file left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptOutcome {
+    pub message: String,
+    pub complete: bool,
 }
 
 /// Finds the vendor DLLs in the places a player is likely to have left them (beside the launcher, in the engine folder, in Downloads and on
-/// the Desktop, one folder deep) and copies them into the run folder's `upscalers\<vendor>`. Only files that are absent are copied, and
-/// nothing is removed, so running it twice changes nothing.
-pub fn adopt_upscaler_files() -> Result<String, String> {
+/// the Desktop, one folder deep) and copies them into the run folder's `upscalers\<vendor>`. Only files that are absent or unusable are copied,
+/// and nothing is removed, so running it twice changes nothing.
+pub fn adopt_upscaler_files() -> Result<AdoptOutcome, String> {
     let root_dir = upscalers_dir().ok_or(crate::platform::NO_DATA_DIR)?;
     let mut sources: Vec<PathBuf> = Vec::new();
     if let Some(d) = std::env::current_exe()
@@ -7240,7 +7404,7 @@ pub fn adopt_upscaler_files() -> Result<String, String> {
         }
     }
     sources.dedup();
-    let (copied, where_from) = copy_missing_upscaler_files(&root_dir, &sources);
+    let (copied, where_from, rejected) = copy_missing_upscaler_files(&root_dir, &sources);
     forget_sdk();
     crate::upscalers::forget_statuses();
     let sdk = sdk();
@@ -7290,7 +7454,19 @@ pub fn adopt_upscaler_files() -> Result<String, String> {
             format!("; missing: {}", lack.join(", ")),
         )
     };
-    Ok(format!("{found}{ok}{missing}"))
+    let ignored = if rejected.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; ignored {} file(s) that cannot load on Windows x86-64: {}",
+            rejected.len(),
+            rejected_details(&rejected)
+        )
+    };
+    Ok(AdoptOutcome {
+        message: format!("{found}{ok}{missing}{ignored}"),
+        complete: lack.is_empty() && rejected.is_empty(),
+    })
 }
 
 /// Set one key of an ini in place, adding its section when the file has none.
@@ -7765,9 +7941,9 @@ pub fn brand_game() -> Result<bool, String> {
 fn fsr_dll(sdk: &Sdk) -> Option<PathBuf> {
     let d = sdk.fsr3.as_ref()?;
     ["amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_vk.dll"]
-        .iter()
+        .into_iter()
+        .find(|f| has_file(d, f))
         .map(|f| d.join(f))
-        .find(|p| p.is_file())
 }
 
 type Values = std::collections::BTreeMap<String, String>;
@@ -11833,7 +12009,7 @@ mod tests {
         ));
     }
 
-    fn write_streamline_dlls(dir: &Path, files: &[&str], machine: u16) {
+    fn write_pe_dlls(dir: &Path, files: &[&str], machine: u16) {
         std::fs::create_dir_all(dir).unwrap();
         for name in files {
             std::fs::write(dir.join(name), minimal_pe_for_machine(machine)).unwrap();
@@ -11845,7 +12021,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let arm_only = root.path().join("arm-only");
         let arm = arm_only.join("upscalers").join("streamline").join("arm64");
-        write_streamline_dlls(&arm, DLSS_FILES, 0xaa64);
+        write_pe_dlls(&arm, DLSS_FILES, 0xaa64);
         assert!(!has_files(&arm, DLSS_FILES, true));
         assert_eq!(
             sdk_in(
@@ -11858,7 +12034,7 @@ mod tests {
             "an ARM64 Streamline folder must not count as available"
         );
         let x86 = arm_only.join("upscalers").join("streamline").join("x86");
-        write_streamline_dlls(&x86, DLSS_FILES, 0x014c);
+        write_pe_dlls(&x86, DLSS_FILES, 0x014c);
         assert_eq!(
             sdk_in(
                 std::slice::from_ref(&arm_only),
@@ -11872,8 +12048,8 @@ mod tests {
         let both = root.path().join("both");
         let both_arm = both.join("upscalers").join("streamline").join("arm64");
         let both_x64 = both.join("upscalers").join("streamline").join("x64");
-        write_streamline_dlls(&both_arm, DLSS_FILES, 0xaa64);
-        write_streamline_dlls(&both_x64, DLSS_FILES, 0x8664);
+        write_pe_dlls(&both_arm, DLSS_FILES, 0xaa64);
+        write_pe_dlls(&both_x64, DLSS_FILES, 0x8664);
         assert_eq!(
             sdk_in(
                 std::slice::from_ref(&both),
@@ -11889,9 +12065,9 @@ mod tests {
             ..Default::default()
         };
         assert!(!sdk.dlss_framegen());
-        write_streamline_dlls(&both_x64, DLSS_FRAMEGEN_FILES, 0xaa64);
+        write_pe_dlls(&both_x64, DLSS_FRAMEGEN_FILES, 0xaa64);
         assert!(!sdk.dlss_framegen());
-        write_streamline_dlls(&both_x64, DLSS_FRAMEGEN_FILES, 0x8664);
+        write_pe_dlls(&both_x64, DLSS_FRAMEGEN_FILES, 0x8664);
         assert!(sdk.dlss_framegen());
         assert!(!has_files(&both_arm, DLSS_FRAMEGEN_FILES, true));
     }
@@ -11902,20 +12078,20 @@ mod tests {
         let downloads = root.path().join("Downloads");
         let sdk_root = downloads.join("nvidia-streamline-sdk");
         let arm = sdk_root.join("arm64");
-        write_streamline_dlls(&arm, DLSS_FILES, 0xaa64);
+        write_pe_dlls(&arm, DLSS_FILES, 0xaa64);
         assert_eq!(
             find_upscaler_file(std::slice::from_ref(&downloads), "sl.interposer.dll"),
             None,
             "ARM64 DLLs must not be found"
         );
         let x64 = sdk_root.join("x64");
-        write_streamline_dlls(&x64, DLSS_FILES, 0x8664);
+        write_pe_dlls(&x64, DLSS_FILES, 0x8664);
         assert_eq!(
             find_upscaler_file(std::slice::from_ref(&downloads), "sl.interposer.dll"),
             Some(x64.join("sl.interposer.dll"))
         );
         let direct = root.path().join("direct");
-        write_streamline_dlls(&direct, DLSS_FILES, 0xaa64);
+        write_pe_dlls(&direct, DLSS_FILES, 0xaa64);
         assert_eq!(
             find_upscaler_file(std::slice::from_ref(&direct), "sl.common.dll"),
             None
@@ -11928,17 +12104,34 @@ mod tests {
         let downloads = root.path().join("Downloads");
         let sdk_root = downloads.join("nvidia-streamline-sdk");
         let arm = sdk_root.join("arm64");
-        write_streamline_dlls(&arm, DLSS_FILES, 0xaa64);
+        write_pe_dlls(&arm, DLSS_FILES, 0xaa64);
         let dest = root.path().join("dest");
-        let (copied, _) = copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
+        let (copied, _, rejected) =
+            copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
         assert_eq!(copied, 0, "ARM64 files must not be copied");
         assert!(!dest.join("streamline").exists());
+        assert_eq!(
+            rejected.len(),
+            DLSS_FILES.len(),
+            "each skipped ARM64 Streamline DLL is reported: {rejected:?}"
+        );
+        assert!(
+            rejected
+                .iter()
+                .all(|r| r.defect.contains("0xaa64") && r.defect.contains("x86-64")),
+            "{rejected:?}"
+        );
 
         let x64 = sdk_root.join("x64");
-        write_streamline_dlls(&x64, DLSS_FILES, 0x8664);
-        let (copied, from) = copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
+        write_pe_dlls(&x64, DLSS_FILES, 0x8664);
+        let (copied, from, rejected) =
+            copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
         assert_eq!(copied, DLSS_FILES.len());
         assert_eq!(from, Some(x64.clone()));
+        assert!(
+            rejected.is_empty(),
+            "a usable x64 copy means nothing is reported as skipped: {rejected:?}"
+        );
         for name in DLSS_FILES {
             assert_eq!(
                 std::fs::read(dest.join("streamline").join(name)).unwrap(),
@@ -11959,7 +12152,7 @@ mod tests {
             .join("x64");
         std::fs::create_dir_all(&bin).unwrap();
         let dll = bin.join("amd_fidelityfx_vk.dll");
-        std::fs::write(&dll, "").unwrap();
+        std::fs::write(&dll, minimal_pe_for_machine(0x8664)).unwrap();
         let sources = vec![root.join("Downloads")];
         assert_eq!(
             find_upscaler_file(&sources, "amd_fidelityfx_vk.dll"),
@@ -11970,16 +12163,236 @@ mod tests {
     }
 
     #[test]
+    fn fsr_and_xess_require_x64_dlls_and_name_the_rejected_files() {
+        let root = tempfile::tempdir().unwrap();
+        // An ARM64 FSR folder alone must not count as available, and each file must be named.
+        let base = root.path().join("arm-only");
+        let arm = base.join("upscalers").join("fsr").join("arm64");
+        write_pe_dlls(&arm, FSR_FILES, 0xaa64);
+        let sdk = sdk_for_dirs(std::slice::from_ref(&base));
+        assert!(
+            sdk.fsr3.is_none(),
+            "an ARM64 FSR folder must not count as available"
+        );
+        assert!(!sdk.fsr4());
+        assert!(!sdk.fsr_framegen());
+        assert_eq!(sdk.rejected.len(), FSR_FILES.len(), "{:?}", sdk.rejected);
+        assert!(
+            sdk.rejected
+                .iter()
+                .all(|r| r.defect.contains("0xaa64") && r.defect.contains("x86-64")),
+            "{:?}",
+            sdk.rejected
+        );
+        let details = rejected_details(&sdk.rejected);
+        assert!(
+            details.contains("amd_fidelityfx_loader_vk.dll"),
+            "{details}"
+        );
+        assert!(details.contains("0xaa64"), "{details}");
+
+        // A complete x64 FSR folder beside it is found and the ARM64 copy is still reported.
+        let x64 = base.join("upscalers").join("fsr").join("x64");
+        write_pe_dlls(&x64, FSR_FILES, 0x8664);
+        let sdk = sdk_for_dirs(std::slice::from_ref(&base));
+        assert_eq!(
+            sdk.fsr3,
+            Some(x64.clone()),
+            "the x64 sibling must be selected"
+        );
+        assert!(sdk.fsr4());
+        assert!(sdk.fsr_framegen());
+        assert_eq!(
+            sdk.rejected.len(),
+            FSR_FILES.len(),
+            "only the ARM64 copy is reported: {:?}",
+            sdk.rejected
+        );
+        assert!(sdk.rejected.iter().all(|r| r.path.starts_with(&arm)));
+
+        // The single v1.1.4 DLL for frame generation is checked too: an ARM64 copy beside an x64 SDK 2.4 pair is unusable.
+        let mixed = root.path().join("mixed").join("upscalers").join("fsr");
+        write_pe_dlls(
+            &mixed,
+            &[
+                "amd_fidelityfx_loader_vk.dll",
+                "amd_fidelityfx_upscaler_vk.dll",
+            ],
+            0x8664,
+        );
+        write_pe_dlls(&mixed, &["amd_fidelityfx_vk.dll"], 0xaa64);
+        let sdk = sdk_for_dirs(&[root.path().join("mixed")]);
+        assert!(sdk.fsr4());
+        assert!(
+            !sdk.fsr_framegen(),
+            "an ARM64 frame-generation DLL must not be used"
+        );
+        assert!(sdk
+            .rejected
+            .iter()
+            .any(|r| r.path.ends_with("amd_fidelityfx_vk.dll") && r.defect.contains("0xaa64")));
+        write_pe_dlls(&mixed, &["amd_fidelityfx_vk.dll"], 0x8664);
+        let sdk = sdk_for_dirs(&[root.path().join("mixed")]);
+        assert!(sdk.fsr_framegen());
+        assert!(sdk.rejected.is_empty(), "{:?}", sdk.rejected);
+
+        // XeSS uses the same rule.
+        let xess = base.join("upscalers").join("xess");
+        write_pe_dlls(&xess, XESS_FILES, 0xaa64);
+        let sdk = sdk_for_dirs(std::slice::from_ref(&base));
+        assert!(
+            sdk.xess.is_none(),
+            "an ARM64 libxess.dll must not count as available"
+        );
+        assert!(sdk
+            .rejected
+            .iter()
+            .any(|r| r.path.starts_with(&xess) && r.defect.contains("0xaa64")));
+        write_pe_dlls(&xess, XESS_FILES, 0x8664);
+        let sdk = sdk_for_dirs(std::slice::from_ref(&base));
+        assert_eq!(sdk.xess, Some(xess.clone()));
+        assert!(!sdk.rejected.iter().any(|r| r.path.starts_with(&xess)));
+        // A corrupt file with the right name is reported as well, not silently treated as missing.
+        std::fs::write(xess.join("libxess.dll"), b"not a dll").unwrap();
+        let sdk = sdk_for_dirs(std::slice::from_ref(&base));
+        assert!(sdk.xess.is_none());
+        assert!(sdk
+            .rejected
+            .iter()
+            .any(|r| r.path.starts_with(&xess) && r.defect.contains("truncated")));
+    }
+
+    #[test]
+    fn adoption_reports_the_wrong_architecture_files_it_skips() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("Downloads");
+        let fsr_arm = downloads.join("fsr-sdk").join("arm64");
+        write_pe_dlls(&fsr_arm, FSR_FILES, 0xaa64);
+        let xess_arm = downloads.join("intel-xess").join("arm64");
+        write_pe_dlls(&xess_arm, XESS_FILES, 0xaa64);
+        let dest = root.path().join("dest");
+        let (copied, from, rejected) =
+            copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
+        assert_eq!(copied, 0, "ARM64 files must not be copied");
+        assert_eq!(from, None);
+        assert!(!dest.join("fsr").exists() && !dest.join("xess").exists());
+        assert_eq!(
+            rejected.len(),
+            FSR_FILES.len() + XESS_FILES.len(),
+            "{:?}",
+            rejected
+        );
+        assert!(rejected.iter().any(
+            |r| r.path.ends_with("amd_fidelityfx_loader_vk.dll") && r.defect.contains("0xaa64")
+        ));
+        assert!(rejected
+            .iter()
+            .any(|r| r.path.ends_with("libxess.dll") && r.defect.contains("0xaa64")));
+        let details = rejected_details(&rejected);
+        assert!(details.contains("0xaa64"), "{details}");
+        assert!(
+            details.contains("and 1 more"),
+            "the fourth file is counted: {details}"
+        );
+    }
+
+    #[test]
+    fn an_arm64_path_kept_in_fefw_ini_is_reported_as_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path().join("play");
+        let arm = run.join("vendor").join("streamline-arm64");
+        write_pe_dlls(&arm, DLSS_FILES, 0xaa64);
+        let arm_fsr = run
+            .join("vendor")
+            .join("fsr-arm64")
+            .join("amd_fidelityfx_loader_vk.dll");
+        write_pe_dlls(
+            arm_fsr.parent().unwrap(),
+            &["amd_fidelityfx_loader_vk.dll"],
+            0xaa64,
+        );
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[upscale]\ndlss_dll = {}\nfsr_dll = {}\n",
+                arm.display(),
+                arm_fsr.display()
+            ),
+        )
+        .unwrap();
+        let sdk = sdk_for_dirs(std::slice::from_ref(&run));
+        assert!(sdk.dlss.is_none());
+        assert!(
+            sdk.rejected
+                .iter()
+                .any(|r| r.path.starts_with(&arm) && r.defect.contains("0xaa64")),
+            "the ini DLL folder is checked: {:?}",
+            sdk.rejected
+        );
+        assert!(
+            sdk.rejected
+                .iter()
+                .any(|r| r.path == arm_fsr && r.defect.contains("0xaa64")),
+            "the ini fsr_dll file is checked: {:?}",
+            sdk.rejected
+        );
+        // A configured x64 copy is not reported, and a missing path is not a wrong-architecture file.
+        let x64_run = root.path().join("play-x64");
+        let x64 = x64_run.join("vendor").join("streamline-x64");
+        write_pe_dlls(&x64, DLSS_FILES, 0x8664);
+        std::fs::write(
+            x64_run.join("fefw.ini"),
+            format!(
+                "[upscale]\ndlss_dll = {}\nxess_dll = {}\n",
+                x64.display(),
+                x64_run.join("vendor/missing-xess").display()
+            ),
+        )
+        .unwrap();
+        let sdk = sdk_for_dirs(std::slice::from_ref(&x64_run));
+        assert!(sdk.rejected.is_empty(), "{:?}", sdk.rejected);
+    }
+
+    #[test]
+    fn adoption_replaces_an_installed_wrong_architecture_copy_with_the_x64_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("dest");
+        write_pe_dlls(&dest.join("streamline"), DLSS_FILES, 0xaa64);
+        let downloads = root.path().join("Downloads");
+        let x64 = downloads.join("streamline-sdk").join("bin").join("x64");
+        write_pe_dlls(&x64, DLSS_FILES, 0x8664);
+        let (copied, from, rejected) =
+            copy_missing_upscaler_files(&dest, std::slice::from_ref(&downloads));
+        assert_eq!(
+            copied,
+            DLSS_FILES.len(),
+            "each wrong-architecture copy is replaced"
+        );
+        assert_eq!(from, Some(x64.clone()));
+        assert!(rejected.is_empty(), "{rejected:?}");
+        for name in DLSS_FILES {
+            assert_eq!(
+                std::fs::read(dest.join("streamline").join(name)).unwrap(),
+                minimal_pe_for_machine(0x8664),
+                "{name} must be replaced with the x64 file"
+            );
+        }
+        // A second run sees the usable x64 files and changes nothing.
+        let (copied, from, rejected) = copy_missing_upscaler_files(&dest, &[downloads]);
+        assert_eq!(copied, 0);
+        assert_eq!(from, None);
+        assert!(rejected.is_empty(), "{rejected:?}");
+    }
+
+    #[test]
     fn upscaler_dlls_are_found_in_an_extracted_sdk_layout() {
         let root = std::env::temp_dir().join(format!("ew-sdk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // The two spellings the original project and the issue reporters used.
         let fsr = root.join("upscalers").join("fsr").join("bin").join("x64");
-        std::fs::create_dir_all(&fsr).unwrap();
-        std::fs::write(fsr.join("amd_fidelityfx_vk.dll"), "").unwrap();
+        write_pe_dlls(&fsr, &["amd_fidelityfx_vk.dll"], 0x8664);
         let xess = root.join("upscaler").join("xess").join("bin");
-        std::fs::create_dir_all(&xess).unwrap();
-        std::fs::write(xess.join("libxess.dll"), "").unwrap();
+        write_pe_dlls(&xess, &["libxess.dll"], 0x8664);
         assert_eq!(sdk_fsr(std::slice::from_ref(&root)), Some(fsr.clone()));
         assert_eq!(
             sdk_in(std::slice::from_ref(&root), &["xess"], XESS_FILES, true),
@@ -11996,10 +12409,9 @@ mod tests {
         );
         // A half-copied SDK 2.x folder (loader only) must not count as a working FSR layout.
         let partial = root.join("partial").join("upscalers").join("fsr");
-        std::fs::create_dir_all(&partial).unwrap();
-        std::fs::write(partial.join("amd_fidelityfx_loader_vk.dll"), "").unwrap();
+        write_pe_dlls(&partial, &["amd_fidelityfx_loader_vk.dll"], 0x8664);
         assert_eq!(sdk_fsr(&[root.join("partial")]), None);
-        std::fs::write(partial.join("amd_fidelityfx_upscaler_vk.dll"), "").unwrap();
+        write_pe_dlls(&partial, &["amd_fidelityfx_upscaler_vk.dll"], 0x8664);
         assert_eq!(sdk_fsr(&[root.join("partial")]), Some(partial));
         // The loader pair, not the v1.1.4 DLL, is what enables FSR 4.1.2. The E install has all three files.
         let found = Sdk {
@@ -12007,12 +12419,16 @@ mod tests {
             ..Default::default()
         };
         assert!(!found.fsr4(), "the v1.1.4 DLL alone is FSR 3.1");
-        std::fs::write(fsr.join("amd_fidelityfx_loader_vk.dll"), "").unwrap();
+        write_pe_dlls(&fsr, &["amd_fidelityfx_loader_vk.dll"], 0x8664);
         assert!(
             !found.fsr4(),
             "a loader without the upscaler is not a complete SDK 2.4 layout"
         );
-        std::fs::write(fsr.join("amd_fidelityfx_upscaler_vk.dll"), "").unwrap();
+        std::fs::write(
+            fsr.join("amd_fidelityfx_upscaler_vk.dll"),
+            minimal_pe_for_machine(0x8664),
+        )
+        .unwrap();
         assert!(found.fsr4(), "the SDK 2.4 loader pair enables FSR 4.1.2");
         assert!(
             found.fsr_framegen(),
@@ -15716,8 +16132,7 @@ exit /b 0
             std::fs::create_dir_all(dir).unwrap();
         }
         std::fs::write(derived_exefs.join("rtld"), b"rtld").unwrap();
-        std::fs::write(sdk.join("amd_fidelityfx_loader_vk.dll"), b"loader").unwrap();
-        std::fs::write(sdk.join("amd_fidelityfx_upscaler_vk.dll"), b"upscaler").unwrap();
+        write_pe_dlls(&sdk, FSR_FILES, 0x8664);
 
         let custom_exefs = d.path().join("custom/exefs");
         let custom_romfs = d.path().join("games/game.nup");
@@ -15805,9 +16220,7 @@ exit /b 0
         let run = d.path().join("data/play");
         let sdk = root.join("upscalers/fsr");
         std::fs::create_dir_all(&run).unwrap();
-        std::fs::create_dir_all(&sdk).unwrap();
-        std::fs::write(sdk.join("amd_fidelityfx_loader_vk.dll"), b"loader").unwrap();
-        std::fs::write(sdk.join("amd_fidelityfx_upscaler_vk.dll"), b"upscaler").unwrap();
+        write_pe_dlls(&sdk, FSR_FILES, 0x8664);
         let loader = sdk.join("amd_fidelityfx_loader_vk.dll");
         std::fs::write(
             run.join("fefw.ini"),
