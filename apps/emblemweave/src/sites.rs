@@ -57,17 +57,37 @@ pub fn built_list(root: &Path) -> PathBuf {
 /// recompile writes its merged list into: the copy then describes the previous build and the pages keep asking for a
 /// rebuild that already happened (GameBanana 743476). The list handed to `FEFW_SITES` is the one the lift reads, so it is
 /// written once more beside the executable that was just built.
+///
+/// The marker names the main build it was lifted for (`@nsobid <build ID>`) when the list does not. The runtime reads
+/// `fefw.sites` to check code mods' hooks, and uses that line to tell which of a mod's `.sites` files belong to this
+/// build: a mod that ships one list per game build (the RNC pack carries lists for two) would otherwise have the other
+/// build's addresses counted as missing and be reported as "its hooks will not run" on every start.
 pub fn stamp(root: &Path, list: &Path) -> Result<(), String> {
     let text = std::fs::read(list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let names_build = String::from_utf8_lossy(&text).lines().any(|l| {
+        l.split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .next()
+            .is_some_and(|t| t.eq_ignore_ascii_case("@nsobid"))
+    });
+    let mut want = Vec::with_capacity(text.len() + 64);
+    if !names_build {
+        if let Some(bid) = main_build_id(root) {
+            want.extend_from_slice(format!("@nsobid {bid}\n").as_bytes());
+        }
+    }
+    want.extend_from_slice(&text);
     let to = built_list(root);
-    if std::fs::read(&to).ok().as_deref() == Some(text.as_slice()) {
+    if std::fs::read(&to).ok().as_deref() == Some(want.as_slice()) {
         return Ok(());
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
-    std::fs::write(&to, &text).map_err(|e| format!("{}: {e}", to.display()))
+    std::fs::write(&to, &want).map_err(|e| format!("{}: {e}", to.display()))
 }
 
 /// The first 0x100 bytes of the prepared ExeFS's `main` (its NSO header). The
@@ -393,7 +413,7 @@ pub fn stale_for(root: &Path, installed: &[crate::mods::Mod]) -> Option<bool> {
                 .unwrap_or("")
                 .split_whitespace()
                 .collect();
-            (t.len() >= 2)
+            (t.len() >= 2 && !t[0].eq_ignore_ascii_case("@nsobid"))
                 .then(|| {
                     u64::from_str_radix(t[1].trim_start_matches("0x"), 16)
                         .ok()
@@ -432,7 +452,7 @@ pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
                 .unwrap_or("")
                 .split_whitespace()
                 .collect();
-            (t.len() >= 2)
+            (t.len() >= 2 && !t[0].eq_ignore_ascii_case("@nsobid"))
                 .then(|| {
                     u64::from_str_radix(t[1].trim_start_matches("0x"), 16)
                         .ok()
@@ -668,6 +688,55 @@ mod tests {
             first,
             "stamping twice changes nothing"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The stamped marker names main's build ID so the runtime can tell which of
+    /// a mod's `.sites` files (one per game build) belong to this build.
+    #[test]
+    fn the_stamped_list_names_the_build_it_was_lifted_for() {
+        let (root, mods) = sites_fixture(
+            "stamp-bid",
+            "BustScaler",
+            &[(
+                "BustScaler.sites",
+                &format!("@nsobid {BID}\nentryhook 0x71010a2280\n"),
+            )],
+            BID,
+        );
+        let base = base_list(&root);
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::write(&base, "inline 0x7100000200\n").unwrap();
+        let (list, _) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
+        let handed = std::fs::read_to_string(&list).unwrap();
+        assert!(
+            !handed.to_ascii_lowercase().contains("@nsobid"),
+            "the list handed to the lifter carries no @nsobid line: {handed}"
+        );
+        stamp(&root, &list).unwrap();
+        let built = std::fs::read_to_string(built_list(&root)).unwrap();
+        assert_eq!(
+            built.lines().next(),
+            Some(format!("@nsobid {BID}").as_str()),
+            "{built}"
+        );
+        assert!(built.contains("entryhook 0x71010a2280"), "{built}");
+        let installed = crate::mods::list(&mods);
+        assert_eq!(
+            stale_for(&root, &installed),
+            Some(false),
+            "the @nsobid line is not a site and hides none"
+        );
+        assert!(
+            missing_for(&root, &installed[0].path).is_empty(),
+            "the site is in the stamped marker"
+        );
+        // A list that already names its build gets no second @nsobid line.
+        let with_bid = root.join("with-bid.sites");
+        std::fs::write(&with_bid, format!("@nsobid {BID}\ninline 0x7100000200\n")).unwrap();
+        stamp(&root, &with_bid).unwrap();
+        let built = std::fs::read_to_string(built_list(&root)).unwrap();
+        assert_eq!(built.matches("@nsobid").count(), 1, "{built}");
         let _ = std::fs::remove_dir_all(root);
     }
 
