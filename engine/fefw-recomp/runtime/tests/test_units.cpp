@@ -45,8 +45,10 @@ void put_u64(uint64_t addr, uint64_t v) { std::memcpy(reinterpret_cast<void*>(ad
 /// A unit object whose record passes every check in units.cpp: module pointer and self pointer at the object header, HP, level
 /// and EXP in the stat block, an identity record with its own PID_ string, and membership in one party list.
 fs::path make_dir(const char* tag) {
+    static unsigned next = 0;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path dir = fs::temp_directory_path() /
-                          (std::string("nxrt-") + tag + "-" + std::to_string(static_cast<unsigned long>(std::rand())));
+                          (std::string("nxrt-") + tag + "-" + std::to_string(stamp) + "-" + std::to_string(next++));
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
     {
@@ -456,6 +458,7 @@ NXTEST(a_relocated_person_rebinds_without_losing_switches_or_max_hp) {
     std::ifstream cf2(dir / "cheats" / "unit-config.txt");
     const std::string config2((std::istreambuf_iterator<char>(cf2)), std::istreambuf_iterator<char>());
     CHECK(config2.find("0x0000002a") == std::string::npos);
+    cf2.close();
     units::clear();
     nxrt::config_clear();
     std::error_code ec;
@@ -727,6 +730,7 @@ NXTEST(concurrent_config_saves_keep_the_launcher_entry) {
     const std::string text((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
     CHECK(text.find("0x0000002b 0 1") != std::string::npos);
     CHECK(text.find("0x0000002a") == std::string::npos);
+    cf.close();
     units::clear();
     nxrt::config_clear();
     std::error_code ec;
@@ -780,6 +784,8 @@ NXTEST(shared_push_keeps_the_launcher_row_and_saved_switch) {
     const std::string config((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
     CHECK(config.find("0x0000002c 1 1") != std::string::npos);
     CHECK(config.find("0x0000002d 0 1") != std::string::npos);
+    uf.close();
+    cf.close();
     units::clear();
     nxrt::config_clear();
     std::error_code ec;
@@ -873,6 +879,8 @@ NXTEST(concurrent_switches_across_processes_keep_every_person_and_switch) {
     CHECK(!fs::exists(dir / "cheats" / "units.tmp"));
     CHECK(fs::exists(dir / "cheats" / "unit-config.txt.lock"));
     CHECK(fs::exists(dir / "cheats" / "units.txt.lock"));
+    cf.close();
+    uf.close();
     units::clear();
     nxrt::config_clear();
     std::error_code ec;
