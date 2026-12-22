@@ -116,7 +116,7 @@ NXTEST(input_reaches_the_player_input_gate) {
 
 NXTEST(capture_paths_are_validated) {
     CHECK(nxp::capture_valid_path("shot.png"));
-    CHECK(nxp::capture_valid_path("C:/Games/EmblemWeave/shots/Trinity.PNG"));
+    CHECK(nxp::capture_valid_path("C:/Example/shots/Trinity.PNG"));
     CHECK(!nxp::capture_valid_path(nullptr));
     CHECK(!nxp::capture_valid_path(""));
     CHECK(!nxp::capture_valid_path("shot.jpg"));

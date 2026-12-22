@@ -1578,8 +1578,8 @@ mod tests {
         // An ordinary tarball launcher launched from a shell inside another AppImage inherits its
         // APPIMAGE and APPDIR. It is not mounted and must keep its updater and desktop entry.
         let stale_parent = env(vec![
-            ("APPDIR", "/tmp/.mount_FreebuHeDLo6".into()),
-            ("APPIMAGE", "/home/me/Downloads/Freebuff.AppImage".into()),
+            ("APPDIR", "/tmp/.mount_ExampleApp".into()),
+            ("APPIMAGE", "/home/me/Downloads/Example.AppImage".into()),
             (APPIMAGE_MOUNT_MARKER, "1".into()),
         ]);
         assert!(!appimage_mount_marked_for(&stale_parent, Some(&normal)));
@@ -1663,8 +1663,8 @@ mod tests {
             Some(std::fs::canonicalize(&normal).unwrap())
         );
         let stale_parent = env(vec![
-            ("APPDIR", "/tmp/.mount_FreebuHeDLo6".into()),
-            ("APPIMAGE", "/home/me/Downloads/Freebuff.AppImage".into()),
+            ("APPDIR", "/tmp/.mount_ExampleApp".into()),
+            ("APPIMAGE", "/home/me/Downloads/Example.AppImage".into()),
             (APPIMAGE_MOUNT_MARKER, "1".into()),
             (
                 "EMBLEMWAVE_APPIMAGE_PATH",

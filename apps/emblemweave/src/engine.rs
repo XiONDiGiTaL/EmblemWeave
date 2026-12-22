@@ -11997,7 +11997,7 @@ mod tests {
     #[test]
     fn the_clang_driver_failure_is_recognized_and_repaired() {
         // The first line is what the #9 report ends with; the second is the one clang prints for its missing /W3 flag.
-        assert!(driver_flags_rejected("clang++: error: unknown argument: '-clang:-fmacro-prefix-map=F:/Games/EmblemWeave-windows-x64=.\'"));
+        assert!(driver_flags_rejected("clang++: error: unknown argument: '-clang:-fmacro-prefix-map=C:/Build/EmblemWeave-windows-x64=.\'"));
         assert!(driver_flags_rejected(
             "clang: error: no such file or directory: '/W3'"
         ));
@@ -12510,14 +12510,14 @@ mod tests {
 
     #[test]
     fn a_too_long_path_under_the_launcher_ends_with_the_launchers_words() {
-        let short = Path::new(r"C:\Games\EmblemWeave");
+        let short = Path::new(r"C:\Example\EmblemWeave");
         let line = super::launcher_path_too_long_line("ninja: path too long", short).unwrap();
         assert!(line.contains("PathTooLongException"), "{line}");
         assert!(
             line.contains("The filename or extension is too long"),
             "{line}"
         );
-        assert!(line.ends_with(r"C:\Games\EmblemWeave"), "{line}");
+        assert!(line.ends_with(r"C:\Example\EmblemWeave"), "{line}");
         let advice = super::LAUNCHER_PATH_TOO_LONG_ADVICE;
         assert!(
             advice.contains("library folder with a shorter path"),
@@ -12614,7 +12614,7 @@ mod tests {
     fn a_project_path_cmd_would_split_is_refused_with_the_reason() {
         use std::path::Path;
         assert_eq!(
-            super::cmd_breaker(Path::new(r"G:\Games\PC Ports & Recomps\emblemweave")),
+            super::cmd_breaker(Path::new(r"C:\Example\PC Ports & Recomps\emblemweave")),
             Some('&')
         );
         assert_eq!(
@@ -12622,20 +12622,22 @@ mod tests {
             None
         );
         assert_eq!(
-            super::cmd_breaker(Path::new(r"C:\Games (2)\EmblemWeave")),
+            super::cmd_breaker(Path::new(r"C:\Example (2)\EmblemWeave")),
             Some('(')
         );
         assert_eq!(
-            super::cmd_breaker(Path::new(r"C:\Games\100%\EmblemWeave")),
+            super::cmd_breaker(Path::new(r"C:\Example\100%\EmblemWeave")),
             Some('%')
         );
 
         let normal = super::build_dir_with(Path::new(r"C:\Users\me\EmblemWeave"), false).unwrap();
         assert_eq!(normal.path, Path::new(r"C:\Users\me\EmblemWeave"));
         assert!(normal.link.is_none(), "a normal path needs no junction");
-        let said =
-            super::build_dir_with(Path::new(r"G:\Games\PC Ports & Recomps\emblemweave"), false)
-                .unwrap_err();
+        let said = super::build_dir_with(
+            Path::new(r"C:\Example\PC Ports & Recomps\emblemweave"),
+            false,
+        )
+        .unwrap_err();
         assert!(said.contains("contains '&'"), "names the character: {said}");
         assert!(
             said.contains("temporary junction"),
@@ -14153,14 +14155,14 @@ exit /b 0
 
     #[test]
     fn the_launcher_refuses_the_short_path_fallback() {
-        let root = std::path::Path::new(r"C:\Games\EmblemWeave\engine\fefw-recomp");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
         let err = match super::short_root_for_with(root, true) {
             Ok(_) => panic!("the launcher must not shorten a build path"),
             Err(e) => e,
         };
         assert!(err.contains("RecompLauncher"), "{err}");
         assert!(
-            err.contains(r"C:\Games\EmblemWeave\engine\fefw-recomp"),
+            err.contains(r"C:\Example\EmblemWeave\engine\fefw-recomp"),
             "{err}"
         );
         assert!(
@@ -14173,8 +14175,8 @@ exit /b 0
     fn launcher_build_output_lives_under_the_data_folder() {
         use super::{build_paths_with, game_exe_at};
 
-        let root = std::path::Path::new(r"C:\Games\EmblemWeave\engine\fefw-recomp");
-        let data = std::path::Path::new(r"C:\Games\EmblemWeave\recompdata");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
         let paths = build_paths_with(root, true, Some(data));
 
         assert!(paths.launcher);
@@ -14202,8 +14204,8 @@ exit /b 0
     fn independent_build_output_stays_in_the_engine_checkout() {
         use super::{build_paths_with, game_exe_at};
 
-        let root = std::path::Path::new(r"C:\Games\EmblemWeave\engine\fefw-recomp");
-        let data = std::path::Path::new(r"C:\Games\EmblemWeave\recompdata");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
         let paths = build_paths_with(root, false, Some(data));
 
         assert!(!paths.launcher);
@@ -14241,8 +14243,8 @@ exit /b 0
     fn launcher_fefw_args_use_the_data_build_and_lib_dirs() {
         use super::{build_paths_with, fefw_build_args_with, BuildOptions};
 
-        let root = std::path::Path::new(r"C:\Games\EmblemWeave\engine\fefw-recomp");
-        let data = std::path::Path::new(r"C:\Games\EmblemWeave\recompdata");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
         let paths = build_paths_with(root, true, Some(data));
         let args = fefw_build_args_with(
             &BuildOptions::new(8),
@@ -16122,7 +16124,7 @@ exit /b 0
         std::fs::write(
             run.join("fefw.ini"),
             format!(
-                "[log]\npath = fefw.log\n[fs]\nexefs = E:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = {}\nromfs_overlay = E:/EmblemWeave/engine/fefw-recomp/work/romfs-overlay\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = E:/EmblemWeave/data/work/shaders/spirv\nbc7_cache = E:/EmblemWeave/data/work/bc7_cache\n[upscale]\nsharpness = 0.8\nfsr_dll = E:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\nmode = fsr1\n[media]\nffmpeg_dir = E:/EmblemWeave/upscalers/ffmpeg\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
+                "[log]\npath = fefw.log\n[fs]\nexefs = X:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = {}\nromfs_overlay = X:/EmblemWeave/engine/fefw-recomp/work/romfs-overlay\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = X:/EmblemWeave/data/work/shaders/spirv\nbc7_cache = X:/EmblemWeave/data/work/bc7_cache\n[upscale]\nsharpness = 0.8\nfsr_dll = X:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\nmode = fsr1\n[media]\nffmpeg_dir = X:/EmblemWeave/upscalers/ffmpeg\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
                 fwd(&romfs),
                 fwd(&saved),
                 fwd(&mods)
@@ -16147,7 +16149,7 @@ exit /b 0
             text.contains(&format!("bc7_cache = {}", fwd(&bc7_cache))),
             "{text}"
         );
-        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+        assert!(!text.contains("X:/EmblemWeave"), "{text}");
         assert!(
             !text.contains("fsr_dll"),
             "a missing DLL path is removed: {text}"
@@ -16232,7 +16234,7 @@ exit /b 0
         std::fs::write(
             run.join("fefw.ini"),
             format!(
-                "[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n[aoc]\ndir = {}\nexclude = 0100000000001001\n[nvn]\nshader_cache = {}\nbc7_cache = E:/EmblemWeave/data/work/bc7_cache\n[upscale]\nfsr_dll = {}\ndlss_dll = {}\nxess_dll = {}\n[media]\nffmpeg_dir = {}\n",
+                "[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n[aoc]\ndir = {}\nexclude = 0100000000001001\n[nvn]\nshader_cache = {}\nbc7_cache = X:/EmblemWeave/data/work/bc7_cache\n[upscale]\nfsr_dll = {}\ndlss_dll = {}\nxess_dll = {}\n[media]\nffmpeg_dir = {}\n",
                 fwd(&custom_exefs),
                 fwd(&custom_romfs),
                 fwd(&custom_overlay),
@@ -16264,7 +16266,7 @@ exit /b 0
         ] {
             assert!(text.contains(&expected), "missing {expected}: {text}");
         }
-        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+        assert!(!text.contains("X:/EmblemWeave"), "{text}");
         // A second launch sees working paths and leaves the file alone.
         assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
         assert_eq!(std::fs::read_to_string(run.join("fefw.ini")).unwrap(), text);
@@ -16281,7 +16283,7 @@ exit /b 0
         let loader = sdk.join("amd_fidelityfx_loader_vk.dll");
         std::fs::write(
             run.join("fefw.ini"),
-            "[upscale]\nmode = fsr3\nfsr_dll = E:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\n",
+            "[upscale]\nmode = fsr3\nfsr_dll = X:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\n",
         )
         .unwrap();
         let config = crate::config::Config::default();
@@ -16295,7 +16297,7 @@ exit /b 0
             )),
             "{text}"
         );
-        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+        assert!(!text.contains("X:/EmblemWeave"), "{text}");
     }
 
     #[test]
@@ -16312,7 +16314,7 @@ exit /b 0
         std::fs::write(&built, b"compiled game").unwrap();
         std::fs::write(
             play.join("fefw.ini"),
-            "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = E:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = game.nup\n",
+            "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = X:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = game.nup\n",
         )
         .unwrap();
         mark_build_carried_in(&engine, &play, "0.1.48");
@@ -16321,7 +16323,7 @@ exit /b 0
         assert!(text.contains(&format!("exefs = {want}")), "{text}");
         assert!(text.contains("carried_by = 0.1.48"), "{text}");
         assert!(text.contains("built_by = 0.1.42"), "{text}");
-        assert!(!text.contains("E:/EmblemWeave"), "{text}");
+        assert!(!text.contains("X:/EmblemWeave"), "{text}");
     }
 }
 

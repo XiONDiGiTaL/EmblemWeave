@@ -113,8 +113,8 @@ class AppDirTests(unittest.TestCase):
             clean,
             APPDIR=str(self.appdir),
             APPIMAGE=image,
-            ARGV0="/tmp/.mount_FreebuHeDLo6/Freebuff.AppImage",
-            LD_LIBRARY_PATH="/tmp/.mount_FreebuHeDLo6/usr/lib:",
+            ARGV0="/tmp/.mount_ExampleApp/Example.AppImage",
+            LD_LIBRARY_PATH="/tmp/.mount_ExampleApp/usr/lib:",
         )
         done = subprocess.run([str(self.appdir / "AppRun")], cwd=other, env=mounted, text=True, capture_output=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -123,11 +123,11 @@ class AppDirTests(unittest.TestCase):
         # (or from a terminal left over from one). None of them may leak into the app.
         unpacked = dict(
             clean,
-            APPDIR="/tmp/.mount_FreebuHeDLo6",
-            APPIMAGE="/home/me/Downloads/Freebuff.AppImage",
+            APPDIR="/tmp/.mount_ExampleApp",
+            APPIMAGE="/home/me/Downloads/Example.AppImage",
             OWD="/home/me/Downloads",
-            ARGV0="/home/me/Downloads/Freebuff.AppImage",
-            LD_LIBRARY_PATH="/tmp/.mount_FreebuHeDLo6/usr/lib:",
+            ARGV0="/home/me/Downloads/Example.AppImage",
+            LD_LIBRARY_PATH="/tmp/.mount_ExampleApp/usr/lib:",
             EMBLEMWAVE_APPIMAGE_MOUNTED="1",
             EMBLEMWAVE_APPIMAGE_PATH="/bogus/EmblemWeave.AppImage",
         )
