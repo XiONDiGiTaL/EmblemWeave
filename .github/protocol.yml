@@ -55,11 +55,11 @@ pull_requests:
     priority: [nvidia]
     fallback: []
     fallback_behavior: fail
-    timeout_ms: 180000
+    timeout_ms: 240000
     max_retries: 2
     max_retry_delay_ms: 5000
     structured_retries: 1
-    max_output_tokens: 6000
+    max_output_tokens: 16000
     max_context_chars: 90000
     providers:
       nvidia:

@@ -40,7 +40,7 @@ CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "0a309391b27c99e6bdfde53da760e231e6cbc7d0"
+PINNED_SHA = "6a3121876bceb78d96889bb219fa2bfc215b4812"
 SUPPORTED_REVIEW_ACTIONS = (
     "opened",
     "reopened",
@@ -723,8 +723,8 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertEqual(ai["priority"], ["nvidia"])
         self.assertEqual(ai["fallback"], [])
         self.assertEqual(ai["fallback_behavior"], "fail")
-        self.assertEqual(ai["timeout_ms"], 180000)
-        self.assertEqual(ai["max_output_tokens"], 6000)
+        self.assertEqual(ai["timeout_ms"], 240000)
+        self.assertEqual(ai["max_output_tokens"], 16000)
         self.assertEqual(ai["max_context_chars"], 90000)
         self.assertIs(ai["providers"]["nvidia"]["enabled"], True)
         self.assertEqual(

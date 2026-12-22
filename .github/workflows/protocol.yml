@@ -67,7 +67,7 @@ jobs:
       checks: write
     steps:
       - name: PRØTOCOL review
-        uses: XiONDiGiTaL/protocol@0a309391b27c99e6bdfde53da760e231e6cbc7d0
+        uses: XiONDiGiTaL/protocol@6a3121876bceb78d96889bb219fa2bfc215b4812
         with:
           github_token: ${{ github.token }}
           mode: review
@@ -90,7 +90,7 @@ jobs:
       issues: write
     steps:
       - name: PRØTOCOL issue classification
-        uses: XiONDiGiTaL/protocol@0a309391b27c99e6bdfde53da760e231e6cbc7d0
+        uses: XiONDiGiTaL/protocol@6a3121876bceb78d96889bb219fa2bfc215b4812
         with:
           github_token: ${{ github.token }}
           mode: issues
@@ -112,7 +112,7 @@ jobs:
       pull-requests: read
     steps:
       - name: PRØTOCOL issue triage
-        uses: XiONDiGiTaL/protocol@0a309391b27c99e6bdfde53da760e231e6cbc7d0
+        uses: XiONDiGiTaL/protocol@6a3121876bceb78d96889bb219fa2bfc215b4812
         with:
           github_token: ${{ github.token }}
           mode: triage
@@ -144,7 +144,7 @@ jobs:
       issues: read
     steps:
       - name: PRØTOCOL repository intelligence
-        uses: XiONDiGiTaL/protocol@0a309391b27c99e6bdfde53da760e231e6cbc7d0
+        uses: XiONDiGiTaL/protocol@6a3121876bceb78d96889bb219fa2bfc215b4812
         with:
           github_token: ${{ github.token }}
           mode: intelligence
@@ -176,7 +176,7 @@ jobs:
       checks: write
     steps:
       - name: PRØTOCOL push analysis
-        uses: XiONDiGiTaL/protocol@0a309391b27c99e6bdfde53da760e231e6cbc7d0
+        uses: XiONDiGiTaL/protocol@6a3121876bceb78d96889bb219fa2bfc215b4812
         with:
           github_token: ${{ github.token }}
           mode: push
