@@ -9658,6 +9658,40 @@ fn launch_problem(exe: &Path) -> Option<String> {
     ))
 }
 
+/// Warning for a selected GPU that is not in the enumerated Vulkan device list.
+///
+/// Categories (`Automatic`, `Discrete`, `Integrated`) are resolved by the
+/// engine. A named device is checked only when an enumeration returned at least
+/// one adapter: an empty list means the scan itself found no Vulkan device
+/// (for example a missing or broken driver), not that the saved name is wrong.
+/// Reporting `Selected GPU 'X' not detected` in that case blamed the saved name
+/// and made a driver or loader problem look like a bad setting (issue #160).
+fn gpu_selection_warning(selected: &str, devices: &[crate::gpu::Device]) -> Option<String> {
+    let selected = selected.trim();
+    if selected.is_empty()
+        || selected.eq_ignore_ascii_case("automatic")
+        || selected.eq_ignore_ascii_case("discrete")
+        || selected.eq_ignore_ascii_case("integrated")
+    {
+        return None;
+    }
+    if devices.is_empty() {
+        return Some(crate::i18n::tr(
+            "No Vulkan 1.3 device was reported; Automatic, Discrete and Integrated still work through the engine's own rule.",
+        ));
+    }
+    if devices
+        .iter()
+        .any(|d| d.name.eq_ignore_ascii_case(selected))
+    {
+        return None;
+    }
+    Some(crate::i18n::tr_args(
+        "Selected GPU '{gpu}' not detected; the engine will use its default GPU",
+        &[("gpu", selected.to_string())],
+    ))
+}
+
 /// Validate graphics settings against available hardware and SDK capabilities.
 /// Returns a list of warnings (settings that will be downgraded at runtime) and
 /// a list of errors (settings that will prevent launch). The caller decides how
@@ -9796,21 +9830,8 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
     }
 
     // Validate GPU selection
-    if !graphics.gpu.trim().is_empty()
-        && !graphics.gpu.eq_ignore_ascii_case("automatic")
-        && !graphics.gpu.eq_ignore_ascii_case("discrete")
-        && !graphics.gpu.eq_ignore_ascii_case("integrated")
-    {
-        // It's a specific device name - check if it exists
-        if !devices
-            .iter()
-            .any(|d| d.name.eq_ignore_ascii_case(&graphics.gpu))
-        {
-            warnings.push(crate::i18n::tr_args(
-                "Selected GPU '{gpu}' not detected; the engine will use its default GPU",
-                &[("gpu", graphics.gpu.clone())],
-            ));
-        }
+    if let Some(warning) = gpu_selection_warning(&graphics.gpu, &devices) {
+        warnings.push(warning);
     }
 
     // Validate video decoder
@@ -14775,6 +14796,42 @@ exit /b 0
                 .iter()
                 .any(|w| w.contains("Frame generation") && w.contains("Linux")),
             "Linux frame generation should be reported off: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn a_named_gpu_is_only_called_missing_when_an_adapter_was_enumerated() {
+        use crate::gpu::Device;
+        let empty: Vec<Device> = Vec::new();
+        let auto_none = super::gpu_selection_warning("Automatic", &empty);
+        assert!(auto_none.is_none(), "a category never needs a device list");
+        let unknown_scan = super::gpu_selection_warning("NVIDIA GeForce RTX 5080", &empty)
+            .expect("an empty scan is reported as such");
+        assert!(
+            unknown_scan.contains("No Vulkan 1.3 device was reported"),
+            "{unknown_scan}"
+        );
+        assert!(
+            !unknown_scan.contains("Selected GPU"),
+            "an empty scan must not blame the saved GPU name: {unknown_scan}"
+        );
+
+        let rtx = Device {
+            name: "NVIDIA GeForce RTX 5080".into(),
+            kind: "Discrete",
+            vram_mb: 16384,
+            av1_decode: true,
+        };
+        let devices = vec![rtx.clone()];
+        assert!(
+            super::gpu_selection_warning("nvidia geforce rtx 5080", &devices).is_none(),
+            "the saved name matches case-insensitively"
+        );
+        let missing = super::gpu_selection_warning("AMD Radeon RX 7900 XT", &devices)
+            .expect("a name absent from a non-empty list is reported");
+        assert!(
+            missing.contains("Selected GPU 'AMD Radeon RX 7900 XT'"),
+            "{missing}"
         );
     }
 
