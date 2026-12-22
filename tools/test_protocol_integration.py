@@ -40,7 +40,7 @@ CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "6a3121876bceb78d96889bb219fa2bfc215b4812"
+PINNED_SHA = "2e221835204bfa785af847cd7128aac7b1914340"
 SUPPORTED_REVIEW_ACTIONS = (
     "opened",
     "reopened",
@@ -56,6 +56,17 @@ PROVIDER_ENV_KEYS = (
     "PROTOCOL_AI_API_KEY",
 )
 EXPECTED_JOBS = {"review", "issues", "triage", "intelligence", "push"}
+SEMGREP_INSTALL_STEP_NAME = "Install Semgrep (optional)"
+SEMGREP_INSTALL_CONDITION = "${{ vars.PROTOCOL_INSTALL_SEMGREP != 'false' }}"
+SEMGREP_INSTALL_COMMAND = "\n".join(
+    [
+        'export PIPX_HOME="$HOME/.local/pipx"',
+        'export PIPX_BIN_DIR="$HOME/.local/bin"',
+        'pipx install --force "semgrep==1.190.0"',
+        'echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"',
+        '"$PIPX_BIN_DIR/semgrep" --version',
+    ]
+)
 EXPECTED_LABELS = {
     "crash",
     "bug",
@@ -85,10 +96,16 @@ class ProtocolIntegrationTests(unittest.TestCase):
 
     def review_step(self, run: dict) -> dict:
         self.assertTrue(run["triggered"], "workflow did not trigger")
-        self.assertTrue(run["jobs"]["review"]["ran"], "review job did not run")
-        steps = run["jobs"]["review"]["steps"]
-        self.assertEqual(len(steps), 1, steps)
-        return steps[0]
+        return self.action_step(run, "review")
+
+    def assert_semgrep_install_step(self, step: dict, job_name: str) -> None:
+        self.assertEqual(step["name"], SEMGREP_INSTALL_STEP_NAME, job_name)
+        self.assertIsNone(step.get("uses"), job_name)
+        self.assertEqual(step.get("env"), None, job_name)
+        self.assertEqual(step.get("if"), SEMGREP_INSTALL_CONDITION, job_name)
+        self.assertEqual(str(step.get("run", "")).strip(), SEMGREP_INSTALL_COMMAND, job_name)
+        self.assertIn("semgrep==1.190.0", str(step.get("run", "")), job_name)
+        self.assertNotIn("secrets.", str(step.get("run", "")), job_name)
 
     def action_step(self, run: dict, job_name: str) -> dict:
         self.assertTrue(run["jobs"][job_name]["ran"], f"{job_name} job did not run")
@@ -182,12 +199,40 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertEqual(jobs["push"]["runs-on"], "ubuntu-latest")
         for job_name, job in jobs.items():
             self.assertIsInstance(job.get("steps"), list, job_name)
+            run_steps = [step for step in job["steps"] if step.get("run") is not None]
+            if job_name in {"review", "push"}:
+                self.assertEqual(len(run_steps), 1, job_name)
+                self.assert_semgrep_install_step(run_steps[0], job_name)
+                self.assertIs(job["steps"][0], run_steps[0], f"{job_name} Semgrep install must be first")
+            else:
+                self.assertEqual(run_steps, [], job_name)
             for step in job["steps"]:
-                self.assertIsNone(step.get("run"), job_name)
                 self.assertFalse(
                     str(step.get("uses", "")).startswith("actions/checkout"),
                     job_name,
                 )
+
+    def test_review_and_push_install_pinned_semgrep_without_secrets(self) -> None:
+        jobs = self.workflow["jobs"]
+        for job_name in ("review", "push"):
+            with self.subTest(job=job_name):
+                steps = jobs[job_name]["steps"]
+                install = steps[0]
+                self.assert_semgrep_install_step(install, job_name)
+                action_index = next(
+                    index
+                    for index, step in enumerate(steps)
+                    if str(step.get("uses", "")).startswith("XiONDiGiTaL/protocol@")
+                )
+                self.assertLess(0, action_index, f"{job_name} Semgrep install must run before the action")
+                self.assertNotIn("PROTOCOL_INSTALL_SEMGREP", str(install.get("env", "")))
+                self.assertNotIn("NVIDIA_API_KEY", str(install), job_name)
+        for job_name in ("issues", "triage", "intelligence"):
+            self.assertEqual(
+                [step for step in jobs[job_name]["steps"] if step.get("run") is not None],
+                [],
+                job_name,
+            )
 
     def test_review_triggers_on_all_supported_pull_request_events_only(self) -> None:
         for action in SUPPORTED_REVIEW_ACTIONS:
