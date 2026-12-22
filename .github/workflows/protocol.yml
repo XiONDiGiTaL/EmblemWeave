@@ -76,7 +76,7 @@ jobs:
           "$PIPX_BIN_DIR/semgrep" --version
 
       - name: PRØTOCOL review
-        uses: XiONDiGiTaL/protocol@2e221835204bfa785af847cd7128aac7b1914340
+        uses: XiONDiGiTaL/protocol@50467b0405a9417ff4ddef1524339cff2cc83edc
         with:
           github_token: ${{ github.token }}
           mode: review
@@ -99,7 +99,7 @@ jobs:
       issues: write
     steps:
       - name: PRØTOCOL issue classification
-        uses: XiONDiGiTaL/protocol@2e221835204bfa785af847cd7128aac7b1914340
+        uses: XiONDiGiTaL/protocol@50467b0405a9417ff4ddef1524339cff2cc83edc
         with:
           github_token: ${{ github.token }}
           mode: issues
@@ -121,7 +121,7 @@ jobs:
       pull-requests: read
     steps:
       - name: PRØTOCOL issue triage
-        uses: XiONDiGiTaL/protocol@2e221835204bfa785af847cd7128aac7b1914340
+        uses: XiONDiGiTaL/protocol@50467b0405a9417ff4ddef1524339cff2cc83edc
         with:
           github_token: ${{ github.token }}
           mode: triage
@@ -153,7 +153,7 @@ jobs:
       issues: read
     steps:
       - name: PRØTOCOL repository intelligence
-        uses: XiONDiGiTaL/protocol@2e221835204bfa785af847cd7128aac7b1914340
+        uses: XiONDiGiTaL/protocol@50467b0405a9417ff4ddef1524339cff2cc83edc
         with:
           github_token: ${{ github.token }}
           mode: intelligence
@@ -194,7 +194,7 @@ jobs:
           "$PIPX_BIN_DIR/semgrep" --version
 
       - name: PRØTOCOL push analysis
-        uses: XiONDiGiTaL/protocol@2e221835204bfa785af847cd7128aac7b1914340
+        uses: XiONDiGiTaL/protocol@50467b0405a9417ff4ddef1524339cff2cc83edc
         with:
           github_token: ${{ github.token }}
           mode: push

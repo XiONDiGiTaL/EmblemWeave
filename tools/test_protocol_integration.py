@@ -40,7 +40,7 @@ CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "2e221835204bfa785af847cd7128aac7b1914340"
+PINNED_SHA = "50467b0405a9417ff4ddef1524339cff2cc83edc"
 SUPPORTED_REVIEW_ACTIONS = (
     "opened",
     "reopened",
